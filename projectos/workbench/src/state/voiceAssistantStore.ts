@@ -31,6 +31,10 @@ export type VoiceListeningStatus =
   | 'listening'
   | 'muted'
   | 'conversation'
+  /** On-device speech model is loading before the spotter can hear. */
+  | 'preparing'
+  /** Spotter cannot run (no Web Speech in Electron, Whisper failed, etc.). */
+  | 'unavailable'
 
 export type VoiceInvokeSource = 'shortcut' | 'wake' | 'settings_test'
 

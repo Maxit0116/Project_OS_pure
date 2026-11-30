@@ -22,4 +22,9 @@ describe('wakeWordMatch', () => {
   it('normalizes punctuation and case', () => {
     expect(normalizeWakePhrase('Hey, Pure!!!')).toBe('hey pure')
   })
+
+  it('matches a custom saved wake word after Settings confirm', () => {
+    expect(matchesWakeWord('okay pure open terminal', 'Okay Pure')).toBe(true)
+    expect(stripWakeWord('okay pure open terminal', 'Okay Pure')).toBe('open terminal')
+  })
 })

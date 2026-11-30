@@ -24,12 +24,20 @@ export default function VoiceListeningBadge() {
     ? ts('voiceAssistant.statusMuted')
     : listeningStatus === 'permission_needed'
       ? ts('voiceAssistant.statusNeedMic')
-      : ts('voiceAssistant.statusListening')
+      : listeningStatus === 'preparing'
+        ? ts('voiceAssistant.statusPreparing')
+        : listeningStatus === 'unavailable'
+          ? ts('voiceAssistant.statusUnavailable')
+          : ts('voiceAssistant.statusListening')
 
   return (
     <div className={styles.badge} data-voice-listening-badge="" role="status">
       <span
-        className={`${styles.dot} ${muted ? styles.dotMuted : ''}`}
+        className={`${styles.dot} ${
+          muted || listeningStatus === 'unavailable' || listeningStatus === 'permission_needed'
+            ? styles.dotMuted
+            : ''
+        }`}
         aria-hidden
       />
       <span>{label}</span>

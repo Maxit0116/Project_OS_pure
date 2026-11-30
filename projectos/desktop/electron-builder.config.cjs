@@ -54,7 +54,8 @@ module.exports = {
     gatekeeperAssess: false,
     extendInfo: {
       NSCameraUsageDescription: 'Project OS uses the camera for hand gesture control in the Function Map.',
-      NSMicrophoneUsageDescription: 'Project OS uses the microphone for voice input in chat.',
+      NSMicrophoneUsageDescription:
+        'Project OS uses the microphone for the voice assistant wake word and chat voice input.',
     },
   },
 }

@@ -64,9 +64,13 @@ export default function VoiceAssistantOverlay() {
         ? ts('voiceAssistant.statusMuted')
         : listeningStatus === 'permission_needed'
           ? ts('voiceAssistant.statusNeedMic')
-          : listeningStatus === 'conversation'
-            ? ts('voiceAssistant.statusConversation')
-            : ts('voiceAssistant.statusOff')
+          : listeningStatus === 'preparing'
+            ? ts('voiceAssistant.statusPreparing')
+            : listeningStatus === 'unavailable'
+              ? ts('voiceAssistant.statusUnavailable')
+              : listeningStatus === 'conversation'
+                ? ts('voiceAssistant.statusConversation')
+                : ts('voiceAssistant.statusOff')
 
   const statusDotClass =
     listeningStatus === 'listening'

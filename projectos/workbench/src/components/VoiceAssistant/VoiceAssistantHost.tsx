@@ -12,12 +12,25 @@ import { useWakeWordListener } from './useWakeWordListener'
 export default function VoiceAssistantHost() {
   const hydrate = useVoiceAssistantStore((s) => s.hydrate)
   const refreshMicPermission = useVoiceAssistantStore((s) => s.refreshMicPermission)
+  const requestMicAccess = useVoiceAssistantStore((s) => s.requestMicAccess)
   const alwaysOn = useVoiceAssistantStore((s) => s.prefs.alwaysOnListening)
+  const setListeningStatus = useVoiceAssistantStore((s) => s.setListeningStatus)
 
   useEffect(() => {
     hydrate()
-    void refreshMicPermission()
-  }, [hydrate, refreshMicPermission])
+    const { prefs } = useVoiceAssistantStore.getState()
+    if (prefs.alwaysOnListening) {
+      // Query alone often returns 'unknown'/'prompt' in Electron even after a
+      // prior grant. Re-request so the spotter can actually start after restart.
+      void requestMicAccess().then((state) => {
+        if (state !== 'granted') {
+          setListeningStatus('permission_needed')
+        }
+      })
+    } else {
+      void refreshMicPermission()
+    }
+  }, [hydrate, refreshMicPermission, requestMicAccess, setListeningStatus])
 
   useEffect(() => {
     if (!alwaysOn) return

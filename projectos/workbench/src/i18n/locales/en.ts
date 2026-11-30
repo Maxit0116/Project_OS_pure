@@ -4617,15 +4617,28 @@ const en = {
     statusMuted: 'Muted',
     statusOff: 'Listening off',
     statusNeedMic: 'Microphone permission needed',
+    statusPreparing: 'Preparing on-device speech…',
+    statusUnavailable:
+      'Wake-word spotting unavailable — grant Microphone in System Settings, then re-enable always-on.',
     statusConversation: 'Conversation active',
     settingsGroupInvoke: 'Invoke',
     settingsGroupListening: 'Always-on listening',
     settingsGroupAgent: 'Agent',
     wakeWord: 'Wake word',
     wakeWordDesc:
-      'Product default is “{defaultWake}”. Use your own phrase — not a trademarked assistant name.',
+      'Product default is “{defaultWake}”. Use your own phrase — not a trademarked assistant name. Changes apply only after Confirm.',
     shortcut: 'Keyboard shortcut',
-    shortcutDesc: 'Default is {defaultShortcut}. Use modifiers like Control, Meta, Shift, Alt.',
+    shortcutDesc:
+      'Default is {defaultShortcut}. Use modifiers like Control, Meta, Shift, Alt. Changes apply only after Confirm.',
+    confirmInvokeDraft: 'Confirm',
+    cancelInvokeDraft: 'Cancel',
+    invokeDraftActions: 'Apply wake word & shortcut',
+    invokeDraftErrors: 'Fix before confirming',
+    wakeWordEmptyError: 'Wake word cannot be empty.',
+    wakeWordTooLongError: 'Wake word is too long (max 64 characters).',
+    shortcutEmptyError: 'Keyboard shortcut cannot be empty.',
+    shortcutInvalidError:
+      'Shortcut is not usable. Use a key plus optional modifiers, e.g. Control+Shift+Space.',
     tryNow: 'Try the overlay',
     openOverlay: 'Open voice overlay',
     alwaysOn: 'Always-on wake-word listening',
@@ -4634,9 +4647,15 @@ const en = {
     microphone: 'Microphone',
     requestMic: 'Allow microphone',
     micGranted: 'Microphone access granted',
-    micDenied: 'Microphone access denied — enable it in system settings, then retry.',
+    micDenied:
+      'Microphone access denied — open System Settings → Privacy & Security → Microphone, enable Project OS, then retry.',
     micUnsupported: 'This environment does not expose a microphone.',
     micUnknown: 'Microphone permission not requested yet.',
+    permissionHelpTitle: 'How to grant access',
+    permissionHelpMic:
+      'macOS: System Settings → Privacy & Security → Microphone → enable Project OS. Then click Allow microphone and re-enable always-on listening.',
+    permissionHelpSpeech:
+      'On-device wake spotting could not start. Confirm Microphone access for Project OS, keep the app frontmost, then stop and re-enable always-on listening. The keyboard shortcut still works when the app is frontmost.',
     listeningState: 'Listening state',
     computerUse: 'Allow computer use',
     computerUseDesc:
