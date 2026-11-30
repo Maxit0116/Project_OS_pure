@@ -62,6 +62,11 @@ export interface ProjectOSBridge {
       extensions?: string[];
     }): Promise<Array<{ path: string; name: string; ext: string }>>;
     openExternal(url: string): Promise<void>;
+    /** Voice Phase 2: open/activate a local app after confirm-before (macOS). */
+    openLocalApp(payload: {
+      appName: string;
+      bundleId?: string;
+    }): Promise<{ ok: boolean; method?: string; error?: string }>;
   };
   window: {
     isFullScreen(): Promise<boolean>;

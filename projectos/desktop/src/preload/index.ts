@@ -217,6 +217,12 @@ const api = {
     openExternal(url: string): Promise<void> {
       return ipcRenderer.invoke('shell:openExternal', url)
     },
+    openLocalApp(payload: {
+      appName: string
+      bundleId?: string
+    }): Promise<{ ok: boolean; method?: string; error?: string }> {
+      return ipcRenderer.invoke('shell:openLocalApp', payload)
+    },
   },
   window: {
     isFullScreen(): Promise<boolean> {

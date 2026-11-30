@@ -16,6 +16,7 @@ vi.mock('./chatSessionStore', () => ({
 
 vi.mock('../components/VoiceAssistant/executeVoiceAction', () => ({
   executeVoiceDevToolAction: vi.fn(async () => ({ ok: true })),
+  executeVoiceLocalAppAction: vi.fn(async () => ({ ok: true })),
 }))
 
 import {
@@ -86,12 +87,31 @@ describe('voiceAssistantStore', () => {
     await store.submitUtterance('open settings')
     const denied = useVoiceAssistantStore.getState()
     expect(denied.pendingAction).toBeNull()
-    expect(denied.turns.at(-1)?.content).toMatch(/DevTool control is off/i)
+    expect(denied.turns.at(-1)?.content).toMatch(/Computer use is off/i)
 
     store.updatePrefs({ computerUseAllowed: true })
     await store.submitUtterance('open settings')
     const pending = useVoiceAssistantStore.getState()
+    expect(pending.pendingAction?.kind).toBe('devtool')
     expect(pending.pendingAction?.action.id).toBe('open_settings')
+  })
+
+  it('requires computer-use permission before queuing a local-app action', async () => {
+    const store = useVoiceAssistantStore.getState()
+    store.invokeOverlay('shortcut')
+    await store.submitUtterance('open Safari')
+    expect(useVoiceAssistantStore.getState().pendingAction).toBeNull()
+    expect(useVoiceAssistantStore.getState().turns.at(-1)?.content).toMatch(
+      /Computer use is off/i,
+    )
+
+    store.updatePrefs({ computerUseAllowed: true })
+    await store.submitUtterance('open Safari')
+    const pending = useVoiceAssistantStore.getState().pendingAction
+    expect(pending?.kind).toBe('local_app')
+    if (pending?.kind === 'local_app') {
+      expect(pending.action.appName).toBe('Safari')
+    }
   })
 
   it('mute toggles listening status without disabling always-on preference', () => {
