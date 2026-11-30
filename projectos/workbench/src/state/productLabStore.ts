@@ -518,6 +518,10 @@ interface ProductLabStore {
     }>
   }) => Promise<{ ok: boolean; sessionId?: string; message?: string }>
   toggleAcceptanceItem: (itemId: string, done: boolean) => Promise<void>
+  /** Add an ordinary editable checklist item (no acceptance checkbox by default). */
+  addAcceptanceItem: (text?: string) => Promise<void>
+  updateAcceptanceItemText: (itemId: string, text: string) => Promise<void>
+  removeAcceptanceItem: (itemId: string) => Promise<void>
   endLab: () => Promise<void>
   focusLabSurfaces: () => Promise<void>
 
@@ -1043,6 +1047,58 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       // Loop advance is best-effort from Lab Card.
     }
   },
+
+  addAcceptanceItem: async (text) => {
+    const session = get().activeSession()
+    if (!session || session.status === 'ended') return
+    const list = session.acceptanceChecklist ?? []
+    if (list.length >= 40) return
+    const raw = (text ?? '').replace(/\s+/g, ' ').trim()
+    const nextText = raw.slice(0, 500) || 'New item'
+    const nextList = [
+      ...list,
+      {
+        id: `acc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        text: nextText,
+        required: false,
+        done: false,
+      },
+    ]
+    let document = patchLabSession(get().document, session.id, {
+      acceptanceChecklist: nextList,
+    })
+    document = await persist(document)
+    set({ ...withDerived(document) })
+  },
+
+  updateAcceptanceItemText: async (itemId, text) => {
+    const session = get().activeSession()
+    if (!session?.acceptanceChecklist) return
+    const nextText = text.replace(/\s+/g, ' ').trim().slice(0, 500)
+    if (!nextText) return
+    const nextList = session.acceptanceChecklist.map((item) =>
+      item.id === itemId ? { ...item, text: nextText } : item,
+    )
+    let document = patchLabSession(get().document, session.id, {
+      acceptanceChecklist: nextList,
+    })
+    document = await persist(document)
+    set({ ...withDerived(document) })
+  },
+
+  removeAcceptanceItem: async (itemId) => {
+    const session = get().activeSession()
+    if (!session?.acceptanceChecklist) return
+    const nextList = session.acceptanceChecklist.filter(
+      (item) => item.id !== itemId,
+    )
+    let document = patchLabSession(get().document, session.id, {
+      acceptanceChecklist: nextList.length > 0 ? nextList : [],
+    })
+    document = await persist(document)
+    set({ ...withDerived(document) })
+  },
+
 
   beginReview: async () => {
     const session = get().activeSession()

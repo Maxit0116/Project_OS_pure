@@ -11,11 +11,13 @@
 | Right-edge hot zone (18px) | Hover reveals the Lab panel; leave panel + hot zone collapses after 280ms (unless pinned) |
 | Pin | Keeps the panel open while switching windows on the same desktop; session-ephemeral |
 | Unpin | Returns to hover-to-reveal |
+| Pointer hit-testing | Overlay stays click-through except over the edge/drawer (`setIgnoreMouseEvents` + `data-lab-desktop-hit`); panel clicks never pass through to the covered desktop |
+| Checklist | Add / edit / delete items by default; checkboxes only when acceptance or review is needed |
 | StencilLibrary | Same Overlay right edge — Lab and Stencil must not expand at once |
 
 ## Shared data source
 
-Workbench `productLabStore` is authoritative. `LabDesktopBridgeHost` publishes snapshots to the Overlay via `lab-desktop:*` IPC; Overlay mutations return as commands. Checks, notes, and findings stay in sync both ways.
+Workbench `productLabStore` is authoritative. `LabDesktopBridgeHost` publishes snapshots to the Overlay via `lab-desktop:*` IPC; Overlay mutations return as commands. Checklist edits, notes, and findings stay in sync both ways.
 
 ## macOS Space jump — reachable behavior (honest)
 

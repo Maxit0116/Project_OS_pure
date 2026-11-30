@@ -98,6 +98,15 @@ export default function LabDesktopBridgeHost() {
         case 'toggleAcceptanceItem':
           void store.toggleAcceptanceItem(command.itemId, command.done)
           break
+        case 'addAcceptanceItem':
+          void store.addAcceptanceItem(command.text)
+          break
+        case 'updateAcceptanceItemText':
+          void store.updateAcceptanceItemText(command.itemId, command.text)
+          break
+        case 'removeAcceptanceItem':
+          void store.removeAcceptanceItem(command.itemId)
+          break
         case 'dismissFinding':
           void store.dismissFinding(command.findingId)
           break

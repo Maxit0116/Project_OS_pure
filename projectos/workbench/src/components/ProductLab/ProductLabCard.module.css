@@ -60,6 +60,27 @@
   margin-top: 2px;
 }
 
+.checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.checklistRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.checklistField {
+  flex: 1;
+  min-width: 0;
+}
+
 .needList,
 .proposalList,
 .findingList {
