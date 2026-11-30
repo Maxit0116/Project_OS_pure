@@ -1,15 +1,28 @@
 import { dispatchCommandPalette } from '../../appMenu/commandPaletteController'
+import { isDesktopApp } from '../../data/clientMode'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import type { VoiceDevToolActionId } from './voiceAgentActions'
+import type { VoiceLocalAppAction } from './voiceLocalAppActions'
+import { sanitizeLocalAppName } from './voiceLocalAppActions'
 
 export type VoiceActionExecutionResult =
-  | { ok: true }
-  | { ok: false; reason: 'not_wired' | 'failed'; message?: string }
+  | { ok: true; detail?: string }
+  | {
+      ok: false
+      reason:
+        | 'not_wired'
+        | 'failed'
+        | 'not_desktop'
+        | 'platform_unsupported'
+        | 'permission_denied'
+        | 'invalid_target'
+      message?: string
+    }
 
 /**
- * Execute a phase-1 DevTool-internal action.
+ * Execute a DevTool-internal action (Phase 1).
  * Does not open AI Chat unless the action explicitly toggles the right panel
  * or creates a chat session (without forcing the panel open for new_chat_session).
  */
@@ -61,6 +74,87 @@ export async function executeVoiceDevToolAction(
       default:
         return { ok: false, reason: 'not_wired' }
     }
+  } catch (error) {
+    return {
+      ok: false,
+      reason: 'failed',
+      message: error instanceof Error ? error.message : String(error),
+    }
+  }
+}
+
+function localAppFailureMessage(error: string | undefined): {
+  reason: Exclude<VoiceActionExecutionResult, { ok: true }>['reason']
+  message: string
+} {
+  switch (error) {
+    case 'platform_unsupported':
+      return {
+        reason: 'platform_unsupported',
+        message:
+          'Opening other local apps is currently supported on the macOS desktop app only.',
+      }
+    case 'permission_denied':
+      return {
+        reason: 'permission_denied',
+        message:
+          'macOS blocked app activation. Grant Accessibility / Automation permission for Project OS, then try again.',
+      }
+    case 'no_target':
+      return {
+        reason: 'invalid_target',
+        message: 'No valid local app target was provided.',
+      }
+    case 'not_desktop':
+      return {
+        reason: 'not_desktop',
+        message:
+          'Local app control needs the Project OS desktop app (browser preview has no OS bridge).',
+      }
+    default:
+      return {
+        reason: 'failed',
+        message:
+          error?.trim() ||
+          'Could not open that app. It may be missing, renamed, or blocked by the OS.',
+      }
+  }
+}
+
+/**
+ * Phase 2: open/activate another local application after user confirmation.
+ * Honest about desktop/platform/permission limits — never fakes success.
+ */
+export async function executeVoiceLocalAppAction(
+  action: VoiceLocalAppAction,
+): Promise<VoiceActionExecutionResult> {
+  const appName = sanitizeLocalAppName(action.appName)
+  if (!appName) {
+    return {
+      ok: false,
+      reason: 'invalid_target',
+      message: 'That app name is not a safe local-app target.',
+    }
+  }
+
+  if (!isDesktopApp() || !window.projectOS?.shell?.openLocalApp) {
+    const failure = localAppFailureMessage('not_desktop')
+    return { ok: false, reason: failure.reason, message: failure.message }
+  }
+
+  try {
+    const result = await window.projectOS.shell.openLocalApp({
+      appName,
+      ...(action.bundleId ? { bundleId: action.bundleId } : {}),
+    })
+    if (result.ok) {
+      return {
+        ok: true,
+        detail: `Opened ${appName}${result.method ? ` (${result.method})` : ''}.`,
+      }
+    }
+    const failure = localAppFailureMessage(result.error)
+    return { ok: false, reason: failure.reason, message: failure.message }
   } catch (error) {
     return {
       ok: false,

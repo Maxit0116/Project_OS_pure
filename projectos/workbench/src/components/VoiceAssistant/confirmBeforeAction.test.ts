@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const executeVoiceDevToolAction = vi.fn(async () => ({ ok: true as const }))
+const executeVoiceLocalAppAction = vi.fn(async () => ({ ok: true as const }))
 
 vi.mock('../../state/workbenchStore', () => ({
   useWorkbenchStore: {
@@ -18,6 +19,7 @@ vi.mock('../../state/chatSessionStore', () => ({
 
 vi.mock('./executeVoiceAction', () => ({
   executeVoiceDevToolAction: (...args: unknown[]) => executeVoiceDevToolAction(...args),
+  executeVoiceLocalAppAction: (...args: unknown[]) => executeVoiceLocalAppAction(...args),
 }))
 
 import {
@@ -53,6 +55,7 @@ describe('confirm-before-DevTool-actions', () => {
     })
     resetVoiceAssistantStoreForTests()
     executeVoiceDevToolAction.mockClear()
+    executeVoiceLocalAppAction.mockClear()
   })
 
   afterEach(() => {
@@ -64,10 +67,13 @@ describe('confirm-before-DevTool-actions', () => {
     const store = useVoiceAssistantStore.getState()
     await store.submitUtterance('open settings')
     expect(executeVoiceDevToolAction).not.toHaveBeenCalled()
-    expect(useVoiceAssistantStore.getState().pendingAction?.action.id).toBe('open_settings')
+    const pending = useVoiceAssistantStore.getState().pendingAction
+    expect(pending?.kind).toBe('devtool')
+    expect(pending?.action.id).toBe('open_settings')
 
     await store.confirmPendingAction()
     expect(executeVoiceDevToolAction).toHaveBeenCalledWith('open_settings')
+    expect(executeVoiceLocalAppAction).not.toHaveBeenCalled()
     expect(useVoiceAssistantStore.getState().pendingAction).toBeNull()
   })
 

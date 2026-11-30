@@ -7,6 +7,7 @@ const togglePanel = vi.fn()
 const setSessionGraphOpen = vi.fn()
 const createSession = vi.fn(async () => 'chat_1')
 const dispatchCommandPalette = vi.fn()
+const openLocalApp = vi.fn(async () => ({ ok: true as const, method: 'open_bundle' }))
 
 vi.mock('../../state/workbenchStore', () => ({
   useWorkbenchStore: {
@@ -41,9 +42,18 @@ vi.mock('../../appMenu/commandPaletteController', () => ({
   dispatchCommandPalette,
 }))
 
+vi.mock('../../data/clientMode', () => ({
+  isDesktopApp: () => true,
+}))
+
 describe('executeVoiceDevToolAction', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.stubGlobal('window', {
+      projectOS: {
+        shell: { openLocalApp },
+      },
+    })
   })
 
   it('wires open_settings without opening AI Chat', async () => {
@@ -67,5 +77,49 @@ describe('executeVoiceDevToolAction', () => {
     expect(togglePanel).toHaveBeenCalled()
     await executeVoiceDevToolAction('open_session_graph')
     expect(setSessionGraphOpen).toHaveBeenCalledWith(true)
+  })
+})
+
+describe('executeVoiceLocalAppAction', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    openLocalApp.mockResolvedValue({ ok: true, method: 'open_bundle' })
+    vi.stubGlobal('window', {
+      projectOS: {
+        shell: { openLocalApp },
+      },
+    })
+  })
+
+  it('opens a local app via the desktop bridge', async () => {
+    const { executeVoiceLocalAppAction } = await import('./executeVoiceAction')
+    const result = await executeVoiceLocalAppAction({
+      id: 'open_local_app',
+      appName: 'Safari',
+      bundleId: 'com.apple.Safari',
+      labelKey: 'voiceAssistant.actions.openLocalApp',
+      displayName: 'Safari',
+    })
+    expect(result.ok).toBe(true)
+    expect(openLocalApp).toHaveBeenCalledWith({
+      appName: 'Safari',
+      bundleId: 'com.apple.Safari',
+    })
+  })
+
+  it('reports honest failure when the OS refuses', async () => {
+    openLocalApp.mockResolvedValueOnce({ ok: false, error: 'permission_denied' })
+    const { executeVoiceLocalAppAction } = await import('./executeVoiceAction')
+    const result = await executeVoiceLocalAppAction({
+      id: 'open_local_app',
+      appName: 'Safari',
+      labelKey: 'voiceAssistant.actions.openLocalApp',
+      displayName: 'Safari',
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.reason).toBe('permission_denied')
+      expect(result.message).toMatch(/Accessibility|Automation/i)
+    }
   })
 })

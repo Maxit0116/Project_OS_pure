@@ -166,7 +166,13 @@ export default function VoiceAssistantOverlay() {
 
         {pendingAction ? (
           <div className={styles.pending} data-voice-pending-action="">
-            <p className={styles.pendingText}>{ts('voiceAssistant.confirmAction')}</p>
+            <p className={styles.pendingText}>
+              {pendingAction.kind === 'local_app'
+                ? ts('voiceAssistant.confirmLocalAppAction', {
+                    app: pendingAction.action.displayName,
+                  })
+                : ts('voiceAssistant.confirmAction')}
+            </p>
             <div className={styles.pendingActions}>
               <Button
                 variant="primary"

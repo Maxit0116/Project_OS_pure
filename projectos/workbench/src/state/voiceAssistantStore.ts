@@ -12,9 +12,16 @@ import {
 import {
   matchVoiceDevToolAction,
   type VoiceDevToolAction,
-  type VoiceDevToolActionId,
 } from '../components/VoiceAssistant/voiceAgentActions'
-import { executeVoiceDevToolAction } from '../components/VoiceAssistant/executeVoiceAction'
+import {
+  isDisallowedLocalComputerUseIntent,
+  matchVoiceLocalAppAction,
+  type VoiceLocalAppAction,
+} from '../components/VoiceAssistant/voiceLocalAppActions'
+import {
+  executeVoiceDevToolAction,
+  executeVoiceLocalAppAction,
+} from '../components/VoiceAssistant/executeVoiceAction'
 import { useChatSessionStore } from './chatSessionStore'
 import { useWorkbenchStore } from './workbenchStore'
 
@@ -34,10 +41,9 @@ export interface VoiceTurn {
   timestamp: string
 }
 
-export interface PendingVoiceAction {
-  action: VoiceDevToolAction
-  utterance: string
-}
+export type PendingVoiceAction =
+  | { kind: 'devtool'; action: VoiceDevToolAction; utterance: string }
+  | { kind: 'local_app'; action: VoiceLocalAppAction; utterance: string }
 
 interface VoiceAssistantStore {
   prefs: VoiceAssistantPreferences
@@ -121,9 +127,17 @@ async function askLocalOrAgent(question: string): Promise<string> {
     }
   }
   return (
-    'I can help with Project OS DevTool. Try asking me to open Settings, ' +
-    'toggle the terminal, or show the function map. DevTool control requires ' +
-    'permission in Settings and a confirmation here.'
+    'I can help with Project OS DevTool and open other local apps on the desktop. ' +
+    'Try “open settings”, “toggle terminal”, or “open Safari”. Computer use requires ' +
+    'permission in Settings and a confirmation here. I will not send messages, make ' +
+    'purchases, or connect accounts.'
+  )
+}
+
+function computerUseDeniedTurn(): VoiceTurn {
+  return makeTurn(
+    'assistant',
+    'Computer use is off. Enable “Allow computer use” in Settings → Voice, then ask again. I will still confirm before running anything.',
   )
 }
 
@@ -253,24 +267,48 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
       pendingAction: null,
     }))
 
-    const action = matchVoiceDevToolAction(trimmed)
-    if (action) {
+    if (isDisallowedLocalComputerUseIntent(trimmed)) {
+      const refuse = makeTurn(
+        'assistant',
+        'I will not send messages, make purchases, or connect OAuth/SaaS accounts. I can open a local app or control Project OS DevTool after you confirm.',
+      )
+      set((state) => ({ turns: [...state.turns, refuse], busy: false }))
+      return
+    }
+
+    const devToolAction = matchVoiceDevToolAction(trimmed)
+    if (devToolAction) {
       const { prefs } = get()
       if (!prefs.computerUseAllowed) {
-        const deny = makeTurn(
-          'assistant',
-          'DevTool control is off. Enable “Allow DevTool control” in Settings → Voice, then ask again. I will still confirm before running anything.',
-        )
-        set((state) => ({ turns: [...state.turns, deny], busy: false }))
+        set((state) => ({ turns: [...state.turns, computerUseDeniedTurn()], busy: false }))
         return
       }
       const prompt = makeTurn(
         'assistant',
-        `I can run “${action.patterns[0] ?? action.id}” inside Project OS DevTool. Confirm to continue?`,
+        `I can run “${devToolAction.patterns[0] ?? devToolAction.id}” inside Project OS DevTool. Confirm to continue?`,
       )
       set((state) => ({
         turns: [...state.turns, prompt],
-        pendingAction: { action, utterance: trimmed },
+        pendingAction: { kind: 'devtool', action: devToolAction, utterance: trimmed },
+        busy: false,
+      }))
+      return
+    }
+
+    const localAppAction = matchVoiceLocalAppAction(trimmed)
+    if (localAppAction) {
+      const { prefs } = get()
+      if (!prefs.computerUseAllowed) {
+        set((state) => ({ turns: [...state.turns, computerUseDeniedTurn()], busy: false }))
+        return
+      }
+      const prompt = makeTurn(
+        'assistant',
+        `I can open the local app “${localAppAction.displayName}” on this Mac (desktop app). I only activate/open it — I will not type, click, send messages, or buy anything. Confirm to continue?`,
+      )
+      set((state) => ({
+        turns: [...state.turns, prompt],
+        pendingAction: { kind: 'local_app', action: localAppAction, utterance: trimmed },
         busy: false,
       }))
       return
@@ -296,17 +334,24 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
         pendingAction: null,
         turns: [
           ...get().turns,
-          makeTurn('system', 'DevTool control permission was revoked. Action cancelled.'),
+          makeTurn('system', 'Computer use permission was revoked. Action cancelled.'),
         ],
       })
       return
     }
 
     set({ busy: true })
-    const result = await executeVoiceDevToolAction(pending.action.id as VoiceDevToolActionId)
+    const result =
+      pending.kind === 'devtool'
+        ? await executeVoiceDevToolAction(pending.action.id)
+        : await executeVoiceLocalAppAction(pending.action)
+
     const message = result.ok
-      ? `Done: ${pending.action.id.replace(/_/g, ' ')}.`
+      ? pending.kind === 'local_app'
+        ? result.detail ?? `Opened ${pending.action.displayName}.`
+        : `Done: ${pending.action.id.replace(/_/g, ' ')}.`
       : `Could not run that action${result.message ? `: ${result.message}` : '.'}`
+
     set((state) => ({
       busy: false,
       pendingAction: null,

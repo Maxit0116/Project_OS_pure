@@ -4586,12 +4586,14 @@ const en = {
     title: 'Pure Voice',
     close: 'Close voice assistant',
     wakeHint: 'Say “{wakeWord}” or use your shortcut',
-    emptyHint: 'Ask a question or assign a simple DevTool task.',
+    emptyHint: 'Ask a question, assign a DevTool task, or open another local app.',
     placeholder: 'Talk or type a request…',
     send: 'Send',
     confirm: 'Confirm',
     cancel: 'Cancel',
     confirmAction: 'Confirm before this DevTool action runs.',
+    confirmLocalAppAction:
+      'Confirm before opening “{app}” on this Mac. Cancel leaves the system unchanged.',
     mute: 'Mute listening',
     unmute: 'Unmute listening',
     muteDesc: 'Pause wake-word spotting without turning always-on off.',
@@ -4621,9 +4623,9 @@ const en = {
     micUnsupported: 'This environment does not expose a microphone.',
     micUnknown: 'Microphone permission not requested yet.',
     listeningState: 'Listening state',
-    computerUse: 'Allow DevTool control',
+    computerUse: 'Allow computer use',
     computerUseDesc:
-      'When on, Pure Voice may operate Project OS DevTool functions after you confirm each action. Other apps on the machine are not controlled in this phase.',
+      'When on, Pure Voice may operate Project OS DevTool and open/activate other local apps after you confirm each action. It does not send messages, make purchases, or connect accounts. Local-app open currently requires the macOS desktop app; the OS may still ask for Accessibility/Automation permission.',
     syncToChat: 'Sync transcripts to AI Chat',
     syncToChatDesc:
       'Save voice turns into a background chat session without opening the chat sidebar.',
@@ -4640,6 +4642,7 @@ const en = {
       openSessionGraph: 'Open Session Graph',
       openLoopGraph: 'Open Loop Graph',
       newChatSession: 'New chat session',
+      openLocalApp: 'Open local app',
     },
   },
 }

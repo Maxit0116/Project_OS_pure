@@ -3,6 +3,7 @@ import { basename, extname, join } from 'node:path'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 
 import { MAP_IMAGE_MAX_BYTES } from '../../../contracts/map-content.js'
+import { activateMacHostApp } from './activateMacHostApp.js'
 import { assertAllowedExternalUrl } from './externalUrlPolicy.js'
 import { assertTrustedHostRenderer } from './ipcSenderTrust.js'
 import { parseCloneUrl, repositoryDirectoryName, runGitClone } from './cloneRepository.js'
@@ -138,6 +139,23 @@ export function registerShellIpc(): void {
     })
   })
 
+  /**
+   * Voice Phase 2: open/activate another local application after renderer
+   * confirm-before. macOS only via activateMacHostApp; never claims success
+   * when the OS refuses.
+   */
+  ipcMain.handle('shell:openLocalApp', async (event, input: unknown) => {
+    assertTrustedHostRenderer(event)
+    const parsed = parseOpenLocalAppInput(input)
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error }
+    }
+    return activateMacHostApp({
+      appName: parsed.appName,
+      bundleId: parsed.bundleId,
+    })
+  })
+
   ipcMain.handle('window:isFullScreen', (event) => {
     assertTrustedHostRenderer(event)
     const win = BrowserWindow.fromWebContents(event.sender)
@@ -160,6 +178,32 @@ function parseReferenceExtensions(input: unknown): string[] {
     .map((item) => item.replace(/^\./, '').toLowerCase())
     .filter((item) => /^[a-z0-9]{1,12}$/.test(item))
     .slice(0, 40)
+}
+
+const LOCAL_APP_NAME_SAFE = /^[\p{L}\p{N}][\p{L}\p{N} .+\-()]{0,62}$/u
+const LOCAL_BUNDLE_ID_SAFE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,127}$/
+
+function parseOpenLocalAppInput(input: unknown):
+  | { ok: true; appName: string; bundleId: string | null }
+  | { ok: false; error: string } {
+  if (!input || typeof input !== 'object') {
+    return { ok: false, error: 'no_target' }
+  }
+  const record = input as { appName?: unknown; bundleId?: unknown }
+  const rawName = typeof record.appName === 'string' ? record.appName.trim().replace(/\s+/g, ' ') : ''
+  if (!rawName || rawName.length > 64 || !LOCAL_APP_NAME_SAFE.test(rawName)) {
+    return { ok: false, error: 'no_target' }
+  }
+  const rawBundle =
+    typeof record.bundleId === 'string' ? record.bundleId.trim() : ''
+  if (rawBundle && !LOCAL_BUNDLE_ID_SAFE.test(rawBundle)) {
+    return { ok: false, error: 'no_target' }
+  }
+  return {
+    ok: true,
+    appName: rawName,
+    bundleId: rawBundle || null,
+  }
 }
 
 function readUserPickedImage(absolutePath: string):
