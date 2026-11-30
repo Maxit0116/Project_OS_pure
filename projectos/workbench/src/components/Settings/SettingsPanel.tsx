@@ -6,6 +6,7 @@ import {
   FileText,
   GitBranch,
   Languages,
+  Mic,
   Palette,
   Plug,
   Search,
@@ -34,6 +35,7 @@ import SpatialPinSettingsSection from './SpatialPinSettingsSection'
 import TeamGithubSection from './TeamGithubSection'
 import VerificationSettingsSection from './VerificationSettingsSection'
 import ThemeSettingsSection from './ThemeSettingsSection'
+import VoiceSettingsSection from './VoiceSettingsSection'
 import styles from './SettingsPanel.module.css'
 
 export type SettingsView =
@@ -41,6 +43,7 @@ export type SettingsView =
   | 'theme'
   | 'notifications'
   | 'general'
+  | 'voice'
   | 'project'
   | 'models'
   | 'agents'
@@ -55,6 +58,7 @@ const SETTINGS_VIEWS = new Set<string>([
   'theme',
   'notifications',
   'general',
+  'voice',
   'project',
   'models',
   'agents',
@@ -86,6 +90,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'project', labelKey: 'settings.projectDescriptionTitle', icon: FileText },
       { id: 'general', labelKey: 'settings.tabs.general', icon: Settings2 },
+      { id: 'voice', labelKey: 'settings.tabs.voice', icon: Mic },
       { id: 'language', labelKey: 'settings.language', icon: Languages },
       { id: 'theme', labelKey: 'settings.theme', icon: Palette },
       { id: 'notifications', labelKey: 'settings.tabs.notifications', icon: Bell },
@@ -260,6 +265,7 @@ export default function SettingsPanel() {
           <div className={styles.detailBody}>
             {view === 'project' && <ProjectDescriptionSection />}
             {view === 'general' && <GeneralSettingsSection />}
+            {view === 'voice' && <VoiceSettingsSection />}
             {view === 'language' && <LanguageSettingsSection />}
             {view === 'theme' && <ThemeSettingsSection />}
             {view === 'notifications' && <NotificationSettingsSection />}
