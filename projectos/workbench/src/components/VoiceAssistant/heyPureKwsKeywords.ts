@@ -7,12 +7,13 @@ import { DEFAULT_VOICE_WAKE_WORD } from '../../preferences/voiceAssistant'
  *
  * Tokens come from SentencePiece on the upstream `bpe.model` for the phrase
  * "HEY PURE" (uppercase, matching sherpa's English KWS convention):
- *   primary:     ▁HE Y ▁P URE
- *   alternative: ▁HEY ▁P URE  (single-token "HEY" in some BPE vocabularies)
+ *   ▁HE Y ▁P URE
  *
- * Two matches entries so the engine accepts both tokenisations. This covers the
- * natural "hey, pure" pronunciation with a brief pause between the two words —
- * the acoustic gap resets the BPE path, and the alternative entry re-anchors it.
+ * Only register token sequences that exist in the vendored GigaSpeech
+ * `tokens.txt`. `@sherpaw/kws` `encodeKeywords` throws
+ * `Invalid or unknown keyword token: …` if any match token is missing, which
+ * aborts `createKeywordSpotter` entirely — so an invalid alternative entry
+ * would prevent the valid path from loading.
  *
  * Score/threshold follow sherpa KWS defaults used in upstream examples
  * (boost 1.5, trigger threshold 0.25).
@@ -27,12 +28,6 @@ export const HEY_PURE_KWS_KEYWORDS: readonly KeywordEntry[] = [
     matches: [
       {
         tokens: ['▁HE', 'Y', '▁P', 'URE'],
-        score: 1.5,
-        threshold: 0.25,
-      },
-      // Alternative: "HEY" as a single BPE token (common in GigaSpeech vocab).
-      {
-        tokens: ['▁HEY', '▁P', 'URE'],
         score: 1.5,
         threshold: 0.25,
       },
