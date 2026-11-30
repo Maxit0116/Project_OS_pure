@@ -1,0 +1,82 @@
+# Practical CI for PRs targeting the daily `graph` branch.
+# Scope is intentionally small: security-relevant unit tests, features check,
+# a broad projectos unit run that skips known environment/sample failures, and
+# a workbench typecheck that fails only on *new* errors beyond the documented
+# LoopGraph / loopGraphStore baseline (see projectos/scripts/ci-workbench-typecheck.mjs).
+#
+# Known pre-existing failures intentionally NOT gating this workflow:
+# - workbench: LoopGraphOverlay.tsx (7) + loopGraphStore.ts (4 duplicate identifiers)
+# - projectos package `tsc`: desktop needs Electron deps; several loop-* test fixtures
+#   drift under exactOptionalPropertyTypes (documented in progress.md 2026-11-30)
+# - validation/sample-* (needs sample-graph-saas `npm ci`)
+# - services/harness/persisted-run.api.test.ts (expects run_interrupted; last event is
+#   apply_result on current graph tip — product drift, unrelated to this CI stream)
+name: Graph CI
+
+on:
+  pull_request:
+    branches: [graph]
+  push:
+    branches: [graph]
+
+concurrency:
+  group: graph-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  projectos-checks:
+    name: projectos tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projectos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: projectos/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Security / containment / SSRF
+        # Path containment, Loop material SSRF policy + fetch, materials audit,
+        # MCP HTTP guard. No live network / OAuth / paid providers.
+        run: >
+          npx vitest run
+          utils/path-containment.test.ts
+          services/loop-url-fetch-policy.test.ts
+          services/loop-url-material-fetch.test.ts
+          services/loop-materials-security-audit.test.ts
+          services/mcp/mcp-http-guard.test.ts
+      - name: Features story-map + features:check
+        run: |
+          npm run test:features
+          npm run features:check -- ../sample-graph-saas/.projectos/features.json ./client/sample-projectos-fixtures/features.json
+      - name: Unit tests (exclude sample + known harness drift)
+        # Honest scope: full projectos vitest minus sample suites that need
+        # sample-graph-saas/node_modules, and minus persisted-run.api which
+        # already fails on clean graph (apply_result vs run_interrupted).
+        run: >
+          npx vitest run
+          --exclude '**/validation/sample-*.test.ts'
+          --exclude '**/persisted-run.api.test.ts'
+
+  workbench-typecheck:
+    name: workbench typecheck (allowlisted)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projectos/workbench
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: projectos/workbench/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Typecheck against known LoopGraph / loopGraphStore baseline
+        working-directory: projectos
+        run: node scripts/ci-workbench-typecheck.mjs

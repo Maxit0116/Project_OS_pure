@@ -12,6 +12,10 @@ Verification tally: **18 confirmed · 2 plausible · 3 refuted · 2 mitigated** 
 
 ---
 
+## Status note (2026-11-30) — do not treat narrative sections below as a live defect list
+
+This register drifted relative to `graph`. Stream D re-checked only path containment, IPC sender/`openExternal`, design-preview measurement, and connector/material SSRF against tip `35b56f75`: CR-1-style `deleteMapAsset` / map-image / `getFileContent` containment and IPC sender/`openExternal` allowlisting are present; the design-preview measurement subsystem is absent from the tree; material URL classify had a remaining **IPv6-literal bracket** SSRF gap (fixed with tests in `loop-url-fetch-policy.ts`). Other narrative entries below were not re-audited.
+
 ## ✅ Resolution status (2026-07-21) — register fully resolved
 
 Every confirmed/plausible finding has been fixed (Codex-implemented, Claude-reviewed, gate-green) and committed on branch `backend` across commits `ed51cb3 … 487bd4c`. Final state: forced-real suite **933/933**, sample-app `tsc --noEmit` **0 errors**, core/workbench/desktop typecheck+build pass, fixture mirrors byte-identical.

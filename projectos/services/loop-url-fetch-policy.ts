@@ -36,12 +36,23 @@ function isPrivateOrLocalIp(ip: string): boolean {
   }
   if (version === 6) {
     const normalized = ip.toLowerCase();
-    if (normalized === "::1") return true;
+    if (normalized === "::1" || normalized === "::") return true;
     if (normalized.startsWith("fc") || normalized.startsWith("fd")) return true; // ULA
     if (normalized.startsWith("fe80")) return true; // link-local
     if (normalized.startsWith("::ffff:")) {
-      const v4 = normalized.slice("::ffff:".length);
-      return isPrivateOrLocalIp(v4);
+      // IPv4-mapped IPv6. The URL/host parser may compress the trailing octets
+      // into hex groups (e.g. ::ffff:7f00:1 for 127.0.0.1), so handle both.
+      const rest = normalized.slice("::ffff:".length);
+      if (isIP(rest) === 4) return isPrivateOrLocalIp(rest);
+      const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(rest);
+      if (hex) {
+        const hi = Number.parseInt(hex[1]!, 16);
+        const lo = Number.parseInt(hex[2]!, 16);
+        return isPrivateOrLocalIp(
+          `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`,
+        );
+      }
+      return true; // unrecognized mapped form — fail closed
     }
     return false;
   }
@@ -86,7 +97,12 @@ export function classifyLoopMaterialUrl(
       message: `Host ${host} denied by SSRF policy`,
     };
   }
-  if (isIP(host) && isPrivateOrLocalIp(host)) {
+  // IPv6 literals arrive bracketed (e.g. "[::1]"); strip them so isIP/classify
+  // sees the address. Without this, every IPv6 literal (incl. loopback and
+  // IPv4-mapped loopback) slips past this policy layer.
+  const ipCandidate =
+    host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  if (isIP(ipCandidate) && isPrivateOrLocalIp(ipCandidate)) {
     return {
       ok: false,
       code: "ssrf_denied",
