@@ -23,6 +23,12 @@ export interface GrowingWindowOptions {
   /** Preferred PCM sample rate for the AudioContext tap. Default 16000 Hz. */
   tapSampleRate?: number
   /**
+   * Post-wake preroll audio (already resampled to 16 kHz) captured by KWS during
+   * the wake→dictation handoff. Prepended to every transcription window so the
+   * command spoken right after "Hey Pure" is not lost before the live tap starts.
+   */
+  prerollSamples16k?: Float32Array
+  /**
    * Injected for tests — replaces createPcmTap.
    * Must call onFrame with (samples, sampleRate) repeatedly, then call stop().
    */
@@ -95,6 +101,10 @@ export function createGrowingWindowDictationSession(
 ): WhisperDictationHandle {
   const windowMs = options.windowMs ?? 1500
   const maxBufferMs = options.maxBufferMs ?? 29000
+  const seed16k =
+    options.prerollSamples16k && options.prerollSamples16k.length > 0
+      ? options.prerollSamples16k
+      : null
   const tapImpl = options.createTap ?? createPcmTap
   const transcribeImpl = options.transcribeAudio ?? transcribeRawAudio
   const setIntervalFn = options.setIntervalFn ?? setInterval
@@ -169,11 +179,20 @@ export function createGrowingWindowDictationSession(
       return
     }
 
-    if (nativeChunks.length === 0 || totalNativeSamples === 0) return
+    // Nothing to decode unless we have live audio or a wake preroll to seed from.
+    if ((nativeChunks.length === 0 || totalNativeSamples === 0) && !seed16k) return
 
-    // Merge native-rate chunks and resample to 16 kHz.
+    // Merge native-rate chunks, resample to 16 kHz, and prepend any wake preroll
+    // so Whisper sees the command from right after "Hey Pure".
     const native = concatFloat32(nativeChunks)
-    const audio16k = resampleTo16k(native, nativeSampleRate)
+    const resampled = resampleTo16k(native, nativeSampleRate)
+    let audio16k = seed16k ? concatFloat32([seed16k, resampled]) : resampled
+
+    // Keep the combined (preroll + live) buffer within Whisper's context window.
+    const maxSamples16k = Math.ceil((maxBufferMs / 1000) * 16000)
+    if (audio16k.length > maxSamples16k) {
+      audio16k = audio16k.subarray(audio16k.length - maxSamples16k)
+    }
 
     if (audio16k.length < MIN_SAMPLES_16K) return
 

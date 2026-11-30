@@ -235,6 +235,65 @@ describe('createGrowingWindowDictationSession', () => {
     handle.stop()
   })
 
+  it('prepends preroll samples to the transcribed audio window', async () => {
+    const { createTap, pump } = controllableTap(16000)
+    const { set, tick } = fakeIntervalEnv()
+    const seen: number[] = []
+
+    // 0.5 s of preroll at 16k (8000 samples) captured during the wake handoff.
+    const preroll = new Float32Array(8000).fill(0.4)
+
+    const handle = createGrowingWindowDictationSession(
+      fakeStream(true),
+      { onTranscript: vi.fn() },
+      {
+        createTap,
+        prerollSamples16k: preroll,
+        transcribeAudio: async (audio) => {
+          seen.push(audio.length)
+          return 'open my notes'
+        },
+        setIntervalFn: set,
+        clearIntervalFn: vi.fn(),
+      },
+    )
+
+    // 1 s of live audio (16000 samples).
+    pump(new Float32Array(16000).fill(0.1))
+    tick()
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(0))
+    // Window = preroll (8000) + live (16000).
+    expect(seen[0]).toBe(24000)
+
+    handle.stop()
+  })
+
+  it('transcribes preroll even before any live frame arrives', async () => {
+    const { createTap } = controllableTap(16000)
+    const { set, tick } = fakeIntervalEnv()
+    const onTranscript = vi.fn()
+
+    // Preroll alone exceeds MIN_SAMPLES_16K, so the first window can decode it.
+    const preroll = new Float32Array(8000).fill(0.4)
+
+    const handle = createGrowingWindowDictationSession(
+      fakeStream(true),
+      { onTranscript },
+      {
+        createTap,
+        prerollSamples16k: preroll,
+        transcribeAudio: async () => 'hey there',
+        setIntervalFn: set,
+        clearIntervalFn: vi.fn(),
+      },
+    )
+
+    tick() // no live frames pumped yet
+    await vi.waitFor(() => expect(onTranscript).toHaveBeenCalledWith('hey there'))
+
+    handle.stop()
+  })
+
   it('reports model_failed and stops when transcription returns a fatal error', async () => {
     const { createTap, pump } = controllableTap(16000)
     const { set, tick } = fakeIntervalEnv()
