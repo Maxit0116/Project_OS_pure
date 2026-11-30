@@ -189,4 +189,64 @@ describe('openSessionAtPendingConfirmation', () => {
       id: 'intent_wait',
     })
   })
+
+  it('refuses a stale awaiting_review session with flag-only snapshot (no real card)', async () => {
+    useWorkbenchStore.setState({
+      client: clientFor({
+        chat_stale: record(
+          'chat_stale',
+          {
+            // Stale boolean without a real PromptRefinement payload.
+            hasPendingRefinement: true,
+            flowStatus: 'awaiting_review',
+          },
+          'awaiting_review',
+        ),
+      }),
+    })
+
+    const before = useChatSessionStore.getState().activeSessionId
+    const ok = await useChatSessionStore
+      .getState()
+      .openSessionAtPendingConfirmation('chat_stale')
+
+    expect(ok).toBe(false)
+    expect(useChatSessionStore.getState().activeSessionId).toBe(before)
+    expect(useChatSessionStore.getState().pendingRevealConfirmTarget).toBeNull()
+    expect(useWorkbenchStore.getState().rightPanelTab).toBe('files')
+  })
+
+  it('refuses after hydrate when live Chat lost the peeked card (out of sync)', async () => {
+    const client = clientFor({
+      chat_desync: record(
+        'chat_desync',
+        { pendingIntent: draftIntent, flowStatus: 'awaiting_review' },
+        'awaiting_review',
+      ),
+    })
+    // First getChatSession (peek) returns the intent; switchSession hydrate returns empty.
+    let getCalls = 0
+    client.getChatSession = vi.fn(async () => {
+      getCalls += 1
+      if (getCalls === 1) {
+        return record(
+          'chat_desync',
+          { pendingIntent: draftIntent, flowStatus: 'awaiting_review' },
+          'awaiting_review',
+        )
+      }
+      return record('chat_desync', { flowStatus: 'idle' }, 'idle')
+    })
+    useWorkbenchStore.setState({ client })
+
+    const beforeTab = useWorkbenchStore.getState().rightPanelTab
+    const ok = await useChatSessionStore
+      .getState()
+      .openSessionAtPendingConfirmation('chat_desync')
+
+    expect(ok).toBe(false)
+    expect(useChatSessionStore.getState().pendingRevealConfirmTarget).toBeNull()
+    // Fail closed: do not open Chat when live hydrate has no real card.
+    expect(useWorkbenchStore.getState().rightPanelTab).toBe(beforeTab)
+  })
 })
