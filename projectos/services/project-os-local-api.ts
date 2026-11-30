@@ -1309,6 +1309,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       ...(options.auditDirectory ? { auditDirectory: options.auditDirectory } : {}),
       ...(options.pipelineBudget ? { pipelineBudget: options.pipelineBudget } : {}),
       createDecisionStore: (workspace) => this.durableRunStateFor(workspace),
+      assembleNodeContext: (workspace, nodeId, responseLanguage) =>
+        this.assembleNodeLocalContext(workspace, nodeId, responseLanguage),
     });
   }
 

@@ -67,6 +67,10 @@ export type {
   RunSandboxedCommandResult,
 } from "./shell-sandbox.js";
 export {
+  projectNodeContextForTask,
+  summarizeProjectedNodeConsultation,
+} from "./host-node-context.js";
+export {
   assertToolAllowed,
   evaluateToolCall,
   harnessToolNameFromAgentTool,
