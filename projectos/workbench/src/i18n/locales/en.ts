@@ -1377,10 +1377,20 @@ const en = {
       agentRecoveryCta: 'Fix with agent',
       agentRecoveryStarted:
         'Agent is cleaning the working tree so GitHub Graph can continue…',
+      agentRecoveryPropose:
+        'Repair agent proposes how to clear uncommitted changes. Confirm before any git mutation.',
+      agentRecoveryOptions: 'Repair options',
+      agentRecoveryStash: 'Stash',
+      agentRecoveryCommit: 'Commit',
+      agentRecoveryRecommended: 'recommended',
+      agentRecoveryConfirm: 'Confirm',
+      agentRecoveryCancel: 'Cancel',
+      agentRecoveryCancelled: 'Repair cancelled. Working tree left unchanged.',
+      agentRecoveryExecuting: 'Applying the confirmed repair plan…',
       agentRecoveryRunning:
         'Agent is fixing the git blocker — GitHub Graph will retry when the tree is clean.',
       agentRecoveryDone: 'Working tree is clean. Retrying the blocked action…',
-      agentRecoveryFailed: 'Could not start the recovery agent.',
+      agentRecoveryFailed: 'Could not complete the recovery agent.',
       agentRecoveryDismiss: 'Dismiss',
       fetch: 'Fetch',
       openRemote: 'Open on GitHub',

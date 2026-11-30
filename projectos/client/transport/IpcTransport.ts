@@ -344,6 +344,20 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("checkoutWorkspaceBranch", projectId, branch);
   }
 
+  stashWorkspaceChanges(
+    projectId: string,
+    input: { message?: string } = {},
+  ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    return this.invoke("stashWorkspaceChanges", projectId, input);
+  }
+
+  commitWorkspaceChanges(
+    projectId: string,
+    input: { message: string },
+  ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    return this.invoke("commitWorkspaceChanges", projectId, input);
+  }
+
   createWorkspaceBranch(
     projectId: string,
     input: {
