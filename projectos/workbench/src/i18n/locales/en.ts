@@ -4621,6 +4621,23 @@ const en = {
     statusUnavailable:
       'Wake-word spotting unavailable — grant Microphone in System Settings, then re-enable always-on.',
     statusConversation: 'Conversation active',
+    statusDictating: 'Listening to you…',
+    statusDictationPreparing: 'Starting voice input…',
+    statusDictationUnavailable:
+      'Voice dictation unavailable — grant Microphone, or on-device speech models failed to load.',
+    imDone: 'I’m done',
+    organizeBeforeConfirm: 'Organize into confirm card',
+    organizeBeforeConfirmDesc:
+      'After you finish speaking, Pure organizes your request into a short checklist card. Work runs only after you confirm. Off by default — with it off, speech stays in the input until you tap Send.',
+    organizeGenerating: 'Organizing your request…',
+    organizeNoModel:
+      'No in-app model is configured, so Pure cannot organize a card. Type or speak your request and use Send, or configure a model in Settings.',
+    organizeFailed: 'Could not organize that request into a card. You can edit the text and try again.',
+    organizeEmpty: 'Nothing to organize yet — speak or type a request first.',
+    confirmOrganize: 'Confirm & run',
+    cancelOrganize: 'Dismiss card',
+    updateOrganizeCard: 'Update card',
+    organizeFromDraft: 'Organize',
     settingsGroupInvoke: 'Invoke',
     settingsGroupListening: 'Always-on listening',
     settingsGroupAgent: 'Agent',

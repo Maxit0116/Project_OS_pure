@@ -233,6 +233,12 @@ export default function VoiceSettingsSection() {
           onChange={(checked) => updatePrefs({ computerUseAllowed: checked })}
         />
         <PresentationModeToggle
+          checked={prefs.organizeBeforeConfirm}
+          label={ts('voiceAssistant.organizeBeforeConfirm')}
+          description={ts('voiceAssistant.organizeBeforeConfirmDesc')}
+          onChange={(checked) => updatePrefs({ organizeBeforeConfirm: checked })}
+        />
+        <PresentationModeToggle
           checked={prefs.syncToChat}
           label={ts('voiceAssistant.syncToChat')}
           description={ts('voiceAssistant.syncToChatDesc')}

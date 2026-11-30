@@ -4557,6 +4557,23 @@ const zh = {
     statusUnavailable:
       '唤醒词监听不可用 — 请在系统设置中授予麦克风权限，然后重新开启常开监听。',
     statusConversation: '对话中',
+    statusDictating: '正在听你说…',
+    statusDictationPreparing: '正在开始语音输入…',
+    statusDictationUnavailable:
+      '语音听写不可用 — 请授予麦克风权限，或检查本地语音模型是否加载失败。',
+    imDone: '我说完了',
+    organizeBeforeConfirm: '整理为确认卡片',
+    organizeBeforeConfirmDesc:
+      '说完后，Pure 会把请求整理成简短清单卡片，确认后才执行。默认关闭；关闭时语音内容留在输入框，需点发送。',
+    organizeGenerating: '正在整理你的请求…',
+    organizeNoModel:
+      '未配置应用内模型，无法生成整理卡片。请直接输入或语音后点发送，或在设置中配置模型。',
+    organizeFailed: '无法将请求整理为卡片。你可以修改文字后重试。',
+    organizeEmpty: '还没有可整理的内容 — 请先说话或输入请求。',
+    confirmOrganize: '确认并执行',
+    cancelOrganize: '关闭卡片',
+    updateOrganizeCard: '更新卡片',
+    organizeFromDraft: '整理',
     settingsGroupInvoke: '唤起',
     settingsGroupListening: '常开监听',
     settingsGroupAgent: 'Agent',

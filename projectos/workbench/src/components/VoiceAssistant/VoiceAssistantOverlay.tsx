@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { Mic, MicOff, Square, X } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
@@ -7,6 +7,7 @@ import {
   registerOverlay,
 } from '../overlays/overlayStack'
 import Button from '../ui/Button'
+import { finishVoiceDictationNow } from './useVoiceDictation'
 import styles from './VoiceAssistantOverlay.module.css'
 
 export default function VoiceAssistantOverlay() {
@@ -14,17 +15,23 @@ export default function VoiceAssistantOverlay() {
   const open = useVoiceAssistantStore((s) => s.overlayOpen)
   const turns = useVoiceAssistantStore((s) => s.turns)
   const pendingAction = useVoiceAssistantStore((s) => s.pendingAction)
+  const pendingOrganize = useVoiceAssistantStore((s) => s.pendingOrganize)
+  const composerDraft = useVoiceAssistantStore((s) => s.composerDraft)
+  const dictationPhase = useVoiceAssistantStore((s) => s.dictationPhase)
   const busy = useVoiceAssistantStore((s) => s.busy)
   const prefs = useVoiceAssistantStore((s) => s.prefs)
   const listeningStatus = useVoiceAssistantStore((s) => s.listeningStatus)
   const closeOverlay = useVoiceAssistantStore((s) => s.closeOverlay)
-  const submitUtterance = useVoiceAssistantStore((s) => s.submitUtterance)
+  const setComposerDraft = useVoiceAssistantStore((s) => s.setComposerDraft)
+  const sendComposerDraft = useVoiceAssistantStore((s) => s.sendComposerDraft)
   const confirmPendingAction = useVoiceAssistantStore((s) => s.confirmPendingAction)
   const cancelPendingAction = useVoiceAssistantStore((s) => s.cancelPendingAction)
+  const confirmOrganizeCard = useVoiceAssistantStore((s) => s.confirmOrganizeCard)
+  const cancelOrganizeCard = useVoiceAssistantStore((s) => s.cancelOrganizeCard)
+  const regenerateOrganizeCard = useVoiceAssistantStore((s) => s.regenerateOrganizeCard)
   const setMuted = useVoiceAssistantStore((s) => s.setMuted)
   const stopAlwaysOnListening = useVoiceAssistantStore((s) => s.stopAlwaysOnListening)
 
-  const [draft, setDraft] = useState('')
   const inputRef = useRef<HTMLInputElement>(null)
   const turnsRef = useRef<HTMLDivElement>(null)
   const overlayTokenRef = useRef(Symbol('voice-assistant'))
@@ -53,37 +60,61 @@ export default function VoiceAssistantOverlay() {
     const el = turnsRef.current
     if (!el) return
     el.scrollTop = el.scrollHeight
-  }, [turns, pendingAction])
+  }, [turns, pendingAction, pendingOrganize])
 
   if (!open) return null
 
   const statusLabel =
-    listeningStatus === 'listening'
-      ? ts('voiceAssistant.statusListening')
-      : listeningStatus === 'muted'
-        ? ts('voiceAssistant.statusMuted')
-        : listeningStatus === 'permission_needed'
-          ? ts('voiceAssistant.statusNeedMic')
-          : listeningStatus === 'preparing'
-            ? ts('voiceAssistant.statusPreparing')
-            : listeningStatus === 'unavailable'
-              ? ts('voiceAssistant.statusUnavailable')
-              : listeningStatus === 'conversation'
-                ? ts('voiceAssistant.statusConversation')
-                : ts('voiceAssistant.statusOff')
+    dictationPhase === 'listening'
+      ? ts('voiceAssistant.statusDictating')
+      : dictationPhase === 'starting'
+        ? ts('voiceAssistant.statusDictationPreparing')
+        : dictationPhase === 'unavailable'
+          ? ts('voiceAssistant.statusDictationUnavailable')
+          : listeningStatus === 'listening'
+            ? ts('voiceAssistant.statusListening')
+            : listeningStatus === 'muted'
+              ? ts('voiceAssistant.statusMuted')
+              : listeningStatus === 'permission_needed'
+                ? ts('voiceAssistant.statusNeedMic')
+                : listeningStatus === 'preparing'
+                  ? ts('voiceAssistant.statusPreparing')
+                  : listeningStatus === 'unavailable'
+                    ? ts('voiceAssistant.statusUnavailable')
+                    : listeningStatus === 'conversation'
+                      ? ts('voiceAssistant.statusConversation')
+                      : ts('voiceAssistant.statusOff')
 
   const statusDotClass =
-    listeningStatus === 'listening'
+    dictationPhase === 'listening' || listeningStatus === 'listening'
       ? styles.statusDotListening
       : listeningStatus === 'muted'
         ? styles.statusDotMuted
         : styles.statusDotOff
 
-  const onSubmit = () => {
-    const text = draft.trim()
-    if (!text || busy) return
-    setDraft('')
-    void submitUtterance(text)
+  const primaryComposerAction = () => {
+    if (prefs.organizeBeforeConfirm && pendingOrganize?.status === 'ready') {
+      void regenerateOrganizeCard()
+      return
+    }
+    void sendComposerDraft()
+  }
+
+  const composerButtonLabel = prefs.organizeBeforeConfirm
+    ? pendingOrganize?.status === 'ready'
+      ? ts('voiceAssistant.updateOrganizeCard')
+      : ts('voiceAssistant.organizeFromDraft')
+    : ts('voiceAssistant.send')
+
+  const organizeErrorLabel = (error: string): string => {
+    switch (error) {
+      case 'no_model':
+        return ts('voiceAssistant.organizeNoModel')
+      case 'empty':
+        return ts('voiceAssistant.organizeEmpty')
+      default:
+        return ts('voiceAssistant.organizeFailed')
+    }
   }
 
   return (
@@ -98,7 +129,9 @@ export default function VoiceAssistantOverlay() {
           <div className={styles.brand}>
             <span
               className={`${styles.brandMark} ${
-                listeningStatus === 'listening' || listeningStatus === 'conversation'
+                dictationPhase === 'listening' ||
+                listeningStatus === 'listening' ||
+                listeningStatus === 'conversation'
                   ? styles.brandMarkListening
                   : ''
               }`}
@@ -168,6 +201,43 @@ export default function VoiceAssistantOverlay() {
           )}
         </div>
 
+        {pendingOrganize ? (
+          <div className={styles.organize} data-voice-organize-card="">
+            {pendingOrganize.status === 'generating' ? (
+              <p className={styles.organizeText}>{ts('voiceAssistant.organizeGenerating')}</p>
+            ) : pendingOrganize.status === 'error' ? (
+              <p className={styles.organizeText}>{organizeErrorLabel(pendingOrganize.error)}</p>
+            ) : (
+              <>
+                <p className={styles.organizeSummary}>{pendingOrganize.card.summary}</p>
+                <ul className={styles.organizeChecklist}>
+                  {pendingOrganize.card.checklist.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+                <div className={styles.pendingActions}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => void confirmOrganizeCard()}
+                  >
+                    {ts('voiceAssistant.confirmOrganize')}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => cancelOrganizeCard()}
+                  >
+                    {ts('voiceAssistant.cancelOrganize')}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
+        ) : null}
+
         {pendingAction ? (
           <div className={styles.pending} data-voice-pending-action="">
             <p className={styles.pendingText}>
@@ -202,20 +272,33 @@ export default function VoiceAssistantOverlay() {
           <input
             ref={inputRef}
             className={styles.input}
-            value={draft}
+            value={composerDraft}
             placeholder={ts('voiceAssistant.placeholder')}
             aria-label={ts('voiceAssistant.placeholder')}
             disabled={busy}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => setComposerDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
-                onSubmit()
+                primaryComposerAction()
               }
             }}
           />
-          <Button variant="primary" size="sm" disabled={busy || !draft.trim()} onClick={onSubmit}>
-            {ts('voiceAssistant.send')}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || dictationPhase === 'unavailable'}
+            onClick={() => finishVoiceDictationNow()}
+          >
+            {ts('voiceAssistant.imDone')}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={busy || !composerDraft.trim()}
+            onClick={primaryComposerAction}
+          >
+            {composerButtonLabel}
           </Button>
         </div>
 

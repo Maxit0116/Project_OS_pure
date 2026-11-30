@@ -34,3 +34,24 @@ export function shouldPreferDesktopKws(options: {
 }): boolean {
   return options.isDesktopApp && options.isLocalKwsAvailable
 }
+
+/**
+ * Always-on KWS / Web Speech must pause while the conversation overlay is open
+ * so post-wake Whisper dictation can use the held mic without fighting the spotter.
+ * Resume when the overlay closes (and always-on is still enabled).
+ */
+export function shouldRunWakeSpotter(options: {
+  alwaysOn: boolean
+  muted: boolean
+  overlayOpen: boolean
+  micGranted: boolean
+  spotterAvailable: boolean
+}): boolean {
+  return (
+    options.alwaysOn &&
+    !options.muted &&
+    !options.overlayOpen &&
+    options.micGranted &&
+    options.spotterAvailable
+  )
+}

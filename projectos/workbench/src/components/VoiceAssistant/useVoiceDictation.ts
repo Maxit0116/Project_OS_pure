@@ -1,0 +1,170 @@
+import { useEffect, useRef } from 'react'
+import { isLocalWhisperAvailable, transcribeBlobLocally } from '../ChatPanel/voice/localWhisperTranscribe'
+import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
+import {
+  createWhisperDictationSession,
+  type WhisperDictationHandle,
+} from './createWhisperDictationSession'
+import {
+  acquireHeldMicStream,
+  hasLiveHeldMicStream,
+  releaseHeldMicStream,
+} from './heldMicStream'
+
+let activeFinishNow: (() => void) | null = null
+
+/** Explicit “I’m done” / 「我说完了」 from the overlay. */
+export function finishVoiceDictationNow(): void {
+  if (activeFinishNow) {
+    activeFinishNow()
+    return
+  }
+  useVoiceAssistantStore.getState().finishDictationUtterance()
+}
+
+/**
+ * Auto-starts on-device Whisper dictation whenever the voice overlay opens
+ * (shortcut or Hey Pure). Reuses the held always-on MediaStream when present
+ * so macOS does not get a second getUserMedia / flashing mic indicator.
+ *
+ * After each end-of-utterance (silence or I’m-done), a new listen starts while
+ * the overlay stays open so the user can revise by speaking again.
+ *
+ * KWS is already paused by useWakeWordListener while overlayOpen is true.
+ */
+export function useVoiceDictation(): void {
+  const overlayOpen = useVoiceAssistantStore((s) => s.overlayOpen)
+  const dictationSessionId = useVoiceAssistantStore((s) => s.dictationSessionId)
+  const applyDictationTranscript = useVoiceAssistantStore((s) => s.applyDictationTranscript)
+  const finishDictationUtterance = useVoiceAssistantStore((s) => s.finishDictationUtterance)
+  const setDictationPhase = useVoiceAssistantStore((s) => s.setDictationPhase)
+  const setMicPermission = useVoiceAssistantStore((s) => s.setMicPermission)
+  const requestMicAccess = useVoiceAssistantStore((s) => s.requestMicAccess)
+
+  const handleRef = useRef<WhisperDictationHandle | null>(null)
+  const restartTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (!overlayOpen) {
+      if (restartTimerRef.current != null) {
+        window.clearTimeout(restartTimerRef.current)
+        restartTimerRef.current = null
+      }
+      handleRef.current?.stop()
+      handleRef.current = null
+      activeFinishNow = null
+      releaseHeldMicStream('dictation')
+      setDictationPhase('idle')
+      return
+    }
+
+    if (!isLocalWhisperAvailable()) {
+      setDictationPhase('unavailable')
+      return
+    }
+
+    let disposed = false
+    let listenGeneration = 0
+
+    const clearRestart = () => {
+      if (restartTimerRef.current != null) {
+        window.clearTimeout(restartTimerRef.current)
+        restartTimerRef.current = null
+      }
+    }
+
+    const startListen = async () => {
+      const gen = ++listenGeneration
+      setDictationPhase('starting')
+
+      const permission = await requestMicAccess()
+      if (disposed || gen !== listenGeneration) return
+      if (permission !== 'granted') {
+        setMicPermission(permission)
+        setDictationPhase('unavailable')
+        return
+      }
+
+      // Prefer the already-held always-on stream — acquireHeldMicStream reuses it
+      // without a second getUserMedia when hasLiveHeldMicStream() is true.
+      const reused = hasLiveHeldMicStream()
+      let stream: MediaStream
+      try {
+        stream = await acquireHeldMicStream('dictation')
+      } catch {
+        if (!disposed && gen === listenGeneration) setDictationPhase('unavailable')
+        return
+      }
+      if (disposed || gen !== listenGeneration) {
+        releaseHeldMicStream('dictation')
+        return
+      }
+      void reused
+
+      // New listen segment: keep prior draft for revision, but the session transcript
+      // starts empty and appends via applyDictationTranscript with merge in the store.
+      const baseDraft = useVoiceAssistantStore.getState().composerDraft.trim()
+
+      const handle = createWhisperDictationSession(
+        stream,
+        {
+          onTranscript: (text) => {
+            if (disposed || gen !== listenGeneration) return
+            const merged = baseDraft ? `${baseDraft} ${text}`.trim() : text
+            applyDictationTranscript(merged)
+          },
+          onStatus: (status) => {
+            if (disposed || gen !== listenGeneration) return
+            if (status === 'listening') setDictationPhase('listening')
+            else if (status === 'preparing') setDictationPhase('starting')
+            else if (status === 'unavailable') setDictationPhase('unavailable')
+          },
+          onUtteranceEnd: (segmentText) => {
+            if (disposed || gen !== listenGeneration) return
+            handleRef.current = null
+            activeFinishNow = null
+            const merged = segmentText.trim()
+              ? baseDraft
+                ? `${baseDraft} ${segmentText}`.trim()
+                : segmentText.trim()
+              : useVoiceAssistantStore.getState().composerDraft
+            finishDictationUtterance(merged)
+            // Restart listening for revision / next utterance while overlay stays open.
+            clearRestart()
+            restartTimerRef.current = window.setTimeout(() => {
+              if (!disposed) void startListen()
+            }, 400)
+          },
+          onError: () => {
+            if (disposed || gen !== listenGeneration) return
+            setDictationPhase('unavailable')
+          },
+        },
+        {
+          transcribe: (blob) => transcribeBlobLocally(blob),
+        },
+      )
+      handleRef.current = handle
+      activeFinishNow = () => handle.finishNow()
+    }
+
+    void startListen()
+
+    return () => {
+      disposed = true
+      clearRestart()
+      handleRef.current?.stop()
+      handleRef.current = null
+      activeFinishNow = null
+      releaseHeldMicStream('dictation')
+    }
+  }, [
+    overlayOpen,
+    dictationSessionId,
+    applyDictationTranscript,
+    finishDictationUtterance,
+    setDictationPhase,
+    setMicPermission,
+    requestMicAccess,
+  ])
+}
