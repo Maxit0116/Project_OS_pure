@@ -277,6 +277,21 @@
   color: #d97706;
 }
 
+.liveChipButton {
+  margin: 0;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.liveChipButton:focus-visible {
+  outline: 2px solid var(--color-accent-primary, var(--tech-accent));
+  outline-offset: 2px;
+}
+
 :global([data-theme='dark']) .liveChipWorking {
   color: #86efac;
 }

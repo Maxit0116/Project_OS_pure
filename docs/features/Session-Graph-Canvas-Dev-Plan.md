@@ -33,6 +33,7 @@
 | 持久化 | `projectos/services/chat-session-service.ts`、`client/mock-chat-session-store.ts` |
 | UI | `workbench/.../SessionGraph/SessionGraphOverlay.tsx`、`layoutSessionGraph.ts`、`sessionGraphCardMeta.ts` |
 | 跳转 | `chatSessionStore.openSessionAtMessage` + `ChatPanel` `pendingRevealMessageId` |
+| 「等你确认」 | `chatSessionStore.openSessionAtPendingConfirmation` + `pendingRevealConfirmTarget`（`sessionPendingConfirmation.ts`） |
 
 ## 验收
 
@@ -41,3 +42,4 @@
 3. 点击 strip 行打开会话并尽量滚到 `messageId`。
 4. Fork 边有「分叉」标签；子卡 foot 有 Forked。
 5. 搜索过滤 dim；点击卡聚焦；Misc 可显示 strip 副标题。
+6. 点击「等你确认」打开 AI Chat、切入该会话，并滚到/高亮最早的待确认门禁（decision → intent → refinement → plan → diff）；同会话其余 pending 仍在侧栏可见；无真实 pending 时不空跳、活跃卡不显示死提示。

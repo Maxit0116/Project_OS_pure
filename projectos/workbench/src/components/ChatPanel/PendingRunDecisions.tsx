@@ -54,6 +54,7 @@ export default function PendingRunDecisions({ decisions, resolvingIds, focusedDe
             key={decision.id}
             className={styles.decision}
             data-decision-id={decision.id}
+            data-pending-confirm={`decision:${decision.id}`}
             data-focused={focusedDecisionId === decision.id}
           >
             <span className={styles.kind}>{ts(`decisions.kind.${decision.kind}`)}</span>

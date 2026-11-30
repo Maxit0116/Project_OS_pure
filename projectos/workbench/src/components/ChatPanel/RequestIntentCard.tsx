@@ -35,7 +35,12 @@ export default function RequestIntentCard({ intent, busy, executorLabel, validat
   })
 
   return (
-    <div className={`${styles.card} fade-slide-up`} data-tour="request-intent" data-intent-id={intent.id}>
+    <div
+      className={`${styles.card} fade-slide-up`}
+      data-tour="request-intent"
+      data-intent-id={intent.id}
+      data-pending-confirm={`intent:${intent.id}`}
+    >
       <div className={styles.header}>
         <span className={styles.title}>{ts('intent.title')}</span>
         <span className={styles.badge}>{executorLabel}</span>

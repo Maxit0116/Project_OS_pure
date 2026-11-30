@@ -82,6 +82,7 @@ export default function PromptRefinementCard({
       className={`${styles.card} ${toneStyles.modeAgent} fade-slide-up ${confirmed ? styles.confirmed : ''}`}
       data-testid="alignment-card"
       data-mode-tone="change"
+      data-pending-confirm={`refinement:${refinement.id}`}
     >
       <div className={styles.header}>
         <span className={styles.title}>{ts('alignment.title')}</span>

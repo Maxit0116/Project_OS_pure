@@ -45,6 +45,7 @@ export default function PendingChangesDrawer({
       className={styles.pendingChangesDrawer}
       aria-label={ts('pendingChanges.drawerLabel')}
       data-pending-changes-drawer=""
+      data-pending-confirm="diff:diff"
     >
       <div className={`${styles.header} ${expanded ? styles.headerExpanded : ''}`}>
         <button

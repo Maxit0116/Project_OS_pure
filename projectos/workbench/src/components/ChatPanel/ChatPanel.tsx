@@ -57,6 +57,8 @@ import {
   collectUserTurns,
   flashTurnHighlight,
   findTurnElement,
+  NAV_FLASH_MS,
+  prefersReducedMotion,
   scrollTurnIntoView,
   sweepScrollTurnIntoView,
 } from './conversationNavTurns'
@@ -67,6 +69,7 @@ import ThesisReviewCard from './FirstPrinciples/ThesisReviewCard'
 import SessionRoutePreview from './SessionRoutePreview'
 import { useSessionRouteStore } from '../../state/sessionRouteStore'
 import { resolveSessionForkPlacementFromMessages } from '../SessionGraph/sessionForkLayout'
+import { findPendingConfirmElement } from '../../state/sessionPendingConfirmation'
 import styles from './ChatPanel.module.css'
 
 export default function ChatPanel() {
@@ -76,7 +79,12 @@ export default function ChatPanel() {
   const pendingRevealMessageId = useChatSessionStore((s) => s.pendingRevealMessageId)
   const pendingRevealNonce = useChatSessionStore((s) => s.pendingRevealNonce)
   const pendingRevealMotion = useChatSessionStore((s) => s.pendingRevealMotion)
+  const pendingRevealConfirmTarget = useChatSessionStore((s) => s.pendingRevealConfirmTarget)
+  const pendingRevealConfirmNonce = useChatSessionStore((s) => s.pendingRevealConfirmNonce)
   const clearPendingRevealMessage = useChatSessionStore((s) => s.clearPendingRevealMessage)
+  const clearPendingRevealConfirmTarget = useChatSessionStore(
+    (s) => s.clearPendingRevealConfirmTarget,
+  )
   const forkSession = useChatSessionStore((s) => s.forkSession)
   const routeEnabled = useSessionRouteStore((s) => s.preferences.enabled)
   const routeMatching = useSessionRouteStore((s) => s.matching)
@@ -234,6 +242,8 @@ export default function ChatPanel() {
   /** Avoid auto-scroll-to-bottom undoing a just-completed message reveal. */
   const pendingRevealRef = useRef<string | null>(pendingRevealMessageId)
   pendingRevealRef.current = pendingRevealMessageId
+  const pendingConfirmRevealRef = useRef(pendingRevealConfirmTarget)
+  pendingConfirmRevealRef.current = pendingRevealConfirmTarget
   const suppressBottomScrollUntilRef = useRef(0)
   const voiceBackend = useChatVoiceBackend(locale)
   const navTurns = useMemo(
@@ -328,6 +338,7 @@ export default function ChatPanel() {
     // Read pending via ref so clearing a successful reveal does not re-trigger
     // this effect and jump to the latest reply.
     if (pendingRevealRef.current) return
+    if (pendingConfirmRevealRef.current) return
     if (performance.now() < suppressBottomScrollUntilRef.current) return
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }, [messages, pendingRefinement, pendingIntent, pendingPlan, debugSession, refineLoading])
@@ -397,6 +408,76 @@ export default function ChatPanel() {
     pendingRevealMotion,
     messages,
     clearPendingRevealMessage,
+    activeSessionId,
+  ])
+
+  useEffect(() => {
+    if (!pendingRevealConfirmTarget) return
+    const root = panelRef.current
+    if (!root) return
+    const target = pendingRevealConfirmTarget
+    let cancelled = false
+    let settled = false
+    let frame = 0
+    const startedAt = performance.now()
+    const deadlineMs = 4000
+
+    if (target.kind === 'diff') {
+      setPendingChangesDrawerExpanded(true)
+    }
+
+    const finish = (found: boolean) => {
+      if (cancelled || settled) return
+      settled = true
+      if (found) {
+        suppressBottomScrollUntilRef.current = performance.now() + 1200
+        const el = findPendingConfirmElement(root, target)
+        if (el && styles.confirmFlash) {
+          el.classList.add(styles.confirmFlash)
+          window.setTimeout(() => {
+            el.classList.remove(styles.confirmFlash)
+          }, prefersReducedMotion() ? Math.min(NAV_FLASH_MS, 200) : NAV_FLASH_MS)
+        }
+      }
+      clearPendingRevealConfirmTarget()
+    }
+
+    const tick = () => {
+      if (cancelled) return
+      const el = findPendingConfirmElement(root, target)
+      if (!el) {
+        if (performance.now() - startedAt > deadlineMs) {
+          finish(false)
+          return
+        }
+        frame = window.requestAnimationFrame(tick)
+        return
+      }
+      el.scrollIntoView({
+        block: 'center',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
+      finish(true)
+    }
+
+    frame = window.requestAnimationFrame(tick)
+    const timeout = window.setTimeout(() => finish(false), deadlineMs)
+    return () => {
+      cancelled = true
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timeout)
+    }
+  }, [
+    pendingRevealConfirmTarget,
+    pendingRevealConfirmNonce,
+    messages,
+    pendingIntent,
+    pendingRefinement,
+    pendingPlan,
+    runDecisions,
+    pendingChangesDrawerVisible,
+    clearPendingRevealConfirmTarget,
+    setPendingChangesDrawerExpanded,
     activeSessionId,
   ])
 

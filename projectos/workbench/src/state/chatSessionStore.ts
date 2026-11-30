@@ -31,6 +31,12 @@ import {
   hydrateChatSessionState,
 } from './chatSessionSync'
 import { reconcileStaleFlowStatus, useWorkbenchStore, type ChatMode } from './workbenchStore'
+import { selectPendingChangesDrawerVisible } from './pendingChangesDrawer'
+import {
+  earliestPendingConfirmation,
+  pendingConfirmInputFromRecord,
+  type PendingConfirmTarget,
+} from './sessionPendingConfirmation'
 
 const PERSIST_DEBOUNCE_MS = 500
 const TITLE_SUMMARIZE_DEBOUNCE_MS = 1500
@@ -170,6 +176,13 @@ interface ChatSessionStore {
    */
   pendingRevealMotion: 'direct' | 'sweep'
   /**
+   * One-shot: Session Graph 「等你确认」 lands on this ChatPanel gate
+   * (decision / intent / refinement / plan / diff drawer).
+   */
+  pendingRevealConfirmTarget: PendingConfirmTarget | null
+  /** Bumped with pendingRevealConfirmTarget so same-target jumps retrigger. */
+  pendingRevealConfirmNonce: number
+  /**
    * One-shot: Session Graph places a freshly forked child relative to its parent
    * (below vs aside) once layout is ready.
    */
@@ -215,7 +228,13 @@ interface ChatSessionStore {
   closeAgentFlow: () => void
   /** Open a session and optionally scroll to a message after load. */
   openSessionAtMessage: (sessionId: string, messageId?: string | null) => Promise<void>
+  /**
+   * Open AI Chat on `sessionId` and focus the earliest pending user confirmation.
+   * Returns false when there is no real pending gate (no empty jump).
+   */
+  openSessionAtPendingConfirmation: (sessionId: string) => Promise<boolean>
   clearPendingRevealMessage: () => void
+  clearPendingRevealConfirmTarget: () => void
   clearPendingSessionForkPlacement: () => void
   switchSession: (sessionId: string) => Promise<void>
   createSession: (options?: {
@@ -442,6 +461,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   pendingRevealMessageId: null,
   pendingRevealNonce: 0,
   pendingRevealMotion: 'direct' as const,
+  pendingRevealConfirmTarget: null,
+  pendingRevealConfirmNonce: 0,
   pendingSessionForkPlacement: null,
 
   clear: () => {
@@ -465,12 +486,16 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       pendingRevealMessageId: null,
       pendingRevealNonce: 0,
       pendingRevealMotion: 'direct',
+      pendingRevealConfirmTarget: null,
+      pendingRevealConfirmNonce: 0,
       pendingSessionForkPlacement: null,
     })
   },
 
   clearPendingRevealMessage: () =>
     set({ pendingRevealMessageId: null, pendingRevealMotion: 'direct' }),
+
+  clearPendingRevealConfirmTarget: () => set({ pendingRevealConfirmTarget: null }),
 
   clearPendingSessionForkPlacement: () => set({ pendingSessionForkPlacement: null }),
 
@@ -485,6 +510,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       pendingRevealMessageId: trimmed,
       pendingRevealNonce: state.pendingRevealNonce + 1,
       pendingRevealMotion: motion,
+      pendingRevealConfirmTarget: null,
     }))
     useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
     await get().switchSession(sessionId)
@@ -497,6 +523,93 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
         pendingRevealMotion: motion,
       }))
     }
+  },
+
+  openSessionAtPendingConfirmation: async (sessionId) => {
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project) return false
+
+    const sameSession = get().activeSessionId === sessionId
+    let target: PendingConfirmTarget | null = null
+
+    if (sameSession) {
+      const wb = useWorkbenchStore.getState()
+      target = earliestPendingConfirmation({
+        pendingIntent: wb.pendingIntent,
+        pendingRefinement: wb.pendingRefinement,
+        refinementConfirmed: wb.refinementConfirmed,
+        pendingPlan: wb.pendingPlan,
+        planConfirmed: wb.planConfirmed,
+        flowStatus: wb.flowStatus,
+        runDecisions: wb.runDecisions,
+        diffReviewPending: selectPendingChangesDrawerVisible(wb),
+      })
+      if (!target && wb.activeRunId) {
+        await wb.loadRunDecisions(wb.activeRunId)
+        const refreshed = useWorkbenchStore.getState()
+        target = earliestPendingConfirmation({
+          pendingIntent: refreshed.pendingIntent,
+          pendingRefinement: refreshed.pendingRefinement,
+          refinementConfirmed: refreshed.refinementConfirmed,
+          pendingPlan: refreshed.pendingPlan,
+          planConfirmed: refreshed.planConfirmed,
+          flowStatus: refreshed.flowStatus,
+          runDecisions: refreshed.runDecisions,
+          diffReviewPending: selectPendingChangesDrawerVisible(refreshed),
+        })
+      }
+    } else {
+      const record = await client.getChatSession(project.projectId, sessionId)
+      if (!record) return false
+      const rootRunId = record.snapshot?.activeRunId ?? null
+      const decisions = rootRunId
+        ? await client.listRunDecisions(project.projectId, rootRunId).catch(() => [])
+        : []
+      target = earliestPendingConfirmation(
+        pendingConfirmInputFromRecord(record, decisions),
+      )
+      if (!target) return false
+    }
+
+    if (!target) return false
+
+    // Suppress message reveal so confirm focus wins; open chat before switch.
+    set((state) => ({
+      pendingRevealMessageId: null,
+      pendingRevealMotion: 'direct',
+      pendingRevealConfirmTarget: target,
+      pendingRevealConfirmNonce: state.pendingRevealConfirmNonce + 1,
+    }))
+    useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
+    await get().switchSession(sessionId)
+
+    // After hydrate, re-resolve against live workbench (run decisions reload).
+    const wb = useWorkbenchStore.getState()
+    if (wb.activeRunId) {
+      await wb.loadRunDecisions(wb.activeRunId)
+    }
+    const live = useWorkbenchStore.getState()
+    const liveTarget =
+      earliestPendingConfirmation({
+        pendingIntent: live.pendingIntent,
+        pendingRefinement: live.pendingRefinement,
+        refinementConfirmed: live.refinementConfirmed,
+        pendingPlan: live.pendingPlan,
+        planConfirmed: live.planConfirmed,
+        flowStatus: live.flowStatus,
+        runDecisions: live.runDecisions,
+        diffReviewPending: selectPendingChangesDrawerVisible(live),
+      }) ?? target
+
+    if (liveTarget.kind === 'decision') {
+      useWorkbenchStore.setState({ focusedDecisionId: liveTarget.id })
+    }
+
+    set((state) => ({
+      pendingRevealConfirmTarget: liveTarget,
+      pendingRevealConfirmNonce: state.pendingRevealConfirmNonce + 1,
+    }))
+    return true
   },
 
   setHistoryOpen: (open) => set({ historyOpen: open }),

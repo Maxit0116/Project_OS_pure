@@ -149,6 +149,7 @@ export default function PlanReviewCard({
       className={`${styles.card} ${toneStyles.modePlan} fade-slide-up ${confirmed ? styles.confirmed : ''}`}
       data-tour="plan-review"
       data-mode-tone="plan"
+      data-pending-confirm={`plan:${displayPlan.id}`}
     >
       <div className={styles.header}>
         <span className={styles.title}>{ts('plan.title')}</span>
