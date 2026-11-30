@@ -1,8 +1,9 @@
 # Practical CI for PRs targeting the daily `graph` branch.
 # Scope is intentionally small: security-relevant unit tests, features check,
-# a broad projectos unit run that skips known environment/sample failures, and
-# a workbench typecheck that fails only on *new* errors beyond the documented
-# LoopGraph / loopGraphStore baseline (see projectos/scripts/ci-workbench-typecheck.mjs).
+# a projectos-core unit run (no workbench .tsx — those need a separate React
+# install), and a workbench typecheck that fails only on *new* errors beyond
+# the documented LoopGraph / loopGraphStore baseline
+# (see projectos/scripts/ci-workbench-typecheck.mjs).
 #
 # Known pre-existing failures intentionally NOT gating this workflow:
 # - workbench: LoopGraphOverlay.tsx (7) + loopGraphStore.ts (4 duplicate identifiers)
@@ -11,6 +12,8 @@
 # - validation/sample-* (needs sample-graph-saas `npm ci`)
 # - services/harness/persisted-run.api.test.ts (expects run_interrupted; last event is
 #   apply_result on current graph tip — product drift, unrelated to this CI stream)
+# - workbench vitest suites (need projectos/workbench `npm ci`; not installed in the
+#   projectos-tests job)
 name: Graph CI
 
 on:
@@ -53,29 +56,37 @@ jobs:
         run: |
           npm run test:features
           npm run features:check -- ../sample-graph-saas/.projectos/features.json ./client/sample-projectos-fixtures/features.json
-      - name: Unit tests (exclude sample + known harness drift)
-        # Honest scope: full projectos vitest minus sample suites that need
-        # sample-graph-saas/node_modules, and minus persisted-run.api which
-        # already fails on clean graph (apply_result vs run_interrupted).
+      - name: Unit tests (projectos core; exclude sample / harness drift / workbench)
+        # Honest scope: services/contracts/utils/validation under projectos deps.
+        # Sample suites need sample-graph-saas/node_modules.
+        # persisted-run.api already fails on clean graph (apply_result vs
+        # run_interrupted). Workbench .tsx suites need a separate workbench
+        # npm ci (React etc.) — gated by the typecheck job's install, not here.
         run: >
           npx vitest run
           --exclude '**/validation/sample-*.test.ts'
           --exclude '**/persisted-run.api.test.ts'
+          --exclude '**/workbench/**'
 
   workbench-typecheck:
     name: workbench typecheck (allowlisted)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: projectos/workbench
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: projectos/workbench/package-lock.json
-      - name: Install
+          cache-dependency-path: |
+            projectos/package-lock.json
+            projectos/workbench/package-lock.json
+      # workbench/tsconfig includes ../contracts and ../client, which resolve
+      # zod/types from projectos/node_modules. Install both packages.
+      - name: Install projectos (contracts deps)
+        working-directory: projectos
+        run: npm ci
+      - name: Install workbench
+        working-directory: projectos/workbench
         run: npm ci
       - name: Typecheck against known LoopGraph / loopGraphStore baseline
         working-directory: projectos
