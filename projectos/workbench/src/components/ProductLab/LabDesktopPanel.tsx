@@ -19,6 +19,11 @@ import {
   type LabDesktopCommand,
   type LabDesktopSnapshot,
 } from './labDesktopSync'
+import {
+  isLabDesktopHitPoint,
+  LAB_DESKTOP_HIT_ATTR,
+  shouldCaptureLabDesktopPointer,
+} from './labDesktopPointerPassthrough'
 import ProductLabPanelBody from './ProductLabPanelBody'
 import styles from './LabDesktopPanel.module.css'
 
@@ -47,6 +52,7 @@ export default function LabDesktopPanel({
   const collapseTimerRef = useRef<number | null>(null)
   const panelRef = useRef(snapshot.panel)
   const stencilRevealedRef = useRef(stencilRevealed)
+  const capturePointerRef = useRef(false)
 
   useEffect(() => {
     panelRef.current = snapshot.panel
@@ -55,6 +61,23 @@ export default function LabDesktopPanel({
   useEffect(() => {
     stencilRevealedRef.current = stencilRevealed
   }, [stencilRevealed])
+
+  function setOverlayPointerCapture(capture: boolean) {
+    if (capturePointerRef.current === capture) return
+    capturePointerRef.current = capture
+    if (capture) {
+      void window.projectOS?.labDesktop?.setIgnoreMouseEvents?.(false)
+      return
+    }
+    void window.projectOS?.labDesktop?.setIgnoreMouseEvents?.(true, {
+      forward: true,
+    })
+  }
+
+  function syncPointerCaptureFromPoint(clientX: number, clientY: number) {
+    const overInteractive = isLabDesktopHitPoint(clientX, clientY)
+    setOverlayPointerCapture(shouldCaptureLabDesktopPointer(overInteractive))
+  }
 
   function publishPanel(nextPanel: LabDesktopPanelState) {
     setSnapshot((prev) => {
@@ -82,7 +105,7 @@ export default function LabDesktopPanel({
   function openFromEdge() {
     if (stencilRevealedRef.current) return
     clearCollapseTimer()
-    void window.projectOS?.labDesktop?.setIgnoreMouseEvents?.(false)
+    setOverlayPointerCapture(true)
     const next = requestLabHoverOpen(panelRef.current)
     publishPanel(next)
     sendCommand({ type: 'requestHoverOpen' })
@@ -96,9 +119,7 @@ export default function LabDesktopPanel({
       publishPanel(next)
       sendCommand({ type: 'requestHoverCollapse' })
       if (!next.pinned && !isLabDesktopRevealed(next)) {
-        void window.projectOS?.labDesktop?.setIgnoreMouseEvents?.(true, {
-          forward: true,
-        })
+        setOverlayPointerCapture(false)
       }
     }, LAB_DESKTOP_COLLAPSE_DELAY_MS)
   }
@@ -119,12 +140,14 @@ export default function LabDesktopPanel({
               setSnapshot(next)
               bridge.publishSnapshot?.(next)
               sendCommand({ type: 'applyAutoExpand' })
-              void bridge.setIgnoreMouseEvents?.(false)
+              // Hit-testing owns capture; do not leave the whole screen hot.
               return
             }
             setSnapshot(value)
           }
         })
+      } else {
+        setOverlayPointerCapture(false)
       }
     })
 
@@ -134,11 +157,10 @@ export default function LabDesktopPanel({
     })
 
     const endedDisp = bridge.onCaptureEnded?.(() => {
-      // Capture chrome cleared; keep Lab rail interactive state.
-      if (panelRef.current.pinned || panelRef.current.hoverOpen) {
-        void bridge.setIgnoreMouseEvents?.(false)
-      } else {
-        void bridge.setIgnoreMouseEvents?.(true, { forward: true })
+      // Re-run hit-test after Spatial Pin releases the overlay.
+      if (typeof window !== 'undefined') {
+        // No last pointer — default back to click-through until move.
+        setOverlayPointerCapture(false)
       }
     })
 
@@ -154,8 +176,24 @@ export default function LabDesktopPanel({
       snapDisp?.dispose()
       endedDisp?.dispose()
       clearCollapseTimer()
+      setOverlayPointerCapture(false)
     }
   }, [])
+
+  // Forwarded mousemove hit-testing: panel consumes events only when the
+  // cursor is over the edge/drawer; otherwise desktop apps stay clickable.
+  useEffect(() => {
+    if (!railActive) return
+
+    const onMove = (event: MouseEvent) => {
+      syncPointerCaptureFromPoint(event.clientX, event.clientY)
+    }
+
+    window.addEventListener('mousemove', onMove, { passive: true })
+    return () => {
+      window.removeEventListener('mousemove', onMove)
+    }
+  }, [railActive])
 
   useEffect(() => {
     if (!railActive) return
@@ -165,6 +203,7 @@ export default function LabDesktopPanel({
         publishPanel(next)
         sendCommand({ type: 'noteStencilExpanded' })
       }
+      setOverlayPointerCapture(false)
       return
     }
     const next = noteStencilCollapsed(panelRef.current)
@@ -197,6 +236,7 @@ export default function LabDesktopPanel({
   }
 
   const pinned = snapshot.panel.pinned
+  const hitProps = { [LAB_DESKTOP_HIT_ATTR]: 'true' as const }
 
   return (
     <div
@@ -213,6 +253,7 @@ export default function LabDesktopPanel({
         onPointerEnter={openFromEdge}
         onPointerLeave={scheduleCollapse}
         onPointerDown={(event) => event.stopPropagation()}
+        {...hitProps}
       >
         <span className={styles.edgeGrip} />
       </div>
@@ -223,7 +264,11 @@ export default function LabDesktopPanel({
         aria-hidden={!revealed}
         onPointerEnter={openFromEdge}
         onPointerLeave={scheduleCollapse}
-        onPointerDown={(event) => event.stopPropagation()}
+        onPointerDown={(event) => {
+          event.stopPropagation()
+          setOverlayPointerCapture(true)
+        }}
+        {...hitProps}
       >
         <header className={styles.header}>
           <div className={styles.titleBlock}>
@@ -255,7 +300,7 @@ export default function LabDesktopPanel({
                 const next = setLabDesktopPinned(panelRef.current, !pinned)
                 publishPanel(next)
                 sendCommand({ type: 'setPanelPinned', pinned: !pinned })
-                void window.projectOS?.labDesktop?.setIgnoreMouseEvents?.(false)
+                setOverlayPointerCapture(true)
               }}
             >
               {pinned ? (
@@ -293,6 +338,15 @@ export default function LabDesktopPanel({
             }
             onToggleAcceptanceItem={(itemId, done) =>
               sendCommand({ type: 'toggleAcceptanceItem', itemId, done })
+            }
+            onAddAcceptanceItem={(text) =>
+              sendCommand({ type: 'addAcceptanceItem', text })
+            }
+            onUpdateAcceptanceItemText={(itemId, text) =>
+              sendCommand({ type: 'updateAcceptanceItemText', itemId, text })
+            }
+            onRemoveAcceptanceItem={(itemId) =>
+              sendCommand({ type: 'removeAcceptanceItem', itemId })
             }
             onDismissFinding={(findingId) =>
               sendCommand({ type: 'dismissFinding', findingId })

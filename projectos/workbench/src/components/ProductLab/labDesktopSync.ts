@@ -20,6 +20,9 @@ export type LabDesktopCommand =
   | { type: 'setNoteDraft'; value: string }
   | { type: 'recordManualFinding' }
   | { type: 'toggleAcceptanceItem'; itemId: string; done: boolean }
+  | { type: 'addAcceptanceItem'; text?: string }
+  | { type: 'updateAcceptanceItemText'; itemId: string; text: string }
+  | { type: 'removeAcceptanceItem'; itemId: string }
   | { type: 'dismissFinding'; findingId: string }
   | { type: 'setPanelPinned'; pinned: boolean }
   | { type: 'requestHoverOpen' }

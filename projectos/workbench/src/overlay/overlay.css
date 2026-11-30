@@ -20,6 +20,7 @@
 .overlay-root-lab-rail {
   cursor: default;
   background: transparent;
+  pointer-events: none;
 }
 
 .overlay-root-lab-rail > :not([data-testid='lab-desktop-panel']) {

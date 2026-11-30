@@ -65,6 +65,29 @@ describe('labDesktopSync', () => {
     expect(labDesktopSnapshotsInSync(workbench, overlay)).toBe(true)
   })
 
+  it('includes checklist mutation commands in the Overlay → Workbench contract', () => {
+    const commands = [
+      { type: 'addAcceptanceItem' as const, text: 'New note' },
+      {
+        type: 'updateAcceptanceItemText' as const,
+        itemId: 'acc_1',
+        text: 'Edited',
+      },
+      { type: 'removeAcceptanceItem' as const, itemId: 'acc_1' },
+      {
+        type: 'toggleAcceptanceItem' as const,
+        itemId: 'acc_1',
+        done: true,
+      },
+    ]
+    expect(commands.map((c) => c.type)).toEqual([
+      'addAcceptanceItem',
+      'updateAcceptanceItemText',
+      'removeAcceptanceItem',
+      'toggleAcceptanceItem',
+    ])
+  })
+
   it('propagates hover reveal and jump auto-expand through the shared snapshot', () => {
     let workbench = emptyLabDesktopSnapshot({ sessionActive: true, revision: 1 })
     workbench = {

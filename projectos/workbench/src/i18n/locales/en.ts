@@ -378,6 +378,14 @@ const en = {
       acceptanceTitle: 'Acceptance checklist',
       acceptanceHint:
         'Verify upstream Agent work. Required items must be checked before the Loop continues.',
+      acceptanceCheck: 'Mark done: {text}',
+      checklistTitle: 'Checklist',
+      checklistHint:
+        'Add, fill in, and delete items here. Checkboxes appear only when acceptance or review is needed.',
+      checklistEmpty: 'No items yet — add one to track notes or acceptance.',
+      itemPlaceholder: 'Fill in this item…',
+      addItem: 'Add item',
+      deleteItem: 'Delete item',
       capabilities: 'Capability needs',
       noProposalsYet: 'No candidates yet. Search the web or continue and start manually.',
       searchingWeb: 'Searching the web…',
