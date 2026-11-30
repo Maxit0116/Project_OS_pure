@@ -2060,7 +2060,6 @@ export default function GithubGraphOverlay() {
                         role="radio"
                         aria-checked={selected}
                         className={`${styles.bannerOption}${selected ? ` ${styles.bannerOptionSelected}` : ''}`}
-                        disabled={repairPhase === 'executing'}
                         onClick={() =>
                           setRepairSession((prev) =>
                             prev
@@ -2093,7 +2092,6 @@ export default function GithubGraphOverlay() {
                   <button
                     type="button"
                     className={styles.bannerAction}
-                    disabled={repairPhase === 'executing'}
                     onClick={() => void confirmAgentRecovery()}
                   >
                     {ts('chat.githubGraph.agentRecoveryConfirm')}
@@ -2101,7 +2099,6 @@ export default function GithubGraphOverlay() {
                   <button
                     type="button"
                     className={styles.bannerAction}
-                    disabled={repairPhase === 'executing'}
                     onClick={cancelAgentRecovery}
                   >
                     {ts('chat.githubGraph.agentRecoveryCancel')}
