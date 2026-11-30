@@ -67,7 +67,13 @@ export function createKwsWakeSpotter(
   let stopped = false
   let engine: KwsEngine | null = null
   let tap: PcmTapHandle | null = null
-  let audioQueue: Promise<void> = Promise.resolve()
+  /**
+   * True while a processAudio() promise is in-flight. New frames are dropped
+   * rather than queued when the engine is busy, keeping KWS near real-time even
+   * when WASM inference is slower than the PCM buffer arrival rate. The engine
+   * resets its own state correctly on the next fed frame.
+   */
+  let inferenceRunning = false
   const startedAt = Date.now()
 
   const fail = (
@@ -120,21 +126,26 @@ export function createKwsWakeSpotter(
           return
         }
 
-        const frame = samples
+        // Skip this frame if the engine is already processing one — prevents the
+        // promise queue from growing unbounded when WASM inference is slow.
+        if (inferenceRunning) return
+
+        const frame = new Float32Array(samples) // snapshot before AudioContext reuses buffer
         const rate = sampleRate
         const active = engine
-        audioQueue = audioQueue
-          .then(async () => {
+        inferenceRunning = true
+        void active
+          .processAudio(frame, rate)
+          .then((hits) => {
+            inferenceRunning = false
             if (stopped || !active) return
-            const hits = await active.processAudio(frame, rate)
-            if (stopped) return
             if (hits.some((hit) => hit.label === HEY_PURE_KWS_LABEL)) {
               stopInternal()
               callbacks.onWake()
             }
           })
           .catch(() => {
-            if (stopped) return
+            inferenceRunning = false
             // Drop a single inference failure; keep listening.
           })
       })
