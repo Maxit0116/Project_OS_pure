@@ -100,16 +100,22 @@ export function createSpeechSession(language: string, callbacks: SpeechSessionCa
       }, 250 * networkRetries)
       return
     }
+    // Fatal or exhausted-retries error — clear shouldRestart so the onend
+    // handler falls through to callbacks.onEnd instead of looping forever.
+    shouldRestart = false
     callbacks.onError(event.error)
   }
 
   recognition.onend = () => {
     if (shouldRestart) {
+      // Reset accumulated transcript on each internal session reset so
+      // wake-word matching always works on clean audio, not stale segments.
+      finalTranscript = ''
       try {
         recognition.start()
         return
       } catch {
-        /* fall through */
+        /* fall through to callbacks.onEnd */
       }
     }
     callbacks.onEnd()
