@@ -2,12 +2,13 @@ import { useEffect, useRef } from 'react'
 import { isLocalWhisperAvailable } from '../ChatPanel/voice/localWhisperTranscribe'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
 import type { WhisperDictationHandle } from './createWhisperDictationSession'
-import { createGrowingWindowDictationSession } from './growingWindowDictation'
+import { createGrowingWindowDictationSession, resampleTo16k } from './growingWindowDictation'
 import {
   acquireHeldMicStream,
   hasLiveHeldMicStream,
   releaseHeldMicStream,
 } from './heldMicStream'
+import { consumeWakePreroll, discardWakePreroll } from './wakePreroll'
 
 let activeFinishNow: (() => void) | null = null
 
@@ -51,18 +52,23 @@ export function useVoiceDictation(): void {
       handleRef.current?.stop()
       handleRef.current = null
       activeFinishNow = null
+      discardWakePreroll()
       releaseHeldMicStream('dictation')
       setDictationPhase('idle')
       return
     }
 
     if (!isLocalWhisperAvailable()) {
+      discardWakePreroll()
       setDictationPhase('unavailable')
       return
     }
 
     let disposed = false
     let listenGeneration = 0
+    // Wake preroll is a one-shot handoff — only the first listen of this overlay
+    // session seeds Whisper with the audio captured during the KWS handoff.
+    let prerollConsumed = false
 
     const clearRestart = () => {
       if (restartTimerRef.current != null) {
@@ -98,6 +104,18 @@ export function useVoiceDictation(): void {
         return
       }
       void reused
+
+      // Drain the wake preroll right before the live tap starts so the command
+      // spoken during the KWS→dictation handoff is not lost. Only the first
+      // listen consumes it; restarts for revision start clean.
+      let prerollSamples16k: Float32Array | undefined
+      if (!prerollConsumed) {
+        prerollConsumed = true
+        const raw = consumeWakePreroll()
+        if (raw && raw.samples.length > 0) {
+          prerollSamples16k = resampleTo16k(raw.samples, raw.sampleRate)
+        }
+      }
 
       // New listen segment: keep prior draft for revision, but the session transcript
       // starts empty and appends via applyDictationTranscript with merge in the store.
@@ -138,6 +156,7 @@ export function useVoiceDictation(): void {
             setDictationPhase('unavailable')
           },
         },
+        prerollSamples16k ? { prerollSamples16k } : undefined,
       )
       handleRef.current = handle
       activeFinishNow = () => handle.finishNow()
@@ -151,6 +170,8 @@ export function useVoiceDictation(): void {
       handleRef.current?.stop()
       handleRef.current = null
       activeFinishNow = null
+      // Release a preroll tap that was never consumed (e.g. torn down mid-handoff).
+      if (!prerollConsumed) discardWakePreroll()
       releaseHeldMicStream('dictation')
     }
   }, [

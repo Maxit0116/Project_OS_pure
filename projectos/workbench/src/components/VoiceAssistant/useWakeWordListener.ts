@@ -14,6 +14,7 @@ import {
 } from './heldMicStream'
 import { isLocalKwsRuntimeAvailable } from './kwsModelLoader'
 import { disposeKwsSpotterError } from './kwsSpotterErrorPolicy'
+import { armWakePreroll } from './wakePreroll'
 import { matchesWakeWord, stripWakeWord } from './wakeWordMatch'
 import {
   shouldPreferDesktopKws,
@@ -156,11 +157,21 @@ export function useWakeWordListener(): void {
       setListeningStatus('preparing')
 
       const handle = createKwsWakeSpotter(stream, {
-        onWake: () => {
-          if (disposed) return
-          handle.stop()
+        onWake: (preroll) => {
+          if (disposed) {
+            // Effect is tearing down — drop the still-live preroll tap.
+            preroll?.stop()
+            handle.stop()
+            return
+          }
+          // The KWS tap stays live inside `preroll` to capture the command
+          // spoken during the handoff; detach the ref so effect teardown does
+          // not stop it, and let dictation consume it on its first listen.
           kwsHandleRef.current = null
           setWakeSpotterActive(false)
+          if (preroll) {
+            armWakePreroll(preroll)
+          }
           invokeOverlay('wake')
         },
         onStatus: (status) => {

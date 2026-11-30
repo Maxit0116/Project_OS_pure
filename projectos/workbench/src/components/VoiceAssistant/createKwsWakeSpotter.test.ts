@@ -233,4 +233,116 @@ describe('createKwsWakeSpotter', () => {
     await vi.waitFor(() => expect(onWake).toHaveBeenCalled())
     handle.stop()
   })
+
+  it('keeps the tap alive on wake and hands off captured preroll audio', async () => {
+    let frameHandler: ((samples: Float32Array, sampleRate: number) => void) | null = null
+    const tapStop = vi.fn()
+    let preroll: import('./wakePreroll').WakePrerollHandle | undefined
+    const onWake = vi.fn((p?: import('./wakePreroll').WakePrerollHandle) => {
+      preroll = p
+    })
+
+    const engine: KwsEngine = {
+      processAudio: vi.fn(async () => [
+        { label: HEY_PURE_KWS_LABEL, startTime: 0, timestamps: [], tokens: [] },
+      ]),
+      reset: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    }
+
+    const handle = createKwsWakeSpotter(
+      fakeStream(true),
+      { onWake },
+      {
+        warmUpMs: 0,
+        prerollMs: 5000, // generous — nothing gets trimmed in this test
+        createEngine: async () => engine,
+        createPcmTapFn: (_stream, onFrame) => {
+          frameHandler = onFrame
+          return { stop: tapStop } satisfies PcmTapHandle
+        },
+      },
+    )
+
+    await vi.waitFor(() => expect(frameHandler).not.toBeNull())
+    const emit = frameHandler as unknown as (s: Float32Array, r: number) => void
+
+    // A frame captured into the preroll ring that also triggers the wake.
+    emit(new Float32Array(100).fill(0.2), 16000)
+    await vi.waitFor(() => expect(onWake).toHaveBeenCalled())
+
+    // Engine freed, but the tap keeps running so the handoff loses no audio.
+    expect(engine.dispose).toHaveBeenCalled()
+    expect(tapStop).not.toHaveBeenCalled()
+
+    // A frame spoken during the handoff is retained too.
+    emit(new Float32Array(50).fill(0.3), 16000)
+
+    expect(preroll).toBeDefined()
+    const drained = preroll!.take()
+    expect(drained?.sampleRate).toBe(16000)
+    expect(drained?.samples.length).toBe(150)
+    expect(drained?.samples[0]).toBeCloseTo(0.2)
+    expect(drained?.samples[149]).toBeCloseTo(0.3)
+    // take() releases the tap exactly once.
+    expect(tapStop).toHaveBeenCalledTimes(1)
+
+    handle.stop()
+  })
+
+  it('with prerollMs=0 retains only audio from the wake frame onward', async () => {
+    let frameHandler: ((samples: Float32Array, sampleRate: number) => void) | null = null
+    let preroll: import('./wakePreroll').WakePrerollHandle | undefined
+    let hitNext = false
+
+    const engine: KwsEngine = {
+      processAudio: vi.fn(async () =>
+        hitNext
+          ? [{ label: HEY_PURE_KWS_LABEL, startTime: 0, timestamps: [], tokens: [] }]
+          : [],
+      ),
+      reset: vi.fn(async () => undefined),
+      dispose: vi.fn(),
+    }
+
+    const handle = createKwsWakeSpotter(
+      fakeStream(true),
+      {
+        onWake: (p) => {
+          preroll = p
+        },
+      },
+      {
+        warmUpMs: 0,
+        prerollMs: 0, // disable pre-wake ring
+        createEngine: async () => engine,
+        createPcmTapFn: (_stream, onFrame) => {
+          frameHandler = onFrame
+          return { stop: vi.fn() }
+        },
+      },
+    )
+
+    await vi.waitFor(() => expect(frameHandler).not.toBeNull())
+    const emit = frameHandler as unknown as (s: Float32Array, r: number) => void
+
+    // Pre-wake frame — must NOT be captured when prerollMs is 0.
+    emit(new Float32Array(80).fill(0.1), 16000)
+    await new Promise<void>((r) => setTimeout(r, 10))
+
+    // The frame that triggers the wake (also not captured with prerollMs=0).
+    hitNext = true
+    emit(new Float32Array(30).fill(0.5), 16000)
+    await vi.waitFor(() => expect(preroll).toBeDefined())
+
+    // A frame spoken during the handoff IS retained (woken → retain mode).
+    emit(new Float32Array(40).fill(0.9), 16000)
+
+    const drained = preroll!.take()
+    // Only the post-wake frame (40 samples) survives; the earlier frames are gone.
+    expect(drained?.samples.length).toBe(40)
+    expect(drained?.samples[0]).toBeCloseTo(0.9)
+
+    handle.stop()
+  })
 })
