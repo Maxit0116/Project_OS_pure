@@ -16,6 +16,16 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* Product Lab desktop rail: click-through shell; only the Lab panel receives hits. */
+.overlay-root-lab-rail {
+  cursor: default;
+  background: transparent;
+}
+
+.overlay-root-lab-rail > :not([data-testid='lab-desktop-panel']) {
+  display: none !important;
+}
+
 /* Workbench Spatial Capture detail — stay inside GraphOverlayFrame (sticky squeeze). */
 .overlay-root-embedded {
   position: absolute;
