@@ -1,9 +1,10 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import {
   Bug,
   CheckCircle2,
   FlaskConical,
   Map as MapIcon,
+  MonitorSmartphone,
   XCircle,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
@@ -20,6 +21,7 @@ export default function ProductLabCard() {
   const noteDraft = useProductLabStore((s) => s.noteDraft)
   const journeyBusy = useProductLabStore((s) => s.journeyBusy)
   const draftDebugListIds = useProductLabStore((s) => s.draftDebugListIds)
+  const lastJumpDetail = useProductLabStore((s) => s.lastJumpDetail)
   const setNoteDraft = useProductLabStore((s) => s.setNoteDraft)
   const recordManualFinding = useProductLabStore((s) => s.recordManualFinding)
   const beginReview = useProductLabStore((s) => s.beginReview)
@@ -34,6 +36,8 @@ export default function ProductLabCard() {
   const markVerified = useProductLabStore((s) => s.markVerified)
   const showFindingOnMap = useProductLabStore((s) => s.showFindingOnMap)
   const toggleAcceptanceItem = useProductLabStore((s) => s.toggleAcceptanceItem)
+  const jumpToDevSurface = useProductLabStore((s) => s.jumpToDevSurface)
+  const [jumpBusy, setJumpBusy] = useState(false)
   const { ts } = useI18n()
 
   const session = useMemo(() => getActiveLabSession(document), [document])
@@ -66,6 +70,30 @@ export default function ProductLabCard() {
         <span className={refinementStyles.badge}>
           {ts(`productLab.cardPhase.${phase}` as 'productLab.cardPhase.experiencing')}
         </span>
+      </div>
+
+      <div className={styles.jumpRow}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={jumpBusy}
+          data-testid="product-lab-jump-desktop"
+          onClick={() => {
+            setJumpBusy(true)
+            void jumpToDevSurface().finally(() => setJumpBusy(false))
+          }}
+          title={ts('productLab.desktop.jumpHint')}
+        >
+          <MonitorSmartphone size={14} strokeWidth={1.75} aria-hidden />
+          {jumpBusy
+            ? ts('productLab.desktop.jumping')
+            : ts('productLab.desktop.jump')}
+        </Button>
+        {lastJumpDetail ? (
+          <p className={styles.muted} data-testid="product-lab-jump-detail">
+            {lastJumpDetail}
+          </p>
+        ) : null}
       </div>
 
       {acceptance.length > 0 ? (

@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import LabDesktopBridgeHost from './components/ProductLab/LabDesktopBridgeHost'
 import AppShell from './layout/AppShell'
 import WorkbenchErrorBoundary from './components/ui/WorkbenchErrorBoundary'
 import { useDesktopWindowFocus } from './hooks/useDesktopWindowFocus'
@@ -35,6 +36,7 @@ export default function App() {
 
   return (
     <WorkbenchErrorBoundary>
+      <LabDesktopBridgeHost />
       <AppShell />
     </WorkbenchErrorBoundary>
   )

@@ -176,6 +176,20 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async stashWorkspaceChanges(
+    _projectId: string,
+    _input: { message?: string } = {},
+  ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    return transportNotConnected();
+  }
+
+  async commitWorkspaceChanges(
+    _projectId: string,
+    _input: { message: string },
+  ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    return transportNotConnected();
+  }
+
   async createWorkspaceBranch(
     _projectId: string,
     _input: {

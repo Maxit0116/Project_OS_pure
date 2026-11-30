@@ -2158,6 +2158,34 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     };
   }
 
+  async stashWorkspaceChanges(
+    projectId: string,
+    input: { message?: string } = {},
+  ): Promise<import("../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { stashGitWorkingTree } = await import("./git-context-service.js");
+    const result = stashGitWorkingTree(workspace.workspaceRoot, input.message);
+    return {
+      ok: result.ok,
+      message: result.message,
+      ...(result.branch !== undefined ? { branch: result.branch } : {}),
+    };
+  }
+
+  async commitWorkspaceChanges(
+    projectId: string,
+    input: { message: string },
+  ): Promise<import("../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { commitGitWorkingTree } = await import("./git-context-service.js");
+    const result = commitGitWorkingTree(workspace.workspaceRoot, input.message);
+    return {
+      ok: result.ok,
+      message: result.message,
+      ...(result.branch !== undefined ? { branch: result.branch } : {}),
+    };
+  }
+
   async createWorkspaceBranch(
     projectId: string,
     input: {

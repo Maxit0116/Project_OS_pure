@@ -1,6 +1,6 @@
 /**
- * Detect GitHub Graph blockers that an agent can clear without a typed user prompt,
- * and build the recovery instruction sent through change-mode `sendPrompt`.
+ * Detect GitHub Graph blockers and drive dirty-tree repair with
+ * propose → confirm → execute semantics (never mutate before confirm).
  */
 
 export type GithubGraphRecoveryKind =
@@ -15,6 +15,58 @@ export type PendingGithubGraphAction =
   | { type: 'pull'; branch: string }
   | { type: 'rollback'; branch: string }
   | { type: 'revert'; sha: string }
+
+/** Recoverable dirty-tree actions supported by product semantics. */
+export type DirtyTreeRepairAction = 'stash' | 'commit'
+
+export type DirtyTreeRepairPlan = {
+  action: DirtyTreeRepairAction
+  /** Short label for the option. */
+  title: string
+  /** One-line explanation of what will happen. */
+  summary: string
+  /** Default message used when executing stash/commit. */
+  message: string
+  /** Prefer this option when presenting choices. */
+  recommended: boolean
+}
+
+export type DirtyTreeRepairPhase =
+  | 'idle'
+  | 'awaiting-confirm'
+  | 'executing'
+  | 'failed'
+  | 'cancelled'
+  | 'done'
+
+export type DirtyTreeRepairSession = {
+  phase: DirtyTreeRepairPhase
+  kind: GithubGraphRecoveryKind
+  blockerMessage: string
+  pending: PendingGithubGraphAction
+  plans: DirtyTreeRepairPlan[]
+  selectedAction: DirtyTreeRepairAction
+  errorMessage?: string
+}
+
+export type DirtyTreeRepairMutationResult = {
+  ok: boolean
+  message: string
+  branch?: string | null
+}
+
+export type DirtyTreeRepairOps = {
+  stash: (message: string) => Promise<DirtyTreeRepairMutationResult>
+  commit: (message: string) => Promise<DirtyTreeRepairMutationResult>
+}
+
+export type PendingActionOps = {
+  checkout: (branch: string) => Promise<DirtyTreeRepairMutationResult>
+  push: (branch: string) => Promise<DirtyTreeRepairMutationResult>
+  pull: (branch: string) => Promise<DirtyTreeRepairMutationResult>
+  rollback: (branch: string) => Promise<DirtyTreeRepairMutationResult>
+  revert: (sha: string) => Promise<DirtyTreeRepairMutationResult>
+}
 
 export function classifyGithubGraphBlocker(
   message: string | null | undefined,
@@ -59,6 +111,181 @@ function pendingHint(pending: PendingGithubGraphAction): string {
       return `After the tree is clean, the user intends to safely revert commit ${pending.sha.slice(0, 12)}.`
     case 'none':
       return 'After the tree is clean, stop — the user will continue in the GitHub Graph.'
+  }
+}
+
+function defaultWipMessage(pending: PendingGithubGraphAction): string {
+  switch (pending.type) {
+    case 'checkout':
+      return `WIP: save before checkout ${pending.branch}`
+    case 'push':
+      return `WIP: save before push ${pending.branch}`
+    case 'pull':
+      return `WIP: save before pull ${pending.branch}`
+    case 'rollback':
+      return `WIP: save before rollback ${pending.branch}`
+    case 'revert':
+      return `WIP: save before revert ${pending.sha.slice(0, 12)}`
+    case 'none':
+      return 'WIP: save uncommitted changes for GitHub Graph'
+  }
+}
+
+/**
+ * Propose recoverable dirty-tree plans. Does not mutate the workspace.
+ * Stash is recommended (least destructive / fully recoverable).
+ */
+export function proposeDirtyTreeRepairPlans(input: {
+  pending: PendingGithubGraphAction
+  branch?: string | null
+}): DirtyTreeRepairPlan[] {
+  const wip = defaultWipMessage(input.pending)
+  const branchLabel = input.branch?.trim() || 'current branch'
+  return [
+    {
+      action: 'stash',
+      title: 'Stash changes',
+      summary: `Stash uncommitted work on ${branchLabel}, then continue. Restore later with git stash pop.`,
+      message: wip,
+      recommended: true,
+    },
+    {
+      action: 'commit',
+      title: 'Commit changes',
+      summary: `Create a local WIP commit on ${branchLabel} with message "${wip}".`,
+      message: wip,
+      recommended: false,
+    },
+  ]
+}
+
+/** Open a repair session in awaiting-confirm — never mutates. */
+export function beginDirtyTreeRepairSession(input: {
+  blockerMessage: string
+  pending?: PendingGithubGraphAction
+  branch?: string | null
+}): DirtyTreeRepairSession | null {
+  const kind = classifyGithubGraphBlocker(input.blockerMessage)
+  // Confirm-then-execute repair covers dirty-tree blockers (stash/commit).
+  if (kind !== 'working-tree-dirty') return null
+  const pending = input.pending ?? { type: 'none' }
+  const plans = proposeDirtyTreeRepairPlans({
+    pending,
+    branch: input.branch,
+  })
+  const selected =
+    plans.find((plan) => plan.recommended)?.action ?? plans[0]?.action ?? 'stash'
+  return {
+    phase: 'awaiting-confirm',
+    kind,
+    blockerMessage: input.blockerMessage,
+    pending,
+    plans,
+    selectedAction: selected,
+  }
+}
+
+export function selectDirtyTreeRepairAction(
+  session: DirtyTreeRepairSession,
+  action: DirtyTreeRepairAction,
+): DirtyTreeRepairSession {
+  if (session.phase !== 'awaiting-confirm' && session.phase !== 'failed') {
+    return session
+  }
+  if (!session.plans.some((plan) => plan.action === action)) return session
+  return { ...session, selectedAction: action, errorMessage: undefined }
+}
+
+/** Cancel before confirm — workspace stays unchanged; pending action is dropped. */
+export function cancelDirtyTreeRepairSession(
+  session: DirtyTreeRepairSession,
+): DirtyTreeRepairSession {
+  return {
+    ...session,
+    phase: 'cancelled',
+    pending: { type: 'none' },
+    errorMessage: undefined,
+  }
+}
+
+export function markDirtyTreeRepairExecuting(
+  session: DirtyTreeRepairSession,
+): DirtyTreeRepairSession {
+  if (session.phase !== 'awaiting-confirm') return session
+  return { ...session, phase: 'executing', errorMessage: undefined }
+}
+
+export function markDirtyTreeRepairFailed(
+  session: DirtyTreeRepairSession,
+  errorMessage: string,
+): DirtyTreeRepairSession {
+  return {
+    ...session,
+    phase: 'failed',
+    errorMessage,
+  }
+}
+
+export function markDirtyTreeRepairDone(
+  session: DirtyTreeRepairSession,
+): DirtyTreeRepairSession {
+  return {
+    ...session,
+    phase: 'done',
+    errorMessage: undefined,
+  }
+}
+
+export function selectedDirtyTreeRepairPlan(
+  session: DirtyTreeRepairSession,
+): DirtyTreeRepairPlan | null {
+  return (
+    session.plans.find((plan) => plan.action === session.selectedAction) ?? null
+  )
+}
+
+/**
+ * Execute the confirmed plan only. Caller must have already moved to
+ * `executing` after explicit user confirmation.
+ */
+export async function executeConfirmedDirtyTreeRepair(
+  session: DirtyTreeRepairSession,
+  ops: DirtyTreeRepairOps,
+): Promise<DirtyTreeRepairMutationResult> {
+  if (session.phase !== 'executing') {
+    return {
+      ok: false,
+      message: 'Repair is not confirmed for execution.',
+    }
+  }
+  const plan = selectedDirtyTreeRepairPlan(session)
+  if (!plan) {
+    return { ok: false, message: 'No repair plan selected.' }
+  }
+  if (plan.action === 'stash') {
+    return ops.stash(plan.message)
+  }
+  return ops.commit(plan.message)
+}
+
+/** Resume the original blocked graph action after a clean tree. */
+export async function resumePendingGithubGraphAction(
+  pending: PendingGithubGraphAction,
+  ops: PendingActionOps,
+): Promise<DirtyTreeRepairMutationResult> {
+  switch (pending.type) {
+    case 'checkout':
+      return ops.checkout(pending.branch)
+    case 'push':
+      return ops.push(pending.branch)
+    case 'pull':
+      return ops.pull(pending.branch)
+    case 'rollback':
+      return ops.rollback(pending.branch)
+    case 'revert':
+      return ops.revert(pending.sha)
+    case 'none':
+      return { ok: true, message: 'Working tree is clean.' }
   }
 }
 

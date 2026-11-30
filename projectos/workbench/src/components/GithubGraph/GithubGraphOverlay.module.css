@@ -239,6 +239,7 @@
 }
 
 .bannerRecovery {
+  align-items: flex-start;
   background: color-mix(in srgb, var(--tech-accent) 14%, transparent);
 }
 
@@ -260,6 +261,58 @@
 .bannerAction:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.bannerRepairBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bannerRepairOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bannerOption {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 280px;
+  text-align: left;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-surface-elevated, var(--tech-surface));
+  color: var(--tech-text-primary);
+  border-radius: var(--radius-sm, 6px);
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.bannerOptionSelected {
+  border-color: var(--tech-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-accent) 55%, transparent);
+}
+
+.bannerOptionTitle {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.bannerOptionSummary {
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  line-height: 1.35;
+}
+
+.bannerRepairActions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .messageBanner {

@@ -34,8 +34,18 @@
   transition: box-shadow var(--duration-normal, 250ms) var(--ease-out);
 }
 
+.confirmFlash {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tech-accent) 55%, transparent);
+  border-radius: var(--radius-md, 8px);
+  transition: box-shadow var(--duration-normal, 250ms) var(--ease-out);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .navFlash .bubble {
+    transition: none;
+  }
+
+  .confirmFlash {
     transition: none;
   }
 }

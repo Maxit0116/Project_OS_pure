@@ -1,0 +1,157 @@
+import { useEffect, useRef } from 'react'
+import { getActiveLabSession } from '../../../../services/product-lab/index'
+import { isDesktopApp } from '../../data/clientMode'
+import { useProductLabStore } from '../../state/productLabStore'
+import { useWorkbenchStore } from '../../state/workbenchStore'
+import {
+  applyLabAutoExpandIfPending,
+  noteStencilCollapsed,
+  noteStencilExpanded,
+  queueLabAutoExpand,
+  requestLabHoverCollapse,
+  requestLabHoverOpen,
+  resetLabDesktopPanelSession,
+  setLabDesktopPinned,
+} from './labDesktopPanelController'
+import type { LabDesktopCommand, LabDesktopSnapshot } from './labDesktopSync'
+
+/**
+ * Workbench-side bridge: publishes Lab snapshot to the Overlay rail and applies
+ * Overlay commands into productLabStore (single data source).
+ */
+export default function LabDesktopBridgeHost() {
+  const revisionRef = useRef(0)
+  const document = useProductLabStore((s) => s.document)
+  const noteDraft = useProductLabStore((s) => s.noteDraft)
+  const draftDebugListIds = useProductLabStore((s) => s.draftDebugListIds)
+  const desktopPanel = useProductLabStore((s) => s.desktopPanel)
+  const lastJumpDetail = useProductLabStore((s) => s.lastJumpDetail)
+  const projectId = useWorkbenchStore((s) => s.project?.projectId ?? null)
+
+  useEffect(() => {
+    if (!isDesktopApp()) return
+    const bridge = window.projectOS?.labDesktop
+    if (!bridge) return
+
+    const session = getActiveLabSession(document)
+    const sessionActive = Boolean(session && session.status !== 'ended')
+    revisionRef.current += 1
+    const snapshot: LabDesktopSnapshot = {
+      projectId,
+      document,
+      noteDraft,
+      draftDebugListIds: [...draftDebugListIds],
+      panel: { ...desktopPanel },
+      sessionActive,
+      revision: revisionRef.current,
+      lastJumpDetail,
+    }
+    bridge.publishSnapshot(snapshot)
+
+    if (sessionActive) {
+      void bridge.presentRail()
+    } else {
+      void bridge.hideRail()
+    }
+  }, [
+    document,
+    noteDraft,
+    draftDebugListIds,
+    desktopPanel,
+    lastJumpDetail,
+    projectId,
+  ])
+
+  useEffect(() => {
+    if (!isDesktopApp()) return
+    const spatial = window.projectOS?.spatialPin
+    if (!spatial?.onLocation) return
+    const disposable = spatial.onLocation((payload) => {
+      if (!payload || typeof payload !== 'object') return
+      const record = payload as {
+        appName?: unknown
+        bundleId?: unknown
+      }
+      useProductLabStore.getState().rememberDevHost({
+        appName: typeof record.appName === 'string' ? record.appName : null,
+        bundleId: typeof record.bundleId === 'string' ? record.bundleId : null,
+      })
+    })
+    return () => disposable.dispose()
+  }, [])
+
+  useEffect(() => {
+    if (!isDesktopApp()) return
+    const bridge = window.projectOS?.labDesktop
+    if (!bridge?.onCommand) return
+
+    const disposable = bridge.onCommand((raw) => {
+      const command = raw as LabDesktopCommand
+      const store = useProductLabStore.getState()
+      switch (command.type) {
+        case 'setNoteDraft':
+          store.setNoteDraft(command.value)
+          break
+        case 'recordManualFinding':
+          void store.recordManualFinding()
+          break
+        case 'toggleAcceptanceItem':
+          void store.toggleAcceptanceItem(command.itemId, command.done)
+          break
+        case 'dismissFinding':
+          void store.dismissFinding(command.findingId)
+          break
+        case 'setPanelPinned':
+          store.setDesktopPanel((panel) =>
+            setLabDesktopPinned(panel, command.pinned),
+          )
+          break
+        case 'requestHoverOpen':
+          store.setDesktopPanel((panel) => requestLabHoverOpen(panel))
+          break
+        case 'requestHoverCollapse':
+          store.setDesktopPanel((panel) => requestLabHoverCollapse(panel))
+          break
+        case 'applyAutoExpand':
+          store.setDesktopPanel((panel) => applyLabAutoExpandIfPending(panel))
+          break
+        case 'noteStencilExpanded':
+          store.setDesktopPanel((panel) => noteStencilExpanded(panel))
+          break
+        case 'noteStencilCollapsed':
+          store.setDesktopPanel((panel) => noteStencilCollapsed(panel))
+          break
+        case 'presentRail':
+          void bridge.presentRail()
+          break
+        case 'hideRail':
+          void bridge.hideRail()
+          break
+        case 'jumpToDevSurface':
+          void store.jumpToDevSurface()
+          break
+        default:
+          break
+      }
+    })
+
+    return () => disposable.dispose()
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (!isDesktopApp()) return
+      useProductLabStore.getState().setDesktopPanel(() => resetLabDesktopPanelSession())
+      void window.projectOS?.labDesktop?.hideRail?.()
+    }
+  }, [])
+
+  return null
+}
+
+/** Queue one-shot auto-expand after a successful jump (store helper uses this). */
+export function queueDesktopAutoExpandAfterJump(): void {
+  useProductLabStore.getState().setDesktopPanel((panel) =>
+    applyLabAutoExpandIfPending(queueLabAutoExpand(panel)),
+  )
+}

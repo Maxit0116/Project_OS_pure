@@ -644,6 +644,84 @@ const api = {
       }
     },
   },
+  labDesktop: {
+    presentRail(): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke('lab-desktop:presentRail')
+    },
+    hideRail(): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke('lab-desktop:hideRail')
+    },
+    setIgnoreMouseEvents(
+      ignore: boolean,
+      options?: { forward?: boolean },
+    ): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke('lab-desktop:setIgnoreMouseEvents', {
+        ignore,
+        forward: options?.forward !== false,
+      })
+    },
+    getSnapshot(): Promise<unknown> {
+      return ipcRenderer.invoke('lab-desktop:getSnapshot')
+    },
+    publishSnapshot(snapshot: unknown): void {
+      ipcRenderer.send('lab-desktop:publishSnapshot', snapshot)
+    },
+    sendCommand(command: unknown): void {
+      ipcRenderer.send('lab-desktop:command', command)
+    },
+    activateHostApp(payload: {
+      appName?: string | null
+      bundleId?: string | null
+    }): Promise<{ ok: boolean; method?: string; error?: string }> {
+      return ipcRenderer.invoke('lab-desktop:activateHostApp', payload)
+    },
+    focusWorkbench(): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke('lab-desktop:focusWorkbench')
+    },
+    onSnapshot(listener: (snapshot: unknown) => void): Disposable {
+      const handler = (_event: unknown, snapshot: unknown) => listener(snapshot)
+      ipcRenderer.on('lab-desktop:snapshot', handler)
+      return {
+        dispose() {
+          ipcRenderer.off('lab-desktop:snapshot', handler)
+        },
+      }
+    },
+    onCommand(listener: (command: unknown) => void): Disposable {
+      const handler = (_event: unknown, command: unknown) => listener(command)
+      ipcRenderer.on('lab-desktop:command', handler)
+      return {
+        dispose() {
+          ipcRenderer.off('lab-desktop:command', handler)
+        },
+      }
+    },
+    onRailPresent(
+      listener: (payload: { active: boolean }) => void,
+    ): Disposable {
+      const handler = (
+        _event: unknown,
+        payload: { active?: boolean },
+      ) => {
+        listener({ active: Boolean(payload?.active) })
+      }
+      ipcRenderer.on('lab-desktop:railPresent', handler)
+      return {
+        dispose() {
+          ipcRenderer.off('lab-desktop:railPresent', handler)
+        },
+      }
+    },
+    onCaptureEnded(listener: () => void): Disposable {
+      const handler = () => listener()
+      ipcRenderer.on('lab-desktop:captureEnded', handler)
+      return {
+        dispose() {
+          ipcRenderer.off('lab-desktop:captureEnded', handler)
+        },
+      }
+    },
+  },
 }
 
 contextBridge.exposeInMainWorld('projectOS', api)

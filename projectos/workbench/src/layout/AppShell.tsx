@@ -10,6 +10,7 @@ import ToastContainer from '../components/ui/ToastContainer'
 import WorkbenchErrorDialog from '../components/ui/WorkbenchErrorDialog'
 import NotificationStack from '../components/NotificationStack/NotificationStack'
 import CommandPalette from '../components/CommandPalette/CommandPalette'
+import VoiceAssistantHost from '../components/VoiceAssistant/VoiceAssistantHost'
 import AppMenuBridge from '../appMenu/AppMenuBridge'
 import SettingsPanel from '../components/Settings/SettingsPanel'
 import BottomDockPanel from '../components/BottomDock/BottomDockPanel'
@@ -141,6 +142,7 @@ export default function AppShell() {
         </div>
         <ToastContainer />
         <CommandPalette />
+        <VoiceAssistantHost />
         <AppMenuBridge />
       </div>
     )
@@ -197,6 +199,7 @@ export default function AppShell() {
         <NotificationStack />
         <ToastContainer />
         <CommandPalette />
+        <VoiceAssistantHost />
         <AppMenuBridge />
       </div>
     </FunctionMapBleedRoot>

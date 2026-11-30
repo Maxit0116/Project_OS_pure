@@ -56,6 +56,7 @@ import {
   type StencilGenerationScope,
 } from '@contracts/ui-stencil'
 import type { ExportCapabilityPackResult } from '@contracts/index'
+import LabDesktopPanel from '../components/ProductLab/LabDesktopPanel'
 import StencilLibrary from '../components/SpatialCaptures/stencils/StencilLibrary'
 import StencilComposeExtras from '../components/SpatialCaptures/stencils/StencilComposeExtras'
 import StencilLiveStub from '../components/SpatialCaptures/stencils/StencilLiveStub'
@@ -225,6 +226,8 @@ export function OverlayApp() {
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [libraryRevealed, setLibraryRevealed] = useState(false)
   const [libraryCollapseToken, setLibraryCollapseToken] = useState(0)
+  /** Overlay shell showing Lab rail without Spatial Pin capture chrome. */
+  const [labRailOnly, setLabRailOnly] = useState(false)
   const [placeDrag, setPlaceDrag] = useState<{
     stencilId: string
     clientX: number
@@ -486,6 +489,7 @@ export function OverlayApp() {
     if (!bridge?.spatialPin) return
 
     const beginDisp = bridge.spatialPin.onBeginCapture((payload) => {
+      setLabRailOnly(false)
       setDisplayBounds(payload.displayBounds)
       displayBoundsRef.current = payload.displayBounds
       setRegions([])
@@ -521,6 +525,24 @@ export function OverlayApp() {
     const hideDisp = bridge.spatialPin.onRequestHide?.(() => {
       void solidifyThenHideRef.current()
     })
+    const railDisp = bridge.labDesktop?.onRailPresent?.((payload) => {
+      if (payload.active) {
+        // Lab rail without an active capture session → no dim / Exit / stencil chrome.
+        setLabRailOnly((prev) => prev || displayBoundsRef.current == null)
+      } else {
+        setLabRailOnly(false)
+      }
+    })
+    const captureEndedDisp = bridge.labDesktop?.onCaptureEnded?.(() => {
+      setLabRailOnly(true)
+      setDisplayBounds(null)
+      displayBoundsRef.current = null
+      setRegions([])
+      setDraftRect(null)
+      setPointer({ kind: 'idle' })
+      setLibraryOpen(false)
+      setLibraryRevealed(false)
+    })
     void refreshContext()
     // Re-request beginCapture in case main emitted before this listener attached.
     bridge.spatialPin.notifyOverlayMounted?.()
@@ -528,6 +550,8 @@ export function OverlayApp() {
       beginDisp.dispose()
       locDisp.dispose()
       hideDisp?.dispose()
+      railDisp?.dispose()
+      captureEndedDisp?.dispose()
     }
   }, [])
 
@@ -2517,64 +2541,84 @@ export function OverlayApp() {
   return (
     <div
       ref={rootRef}
-      className={`overlay-root${pointer.kind === 'compose-drag' ? ' overlay-root-dragging' : ''}`}
+      className={`overlay-root${pointer.kind === 'compose-drag' ? ' overlay-root-dragging' : ''}${
+        labRailOnly ? ' overlay-root-lab-rail' : ''
+      }`}
       onPointerDown={(event) => {
-        if (savePromptOpen) return
+        if (labRailOnly || savePromptOpen) return
         onPointerDown(event)
       }}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      onPointerMove={labRailOnly ? undefined : onPointerMove}
+      onPointerUp={labRailOnly ? undefined : onPointerUp}
+      onPointerCancel={labRailOnly ? undefined : onPointerUp}
     >
-      <div className="overlay-dim" />
+      {!labRailOnly ? <div className="overlay-dim" /> : null}
 
-      <button
-        type="button"
-        className="overlay-dismiss"
-        aria-label="Exit Spatial Pin"
-        title="Exit (Esc)"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => void requestExit()}
-      >
-        <X size={14} strokeWidth={2.25} aria-hidden />
-        <span>Exit</span>
-      </button>
+      {!labRailOnly ? (
+        <button
+          type="button"
+          className="overlay-dismiss"
+          aria-label="Exit Spatial Pin"
+          title="Exit (Esc)"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => void requestExit()}
+        >
+          <X size={14} strokeWidth={2.25} aria-hidden />
+          <span>Exit</span>
+        </button>
+      ) : null}
 
-      <button
-        type="button"
-        className={`overlay-stencil-toggle${
-          libraryRevealed || placeDrag ? ' overlay-stencil-toggle-active' : ''
-        }`}
-        aria-label={STENCIL_UI_STRINGS_EN.open}
-        aria-pressed={libraryOpen}
-        title={STENCIL_UI_STRINGS_EN.edgeHint}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => {
-          if (libraryOpen) {
-            exitStencilChrome()
-            return
+      {!labRailOnly ? (
+        <button
+          type="button"
+          className={`overlay-stencil-toggle${
+            libraryRevealed || placeDrag ? ' overlay-stencil-toggle-active' : ''
+          }`}
+          aria-label={STENCIL_UI_STRINGS_EN.open}
+          aria-pressed={libraryOpen}
+          title={STENCIL_UI_STRINGS_EN.edgeHint}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => {
+            if (libraryOpen) {
+              exitStencilChrome()
+              return
+            }
+            setLibraryOpen(true)
+          }}
+        >
+          <LayoutTemplate size={14} strokeWidth={2} aria-hidden />
+          <span>{STENCIL_UI_STRINGS_EN.open}</span>
+        </button>
+      ) : null}
+
+      <LabDesktopPanel
+        stencilRevealed={
+          !labRailOnly && (libraryRevealed || Boolean(placeDrag))
+        }
+        onRevealChange={(revealed) => {
+          if (revealed && !labRailOnly) {
+            // Mutual exclusion with StencilLibrary on the same right edge.
+            collapseLibrary()
           }
-          setLibraryOpen(true)
         }}
-      >
-        <LayoutTemplate size={14} strokeWidth={2} aria-hidden />
-        <span>{STENCIL_UI_STRINGS_EN.open}</span>
-      </button>
-
-      <StencilLibrary
-        open={libraryOpen}
-        collapseToken={libraryCollapseToken}
-        draggingStencilId={placeDrag?.stencilId ?? null}
-        repoDesignSystem={repoDesignSystem}
-        catalog={stencilCatalog}
-        strings={STENCIL_UI_STRINGS_EN}
-        onExportStencil={handleExportStencil}
-        onRevealChange={setLibraryRevealed}
-        onClose={() => {
-          exitStencilChrome()
-        }}
-        onPlaceDragStart={beginPlaceDrag}
       />
+
+      {!labRailOnly ? (
+        <StencilLibrary
+          open={libraryOpen}
+          collapseToken={libraryCollapseToken}
+          draggingStencilId={placeDrag?.stencilId ?? null}
+          repoDesignSystem={repoDesignSystem}
+          catalog={stencilCatalog}
+          strings={STENCIL_UI_STRINGS_EN}
+          onExportStencil={handleExportStencil}
+          onRevealChange={setLibraryRevealed}
+          onClose={() => {
+            exitStencilChrome()
+          }}
+          onPlaceDragStart={beginPlaceDrag}
+        />
+      ) : null}
 
       {placeDrag?.active ? (
         <div

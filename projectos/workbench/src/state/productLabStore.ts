@@ -33,6 +33,19 @@ import {
   DEFAULT_BROWSER_URL,
   normalizeBrowserUrl,
 } from '../components/Browser/browserUrl'
+import {
+  buildLabJumpFailure,
+  buildLabJumpSuccess,
+  resolveLabDevSurfaceTarget,
+  type LabJumpOutcome,
+} from '../components/ProductLab/jumpToLabDevSurface'
+import {
+  createLabDesktopPanelState,
+  queueLabAutoExpand,
+  applyLabAutoExpandIfPending,
+  resetLabDesktopPanelSession,
+  type LabDesktopPanelState,
+} from '../components/ProductLab/labDesktopPanelController'
 import { isDesktopApp } from '../data/clientMode'
 import { buildLabJourneyPlan } from './buildLabJourneyPlan'
 import { useBottomDockStore } from './bottomDockStore'
@@ -457,6 +470,15 @@ interface ProductLabStore {
   nodeFindingCounts: Record<string, number>
   /** Derived open finding count for the active session (stable primitive). */
   openFindingCount: number
+  /**
+   * Desktop right-edge panel chrome (pin / hover). Session-ephemeral — not
+   * written to `.projectos/lab/`.
+   */
+  desktopPanel: LabDesktopPanelState
+  /** Last known external host for Space jump (IDE / simulator). */
+  lastDevHost: { appName?: string; bundleId?: string } | null
+  /** Honest last jump outcome detail for Lab Card + desktop panel. */
+  lastJumpDetail: string | null
 
   /** Prefer selecting `document` + `document.activeSessionId` in React; helpers for imperative code. */
   activeSession: () => LabSession | null
@@ -467,6 +489,18 @@ interface ProductLabStore {
   clearError: () => void
   loadForWorkspace: () => Promise<void>
   clear: () => void
+  setDesktopPanel: (
+    updater: (panel: LabDesktopPanelState) => LabDesktopPanelState,
+  ) => void
+  rememberDevHost: (host: {
+    appName?: string | null
+    bundleId?: string | null
+  }) => void
+  /**
+   * Jump/focus the in-development surface, then one-shot expand the Lab rail.
+   * Never reports a Space switch unless an external host was activated.
+   */
+  jumpToDevSurface: () => Promise<LabJumpOutcome>
 
   /** Top-bar entry: start or focus Lab (zero prompt). */
   toggleOrStartLab: () => Promise<void>
@@ -541,6 +575,9 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
   draftDebugListIds: [],
   nodeFindingCounts: {},
   openFindingCount: 0,
+  desktopPanel: createLabDesktopPanelState(),
+  lastDevHost: null,
+  lastJumpDetail: null,
 
   activeSession: () => getActiveLabSession(get().document),
   openFindings: () => {
@@ -552,6 +589,123 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
   setFindingsOpen: (open) => set({ findingsOpen: open }),
   setNoteDraft: (value) => set({ noteDraft: value }),
   clearError: () => set({ error: null }),
+  setDesktopPanel: (updater) =>
+    set((state) => ({ desktopPanel: updater(state.desktopPanel) })),
+  rememberDevHost: (host) => {
+    const appName = host.appName?.trim()
+    const bundleId = host.bundleId?.trim()
+    if (!appName && !bundleId) return
+    set({
+      lastDevHost: {
+        ...(appName ? { appName } : {}),
+        ...(bundleId ? { bundleId } : {}),
+      },
+    })
+  },
+
+  jumpToDevSurface: async () => {
+    const session = get().activeSession()
+    const profile = get().launchProfile
+    const host = get().lastDevHost
+    const target = resolveLabDevSurfaceTarget({
+      lastHostAppName: host?.appName,
+      lastHostBundleId: host?.bundleId,
+      hasWebPreview: profile?.hasWebPreview ?? Boolean(session?.previewUrl),
+      previewUrl: session?.previewUrl,
+      surface: profile?.surface,
+      capabilityNeeds: profile?.capabilityNeeds ?? session?.capabilityNeeds,
+    })
+
+    if (target.kind === 'none') {
+      const outcome = buildLabJumpFailure(
+        target,
+        'no_target',
+        'No in-development surface is known for this Lab session.',
+      )
+      set({ lastJumpDetail: outcome.detail })
+      return outcome
+    }
+
+    if (!isDesktopApp() || !window.projectOS?.labDesktop) {
+      if (target.kind === 'in_process_browser') {
+        await get().focusLabSurfaces()
+        set({
+          desktopPanel: applyLabAutoExpandIfPending(
+            queueLabAutoExpand(get().desktopPanel),
+          ),
+          lastJumpDetail:
+            'Focused Browser preview in Workbench (web shell — no desktop Space jump).',
+        })
+        return buildLabJumpSuccess({
+          target,
+          activatedExternal: false,
+        })
+      }
+      const outcome = buildLabJumpFailure(
+        target,
+        'not_desktop',
+        'Desktop Lab rail / Space jump requires the Project OS desktop app.',
+      )
+      set({ lastJumpDetail: outcome.detail })
+      return outcome
+    }
+
+    const bridge = window.projectOS.labDesktop
+    void bridge.presentRail()
+
+    if (target.kind === 'host_app') {
+      const activated = await bridge.activateHostApp({
+        appName: target.appName ?? null,
+        bundleId: target.bundleId ?? null,
+      })
+      if (!activated.ok) {
+        const reason =
+          activated.error === 'platform_unsupported'
+            ? 'platform_unsupported'
+            : activated.error === 'permission_denied'
+              ? 'permission_denied'
+              : activated.error === 'no_target'
+                ? 'no_target'
+                : 'activation_failed'
+        const outcome = buildLabJumpFailure(
+          target,
+          reason,
+          activated.error === 'platform_unsupported'
+            ? 'Host app Space jump is only implemented on macOS.'
+            : activated.error === 'permission_denied'
+              ? 'macOS blocked app activation (Accessibility / Automation permission).'
+              : `Could not activate ${target.label}.`,
+        )
+        set({ lastJumpDetail: outcome.detail })
+        return outcome
+      }
+      set({
+        desktopPanel: applyLabAutoExpandIfPending(
+          queueLabAutoExpand(get().desktopPanel),
+        ),
+        lastJumpDetail: buildLabJumpSuccess({
+          target,
+          activatedExternal: true,
+        }).detail,
+      })
+      return buildLabJumpSuccess({ target, activatedExternal: true })
+    }
+
+    // In-process Browser: focus Workbench + Browser tab; no Space switch.
+    await bridge.focusWorkbench()
+    await get().focusLabSurfaces()
+    const outcome = buildLabJumpSuccess({
+      target,
+      activatedExternal: false,
+    })
+    set({
+      desktopPanel: applyLabAutoExpandIfPending(
+        queueLabAutoExpand(get().desktopPanel),
+      ),
+      lastJumpDetail: outcome.detail,
+    })
+    return outcome
+  },
 
   clear: () =>
     set({
@@ -565,6 +719,9 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       launchProfile: null,
       labMarketplacePrepOpen: false,
       draftDebugListIds: [],
+      desktopPanel: resetLabDesktopPanelSession(),
+      lastDevHost: null,
+      lastJumpDetail: null,
     }),
 
   loadForWorkspace: async () => {
@@ -1144,7 +1301,12 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       busy: false,
       findingsOpen: false,
       noteDraft: '',
+      desktopPanel: resetLabDesktopPanelSession(),
+      lastJumpDetail: null,
     })
+    if (isDesktopApp()) {
+      void window.projectOS?.labDesktop?.hideRail?.()
+    }
   },
 
   recordManualFinding: async () => {

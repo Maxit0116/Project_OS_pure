@@ -191,6 +191,20 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.checkoutWorkspaceBranch(projectId, branch);
   }
 
+  stashWorkspaceChanges(
+    projectId: string,
+    input: { message?: string } = {},
+  ) {
+    return this.transport.stashWorkspaceChanges(projectId, input);
+  }
+
+  commitWorkspaceChanges(
+    projectId: string,
+    input: { message: string },
+  ) {
+    return this.transport.commitWorkspaceChanges(projectId, input);
+  }
+
   createWorkspaceBranch(
     projectId: string,
     input: {

@@ -244,6 +244,28 @@ export interface ProjectOSBridge {
     onLocation(listener: (payload: unknown) => void): Disposable;
     onBridgeState(listener: (payload: unknown) => void): Disposable;
   };
+  labDesktop: {
+    presentRail(): Promise<{ ok: boolean }>;
+    hideRail(): Promise<{ ok: boolean }>;
+    setIgnoreMouseEvents(
+      ignore: boolean,
+      options?: { forward?: boolean },
+    ): Promise<{ ok: boolean }>;
+    getSnapshot(): Promise<unknown>;
+    publishSnapshot(snapshot: unknown): void;
+    sendCommand(command: unknown): void;
+    activateHostApp(payload: {
+      appName?: string | null;
+      bundleId?: string | null;
+    }): Promise<{ ok: boolean; method?: string; error?: string }>;
+    focusWorkbench(): Promise<{ ok: boolean }>;
+    onSnapshot(listener: (snapshot: unknown) => void): Disposable;
+    onCommand(listener: (command: unknown) => void): Disposable;
+    onRailPresent(
+      listener: (payload: { active: boolean }) => void,
+    ): Disposable;
+    onCaptureEnded(listener: () => void): Disposable;
+  };
 }
 
 declare global {
