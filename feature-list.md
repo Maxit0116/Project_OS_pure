@@ -1,6 +1,6 @@
 # Feature Status
 
-Snapshot of `Maxit0116/Project_OS_pure` branch `graph` at the current node-harness implementation. Status reflects source and automated tests, not full desktop or external-runtime acceptance.
+Snapshot of `Maxit0116/Project_OS_pure` branch `graph` (tip recorded 2026-11-30: `35b56f75`, PR #28). Status reflects source and automated tests, not full desktop or external-runtime acceptance. Product-memory docs above this date had stalled around 2026-11-10; later Loops + 2026-11-30 Voice / Lab / Session / GitHub slices are recorded factually below.
 
 ## Implemented foundations
 
@@ -10,12 +10,17 @@ Snapshot of `Maxit0116/Project_OS_pure` branch `graph` at the current node-harne
 | Agent execution | Implemented foundation | Model gateway, scoped tool policy, local harness, run events, and persisted records. Manual desktop workflow acceptance is still open. |
 | Context and code facts | Implemented foundation | Context assembly, retrieval, code-intelligence plans, and live-activity overlays connect execution to project resources. Verify on a real workspace. |
 | Change review and recovery | Implemented foundation | Code and diff surfaces, recoverable apply, and verification evidence. The six desktop harness acceptance questions remain unchecked. |
+| Graph CI (PRs targeting `graph`) | Implemented (2026-11-30) | `.github/workflows/graph-ci.yml`: security/containment/SSRF tests, features check, unit tests excluding sample + known `persisted-run.api` drift; workbench typecheck allowlists only pre-existing LoopGraph / loopGraphStore errors. |
 
 ## Active product work
 
 | Area | Status | Next evidence |
 | --- | --- | --- |
-| Loops Graph (workflow studio + connectors + dual entry) | Active implementation on `cursor/loops-dispatch-evidence-cab8` | Six goals + 11-vendor connector inventory retained; **Gmail read-only appended** ([Gmail plan](docs/features/Loops-Graph-Gmail-Connector-Dev-Plan.md), not in 5814430). Security gates and provider-authoring loopback are **contract**-tested; live OAuth/paid provider **未配置**. Project-bound workflow runs + multi-type task materials: [Project Workflow + Materials](docs/features/Loops-Graph-Project-Workflow-and-Materials-Dev-Plan.md); live status in [Six Goals tracking](docs/features/Loops-Graph-Six-Goals-Execution-Tracking.md). Documenting ≠ done. |
+| Loops Graph (workflow studio + connectors + dual entry) | Active on `graph` (authoring surfaces landed after 2026-11-10 docs; settle/recover still sibling-owned) | Work-groups / talent library / account menu (`e549a3da`); duty, layers, schedule, department supervisor authoring (`a20ccb5f`). Six goals + connector inventory + Gmail read-only plan retained. Security gates and provider-authoring loopback remain **contract**-tested; live OAuth/paid provider **未配置**. Offline event queue is LocalApi/IPC contract, not desktop auto-settle UI. Plans: [Project Workflow + Materials](docs/features/Loops-Graph-Project-Workflow-and-Materials-Dev-Plan.md), [Six Goals tracking](docs/features/Loops-Graph-Six-Goals-Execution-Tracking.md). Documenting ≠ done. Workbench typecheck still fails on `LoopGraphOverlay.tsx` / `loopGraphStore.ts` (11 errors) — tracked by Graph CI allowlist, not cleared. |
+| Pure Voice assistant | Source on `graph` (2026-11-30 PRs #14/#19/#22–#28) | Phase 1 DevTool wake/dictation (`74615775`); phase 2 local-app computer-use with confirm-before (`f14706dd`); KWS (sherpa-onnx) replacing always-on Whisper spotting; reliability / mic lifecycle / composer auto-resize / post-wake dictation follow-ups through `35b56f75`. Packaged-app and live Mac acceptance **not** re-claimed here. Sibling stream owns further preroll work. |
+| Product Lab desktop panel | Source on `graph` (2026-11-30 PRs #16/#20) | Right-edge panel with jump/sync (`6531ead1`); interactive surface + pointer passthrough (`7b209409`, chrome refine `640dd6db`). |
+| Session Graph confirm jump | Source on `graph` (2026-11-30 PR #15) | 「等你确认」 wired to earliest pending Chat confirmation (`7c7f7b3d`); verify against real Chat cards (`2b1270e2`). |
+| GitHub Graph dirty-tree repair | Source on `graph` (2026-11-30 PR #13) | Confirm-then-execute dirty-tree repair (`cd79143f`); repair-banner dead executing-checks fix (`10bb38a4`). Feature-persistence sibling stream is separate. |
 | Spatial product direction | Active | Capture sessions, annotations, pins, UI stencils, and visual intent composition need validation as one end-to-end user flow. |
 | Backend completion loop | Active validation | Complete a real scoped change, inspect command evidence, restart or interrupt, and review or undo without unintended re-application. |
 | Structure-graph quality | Active; a live model scan of the sample is observed (24 nodes, 16 components, all named) | Check generated maps against unfamiliar repositories and correct misleading or incomplete relationships. A cut-off model reply now retries once and then fails instead of degrading the graph. |
