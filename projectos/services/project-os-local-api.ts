@@ -8829,6 +8829,117 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   }
 
   /**
+   * Desktop recover/settle surface (read-only): list connector operations queued
+   * for async settle across this loop's instances, joined with the catalog's
+   * impl/live status so the UI can state honestly that a contract-tested or
+   * unconfigured connector is not live. Does not execute or auto-settle.
+   */
+  async listPendingLoopConnectorOps(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getLoopGraph } = await import("./loop-graph-service.js");
+    const { LOOP_CONNECTOR_CATALOG } = await import(
+      "./loop-connectors/catalog.js"
+    );
+    const document = getLoopGraph(workspace.workspaceRoot, loopId);
+    if (!document) return [];
+    const catalog = LOOP_CONNECTOR_CATALOG as Record<
+      string,
+      import("./loop-connectors/types.js").LoopConnectorVendorMeta | undefined
+    >;
+    const ops: Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }> = [];
+    for (const instance of document.instances) {
+      const pending = instance.pendingConnectorOp;
+      if (!pending) continue;
+      const meta = catalog[pending.vendorId];
+      const capability = meta?.capabilities.find(
+        (item) => item.id === pending.capabilityId,
+      );
+      ops.push({
+        instanceId: instance.id,
+        nodeId: pending.nodeId,
+        vendorId: pending.vendorId,
+        displayName: meta?.displayName ?? pending.vendorId,
+        capabilityId: pending.capabilityId,
+        queuedAt: pending.queuedAt,
+        ...(pending.dispatchState
+          ? { dispatchState: pending.dispatchState }
+          : {}),
+        implStatus: meta?.implStatus ?? "catalog_only",
+        liveStatus: meta?.liveStatus ?? "unconfigured",
+        ...(capability?.risk ? { risk: capability.risk } : {}),
+      });
+    }
+    return ops;
+  }
+
+  /**
+   * Desktop recover/settle surface: settle one queued connector op through the
+   * shared production settle path (loopback transport; fail-closed without
+   * credentials / RunBinding freeze). Returns a redacted UI summary — never raw
+   * secrets or success payloads.
+   */
+  async settleLoopConnectorOp(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }> {
+    const settled = await this.settlePendingConnectorOp(
+      projectId,
+      loopId,
+      instanceId,
+    );
+    const { redactSecretsInText } = await import(
+      "./loop-connectors/http-transport.js"
+    );
+    const pendingRemaining = settled.document.instances.filter(
+      (item) => item.pendingConnectorOp,
+    ).length;
+    const result = settled.result;
+    return {
+      ok: result.ok,
+      vendorId: result.vendorId,
+      capabilityId: result.capabilityId,
+      ...(result.ok ? {} : { code: result.code }),
+      message: result.ok ? "ok" : redactSecretsInText(result.message).slice(0, 500),
+      pendingRemaining,
+    };
+  }
+
+  /**
    * Production GitHub settle — prepare (token) → final gate inside scheduler →
    * transport (push/create). Shared `settleGithubDispatch` is the only path.
    */

@@ -93,6 +93,7 @@ import LoopLayerFrame from './LoopLayerFrame'
 import layerStyles from './LoopLayerFrame.module.css'
 import LoopGraphRail from './LoopGraphRail'
 import LoopRunSidePanel from './LoopRunSidePanel'
+import LoopRecoverSettlePanel from './LoopRecoverSettlePanel'
 import LoopRunMaterialsPanel from './LoopRunMaterialsPanel'
 import { LoopSaaSNodeCard } from './integrations/LoopSaaSNodeCard'
 import type { LoopSaaSNodeCardState } from './integrations/LoopSaaSNodeCard'
@@ -4537,6 +4538,7 @@ export default function LoopGraphOverlay() {
                     history={runHistory}
                   />
                 ) : null}
+                <LoopRecoverSettlePanel />
               </div>
             ) : null}
             {phase === 'draw' && selectedLayerId && !selectedWorkGroupId

@@ -631,6 +631,48 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     return Promise.resolve({ drained: 0, failed: 0, queuedRemaining: 0 });
   }
 
+  override listPendingLoopConnectorOps(
+    _projectId: string,
+    _loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  > {
+    return Promise.resolve([]);
+  }
+
+  override settleLoopConnectorOp(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }> {
+    return Promise.resolve({
+      ok: false,
+      vendorId: "unknown",
+      capabilityId: "unknown",
+      code: "unconfigured",
+      message: "No connector configured in mock mode",
+      pendingRemaining: 0,
+    });
+  }
+
   override restoreLoopInstanceFromCheckpoint(
     projectId: string,
     loopId: string,
