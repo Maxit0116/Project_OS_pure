@@ -8,6 +8,7 @@ import type { LabFinding, LabSession } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
+import LabChecklistSection from './LabChecklistSection'
 import styles from './ProductLabCard.module.css'
 
 export interface ProductLabPanelBodyProps {
@@ -21,6 +22,9 @@ export interface ProductLabPanelBodyProps {
   onNoteDraftChange: (value: string) => void
   onRecordManualFinding: () => void
   onToggleAcceptanceItem: (itemId: string, done: boolean) => void
+  onAddAcceptanceItem: (text?: string) => void
+  onUpdateAcceptanceItemText: (itemId: string, text: string) => void
+  onRemoveAcceptanceItem: (itemId: string) => void
   onToggleDebugListItem?: (findingId: string) => void
   onDismissFinding?: (findingId: string) => void
   onHandoffFinding?: (findingId: string) => void
@@ -45,6 +49,9 @@ export default function ProductLabPanelBody({
   onNoteDraftChange,
   onRecordManualFinding,
   onToggleAcceptanceItem,
+  onAddAcceptanceItem,
+  onUpdateAcceptanceItemText,
+  onRemoveAcceptanceItem,
   onToggleDebugListItem,
   onDismissFinding,
   onHandoffFinding,
@@ -58,42 +65,19 @@ export default function ProductLabPanelBody({
 }: ProductLabPanelBodyProps) {
   const { ts } = useI18n()
   const phase = session.cardPhase
-  const acceptance = session.acceptanceChecklist ?? []
 
   return (
     <div
       className={compact ? styles.panelBodyCompact : undefined}
       data-testid="product-lab-panel-body"
     >
-      {acceptance.length > 0 ? (
-        <div className={styles.section} data-testid="product-lab-acceptance">
-          <h4 className={styles.sectionTitle}>
-            {ts('productLab.card.acceptanceTitle')}
-          </h4>
-          <p className={styles.muted}>{ts('productLab.card.acceptanceHint')}</p>
-          <ul className={styles.needList}>
-            {acceptance.map((item) => (
-              <li key={item.id}>
-                <label className={styles.acceptanceRow}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(item.done)}
-                    onChange={(event) =>
-                      onToggleAcceptanceItem(item.id, event.target.checked)
-                    }
-                  />
-                  <span>
-                    {item.text}
-                    {item.required === false ? null : (
-                      <span className={styles.muted}> *</span>
-                    )}
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <LabChecklistSection
+        session={session}
+        onToggleItem={onToggleAcceptanceItem}
+        onAddItem={onAddAcceptanceItem}
+        onUpdateItemText={onUpdateAcceptanceItemText}
+        onRemoveItem={onRemoveAcceptanceItem}
+      />
 
       <p className={styles.muted}>
         {phase === 'bootstrapping'

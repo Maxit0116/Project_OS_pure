@@ -21,8 +21,10 @@ describe('voiceAgentActions', () => {
     expect(matchVoiceDevToolAction('what is a graph?')).toBeNull()
   })
 
-  it('lists wired DevTool actions and stubs other-app computer use', () => {
+  it('lists wired DevTool actions and keeps deeper automation stubbed', () => {
     expect(WIRED_VOICE_DEVTOOL_ACTIONS.has('open_settings')).toBe(true)
-    expect(STUBBED_VOICE_CAPABILITIES).toContain('other_app_computer_use')
+    expect(STUBBED_VOICE_CAPABILITIES).not.toContain('other_app_computer_use')
+    expect(STUBBED_VOICE_CAPABILITIES).toContain('desktop_window_control')
+    expect(STUBBED_VOICE_CAPABILITIES).toContain('system_wide_automation')
   })
 })

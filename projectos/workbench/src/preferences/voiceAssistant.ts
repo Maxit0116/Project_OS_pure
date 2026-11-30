@@ -18,8 +18,9 @@ export interface VoiceAssistantPreferences {
   /** Sync voice turns into AI Chat in the background (does not force-open the sidebar). */
   syncToChat: boolean
   /**
-   * Explicit permission for the voice agent to operate DevTool-internal controls.
-   * Even when true, each action still asks for confirmation in the overlay.
+   * Explicit permission for the voice agent to operate DevTool controls and
+   * open/activate other local apps. Even when true, each action still asks for
+   * confirmation in the overlay — never silent execution.
    */
   computerUseAllowed: boolean
 }

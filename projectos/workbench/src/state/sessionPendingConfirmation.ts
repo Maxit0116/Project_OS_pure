@@ -36,9 +36,9 @@ export interface PendingConfirmInput {
   flowStatus?: string | null
   runDecisions?: ReadonlyArray<RunDecision>
   /**
-   * When true, treat diff review as a real pending confirmation.
-   * Callers that only have a snapshot may leave this unset and rely on
-   * `flowStatus === 'awaiting_review'` with no other gate.
+   * When true, treat diff review as a real pending confirmation
+   * (Pending Changes drawer actually visible / reviewable).
+   * Bare `flowStatus` / head `awaiting_review` must not invent this gate.
    */
   diffReviewPending?: boolean
 }
@@ -120,11 +120,10 @@ export function listPendingConfirmations(
     cards.push({ kind: 'plan', id: input.pendingPlan.id })
   }
 
-  const hasCardOrDecision = decisions.length > 0 || cards.length > 0
-  const diffPending =
-    input.diffReviewPending === true ||
-    (!hasCardOrDecision && input.flowStatus === 'awaiting_review')
-  if (diffPending) {
+  // Diff is a real gate only when the Pending Changes drawer is actually
+  // reviewable. Bare `flowStatus === 'awaiting_review'` / head status is a
+  // stale label and must not invent a confirmation card.
+  if (input.diffReviewPending === true) {
     cards.push({ kind: 'diff', id: 'diff' })
   }
 
@@ -174,6 +173,24 @@ export function sessionHasPendingConfirmation(
   input: PendingConfirmInput,
 ): boolean {
   return listPendingConfirmations(input).length > 0
+}
+
+/**
+ * Session Graph 「等你确认」 visibility.
+ * Active cards use live ChatPanel gate state; inactive cards must be
+ * independently verified against the session record (never head status alone).
+ */
+export function sessionGraphShowsNeedsYou(input: {
+  agentWorking: boolean
+  active: boolean
+  /** Live workbench: real pending confirmation in the open session. */
+  liveHasPending: boolean
+  /** Inactive: verified via session record + decisions, not head status. */
+  inactiveVerifiedPending: boolean
+}): boolean {
+  if (input.agentWorking) return false
+  if (input.active) return input.liveHasPending
+  return input.inactiveVerifiedPending
 }
 
 /** CSS attribute selector value for ChatPanel confirm reveal. */

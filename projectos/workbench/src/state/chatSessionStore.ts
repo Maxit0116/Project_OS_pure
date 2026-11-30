@@ -573,42 +573,44 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 
     if (!target) return false
 
-    // Suppress message reveal so confirm focus wins; open chat before switch.
-    set((state) => ({
-      pendingRevealMessageId: null,
-      pendingRevealMotion: 'direct',
-      pendingRevealConfirmTarget: target,
-      pendingRevealConfirmNonce: state.pendingRevealConfirmNonce + 1,
-    }))
-    useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
+    // Hydrate the session first, then re-check live ChatPanel gates before
+    // opening the sidebar or committing a reveal target. Peek alone can be
+    // stale relative to hydrate (flag-only snapshots, cleared intents).
     await get().switchSession(sessionId)
 
-    // After hydrate, re-resolve against live workbench (run decisions reload).
     const wb = useWorkbenchStore.getState()
     if (wb.activeRunId) {
       await wb.loadRunDecisions(wb.activeRunId)
     }
     const live = useWorkbenchStore.getState()
-    const liveTarget =
-      earliestPendingConfirmation({
-        pendingIntent: live.pendingIntent,
-        pendingRefinement: live.pendingRefinement,
-        refinementConfirmed: live.refinementConfirmed,
-        pendingPlan: live.pendingPlan,
-        planConfirmed: live.planConfirmed,
-        flowStatus: live.flowStatus,
-        runDecisions: live.runDecisions,
-        diffReviewPending: selectPendingChangesDrawerVisible(live),
-      }) ?? target
+    const liveTarget = earliestPendingConfirmation({
+      pendingIntent: live.pendingIntent,
+      pendingRefinement: live.pendingRefinement,
+      refinementConfirmed: live.refinementConfirmed,
+      pendingPlan: live.pendingPlan,
+      planConfirmed: live.planConfirmed,
+      flowStatus: live.flowStatus,
+      runDecisions: live.runDecisions,
+      diffReviewPending: selectPendingChangesDrawerVisible(live),
+    })
+
+    if (!liveTarget) {
+      set({ pendingRevealConfirmTarget: null })
+      return false
+    }
 
     if (liveTarget.kind === 'decision') {
       useWorkbenchStore.setState({ focusedDecisionId: liveTarget.id })
     }
 
+    // Suppress message reveal so confirm focus wins; open chat with a real card.
     set((state) => ({
+      pendingRevealMessageId: null,
+      pendingRevealMotion: 'direct',
       pendingRevealConfirmTarget: liveTarget,
       pendingRevealConfirmNonce: state.pendingRevealConfirmNonce + 1,
     }))
+    useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
     return true
   },
 

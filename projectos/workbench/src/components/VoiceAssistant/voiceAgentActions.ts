@@ -1,6 +1,6 @@
 /**
- * Phase-1 DevTool-internal capabilities for the voice agent.
- * Other-app computer-use is intentionally not included.
+ * DevTool-internal capabilities for the voice agent (Phase 1).
+ * Local-app computer-use lives in voiceLocalAppActions.ts (Phase 2).
  */
 
 export type VoiceDevToolActionId =
@@ -104,11 +104,16 @@ export const WIRED_VOICE_DEVTOOL_ACTIONS: ReadonlySet<VoiceDevToolActionId> = ne
   'new_chat_session',
 ])
 
-/** Intentionally stubbed — phase 2 / out of scope. */
+/**
+ * Still stubbed after Phase 2. Local-app open/activate is wired separately
+ * (see voiceLocalAppActions + shell.openLocalApp).
+ */
 export const STUBBED_VOICE_CAPABILITIES = [
-  'other_app_computer_use',
   'desktop_window_control',
   'system_wide_automation',
+  'send_external_messages',
+  'purchases',
+  'oauth_account_connect',
 ] as const
 
 export function matchVoiceDevToolAction(utterance: string): VoiceDevToolAction | null {

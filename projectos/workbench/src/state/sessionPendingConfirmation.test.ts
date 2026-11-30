@@ -12,6 +12,7 @@ import {
   parsePendingConfirmKey,
   pendingConfirmInputFromRecord,
   pendingConfirmKey,
+  sessionGraphShowsNeedsYou,
   sessionHasPendingConfirmation,
 } from './sessionPendingConfirmation'
 
@@ -119,7 +120,7 @@ describe('sessionPendingConfirmation', () => {
 
     expect(
       earliestPendingConfirmation({
-        flowStatus: 'awaiting_review',
+        diffReviewPending: true,
       }),
     ).toEqual({ kind: 'diff', id: 'diff' })
   })
@@ -141,6 +142,85 @@ describe('sessionPendingConfirmation', () => {
             status: 'resolved',
           }),
         ],
+      }),
+    ).toBe(false)
+  })
+
+  it('ignores stale awaiting_review / flag-only snapshots without a real card', () => {
+    // Bare flowStatus used to invent a fake diff gate — that false-positive is gone.
+    expect(
+      sessionHasPendingConfirmation({
+        flowStatus: 'awaiting_review',
+      }),
+    ).toBe(false)
+
+    const staleFlagOnly = {
+      version: '0.2.0',
+      head: {
+        id: 'chat_stale',
+        title: 'Stale review',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        lastUpdatedAt: '2026-01-01T00:00:00.000Z',
+        chatMode: 'change',
+        isArchived: false,
+        status: 'awaiting_review',
+      },
+      messages: [],
+      // hasPendingRefinement without a pendingRefinement payload — classic desync.
+      snapshot: {
+        hasPendingRefinement: true,
+        flowStatus: 'awaiting_review',
+      },
+    } as ChatSessionRecord
+
+    expect(
+      sessionHasPendingConfirmation(pendingConfirmInputFromRecord(staleFlagOnly)),
+    ).toBe(false)
+    expect(
+      earliestPendingConfirmation(pendingConfirmInputFromRecord(staleFlagOnly)),
+    ).toBeNull()
+  })
+
+  it('shows the Session Graph needs-you chip only after real-card verification', () => {
+    expect(
+      sessionGraphShowsNeedsYou({
+        agentWorking: false,
+        active: true,
+        liveHasPending: true,
+        inactiveVerifiedPending: false,
+      }),
+    ).toBe(true)
+    expect(
+      sessionGraphShowsNeedsYou({
+        agentWorking: false,
+        active: true,
+        liveHasPending: false,
+        inactiveVerifiedPending: true,
+      }),
+    ).toBe(false)
+    // Inactive: head awaiting_review alone is not enough — verifiedPending must be true.
+    expect(
+      sessionGraphShowsNeedsYou({
+        agentWorking: false,
+        active: false,
+        liveHasPending: false,
+        inactiveVerifiedPending: false,
+      }),
+    ).toBe(false)
+    expect(
+      sessionGraphShowsNeedsYou({
+        agentWorking: false,
+        active: false,
+        liveHasPending: false,
+        inactiveVerifiedPending: true,
+      }),
+    ).toBe(true)
+    expect(
+      sessionGraphShowsNeedsYou({
+        agentWorking: true,
+        active: true,
+        liveHasPending: true,
+        inactiveVerifiedPending: true,
       }),
     ).toBe(false)
   })

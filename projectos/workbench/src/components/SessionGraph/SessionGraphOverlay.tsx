@@ -58,6 +58,8 @@ import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { selectPendingChangesDrawerVisible } from '../../state/pendingChangesDrawer'
 import {
+  pendingConfirmInputFromRecord,
+  sessionGraphShowsNeedsYou,
   sessionHasPendingConfirmation,
 } from '../../state/sessionPendingConfirmation'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -1672,7 +1674,7 @@ function SessionNode({
   )
   // Active card: only show 「等你确认」 when a real ChatPanel gate exists.
   const liveNeedsYou = useWorkbenchStore((s) => {
-    if (!active) return null
+    if (!active) return false
     return sessionHasPendingConfirmation({
       pendingIntent: s.pendingIntent,
       pendingRefinement: s.pendingRefinement,
@@ -1713,6 +1715,11 @@ function SessionNode({
    */
   const [turnStrip, setTurnStrip] = useState<SessionGraphStripItem[] | null>(null)
   const [branching, setBranching] = useState(false)
+  /**
+   * Inactive cards: never trust head `awaiting_review` alone. Verify against
+   * the session record's real card payloads (+ run decisions) before showing.
+   */
+  const [inactiveVerifiedPending, setInactiveVerifiedPending] = useState(false)
   // Oldest at top, newest at bottom (matches chat transcript order).
   // Forked cards lead with a parent-title citation instead of replaying parent chats.
   // Own turns prefer live turnStrip; fall back to head.previewStrip so a forked
@@ -1753,9 +1760,12 @@ function SessionNode({
     (active && (liveRefineLoading || liveFlowStatus === 'running'))
   const quiet = isSessionGraphQuiet(lastUpdatedAt, status)
   const relative = formatSessionGraphRelativeTime(lastUpdatedAt)
-  const needsYou =
-    !agentWorking &&
-    (active ? Boolean(liveNeedsYou) : status === 'awaiting_review')
+  const needsYou = sessionGraphShowsNeedsYou({
+    agentWorking,
+    active,
+    liveHasPending: liveNeedsYou,
+    inactiveVerifiedPending,
+  })
   const liveLabel = agentWorking
     ? ts('chat.sessionGraph.liveWorking')
     : needsYou
@@ -1764,6 +1774,48 @@ function SessionNode({
 
   const previewStripRef = useRef(previewStrip)
   previewStripRef.current = previewStrip
+
+  // Inactive 「等你确认」: verify real card state; ignore stale head / flags.
+  useEffect(() => {
+    if (active) {
+      setInactiveVerifiedPending(false)
+      return
+    }
+    if (status !== 'awaiting_review') {
+      setInactiveVerifiedPending(false)
+      return
+    }
+    if (!client || !projectId) {
+      setInactiveVerifiedPending(false)
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      try {
+        const record = await client.getChatSession(projectId, sessionId)
+        if (cancelled) return
+        if (!record) {
+          setInactiveVerifiedPending(false)
+          return
+        }
+        const rootRunId = record.snapshot?.activeRunId ?? null
+        const decisions = rootRunId
+          ? await client.listRunDecisions(projectId, rootRunId).catch(() => [])
+          : []
+        if (cancelled) return
+        setInactiveVerifiedPending(
+          sessionHasPendingConfirmation(
+            pendingConfirmInputFromRecord(record, decisions),
+          ),
+        )
+      } catch {
+        if (!cancelled) setInactiveVerifiedPending(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [active, client, lastUpdatedAt, projectId, sessionId, status])
 
   const applyTurnsToStrip = useCallback(
     (messages: ChatMessage[], options?: { allowEmpty?: boolean }) => {

@@ -13,6 +13,7 @@ import { useProductLabStore } from '../../state/productLabStore'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
 import refinementStyles from '../ChatPanel/PromptRefinementCard.module.css'
+import LabChecklistSection from './LabChecklistSection'
 import styles from './ProductLabCard.module.css'
 
 export default function ProductLabCard() {
@@ -36,6 +37,11 @@ export default function ProductLabCard() {
   const markVerified = useProductLabStore((s) => s.markVerified)
   const showFindingOnMap = useProductLabStore((s) => s.showFindingOnMap)
   const toggleAcceptanceItem = useProductLabStore((s) => s.toggleAcceptanceItem)
+  const addAcceptanceItem = useProductLabStore((s) => s.addAcceptanceItem)
+  const updateAcceptanceItemText = useProductLabStore(
+    (s) => s.updateAcceptanceItemText,
+  )
+  const removeAcceptanceItem = useProductLabStore((s) => s.removeAcceptanceItem)
   const jumpToDevSurface = useProductLabStore((s) => s.jumpToDevSurface)
   const [jumpBusy, setJumpBusy] = useState(false)
   const { ts } = useI18n()
@@ -54,7 +60,6 @@ export default function ProductLabCard() {
   const pendingProposals = proposals.filter(
     (p) => p.status === 'proposed' || p.status === 'installing' || p.status === 'failed',
   )
-  const acceptance = session.acceptanceChecklist ?? []
 
   return (
     <aside
@@ -96,35 +101,15 @@ export default function ProductLabCard() {
         ) : null}
       </div>
 
-      {acceptance.length > 0 ? (
-        <div className={styles.section} data-testid="product-lab-acceptance">
-          <h4 className={styles.sectionTitle}>
-            {ts('productLab.card.acceptanceTitle')}
-          </h4>
-          <p className={styles.muted}>{ts('productLab.card.acceptanceHint')}</p>
-          <ul className={styles.needList}>
-            {acceptance.map((item) => (
-              <li key={item.id}>
-                <label className={styles.acceptanceRow}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(item.done)}
-                    onChange={(event) =>
-                      void toggleAcceptanceItem(item.id, event.target.checked)
-                    }
-                  />
-                  <span>
-                    {item.text}
-                    {item.required === false ? null : (
-                      <span className={styles.muted}> *</span>
-                    )}
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
+      <LabChecklistSection
+        session={session}
+        onToggleItem={(itemId, done) => void toggleAcceptanceItem(itemId, done)}
+        onAddItem={(text) => void addAcceptanceItem(text)}
+        onUpdateItemText={(itemId, text) =>
+          void updateAcceptanceItemText(itemId, text)
+        }
+        onRemoveItem={(itemId) => void removeAcceptanceItem(itemId)}
+      />
 
       <p className={refinementStyles.explanation}>
         {phase === 'bootstrapping'
