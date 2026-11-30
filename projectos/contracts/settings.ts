@@ -32,6 +32,8 @@ export const ModelProviderSchema = z.enum([
   "openai",
   "anthropic",
   "ollama",
+  "deepseek",
+  "openrouter",
   "custom",
   /** @deprecated Use provider "custom" with apiFormat "openai_chat" */
   "openai_compatible",
@@ -49,6 +51,17 @@ export const PROVIDER_PRESETS = {
   ollama: {
     apiFormat: "ollama_chat" as const,
     defaultBaseUrl: "http://127.0.0.1:11434",
+  },
+  // DeepSeek and OpenRouter both speak the OpenAI Chat Completions protocol, so they reuse the
+  // openai_chat adapter — no new apiFormat or transport abstraction. They are first-class only so
+  // the UI can offer their endpoints without the person typing a base URL under provider "custom".
+  deepseek: {
+    apiFormat: "openai_chat" as const,
+    defaultBaseUrl: "https://api.deepseek.com/v1",
+  },
+  openrouter: {
+    apiFormat: "openai_chat" as const,
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
   },
 } as const;
 

@@ -10,13 +10,26 @@ import { createProviderAdapter } from "./providers.js";
  */
 describe("provider capability matrix (supported surface)", () => {
   it("UI-selectable providers resolve to a native or OpenAI-compatible apiFormat", () => {
-    const uiProviders = ["openai", "anthropic", "ollama", "custom"] as const;
+    const uiProviders = [
+      "openai",
+      "anthropic",
+      "ollama",
+      "deepseek",
+      "openrouter",
+      "custom",
+    ] as const;
     for (const provider of uiProviders) {
       expect(ModelProviderSchema.options).toContain(provider);
     }
     expect(PROVIDER_PRESETS.openai.apiFormat).toBe("openai_chat");
     expect(PROVIDER_PRESETS.anthropic.apiFormat).toBe("anthropic_messages");
     expect(PROVIDER_PRESETS.ollama.apiFormat).toBe("ollama_chat");
+    // DeepSeek and OpenRouter are first-class presets that reuse the openai_chat adapter — no new
+    // apiFormat or adapter. Their endpoints differ only by base URL + bearer key.
+    expect(PROVIDER_PRESETS.deepseek.apiFormat).toBe("openai_chat");
+    expect(PROVIDER_PRESETS.deepseek.defaultBaseUrl).toBe("https://api.deepseek.com/v1");
+    expect(PROVIDER_PRESETS.openrouter.apiFormat).toBe("openai_chat");
+    expect(PROVIDER_PRESETS.openrouter.defaultBaseUrl).toBe("https://openrouter.ai/api/v1");
     // custom: user picks apiFormat; default in form is openai_chat (OpenAI-compatible subset).
   });
 
@@ -35,11 +48,16 @@ describe("provider capability matrix (supported surface)", () => {
     for (const format of ModelApiFormatSchema.options) {
       expect(official[format]).toBeTruthy();
     }
-    // Brands without a native adapter (DeepSeek, OpenRouter, Azure OpenAI, …) must be
-    // configured as provider=custom + openai_chat (or anthropic_messages when the host
-    // speaks that protocol). There is no silent “supports every vendor” claim.
-    expect(ModelProviderSchema.options).not.toContain("deepseek");
-    expect(ModelProviderSchema.options).not.toContain("openrouter");
+    // DeepSeek and OpenRouter are now first-class providers, but they still ride the openai_chat
+    // protocol rather than introducing a native adapter of their own.
+    expect(ModelProviderSchema.options).toContain("deepseek");
+    expect(ModelProviderSchema.options).toContain("openrouter");
+    expect(PROVIDER_PRESETS.deepseek.apiFormat).toBe("openai_chat");
+    expect(PROVIDER_PRESETS.openrouter.apiFormat).toBe("openai_chat");
+    // Other brands without a preset (Azure OpenAI, …) still go through provider=custom +
+    // openai_chat (or anthropic_messages when the host speaks that protocol). Azure is deferred:
+    // its api-version query param and api-key header do not fit the openai_chat adapter, and a
+    // first-class preset without adapter changes would silently send the wrong auth/URL shape.
     expect(ModelProviderSchema.options).not.toContain("azure");
   });
 
