@@ -52,11 +52,21 @@ export function createPcmTap(
   mute.connect(ctx.destination)
 
   void ctx.resume().catch(() => {
-    /* autoplay / suspended policies — frames simply won't arrive until resumed */
+    /* autoplay / suspended policies — periodic check below will retry */
   })
+
+  // macOS / Chromium can suspend an AudioContext when the window loses focus.
+  // Poll and resume so KWS and dictation keep receiving frames without requiring
+  // a user gesture — wake-word detection is specifically always-on.
+  const resumeIntervalId = setInterval(() => {
+    if (ctx.state === 'suspended') {
+      void ctx.resume().catch(() => {})
+    }
+  }, 1000)
 
   return {
     stop() {
+      clearInterval(resumeIntervalId)
       try {
         processor.onaudioprocess = null
         processor.disconnect()

@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
+import { preloadLocalWhisper } from '../ChatPanel/voice/localWhisperTranscribe'
 import VoiceAssistantOverlay from './VoiceAssistantOverlay'
 import VoiceListeningBadge from './VoiceListeningBadge'
 import { useVoiceDictation } from './useVoiceDictation'
@@ -19,6 +20,9 @@ export default function VoiceAssistantHost() {
 
   useEffect(() => {
     hydrate()
+    // Start warming the on-device speech model in the background so the first
+    // post-wake dictation does not stall on a 267 MB model download/load.
+    preloadLocalWhisper()
     const { prefs } = useVoiceAssistantStore.getState()
     if (prefs.alwaysOnListening) {
       // Query alone often returns 'unknown'/'prompt' in Electron even after a

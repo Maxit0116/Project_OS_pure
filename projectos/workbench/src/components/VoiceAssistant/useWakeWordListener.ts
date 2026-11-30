@@ -172,10 +172,20 @@ export function useWakeWordListener(): void {
             setListeningStatus('unavailable')
           }
         },
-        onError: () => {
+        onError: (code) => {
           if (disposed) return
           setWakeSpotterActive(false)
-          setListeningStatus('unavailable')
+          if (code === 'model_failed') {
+            // Permanent — model is not installed; don't retry.
+            setListeningStatus('unavailable')
+            return
+          }
+          // Transient failure (mic_lost, engine_error, audio_unavailable).
+          // Retry after 1 s — matches the Web Speech restart cadence.
+          setListeningStatus('preparing')
+          restartTimerRef.current = window.setTimeout(() => {
+            if (!disposed) setRestartGen((g) => g + 1)
+          }, 1000)
         },
       })
       kwsHandleRef.current = handle
