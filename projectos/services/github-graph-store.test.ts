@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   deleteGithubGraphFeature,
   loadGithubGraphStore,
+  removeGithubGraphRelation,
   upsertGithubGraphFeature,
   upsertGithubGraphRelation,
 } from "./github-graph-store.js";
@@ -58,6 +59,62 @@ describe("github-graph-store", () => {
     expect(reloaded.updatedAt).toBeTruthy();
   });
 
+  it("overwrites a feature in place on rename / status / re-parent", () => {
+    const root = tempRoot();
+    upsertGithubGraphFeature(root, {
+      id: "feat:auth",
+      title: "Auth",
+      status: "planned",
+    });
+    upsertGithubGraphFeature(root, {
+      id: "feat:login",
+      title: "Login",
+      status: "planned",
+    });
+    // Rename + status + re-parent the same id.
+    upsertGithubGraphFeature(root, {
+      id: "feat:login",
+      title: "Login & SSO",
+      status: "active",
+      parentFeatureId: "feat:auth",
+      updatedAt: "2026-11-30T00:00:00.000Z",
+    });
+
+    const reloaded = loadGithubGraphStore(root);
+    expect(reloaded.features).toHaveLength(2);
+    const login = reloaded.features.find((item) => item.id === "feat:login");
+    expect(login?.title).toBe("Login & SSO");
+    expect(login?.status).toBe("active");
+    expect(login?.parentFeatureId).toBe("feat:auth");
+  });
+
+  it("deduplicates same-endpoint relations on upsert", () => {
+    const root = tempRoot();
+    upsertGithubGraphRelation(root, {
+      id: "rel:a",
+      kind: "feature-implemented-by",
+      fromType: "feature",
+      fromKey: "feat:auth",
+      toType: "branch",
+      toKey: "alice/auth",
+      source: "user",
+      stale: false,
+    });
+    // Different id, same endpoints + kind -> replaces the prior edge.
+    const next = upsertGithubGraphRelation(root, {
+      id: "rel:b",
+      kind: "feature-implemented-by",
+      fromType: "feature",
+      fromKey: "feat:auth",
+      toType: "branch",
+      toKey: "alice/auth",
+      source: "import",
+      stale: false,
+    });
+    expect(next.relations).toHaveLength(1);
+    expect(next.relations[0]?.id).toBe("rel:b");
+  });
+
   it("deletes feature and its feature-linked relations", () => {
     const root = tempRoot();
     upsertGithubGraphFeature(root, {
@@ -89,5 +146,32 @@ describe("github-graph-store", () => {
     const next = deleteGithubGraphFeature(root, "feat:auth");
     expect(next.features).toHaveLength(0);
     expect(next.relations.map((rel) => rel.id)).toEqual(["rel:cp"]);
+  });
+
+  it("removes a single relation by id without touching others", () => {
+    const root = tempRoot();
+    upsertGithubGraphRelation(root, {
+      id: "rel:1",
+      kind: "feature-implemented-by",
+      fromType: "feature",
+      fromKey: "feat:auth",
+      toType: "branch",
+      toKey: "alice/auth",
+      source: "user",
+      stale: false,
+    });
+    upsertGithubGraphRelation(root, {
+      id: "rel:2",
+      kind: "feature-reviewed-by",
+      fromType: "feature",
+      fromKey: "feat:auth",
+      toType: "pr",
+      toKey: "12",
+      source: "user",
+      stale: false,
+    });
+
+    const next = removeGithubGraphRelation(root, "rel:1");
+    expect(next.relations.map((rel) => rel.id)).toEqual(["rel:2"]);
   });
 });

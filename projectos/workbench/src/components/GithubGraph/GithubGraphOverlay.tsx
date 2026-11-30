@@ -62,6 +62,13 @@ import {
   featureNodeId,
   layoutFeatureTreeProjection,
 } from './buildFeatureTreeProjection'
+import {
+  applyFeatureEdit,
+  collectFeatureAssociations,
+  listReparentCandidates,
+  wouldCreateFeatureCycle,
+  type FeatureEditPatch,
+} from './featureDetailModel'
 import { buildGithubSwimlaneModel } from './buildGithubSwimlaneModel'
 import { commitsQueryFromScope } from './commitsQueryFromScope'
 import GithubGraphDetailPanel from './GithubGraphDetailPanel'
@@ -894,6 +901,18 @@ export default function GithubGraphOverlay() {
     return { branches, prs }
   }, [selectedFeature, domainModel])
 
+  const selectedFeatureAssociations = useMemo(() => {
+    if (!selectedFeature || !domainModel) return undefined
+    return collectFeatureAssociations(domainModel, selectedFeature.id)
+  }, [selectedFeature, domainModel])
+
+  const reparentOptions = useMemo(() => {
+    if (!selectedFeature || !domainModel) return []
+    return listReparentCandidates(domainModel.features, selectedFeature.id).map(
+      (feature) => ({ id: feature.id, title: feature.title }),
+    )
+  }, [selectedFeature, domainModel])
+
   const popupNode = useMemo(() => {
     if (!popup) return null
     return (
@@ -1055,6 +1074,124 @@ export default function GithubGraphOverlay() {
         error instanceof Error
           ? error.message
           : ts('chat.githubGraph.featureCreateFailed'),
+      )
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  function applyFeatureStore(store: {
+    features: GithubFeature[]
+    relations: GithubRelation[]
+  }) {
+    setModelInput((prev) =>
+      prev
+        ? { ...prev, features: store.features, relations: store.relations }
+        : prev,
+    )
+  }
+
+  async function persistFeatureEdit(
+    feature: GithubFeature,
+    patch: FeatureEditPatch,
+    successKey: string,
+  ) {
+    if (!client || !project || mutating) return
+    const next = applyFeatureEdit(feature, patch)
+    if (!next) return
+    setMutating(true)
+    setMessage(ts('chat.githubGraph.creatingFeature'))
+    try {
+      const store = await client.upsertGithubGraphFeature(
+        project.projectId,
+        next,
+      )
+      applyFeatureStore(store)
+      setMessage(ts(successKey))
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : ts('chat.githubGraph.featureUpdateFailed'),
+      )
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  function renameFeature(feature: GithubFeature, title: string) {
+    void persistFeatureEdit(
+      feature,
+      { title },
+      'chat.githubGraph.featureRenamed',
+    )
+  }
+
+  function changeFeatureStatus(
+    feature: GithubFeature,
+    status: GithubFeature['status'],
+  ) {
+    void persistFeatureEdit(
+      feature,
+      { status },
+      'chat.githubGraph.featureStatusUpdated',
+    )
+  }
+
+  function reparentFeature(feature: GithubFeature, parentId: string | null) {
+    if (!domainModel) return
+    if (wouldCreateFeatureCycle(domainModel.features, feature.id, parentId)) {
+      setMessage(ts('chat.githubGraph.featureReparentCycle'))
+      return
+    }
+    void persistFeatureEdit(
+      feature,
+      { parentFeatureId: parentId },
+      'chat.githubGraph.featureReparented',
+    )
+  }
+
+  async function deleteFeature(featureId: string) {
+    if (!client || !project || mutating) return
+    setMutating(true)
+    setMessage(ts('chat.githubGraph.creatingFeature'))
+    try {
+      const store = await client.deleteGithubGraphFeature(
+        project.projectId,
+        featureId,
+      )
+      applyFeatureStore(store)
+      setSelectedId(null)
+      setNav((current) =>
+        reduceGithubGraphNav(current, { type: 'focus-feature', id: null }),
+      )
+      setMessage(ts('chat.githubGraph.featureDeleted'))
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : ts('chat.githubGraph.featureDeleteFailed'),
+      )
+    } finally {
+      setMutating(false)
+    }
+  }
+
+  async function removeFeatureAssociation(relationId: string) {
+    if (!client || !project || mutating) return
+    setMutating(true)
+    try {
+      const store = await client.removeGithubGraphRelation(
+        project.projectId,
+        relationId,
+      )
+      applyFeatureStore(store)
+      setMessage(ts('chat.githubGraph.associationRemoved'))
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : ts('chat.githubGraph.featureUpdateFailed'),
       )
     } finally {
       setMutating(false)
@@ -2927,16 +3064,35 @@ export default function GithubGraphOverlay() {
               selectedFeature &&
               !popup ? (
                 <GithubGraphDetailPanel
+                  key={selectedFeature.id}
                   kind="feature"
                   feature={selectedFeature}
                   branchCount={selectedFeatureCounts.branches}
                   prCount={selectedFeatureCounts.prs}
+                  mutating={mutating}
+                  {...(selectedFeatureAssociations
+                    ? { associations: selectedFeatureAssociations }
+                    : {})}
+                  reparentOptions={reparentOptions}
                   style={{
                     left: detailAnchor.left,
                     top: detailAnchor.top,
                   }}
                   onOpenHistory={() =>
                     openFeatureInHistory(selectedFeature.id)
+                  }
+                  onRenameFeature={(title) =>
+                    renameFeature(selectedFeature, title)
+                  }
+                  onChangeFeatureStatus={(status) =>
+                    changeFeatureStatus(selectedFeature, status)
+                  }
+                  onReparentFeature={(parentId) =>
+                    reparentFeature(selectedFeature, parentId)
+                  }
+                  onDeleteFeature={() => void deleteFeature(selectedFeature.id)}
+                  onRemoveAssociation={(relationId) =>
+                    void removeFeatureAssociation(relationId)
                   }
                   onClose={() => {
                     setSelectedId(null)
