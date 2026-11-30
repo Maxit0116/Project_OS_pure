@@ -1,4 +1,4 @@
-export const WHISPER_MODEL_ID = 'Xenova/whisper-base'
+export const WHISPER_MODEL_ID = 'Xenova/whisper-small'
 
 /** Quantized Whisper files the on-device pipeline needs. */
 export const WHISPER_MODEL_FILES = [
