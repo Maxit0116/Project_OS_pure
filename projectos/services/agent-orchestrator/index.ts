@@ -19,12 +19,17 @@ import {
 } from "../harness/executor-adapter.js";
 import { ProjectOSModelExecutor } from "../harness/project-os-model-executor.js";
 import { ExecutorRegistry } from "../harness/executor-registry.js";
+import {
+  projectNodeContextForTask,
+  summarizeProjectedNodeConsultation,
+} from "../harness/host-node-context.js";
 import type { RequestIntent } from "../../contracts/request-intent.js";
 import type { RunCheckpoint, RunDecision } from "../../contracts/run-state.js";
 import type { DurableRunStateStore } from "../harness/durable-run-state.js";
 import { createHash } from "node:crypto";
 import { mkdirSync, appendFileSync, readFileSync } from "node:fs";
 import { z } from "zod";
+import { resolveModelStructuredOutput } from "../model-json-output.js";
 
 import type { AgentRun, AgentRunStatus } from "../../contracts/agent-run.js";
 import type { ContextAssemblyOmissionReason } from "../../contracts/context-assembly.js";
@@ -643,6 +648,16 @@ export interface AgentOrchestratorOptions {
     "saveDecision" | "loadDecision" | "listDecisions" | "supersedeDecision" | "saveCheckpoint" | "loadCheckpoint"
   >;
   /**
+   * Assembles a full node context for host `inspectNode` / `consultNode`.
+   * The host always projects the result through the task's `allowedReadPaths`
+   * before returning it. Unset keeps those operations unsupported.
+   */
+  assembleNodeContext?: (
+    workspace: LoadedProjectOSWorkspace,
+    nodeId: string,
+    responseLanguage: string,
+  ) => Promise<NodeContextBundle> | NodeContextBundle;
+  /**
    * Where a question the agent puts to the person is kept, so it shows as a card in the chat. Unset
    * means no question is ever asked: every step decides for itself, as before.
    */
@@ -1123,6 +1138,13 @@ export class AgentOrchestrator {
         | "loadCheckpoint"
       >)
     | undefined;
+  private readonly assembleNodeContext:
+    | ((
+        workspace: LoadedProjectOSWorkspace,
+        nodeId: string,
+        responseLanguage: string,
+      ) => Promise<NodeContextBundle> | NodeContextBundle)
+    | undefined;
   private readonly runs = new Map<string, OrchestratorRunState>();
   private readonly inFlightRunIds = new Set<string>();
   private readonly runAbortControllers = new Map<string, AbortController>();
@@ -1164,6 +1186,7 @@ export class AgentOrchestrator {
     this.pipelineBudget = resolveLeafPipelineBudget(options.pipelineBudget);
     this.auditDirectory = options.auditDirectory;
     this.createDecisionStore = options.createDecisionStore;
+    this.assembleNodeContext = options.assembleNodeContext;
     this.decisionPort = options.decisions;
   }
 
@@ -2773,6 +2796,10 @@ export class AgentOrchestrator {
    * The server side of the harness host for one leaf task. Reads are limited to the task's
    * paths; a proposal is staged only after the server's scope check and only if it starts
    * from the file the task was given (the executor's own `before` is never trusted).
+   *
+   * Planning discovery ops on this host: `inspectNode` / `listChildren` / `readSource` /
+   * `consultNode` / `requestDecision`. Inspect and consult always project through the task's
+   * allowed read paths so a node context cannot leak unauthorized file contents.
    */
   private leafHostOperations(
     workspace: LoadedProjectOSWorkspace,
@@ -2789,9 +2816,11 @@ export class AgentOrchestrator {
       );
     };
     return {
-      // Inspecting a node would return file contents beyond this task's read paths, so it
-      // stays unavailable until a read-scoped projection exists. Structure alone is safe.
-      inspectNode: async () => unsupported("inspect_node"),
+      inspectNode: async (task, nodeId) => {
+        this.assertRunActive(state);
+        this.assertNodeWithinTask(workspace, state, nodeId);
+        return this.inspectNodeForTask(workspace, state, task, nodeId);
+      },
       listChildren: async (_task, nodeId, cursor) => {
         this.assertRunActive(state);
         this.assertNodeWithinTask(workspace, state, nodeId);
@@ -2809,7 +2838,11 @@ export class AgentOrchestrator {
           ...(end < children.length ? { nextCursor: String(end) } : {}),
         };
       },
-      consultNode: async () => unsupported("consult_node"),
+      consultNode: async (task, input) => {
+        this.assertRunActive(state);
+        this.assertNodeWithinTask(workspace, state, input.nodeId);
+        return this.consultNodeForTask(workspace, state, task, input);
+      },
       delegate: async () => unsupported("delegate"),
       requestDecision: async (_task, input, options) => {
         this.assertRunActive(state);
@@ -2850,6 +2883,80 @@ export class AgentOrchestrator {
         staged.diff = cloneJson(proposal.diff);
         return { accepted: true };
       },
+    };
+  }
+
+  /** Assembles then projects a node context through the task's allowed read paths. */
+  private async inspectNodeForTask(
+    workspace: LoadedProjectOSWorkspace,
+    state: OrchestratorRunState,
+    task: ExecutorTask,
+    nodeId: string,
+  ): Promise<NodeContextBundle> {
+    if (!this.assembleNodeContext) {
+      throw new ProjectOSError(
+        "not_implemented",
+        "Host operation 'inspect_node' is not available to a leaf task yet",
+      );
+    }
+    const responseLanguage = state.localContext?.responseLanguage
+      ?? state.nodeContext?.responseLanguage
+      ?? "en";
+    const assembled = await this.assembleNodeContext(workspace, nodeId, responseLanguage);
+    return projectNodeContextForTask(assembled, task.allowedReadPaths);
+  }
+
+  /**
+   * Read-only node consultation. Structure and any overlapping source paths are always
+   * projected; a model answer is used only when the run already has a model profile.
+   * Runtime-only leaves get a deterministic summary — never unauthorized file contents.
+   */
+  private async consultNodeForTask(
+    workspace: LoadedProjectOSWorkspace,
+    state: OrchestratorRunState,
+    task: ExecutorTask,
+    input: { nodeId: string; question: string },
+  ): Promise<{
+    nodeId: string;
+    answer: string;
+    contextHash: string;
+    sourcePaths: string[];
+  }> {
+    const question = input.question.trim();
+    if (!question) {
+      throw new ProjectOSError("agent_orchestration_failed", "Consultation question is empty");
+    }
+    const projected = await this.inspectNodeForTask(workspace, state, task, input.nodeId);
+    if (!state.modelProfile) {
+      const summary = summarizeProjectedNodeConsultation(projected, question);
+      return {
+        nodeId: input.nodeId,
+        answer: summary.answer,
+        contextHash: projected.bundleHash,
+        sourcePaths: summary.sourcePaths,
+      };
+    }
+    const consultation = {
+      kind: "read_only_node_consultation",
+      nodeContext: projected,
+      question,
+    };
+    const response = await this.gateway.complete(state.modelProfile, {
+      projectId: state.run.projectId,
+      requestKind: "question_answer",
+      modelPreference: state.modelProfile.id,
+      systemPrompt:
+        "You are a read-only specialist answering one focused question about a software node. Use only the supplied node context, cite relevant file paths when possible, and say when evidence is insufficient. Do not propose changes, invoke tools, or claim checks were run. Return a concise plain-text answer.",
+      input: consultation,
+      thinkingDepth: state.thinkingDepth,
+      redactionPolicy: "secrets_and_paths",
+      maxOutputTokens: 4096,
+    });
+    return {
+      nodeId: input.nodeId,
+      answer: resolveModelStructuredOutput(response.output, response.reasoning).slice(0, 6000),
+      contextHash: projected.bundleHash,
+      sourcePaths: projected.allowedReadPaths.slice(),
     };
   }
 

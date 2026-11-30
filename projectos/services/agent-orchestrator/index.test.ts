@@ -47,7 +47,6 @@ import { FakeExecutorAdapter, type FakeExecutorScenario } from "../harness/fake-
 import { DurableRunStateStore } from "../harness/durable-run-state.js";
 import { buildVerificationEvidence } from "../verification-evidence.js";
 import { CREATE_FILE_MAX_BYTES } from "../create-file-content.js";
-import { copySampleTree } from "../../test-support/copy-sample.js";
 
 const sampleWorkspaceRoot = resolve("..", "sample-graph-saas");
 const temporaryRoots: string[] = [];
@@ -3533,6 +3532,49 @@ describe("AgentOrchestrator runtime executor dispatch", () => {
       return { ...bundle, scope: { ...bundle.scope, nodeId: "feat_login" } } as typeof bundle;
     };
 
+    function hostNodeBundle(
+      workspace: Parameters<typeof localContextBundle>[0],
+      extraUnauthorizedPath = "app/admin/page.tsx",
+    ): NodeContextBundle {
+      const base = localContextBundle(workspace);
+      const unauthorized = "UNAUTHORIZED_ADMIN_MARKER";
+      return {
+        version: "0.2.0",
+        projectId: workspace.project.projectId,
+        assembledAt: "2026-07-18T00:00:00.000Z",
+        scope: { kind: "node", nodeId: "feat_login" },
+        responseLanguage: "und",
+        project: base.project,
+        neighborhood: {
+          ...base.neighborhood,
+          selected: base.neighborhood.selected,
+        },
+        fileManifest: [
+          ...base.fileManifest.map((file) => ({
+            ...file,
+            relationship: "connected" as const,
+          })),
+          {
+            path: extraUnauthorizedPath,
+            relationship: "connected",
+            linkedRole: "supporting",
+            disposition: "exact",
+            byteLength: unauthorized.length,
+            sha256: `sha256:${"a".repeat(64)}`,
+            includedByteLength: unauthorized.length,
+            content: unauthorized,
+          },
+        ],
+        allowedReadPaths: [...base.allowedReadPaths, extraUnauthorizedPath],
+        allowedWritePaths: [],
+        budget: {
+          ...base.budget,
+          selectedEstimatedTokens: 0,
+        },
+        bundleHash: `sha256:${"f".repeat(64)}`,
+      };
+    }
+
     function probeRun(parent: boolean, withValidator = parent) {
       const seen: { task?: ExecutorTask; inside?: unknown; outside?: string } = {};
       const probe: NodeExecutorAdapter = {
@@ -3607,6 +3649,174 @@ describe("AgentOrchestrator runtime executor dispatch", () => {
       expect(seen.task?.runId).toBe("run_runtime_child");
       expect(seen.task?.interfaceContracts).toEqual([contract]);
       expect(seen.task?.interfaceContractIds).toEqual([contract.contractId]);
+    });
+
+    it("projects inspectNode through the task's allowed read paths", async () => {
+      const seen: {
+        inspected?: NodeContextBundle;
+        outside?: string;
+      } = {};
+      const probe: NodeExecutorAdapter = {
+        id: "probe-inspect",
+        describe: () => new FakeExecutorAdapter().describe(),
+        start: async (task, host) => {
+          seen.inspected = await host.inspectNode({ taskId: task.taskId, nodeId: "feat_login" });
+          try {
+            await host.inspectNode({ taskId: task.taskId, nodeId: "container_saas_database" });
+          } catch (error) {
+            seen.outside = error instanceof Error ? error.message : String(error);
+          }
+          return new FakeExecutorAdapter({
+            proposal: {
+              proposalId: `proposal_${task.taskId}`,
+              taskId: task.taskId,
+              diff: {
+                runId: task.runId,
+                summary: "x",
+                files: [{
+                  path: "app/login/page.tsx",
+                  changeType: "modify",
+                  before: "SELECTED_CONTEXT_MARKER",
+                  after: "AFTER",
+                }],
+              },
+            },
+          }).start(task, host);
+        },
+      };
+      const workspace = new ProjectOSWorkspaceStore().loadWorkspace(sampleWorkspaceRoot);
+      const executors = new ExecutorRegistry();
+      executors.register(probe);
+      const assembled = hostNodeBundle(workspace);
+      const orchestrator = new AgentOrchestrator({
+        gateway: { complete: async () => { throw new Error("no model"); } } as unknown as ModelGateway,
+        settingsService: new SettingsService(new InMemorySecretStore()),
+        eventPersistence: "memory",
+        executors,
+        assembleNodeContext: async () => assembled,
+        validateGeneratedDiffScope() {},
+      });
+      orchestrator.createRun(workspace, refinement(), "feature_change", {
+        runId,
+        runtimeExecutor: { executorId: "probe-inspect" },
+        approvedIntent: runtimeIntent(workspace),
+        localContext: bundleFor(workspace),
+      });
+      await orchestrator.startRun(workspace, runId, toolContext());
+      expect(seen.inspected?.scope).toEqual({ kind: "node", nodeId: "feat_login" });
+      expect(seen.inspected?.allowedReadPaths).toEqual(["app/login/page.tsx", "lib/auth.ts"]);
+      expect(seen.inspected?.fileManifest.map((file) => file.path)).toEqual([
+        "app/login/page.tsx",
+        "lib/auth.ts",
+      ]);
+      expect(JSON.stringify(seen.inspected)).not.toContain("UNAUTHORIZED_ADMIN_MARKER");
+      expect(seen.outside).toMatch(/outside this task's subtree/u);
+    });
+
+    it("consults a node with a deterministic summary when no model profile is bound", async () => {
+      const seen: { consult?: { nodeId: string; answer: string; sourcePaths: string[] } } = {};
+      const probe: NodeExecutorAdapter = {
+        id: "probe-consult",
+        describe: () => new FakeExecutorAdapter().describe(),
+        start: async (task, host) => {
+          seen.consult = await host.consultNode({
+            taskId: task.taskId,
+            nodeId: "feat_login",
+            question: "Where is the login page implemented?",
+          });
+          return new FakeExecutorAdapter({
+            proposal: {
+              proposalId: `proposal_${task.taskId}`,
+              taskId: task.taskId,
+              diff: {
+                runId: task.runId,
+                summary: "x",
+                files: [{
+                  path: "app/login/page.tsx",
+                  changeType: "modify",
+                  before: "SELECTED_CONTEXT_MARKER",
+                  after: "AFTER",
+                }],
+              },
+            },
+          }).start(task, host);
+        },
+      };
+      const workspace = new ProjectOSWorkspaceStore().loadWorkspace(sampleWorkspaceRoot);
+      const executors = new ExecutorRegistry();
+      executors.register(probe);
+      const orchestrator = new AgentOrchestrator({
+        gateway: { complete: async () => { throw new Error("consult must not call the model without a profile"); } } as unknown as ModelGateway,
+        settingsService: new SettingsService(new InMemorySecretStore()),
+        eventPersistence: "memory",
+        executors,
+        assembleNodeContext: async () => hostNodeBundle(workspace),
+        validateGeneratedDiffScope() {},
+      });
+      orchestrator.createRun(workspace, refinement(), "feature_change", {
+        runId,
+        runtimeExecutor: { executorId: "probe-consult" },
+        approvedIntent: runtimeIntent(workspace),
+        localContext: bundleFor(workspace),
+      });
+      await orchestrator.startRun(workspace, runId, toolContext());
+      expect(seen.consult?.nodeId).toBe("feat_login");
+      expect(seen.consult?.sourcePaths).toEqual(["app/login/page.tsx", "lib/auth.ts"]);
+      expect(seen.consult?.answer).toContain("app/login/page.tsx");
+      expect(seen.consult?.answer).not.toContain("UNAUTHORIZED_ADMIN_MARKER");
+      expect(seen.consult?.answer).not.toContain("app/admin/page.tsx");
+    });
+
+    it("refuses host requestDecision until a durable decision store is wired", async () => {
+      const seen: { error?: string } = {};
+      const probe: NodeExecutorAdapter = {
+        id: "probe-decision-missing",
+        describe: () => new FakeExecutorAdapter().describe(),
+        start: async (task, host) => {
+          try {
+            await host.requestDecision({
+              taskId: task.taskId,
+              question: "Continue?",
+            });
+          } catch (error) {
+            seen.error = error instanceof Error ? error.message : String(error);
+          }
+          return new FakeExecutorAdapter({
+            proposal: {
+              proposalId: `proposal_${task.taskId}`,
+              taskId: task.taskId,
+              diff: {
+                runId: task.runId,
+                summary: "x",
+                files: [{
+                  path: "app/login/page.tsx",
+                  changeType: "modify",
+                  before: "SELECTED_CONTEXT_MARKER",
+                  after: "AFTER",
+                }],
+              },
+            },
+          }).start(task, host);
+        },
+      };
+      const workspace = new ProjectOSWorkspaceStore().loadWorkspace(sampleWorkspaceRoot);
+      const executors = new ExecutorRegistry();
+      executors.register(probe);
+      const orchestrator = new AgentOrchestrator({
+        gateway: { complete: async () => { throw new Error("no model"); } } as unknown as ModelGateway,
+        settingsService: new SettingsService(new InMemorySecretStore()),
+        eventPersistence: "memory",
+        executors,
+        validateGeneratedDiffScope() {},
+      });
+      orchestrator.createRun(workspace, refinement(), "feature_change", {
+        runId,
+        runtimeExecutor: { executorId: "probe-decision-missing" },
+        approvedIntent: runtimeIntent(workspace),
+        localContext: bundleFor(workspace),
+      });
+      await orchestrator.startRun(workspace, runId, toolContext());
+      expect(seen.error).toMatch(/request_decision/u);
     });
   });
 
