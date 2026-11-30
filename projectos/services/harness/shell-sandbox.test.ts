@@ -10,7 +10,9 @@ import { runHarnessShell } from "./run-shell.js";
 import {
   SOFT_RUN_CONCURRENCY_LIMIT,
   classifyShellInvocation,
+  ensureNodeSandboxPreload,
   loadShellSandboxConfig,
+  resolveWritableRoots,
   runSandboxedCommand,
 } from "./shell-sandbox.js";
 
@@ -491,5 +493,174 @@ describe("a verification command that runs in a folder of the project", () => {
     const atRoot = { command: "python3", args: ["-m", "pytest"], timeoutMs: 300_000 };
     expect(shellCommandHash({ ...atRoot, cwd: "backend" })).not.toBe(shellCommandHash(atRoot));
     expect(shellCommandHash({ ...atRoot })).toBe(shellCommandHash({ command: "python3", args: ["-m", "pytest"], timeoutMs: 1_000 }));
+  });
+});
+
+/**
+ * SB-3: an allow-listed `node` is still a soft sandbox, but it may no longer freely open the network
+ * or write outside the workspace. The guard is an in-process Node preload (`--require`), not OS
+ * isolation, so `softOnly` stays true; these tests prove the two named holes are closed.
+ */
+describe("soft sandbox tightening for an allow-listed node (SB-3)", () => {
+  const noNetwork = {
+    version: "0.1.0" as const,
+    networkAccess: false,
+    additionalWritableRoots: [] as string[],
+    allowTempWrites: false,
+  };
+
+  it("materializes a reusable preload file", () => {
+    const preload = ensureNodeSandboxPreload();
+    expect(preload.endsWith(".cjs")).toBe(true);
+    expect(existsSync(preload)).toBe(true);
+    expect(ensureNodeSandboxPreload()).toBe(preload);
+  });
+
+  it("marks a sandboxed node runtime with the soft guard, without claiming OS isolation", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-guard-"));
+    const result = classifyShellInvocation({
+      workspaceRoot: root,
+      command: process.execPath,
+      args: ["-e", "process.exit(0)"],
+    });
+    expect(result.decision).toBe("sandboxed");
+    expect(result.softOnly).toBe(true);
+    expect(result.reasons.some((reason) => reason.startsWith("node_soft_guard"))).toBe(true);
+  });
+
+  it("computes writable roots from workspace, temp, and config", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-roots-"));
+    const withTemp = resolveWritableRoots(root, {
+      version: "0.1.0",
+      networkAccess: false,
+      additionalWritableRoots: ["vendor"],
+      allowTempWrites: true,
+    });
+    expect(withTemp).toContain(realpathSync(root));
+    expect(withTemp).toContain(realpathSync(tmpdir()));
+    expect(withTemp).toContain(realpathSync(root) + "/vendor");
+
+    const withoutTemp = resolveWritableRoots(root, {
+      version: "0.1.0",
+      networkAccess: false,
+      additionalWritableRoots: [],
+      allowTempWrites: false,
+    });
+    expect(withoutTemp).toEqual([realpathSync(root)]);
+  });
+
+  it("blocks an outbound socket connect when networkAccess is false", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-net-block-"));
+    const marker = join(root, "net-result.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: { ...noNetwork, allowTempWrites: true },
+      command: {
+        command: process.execPath,
+        args: [
+          "-e",
+          `try { require('node:net').connect(9, '127.0.0.1'); require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'CONNECTED'); } catch (e) { require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'BLOCKED:' + (e.code || 'err')); }`,
+        ],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(readFileSync(marker, "utf8")).toContain("BLOCKED");
+  });
+
+  it("rejects fetch when networkAccess is false", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-fetch-block-"));
+    const marker = join(root, "fetch-result.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: { ...noNetwork, allowTempWrites: true },
+      command: {
+        command: process.execPath,
+        args: [
+          "-e",
+          `Promise.resolve(fetch('http://127.0.0.1:9/')).then(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'OK')).catch((e) => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'BLOCKED:' + (e.code || 'err')));`,
+        ],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(readFileSync(marker, "utf8")).toContain("BLOCKED");
+  });
+
+  it("does not block the network when networkAccess is true", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-net-ok-"));
+    const marker = join(root, "net-ok.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: { version: "0.1.0", networkAccess: true, additionalWritableRoots: [], allowTempWrites: true },
+      command: {
+        command: process.execPath,
+        args: [
+          "-e",
+          `try { const s = require('node:net').connect(9, '127.0.0.1'); s.on('error', () => {}); s.destroy(); require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'NOTBLOCKED'); } catch (e) { require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'BLOCKED:' + (e.code || 'err')); }`,
+        ],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(readFileSync(marker, "utf8")).toBe("NOTBLOCKED");
+  });
+
+  it("allows writes inside the workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-write-in-"));
+    const inside = join(root, "inside.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: noNetwork,
+      command: {
+        command: process.execPath,
+        args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(inside)}, 'ok')`],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(existsSync(inside)).toBe(true);
+    expect(readFileSync(inside, "utf8")).toBe("ok");
+  });
+
+  it("blocks writes outside the workspace roots", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-write-out-"));
+    const outside = mkdtempSync(join(tmpdir(), "pos-sbx-escape-"));
+    const escape = join(outside, "escape.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      // allowTempWrites:false so the sibling temp dir is not an allowed root.
+      config: noNetwork,
+      command: {
+        command: process.execPath,
+        args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(escape)}, 'escaped')`],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("failed");
+    expect(existsSync(escape)).toBe(false);
+  });
+
+  it("confines writes even for additionalWritableRoots, and allows them", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-extra-root-"));
+    mkdirSync(join(root, "vendor"), { recursive: true });
+    const allowed = join(root, "vendor", "cache.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: { version: "0.1.0", networkAccess: false, additionalWritableRoots: ["vendor"], allowTempWrites: false },
+      command: {
+        command: process.execPath,
+        args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(allowed)}, 'cached')`],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(readFileSync(allowed, "utf8")).toBe("cached");
   });
 });

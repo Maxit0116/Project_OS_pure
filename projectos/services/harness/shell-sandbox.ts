@@ -3,13 +3,16 @@ import * as childProcess from "node:child_process";
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
-import { basename, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, delimiter, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 import type { ExecCommand, VerificationCommandResult } from "../../contracts/exec-command.js";
 import {
@@ -80,6 +83,174 @@ const SOFT_SAFE_BINARIES = new Set([
   "make",
   "cmake",
 ]);
+
+/**
+ * Node-family binaries that `--require` a soft-sandbox preload. These run user/model code in a
+ * runtime we can monkeypatch; non-Node tools (python, go, cargo, …) stay soft without the preload.
+ */
+const NODE_RUNTIME_BINARIES = new Set(["node", "nodejs", "npm", "npx", "pnpm", "yarn", "bun", "deno", "vitest", "tsc", "eslint", "prettier"]);
+
+/** Env var holding the `path.delimiter`-joined real roots the child may write under. */
+const SANDBOX_WRITE_ROOTS_ENV = "PROJECTOS_SANDBOX_WRITE_ROOTS";
+
+/**
+ * A soft, in-process guard that is `require`d into allow-listed Node runtimes. It does not use any
+ * OS isolation (no Seatbelt/Landlock/containers): a determined process can still defeat it, so the
+ * classification stays `softOnly: true`. What it does close is the common hole the Sandbox plan
+ * names — an allow-listed `node` opening its own sockets or writing outside the workspace:
+ *   - when networkAccess is false, outbound network (net/tls/http/https/dns/fetch/WebSocket) throws;
+ *   - writes (fs / fs/promises write family) are confined to the workspace, temp, and configured
+ *     additional roots; reads are untouched.
+ * It is written to a temp file and passed via NODE_OPTIONS so it also reaches child Node processes.
+ */
+const NODE_SOFT_SANDBOX_PRELOAD = String.raw`'use strict';
+// Project OS soft sandbox Node preload. Soft only: a determined process can bypass it.
+try {
+  if (process.env.PROJECTOS_SANDBOX === '1') {
+    const path = require('node:path');
+    const fs = require('node:fs');
+    const networkBlocked = process.env.PROJECTOS_SANDBOX_NETWORK === '0';
+    const rootsRaw = process.env.PROJECTOS_SANDBOX_WRITE_ROOTS || '';
+    const roots = rootsRaw ? rootsRaw.split(path.delimiter).filter(Boolean) : [];
+    const enforceWrites = roots.length > 0;
+
+    const denyError = (code, message) => { const e = new Error(message); e.code = code; return e; };
+    const netDenial = (what) => denyError('EPERM', 'ProjectOS soft sandbox: ' + what + ' blocked (networkAccess:false)');
+
+    if (networkBlocked) {
+      const block = (what) => function () { throw netDenial(what); };
+      try { const net = require('node:net');
+        net.Socket.prototype.connect = function () { throw netDenial('socket connect'); };
+        net.connect = block('net.connect'); net.createConnection = block('net.createConnection');
+      } catch (e) {}
+      try { const tls = require('node:tls'); tls.connect = block('tls.connect'); } catch (e) {}
+      try { const http = require('node:http'); http.request = block('http.request'); http.get = block('http.get'); } catch (e) {}
+      try { const https = require('node:https'); https.request = block('https.request'); https.get = block('https.get'); } catch (e) {}
+      try { const dns = require('node:dns');
+        const cbBlock = function () { const a = arguments; const cb = a[a.length - 1]; const err = netDenial('dns lookup');
+          if (typeof cb === 'function') { process.nextTick(() => cb(err)); return; } throw err; };
+        for (const n of ['lookup','resolve','resolve4','resolve6','resolveAny','resolveCname','resolveMx','resolveTxt','resolveSrv','resolveNs','resolvePtr','reverse'])
+          if (typeof dns[n] === 'function') dns[n] = cbBlock;
+        if (dns.promises) for (const n of ['lookup','resolve','resolve4','resolve6'])
+          if (typeof dns.promises[n] === 'function') dns.promises[n] = () => Promise.reject(netDenial('dns lookup'));
+      } catch (e) {}
+      try { globalThis.fetch = () => Promise.reject(netDenial('fetch')); } catch (e) {}
+      if (typeof globalThis.WebSocket === 'function') { try { globalThis.WebSocket = function () { throw netDenial('WebSocket'); }; } catch (e) {} }
+    }
+
+    if (enforceWrites) {
+      const origExistsSync = fs.existsSync;
+      const origRealpathSync = fs.realpathSync;
+      const fileURLToPath = require('node:url').fileURLToPath;
+      const effectiveReal = (target) => {
+        const abs = path.resolve(target); let existing = abs; const tail = [];
+        for (let i = 0; i < 4096; i++) {
+          let ok = false; try { ok = origExistsSync(existing); } catch (e) { ok = false; }
+          if (ok) break;
+          const parent = path.dirname(existing); tail.unshift(path.basename(existing));
+          if (parent === existing) { existing = parent; break; } existing = parent;
+        }
+        let real; try { real = origRealpathSync(existing); } catch (e) { real = existing; }
+        return tail.length ? path.join(real, ...tail) : real;
+      };
+      const isAllowed = (p) => { const real = effectiveReal(p);
+        for (const root of roots) if (real === root || real.startsWith(root + path.sep)) return true; return false; };
+      const toPath = (target) => {
+        if (typeof target === 'string') return target;
+        if (target instanceof URL) { try { return fileURLToPath(target); } catch (e) { return undefined; } }
+        if (Buffer.isBuffer(target)) return target.toString();
+        return undefined;
+      };
+      const assertWrite = (target) => { const p = toPath(target); if (p === undefined) return;
+        if (!isAllowed(p)) throw denyError('EPERM', "ProjectOS soft sandbox: write to '" + p + "' is outside the allowed workspace roots"); };
+      const flagsAreWrite = (flags) => { if (flags == null) return false;
+        if (typeof flags === 'number') { const O = fs.constants; return Boolean(flags & (O.O_WRONLY | O.O_RDWR | O.O_CREAT | O.O_TRUNC | O.O_APPEND)); }
+        return /[wa+]/.test(String(flags)); };
+
+      const wrapCb = (obj, name, check) => { const orig = obj[name]; if (typeof orig !== 'function') return;
+        obj[name] = function () { const args = arguments;
+          try { check(args); } catch (err) { const cb = args[args.length - 1];
+            if (typeof cb === 'function') { process.nextTick(() => cb(err)); return; } throw err; }
+          return orig.apply(this, args); }; };
+      const wrapSync = (obj, name, check) => { const orig = obj[name]; if (typeof orig !== 'function') return;
+        obj[name] = function () { check(arguments); return orig.apply(this, arguments); }; };
+      const wrapPromise = (obj, name, check) => { const orig = obj[name]; if (typeof orig !== 'function') return;
+        obj[name] = function () { try { check(arguments); } catch (err) { return Promise.reject(err); } return orig.apply(this, arguments); }; };
+
+      const one = (a) => assertWrite(a[0]);
+      const two = (a) => { assertWrite(a[0]); assertWrite(a[1]); };
+      const dest = (a) => assertWrite(a[1]);
+      const openCheck = (a) => { if (flagsAreWrite(a[1])) assertWrite(a[0]); };
+
+      const singles = ['writeFile','appendFile','truncate','mkdir','rmdir','rm','unlink','chmod','lchmod','chown','lchown','utimes','lutimes','mkdtemp'];
+      const twoBoth = ['rename'];
+      const destOnly = ['copyFile','cp','link','symlink'];
+      for (const n of singles) { wrapCb(fs, n, one); wrapSync(fs, n + 'Sync', one); }
+      for (const n of twoBoth) { wrapCb(fs, n, two); wrapSync(fs, n + 'Sync', two); }
+      for (const n of destOnly) { wrapCb(fs, n, dest); wrapSync(fs, n + 'Sync', dest); }
+      wrapCb(fs, 'open', openCheck); wrapSync(fs, 'openSync', openCheck);
+      { const orig = fs.createWriteStream; if (typeof orig === 'function')
+        fs.createWriteStream = function () { assertWrite(arguments[0]); return orig.apply(this, arguments); }; }
+
+      for (const fsp of [fs.promises, (() => { try { return require('node:fs/promises'); } catch (e) { return undefined; } })()]) {
+        if (!fsp) continue;
+        for (const n of singles) wrapPromise(fsp, n, one);
+        for (const n of twoBoth) wrapPromise(fsp, n, two);
+        for (const n of destOnly) wrapPromise(fsp, n, dest);
+        wrapPromise(fsp, 'open', openCheck);
+      }
+    }
+  }
+} catch (e) { /* a preload failure must never crash the child */ }
+`;
+
+let cachedPreloadPath: string | undefined;
+
+/** Writes the Node soft-sandbox preload to a cached temp file and returns its absolute path. */
+export function ensureNodeSandboxPreload(): string {
+  if (cachedPreloadPath && existsSync(cachedPreloadPath)) return cachedPreloadPath;
+  const digest = createHash("sha256").update(NODE_SOFT_SANDBOX_PRELOAD).digest("hex").slice(0, 16);
+  const dir = join(tmpdir(), "projectos-soft-sandbox");
+  const file = join(dir, `node-preload-${digest}.cjs`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    if (!existsSync(file)) writeFileSync(file, NODE_SOFT_SANDBOX_PRELOAD, "utf8");
+    cachedPreloadPath = file;
+  } catch {
+    // If the preload cannot be materialized, fall back to env-only tightening (still soft).
+  }
+  return cachedPreloadPath ?? file;
+}
+
+/** Real absolute roots a sandboxed command may write under: workspace, temp (opt), and config roots. */
+export function resolveWritableRoots(workspaceRoot: string, config: ShellSandboxConfig): string[] {
+  const roots = new Set<string>();
+  const addReal = (candidate: string): void => {
+    try {
+      roots.add(realpathSync(candidate));
+    } catch {
+      roots.add(resolve(candidate));
+    }
+  };
+  addReal(workspaceRoot);
+  if (config.allowTempWrites) addReal(tmpdir());
+  for (const extra of config.additionalWritableRoots) {
+    const abs = isAbsolute(extra) ? extra : resolve(workspaceRoot, extra);
+    addReal(abs);
+  }
+  return [...roots];
+}
+
+function isNodeRuntimeCommand(command: string): boolean {
+  const base = commandBaseName(command);
+  if (NODE_RUNTIME_BINARIES.has(base)) return true;
+  try {
+    if (resolve(command) === resolve(process.execPath)) return true;
+  } catch {
+    /* ignore */
+  }
+  return base === commandBaseName(process.execPath);
+}
 
 export function loadShellSandboxConfig(workspaceRoot: string): ShellSandboxConfig {
   const absolute = join(workspaceRoot, SANDBOX_FILE);
@@ -248,6 +419,13 @@ export function classifyShellInvocation(input: {
   if (softOnly) {
     reasons.push("soft_sandbox_v0");
   }
+  // A Node-family runtime additionally gets the in-process network/write guard. Still soft: the
+  // UI must not present this as OS-level isolation.
+  if (isNodeRuntimeCommand(input.command)) {
+    reasons.push(config.networkAccess
+      ? "node_soft_guard:write-confined"
+      : "node_soft_guard:no-network,write-confined");
+  }
 
   return ShellSandboxClassificationSchema.parse({
     decision: "sandboxed",
@@ -257,7 +435,10 @@ export function classifyShellInvocation(input: {
   });
 }
 
-function buildSandboxedEnv(config: ShellSandboxConfig): NodeJS.ProcessEnv {
+function buildSandboxedEnv(
+  config: ShellSandboxConfig,
+  context: { workspaceRoot: string; command: string },
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   env.PROJECTOS_SANDBOX = "1";
   env.PROJECTOS_SANDBOX_NETWORK = config.networkAccess ? "1" : "0";
@@ -274,6 +455,16 @@ function buildSandboxedEnv(config: ShellSandboxConfig): NodeJS.ProcessEnv {
     ]) {
       delete env[key];
     }
+  }
+  // Confine writes to the workspace (+ temp + configured roots) for every sandboxed run, and, for
+  // Node-family runtimes, `--require` the in-process guard so an allow-listed `node` cannot freely
+  // reach the network or write outside those roots. This stays a soft sandbox (no OS isolation).
+  const roots = resolveWritableRoots(context.workspaceRoot, config);
+  env[SANDBOX_WRITE_ROOTS_ENV] = roots.join(delimiter);
+  if (isNodeRuntimeCommand(context.command)) {
+    const preload = ensureNodeSandboxPreload();
+    const requireFlag = `--require "${preload}"`;
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, requireFlag].filter(Boolean).join(" ");
   }
   return env;
 }
@@ -423,7 +614,7 @@ export async function runSandboxedCommand(
 
   try {
     const before = fingerprintProtectedPaths(input.cwd);
-    const result = await spawnCaptured(input.command, directory.path, config, input.signal);
+    const result = await spawnCaptured(input.command, directory.path, config, input.cwd, input.signal);
     const protectedPathsChanged = fingerprintProtectedPaths(input.cwd) !== before;
     const notice = "protected_paths_changed: review sandbox and permission files";
     return {
@@ -509,6 +700,7 @@ function spawnCaptured(
   command: ExecCommand,
   cwd: string,
   config: ShellSandboxConfig,
+  workspaceRoot: string,
   signal?: AbortSignal,
 ): Promise<
   VerificationCommandResult & {
@@ -534,7 +726,7 @@ function spawnCaptured(
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      env: buildSandboxedEnv(config),
+      env: buildSandboxedEnv(config, { workspaceRoot, command: command.command }),
       detached: useProcessGroup,
     });
 
