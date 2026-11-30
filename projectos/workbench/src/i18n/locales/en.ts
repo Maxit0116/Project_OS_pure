@@ -4617,7 +4617,7 @@ const en = {
     statusMuted: 'Muted',
     statusOff: 'Listening off',
     statusNeedMic: 'Microphone permission needed',
-    statusPreparing: 'Preparing on-device speech…',
+    statusPreparing: 'Preparing on-device keyword spotting…',
     statusUnavailable:
       'Wake-word spotting unavailable — grant Microphone in System Settings, then re-enable always-on.',
     statusConversation: 'Conversation active',
@@ -4627,12 +4627,14 @@ const en = {
     wakeWord: 'Wake word',
     wakeWordDesc:
       'Product default is “{defaultWake}”. Use your own phrase — not a trademarked assistant name. Changes apply only after Confirm.',
+    wakeWordFixedDesc:
+      'Fixed phrase “{wakeWord}”. On-device keyword spotting listens only for this wake word — it is not customizable.',
     shortcut: 'Keyboard shortcut',
     shortcutDesc:
       'Default is {defaultShortcut}. Use modifiers like Control, Meta, Shift, Alt. Changes apply only after Confirm.',
     confirmInvokeDraft: 'Confirm',
     cancelInvokeDraft: 'Cancel',
-    invokeDraftActions: 'Apply wake word & shortcut',
+    invokeDraftActions: 'Apply shortcut',
     invokeDraftErrors: 'Fix before confirming',
     wakeWordEmptyError: 'Wake word cannot be empty.',
     wakeWordTooLongError: 'Wake word is too long (max 64 characters).',
@@ -4643,7 +4645,7 @@ const en = {
     openOverlay: 'Open voice overlay',
     alwaysOn: 'Always-on wake-word listening',
     alwaysOnDesc:
-      'Keeps a compact listener ready in the background. Requires microphone permission. One-click stop is always available.',
+      'Keeps a compact on-device keyword spotter ready in the background for “Hey Pure”. Requires microphone permission. One-click stop is always available.',
     microphone: 'Microphone',
     requestMic: 'Allow microphone',
     micGranted: 'Microphone access granted',

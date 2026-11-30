@@ -1,12 +1,22 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
+import { offlineKwsAssets } from './vite/offlineKwsAssets'
 import { offlineSpeechAssets } from './vite/offlineSpeechAssets'
 
 const nodeBrowserShim = path.resolve(__dirname, 'src/data/nodeBrowserShim.ts')
 
 export default defineConfig({
-  plugins: [react(), offlineSpeechAssets()],
+  plugins: [react(), offlineSpeechAssets(), offlineKwsAssets()],
+  optimizeDeps: {
+    // Keep @sherpaw/kws out of prebundling so Vite can resolve its Worker + WASM
+    // via `new URL(..., import.meta.url)` (same requirement as Vite 7 docs).
+    exclude: ['@sherpaw/kws', '@sherpaw/preloader', '@sherpaw/shared'],
+  },
+  worker: {
+    format: 'es',
+  },
+  assetsInclude: ['**/*.wasm'],
   resolve: {
     alias: {
       '@contracts': path.resolve(__dirname, '../contracts'),

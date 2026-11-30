@@ -1,6 +1,7 @@
 import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import { offlineKwsAssets } from '../workbench/vite/offlineKwsAssets'
 import { offlineSpeechAssets } from '../workbench/vite/offlineSpeechAssets'
 
 const workbenchRoot = resolve(__dirname, '../workbench')
@@ -65,6 +66,13 @@ export default defineConfig({
         'node:os': nodeBrowserShim,
       },
     },
-    plugins: [react(), offlineSpeechAssets()],
+    plugins: [react(), offlineSpeechAssets(), offlineKwsAssets()],
+    optimizeDeps: {
+      exclude: ['@sherpaw/kws', '@sherpaw/preloader', '@sherpaw/shared'],
+    },
+    worker: {
+      format: 'es',
+    },
+    assetsInclude: ['**/*.wasm'],
   },
 })
