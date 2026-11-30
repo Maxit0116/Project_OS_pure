@@ -463,6 +463,16 @@ const en = {
       verified_fixed: 'Verified fixed',
       verified_still_broken: 'Still broken',
     },
+    desktop: {
+      jump: 'Jump to app desktop',
+      jumping: 'Jumping…',
+      jumpHint:
+        'Focus the Space where the in-development app is running, then open the Lab right-edge panel once.',
+      edgeHint: 'Product Lab — move here to reveal checks and findings',
+      panelHint: 'Desktop Lab rail — same checklist and findings as the Chat card',
+      pin: 'Pin Lab panel open on this desktop',
+      unpin: 'Unpin — hover the right edge to reveal',
+    },
   },
   designPreview: {
     eyebrow: 'Visual workspace',

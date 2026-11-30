@@ -453,6 +453,16 @@ const zh = {
       verified_fixed: '已验证修复',
       verified_still_broken: '仍然存在',
     },
+    desktop: {
+      jump: '跳到应用桌面',
+      jumping: '跳转中…',
+      jumpHint:
+        '聚焦正在开发的应用所在的 Space，并自动展开一次右侧 Lab 面板。',
+      edgeHint: '产品实验室 — 移到右边缘可展开验收与问题列表',
+      panelHint: '桌面 Lab 边栏 — 与 Chat 中 Lab Card 共用同一数据源',
+      pin: '固定 Lab 面板（切换同桌面窗口时保持展开）',
+      unpin: '取消固定 — 悬停右边缘再展开',
+    },
   },
   designPreview: {
     eyebrow: '可视化工作区',

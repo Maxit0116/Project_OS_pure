@@ -8,6 +8,19 @@
   gap: 8px;
 }
 
+.jumpRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.panelBodyCompact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .section {
   display: flex;
   flex-direction: column;

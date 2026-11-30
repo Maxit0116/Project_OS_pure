@@ -21,6 +21,7 @@ import {
   registerSpatialPinOverlay,
   unregisterSpatialPinOverlayShortcuts,
 } from './registerSpatialPinOverlay.js'
+import { registerLabDesktop } from './registerLabDesktop.js'
 import { startSpatialPinBridge, stopSpatialPinBridge } from './spatialPinBridge.js'
 
 loadDesktopEnvFiles()
@@ -53,6 +54,7 @@ void app.whenReady().then(() => {
   registerServicesIpc()
   registerLspIpc()
   registerSpatialPinOverlay()
+  registerLabDesktop()
   startSpatialPinBridge()
   createMainWindow(resolveInitialWorkspacePath())
 
