@@ -56,6 +56,10 @@ import {
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
+import { selectPendingChangesDrawerVisible } from '../../state/pendingChangesDrawer'
+import {
+  sessionHasPendingConfirmation,
+} from '../../state/sessionPendingConfirmation'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import {
@@ -185,6 +189,9 @@ export default function SessionGraphOverlay() {
   const setSessionGraphOpen = useChatSessionStore((s) => s.setSessionGraphOpen)
   const switchSession = useChatSessionStore((s) => s.switchSession)
   const openSessionAtMessage = useChatSessionStore((s) => s.openSessionAtMessage)
+  const openSessionAtPendingConfirmation = useChatSessionStore(
+    (s) => s.openSessionAtPendingConfirmation,
+  )
   const clearPendingRevealMessage = useChatSessionStore((s) => s.clearPendingRevealMessage)
   const createSession = useChatSessionStore((s) => s.createSession)
   const forkSession = useChatSessionStore((s) => s.forkSession)
@@ -1424,6 +1431,11 @@ export default function SessionGraphOverlay() {
                       setFocusedSessionId(node.id)
                       void openSessionAtMessage(node.id, revealMessageId)
                     }}
+                    onNeedsYou={() => {
+                      setFocusedSessionId(node.id)
+                      // Keep Session Graph open; Chat focuses the earliest pending gate.
+                      void openSessionAtPendingConfirmation(node.id)
+                    }}
                     onStripItem={(_item, revealMessageId) => {
                       setFocusedSessionId(node.id)
                       // Keep Session Graph open; ChatPanel still reveals the turn behind it.
@@ -1600,6 +1612,7 @@ function SessionNode({
   y,
   height: _layoutHeight,
   onOpen,
+  onNeedsYou,
   onStripItem,
   onOpenParent,
   onBranch,
@@ -1630,6 +1643,7 @@ function SessionNode({
   y: number
   height: number
   onOpen: (revealMessageId?: string | null) => void
+  onNeedsYou: () => void
   onStripItem: (
     item: SessionGraphStripItem,
     revealMessageId: string | null,
@@ -1656,6 +1670,20 @@ function SessionNode({
   const liveFlowStatus = useWorkbenchStore((s) =>
     active ? s.flowStatus : 'idle',
   )
+  // Active card: only show 「等你确认」 when a real ChatPanel gate exists.
+  const liveNeedsYou = useWorkbenchStore((s) => {
+    if (!active) return null
+    return sessionHasPendingConfirmation({
+      pendingIntent: s.pendingIntent,
+      pendingRefinement: s.pendingRefinement,
+      refinementConfirmed: s.refinementConfirmed,
+      pendingPlan: s.pendingPlan,
+      planConfirmed: s.planConfirmed,
+      flowStatus: s.flowStatus,
+      runDecisions: s.runDecisions,
+      diffReviewPending: selectPendingChangesDrawerVisible(s),
+    })
+  })
   const task = classifySessionTask(title, responsibility)
   const TaskIcon = TASK_ICON[task]
   const taskLabel = ts(`chat.sessionGraph.task.${task}`)
@@ -1725,12 +1753,14 @@ function SessionNode({
     (active && (liveRefineLoading || liveFlowStatus === 'running'))
   const quiet = isSessionGraphQuiet(lastUpdatedAt, status)
   const relative = formatSessionGraphRelativeTime(lastUpdatedAt)
-  const liveLabel =
-    agentWorking
-      ? ts('chat.sessionGraph.liveWorking')
-      : status === 'awaiting_review'
-        ? ts('chat.sessionGraph.liveNeedsYou')
-        : null
+  const needsYou =
+    !agentWorking &&
+    (active ? Boolean(liveNeedsYou) : status === 'awaiting_review')
+  const liveLabel = agentWorking
+    ? ts('chat.sessionGraph.liveWorking')
+    : needsYou
+      ? ts('chat.sessionGraph.liveNeedsYou')
+      : null
 
   const previewStripRef = useRef(previewStrip)
   previewStripRef.current = previewStrip
@@ -2070,13 +2100,30 @@ function SessionNode({
             {title}
           </button>
           {liveLabel ? (
-            <span
-              className={`${styles.liveChip} ${
-                agentWorking ? styles.liveChipWorking : styles.liveChipNeedsYou
-              }`}
-            >
-              {liveLabel}
-            </span>
+            needsYou ? (
+              <button
+                type="button"
+                className={`${styles.liveChip} ${styles.liveChipNeedsYou} ${styles.liveChipButton}`}
+                data-session-drag-ignore=""
+                data-session-needs-you=""
+                aria-label={liveLabel}
+                title={liveLabel}
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (shouldSuppressClick()) return
+                  onNeedsYou()
+                }}
+              >
+                {liveLabel}
+              </button>
+            ) : (
+              <span
+                className={`${styles.liveChip} ${styles.liveChipWorking}`}
+              >
+                {liveLabel}
+              </span>
+            )
           ) : (
             <span className={styles.status} title={ts(`chat.sessionGraph.status.${status}`)}>
               <span className={`${styles.statusDot} ${STATUS_CLASS[status]}`} aria-hidden />

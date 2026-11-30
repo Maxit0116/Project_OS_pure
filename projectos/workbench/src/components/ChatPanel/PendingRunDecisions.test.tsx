@@ -37,6 +37,7 @@ describe('PendingRunDecisions', () => {
     )
     expect(html).toContain('Approve the additional settings file?')
     expect(html).toContain('Approve')
+    expect(html).toContain('data-pending-confirm="decision:decision_pending"')
     expect(html).toMatch(/<summary>[^<]*[（(]1[）)]<\/summary>/u)
     expect(html).toContain('Use the existing preference.')
   })
