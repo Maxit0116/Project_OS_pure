@@ -2,12 +2,13 @@ import { useEffect } from 'react'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
 import VoiceAssistantOverlay from './VoiceAssistantOverlay'
 import VoiceListeningBadge from './VoiceListeningBadge'
+import { useVoiceDictation } from './useVoiceDictation'
 import { useVoiceShortcut } from './useVoiceShortcut'
 import { useWakeWordListener } from './useWakeWordListener'
 
 /**
- * Mounts shortcut + wake-word listeners and the shared voice overlay surface.
- * Does not open AI Chat or touch Lab right-edge chrome.
+ * Mounts shortcut + wake-word listeners, post-wake Whisper dictation, and the
+ * shared voice overlay surface. Does not open AI Chat or touch Lab right-edge chrome.
  */
 export default function VoiceAssistantHost() {
   const hydrate = useVoiceAssistantStore((s) => s.hydrate)
@@ -39,6 +40,7 @@ export default function VoiceAssistantHost() {
 
   useVoiceShortcut()
   useWakeWordListener()
+  useVoiceDictation()
 
   return (
     <>

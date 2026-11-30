@@ -8,10 +8,15 @@ import {
   isSpeechRecognitionSupported,
 } from '../ChatPanel/voice/speechRecognition'
 import { createKwsWakeSpotter } from './createKwsWakeSpotter'
+import {
+  acquireHeldMicStream,
+  releaseHeldMicStream,
+} from './heldMicStream'
 import { isLocalKwsRuntimeAvailable } from './kwsModelLoader'
 import { matchesWakeWord, stripWakeWord } from './wakeWordMatch'
 import {
   shouldPreferDesktopKws,
+  shouldRunWakeSpotter,
   wakeSpotterLanguage,
 } from './wakeSpotterLanguage'
 
@@ -23,14 +28,16 @@ import {
  * (sherpa-onnx via @sherpaw/kws) over a single held MediaStream — continuous
  * PCM, steady macOS mic indicator, fixed phrase "Hey Pure".
  *
- * Browser fallback may still use Web Speech. Post-wake conversation ASR may
- * still use on-device Whisper dictation; Whisper is not the always-on spotter.
+ * Browser fallback may still use Web Speech. Post-wake conversation ASR uses
+ * on-device Whisper dictation (see useVoiceDictation); Whisper is not the
+ * always-on spotter.
  *
  * Two-effect design:
- *  1. Mic stream — held open for the entire always-on lifetime so the menu-bar
- *     indicator stays steady across overlay open/close and spotter restarts.
+ *  1. Mic stream — held open for the entire always-on lifetime via
+ *     heldMicStream so dictation can reuse the same tracks (no second
+ *     getUserMedia) and the menu-bar indicator stays steady.
  *  2. Spotter — KWS (desktop) or Web Speech (browser); stops while the
- *     conversation overlay is open.
+ *     conversation overlay is open (pauses during post-wake dictation).
  */
 export function useWakeWordListener(): void {
   const alwaysOn = useVoiceAssistantStore((s) => s.prefs.alwaysOnListening)
@@ -44,7 +51,6 @@ export function useWakeWordListener(): void {
 
   const speechSessionRef = useRef<ReturnType<typeof createSpeechSession> | null>(null)
   const kwsHandleRef = useRef<ReturnType<typeof createKwsWakeSpotter> | null>(null)
-  const streamRef = useRef<MediaStream | null>(null)
   const restartTimerRef = useRef<number | null>(null)
 
   const [restartGen, setRestartGen] = useState(0)
@@ -61,27 +67,17 @@ export function useWakeWordListener(): void {
       Boolean(navigator.mediaDevices?.getUserMedia)
 
     if (!canHold) {
-      streamRef.current?.getTracks().forEach((track) => track.stop())
-      streamRef.current = null
+      releaseHeldMicStream('always-on')
       return
     }
 
     let disposed = false
-    void navigator.mediaDevices
-      .getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-      })
-      .then((stream) => {
+    void acquireHeldMicStream('always-on')
+      .then(() => {
         if (disposed) {
-          stream.getTracks().forEach((track) => track.stop())
+          releaseHeldMicStream('always-on')
           return
         }
-        streamRef.current?.getTracks().forEach((track) => track.stop())
-        streamRef.current = stream
         setStreamGen((g) => g + 1)
       })
       .catch(() => {
@@ -93,8 +89,7 @@ export function useWakeWordListener(): void {
 
     return () => {
       disposed = true
-      streamRef.current?.getTracks().forEach((track) => track.stop())
-      streamRef.current = null
+      releaseHeldMicStream('always-on')
     }
   }, [alwaysOn, muted, micPermission, setListeningStatus, setWakeSpotterActive])
 
@@ -105,12 +100,14 @@ export function useWakeWordListener(): void {
       isLocalKwsAvailable: isLocalKwsRuntimeAvailable(),
     })
 
-    const shouldListen =
-      alwaysOn &&
-      !muted &&
-      !overlayOpen &&
-      micPermission === 'granted' &&
-      (preferKws || isSpeechRecognitionSupported())
+    // Pause KWS / Web Speech while the overlay (and post-wake dictation) is open.
+    const shouldListen = shouldRunWakeSpotter({
+      alwaysOn,
+      muted,
+      overlayOpen,
+      micGranted: micPermission === 'granted',
+      spotterAvailable: preferKws || isSpeechRecognitionSupported(),
+    })
 
     if (!shouldListen) {
       if (restartTimerRef.current != null) {
@@ -139,13 +136,18 @@ export function useWakeWordListener(): void {
 
     let disposed = false
 
-    const startKwsSpotter = () => {
-      const stream = streamRef.current
-      if (!stream) {
-        setListeningStatus('preparing')
-        setWakeSpotterActive(false)
+    const startKwsSpotter = async () => {
+      let stream
+      try {
+        stream = await acquireHeldMicStream('always-on')
+      } catch {
+        if (!disposed) {
+          setListeningStatus('permission_needed')
+          setWakeSpotterActive(false)
+        }
         return
       }
+      if (disposed) return
 
       setListeningStatus('preparing')
 
@@ -245,7 +247,7 @@ export function useWakeWordListener(): void {
     }
 
     if (preferKws) {
-      startKwsSpotter()
+      void startKwsSpotter()
     } else {
       startWebSpeechSpotter()
     }

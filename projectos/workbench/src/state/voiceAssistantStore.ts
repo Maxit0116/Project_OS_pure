@@ -22,6 +22,13 @@ import {
   executeVoiceDevToolAction,
   executeVoiceLocalAppAction,
 } from '../components/VoiceAssistant/executeVoiceAction'
+import {
+  buildOrganizeCardPrompt,
+  formatOrganizeCardForSubmit,
+  parseOrganizeCardResponse,
+  type OrganizedVoiceCard,
+  type OrganizeVoiceCardError,
+} from '../components/VoiceAssistant/organizeVoiceCard'
 import { useChatSessionStore } from './chatSessionStore'
 import { useWorkbenchStore } from './workbenchStore'
 
@@ -38,6 +45,12 @@ export type VoiceListeningStatus =
 
 export type VoiceInvokeSource = 'shortcut' | 'wake' | 'settings_test'
 
+export type VoiceDictationPhase =
+  | 'idle'
+  | 'starting'
+  | 'listening'
+  | 'unavailable'
+
 export interface VoiceTurn {
   id: string
   role: 'user' | 'assistant' | 'system'
@@ -49,6 +62,11 @@ export type PendingVoiceAction =
   | { kind: 'devtool'; action: VoiceDevToolAction; utterance: string }
   | { kind: 'local_app'; action: VoiceLocalAppAction; utterance: string }
 
+export type PendingOrganizeState =
+  | { status: 'generating'; revision: number }
+  | { status: 'ready'; card: OrganizedVoiceCard }
+  | { status: 'error'; error: OrganizeVoiceCardError; revision: number }
+
 interface VoiceAssistantStore {
   prefs: VoiceAssistantPreferences
   overlayOpen: boolean
@@ -56,6 +74,17 @@ interface VoiceAssistantStore {
   micPermission: MicPermissionState
   turns: VoiceTurn[]
   pendingAction: PendingVoiceAction | null
+  /** Distinct from computer-use pendingAction — confirm-before organize card. */
+  pendingOrganize: PendingOrganizeState | null
+  /** Monotonic revision counter so regenerate after speech/typed edits always bumps. */
+  organizeRevisionCounter: number
+  /** Live / editable composer text (includes rolling dictation transcript). */
+  composerDraft: string
+  /** Bumps whenever the overlay opens so dictation auto-starts once per open. */
+  dictationSessionId: number
+  dictationPhase: VoiceDictationPhase
+  /** True after speech ended (silence or I’m-done) until draft is submitted or revised. */
+  awaitingSendOrOrganize: boolean
   busy: boolean
   lastInvokeSource: VoiceInvokeSource | null
   /** True while wake-word spotting session is active (tracks leftover listening). */
@@ -66,6 +95,12 @@ interface VoiceAssistantStore {
   setWakeSpotterActive: (active: boolean) => void
   setListeningStatus: (status: VoiceListeningStatus) => void
   setMicPermission: (state: MicPermissionState) => void
+  setComposerDraft: (text: string) => void
+  setDictationPhase: (phase: VoiceDictationPhase) => void
+  /** Called by dictation when rolling ASR produces text. */
+  applyDictationTranscript: (text: string) => void
+  /** Silence or explicit I’m-done ended this listen. */
+  finishDictationUtterance: (text?: string) => void
 
   invokeOverlay: (source: VoiceInvokeSource, seedUtterance?: string) => void
   closeOverlay: () => void
@@ -78,8 +113,14 @@ interface VoiceAssistantStore {
   enableAlwaysOnListening: () => Promise<MicPermissionState>
 
   submitUtterance: (text: string) => Promise<void>
+  /** Send composer when organize-before-confirm is off (no auto-submit after speech). */
+  sendComposerDraft: () => Promise<void>
   confirmPendingAction: () => Promise<void>
   cancelPendingAction: () => void
+  confirmOrganizeCard: () => Promise<void>
+  cancelOrganizeCard: () => void
+  /** Regenerate organize card from current composer draft (revision path). */
+  regenerateOrganizeCard: () => Promise<void>
   clearTurns: () => void
 }
 
@@ -145,6 +186,61 @@ function computerUseDeniedTurn(): VoiceTurn {
   )
 }
 
+async function runOrganizeFromDraft(
+  get: () => VoiceAssistantStore,
+  set: (
+    partial:
+      | Partial<VoiceAssistantStore>
+      | ((state: VoiceAssistantStore) => Partial<VoiceAssistantStore>),
+  ) => void,
+  revision: number,
+): Promise<void> {
+  const draft = get().composerDraft.trim()
+  if (!draft) {
+    set({
+      pendingOrganize: { status: 'error', error: 'empty', revision },
+      awaitingSendOrOrganize: true,
+    })
+    return
+  }
+
+  set({
+    pendingOrganize: { status: 'generating', revision },
+    awaitingSendOrOrganize: true,
+  })
+
+  const { client, project } = useWorkbenchStore.getState()
+  if (!client?.askAgent || !project?.projectId) {
+    set({
+      pendingOrganize: { status: 'error', error: 'no_model', revision },
+    })
+    return
+  }
+
+  try {
+    const answer = await client.askAgent({
+      projectId: project.projectId,
+      scope: { kind: 'global' },
+      question: buildOrganizeCardPrompt(draft),
+      language: { mode: 'auto' },
+    })
+    // Ignore stale generations if the user revised again.
+    const latest = get().pendingOrganize
+    if (!latest || latest.status !== 'generating' || latest.revision !== revision) return
+
+    const card = parseOrganizeCardResponse(answer?.answer ?? '', draft, revision)
+    if (!card) {
+      set({ pendingOrganize: { status: 'error', error: 'failed', revision } })
+      return
+    }
+    set({ pendingOrganize: { status: 'ready', card } })
+  } catch {
+    const latest = get().pendingOrganize
+    if (!latest || latest.status !== 'generating' || latest.revision !== revision) return
+    set({ pendingOrganize: { status: 'error', error: 'failed', revision } })
+  }
+}
+
 export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => ({
   prefs: loadVoiceAssistantPreferences(),
   overlayOpen: false,
@@ -152,6 +248,12 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
   micPermission: 'unknown',
   turns: [],
   pendingAction: null,
+  pendingOrganize: null,
+  organizeRevisionCounter: 0,
+  composerDraft: '',
+  dictationSessionId: 0,
+  dictationPhase: 'idle',
+  awaitingSendOrOrganize: false,
   busy: false,
   lastInvokeSource: null,
   wakeSpotterActive: false,
@@ -181,21 +283,79 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
 
   setMicPermission: (state) => set({ micPermission: state }),
 
-  invokeOverlay: (source, seedUtterance) => {
+  setComposerDraft: (text) => {
+    const pending = get().pendingOrganize
+    // Typed edits while a card is showing mark a revision path — clear ready card
+    // so Confirm cannot execute a stale organization. Regeneration is explicit.
+    if (pending?.status === 'ready' && text !== pending.card.sourceUtterance) {
+      set({
+        composerDraft: text,
+        pendingOrganize: null,
+        awaitingSendOrOrganize: false,
+      })
+      return
+    }
+    set({ composerDraft: text })
+  },
+
+  setDictationPhase: (phase) => set({ dictationPhase: phase }),
+
+  applyDictationTranscript: (text) => {
     set({
+      composerDraft: text,
+      awaitingSendOrOrganize: false,
+    })
+    // Further speech while a card is showing is a revision — drop the old card.
+    if (get().pendingOrganize) {
+      set({ pendingOrganize: null })
+    }
+  },
+
+  finishDictationUtterance: (text) => {
+    const draft = (text ?? get().composerDraft).trim()
+    if (text != null) {
+      set({ composerDraft: text })
+    }
+    set({
+      dictationPhase: 'idle',
+      awaitingSendOrOrganize: Boolean(draft),
+    })
+
+    if (!draft) return
+
+    if (get().prefs.organizeBeforeConfirm) {
+      void get().regenerateOrganizeCard()
+    }
+  },
+
+  invokeOverlay: (source, seedUtterance) => {
+    const seed = seedUtterance?.trim() ?? ''
+    set((state) => ({
       overlayOpen: true,
       lastInvokeSource: source,
       listeningStatus: 'conversation',
-    })
-    if (seedUtterance?.trim()) {
-      void get().submitUtterance(seedUtterance.trim())
-    }
+      pendingOrganize: null,
+      awaitingSendOrOrganize: false,
+      dictationPhase: 'starting',
+      dictationSessionId: state.dictationSessionId + 1,
+      composerDraft: seed || state.composerDraft,
+    }))
+    // Seeded residual from browser wake matching still goes through submit when
+    // organize-before-confirm is off; with organize on, leave it in the draft for
+    // the card path after dictation/finish. Prefer auto-dictation over immediate
+    // submit so the user can keep speaking — only auto-submit legacy seed when
+    // organize is off AND we intentionally want residual handled (browser wake).
+    // Product: do not auto-submit after speech; seed residual stays editable.
+    void seed
   },
 
   closeOverlay: () => {
     set({
       overlayOpen: false,
       pendingAction: null,
+      pendingOrganize: null,
+      dictationPhase: 'idle',
+      awaitingSendOrOrganize: false,
       listeningStatus: get().prefs.alwaysOnListening
         ? get().prefs.muted
           ? 'muted'
@@ -269,6 +429,9 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
       turns: [...state.turns, userTurn],
       busy: true,
       pendingAction: null,
+      pendingOrganize: null,
+      awaitingSendOrOrganize: false,
+      composerDraft: '',
     }))
 
     if (isDisallowedLocalComputerUseIntent(trimmed)) {
@@ -330,6 +493,16 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     }
   },
 
+  sendComposerDraft: async () => {
+    const text = get().composerDraft.trim()
+    if (!text || get().busy) return
+    if (get().prefs.organizeBeforeConfirm) {
+      await get().regenerateOrganizeCard()
+      return
+    }
+    await get().submitUtterance(text)
+  },
+
   confirmPendingAction: async () => {
     const pending = get().pendingAction
     if (!pending || get().busy) return
@@ -375,7 +548,30 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     }))
   },
 
-  clearTurns: () => set({ turns: [], pendingAction: null }),
+  confirmOrganizeCard: async () => {
+    const pending = get().pendingOrganize
+    if (!pending || pending.status !== 'ready' || get().busy) return
+    const payload = formatOrganizeCardForSubmit(pending.card)
+    set({ pendingOrganize: null })
+    await get().submitUtterance(payload)
+  },
+
+  cancelOrganizeCard: () => {
+    if (!get().pendingOrganize) return
+    set({
+      pendingOrganize: null,
+      awaitingSendOrOrganize: Boolean(get().composerDraft.trim()),
+    })
+  },
+
+  regenerateOrganizeCard: async () => {
+    if (!get().prefs.organizeBeforeConfirm) return
+    const revision = get().organizeRevisionCounter + 1
+    set({ organizeRevisionCounter: revision })
+    await runOrganizeFromDraft(get, set, revision)
+  },
+
+  clearTurns: () => set({ turns: [], pendingAction: null, pendingOrganize: null }),
 }))
 
 /** Test helper: reset store between unit tests. */
@@ -388,6 +584,12 @@ export function resetVoiceAssistantStoreForTests(): void {
     micPermission: 'unknown',
     turns: [],
     pendingAction: null,
+    pendingOrganize: null,
+    organizeRevisionCounter: 0,
+    composerDraft: '',
+    dictationSessionId: 0,
+    dictationPhase: 'idle',
+    awaitingSendOrOrganize: false,
     busy: false,
     lastInvokeSource: null,
     wakeSpotterActive: false,

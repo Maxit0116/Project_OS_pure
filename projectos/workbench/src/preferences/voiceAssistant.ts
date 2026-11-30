@@ -27,6 +27,12 @@ export interface VoiceAssistantPreferences {
    * confirmation in the overlay — never silent execution.
    */
   computerUseAllowed: boolean
+  /**
+   * When true, after the user finishes speaking the assistant organizes the
+   * utterance into a confirm-before task card in the voice overlay. Default off:
+   * transcript stays in the composer until the user taps Send.
+   */
+  organizeBeforeConfirm: boolean
 }
 
 export const DEFAULT_VOICE_ASSISTANT_PREFERENCES: VoiceAssistantPreferences = {
@@ -36,6 +42,7 @@ export const DEFAULT_VOICE_ASSISTANT_PREFERENCES: VoiceAssistantPreferences = {
   muted: false,
   syncToChat: true,
   computerUseAllowed: false,
+  organizeBeforeConfirm: false,
 }
 
 const PREFS_KEY = 'projectos_voice_assistant_prefs'
@@ -63,6 +70,7 @@ export function normalizeVoiceAssistantPreferences(
     muted: Boolean(input?.muted),
     syncToChat: input?.syncToChat ?? DEFAULT_VOICE_ASSISTANT_PREFERENCES.syncToChat,
     computerUseAllowed: Boolean(input?.computerUseAllowed),
+    organizeBeforeConfirm: Boolean(input?.organizeBeforeConfirm),
   }
 }
 

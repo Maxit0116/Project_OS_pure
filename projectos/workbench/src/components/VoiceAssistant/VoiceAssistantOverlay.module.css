@@ -188,6 +188,37 @@
   gap: 8px;
 }
 
+.organize {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--tech-border);
+  background: var(--color-bg-muted);
+}
+
+.organizeText {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-primary);
+}
+
+.organizeSummary {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--tech-text-primary);
+}
+
+.organizeChecklist {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-primary);
+  line-height: 1.45;
+}
+
 .composer {
   display: flex;
   align-items: center;

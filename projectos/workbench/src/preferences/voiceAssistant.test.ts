@@ -39,6 +39,16 @@ describe('voiceAssistant preferences', () => {
     expect(prefs.shortcut).toBe(DEFAULT_VOICE_SHORTCUT)
     expect(prefs.alwaysOnListening).toBe(false)
     expect(prefs.computerUseAllowed).toBe(false)
+    expect(prefs.organizeBeforeConfirm).toBe(false)
+  })
+
+  it('defaults organize-before-confirm off and round-trips when enabled', () => {
+    expect(loadVoiceAssistantPreferences().organizeBeforeConfirm).toBe(false)
+    saveVoiceAssistantPreferences({
+      ...DEFAULT_VOICE_ASSISTANT_PREFERENCES,
+      organizeBeforeConfirm: true,
+    })
+    expect(loadVoiceAssistantPreferences().organizeBeforeConfirm).toBe(true)
   })
 
   it('round-trips shortcut but always normalizes wake word to Hey Pure', () => {

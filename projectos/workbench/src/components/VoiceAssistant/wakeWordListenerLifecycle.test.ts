@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { shouldPreferDesktopKws } from './wakeSpotterLanguage'
+import { shouldPreferDesktopKws, shouldRunWakeSpotter } from './wakeSpotterLanguage'
 
 /**
  * Lifecycle decisions the React hook encodes. Kept as pure assertions so we
@@ -44,5 +44,27 @@ describe('wake word listener lifecycle decisions', () => {
         isLocalKwsAvailable: false,
       }),
     ).toBe(false)
+  })
+
+  it('pauses KWS while the overlay is dictating and can resume after close', () => {
+    expect(
+      shouldRunWakeSpotter({
+        alwaysOn: true,
+        muted: false,
+        overlayOpen: true,
+        micGranted: true,
+        spotterAvailable: true,
+      }),
+    ).toBe(false)
+
+    expect(
+      shouldRunWakeSpotter({
+        alwaysOn: true,
+        muted: false,
+        overlayOpen: false,
+        micGranted: true,
+        spotterAvailable: true,
+      }),
+    ).toBe(true)
   })
 })
