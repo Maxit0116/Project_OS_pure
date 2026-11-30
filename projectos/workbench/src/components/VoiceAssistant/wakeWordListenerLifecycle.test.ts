@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
+import { disposeKwsSpotterError } from './kwsSpotterErrorPolicy'
 import { shouldPreferDesktopKws, shouldRunWakeSpotter } from './wakeSpotterLanguage'
 
 /**
@@ -66,5 +67,17 @@ describe('wake word listener lifecycle decisions', () => {
         spotterAvailable: true,
       }),
     ).toBe(true)
+  })
+
+  it('does not schedule a restart for persistent KWS init failures', () => {
+    // useWakeWordListener only bumps restartGen when disposition.kind === 'retry'.
+    expect(disposeKwsSpotterError('engine_error').kind).toBe('permanent')
+    expect(disposeKwsSpotterError('model_failed').kind).toBe('permanent')
+  })
+
+  it('keeps unavailable (not preparing) for both permanent and retryable KWS errors', () => {
+    // Matches fail()'s onError + onStatus('unavailable') pair — no status fight.
+    expect(disposeKwsSpotterError('engine_error').status).toBe('unavailable')
+    expect(disposeKwsSpotterError('mic_lost', 0).status).toBe('unavailable')
   })
 })

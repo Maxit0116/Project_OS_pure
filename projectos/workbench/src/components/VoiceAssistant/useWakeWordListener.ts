@@ -13,6 +13,7 @@ import {
   releaseHeldMicStream,
 } from './heldMicStream'
 import { isLocalKwsRuntimeAvailable } from './kwsModelLoader'
+import { disposeKwsSpotterError } from './kwsSpotterErrorPolicy'
 import { matchesWakeWord, stripWakeWord } from './wakeWordMatch'
 import {
   shouldPreferDesktopKws,
@@ -52,6 +53,8 @@ export function useWakeWordListener(): void {
   const speechSessionRef = useRef<ReturnType<typeof createSpeechSession> | null>(null)
   const kwsHandleRef = useRef<ReturnType<typeof createKwsWakeSpotter> | null>(null)
   const restartTimerRef = useRef<number | null>(null)
+  /** Consecutive transient KWS failures — drives backoff; reset on listening. */
+  const kwsRetryAttemptRef = useRef(0)
 
   const [restartGen, setRestartGen] = useState(0)
   /** Bumps when the shared mic stream becomes ready for the spotter effect. */
@@ -119,6 +122,7 @@ export function useWakeWordListener(): void {
       speechSessionRef.current?.stop()
       speechSessionRef.current = null
       setWakeSpotterActive(false)
+      kwsRetryAttemptRef.current = 0
 
       if (!alwaysOn) {
         setListeningStatus(overlayOpen ? 'conversation' : 'off')
@@ -162,6 +166,7 @@ export function useWakeWordListener(): void {
         onStatus: (status) => {
           if (disposed) return
           if (status === 'listening') {
+            kwsRetryAttemptRef.current = 0
             setWakeSpotterActive(true)
             setListeningStatus('listening')
           } else if (status === 'preparing') {
@@ -175,17 +180,20 @@ export function useWakeWordListener(): void {
         onError: (code) => {
           if (disposed) return
           setWakeSpotterActive(false)
-          if (code === 'model_failed') {
-            // Permanent — model is not installed; don't retry.
-            setListeningStatus('unavailable')
+          // fail() also calls onStatus('unavailable'). Keep the same status
+          // here so we never bounce preparing↔unavailable in one fail turn
+          // (that flash toggles the Settings permission-help row).
+          const disposition = disposeKwsSpotterError(code, kwsRetryAttemptRef.current)
+          setListeningStatus(disposition.status)
+          if (disposition.kind !== 'retry') {
+            // Persistent init failures (model_failed, engine_error) settle —
+            // do not 1s-loop restartGen.
             return
           }
-          // Transient failure (mic_lost, engine_error, audio_unavailable).
-          // Retry after 1 s — matches the Web Speech restart cadence.
-          setListeningStatus('preparing')
+          kwsRetryAttemptRef.current += 1
           restartTimerRef.current = window.setTimeout(() => {
             if (!disposed) setRestartGen((g) => g + 1)
-          }, 1000)
+          }, disposition.delayMs)
         },
       })
       kwsHandleRef.current = handle
