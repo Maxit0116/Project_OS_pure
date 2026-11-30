@@ -94,6 +94,37 @@ describe("ModelGateway redaction boundary", () => {
     expect(response.output).toBe("answer [REDACTED] [PATH]");
     expect(response.reasoning).toBe("reasoning [REDACTED] [PATH]");
   });
+
+  it("applies the same redaction to a native DeepSeek profile", async () => {
+    const outboundSecret = `sk-${"A".repeat(40)}`;
+    const outputSecret = `ghp_${"c".repeat(36)}`;
+    const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) =>
+      new Response(JSON.stringify({
+        choices: [{
+          message: { content: `answer ${outputSecret} /Users/provider/output.txt` },
+          finish_reason: "stop",
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const secretStore = new InMemorySecretStore();
+    await secretStore.set("gateway-key", "provider-auth-key");
+    const gateway = new ModelGateway({ secretStore });
+    const response = await gateway.complete(deepseekProfile, {
+      projectId: "project-redaction-deepseek",
+      requestKind: "question_answer",
+      input: { question: `Explain ${outboundSecret} from /Users/alice/project/file.ts` },
+      systemPrompt: `Do not reveal ${outboundSecret}`,
+      redactionPolicy: "secrets_and_paths",
+    });
+
+    const requestInit = fetchMock.mock.calls[0]?.[1];
+    const [url] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://api.deepseek.com/v1/chat/completions");
+    expect(JSON.stringify(JSON.parse(String(requestInit?.body)))).not.toContain(outboundSecret);
+    expect(response.output).toBe("answer [REDACTED] [PATH]");
+  });
 });
 
 const profile: ModelProfile = {
@@ -103,4 +134,12 @@ const profile: ModelProfile = {
   model: "test-model",
   apiKeyRef: "gateway-key",
   isDefault: true,
+};
+
+const deepseekProfile: ModelProfile = {
+  id: "redaction-model-deepseek",
+  name: "Redaction model (DeepSeek)",
+  provider: "deepseek",
+  model: "deepseek-chat",
+  apiKeyRef: "gateway-key",
 };
