@@ -14,9 +14,24 @@ export function shouldCaptureLabDesktopPointer(overInteractive: boolean): boolea
   return overInteractive
 }
 
+function pointInRect(
+  clientX: number,
+  clientY: number,
+  rect: { left: number; right: number; top: number; bottom: number },
+): boolean {
+  return (
+    clientX >= rect.left &&
+    clientX <= rect.right &&
+    clientY >= rect.top &&
+    clientY <= rect.bottom
+  )
+}
+
 /**
  * Resolve whether a client point lands on a Lab interactive surface.
- * Uses elementFromPoint so CSS pointer-events:none regions stay passthrough.
+ * Prefer elementFromPoint (respects CSS pointer-events:none), then fall back
+ * to geometry of hit-marked nodes — Electron forwarded moves can miss the
+ * transformed drawer via elementFromPoint alone.
  */
 export function isLabDesktopHitPoint(
   clientX: number,
@@ -24,6 +39,27 @@ export function isLabDesktopHitPoint(
   doc: Document = document,
 ): boolean {
   const top = doc.elementFromPoint(clientX, clientY)
-  if (!top) return false
-  return Boolean(top.closest(`[${LAB_DESKTOP_HIT_ATTR}="true"]`))
+  if (top?.closest(`[${LAB_DESKTOP_HIT_ATTR}="true"]`)) return true
+
+  const view = doc.defaultView
+  const nodes = doc.querySelectorAll(`[${LAB_DESKTOP_HIT_ATTR}="true"]`)
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i] as {
+      getBoundingClientRect?: () => {
+        left: number
+        right: number
+        top: number
+        bottom: number
+      }
+    }
+    if (typeof node.getBoundingClientRect !== 'function') continue
+    if (view) {
+      const pointerEvents = view.getComputedStyle(node as Element).pointerEvents
+      if (pointerEvents === 'none') continue
+    }
+    if (pointInRect(clientX, clientY, node.getBoundingClientRect())) {
+      return true
+    }
+  }
+  return false
 }

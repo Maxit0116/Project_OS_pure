@@ -470,6 +470,13 @@ const zh = {
       panelHint: '桌面 Lab 边栏 — 与 Chat 中 Lab Card 共用同一数据源',
       pin: '固定 Lab 面板（切换同桌面窗口时保持展开）',
       unpin: '取消固定 — 悬停右边缘再展开',
+      pinAction: '钉住',
+      unpinAction: '取消钉住',
+      toolbar: 'Lab 面板状态',
+      statChecklist: '清单 {count}',
+      statAcceptance: '验收 {count}',
+      statFindings: '问题 {count}',
+      pinnedBadge: '已钉住',
     },
   },
   designPreview: {

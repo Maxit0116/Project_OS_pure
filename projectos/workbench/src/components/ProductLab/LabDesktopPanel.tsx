@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FlaskConical, Pin, PinOff } from 'lucide-react'
+import { FlaskConical, ListChecks, Pin, PinOff } from 'lucide-react'
 import { getActiveLabSession } from '../../../../services/product-lab/index'
 import { useI18n } from '../../i18n'
 import {
@@ -24,6 +24,7 @@ import {
   LAB_DESKTOP_HIT_ATTR,
   shouldCaptureLabDesktopPointer,
 } from './labDesktopPointerPassthrough'
+import { labAcceptanceChecksVisible } from './labAcceptanceChecklist'
 import ProductLabPanelBody from './ProductLabPanelBody'
 import styles from './LabDesktopPanel.module.css'
 
@@ -33,6 +34,9 @@ interface Props {
   /** Fired when Lab reveal changes (for Overlay mutual exclusion). */
   onRevealChange?: (revealed: boolean) => void
 }
+
+/** Require a few consecutive misses before releasing capture (hit-test flicker). */
+const CAPTURE_MISS_STREAK_RELEASE = 3
 
 function isLabDesktopSnapshot(value: unknown): value is LabDesktopSnapshot {
   if (!value || typeof value !== 'object') return false
@@ -53,6 +57,7 @@ export default function LabDesktopPanel({
   const panelRef = useRef(snapshot.panel)
   const stencilRevealedRef = useRef(stencilRevealed)
   const capturePointerRef = useRef(false)
+  const missStreakRef = useRef(0)
 
   useEffect(() => {
     panelRef.current = snapshot.panel
@@ -66,6 +71,7 @@ export default function LabDesktopPanel({
     if (capturePointerRef.current === capture) return
     capturePointerRef.current = capture
     if (capture) {
+      missStreakRef.current = 0
       void window.projectOS?.labDesktop?.setIgnoreMouseEvents?.(false)
       return
     }
@@ -74,9 +80,25 @@ export default function LabDesktopPanel({
     })
   }
 
+  function resetCaptureTracking() {
+    // Main may have forced click-through; drop local cache so the next hit re-sends IPC.
+    capturePointerRef.current = false
+    missStreakRef.current = 0
+  }
+
   function syncPointerCaptureFromPoint(clientX: number, clientY: number) {
     const overInteractive = isLabDesktopHitPoint(clientX, clientY)
-    setOverlayPointerCapture(shouldCaptureLabDesktopPointer(overInteractive))
+    if (overInteractive) {
+      missStreakRef.current = 0
+      setOverlayPointerCapture(shouldCaptureLabDesktopPointer(true))
+      return
+    }
+
+    missStreakRef.current += 1
+    if (missStreakRef.current < CAPTURE_MISS_STREAK_RELEASE) {
+      return
+    }
+    setOverlayPointerCapture(shouldCaptureLabDesktopPointer(false))
   }
 
   function publishPanel(nextPanel: LabDesktopPanelState) {
@@ -130,6 +152,7 @@ export default function LabDesktopPanel({
 
     const railDisp = bridge.onRailPresent?.((payload) => {
       setRailActive(payload.active)
+      resetCaptureTracking()
       if (payload.active) {
         void bridge.getSnapshot?.().then((value) => {
           if (isLabDesktopSnapshot(value)) {
@@ -157,11 +180,8 @@ export default function LabDesktopPanel({
     })
 
     const endedDisp = bridge.onCaptureEnded?.(() => {
-      // Re-run hit-test after Spatial Pin releases the overlay.
-      if (typeof window !== 'undefined') {
-        // No last pointer — default back to click-through until move.
-        setOverlayPointerCapture(false)
-      }
+      resetCaptureTracking()
+      setOverlayPointerCapture(false)
     })
 
     void bridge.getSnapshot?.().then((value) => {
@@ -237,6 +257,12 @@ export default function LabDesktopPanel({
 
   const pinned = snapshot.panel.pinned
   const hitProps = { [LAB_DESKTOP_HIT_ATTR]: 'true' as const }
+  const acceptanceMode = labAcceptanceChecksVisible(session)
+  const openFindingCount = findings.filter(
+    (finding) =>
+      finding.status === 'open' || finding.status === 'verified_still_broken',
+  ).length
+  const checklistCount = session.acceptanceChecklist?.length ?? 0
 
   return (
     <div
@@ -252,7 +278,10 @@ export default function LabDesktopPanel({
         title={ts('productLab.desktop.edgeHint')}
         onPointerEnter={openFromEdge}
         onPointerLeave={scheduleCollapse}
-        onPointerDown={(event) => event.stopPropagation()}
+        onPointerDown={(event) => {
+          event.stopPropagation()
+          setOverlayPointerCapture(true)
+        }}
         {...hitProps}
       >
         <span className={styles.edgeGrip} />
@@ -266,16 +295,25 @@ export default function LabDesktopPanel({
         onPointerLeave={scheduleCollapse}
         onPointerDown={(event) => {
           event.stopPropagation()
+          // Force IPC re-assert in case main flipped click-through under us.
+          capturePointerRef.current = false
           setOverlayPointerCapture(true)
         }}
         {...hitProps}
       >
         <header className={styles.header}>
           <div className={styles.titleBlock}>
-            <h2 className={styles.title}>
-              <FlaskConical size={14} strokeWidth={1.75} aria-hidden />{' '}
-              {ts('productLab.title')}
-            </h2>
+            <div className={styles.titleRow}>
+              <h2 className={styles.title}>
+                <FlaskConical size={14} strokeWidth={1.75} aria-hidden />
+                <span>{ts('productLab.title')}</span>
+              </h2>
+              <span className={styles.phaseChip}>
+                {ts(
+                  `productLab.cardPhase.${session.cardPhase}` as 'productLab.cardPhase.experiencing',
+                )}
+              </span>
+            </div>
             <p className={styles.subtitle}>
               {ts('productLab.desktop.panelHint')}
             </p>
@@ -283,7 +321,7 @@ export default function LabDesktopPanel({
           <div className={styles.headerActions}>
             <button
               type="button"
-              className={styles.iconBtn}
+              className={`${styles.pinBtn}${pinned ? ` ${styles.pinBtnActive}` : ''}`}
               aria-label={
                 pinned
                   ? ts('productLab.desktop.unpin')
@@ -296,10 +334,17 @@ export default function LabDesktopPanel({
                   : ts('productLab.desktop.pin')
               }
               tabIndex={revealed ? 0 : -1}
-              onClick={() => {
+              onPointerDown={(event) => {
+                event.stopPropagation()
+                capturePointerRef.current = false
+                setOverlayPointerCapture(true)
+              }}
+              onClick={(event) => {
+                event.stopPropagation()
                 const next = setLabDesktopPinned(panelRef.current, !pinned)
                 publishPanel(next)
                 sendCommand({ type: 'setPanelPinned', pinned: !pinned })
+                capturePointerRef.current = false
                 setOverlayPointerCapture(true)
               }}
             >
@@ -308,9 +353,31 @@ export default function LabDesktopPanel({
               ) : (
                 <PinOff size={14} strokeWidth={2} aria-hidden />
               )}
+              <span>
+                {pinned
+                  ? ts('productLab.desktop.unpinAction')
+                  : ts('productLab.desktop.pinAction')}
+              </span>
             </button>
           </div>
         </header>
+
+        <div className={styles.toolbar} aria-label={ts('productLab.desktop.toolbar')}>
+          <span className={styles.toolbarStat}>
+            <ListChecks size={12} strokeWidth={2} aria-hidden />
+            {acceptanceMode
+              ? ts('productLab.desktop.statAcceptance', { count: checklistCount })
+              : ts('productLab.desktop.statChecklist', { count: checklistCount })}
+          </span>
+          <span className={styles.toolbarStat}>
+            {ts('productLab.desktop.statFindings', { count: openFindingCount })}
+          </span>
+          {pinned ? (
+            <span className={styles.toolbarPinned}>
+              {ts('productLab.desktop.pinnedBadge')}
+            </span>
+          ) : null}
+        </div>
 
         {snapshot.lastJumpDetail ? (
           <p className={styles.jumpDetail}>{snapshot.lastJumpDetail}</p>

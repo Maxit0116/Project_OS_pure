@@ -26,10 +26,65 @@ describe('labDesktopPointerPassthrough', () => {
         if (x === 50 && y === 50) return miss
         return null
       }),
+      querySelectorAll: vi.fn(() => []),
+      defaultView: null,
     } as unknown as Document
 
     expect(isLabDesktopHitPoint(10, 10, doc)).toBe(true)
     expect(isLabDesktopHitPoint(50, 50, doc)).toBe(false)
     expect(isLabDesktopHitPoint(0, 0, doc)).toBe(false)
+  })
+
+  it('falls back to geometry when elementFromPoint misses an interactive hit node', () => {
+    const drawer = {
+      getBoundingClientRect: () => ({
+        left: 100,
+        right: 400,
+        top: 40,
+        bottom: 600,
+        width: 300,
+        height: 560,
+        x: 100,
+        y: 40,
+        toJSON: () => ({}),
+      }),
+    } as unknown as Element
+
+    const doc = {
+      elementFromPoint: vi.fn(() => ({ closest: () => null })),
+      querySelectorAll: vi.fn(() => [drawer]),
+      defaultView: {
+        getComputedStyle: () => ({ pointerEvents: 'auto' }),
+      },
+    } as unknown as Document
+
+    expect(isLabDesktopHitPoint(200, 120, doc)).toBe(true)
+    expect(isLabDesktopHitPoint(10, 10, doc)).toBe(false)
+  })
+
+  it('ignores geometry for pointer-events:none hit nodes', () => {
+    const closedDrawer = {
+      getBoundingClientRect: () => ({
+        left: 100,
+        right: 400,
+        top: 40,
+        bottom: 600,
+        width: 300,
+        height: 560,
+        x: 100,
+        y: 40,
+        toJSON: () => ({}),
+      }),
+    } as unknown as Element
+
+    const doc = {
+      elementFromPoint: vi.fn(() => ({ closest: () => null })),
+      querySelectorAll: vi.fn(() => [closedDrawer]),
+      defaultView: {
+        getComputedStyle: () => ({ pointerEvents: 'none' }),
+      },
+    } as unknown as Document
+
+    expect(isLabDesktopHitPoint(200, 120, doc)).toBe(false)
   })
 })

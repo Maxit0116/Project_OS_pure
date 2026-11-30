@@ -480,6 +480,13 @@ const en = {
       panelHint: 'Desktop Lab rail — same checklist and findings as the Chat card',
       pin: 'Pin Lab panel open on this desktop',
       unpin: 'Unpin — hover the right edge to reveal',
+      pinAction: 'Pin',
+      unpinAction: 'Unpin',
+      toolbar: 'Lab panel status',
+      statChecklist: 'Checklist {count}',
+      statAcceptance: 'Acceptance {count}',
+      statFindings: 'Findings {count}',
+      pinnedBadge: 'Pinned',
     },
   },
   designPreview: {

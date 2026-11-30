@@ -210,9 +210,7 @@ export function presentLabDesktopRail(): BrowserWindow {
   win.setContentProtection(true)
   if (!spatialPinCaptureActive) {
     // Click-through until the Lab edge/panel asks for hits.
-    if (typeof win.setIgnoreMouseEvents === 'function') {
-      win.setIgnoreMouseEvents(true, { forward: true })
-    }
+    setOverlayIgnoreMouseEvents(true, { forward: true })
     presentOverlayWindowAtOpacity(win, 1)
     // Lab-rail-only: do not register Escape-as-hide (Spatial Pin owns that).
     releaseOverlayEscapeShortcut()
