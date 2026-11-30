@@ -27,6 +27,8 @@ const PROJECTOS_IPC_SIGNATURES = {
   upsertGithubGraphRelation: ['string', 'record'],
   removeGithubGraphRelation: ['string', 'string'],
   checkoutWorkspaceBranch: ['string', 'string'],
+  stashWorkspaceChanges: ['string', 'record'],
+  commitWorkspaceChanges: ['string', 'record'],
   createWorkspaceBranch: ['string', 'record'],
   renameWorkspaceBranch: ['string', 'record'],
   deleteWorkspaceBranch: ['string', 'record'],

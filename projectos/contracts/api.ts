@@ -278,6 +278,16 @@ export interface ProjectOSApi {
     projectId: string,
     branch: string,
   ): Promise<import("./workspace-git.js").WorkspaceGitMutationResult>;
+  /** Stash dirty worktree after explicit user confirm (GitHub Graph repair). */
+  stashWorkspaceChanges(
+    projectId: string,
+    input?: { message?: string },
+  ): Promise<import("./workspace-git.js").WorkspaceGitMutationResult>;
+  /** Local WIP commit after explicit user confirm (GitHub Graph repair). */
+  commitWorkspaceChanges(
+    projectId: string,
+    input: { message: string },
+  ): Promise<import("./workspace-git.js").WorkspaceGitMutationResult>;
   createWorkspaceBranch(
     projectId: string,
     input: {

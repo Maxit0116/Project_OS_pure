@@ -508,6 +508,109 @@ function ensureRemoteTrackingBranch(
   return { ok: true, branch: name, message: `Fetched origin/${name}.` };
 }
 
+/**
+ * Stash tracked + untracked dirty files (recoverable). Does not switch branches.
+ * Used by GitHub Graph dirty-tree repair after explicit user confirmation.
+ */
+export function stashGitWorkingTree(
+  workspaceRoot: string,
+  message?: string,
+): GitMutationResult {
+  const status = readGitRepositoryStatus(workspaceRoot);
+  if (status.error && !status.branch) {
+    return { ok: false, message: status.error };
+  }
+  if (!status.dirty) {
+    return {
+      ok: true,
+      branch: status.branch,
+      message: "Working tree is already clean.",
+    };
+  }
+  const label = (message ?? "Project OS: stash before branch switch").trim();
+  const args = ["stash", "push", "-u", "-m", label];
+  const stashed = tryGit(workspaceRoot, args);
+  if (!stashed.ok) {
+    return {
+      ok: false,
+      branch: status.branch,
+      message: `Stash failed: ${stashed.message}`,
+    };
+  }
+  const after = readGitRepositoryStatus(workspaceRoot);
+  if (after.dirty) {
+    return {
+      ok: false,
+      branch: after.branch ?? status.branch,
+      message:
+        "Stash completed but the working tree is still dirty — changes remain recoverable in the worktree/stash.",
+    };
+  }
+  return {
+    ok: true,
+    branch: after.branch ?? status.branch,
+    message: `Stashed uncommitted changes (${label}).`,
+  };
+}
+
+/**
+ * Stage all changes and create a local WIP commit. Does not push.
+ * Used by GitHub Graph dirty-tree repair after explicit user confirmation.
+ */
+export function commitGitWorkingTree(
+  workspaceRoot: string,
+  message: string,
+): GitMutationResult {
+  const status = readGitRepositoryStatus(workspaceRoot);
+  if (status.error && !status.branch) {
+    return { ok: false, message: status.error };
+  }
+  if (!status.branch) {
+    return { ok: false, message: "Detached HEAD — checkout a branch first." };
+  }
+  if (!status.dirty) {
+    return {
+      ok: true,
+      branch: status.branch,
+      message: "Working tree is already clean.",
+    };
+  }
+  const commitMessage = message.trim();
+  if (!commitMessage) {
+    return { ok: false, message: "Commit message is required." };
+  }
+  const staged = tryGit(workspaceRoot, ["add", "-A"]);
+  if (!staged.ok) {
+    return {
+      ok: false,
+      branch: status.branch,
+      message: `Could not stage changes: ${staged.message}`,
+    };
+  }
+  const committed = tryGit(workspaceRoot, ["commit", "-m", commitMessage]);
+  if (!committed.ok) {
+    return {
+      ok: false,
+      branch: status.branch,
+      message: `Commit failed: ${committed.message}`,
+    };
+  }
+  const after = readGitRepositoryStatus(workspaceRoot);
+  if (after.dirty) {
+    return {
+      ok: false,
+      branch: after.branch ?? status.branch,
+      message:
+        "Commit finished but the working tree is still dirty — inspect remaining paths; prior changes should still be recoverable.",
+    };
+  }
+  return {
+    ok: true,
+    branch: after.branch ?? status.branch,
+    message: `Committed WIP on ${status.branch}.`,
+  };
+}
+
 /** Refuse when the working tree is dirty — no auto-stash in v1. */
 export function checkoutGitBranch(
   workspaceRoot: string,

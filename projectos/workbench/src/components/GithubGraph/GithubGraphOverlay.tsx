@@ -76,13 +76,19 @@ import {
   resolveGithubHistoryScope,
 } from './resolveGithubHistoryScope'
 import {
-  buildGithubGraphRecoveryPrompt,
+  beginDirtyTreeRepairSession,
+  cancelDirtyTreeRepairSession,
   classifyGithubGraphBlocker,
+  executeConfirmedDirtyTreeRepair,
+  markDirtyTreeRepairDone,
+  markDirtyTreeRepairExecuting,
+  markDirtyTreeRepairFailed,
+  resumePendingGithubGraphAction,
+  selectDirtyTreeRepairAction,
+  type DirtyTreeRepairSession,
   type PendingGithubGraphAction,
 } from './githubGraphAgentRecovery'
 import styles from './GithubGraphOverlay.module.css'
-
-type AgentRecoveryPhase = 'idle' | 'running' | 'done' | 'failed'
 
 type GraphModelInput = {
   repoLabel: string
@@ -202,20 +208,16 @@ export default function GithubGraphOverlay() {
   const terminalOpen = useBottomDockStore((s) => s.open)
   const client = useWorkbenchStore((s) => s.client)
   const project = useWorkbenchStore((s) => s.project)
-  const sendPrompt = useWorkbenchStore((s) => s.sendPrompt)
-  const setChatMode = useWorkbenchStore((s) => s.setChatMode)
   const { ts } = useI18n()
 
   const [initialLoading, setInitialLoading] = useState(false)
   const [mutating, setMutating] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
-  const [recoveryPhase, setRecoveryPhase] = useState<AgentRecoveryPhase>('idle')
-  const [pendingAction, setPendingAction] = useState<PendingGithubGraphAction>({
-    type: 'none',
-  })
+  const [repairSession, setRepairSession] =
+    useState<DirtyTreeRepairSession | null>(null)
   const recoveryStartingRef = useRef(false)
-  const pendingActionRef = useRef<PendingGithubGraphAction>({ type: 'none' })
-  pendingActionRef.current = pendingAction
+  const repairSessionRef = useRef<DirtyTreeRepairSession | null>(null)
+  repairSessionRef.current = repairSession
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [shortName, setShortName] = useState('')
   const [renameTo, setRenameTo] = useState('')
@@ -1209,46 +1211,122 @@ export default function GithubGraphOverlay() {
   }
 
   const startAgentRecovery = useCallback(
-    async (
+    (
       blockerMessage: string,
       pending: PendingGithubGraphAction = { type: 'none' },
     ) => {
-      const kind = classifyGithubGraphBlocker(blockerMessage)
-      if (!kind) return
-      if (recoveryStartingRef.current || recoveryPhase === 'running') {
-        setPendingAction(pending)
+      const current = repairSessionRef.current
+      if (
+        recoveryStartingRef.current ||
+        current?.phase === 'awaiting-confirm' ||
+        current?.phase === 'executing'
+      ) {
+        if (current) {
+          setRepairSession({ ...current, pending })
+        }
         return
       }
       recoveryStartingRef.current = true
-      setPendingAction(pending)
-      setRecoveryPhase('running')
-      setMessage(ts('chat.githubGraph.agentRecoveryStarted'))
-      const prompt = buildGithubGraphRecoveryPrompt({
-        kind,
-        blockerMessage,
-        pending,
-        defaultBranch: modelInputRef.current?.defaultBranch,
-      })
       try {
-        await setChatMode('change', { isolate: false })
-        useWorkbenchStore.setState({
-          globalAgentActive: true,
-          rightPanelTab: 'chat',
+        const session = beginDirtyTreeRepairSession({
+          blockerMessage,
+          pending,
+          branch: modelInputRef.current?.currentBranch,
         })
-        await sendPrompt(prompt)
-      } catch (error) {
-        setRecoveryPhase('failed')
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : ts('chat.githubGraph.agentRecoveryFailed'),
-        )
+        if (!session) {
+          setMessage(ts('chat.githubGraph.agentRecoveryFailed'))
+          return
+        }
+        setRepairSession(session)
+        setMessage(ts('chat.githubGraph.agentRecoveryPropose'))
       } finally {
         recoveryStartingRef.current = false
       }
     },
-    [recoveryPhase, sendPrompt, setChatMode, ts],
+    [ts],
   )
+
+  const cancelAgentRecovery = useCallback(() => {
+    const current = repairSessionRef.current
+    if (!current) return
+    if (current.phase === 'executing') return
+    setRepairSession(cancelDirtyTreeRepairSession(current))
+    setMessage(ts('chat.githubGraph.agentRecoveryCancelled'))
+    window.setTimeout(() => {
+      setRepairSession((prev) =>
+        prev?.phase === 'cancelled' ? null : prev,
+      )
+    }, 0)
+  }, [ts])
+
+  const confirmAgentRecovery = useCallback(async () => {
+    if (!client || !project) return
+    const current = repairSessionRef.current
+    if (
+      !current ||
+      (current.phase !== 'awaiting-confirm' && current.phase !== 'failed')
+    ) {
+      return
+    }
+    const ready =
+      current.phase === 'failed'
+        ? { ...current, phase: 'awaiting-confirm' as const, errorMessage: undefined }
+        : current
+    const executing = markDirtyTreeRepairExecuting(ready)
+    setRepairSession(executing)
+    setMessage(ts('chat.githubGraph.agentRecoveryExecuting'))
+    setMutating(true)
+    try {
+      const result = await executeConfirmedDirtyTreeRepair(executing, {
+        stash: (message) =>
+          client.stashWorkspaceChanges(project.projectId, { message }),
+        commit: (message) =>
+          client.commitWorkspaceChanges(project.projectId, { message }),
+      })
+      if (!result.ok) {
+        setRepairSession(markDirtyTreeRepairFailed(executing, result.message))
+        setMessage(result.message)
+        return
+      }
+      setModelInput((prev) => (prev ? { ...prev, dirty: false } : prev))
+      setMessage(ts('chat.githubGraph.agentRecoveryDone'))
+      const pending = executing.pending
+      setRepairSession(markDirtyTreeRepairDone(executing))
+      const resumed = await resumePendingGithubGraphAction(pending, {
+        checkout: (branch) =>
+          client.checkoutWorkspaceBranch(project.projectId, branch),
+        push: (branch) =>
+          client.pushWorkspaceBranch(project.projectId, branch),
+        pull: (branch) =>
+          client.pullWorkspaceBranch(project.projectId, branch),
+        rollback: (branch) =>
+          client.rollbackWorkspaceBranch(project.projectId, {
+            name: branch,
+            mode: 'hard',
+            push: true,
+          }),
+        revert: (sha) =>
+          client.revertWorkspaceCommit(project.projectId, {
+            sha,
+            push: true,
+          }),
+      })
+      setMessage(resumed.message)
+      if (resumed.ok || pending.type === 'none') {
+        await reload({ soft: true })
+      }
+      setRepairSession(null)
+    } catch (error) {
+      const detail =
+        error instanceof Error
+          ? error.message
+          : ts('chat.githubGraph.agentRecoveryFailed')
+      setRepairSession(markDirtyTreeRepairFailed(executing, detail))
+      setMessage(detail)
+    } finally {
+      setMutating(false)
+    }
+  }, [client, project, reload, ts])
 
   const noteMutationOutcome = useCallback(
     (
@@ -1259,105 +1337,11 @@ export default function GithubGraphOverlay() {
       setMessage(resultMessage)
       if (ok) return
       if (classifyGithubGraphBlocker(resultMessage)) {
-        void startAgentRecovery(resultMessage, pending)
+        startAgentRecovery(resultMessage, pending)
       }
     },
     [startAgentRecovery],
   )
-
-  useEffect(() => {
-    if (!open || recoveryPhase !== 'running' || !client || !project) return
-    let cancelled = false
-    const poll = async () => {
-      try {
-        const status = await client.getWorkspaceGitStatus(project.projectId)
-        if (cancelled) return
-        if (status.dirty) return
-        setModelInput((prev) =>
-          prev ? { ...prev, dirty: false } : prev,
-        )
-        setMessage(ts('chat.githubGraph.agentRecoveryDone'))
-        const pending = pendingActionRef.current
-        setPendingAction({ type: 'none' })
-        setRecoveryPhase('idle')
-        if (pending.type === 'checkout') {
-          setMutating(true)
-          try {
-            const result = await client.checkoutWorkspaceBranch(
-              project.projectId,
-              pending.branch,
-            )
-            setMessage(result.message)
-            if (result.ok) await reload({ soft: true })
-          } finally {
-            setMutating(false)
-          }
-        } else if (pending.type === 'push') {
-          setMutating(true)
-          try {
-            const result = await client.pushWorkspaceBranch(
-              project.projectId,
-              pending.branch,
-            )
-            setMessage(result.message)
-            if (result.ok) await reload({ soft: true })
-          } finally {
-            setMutating(false)
-          }
-        } else if (pending.type === 'pull') {
-          setMutating(true)
-          try {
-            const result = await client.pullWorkspaceBranch(
-              project.projectId,
-              pending.branch,
-            )
-            setMessage(result.message)
-            if (result.ok) await reload({ soft: true })
-          } finally {
-            setMutating(false)
-          }
-        } else if (pending.type === 'rollback') {
-          setMutating(true)
-          try {
-            const result = await client.rollbackWorkspaceBranch(
-              project.projectId,
-              {
-                name: pending.branch,
-                mode: 'hard',
-                push: true,
-              },
-            )
-            setMessage(result.message)
-            if (result.ok) await reload({ soft: true })
-          } finally {
-            setMutating(false)
-          }
-        } else if (pending.type === 'revert') {
-          setMutating(true)
-          try {
-            const result = await client.revertWorkspaceCommit(
-              project.projectId,
-              { sha: pending.sha, push: true },
-            )
-            setMessage(result.message)
-            if (result.ok) await reload({ soft: true })
-          } finally {
-            setMutating(false)
-          }
-        } else {
-          await reload({ soft: true })
-        }
-      } catch {
-        // Keep polling; agent may still be writing.
-      }
-    }
-    const timer = window.setInterval(() => void poll(), 2500)
-    void poll()
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [open, recoveryPhase, client, project, reload, ts])
 
   if (!open) return null
 
@@ -1366,7 +1350,12 @@ export default function GithubGraphOverlay() {
     rightOpen: rightPanelOpen,
     terminalOpen,
   })
-  const busy = mutating || initialLoading || recoveryPhase === 'running'
+  const repairPhase = repairSession?.phase
+  const busy =
+    mutating ||
+    initialLoading ||
+    repairPhase === 'awaiting-confirm' ||
+    repairPhase === 'executing'
   const parentPrefix = popupNode ? parentPathForNode(popupNode) : null
 
   async function checkoutSelected(node: GithubGraphNode) {
@@ -2022,7 +2011,9 @@ export default function GithubGraphOverlay() {
           </div>
         </header>
 
-        {model?.dirty && recoveryPhase !== 'running' ? (
+        {model?.dirty &&
+        repairPhase !== 'awaiting-confirm' &&
+        repairPhase !== 'executing' ? (
           <div className={styles.banner}>
             <span>{ts('chat.githubGraph.dirtyBlocked')}</span>
             <button
@@ -2030,7 +2021,7 @@ export default function GithubGraphOverlay() {
               className={styles.bannerAction}
               disabled={busy}
               onClick={() =>
-                void startAgentRecovery(ts('chat.githubGraph.dirtyBlocked'), {
+                startAgentRecovery(ts('chat.githubGraph.dirtyBlocked'), {
                   type: 'none',
                 })
               }
@@ -2039,19 +2030,85 @@ export default function GithubGraphOverlay() {
             </button>
           </div>
         ) : null}
-        {recoveryPhase === 'running' ? (
+        {repairSession &&
+        (repairPhase === 'awaiting-confirm' ||
+          repairPhase === 'executing' ||
+          repairPhase === 'failed') ? (
           <div className={`${styles.banner} ${styles.bannerRecovery}`}>
-            <span>{ts('chat.githubGraph.agentRecoveryRunning')}</span>
-            <button
-              type="button"
-              className={styles.bannerAction}
-              onClick={() => {
-                setRecoveryPhase('idle')
-                setPendingAction({ type: 'none' })
-              }}
-            >
-              {ts('chat.githubGraph.agentRecoveryDismiss')}
-            </button>
+            <div className={styles.bannerRepairBody}>
+              <span>
+                {repairPhase === 'executing'
+                  ? ts('chat.githubGraph.agentRecoveryExecuting')
+                  : repairPhase === 'failed'
+                    ? repairSession.errorMessage ??
+                      ts('chat.githubGraph.agentRecoveryFailed')
+                    : ts('chat.githubGraph.agentRecoveryPropose')}
+              </span>
+              {repairPhase === 'awaiting-confirm' || repairPhase === 'failed' ? (
+                <div
+                  className={styles.bannerRepairOptions}
+                  role="radiogroup"
+                  aria-label={ts('chat.githubGraph.agentRecoveryOptions')}
+                >
+                  {repairSession.plans.map((plan) => {
+                    const selected =
+                      repairSession.selectedAction === plan.action
+                    return (
+                      <button
+                        key={plan.action}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`${styles.bannerOption}${selected ? ` ${styles.bannerOptionSelected}` : ''}`}
+                        disabled={repairPhase === 'executing'}
+                        onClick={() =>
+                          setRepairSession((prev) =>
+                            prev
+                              ? selectDirtyTreeRepairAction(prev, plan.action)
+                              : prev,
+                          )
+                        }
+                      >
+                        <span className={styles.bannerOptionTitle}>
+                          {plan.action === 'stash'
+                            ? ts('chat.githubGraph.agentRecoveryStash')
+                            : ts('chat.githubGraph.agentRecoveryCommit')}
+                          {plan.recommended
+                            ? ` · ${ts('chat.githubGraph.agentRecoveryRecommended')}`
+                            : ''}
+                        </span>
+                        <span className={styles.bannerOptionSummary}>
+                          {plan.summary}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : null}
+            </div>
+            <div className={styles.bannerRepairActions}>
+              {repairPhase === 'awaiting-confirm' ||
+              repairPhase === 'failed' ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.bannerAction}
+                    disabled={repairPhase === 'executing'}
+                    onClick={() => void confirmAgentRecovery()}
+                  >
+                    {ts('chat.githubGraph.agentRecoveryConfirm')}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.bannerAction}
+                    disabled={repairPhase === 'executing'}
+                    onClick={cancelAgentRecovery}
+                  >
+                    {ts('chat.githubGraph.agentRecoveryCancel')}
+                  </button>
+                </>
+              ) : null}
+            </div>
           </div>
         ) : null}
         {message ? <div className={styles.messageBanner}>{message}</div> : null}
