@@ -33,9 +33,10 @@ export interface WhisperWakeSpotterHandle {
 }
 
 /**
- * Always-on wake-word loop using rolling MediaRecorder chunks + on-device
- * Whisper. Holds the provided MediaStream open for the lifetime of the
- * spotter (steady macOS mic indicator; no separate anchor track needed).
+ * Legacy always-on wake-word loop using rolling MediaRecorder chunks + on-device
+ * Whisper. Desktop always-on spotting now uses `createKwsWakeSpotter` (sherpa-onnx
+ * KWS). Kept for unit coverage of the old chunk/match path; not wired into
+ * `useWakeWordListener`.
  */
 export function createWhisperWakeSpotter(
   stream: MediaStream,

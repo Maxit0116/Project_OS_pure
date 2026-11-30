@@ -7,7 +7,11 @@ export const DEFAULT_VOICE_WAKE_WORD = 'Hey Pure'
 export const DEFAULT_VOICE_SHORTCUT = 'Control+Shift+Space'
 
 export interface VoiceAssistantPreferences {
-  /** Product wake phrase. Default is our own — never a trademarked assistant name. */
+  /**
+   * Fixed product wake phrase ("Hey Pure"). Dedicated on-device KWS is trained /
+   * configured only for this phrase — Settings must not imply editing changes
+   * the detector. Persisted for display/i18n; always normalized to the default.
+   */
   wakeWord: string
   /** Renderer keyboard accelerator, e.g. Control+Shift+Space or Meta+Shift+Space. */
   shortcut: string
@@ -36,11 +40,10 @@ export const DEFAULT_VOICE_ASSISTANT_PREFERENCES: VoiceAssistantPreferences = {
 
 const PREFS_KEY = 'projectos_voice_assistant_prefs'
 
-function normalizeWakeWord(raw: unknown): string {
-  if (typeof raw !== 'string') return DEFAULT_VOICE_WAKE_WORD
-  const trimmed = raw.trim().replace(/\s+/g, ' ')
-  if (!trimmed || trimmed.length > 64) return DEFAULT_VOICE_WAKE_WORD
-  return trimmed
+function normalizeWakeWord(_raw: unknown): string {
+  // Wake phrase is fixed for dedicated KWS — ignore any persisted custom text.
+  void _raw
+  return DEFAULT_VOICE_WAKE_WORD
 }
 
 function normalizeShortcut(raw: unknown): string {

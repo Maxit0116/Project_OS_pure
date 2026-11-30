@@ -4553,7 +4553,7 @@ const zh = {
     statusMuted: '已静音',
     statusOff: '监听已关闭',
     statusNeedMic: '需要麦克风权限',
-    statusPreparing: '正在准备本地语音识别…',
+    statusPreparing: '正在准备本地关键词检测…',
     statusUnavailable:
       '唤醒词监听不可用 — 请在系统设置中授予麦克风权限，然后重新开启常开监听。',
     statusConversation: '对话中',
@@ -4563,12 +4563,14 @@ const zh = {
     wakeWord: '唤醒词',
     wakeWordDesc:
       '产品默认为「{defaultWake}」。请使用自有短语，不要使用他人商标助手名。更改需点击确认后才会生效。',
+    wakeWordFixedDesc:
+      '固定唤醒词「{wakeWord}」。本地关键词检测只识别此短语，不可自定义。',
     shortcut: '键盘快捷键',
     shortcutDesc:
       '默认为 {defaultShortcut}。可用 Control、Meta、Shift、Alt 等修饰键。更改需点击确认后才会生效。',
     confirmInvokeDraft: '确认',
     cancelInvokeDraft: '取消',
-    invokeDraftActions: '应用唤醒词与快捷键',
+    invokeDraftActions: '应用快捷键',
     invokeDraftErrors: '请先修正以下问题',
     wakeWordEmptyError: '唤醒词不能为空。',
     wakeWordTooLongError: '唤醒词过长（最多 64 个字符）。',
@@ -4577,7 +4579,8 @@ const zh = {
     tryNow: '立即试用',
     openOverlay: '打开语音浮层',
     alwaysOn: '常开唤醒词监听',
-    alwaysOnDesc: '在后台保持精简监听。需要麦克风权限，并始终提供一键停止。',
+    alwaysOnDesc:
+      '在后台保持本地关键词检测，监听「Hey Pure」。需要麦克风权限，并始终提供一键停止。',
     microphone: '麦克风',
     requestMic: '允许麦克风',
     micGranted: '已获得麦克风权限',

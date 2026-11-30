@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import {
-  shouldPreferWhisperWakeSpotter,
-  wakeSpotterLanguage,
-} from './wakeSpotterLanguage'
+import { shouldPreferDesktopKws, wakeSpotterLanguage } from './wakeSpotterLanguage'
 
 describe('wakeSpotterLanguage', () => {
   it('forces en-US for Latin wake words even under zh UI locale', () => {
@@ -16,34 +13,31 @@ describe('wakeSpotterLanguage', () => {
   })
 })
 
-describe('shouldPreferWhisperWakeSpotter', () => {
-  it('prefers Whisper on desktop when local Whisper is available', () => {
+describe('shouldPreferDesktopKws', () => {
+  it('prefers KWS on desktop when the local runtime is available', () => {
     expect(
-      shouldPreferWhisperWakeSpotter({
+      shouldPreferDesktopKws({
         isDesktopApp: true,
-        isLocalWhisperAvailable: true,
-        isSpeechRecognitionSupported: true,
+        isLocalKwsAvailable: true,
       }),
     ).toBe(true)
   })
 
-  it('falls back to Web Speech in the browser when Whisper is unavailable', () => {
+  it('does not prefer KWS in the browser (Web Speech fallback remains)', () => {
     expect(
-      shouldPreferWhisperWakeSpotter({
+      shouldPreferDesktopKws({
         isDesktopApp: false,
-        isLocalWhisperAvailable: false,
-        isSpeechRecognitionSupported: true,
+        isLocalKwsAvailable: true,
       }),
     ).toBe(false)
   })
 
-  it('uses Whisper when Web Speech is missing', () => {
+  it('does not prefer KWS when the runtime is missing', () => {
     expect(
-      shouldPreferWhisperWakeSpotter({
-        isDesktopApp: false,
-        isLocalWhisperAvailable: true,
-        isSpeechRecognitionSupported: false,
+      shouldPreferDesktopKws({
+        isDesktopApp: true,
+        isLocalKwsAvailable: false,
       }),
-    ).toBe(true)
+    ).toBe(false)
   })
 })

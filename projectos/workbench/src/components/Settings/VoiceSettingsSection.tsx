@@ -33,15 +33,13 @@ export default function VoiceSettingsSection() {
   const refreshMicPermission = useVoiceAssistantStore((s) => s.refreshMicPermission)
   const invokeOverlay = useVoiceAssistantStore((s) => s.invokeOverlay)
 
-  const [wakeDraft, setWakeDraft] = useState(prefs.wakeWord)
   const [shortcutDraft, setShortcutDraft] = useState(prefs.shortcut)
   const [draftErrors, setDraftErrors] = useState<VoiceInvokeDraftError[]>([])
 
   useEffect(() => {
-    setWakeDraft(prefs.wakeWord)
     setShortcutDraft(prefs.shortcut)
     setDraftErrors([])
-  }, [prefs.wakeWord, prefs.shortcut])
+  }, [prefs.shortcut])
 
   useEffect(() => {
     void refreshMicPermission()
@@ -51,7 +49,7 @@ export default function VoiceSettingsSection() {
     typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
 
   const dirty = voiceInvokeDraftDirty(
-    { wakeWord: wakeDraft, shortcut: shortcutDraft },
+    { wakeWord: DEFAULT_VOICE_WAKE_WORD, shortcut: shortcutDraft },
     { wakeWord: prefs.wakeWord, shortcut: prefs.shortcut },
   )
 
@@ -77,10 +75,6 @@ export default function VoiceSettingsSection() {
 
   const errorLabel = (code: VoiceInvokeDraftError): string => {
     switch (code) {
-      case 'wake_empty':
-        return ts('voiceAssistant.wakeWordEmptyError')
-      case 'wake_too_long':
-        return ts('voiceAssistant.wakeWordTooLongError')
       case 'shortcut_empty':
         return ts('voiceAssistant.shortcutEmptyError')
       case 'shortcut_invalid':
@@ -90,7 +84,7 @@ export default function VoiceSettingsSection() {
 
   const onConfirmInvokeDraft = () => {
     const result = validateVoiceInvokeDraft({
-      wakeWord: wakeDraft,
+      wakeWord: DEFAULT_VOICE_WAKE_WORD,
       shortcut: shortcutDraft,
     })
     if (!result.ok) {
@@ -98,16 +92,14 @@ export default function VoiceSettingsSection() {
       return
     }
     setDraftErrors([])
-    setWakeDraft(result.value.wakeWord)
     setShortcutDraft(result.value.shortcut)
     updatePrefs({
-      wakeWord: result.value.wakeWord,
+      wakeWord: DEFAULT_VOICE_WAKE_WORD,
       shortcut: result.value.shortcut,
     })
   }
 
   const onCancelInvokeDraft = () => {
-    setWakeDraft(prefs.wakeWord)
     setShortcutDraft(prefs.shortcut)
     setDraftErrors([])
   }
@@ -117,20 +109,16 @@ export default function VoiceSettingsSection() {
       <SettingsGroup label={ts('voiceAssistant.settingsGroupInvoke')}>
         <SettingsRow
           title={ts('voiceAssistant.wakeWord')}
-          description={ts('voiceAssistant.wakeWordDesc', {
-            defaultWake: DEFAULT_VOICE_WAKE_WORD,
+          description={ts('voiceAssistant.wakeWordFixedDesc', {
+            wakeWord: DEFAULT_VOICE_WAKE_WORD,
           })}
           stacked
         >
           <TextInput
-            value={wakeDraft}
+            value={DEFAULT_VOICE_WAKE_WORD}
             aria-label={ts('voiceAssistant.wakeWord')}
-            onChange={(event) => {
-              setWakeDraft(event.target.value)
-              setDraftErrors((prev) =>
-                prev.filter((e) => e !== 'wake_empty' && e !== 'wake_too_long'),
-              )
-            }}
+            readOnly
+            disabled
           />
         </SettingsRow>
         <SettingsRow

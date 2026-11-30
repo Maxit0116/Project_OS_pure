@@ -6,23 +6,14 @@ import {
 } from './voiceInvokeDraft'
 
 describe('validateVoiceInvokeDraft', () => {
-  it('accepts the product defaults', () => {
+  it('accepts the product defaults and locks wake word to Hey Pure', () => {
     const result = validateVoiceInvokeDraft({
-      wakeWord: 'Hey Pure',
+      wakeWord: 'Anything Else',
       shortcut: 'Control+Shift+Space',
     })
     expect(result.ok).toBe(true)
     expect(result.errors).toEqual([])
     expect(result.value.wakeWord).toBe('Hey Pure')
-  })
-
-  it('rejects empty wake word without silently saving a default', () => {
-    const result = validateVoiceInvokeDraft({
-      wakeWord: '   ',
-      shortcut: 'Control+Shift+Space',
-    })
-    expect(result.ok).toBe(false)
-    expect(result.errors).toContain('wake_empty')
   })
 
   it('rejects unusable shortcuts', () => {
@@ -45,7 +36,7 @@ describe('validateVoiceInvokeDraft', () => {
 })
 
 describe('voiceInvokeDraftDirty', () => {
-  it('is dirty only when drafts differ from saved values', () => {
+  it('is dirty only when the shortcut draft differs', () => {
     expect(
       voiceInvokeDraftDirty(
         { wakeWord: 'Hey Pure', shortcut: 'Control+Shift+Space' },
@@ -54,16 +45,16 @@ describe('voiceInvokeDraftDirty', () => {
     ).toBe(false)
     expect(
       voiceInvokeDraftDirty(
-        { wakeWord: 'Okay Pure', shortcut: 'Control+Shift+Space' },
+        { wakeWord: 'Hey Pure', shortcut: 'Meta+Shift+V' },
         { wakeWord: 'Hey Pure', shortcut: 'Control+Shift+Space' },
       ),
     ).toBe(true)
   })
 
-  it('does not treat mid-edit whitespace-only wake changes as matching saved', () => {
+  it('ignores wake-word draft differences because the phrase is fixed', () => {
     expect(
       voiceInvokeDraftDirty(
-        { wakeWord: 'Hey  Pure', shortcut: 'Control+Shift+Space' },
+        { wakeWord: 'Okay Pure', shortcut: 'Control+Shift+Space' },
         { wakeWord: 'Hey Pure', shortcut: 'Control+Shift+Space' },
       ),
     ).toBe(false)

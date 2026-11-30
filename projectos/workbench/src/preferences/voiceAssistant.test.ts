@@ -41,7 +41,7 @@ describe('voiceAssistant preferences', () => {
     expect(prefs.computerUseAllowed).toBe(false)
   })
 
-  it('round-trips customized wake word and shortcut', () => {
+  it('round-trips shortcut but always normalizes wake word to Hey Pure', () => {
     saveVoiceAssistantPreferences({
       ...DEFAULT_VOICE_ASSISTANT_PREFERENCES,
       wakeWord: 'Okay Pure',
@@ -50,7 +50,7 @@ describe('voiceAssistant preferences', () => {
       computerUseAllowed: true,
     })
     const loaded = loadVoiceAssistantPreferences()
-    expect(loaded.wakeWord).toBe('Okay Pure')
+    expect(loaded.wakeWord).toBe(DEFAULT_VOICE_WAKE_WORD)
     expect(loaded.shortcut).toBe('Meta+Shift+V')
     expect(loaded.alwaysOnListening).toBe(true)
     expect(loaded.computerUseAllowed).toBe(true)

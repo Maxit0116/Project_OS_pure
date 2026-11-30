@@ -1,20 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { isDesktopApp } from '../../data/clientMode'
+import { DEFAULT_VOICE_WAKE_WORD } from '../../preferences/voiceAssistant'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import {
   createSpeechSession,
   isSpeechRecognitionSupported,
 } from '../ChatPanel/voice/speechRecognition'
-import {
-  isLocalWhisperAvailable,
-  preloadLocalWhisper,
-  transcribeBlobLocally,
-} from '../ChatPanel/voice/localWhisperTranscribe'
-import { createWhisperWakeSpotter } from './createWhisperWakeSpotter'
+import { createKwsWakeSpotter } from './createKwsWakeSpotter'
+import { isLocalKwsRuntimeAvailable } from './kwsModelLoader'
 import { matchesWakeWord, stripWakeWord } from './wakeWordMatch'
 import {
-  shouldPreferWhisperWakeSpotter,
+  shouldPreferDesktopKws,
   wakeSpotterLanguage,
 } from './wakeSpotterLanguage'
 
@@ -22,19 +19,22 @@ import {
  * Always-on wake-word spotting.
  *
  * On the Electron desktop app, Chromium's Web Speech API does not ship Google's
- * recognition service, so spotting uses on-device Whisper over a single held
- * MediaStream (steady macOS mic indicator, no dual getUserMedia conflict).
+ * recognition service, so spotting uses dedicated on-device keyword spotting
+ * (sherpa-onnx via @sherpaw/kws) over a single held MediaStream — continuous
+ * PCM, steady macOS mic indicator, fixed phrase "Hey Pure".
+ *
+ * Browser fallback may still use Web Speech. Post-wake conversation ASR may
+ * still use on-device Whisper dictation; Whisper is not the always-on spotter.
  *
  * Two-effect design:
  *  1. Mic stream — held open for the entire always-on lifetime so the menu-bar
  *     indicator stays steady across overlay open/close and spotter restarts.
- *  2. Spotter — Whisper chunk loop (desktop) or Web Speech (browser fallback);
- *     stops while the conversation overlay is open.
+ *  2. Spotter — KWS (desktop) or Web Speech (browser); stops while the
+ *     conversation overlay is open.
  */
 export function useWakeWordListener(): void {
   const alwaysOn = useVoiceAssistantStore((s) => s.prefs.alwaysOnListening)
   const muted = useVoiceAssistantStore((s) => s.prefs.muted)
-  const wakeWord = useVoiceAssistantStore((s) => s.prefs.wakeWord)
   const overlayOpen = useVoiceAssistantStore((s) => s.overlayOpen)
   const micPermission = useVoiceAssistantStore((s) => s.micPermission)
   const invokeOverlay = useVoiceAssistantStore((s) => s.invokeOverlay)
@@ -43,19 +43,13 @@ export function useWakeWordListener(): void {
   const locale = useWorkbenchStore((s) => s.locale)
 
   const speechSessionRef = useRef<ReturnType<typeof createSpeechSession> | null>(null)
-  const whisperHandleRef = useRef<ReturnType<typeof createWhisperWakeSpotter> | null>(null)
+  const kwsHandleRef = useRef<ReturnType<typeof createKwsWakeSpotter> | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const restartTimerRef = useRef<number | null>(null)
-  const wakeWordRef = useRef(wakeWord)
-  wakeWordRef.current = wakeWord
 
   const [restartGen, setRestartGen] = useState(0)
   /** Bumps when the shared mic stream becomes ready for the spotter effect. */
   const [streamGen, setStreamGen] = useState(0)
-
-  useEffect(() => {
-    whisperHandleRef.current?.setWakeWord(wakeWord)
-  }, [wakeWord])
 
   // ── Effect 1: hold one MediaStream for the always-on lifetime ────────────
   useEffect(() => {
@@ -106,10 +100,9 @@ export function useWakeWordListener(): void {
 
   // ── Effect 2: wake-word spotter ──────────────────────────────────────────
   useEffect(() => {
-    const preferWhisper = shouldPreferWhisperWakeSpotter({
+    const preferKws = shouldPreferDesktopKws({
       isDesktopApp: isDesktopApp(),
-      isLocalWhisperAvailable: isLocalWhisperAvailable(),
-      isSpeechRecognitionSupported: isSpeechRecognitionSupported(),
+      isLocalKwsAvailable: isLocalKwsRuntimeAvailable(),
     })
 
     const shouldListen =
@@ -117,15 +110,15 @@ export function useWakeWordListener(): void {
       !muted &&
       !overlayOpen &&
       micPermission === 'granted' &&
-      (preferWhisper || isSpeechRecognitionSupported())
+      (preferKws || isSpeechRecognitionSupported())
 
     if (!shouldListen) {
       if (restartTimerRef.current != null) {
         window.clearTimeout(restartTimerRef.current)
         restartTimerRef.current = null
       }
-      whisperHandleRef.current?.stop()
-      whisperHandleRef.current = null
+      kwsHandleRef.current?.stop()
+      kwsHandleRef.current = null
       speechSessionRef.current?.stop()
       speechSessionRef.current = null
       setWakeSpotterActive(false)
@@ -138,7 +131,7 @@ export function useWakeWordListener(): void {
         setListeningStatus(overlayOpen ? 'conversation' : 'permission_needed')
       } else if (overlayOpen) {
         setListeningStatus('conversation')
-      } else if (!preferWhisper && !isSpeechRecognitionSupported()) {
+      } else if (!preferKws && !isSpeechRecognitionSupported()) {
         setListeningStatus('unavailable')
       }
       return
@@ -146,66 +139,57 @@ export function useWakeWordListener(): void {
 
     let disposed = false
 
-    const startWhisperSpotter = () => {
+    const startKwsSpotter = () => {
       const stream = streamRef.current
       if (!stream) {
-        // Stream effect still acquiring — status stays preparing until streamGen bumps.
         setListeningStatus('preparing')
         setWakeSpotterActive(false)
         return
       }
 
       setListeningStatus('preparing')
-      preloadLocalWhisper()
 
-      const handle = createWhisperWakeSpotter(
-        stream,
-        {
-          onWake: (residual) => {
-            if (disposed) return
-            handle.stop()
-            whisperHandleRef.current = null
+      const handle = createKwsWakeSpotter(stream, {
+        onWake: () => {
+          if (disposed) return
+          handle.stop()
+          kwsHandleRef.current = null
+          setWakeSpotterActive(false)
+          invokeOverlay('wake')
+        },
+        onStatus: (status) => {
+          if (disposed) return
+          if (status === 'listening') {
+            setWakeSpotterActive(true)
+            setListeningStatus('listening')
+          } else if (status === 'preparing') {
             setWakeSpotterActive(false)
-            invokeOverlay('wake', residual)
-          },
-          onStatus: (status) => {
-            if (disposed) return
-            if (status === 'listening') {
-              setWakeSpotterActive(true)
-              setListeningStatus('listening')
-            } else if (status === 'preparing') {
-              setWakeSpotterActive(false)
-              setListeningStatus('preparing')
-            } else if (status === 'unavailable') {
-              setWakeSpotterActive(false)
-              setListeningStatus('unavailable')
-            }
-          },
-          onError: () => {
-            if (disposed) return
+            setListeningStatus('preparing')
+          } else if (status === 'unavailable') {
             setWakeSpotterActive(false)
             setListeningStatus('unavailable')
-          },
+          }
         },
-        {
-          wakeWord: wakeWordRef.current,
-          // Omit language so Whisper auto-detects mixed zh/en wake phrases.
-          transcribe: (blob) => transcribeBlobLocally(blob),
+        onError: () => {
+          if (disposed) return
+          setWakeSpotterActive(false)
+          setListeningStatus('unavailable')
         },
-      )
-      whisperHandleRef.current = handle
+      })
+      kwsHandleRef.current = handle
     }
 
     const startWebSpeechSpotter = () => {
       let lastError: string | null = null
-      const language = wakeSpotterLanguage(locale, wakeWordRef.current)
+      const wakeWord = DEFAULT_VOICE_WAKE_WORD
+      const language = wakeSpotterLanguage(locale, wakeWord)
 
       try {
         const session = createSpeechSession(language, {
           onPartial: (text) => {
             if (disposed) return
-            if (!matchesWakeWord(text, wakeWordRef.current)) return
-            const residual = stripWakeWord(text, wakeWordRef.current)
+            if (!matchesWakeWord(text, wakeWord)) return
+            const residual = stripWakeWord(text, wakeWord)
             speechSessionRef.current?.stop()
             speechSessionRef.current = null
             setWakeSpotterActive(false)
@@ -213,8 +197,8 @@ export function useWakeWordListener(): void {
           },
           onFinalSegment: (text) => {
             if (disposed) return
-            if (!matchesWakeWord(text, wakeWordRef.current)) return
-            const residual = stripWakeWord(text, wakeWordRef.current)
+            if (!matchesWakeWord(text, wakeWord)) return
+            const residual = stripWakeWord(text, wakeWord)
             speechSessionRef.current?.stop()
             speechSessionRef.current = null
             setWakeSpotterActive(false)
@@ -260,8 +244,8 @@ export function useWakeWordListener(): void {
       }
     }
 
-    if (preferWhisper) {
-      startWhisperSpotter()
+    if (preferKws) {
+      startKwsSpotter()
     } else {
       startWebSpeechSpotter()
     }
@@ -272,8 +256,8 @@ export function useWakeWordListener(): void {
         window.clearTimeout(restartTimerRef.current)
         restartTimerRef.current = null
       }
-      whisperHandleRef.current?.stop()
-      whisperHandleRef.current = null
+      kwsHandleRef.current?.stop()
+      kwsHandleRef.current = null
       speechSessionRef.current?.stop()
       speechSessionRef.current = null
       setWakeSpotterActive(false)

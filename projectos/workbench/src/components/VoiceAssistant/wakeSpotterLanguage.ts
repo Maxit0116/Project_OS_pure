@@ -2,12 +2,12 @@ import type { Locale } from '../../i18n/types'
 import { normalizeWakePhrase } from './wakeWordMatch'
 
 /**
- * Choose a SpeechRecognition / Whisper language hint for wake spotting.
+ * Choose a SpeechRecognition language hint for the browser Web Speech fallback.
  *
- * Electron's Web Speech path is unreliable; the Whisper spotter usually omits
- * a hard language lock. When a language *is* needed (Web Speech fallback),
- * prefer English if the configured wake phrase is Latin-script so a Chinese
- * UI locale does not force zh ASR over an English wake word like "Hey Pure".
+ * Desktop always-on spotting uses dedicated KWS (sherpa-onnx), not Whisper and
+ * not Web Speech. When a language *is* needed (browser Web Speech), prefer
+ * English if the wake phrase is Latin-script so a Chinese UI locale does not
+ * force zh ASR over "Hey Pure".
  */
 export function wakeSpotterLanguage(locale: Locale, wakeWord: string): string {
   const needle = normalizeWakePhrase(wakeWord)
@@ -24,13 +24,13 @@ export function wakeSpotterLanguage(locale: Locale, wakeWord: string): string {
   return locale === 'zh' ? 'zh-CN' : 'en-US'
 }
 
-/** True when desktop should prefer on-device Whisper over Web Speech. */
-export function shouldPreferWhisperWakeSpotter(options: {
+/**
+ * True when desktop should prefer on-device KWS over Web Speech.
+ * Whisper is not used for always-on spotting.
+ */
+export function shouldPreferDesktopKws(options: {
   isDesktopApp: boolean
-  isLocalWhisperAvailable: boolean
-  isSpeechRecognitionSupported: boolean
+  isLocalKwsAvailable: boolean
 }): boolean {
-  if (options.isLocalWhisperAvailable && options.isDesktopApp) return true
-  if (options.isLocalWhisperAvailable && !options.isSpeechRecognitionSupported) return true
-  return false
+  return options.isDesktopApp && options.isLocalKwsAvailable
 }
