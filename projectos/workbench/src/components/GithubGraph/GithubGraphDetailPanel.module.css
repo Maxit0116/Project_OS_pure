@@ -213,3 +213,112 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+.editInput,
+.editSelect {
+  appearance: none;
+  width: 100%;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: var(--font-size-xs);
+  font-family: inherit;
+}
+
+.editInput:focus-visible,
+.editSelect:focus-visible {
+  outline: none;
+  border-color: var(--tech-accent);
+}
+
+.danger {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #fca5a5;
+  background: color-mix(in srgb, #fca5a5 14%, transparent);
+  color: #fca5a5;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: var(--font-size-xs);
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, #fca5a5 24%, transparent);
+}
+
+.ghost {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid var(--tech-border);
+  background: transparent;
+  color: var(--tech-text-secondary);
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease;
+}
+
+.ghost:hover:not(:disabled) {
+  border-color: var(--tech-accent);
+  color: var(--tech-text-primary);
+}
+
+.danger:disabled,
+.ghost:disabled,
+.assocRemove:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.assocRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+}
+
+.assocLabel {
+  flex: 1 1 auto;
+  color: var(--tech-text-primary);
+  word-break: break-all;
+}
+
+.staleBadge {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid #fca5a5;
+  color: #fca5a5;
+  text-transform: uppercase;
+  font-size: 9px;
+  letter-spacing: 0.03em;
+}
+
+.assocRemove {
+  flex: 0 0 auto;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--tech-border);
+  background: transparent;
+  color: var(--tech-text-secondary);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.assocRemove:hover:not(:disabled) {
+  border-color: #fca5a5;
+  color: #fca5a5;
+}
