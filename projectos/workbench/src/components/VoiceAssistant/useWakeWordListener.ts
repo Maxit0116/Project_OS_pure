@@ -1,24 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
+import { isDesktopApp } from '../../data/clientMode'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
-import { voiceLanguageFromLocale } from '../../preferences/voiceInput'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import {
   createSpeechSession,
   isSpeechRecognitionSupported,
 } from '../ChatPanel/voice/speechRecognition'
+import {
+  isLocalWhisperAvailable,
+  preloadLocalWhisper,
+  transcribeBlobLocally,
+} from '../ChatPanel/voice/localWhisperTranscribe'
+import { createWhisperWakeSpotter } from './createWhisperWakeSpotter'
 import { matchesWakeWord, stripWakeWord } from './wakeWordMatch'
+import {
+  shouldPreferWhisperWakeSpotter,
+  wakeSpotterLanguage,
+} from './wakeSpotterLanguage'
 
 /**
- * Always-on wake-word spotting. Fully stops when always-on is disabled,
- * muted, permission missing, or the conversation overlay is open.
+ * Always-on wake-word spotting.
+ *
+ * On the Electron desktop app, Chromium's Web Speech API does not ship Google's
+ * recognition service, so spotting uses on-device Whisper over a single held
+ * MediaStream (steady macOS mic indicator, no dual getUserMedia conflict).
  *
  * Two-effect design:
- *  1. Anchor effect — holds a getUserMedia track open the entire time
- *     always-on is active so the macOS menu-bar mic indicator stays steady
- *     instead of flashing each time the SpeechRecognition session resets.
- *  2. Spotter effect — manages the SpeechRecognition session and restarts it
- *     after unexpected session death (network timeout, browser reset, etc.)
- *     while guarding against infinite loops on fatal permission errors.
+ *  1. Mic stream — held open for the entire always-on lifetime so the menu-bar
+ *     indicator stays steady across overlay open/close and spotter restarts.
+ *  2. Spotter — Whisper chunk loop (desktop) or Web Speech (browser fallback);
+ *     stops while the conversation overlay is open.
  */
 export function useWakeWordListener(): void {
   const alwaysOn = useVoiceAssistantStore((s) => s.prefs.alwaysOnListening)
@@ -31,136 +42,228 @@ export function useWakeWordListener(): void {
   const setListeningStatus = useVoiceAssistantStore((s) => s.setListeningStatus)
   const locale = useWorkbenchStore((s) => s.locale)
 
-  const sessionRef = useRef<ReturnType<typeof createSpeechSession> | null>(null)
-  const anchorStreamRef = useRef<MediaStream | null>(null)
+  const speechSessionRef = useRef<ReturnType<typeof createSpeechSession> | null>(null)
+  const whisperHandleRef = useRef<ReturnType<typeof createWhisperWakeSpotter> | null>(null)
+  const streamRef = useRef<MediaStream | null>(null)
   const restartTimerRef = useRef<number | null>(null)
+  const wakeWordRef = useRef(wakeWord)
+  wakeWordRef.current = wakeWord
 
-  /**
-   * Incrementing this counter forces the spotter effect to re-run, which
-   * creates a fresh SpeechRecognition session. Used by the onEnd handler to
-   * recover from unexpected session death without changing any user-visible
-   * preference dependency.
-   */
   const [restartGen, setRestartGen] = useState(0)
+  /** Bumps when the shared mic stream becomes ready for the spotter effect. */
+  const [streamGen, setStreamGen] = useState(0)
 
-  // ── Effect 1: Mic anchor ─────────────────────────────────────────────────
-  // Keeps a getUserMedia audio track open the entire time always-on is
-  // active. macOS counts the mic as "in use" for any live track, so the
-  // menu-bar indicator shows as a steady dot rather than flashing on/off
-  // whenever the SpeechRecognition engine internally resets its session.
   useEffect(() => {
-    const canAnchor =
+    whisperHandleRef.current?.setWakeWord(wakeWord)
+  }, [wakeWord])
+
+  // ── Effect 1: hold one MediaStream for the always-on lifetime ────────────
+  useEffect(() => {
+    const canHold =
       alwaysOn &&
       !muted &&
       micPermission === 'granted' &&
       typeof navigator !== 'undefined' &&
       Boolean(navigator.mediaDevices?.getUserMedia)
 
-    if (!canAnchor) {
-      anchorStreamRef.current?.getTracks().forEach((t) => t.stop())
-      anchorStreamRef.current = null
+    if (!canHold) {
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
       return
     }
 
     let disposed = false
     void navigator.mediaDevices
-      .getUserMedia({ audio: true })
+      .getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      })
       .then((stream) => {
         if (disposed) {
-          stream.getTracks().forEach((t) => t.stop())
+          stream.getTracks().forEach((track) => track.stop())
           return
         }
-        // Replace any stale anchor (e.g. permission was revoked and re-granted)
-        anchorStreamRef.current?.getTracks().forEach((t) => t.stop())
-        anchorStreamRef.current = stream
+        streamRef.current?.getTracks().forEach((track) => track.stop())
+        streamRef.current = stream
+        setStreamGen((g) => g + 1)
       })
       .catch(() => {
-        // Permission revoked at OS level — the SpeechRecognition session will
-        // report its own error; we just don't hold an anchor.
+        if (!disposed) {
+          setListeningStatus('permission_needed')
+          setWakeSpotterActive(false)
+        }
       })
 
     return () => {
       disposed = true
-      anchorStreamRef.current?.getTracks().forEach((t) => t.stop())
-      anchorStreamRef.current = null
+      streamRef.current?.getTracks().forEach((track) => track.stop())
+      streamRef.current = null
     }
-  }, [alwaysOn, muted, micPermission])
+  }, [alwaysOn, muted, micPermission, setListeningStatus, setWakeSpotterActive])
 
-  // ── Effect 2: Wake-word spotter ──────────────────────────────────────────
+  // ── Effect 2: wake-word spotter ──────────────────────────────────────────
   useEffect(() => {
+    const preferWhisper = shouldPreferWhisperWakeSpotter({
+      isDesktopApp: isDesktopApp(),
+      isLocalWhisperAvailable: isLocalWhisperAvailable(),
+      isSpeechRecognitionSupported: isSpeechRecognitionSupported(),
+    })
+
     const shouldListen =
       alwaysOn &&
       !muted &&
       !overlayOpen &&
       micPermission === 'granted' &&
-      isSpeechRecognitionSupported()
+      (preferWhisper || isSpeechRecognitionSupported())
 
     if (!shouldListen) {
       if (restartTimerRef.current != null) {
         window.clearTimeout(restartTimerRef.current)
         restartTimerRef.current = null
       }
-      sessionRef.current?.stop()
-      sessionRef.current = null
+      whisperHandleRef.current?.stop()
+      whisperHandleRef.current = null
+      speechSessionRef.current?.stop()
+      speechSessionRef.current = null
       setWakeSpotterActive(false)
+
       if (!alwaysOn) {
         setListeningStatus(overlayOpen ? 'conversation' : 'off')
       } else if (muted) {
         setListeningStatus(overlayOpen ? 'conversation' : 'muted')
       } else if (micPermission !== 'granted') {
         setListeningStatus(overlayOpen ? 'conversation' : 'permission_needed')
+      } else if (overlayOpen) {
+        setListeningStatus('conversation')
+      } else if (!preferWhisper && !isSpeechRecognitionSupported()) {
+        setListeningStatus('unavailable')
       }
       return
     }
 
-    const language = voiceLanguageFromLocale(locale)
     let disposed = false
-    // Track the last error so onEnd can decide whether to restart
-    let lastError: string | null = null
 
-    try {
-      const session = createSpeechSession(language, {
-        onPartial: () => {
-          /* wake matching uses final segments for stability */
+    const startWhisperSpotter = () => {
+      const stream = streamRef.current
+      if (!stream) {
+        // Stream effect still acquiring — status stays preparing until streamGen bumps.
+        setListeningStatus('preparing')
+        setWakeSpotterActive(false)
+        return
+      }
+
+      setListeningStatus('preparing')
+      preloadLocalWhisper()
+
+      const handle = createWhisperWakeSpotter(
+        stream,
+        {
+          onWake: (residual) => {
+            if (disposed) return
+            handle.stop()
+            whisperHandleRef.current = null
+            setWakeSpotterActive(false)
+            invokeOverlay('wake', residual)
+          },
+          onStatus: (status) => {
+            if (disposed) return
+            if (status === 'listening') {
+              setWakeSpotterActive(true)
+              setListeningStatus('listening')
+            } else if (status === 'preparing') {
+              setWakeSpotterActive(false)
+              setListeningStatus('preparing')
+            } else if (status === 'unavailable') {
+              setWakeSpotterActive(false)
+              setListeningStatus('unavailable')
+            }
+          },
+          onError: () => {
+            if (disposed) return
+            setWakeSpotterActive(false)
+            setListeningStatus('unavailable')
+          },
         },
-        onFinalSegment: (text) => {
-          if (disposed) return
-          if (!matchesWakeWord(text, wakeWord)) return
-          const residual = stripWakeWord(text, wakeWord)
-          sessionRef.current?.stop()
-          sessionRef.current = null
-          setWakeSpotterActive(false)
-          invokeOverlay('wake', residual || undefined)
+        {
+          wakeWord: wakeWordRef.current,
+          // Omit language so Whisper auto-detects mixed zh/en wake phrases.
+          transcribe: (blob) => transcribeBlobLocally(blob),
         },
-        onError: (err) => {
-          if (disposed) return
-          lastError = err
-          setWakeSpotterActive(false)
-          setListeningStatus('permission_needed')
-        },
-        onEnd: () => {
-          if (disposed) return
-          setWakeSpotterActive(false)
-          // After a permission or unrecoverable service error, do not loop —
-          // the user must re-enable always-on in Settings after granting access.
-          if (lastError === 'not-allowed' || lastError === 'service-not-available') {
-            return
-          }
-          // Session died for a recoverable reason (network glitch, browser
-          // session timeout, etc.). Schedule a restart so the spotter stays
-          // alive without tight-looping.
-          restartTimerRef.current = window.setTimeout(() => {
-            if (!disposed) setRestartGen((g) => g + 1)
-          }, 500)
-        },
-      })
-      sessionRef.current = session
-      session.start()
-      setWakeSpotterActive(true)
-      setListeningStatus('listening')
-    } catch {
-      setWakeSpotterActive(false)
-      setListeningStatus('permission_needed')
+      )
+      whisperHandleRef.current = handle
+    }
+
+    const startWebSpeechSpotter = () => {
+      let lastError: string | null = null
+      const language = wakeSpotterLanguage(locale, wakeWordRef.current)
+
+      try {
+        const session = createSpeechSession(language, {
+          onPartial: (text) => {
+            if (disposed) return
+            if (!matchesWakeWord(text, wakeWordRef.current)) return
+            const residual = stripWakeWord(text, wakeWordRef.current)
+            speechSessionRef.current?.stop()
+            speechSessionRef.current = null
+            setWakeSpotterActive(false)
+            invokeOverlay('wake', residual || undefined)
+          },
+          onFinalSegment: (text) => {
+            if (disposed) return
+            if (!matchesWakeWord(text, wakeWordRef.current)) return
+            const residual = stripWakeWord(text, wakeWordRef.current)
+            speechSessionRef.current?.stop()
+            speechSessionRef.current = null
+            setWakeSpotterActive(false)
+            invokeOverlay('wake', residual || undefined)
+          },
+          onError: (err) => {
+            if (disposed) return
+            lastError = err
+            setWakeSpotterActive(false)
+            if (err === 'not-allowed') {
+              setListeningStatus('permission_needed')
+            } else if (
+              err === 'service-not-available' ||
+              err === 'network' ||
+              err === 'audio-capture'
+            ) {
+              setListeningStatus('unavailable')
+            } else {
+              setListeningStatus('permission_needed')
+            }
+          },
+          onEnd: () => {
+            if (disposed) return
+            setWakeSpotterActive(false)
+            if (
+              lastError === 'not-allowed' ||
+              lastError === 'service-not-available'
+            ) {
+              return
+            }
+            restartTimerRef.current = window.setTimeout(() => {
+              if (!disposed) setRestartGen((g) => g + 1)
+            }, 500)
+          },
+        })
+        speechSessionRef.current = session
+        session.start()
+        setWakeSpotterActive(true)
+        setListeningStatus('listening')
+      } catch {
+        setWakeSpotterActive(false)
+        setListeningStatus('unavailable')
+      }
+    }
+
+    if (preferWhisper) {
+      startWhisperSpotter()
+    } else {
+      startWebSpeechSpotter()
     }
 
     return () => {
@@ -169,14 +272,15 @@ export function useWakeWordListener(): void {
         window.clearTimeout(restartTimerRef.current)
         restartTimerRef.current = null
       }
-      sessionRef.current?.stop()
-      sessionRef.current = null
+      whisperHandleRef.current?.stop()
+      whisperHandleRef.current = null
+      speechSessionRef.current?.stop()
+      speechSessionRef.current = null
       setWakeSpotterActive(false)
     }
   }, [
     alwaysOn,
     muted,
-    wakeWord,
     overlayOpen,
     micPermission,
     locale,
@@ -184,5 +288,6 @@ export function useWakeWordListener(): void {
     setWakeSpotterActive,
     setListeningStatus,
     restartGen,
+    streamGen,
   ])
 }
