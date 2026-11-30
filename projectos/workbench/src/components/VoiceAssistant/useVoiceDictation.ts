@@ -1,10 +1,8 @@
 import { useEffect, useRef } from 'react'
-import { isLocalWhisperAvailable, transcribeBlobLocally } from '../ChatPanel/voice/localWhisperTranscribe'
+import { isLocalWhisperAvailable } from '../ChatPanel/voice/localWhisperTranscribe'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
-import {
-  createWhisperDictationSession,
-  type WhisperDictationHandle,
-} from './createWhisperDictationSession'
+import type { WhisperDictationHandle } from './createWhisperDictationSession'
+import { createGrowingWindowDictationSession } from './growingWindowDictation'
 import {
   acquireHeldMicStream,
   hasLiveHeldMicStream,
@@ -105,7 +103,7 @@ export function useVoiceDictation(): void {
       // starts empty and appends via applyDictationTranscript with merge in the store.
       const baseDraft = useVoiceAssistantStore.getState().composerDraft.trim()
 
-      const handle = createWhisperDictationSession(
+      const handle = createGrowingWindowDictationSession(
         stream,
         {
           onTranscript: (text) => {
@@ -139,9 +137,6 @@ export function useVoiceDictation(): void {
             if (disposed || gen !== listenGeneration) return
             setDictationPhase('unavailable')
           },
-        },
-        {
-          transcribe: (blob) => transcribeBlobLocally(blob),
         },
       )
       handleRef.current = handle

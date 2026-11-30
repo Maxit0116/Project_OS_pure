@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { Mic, MicOff, Square, X } from 'lucide-react'
+import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
 import { useI18n } from '../../i18n'
+import { useLocalWhisperStatus } from '../ChatPanel/voice/useLocalWhisperStatus'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
 import {
   handleTopmostOverlayEscape,
@@ -32,8 +34,9 @@ export default function VoiceAssistantOverlay() {
   const setMuted = useVoiceAssistantStore((s) => s.setMuted)
   const stopAlwaysOnListening = useVoiceAssistantStore((s) => s.stopAlwaysOnListening)
 
-  const inputRef = useRef<HTMLInputElement>(null)
+  const textareaRef = useAutoResizeTextarea(composerDraft, 160)
   const turnsRef = useRef<HTMLDivElement>(null)
+  const whisperStatus = useLocalWhisperStatus()
   const overlayTokenRef = useRef(Symbol('voice-assistant'))
 
   useEffect(() => {
@@ -52,9 +55,9 @@ export default function VoiceAssistantOverlay() {
 
   useEffect(() => {
     if (!open) return
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 0)
+    const timer = window.setTimeout(() => textareaRef.current?.focus(), 0)
     return () => window.clearTimeout(timer)
-  }, [open])
+  }, [open, textareaRef])
 
   useEffect(() => {
     const el = turnsRef.current
@@ -68,7 +71,13 @@ export default function VoiceAssistantOverlay() {
     dictationPhase === 'listening'
       ? ts('voiceAssistant.statusDictating')
       : dictationPhase === 'starting'
-        ? ts('voiceAssistant.statusDictationPreparing')
+        ? whisperStatus.phase === 'loading'
+          ? whisperStatus.progress > 0
+            ? ts('voiceAssistant.statusDictationModelLoading', {
+                percent: Math.round(whisperStatus.progress * 100),
+              })
+            : ts('voiceAssistant.statusDictationModelLoadingIndeterminate')
+          : ts('voiceAssistant.statusDictationPreparing')
         : dictationPhase === 'unavailable'
           ? ts('voiceAssistant.statusDictationUnavailable')
           : listeningStatus === 'listening'
@@ -269,19 +278,21 @@ export default function VoiceAssistantOverlay() {
         ) : null}
 
         <div className={styles.composer}>
-          <input
-            ref={inputRef}
+          <textarea
+            ref={textareaRef}
             className={styles.input}
             value={composerDraft}
             placeholder={ts('voiceAssistant.placeholder')}
             aria-label={ts('voiceAssistant.placeholder')}
             disabled={busy}
+            rows={1}
             onChange={(event) => setComposerDraft(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
                 primaryComposerAction()
               }
+              // Shift+Enter inserts a newline (default textarea behavior — no preventDefault needed)
             }}
           />
           <Button

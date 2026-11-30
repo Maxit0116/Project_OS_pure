@@ -4559,6 +4559,8 @@ const zh = {
     statusConversation: '对话中',
     statusDictating: '正在听你说…',
     statusDictationPreparing: '正在开始语音输入…',
+    statusDictationModelLoading: '正在加载语音模型（{percent}%）…',
+    statusDictationModelLoadingIndeterminate: '正在加载语音模型…',
     statusDictationUnavailable:
       '语音听写不可用 — 请授予麦克风权限，或检查本地语音模型是否加载失败。',
     imDone: '我说完了',

@@ -4623,6 +4623,8 @@ const en = {
     statusConversation: 'Conversation active',
     statusDictating: 'Listening to you…',
     statusDictationPreparing: 'Starting voice input…',
+    statusDictationModelLoading: 'Loading speech model ({percent}%)…',
+    statusDictationModelLoadingIndeterminate: 'Loading speech model…',
     statusDictationUnavailable:
       'Voice dictation unavailable — grant Microphone, or on-device speech models failed to load.',
     imDone: 'I’m done',
