@@ -313,9 +313,6 @@ interface LoopGraphStore {
       departmentTemplateId?: string | null
     },
   ) => void
-  /** After place/create: frame should open task-title editing. */
-  pendingWorkGroupTaskEditId: string | null
-  requestWorkGroupTaskEdit: (workGroupId: string | null) => void
   /**
    * Supervisor proposes admitting a specialist (pending until confirm).
    * Returns the proposal id, or null on failure.
@@ -554,6 +551,41 @@ interface LoopGraphStore {
     round: number
     errorMessage?: string
   }>
+  /** Desktop recover/settle surface: persisted offline event queue entries. */
+  offlineEventQueue: Array<{
+    dedupeKey: string
+    loopId: string
+    eventId: string
+    eventType: string
+    status: string
+    enqueuedAt: string
+    lastError?: string
+  }>
+  /** Connector ops queued for async settle across this loop's instances. */
+  pendingConnectorOps: Array<{
+    instanceId: string
+    nodeId: string
+    vendorId: string
+    displayName: string
+    capabilityId: string
+    queuedAt: string
+    dispatchState?: string
+    implStatus: string
+    liveStatus: string
+    risk?: string
+  }>
+  /** Last settle result per instance id (redacted; no secrets). */
+  connectorSettleResults: Record<
+    string,
+    { ok: boolean; code?: string; message: string; at: string }
+  >
+  recoverBusy: boolean
+  /** Reload the offline queue + pending connector ops for the active loop. */
+  refreshRecoverState: () => Promise<void>
+  /** Recover + drain persisted offline events (loopback; not live push). */
+  drainOfflineQueue: () => Promise<void>
+  /** Settle one pending connector op through the loopback settle path. */
+  settleConnectorOp: (instanceId: string) => Promise<void>
   linkActiveSession: () => Promise<void>
   unlinkSession: (sessionId: string) => Promise<void>
 }
@@ -664,6 +696,10 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
   selectedLayerId: null,
   focusedWorkGroupId: null,
   runHistory: [],
+  offlineEventQueue: [],
+  pendingConnectorOps: [],
+  connectorSettleResults: {},
+  recoverBusy: false,
 
   clear: () => {
     if (persistTimer) {
@@ -684,6 +720,10 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
       pendingDelete: null,
       applying: false,
       runHistory: [],
+      offlineEventQueue: [],
+      pendingConnectorOps: [],
+      connectorSettleResults: {},
+      recoverBusy: false,
       composerDraft: '',
       composerSheet: 'none',
       authoringBusy: false,
@@ -3941,6 +3981,92 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
       set({ runHistory })
     } catch {
       // History is best-effort for the Run panel.
+    }
+  },
+
+  refreshRecoverState: async () => {
+    const { client, project } = useWorkbenchStore.getState()
+    const loopId = get().activeLoopId
+    if (!client || !project || !loopId) return
+    try {
+      const [offlineEventQueue, pendingConnectorOps] = await Promise.all([
+        client.listOfflineLoopEventQueue(project.projectId),
+        client.listPendingLoopConnectorOps(project.projectId, loopId),
+      ])
+      set({ offlineEventQueue, pendingConnectorOps })
+    } catch {
+      // Recover panel is best-effort; leave prior snapshot on transient failure.
+    }
+  },
+
+  drainOfflineQueue: async () => {
+    const { client, project } = useWorkbenchStore.getState()
+    const loopId = get().activeLoopId
+    if (!client || !project || !loopId || get().recoverBusy) return
+    set({ recoverBusy: true })
+    try {
+      await client.drainOfflineLoopEventQueue(project.projectId, { max: 50 })
+      const document = await client.getLoopGraph(project.projectId, loopId)
+      const [offlineEventQueue, pendingConnectorOps] = await Promise.all([
+        client.listOfflineLoopEventQueue(project.projectId),
+        client.listPendingLoopConnectorOps(project.projectId, loopId),
+      ])
+      set({
+        offlineEventQueue,
+        pendingConnectorOps,
+        recoverBusy: false,
+        ...(document ? { document } : {}),
+      })
+    } catch (error) {
+      set({
+        recoverBusy: false,
+        error: error instanceof Error ? error.message : 'Drain failed',
+      })
+    }
+  },
+
+  settleConnectorOp: async (instanceId) => {
+    const { client, project } = useWorkbenchStore.getState()
+    const loopId = get().activeLoopId
+    if (!client || !project || !loopId || get().recoverBusy) return
+    set({ recoverBusy: true })
+    try {
+      const result = await client.settleLoopConnectorOp(
+        project.projectId,
+        loopId,
+        instanceId,
+      )
+      const document = await client.getLoopGraph(project.projectId, loopId)
+      const pendingConnectorOps = await client.listPendingLoopConnectorOps(
+        project.projectId,
+        loopId,
+      )
+      set((state) => ({
+        pendingConnectorOps,
+        recoverBusy: false,
+        ...(document ? { document } : {}),
+        connectorSettleResults: {
+          ...state.connectorSettleResults,
+          [instanceId]: {
+            ok: result.ok,
+            ...(result.code ? { code: result.code } : {}),
+            message: result.message,
+            at: new Date().toISOString(),
+          },
+        },
+      }))
+    } catch (error) {
+      set((state) => ({
+        recoverBusy: false,
+        connectorSettleResults: {
+          ...state.connectorSettleResults,
+          [instanceId]: {
+            ok: false,
+            message: error instanceof Error ? error.message : 'Settle failed',
+            at: new Date().toISOString(),
+          },
+        },
+      }))
     }
   },
 

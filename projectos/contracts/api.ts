@@ -1114,6 +1114,45 @@ export interface ProjectOSApi {
     projectId: string,
     options?: { max?: number },
   ): Promise<{ drained: number; failed: number; queuedRemaining: number }>;
+  /**
+   * Desktop recover/settle surface (read-only): connector ops queued for async
+   * settle across a loop's instances, with catalog impl/live status so the UI
+   * never presents a contract-tested / unconfigured connector as live.
+   */
+  listPendingLoopConnectorOps(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  >;
+  /**
+   * Settle one queued connector op through the shared production settle path
+   * (loopback transport; fail-closed without credentials / RunBinding freeze).
+   * Returns a redacted UI summary — never raw secrets.
+   */
+  settleLoopConnectorOp(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }>;
   restoreLoopInstanceFromCheckpoint(
     projectId: string,
     loopId: string,

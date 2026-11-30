@@ -1614,6 +1614,14 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.drainOfflineLoopEventQueue(projectId, options);
   }
 
+  listPendingLoopConnectorOps(projectId: string, loopId: string) {
+    return this.transport.listPendingLoopConnectorOps(projectId, loopId);
+  }
+
+  settleLoopConnectorOp(projectId: string, loopId: string, instanceId: string) {
+    return this.transport.settleLoopConnectorOp(projectId, loopId, instanceId);
+  }
+
   restoreLoopInstanceFromCheckpoint(
     projectId: string,
     loopId: string,

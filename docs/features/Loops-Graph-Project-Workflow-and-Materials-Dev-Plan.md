@@ -47,7 +47,7 @@
 3. **编辑定义不污染运行快照**（Spec 冻结；Instance 只追加事件/产物）。  
 4. 路径：项目内选流程 → 填任务材料 → **预检与确认**（工作区/分支/Agent 服务/缺配置/审批点）→ 真实隔离工作区编码测试/人工协作 → Diff / TestReport / Preview 或 PR 产物；失败保留有效证据可安全续。  
 5. 快捷调用：Issue / PR / 选中代码 / 错误上下文 → 同一 run 机制。  
-6. 事件：GitHub / Sentry / 定时 → 同 `LoopInstance` 创建路径（依赖 GC 触发；离线队列 = LocalApi/IPC 持久 enqueue/drain，**非** 24/7 live 全天接收 / 桌面自动 settle）。  
+6. 事件：GitHub / Sentry / 定时 → 同 `LoopInstance` 创建路径（依赖 GC 触发；离线队列 = LocalApi/IPC 持久 enqueue/drain + **桌面手动 Recover & settle UI**；**非** 24/7 live 全天接收 / 自动 recover）。  
 7. **产品支持真实工作区执行 ≠ 授权碰 Terran Mac / 日常源码 / 真实外发**。
 
 ### 1.4 增量 B — 多类型输入（TM）
@@ -178,7 +178,7 @@ S6  11 平台其余批次 / runtime context / 观测 与六目标回归同闸
 | SEC-2 | 非幂等 POST 不盲重试；timeout/abort unknown；脱敏全链 | **contract** |
 | CON-1 | Batch1 GitHub/Slack/Feishu/Lark/Sentry | **contract** + GitHub/connector offline credential fail-closed / live未验 |
 | CON-2 | Batch2 Linear/Jira/Notion/Vercel-list | **contract** / live未验 |
-| CON-3 | Batch3 Supabase/PostHog | **implemented_contract**（loopback 适配器+`settlePendingConnectorOp`；write_rows high-risk 密封；live 未接）。**本阶段交验边界 = LocalApi + IPC 离线队列 API**（非 ProjectOSApi 桌面自动 settle/UI 自动 recover；不以 mock 冒充桌面完整产品） |
+| CON-3 | Batch3 Supabase/PostHog | **implemented_contract**（loopback 适配器+`settlePendingConnectorOp` / `settleLoopConnectorOp`；write_rows high-risk 密封；live 未接）。**桌面手动 Recover & settle UI 已接线**（非自动 24/7 recover；UI 标注 contract/unconfigured **非 live**；不以 mock 冒充 live SaaS） |
 
 ### 4.4 连续脚本（与前轮手工+AI 同回归）
 

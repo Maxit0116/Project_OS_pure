@@ -1957,6 +1957,46 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("drainOfflineLoopEventQueue", projectId, options ?? {});
   }
 
+  listPendingLoopConnectorOps(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  > {
+    return this.invoke("listPendingLoopConnectorOps", projectId, loopId);
+  }
+
+  settleLoopConnectorOp(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }> {
+    return this.invoke(
+      "settleLoopConnectorOp",
+      projectId,
+      loopId,
+      instanceId,
+    );
+  }
+
   restoreLoopInstanceFromCheckpoint(
     projectId: string,
     loopId: string,

@@ -1726,6 +1726,41 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listPendingLoopConnectorOps(
+    _projectId: string,
+    _loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  > {
+    return transportNotConnected();
+  }
+
+  async settleLoopConnectorOp(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }> {
+    return transportNotConnected();
+  }
+
   async restoreLoopInstanceFromCheckpoint(
     _projectId: string,
     _loopId: string,

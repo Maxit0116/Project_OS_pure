@@ -52,7 +52,7 @@
 | PW Project run binding / 预检 / 项目手动 E2E | **实现/localE2E（非 live）**：rail 选已保存流程 → `openSavedFlowForRun` / Run 页 → materials→preflight→start；taskPack 保存/重开/隔离 Intent；DI `local_tools` fail→feedback→语义 fix→green；ChangeSet+TestReport 含 failed+passed、exitCode、unifiedDiff；UI Diff 展开 + exit DOM（`loops-b-ui-06-diff-passed-viewport.png`；单屏不能当全文验收）。runBinding 隔离；cancel **contract**。付费 live / Issue 快捷入口 **未完** |
 | TM TaskMaterial schema + Pure 输入复用 | **实现加深（仍非全勾）**：首批 plaintext/md/json/csv/log=`text_preview`；CSV/XLSX=`structured_selection`（上传默认选区+UI 列行）；PDF=`full_text_parse` **仅当宿主 `pdftotext`（Poppler）存在**；缺工具 → `unsupported` + 可安装说明（apt `poppler-utils` / brew `poppler`；**产品不自动安装 / 不擅自 Mac 安装**）；存在时解析、缺失 fail-closed（`loop-material-pdf.ts` / `loop-materials-security-audit.test.ts`）。png/jpeg=`vision_attach`。Electron ingest + **URL 面板** `ingestLoopUrlMaterial`（DNS-pin；失败成卡）。节点投影 `projectMaterialsForNode` **offline**。PW-7/TM-8 同前。证据：`/opt/cursor/artifacts/loops-evidence-bundle-evidence.json` + `loops-evidence-bundle-*.png` |
 | URL SSRF 默认拒内网 | **实现/contract**：`loop-url-fetch-policy` + 生产 `fetchLoopUrlMaterial`（DNS 解析与 socket 绑定、多 A/AAAA 过滤私网、redirect 每跳重钉、无跨 host 凭证、登录墙≠已读） |
-| 离线事件全天排队 | **实现/contract（非 live push）**：`.projectos/loop-event-queue.json` 持久 enqueue/dedupe/drain/recover + LocalApi；≠ 24/7 外网 webhook |
+| 离线事件全天排队 | **实现/contract（非 live push）**：`.projectos/loop-event-queue.json` 持久 enqueue/dedupe/drain/recover + LocalApi + **桌面 Recover & settle 面板**（drain 入口）；≠ 24/7 外网 webhook |
 
 ---
 
@@ -64,7 +64,7 @@
 | 非幂等 POST 不盲重试；timeout/abort unknown；ledger | **contract** |
 | URL/header/body 脱敏 + fake-secret | **contract** |
 | Overlay 真实 LoopSaaSNodeCard；DutyCard 类型表单 | **实现**；暗色保留；A3 连续陈旧（planner 改标题保 retry=2；retry 2→1 保 1；重开）：`loops-a3-*`。**UI Accept-disabled ≠ server reject**（server 拒绝仅独立 contract：`loop-approval-runtime-gate` / `acceptLoopGraphEditOffer`）。B：`loops-b-pw-failfix-evidence.json` + `loops-b-ui-failfix-e2e-evidence.json` + `loops-b-ui-05-artifact-cards-visible.png`（可见产物卡；勿用错标题空图）。**不得**用 fatal 后手改当连续通过 |
-| LocalApi→adapter→loopback settle | **实现**/contract 路径（**本阶段产品入口 = LocalApi + IPC 队列 API**；`settlePendingConnectorOp` 不在 ProjectOSApi 桌面自动 UI/自动 recover——不以 mock 冒充桌面完整产品）；GitHub write / connector 缺 `credentialRefId` / 无 DI transport / **无 RunBinding·permissionSet 冻结** **fail-closed**；live未验 |
+| LocalApi→adapter→loopback settle | **实现**/contract 路径 + **桌面 Recover & settle UI**（Run 侧栏 `LoopRecoverSettlePanel` → LocalApi `listPendingLoopConnectorOps` / `settleLoopConnectorOp` + 离线队列 drain；IPC 已接线）；**仍非**自动 24/7 recover / 外网 push；UI 明示 contract_tested/unconfigured **非 live**；GitHub write / connector 缺 `credentialRefId` / 无 DI transport / **无 RunBinding·permissionSet 冻结** **fail-closed**；live未验 |
 | Studio 文首 vs DutyCard | **已同步文档**：Studio D3/LG-1.1 改写为 Pure **浮动 DutyCard**（非固定侧栏）；不擅自改全局 UI |
 | GC 总勾选 / 发布门禁 | GC-7.2 §9 **逐项测映射已写**（Gaps §9）；**仍不得**宣称 shipped/live/总交验 |
 
@@ -126,8 +126,9 @@ env PROJECTOS_REQUIRE_REAL_PREVIEW=1 npx vitest run --maxWorkers=1 --minWorkers=
 |------|------|------|
 | Batch3 adapters | `services/loop-connectors/adapters/batch3.ts` → `settle-connector` → LocalApi connector settle | **implemented_contract** loopback；`write_rows` high-risk 密封；**无** 真 Supabase/PostHog 项目 |
 | Catalog | `catalog.ts` batch=`batch3_data`（supabase/posthog） | catalog ≠ authorized；缺 `credentialRefId` fail-closed |
-| 离线事件队列 | `.projectos/loop-event-queue.json`；LocalApi `enqueueOfflineLoopEvent` / `drainOfflineLoopEventQueue`；IPC 同名 | 持久 enqueue + **dedupe** + drain recover；失败条目保留；**≠** 外网 24/7 webhook/push |
-| 测 | `batch3.contract.test.ts`；`loop-event-offline-queue.test.ts`；`loop-offline-event-queue.local-api.test.ts` | 产品路径 unit/LocalApi；无 live |
+| 离线事件队列 | `.projectos/loop-event-queue.json`；LocalApi `enqueueOfflineLoopEvent` / `drainOfflineLoopEventQueue`；IPC 同名；桌面 Recover 面板 drain | 持久 enqueue + **dedupe** + drain recover；失败条目保留；**≠** 外网 24/7 webhook/push |
+| 桌面 settle UI | Run 侧栏 `LoopRecoverSettlePanel`；LocalApi `listPendingLoopConnectorOps` / `settleLoopConnectorOp`；IPC 同名 | 手动 settle/drain；catalog liveStatus 诚实标注；**≠** 自动 recover / live SaaS |
+| 测 | `batch3.contract.test.ts`；`loop-event-offline-queue.test.ts`；`loop-offline-event-queue.local-api.test.ts`；`loop-connector-settle-ui.local-api.test.ts`；`LoopRecoverSettlePanel.test.tsx` | 产品路径 unit/LocalApi/UI；无 live |
 
 ### RunBinding — 见 [`RUNBINDING-GAP.md`](./RUNBINDING-GAP.md)（已核清单；无假设余项）
 

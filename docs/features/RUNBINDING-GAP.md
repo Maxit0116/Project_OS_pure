@@ -33,7 +33,7 @@
 | OAuth HITL 真人审批会话 | **未配置** |
 | 用 helpers-only 冒充 LocalApi settle | **禁止**；Batch3/Gmail 已补 LocalApi 负例 |
 | **完整 ACL 矩阵**（超出 freeze + credentialRefIds + HITL high-risk） | **原文后续增强**：Project-Workflow §3.1 写明 `budget`/`permissionSet` 为**部分**（stopPolicy/retryPolicy）；**不是**本阶段以 live 借口跳过的必需项 |
-| 桌面自动 settle UI / 离线队列自动 recover | **本阶段边界 = LocalApi + IPC 队列 API**（`enqueueOfflineLoopEvent` / `drainOfflineLoopEventQueue`）；非 DI `executeConnectorOperation` 拒绝且不排队；**不以** mock/`contracts/api` 存在冒充桌面完整自动链路 |
+| 桌面自动 settle UI / 离线队列自动 recover | **桌面手动 Recover & settle UI 已接线**（`LoopRecoverSettlePanel` → LocalApi `listPendingLoopConnectorOps` / `settleLoopConnectorOp` + `drainOfflineLoopEventQueue`；IPC 同名；UI 标注 contract_tested/unconfigured **非 live**）。**仍非**自动 24/7 recover / 外网 push；非 DI `executeConnectorOperation` 拒绝且不排队；**不以** mock 冒充 live SaaS |
 
 ## 结论
 
