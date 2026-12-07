@@ -7,15 +7,21 @@ export {
   chooseDiagramStyle,
   copyDiagramNotes,
   deleteDiagramArtifact,
+  ensureUnifiedDiagramStyle,
   getDiagramArtifact,
   getDiagramIndex,
   isDiagramStyleChosen,
   listDiagramArtifacts,
+  patchDiagramSkillMarkdown,
   readDiagramNotes,
   reapplyDiagramStyleGuideIfNeeded,
   saveDiagramArtifact,
   writeDiagramNotes,
 } from "./diagram-store.js";
+export {
+  UNIFIED_DIAGRAM_STYLE_GUIDE,
+  UNIFIED_DIAGRAM_STYLE_PROFILE,
+} from "./unified-style-guide.js";
 export { diagramNotesPath } from "./paths.js";
 export {
   generateDiagramArtifact,

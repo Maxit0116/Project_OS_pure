@@ -177,6 +177,10 @@ import { useDiagnosticsStore } from './diagnosticsStore'
 import { useOutlineStore } from './outlineStore'
 import { useChatSessionStore } from './chatSessionStore'
 import {
+  chromePatchForCenterTab,
+  noteLeftPanelChangeDuringOverlay,
+} from './overlaySidebarFocus'
+import {
   applyAgentRunEventToOverlay,
   emptyExecutionOverlay,
   remapExecutionOverlay,
@@ -2170,16 +2174,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
   navigateToDiffReviewFile: async (path) => {
     useNotificationCenterStore.getState().archiveActiveByDestination('diff')
-    // Close the center Agent Flow overlay so the Code/Diff stage is visible.
-    // Pending Changes "Review" (and other entry points) otherwise leave the
-    // floating window covering the diff the user just navigated to.
-    useChatSessionStore.getState().closeAgentFlow()
+    // Entering Code/Diff dismisses any center floating overlay and opens the
+    // left rail (same chrome policy as setCenterTab('code')).
+    const chat = useChatSessionStore.getState()
+    const chrome = chromePatchForCenterTab(
+      'code',
+      () => chat.setCanvasOverlay('none'),
+      () => chat.canvasOverlay !== 'none',
+    )
     set({
       selectedDiffFilePath: path ?? null,
       centerTab: 'code',
       codeSubTab: 'diff',
       diffReadyBanner: null,
+      ...chrome,
     })
+    if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+      get().reclampPanelLayout()
+    }
     const { generatedDiff, activeRunId, diffReady } = get()
     if (!generatedDiff && activeRunId) {
       if (diffReady) {
@@ -2575,6 +2587,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setLeftPanelOpen: (open) => {
+    // Manual toggle while a floating overlay is open updates the restore snapshot.
+    noteLeftPanelChangeDuringOverlay(open)
     set({ leftPanelOpen: open })
     if (open) get().reclampPanelLayout()
   },
@@ -2778,21 +2792,28 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setCenterTab: (tab) => {
-    if (tab === 'browser' && !isDesktopApp()) {
-      set({ centerTab: 'function-map' })
-      return
-    }
+    const resolvedTab =
+      tab === 'browser' && !isDesktopApp() ? ('function-map' as const) : tab
     const state = get()
-    const onDiffView = tab === 'code' && state.codeSubTab === 'diff'
+    const onDiffView = resolvedTab === 'code' && state.codeSubTab === 'diff'
     if (onDiffView) {
       useNotificationCenterStore.getState().archiveActiveByDestination('diff')
     }
+    const chat = useChatSessionStore.getState()
+    const chrome = chromePatchForCenterTab(
+      resolvedTab,
+      () => chat.setCanvasOverlay('none'),
+      () => chat.canvasOverlay !== 'none',
+    )
     set({
-      centerTab: tab,
+      centerTab: resolvedTab,
       ...(onDiffView ? { diffReadyBanner: null } : {}),
-      // Browser owns a vertical tab/docs rail — open left sidebar when entering.
-      ...(tab === 'browser' ? { leftPanelOpen: true } : {}),
+      // Map / Code force-open the left rail; Captures / Browser preserve it.
+      ...chrome,
     })
+    if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+      get().reclampPanelLayout()
+    }
   },
   setMapLayer: (layer) => {
     set({
@@ -3494,6 +3515,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const needsContext = needsFileContextLoading(context, filePath)
     const fetchContentFromDisk = shouldFetchFileContentFromDisk(editorSavedBuffers, filePath)
 
+    const chat = useChatSessionStore.getState()
+    const chrome = chromePatchForCenterTab(
+      'code',
+      () => chat.setCanvasOverlay('none'),
+      () => chat.canvasOverlay !== 'none',
+    )
     set((s) => ({
       globalAgentActive: false,
       selectedFilePath: filePath,
@@ -3515,7 +3542,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           : s.editorSavedBuffers,
       ...openFileInEditorLayout(s, filePath),
       flashKey: s.flashKey + 1,
+      ...chrome,
     }))
+    if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+      get().reclampPanelLayout()
+    }
 
     openLspDocumentIfReady(filePath, bufferContent)
 
@@ -3790,7 +3821,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           await diagramStore.ensureSkill()
           await diagramStore.loadForWorkspace()
           if (!diagramStore.styleChosen) {
-            await diagramStore.chooseStyle('project-os-tech')
+            await diagramStore.ensureUnifiedStyle()
           }
           diagramStore.setComposerDraft(visiblePrompt)
           const artifact = await diagramStore.generate('chat')

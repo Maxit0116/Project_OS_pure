@@ -120,6 +120,7 @@ describe("git-context-service", () => {
       writeFileSync(join(dir, "a.txt"), "dirty\n");
       const blocked = checkoutGitBranch(dir, "main");
       expect(blocked.ok).toBe(false);
+      expect(blocked.code).toBe("WORKING_TREE_DIRTY");
       expect(blocked.message).toMatch(/dirty/i);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -141,6 +142,7 @@ describe("git-context-service", () => {
 
       const blocked = checkoutGitBranch(dir, "feat/x");
       expect(blocked.ok).toBe(false);
+      expect(blocked.code).toBe("WORKING_TREE_DIRTY");
 
       const stashed = stashGitWorkingTree(dir, "WIP before checkout feat/x");
       expect(stashed.ok).toBe(true);

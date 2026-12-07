@@ -8,15 +8,6 @@
   background: var(--tech-bg-canvas);
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--tech-border);
-  flex-shrink: 0;
-}
-
 .title {
   margin: 0;
   font-size: var(--font-size-sm);
@@ -28,7 +19,7 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  margin-left: 8px;
+  margin-left: 0;
   padding: 2px;
   border: 1px solid var(--tech-border);
   border-radius: 6px;
@@ -170,6 +161,7 @@
   width: 100%;
   display: flex;
   flex-direction: column;
+  overflow: visible;
 }
 
 .timeline {

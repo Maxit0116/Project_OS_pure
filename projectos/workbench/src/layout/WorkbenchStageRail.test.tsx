@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { useChatSessionStore } from '../state/chatSessionStore'
 import WorkbenchStageRail from './WorkbenchStageRail'
+import { isStageRailOverlayArmed } from './stageManagerHover'
+import styles from './WorkbenchStageRail.module.css'
 
 describe('WorkbenchStageRail', () => {
   it('renders a collapsed horizontal stage toolbar with views and graphs', () => {
@@ -9,6 +10,7 @@ describe('WorkbenchStageRail', () => {
     expect(html).toContain('data-workbench-stage-rail')
     expect(html).toContain('data-workbench-stage-rail-reach')
     expect(html).toContain('data-revealed="false"')
+    expect(html).toContain('data-overlay-armed=')
     expect(html).toContain('aria-hidden')
     expect(html).toContain('role="toolbar"')
     expect(html).toContain('role="separator"')
@@ -28,15 +30,24 @@ describe('WorkbenchStageRail', () => {
   })
 
   it('stays collapsed while a center overlay is open', () => {
-    useChatSessionStore.setState({
-      sessionGraphOpen: true,
-      loopGraphOpen: false,
-      githubGraphOpen: false,
-      marketplaceOpen: false,
-      agentFlowOpen: false,
-    })
+    // renderToStaticMarkup cannot observe Zustand updates (SSR snapshot stays
+    // initial). Assert collapse markup + the CSS hook used when armed.
     const html = renderToStaticMarkup(<WorkbenchStageRail />)
     expect(html).toContain('data-revealed="false"')
-    expect(html).toContain('aria-pressed="true"')
+    expect(styles.overlayArmed).toBeTruthy()
+  })
+
+  it('arms the peep-only hit strip for any open center overlay', () => {
+    expect(isStageRailOverlayArmed({})).toBe(false)
+    expect(isStageRailOverlayArmed({ sessionGraphOpen: true })).toBe(true)
+    expect(isStageRailOverlayArmed({ loopGraphOpen: true })).toBe(true)
+    expect(isStageRailOverlayArmed({ settingsOpen: true })).toBe(true)
+    expect(
+      isStageRailOverlayArmed({
+        sessionGraphOpen: false,
+        marketplaceOpen: false,
+        settingsOpen: false,
+      }),
+    ).toBe(false)
   })
 })

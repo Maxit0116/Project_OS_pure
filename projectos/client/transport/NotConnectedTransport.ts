@@ -2222,6 +2222,20 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async applyReminderDayMutation(
+    _projectId: string,
+    _mutation: import("../../contracts/reminder-graph.js").ReminderDayMutation,
+  ): Promise<import("../../contracts/reminder-graph.js").ReminderTimelineDocument> {
+    return transportNotConnected();
+  }
+
+  async getReminderSourceExcerpt(
+    _projectId: string,
+    _request: import("../../contracts/reminder-graph.js").ReminderSourceExcerptRequest,
+  ): Promise<import("../../contracts/reminder-graph.js").ReminderSourceExcerptResult> {
+    return transportNotConnected();
+  }
+
   async initMapArtifactStack(
     _projectId: string,
     _artifactId: string,

@@ -5,7 +5,6 @@ import type {
   DiagramNoteBlock,
   DiagramNotesDocument,
   DiagramSkillPackStatus,
-  DiagramStyleProfileKind,
   DiagramVisualTypeHint,
 } from '@contracts/index'
 import {
@@ -29,7 +28,14 @@ export type DiagramPendingSummary = {
 }
 
 /** Mutual-exclusive bookmark sheet above the prompt dock (Loop GoalComposer pattern). */
-export type DiagramComposerSheet = 'none' | 'activity' | 'details'
+export type DiagramComposerSheet =
+  | 'none'
+  | 'activity'
+  | 'details'
+  /** Wireframe-only: gaps notebook + filter. */
+  | 'gaps'
+  /** Wireframe-only: view mode + pack lifecycle actions (replaces stage toolbar). */
+  | 'actions'
 
 export type DiagramRegenerateConfirm = {
   previousId: string
@@ -70,12 +76,16 @@ interface DiagramGraphStore {
   surfaceMode: DiagramSurfaceMode
   composerSheet: DiagramComposerSheet
   busy: boolean
+  /**
+   * Bumped by cancelGenerate so late generate() results are ignored after Stop.
+   */
+  generateEpoch: number
   ensuring: boolean
   notesSaving: boolean
   error: string | null
   skillStatus: DiagramSkillPackStatus | null
+  /** Always true after ensure — unified Project OS style is auto-applied. */
   styleChosen: boolean
-  onboardingOpen: boolean
   pendingSummary: DiagramPendingSummary | null
   regenerateConfirm: DiagramRegenerateConfirm | null
 
@@ -94,8 +104,11 @@ interface DiagramGraphStore {
   deleteArtifact: (id: string) => Promise<boolean>
   loadForWorkspace: () => Promise<void>
   ensureSkill: () => Promise<void>
-  chooseStyle: (kind: DiagramStyleProfileKind, value?: string) => Promise<void>
+  /** Ensures the single unified Project OS style (legacy dual-choice removed). */
+  ensureUnifiedStyle: () => Promise<void>
   generate: (source?: 'overlay' | 'chat') => Promise<DiagramArtifact | null>
+  /** Soft-cancel in-flight generate: settles busy UI; late results ignored. */
+  cancelGenerate: () => void
   /** Opens keep/clear dialog when notes exist; otherwise regenerates immediately. */
   requestRegenerate: () => void
   cancelRegenerateConfirm: () => void
@@ -131,25 +144,40 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   surfaceMode: 'diagram',
   composerSheet: 'none',
   busy: false,
+  generateEpoch: 0,
   ensuring: false,
   notesSaving: false,
   error: null,
   skillStatus: null,
   styleChosen: false,
-  onboardingOpen: false,
   pendingSummary: null,
   regenerateConfirm: null,
 
   setComposerDraft: (value) => set({ composerDraft: value }),
   setTypeHint: (hint) =>
-    set({
-      typeHint: hint,
-      surfaceMode: hint === 'ui-wireframe' ? 'wireframe' : 'diagram',
+    set((state) => {
+      const surfaceMode = hint === 'ui-wireframe' ? 'wireframe' : 'diagram'
+      const wireframeOnly =
+        state.composerSheet === 'gaps' || state.composerSheet === 'actions'
+      return {
+        typeHint: hint,
+        surfaceMode,
+        ...(surfaceMode !== 'wireframe' && wireframeOnly
+          ? { composerSheet: 'none' as const }
+          : {}),
+      }
     }),
   setSurfaceMode: (mode) =>
-    set({
-      surfaceMode: mode,
-      ...(mode === 'wireframe' ? { typeHint: 'ui-wireframe' as const } : {}),
+    set((state) => {
+      const wireframeOnly =
+        state.composerSheet === 'gaps' || state.composerSheet === 'actions'
+      return {
+        surfaceMode: mode,
+        ...(mode === 'wireframe' ? { typeHint: 'ui-wireframe' as const } : {}),
+        ...(mode !== 'wireframe' && wireframeOnly
+          ? { composerSheet: 'none' as const }
+          : {}),
+      }
     }),
   enterWireframeMode: () => {
     set({ surfaceMode: 'wireframe', typeHint: 'ui-wireframe' })
@@ -300,10 +328,12 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       set({
         artifacts: index.artifacts,
         styleChosen: index.styleProfileChosen,
-        onboardingOpen: !index.styleProfileChosen,
         skillStatus: status,
         currentArtifactId: stillThere ? currentId : index.artifacts[0]?.id ?? null,
       })
+      if (!index.styleProfileChosen) {
+        await get().ensureUnifiedStyle()
+      }
       const focusId = stillThere ? currentId : index.artifacts[0]?.id
       if (focusId) await get().selectArtifact(focusId)
       else set({ currentHtml: null, currentNotes: null })
@@ -319,6 +349,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
     try {
       const result = await client.ensureDiagramDesignSkill(project.projectId)
       set({ skillStatus: result.status, ensuring: false })
+      await get().ensureUnifiedStyle()
     } catch (error) {
       set({
         ensuring: false,
@@ -327,33 +358,38 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
     }
   },
 
-  chooseStyle: async (kind, value) => {
+  ensureUnifiedStyle: async () => {
     const { client, project } = useWorkbenchStore.getState()
     if (!client || !project) return
-    set({ busy: true, error: null })
     try {
       const index = await client.chooseDiagramStyle(project.projectId, {
-        kind,
-        ...(value ? { value } : {}),
+        kind: 'project-os-tech',
       })
       set({
         styleChosen: index.styleProfileChosen,
-        onboardingOpen: false,
         artifacts: index.artifacts,
-        busy: false,
       })
     } catch (error) {
       set({
-        busy: false,
         error: error instanceof Error ? error.message : String(error),
       })
     }
+  },
+
+  cancelGenerate: () => {
+    if (!get().busy) return
+    set((state) => ({
+      busy: false,
+      generateEpoch: state.generateEpoch + 1,
+    }))
   },
 
   generate: async (source = 'overlay') => {
     const { client, project } = useWorkbenchStore.getState()
     const draft = get().composerDraft.trim()
     if (!client || !project || !draft) return null
+
+    const epoch = get().generateEpoch
 
     if (shouldGenerateWireframe(get().typeHint, draft)) {
       set({
@@ -368,6 +404,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
         const wireframeStore = useWireframePackStore.getState()
         wireframeStore.setComposerDraft(draft)
         const pack = await wireframeStore.generate(source)
+        if (get().generateEpoch !== epoch) return null
         if (!pack) {
           set({
             busy: false,
@@ -393,6 +430,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
         useChatSessionStore.getState().setDiagramGraphOpen(true)
         return null
       } catch (error) {
+        if (get().generateEpoch !== epoch) return null
         set({
           busy: false,
           error: error instanceof Error ? error.message : String(error),
@@ -402,13 +440,10 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       }
     }
 
-    if (!get().styleChosen) {
-      set({ onboardingOpen: true, error: null })
-      return null
-    }
     set({ busy: true, error: null, composerSheet: 'activity', surfaceMode: 'diagram' })
     try {
       await get().ensureSkill()
+      if (get().generateEpoch !== epoch) return null
       const sessionId = useChatSessionStore.getState().activeSessionId
       const artifact = await client.generateDiagram(project.projectId, {
         prompt: draft,
@@ -419,10 +454,12 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
           `Root: ${project.workspaceRoot}`,
         ].join('\n'),
       })
-      set({ composerDraft: '', busy: false, composerSheet: 'details' })
+      if (get().generateEpoch !== epoch) return null
+      set({ composerDraft: '', busy: false, composerSheet: 'details', styleChosen: true })
       get().presentArtifact(artifact, source)
       return artifact
     } catch (error) {
+      if (get().generateEpoch !== epoch) return null
       set({
         busy: false,
         error: error instanceof Error ? error.message : String(error),
@@ -543,12 +580,12 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       surfaceMode: 'diagram',
       composerSheet: 'none',
       busy: false,
+      generateEpoch: 0,
       ensuring: false,
       notesSaving: false,
       error: null,
       skillStatus: null,
       styleChosen: false,
-      onboardingOpen: false,
       pendingSummary: null,
       regenerateConfirm: null,
     })

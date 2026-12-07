@@ -85,7 +85,7 @@ import {
 import {
   beginDirtyTreeRepairSession,
   cancelDirtyTreeRepairSession,
-  classifyGithubGraphBlocker,
+  resolveGithubGraphBlocker,
   executeConfirmedDirtyTreeRepair,
   markDirtyTreeRepairDone,
   markDirtyTreeRepairExecuting,
@@ -93,8 +93,16 @@ import {
   resumePendingGithubGraphAction,
   selectDirtyTreeRepairAction,
   type DirtyTreeRepairSession,
+  type GithubGraphRecoveryKind,
   type PendingGithubGraphAction,
 } from './githubGraphAgentRecovery'
+import {
+  GITHUB_GRAPH_HISTORY_SETTLE_MS,
+  GITHUB_GRAPH_REMOTE_SETTLE_MS,
+  settleWithTimeout,
+} from './githubGraphReload'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './GithubGraphOverlay.module.css'
 
 type GraphModelInput = {
@@ -284,7 +292,9 @@ export default function GithubGraphOverlay() {
       const projectId = project.projectId
       const soft = Boolean(opts?.soft && modelInputRef.current)
       const skipCommits = Boolean(opts?.skipCommits)
-      const coalesceKey = `${projectId}:${skipCommits ? 'partition' : 'full'}:${opts?.fetchFirst ? 'fetch' : 'local'}`
+      // Soft reloads must not share a coalesce key with full history loads —
+      // otherwise a mutation refresh awaits a hung commit/PR fetch forever.
+      const coalesceKey = `${projectId}:${soft || skipCommits ? 'partition' : 'full'}:${opts?.fetchFirst ? 'fetch' : 'local'}`
 
       // Coalesce concurrent identical reloads (prefetch + open race).
       const inflight = inflightReloadRef.current
@@ -303,24 +313,18 @@ export default function GithubGraphOverlay() {
             if (!fetched.ok) setMessage(fetched.message)
           }
 
-          // Phase 1 — partition tree inputs (no commit DAG). Unblocks the UI fast.
-          const [status, branches, prs, worktrees, store, auth] =
-            await Promise.all([
-              client.getWorkspaceGitStatus(projectId),
-              client.listWorkspaceGitBranches(projectId).catch(() => ({
-                defaultBranch: null,
-                currentBranch: null,
-                branches: [],
-              })),
-              client.listWorkspacePullRequests(projectId).catch(() => ({
-                available: false,
-                pullRequests: [],
-              })),
-              client.listAgentWorktrees(projectId).catch(() => []),
-              client.getGithubGraphStore(projectId).catch(() => null),
-              client.getGitHubAuthStatus().catch(() => ({ connected: false })),
-            ])
-          setGithubConnected(Boolean(auth.connected))
+          // Phase 1a — local-only partition inputs. Paint the tree before any
+          // GitHub/`gh` IPC: those use spawnSync on Electron main and can
+          // beach-ball the whole app if awaited on the open path.
+          const [status, branches, store] = await Promise.all([
+            client.getWorkspaceGitStatus(projectId),
+            client.listWorkspaceGitBranches(projectId).catch(() => ({
+              defaultBranch: null,
+              currentBranch: null,
+              branches: [],
+            })),
+            client.getGithubGraphStore(projectId).catch(() => null),
+          ])
 
           setModelInput((prev) => {
             const sameProject = loadedProjectIdRef.current === projectId
@@ -358,45 +362,82 @@ export default function GithubGraphOverlay() {
               ...(status.remoteUrl ? { remoteUrl: status.remoteUrl } : {}),
               dirty: status.dirty,
               branches: nextBranches,
-              pullRequests: prs.pullRequests.map((pr) => ({
-                ...pr,
-                state: 'open' as const,
-              })),
-              worktrees: worktrees.map((wt) => ({
-                id: wt.id,
-                branch: wt.branch,
-              })),
+              // Keep prior remote-enriched fields while phase 1b runs.
+              pullRequests: sameProject && prev ? prev.pullRequests : [],
+              worktrees: sameProject && prev ? prev.worktrees : [],
               parentByBranchName: {
                 ...(sameProject ? (prev?.parentByBranchName ?? {}) : {}),
               },
-              // Keep prior commits while phase 2 runs so history mode doesn't flash empty.
               commits: sameProject && prev ? prev.commits : [],
-              commitsTruncated: sameProject && prev ? prev.commitsTruncated : false,
+              commitsTruncated:
+                sameProject && prev ? prev.commitsTruncated : false,
               features: nextStore.features,
               relations: nextStore.relations,
             }
           })
           loadedProjectIdRef.current = projectId
-          // Partition tree is ready — clear the blocking loading state before history fetch.
+          // Tree is paint-ready — never keep the open spinner for remote/history.
           if (!soft) setInitialLoading(false)
+
+          // Phase 1b — remote enrichment in the background (PR list / auth / worktrees).
+          void (async () => {
+            const [prs, worktrees, auth] = await Promise.all([
+              settleWithTimeout(
+                client.listWorkspacePullRequests(projectId),
+                GITHUB_GRAPH_REMOTE_SETTLE_MS,
+                { available: false, pullRequests: [] },
+              ),
+              settleWithTimeout(
+                client.listAgentWorktrees(projectId),
+                GITHUB_GRAPH_REMOTE_SETTLE_MS,
+                [],
+              ),
+              settleWithTimeout(
+                client.getGitHubAuthStatus(),
+                GITHUB_GRAPH_REMOTE_SETTLE_MS,
+                { connected: false },
+              ),
+            ])
+            if (loadedProjectIdRef.current !== projectId) return
+            setGithubConnected(Boolean(auth.connected))
+            setModelInput((prev) => {
+              if (!prev || loadedProjectIdRef.current !== projectId) return prev
+              return {
+                ...prev,
+                pullRequests: prs.pullRequests.map((pr) => ({
+                  ...pr,
+                  state: 'open' as const,
+                })),
+                worktrees: worktrees.map((wt) => ({
+                  id: wt.id,
+                  branch: wt.branch,
+                })),
+              }
+            })
+          })()
 
           if (skipCommits) return
 
-          // Phase 2 — commit history (batched on the server; must not block partition).
-          const commits = await client
-            .listWorkspaceGitCommits(projectId, {
-              limit: GITHUB_HISTORY_COMMIT_CAP,
+          // Phase 2 — commit history always background. Cold open and soft
+          // refresh both unblock as soon as the partition tree is ready.
+          void (async () => {
+            const commits = await settleWithTimeout(
+              client.listWorkspaceGitCommits(projectId, {
+                limit: GITHUB_HISTORY_COMMIT_CAP,
+              }),
+              GITHUB_GRAPH_HISTORY_SETTLE_MS,
+              { commits: [], truncated: false, tips: [] as string[] },
+            )
+            if (loadedProjectIdRef.current !== projectId) return
+            setModelInput((prev) => {
+              if (!prev || loadedProjectIdRef.current !== projectId) return prev
+              return {
+                ...prev,
+                commits: commits.commits,
+                commitsTruncated: commits.truncated,
+              }
             })
-            .catch(() => ({ commits: [], truncated: false, tips: [] }))
-          if (loadedProjectIdRef.current !== projectId) return
-          setModelInput((prev) => {
-            if (!prev || loadedProjectIdRef.current !== projectId) return prev
-            return {
-              ...prev,
-              commits: commits.commits,
-              commitsTruncated: commits.truncated,
-            }
-          })
+          })()
         } catch (error) {
           setMessage(
             error instanceof Error
@@ -1351,6 +1392,10 @@ export default function GithubGraphOverlay() {
     (
       blockerMessage: string,
       pending: PendingGithubGraphAction = { type: 'none' },
+      options?: {
+        kind?: GithubGraphRecoveryKind | null
+        code?: string | null
+      },
     ) => {
       const current = repairSessionRef.current
       if (
@@ -1369,6 +1414,8 @@ export default function GithubGraphOverlay() {
           blockerMessage,
           pending,
           branch: modelInputRef.current?.currentBranch,
+          kind: options?.kind,
+          code: options?.code,
         })
         if (!session) {
           setMessage(ts('chat.githubGraph.agentRecoveryFailed'))
@@ -1413,6 +1460,7 @@ export default function GithubGraphOverlay() {
     setRepairSession(executing)
     setMessage(ts('chat.githubGraph.agentRecoveryExecuting'))
     setMutating(true)
+    let shouldRefresh = false
     try {
       const result = await executeConfirmedDirtyTreeRepair(executing, {
         stash: (message) =>
@@ -1426,31 +1474,40 @@ export default function GithubGraphOverlay() {
         return
       }
       setModelInput((prev) => (prev ? { ...prev, dirty: false } : prev))
-      setMessage(ts('chat.githubGraph.agentRecoveryDone'))
       const pending = executing.pending
       setRepairSession(markDirtyTreeRepairDone(executing))
-      const resumed = await resumePendingGithubGraphAction(pending, {
-        checkout: (branch) =>
-          client.checkoutWorkspaceBranch(project.projectId, branch),
-        push: (branch) =>
-          client.pushWorkspaceBranch(project.projectId, branch),
-        pull: (branch) =>
-          client.pullWorkspaceBranch(project.projectId, branch),
-        rollback: (branch) =>
-          client.rollbackWorkspaceBranch(project.projectId, {
-            name: branch,
-            mode: 'hard',
-            push: true,
-          }),
-        revert: (sha) =>
-          client.revertWorkspaceCommit(project.projectId, {
-            sha,
-            push: true,
-          }),
-      })
-      setMessage(resumed.message)
-      if (resumed.ok || pending.type === 'none') {
-        await reload({ soft: true })
+
+      if (pending.type === 'none') {
+        setMessage(ts('chat.githubGraph.agentRecoveryDone'))
+        shouldRefresh = true
+      } else {
+        const resumed = await resumePendingGithubGraphAction(pending, {
+          checkout: (branch) =>
+            client.checkoutWorkspaceBranch(project.projectId, branch),
+          push: (branch) =>
+            client.pushWorkspaceBranch(project.projectId, branch),
+          pull: (branch) =>
+            client.pullWorkspaceBranch(project.projectId, branch),
+          rollback: (branch) =>
+            client.rollbackWorkspaceBranch(project.projectId, {
+              name: branch,
+              mode: 'hard',
+              push: true,
+            }),
+          revert: (sha) =>
+            client.revertWorkspaceCommit(project.projectId, {
+              sha,
+              push: true,
+            }),
+        })
+        setMessage(resumed.message)
+        shouldRefresh = resumed.ok
+        if (!resumed.ok) {
+          setRepairSession(
+            markDirtyTreeRepairFailed(executing, resumed.message),
+          )
+          return
+        }
       }
       setRepairSession(null)
     } catch (error) {
@@ -1461,7 +1518,11 @@ export default function GithubGraphOverlay() {
       setRepairSession(markDirtyTreeRepairFailed(executing, detail))
       setMessage(detail)
     } finally {
+      // Never hold the wait/syncing UI across soft reload — PR/history can hang.
       setMutating(false)
+    }
+    if (shouldRefresh) {
+      void reload({ soft: true })
     }
   }, [client, project, reload, ts])
 
@@ -1470,11 +1531,12 @@ export default function GithubGraphOverlay() {
       resultMessage: string,
       ok: boolean,
       pending: PendingGithubGraphAction = { type: 'none' },
+      code?: string | null,
     ) => {
       setMessage(resultMessage)
       if (ok) return
-      if (classifyGithubGraphBlocker(resultMessage)) {
-        startAgentRecovery(resultMessage, pending)
+      if (resolveGithubGraphBlocker({ message: resultMessage, code })) {
+        startAgentRecovery(resultMessage, pending, { code })
       }
     },
     [startAgentRecovery],
@@ -1502,11 +1564,15 @@ export default function GithubGraphOverlay() {
     if (model?.dirty) {
       const blocked = ts('chat.githubGraph.dirtyBlocked')
       setMessage(blocked)
-      void startAgentRecovery(blocked, {
-        type: 'checkout',
-        branch: node.name,
-        nodeId: node.id,
-      })
+      void startAgentRecovery(
+        blocked,
+        {
+          type: 'checkout',
+          branch: node.name,
+          nodeId: node.id,
+        },
+        { kind: 'working-tree-dirty' },
+      )
       return
     }
     setPopup(null)
@@ -1516,11 +1582,16 @@ export default function GithubGraphOverlay() {
         project.projectId,
         node.name,
       )
-      noteMutationOutcome(result.message, result.ok, {
-        type: 'checkout',
-        branch: node.name,
-        nodeId: node.id,
-      })
+      noteMutationOutcome(
+        result.message,
+        result.ok,
+        {
+          type: 'checkout',
+          branch: node.name,
+          nodeId: node.id,
+        },
+        result.code,
+      )
       if (!result.ok) return
       setModelInput((prev) => {
         if (!prev) return prev
@@ -1547,7 +1618,9 @@ export default function GithubGraphOverlay() {
     if (model?.dirty) {
       const blocked = ts('chat.githubGraph.dirtyBlocked')
       setMessage(blocked)
-      void startAgentRecovery(blocked, { type: 'none' })
+      void startAgentRecovery(blocked, { type: 'none' }, {
+        kind: 'working-tree-dirty',
+      })
       return
     }
 
@@ -1600,7 +1673,7 @@ export default function GithubGraphOverlay() {
         push: true,
       })
       if (!result.ok) {
-        noteMutationOutcome(result.message, false)
+        noteMutationOutcome(result.message, false, { type: 'none' }, result.code)
         if (result.branch) {
           setModelInput((prev) => {
             if (!prev) return prev
@@ -1726,7 +1799,7 @@ export default function GithubGraphOverlay() {
         push: true,
         deleteRemoteOld: true,
       })
-      noteMutationOutcome(result.message, result.ok)
+      noteMutationOutcome(result.message, result.ok, { type: 'none' }, result.code)
       if (!result.ok) return
       const oldId = node.id
       const newId = `branch:${to}`
@@ -1777,7 +1850,7 @@ export default function GithubGraphOverlay() {
         remote: true,
         force: true,
       })
-      noteMutationOutcome(result.message, result.ok)
+      noteMutationOutcome(result.message, result.ok, { type: 'none' }, result.code)
       if (!result.ok) return
       animateRemoveNode(node.id)
       setModelInput((prev) => {
@@ -1818,10 +1891,15 @@ export default function GithubGraphOverlay() {
         mode: 'hard',
         push: true,
       })
-      noteMutationOutcome(result.message, result.ok, {
-        type: 'rollback',
-        branch: node.name,
-      })
+      noteMutationOutcome(
+        result.message,
+        result.ok,
+        {
+          type: 'rollback',
+          branch: node.name,
+        },
+        result.code,
+      )
       if (!result.ok) return
       await reload({ soft: true })
     } catch (error) {
@@ -1853,10 +1931,15 @@ export default function GithubGraphOverlay() {
         project.projectId,
         node.name,
       )
-      noteMutationOutcome(result.message, result.ok, {
-        type: 'push',
-        branch: node.name,
-      })
+      noteMutationOutcome(
+        result.message,
+        result.ok,
+        {
+          type: 'push',
+          branch: node.name,
+        },
+        result.code,
+      )
       if (result.ok) await reload({ soft: true })
     } catch (error) {
       const text =
@@ -1880,10 +1963,15 @@ export default function GithubGraphOverlay() {
         project.projectId,
         node.name,
       )
-      noteMutationOutcome(result.message, result.ok, {
-        type: 'pull',
-        branch: node.name,
-      })
+      noteMutationOutcome(
+        result.message,
+        result.ok,
+        {
+          type: 'pull',
+          branch: node.name,
+        },
+        result.code,
+      )
       if (result.ok) await reload({ soft: true })
     } catch (error) {
       const text =
@@ -1959,10 +2047,15 @@ export default function GithubGraphOverlay() {
         sha,
         push: true,
       })
-      noteMutationOutcome(result.message, result.ok, {
-        type: 'revert',
-        sha,
-      })
+      noteMutationOutcome(
+        result.message,
+        result.ok,
+        {
+          type: 'revert',
+          sha,
+        },
+        result.code,
+      )
       if (result.ok) await reload({ soft: true })
     } catch (error) {
       const text =
@@ -1982,49 +2075,11 @@ export default function GithubGraphOverlay() {
       label={ts('chat.githubGraph.title')}
     >
       <div className={styles.main}>
-        <header className={styles.header}>
-          <div className={styles.headerLeft}>
-            <div className={styles.titleBlock}>
-              <h2 className={styles.title}>{ts('chat.githubGraph.title')}</h2>
-              <div className={styles.subtitle}>
-                {model
-                  ? `${model.repoLabel}${model.currentBranch ? ` · ${model.currentBranch}` : ''}`
-                  : project?.displayName || project?.projectId || '—'}
-              </div>
-            </div>
-            {model ? (
-              <div className={styles.statusRow}>
-                {model.currentBranch ? (
-                  <span className={`${styles.chip} ${styles.chipCurrent}`}>
-                    <GitBranch size={10} strokeWidth={2} aria-hidden />
-                    {model.currentBranch}
-                  </span>
-                ) : null}
-                <span
-                  className={`${styles.chip}${model.dirty ? ` ${styles.chipDirty}` : ` ${styles.chipClean}`}`}
-                >
-                  {model.dirty
-                    ? ts('chat.githubGraph.statusDirty')
-                    : ts('chat.githubGraph.statusClean')}
-                </span>
-                {mutating ? (
-                  <span className={`${styles.chip} ${styles.chipBusy}`}>
-                    {ts('chat.githubGraph.syncing')}
-                  </span>
-                ) : null}
-                {githubConnected === true ? (
-                  <span className={`${styles.chip} ${styles.chipClean}`}>
-                    {ts('chat.githubGraph.githubConnected')}
-                  </span>
-                ) : githubConnected === false ? (
-                  <span className={`${styles.chip} ${styles.chipDirty}`}>
-                    {ts('chat.githubGraph.githubDisconnected')}
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          <div className={styles.headerActions}>
+        <header
+          className={headerStyles.chrome}
+          data-graph-overlay-chrome=""
+        >
+          <div className={headerStyles.leading}>
             <nav className={styles.breadcrumb} aria-label={ts('chat.githubGraph.breadcrumbLabel')}>
               {parentGithubGraphMode(activeMode, historyScope) ? (
                 <button
@@ -2073,6 +2128,49 @@ export default function GithubGraphOverlay() {
                 </>
               ) : null}
             </nav>
+          </div>
+          <GraphOverlayHeaderTitle label={ts('chat.githubGraph.title')}>
+            <div className={styles.titleBlock}>
+              <h2 className={styles.title}>{ts('chat.githubGraph.title')}</h2>
+              <div className={styles.subtitle}>
+                {model
+                  ? `${model.repoLabel}${model.currentBranch ? ` · ${model.currentBranch}` : ''}`
+                  : project?.displayName || project?.projectId || '—'}
+              </div>
+            </div>
+            {model ? (
+              <div className={styles.statusRow}>
+                {model.currentBranch ? (
+                  <span className={`${styles.chip} ${styles.chipCurrent}`}>
+                    <GitBranch size={10} strokeWidth={2} aria-hidden />
+                    {model.currentBranch}
+                  </span>
+                ) : null}
+                <span
+                  className={`${styles.chip}${model.dirty ? ` ${styles.chipDirty}` : ` ${styles.chipClean}`}`}
+                >
+                  {model.dirty
+                    ? ts('chat.githubGraph.statusDirty')
+                    : ts('chat.githubGraph.statusClean')}
+                </span>
+                {mutating ? (
+                  <span className={`${styles.chip} ${styles.chipBusy}`}>
+                    {ts('chat.githubGraph.syncing')}
+                  </span>
+                ) : null}
+                {githubConnected === true ? (
+                  <span className={`${styles.chip} ${styles.chipClean}`}>
+                    {ts('chat.githubGraph.githubConnected')}
+                  </span>
+                ) : githubConnected === false ? (
+                  <span className={`${styles.chip} ${styles.chipDirty}`}>
+                    {ts('chat.githubGraph.githubDisconnected')}
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+          </GraphOverlayHeaderTitle>
+          <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
             {activeMode === 'partition' ? (
               <button
                 type="button"
@@ -2158,9 +2256,11 @@ export default function GithubGraphOverlay() {
               className={styles.bannerAction}
               disabled={busy}
               onClick={() =>
-                startAgentRecovery(ts('chat.githubGraph.dirtyBlocked'), {
-                  type: 'none',
-                })
+                startAgentRecovery(
+                  ts('chat.githubGraph.dirtyBlocked'),
+                  { type: 'none' },
+                  { kind: 'working-tree-dirty' },
+                )
               }
             >
               {ts('chat.githubGraph.agentRecoveryCta')}

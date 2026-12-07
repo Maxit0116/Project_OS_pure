@@ -7,6 +7,8 @@ import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import AgentFlowPanel from './AgentFlowPanel'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './AgentFlowOverlay.module.css'
 
 export default function AgentFlowOverlay() {
@@ -51,16 +53,24 @@ export default function AgentFlowOverlay() {
         data-tour="agent-flow"
         data-agent-flow-active-run={activeRunId ?? ''}
       >
-        <div className={styles.toolbar}>
-          <button
-            type="button"
-            className={styles.closeButton}
-            aria-label={ts('agentFlow.close')}
-            title={ts('agentFlow.close')}
-            onClick={closeAgentFlow}
-          >
-            <X size={16} aria-hidden />
-          </button>
+        <div
+          className={`${headerStyles.chrome} ${styles.toolbar}`}
+          data-graph-overlay-chrome=""
+        >
+          <GraphOverlayHeaderTitle label={ts('agentFlow.title')}>
+            <span className={styles.toolbarTitle}>{ts('agentFlow.title')}</span>
+          </GraphOverlayHeaderTitle>
+          <div className={headerStyles.trailing}>
+            <button
+              type="button"
+              className={styles.closeButton}
+              aria-label={ts('agentFlow.close')}
+              title={ts('agentFlow.close')}
+              onClick={closeAgentFlow}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </div>
         </div>
         <div className={styles.body}>
           <AgentFlowPanel

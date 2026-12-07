@@ -40,6 +40,7 @@ import { createOverlayComposerRepoOpsHost } from '../components/SpatialComposeHu
 import { syncComposeSubagentsToPool } from '../components/AgentFlow/AgentPool/syncComposeSubagents'
 import ComposerModeSwitch from '../components/ChatPanel/composer/ComposerModeSwitch'
 import ComposerModelThinkingMenu from '../components/ChatPanel/composer/ComposerModelThinkingMenu'
+import { handleComposerReactKeyDown } from '../components/ChatPanel/composer/composerKeyboard'
 import { useComposePromptVoice } from '../components/ChatPanel/composer/useComposePromptVoice'
 import {
   VoiceInputDock,
@@ -527,8 +528,23 @@ export function OverlayApp() {
     })
     const railDisp = bridge.labDesktop?.onRailPresent?.((payload) => {
       if (payload.active) {
-        // Lab rail without an active capture session → no dim / Exit / stencil chrome.
-        setLabRailOnly((prev) => prev || displayBoundsRef.current == null)
+        if (payload.captureActive) {
+          // Real Spatial Pin session + Lab rail coexist — keep capture chrome.
+          setLabRailOnly(false)
+          return
+        }
+        // Lab-rail-only (or stale soft-hide chrome). Never keep Exit/dim when
+        // main says capture is not active — old guard used displayBounds and
+        // left a stuck screenshot UI after presentRail raised opacity.
+        setLabRailOnly(true)
+        setDisplayBounds(null)
+        displayBoundsRef.current = null
+        setRegions([])
+        setDraftRect(null)
+        setPointer({ kind: 'idle' })
+        setLibraryOpen(false)
+        setLibraryRevealed(false)
+        setSavePromptOpen(false)
       } else {
         setLabRailOnly(false)
       }
@@ -542,6 +558,7 @@ export function OverlayApp() {
       setPointer({ kind: 'idle' })
       setLibraryOpen(false)
       setLibraryRevealed(false)
+      setSavePromptOpen(false)
     })
     void refreshContext()
     // Re-request beginCapture in case main emitted before this listener attached.
@@ -901,7 +918,12 @@ export function OverlayApp() {
           'checkoutWorkspaceBranch',
           projectId,
           branch,
-        )) as { ok: boolean; message: string; branch?: string | null }
+        )) as {
+          ok: boolean
+          message: string
+          branch?: string | null
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       createBranch: async (input) => {
         if (!projectId || !window.projectOS) {
@@ -916,7 +938,12 @@ export function OverlayApp() {
             checkout: input.checkout !== false,
             push: false,
           },
-        )) as { ok: boolean; message: string; branch?: string | null }
+        )) as {
+          ok: boolean
+          message: string
+          branch?: string | null
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       pushBranch: async (branch) => {
         if (!projectId || !window.projectOS) {
@@ -926,7 +953,12 @@ export function OverlayApp() {
           'pushWorkspaceBranch',
           projectId,
           branch,
-        )) as { ok: boolean; message: string; branch?: string | null }
+        )) as {
+          ok: boolean
+          message: string
+          branch?: string | null
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       pullBranch: async (branch) => {
         if (!projectId || !window.projectOS) {
@@ -936,7 +968,12 @@ export function OverlayApp() {
           'pullWorkspaceBranch',
           projectId,
           branch,
-        )) as { ok: boolean; message: string; branch?: string | null }
+        )) as {
+          ok: boolean
+          message: string
+          branch?: string | null
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       fetchGit: async () => {
         if (!projectId || !window.projectOS) {
@@ -945,7 +982,11 @@ export function OverlayApp() {
         return (await window.projectOS.invoke(
           'fetchWorkspaceGit',
           projectId,
-        )) as { ok: boolean; message: string }
+        )) as {
+          ok: boolean
+          message: string
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       listPullRequests: async () => {
         if (!projectId || !window.projectOS) {
@@ -2986,13 +3027,31 @@ export function OverlayApp() {
                         composeVoice.cancelVoice()
                         return
                       }
-                      if (
-                        (event.metaKey || event.ctrlKey) &&
-                        event.key === 'Enter'
-                      ) {
-                        event.preventDefault()
-                        void onSubmitArrow(region.id, arrow.id)
-                      }
+                      const textarea = event.currentTarget
+                      const promptValue =
+                        region.arrows.find((item) => item.id === arrow.id)?.prompt ?? ''
+                      handleComposerReactKeyDown(event, {
+                        canSend: Boolean(promptValue.trim()),
+                        onSend: () => {
+                          void onSubmitArrow(region.id, arrow.id)
+                        },
+                        getValue: () =>
+                          region.arrows.find((item) => item.id === arrow.id)?.prompt ?? '',
+                        setValue: (next, cursor) => {
+                          updateRegion(region.id, (r) => ({
+                            ...r,
+                            arrows: r.arrows.map((a) =>
+                              a.id === arrow.id ? { ...a, prompt: next } : a,
+                            ),
+                          }))
+                          composeVoice.syncBaseFromExternalText(next)
+                          requestAnimationFrame(() => {
+                            textarea.selectionStart = cursor
+                            textarea.selectionEnd = cursor
+                          })
+                        },
+                        getTextarea: () => textarea,
+                      })
                     }}
                   />
                   {placementsForArrow(region, arrow.id).length > 0 ? (

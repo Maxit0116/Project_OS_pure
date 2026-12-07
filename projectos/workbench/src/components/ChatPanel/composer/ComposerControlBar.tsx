@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Route, Square } from 'lucide-react'
+import { Route } from 'lucide-react'
 import type { AgentDefinition } from '@contracts/index'
 import { useWorkbenchStore, type ChatMode } from '../../../state/workbenchStore'
 import { useI18n } from '../../../i18n'
@@ -7,6 +7,7 @@ import Chip from '../../ui/Chip'
 import { VoiceInputDock } from '../VoiceInputControls'
 import ComposerModeSwitch from './ComposerModeSwitch'
 import ComposerModelThinkingMenu from './ComposerModelThinkingMenu'
+import ComposerSendStopButton from './ComposerSendStopButton'
 import ContextUsageRing from './ContextUsageRing'
 import type { ContextUsageMetrics } from './contextUsageMetrics'
 import styles from './ComposerControlBar.module.css'
@@ -216,27 +217,12 @@ export default function ComposerControlBar({
           label={ts('context.usageRingLabel', { percent: usageMetrics.percentFull })}
         />
         <VoiceInputDock {...voice} inline />
-        {stopVisible ? (
-          <button
-            type="button"
-            className={styles.iconAction}
-            onClick={() => onStop?.()}
-            aria-label={ts('chat.stop')}
-            title={ts('chat.stop')}
-          >
-            <Square size={14} fill="currentColor" aria-hidden />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className={`${styles.iconAction} ${styles.sendAction}`}
-            disabled={submitDisabled || modelSelectionPending}
-            aria-label={ts('common.send')}
-            title={ts('common.send')}
-          >
-            <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
-          </button>
-        )}
+        <ComposerSendStopButton
+          stopVisible={stopVisible}
+          onStop={onStop}
+          sendDisabled={submitDisabled || modelSelectionPending}
+          submitType="submit"
+        />
       </div>
     </div>
   )

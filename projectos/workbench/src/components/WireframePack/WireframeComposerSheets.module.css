@@ -1,0 +1,231 @@
+.sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.empty,
+.hint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+}
+
+.filterRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.filterLabel {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+}
+
+.filterSelect {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-xs);
+}
+
+.filterSelect:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.addRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.addField {
+  flex: 1;
+  min-width: 0;
+}
+
+.gapList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gapItem {
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  padding: 6px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-elevated);
+}
+
+.gapItem strong {
+  display: block;
+  color: var(--tech-text-primary);
+  margin-bottom: 2px;
+}
+
+.gapMeta {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--tech-text-muted);
+}
+
+.gapActions,
+.buttonRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.cluster {
+  position: relative;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.divider {
+  display: inline-block;
+  width: 1px;
+  height: 20px;
+  background: var(--tech-border);
+  flex-shrink: 0;
+}
+
+.segment {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--tech-bg-elevated);
+}
+
+.segmentBtn {
+  margin: 0;
+  padding: 4px 10px;
+  border: 0;
+  border-right: 1px solid var(--tech-border);
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+}
+
+.segmentBtn:last-child {
+  border-right: 0;
+}
+
+.segmentBtn:hover {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+}
+
+.segmentBtnActive {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+  font-weight: 600;
+  box-shadow: inset 0 -1px 0 var(--tech-accent);
+}
+
+.segmentBtn:focus-visible,
+.splitActionChevron:focus-visible,
+.menuItem:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.splitAction {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.splitActionMain {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+
+.splitActionChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--tech-border);
+  border-left: 0;
+  border-radius: 0 6px 6px 0;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.splitActionChevron:hover:not(:disabled) {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+}
+
+.splitActionChevron:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 40;
+  min-width: 148px;
+  padding: 4px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+}
+
+.menuItem {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-xs);
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover:not(:disabled) {
+  background: var(--tech-bg-muted);
+}
+
+.menuItem:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

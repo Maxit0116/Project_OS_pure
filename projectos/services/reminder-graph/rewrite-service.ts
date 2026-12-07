@@ -94,7 +94,12 @@ export function getOrSeedReminderTimeline(
   workspaceRoot: string,
 ): ReminderTimelineDocument {
   const current = readReminderTimeline(workspaceRoot);
-  if (current.items.length > 0) {
+  const hasContent =
+    current.items.length > 0 ||
+    (current.sessions?.length ?? 0) > 0 ||
+    (current.memos?.length ?? 0) > 0 ||
+    Boolean(current.lastSyncedAt);
+  if (hasContent) {
     const withDue = applyDueMilestoneStatuses(current);
     if (withDue !== current) {
       return writeReminderTimeline(workspaceRoot, withDue);
@@ -292,6 +297,7 @@ export async function sendReminderAuthoringTurn(
     kind: "milestone",
     title: String(title).slice(0, 160),
     summary: request.prompt.slice(0, 240),
+    checklist: [],
     phaseIndex: maxPhase + 1,
     manualOrder: 0,
     targetDate: dateMatch?.[1] ?? null,

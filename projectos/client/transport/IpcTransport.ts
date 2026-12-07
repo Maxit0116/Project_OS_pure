@@ -2470,6 +2470,20 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("setReminderComposerMode", projectId, mode);
   }
 
+  applyReminderDayMutation(
+    projectId: string,
+    mutation: import("../../contracts/reminder-graph.js").ReminderDayMutation,
+  ): Promise<import("../../contracts/reminder-graph.js").ReminderTimelineDocument> {
+    return this.invoke("applyReminderDayMutation", projectId, mutation);
+  }
+
+  getReminderSourceExcerpt(
+    projectId: string,
+    request: import("../../contracts/reminder-graph.js").ReminderSourceExcerptRequest,
+  ): Promise<import("../../contracts/reminder-graph.js").ReminderSourceExcerptResult> {
+    return this.invoke("getReminderSourceExcerpt", projectId, request);
+  }
+
   initMapArtifactStack(
     projectId: string,
     artifactId: string,

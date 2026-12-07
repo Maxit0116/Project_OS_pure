@@ -14,6 +14,11 @@ export const DiagramVisualTypeHintSchema = z.enum([
 ]);
 export type DiagramVisualTypeHint = z.infer<typeof DiagramVisualTypeHintSchema>;
 
+/**
+ * Persisted style id. Runtime always applies the unified Project OS tech guide
+ * (`project-os-tech`); other enum values remain for older artifacts/API clients
+ * and are coerced to the unified skin.
+ */
 export const DiagramStyleProfileKindSchema = z.enum([
   "project-os-tech",
   "default",

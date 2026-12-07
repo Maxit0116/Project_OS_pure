@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,14 +9,17 @@ import {
 import {
   chooseDiagramStyle,
   copyDiagramNotes,
+  ensureUnifiedDiagramStyle,
   generateDiagramArtifact,
   getDiagramArtifact,
+  getDiagramIndex,
   listDiagramArtifacts,
   readDiagramNotes,
   writeDiagramNotes,
   writeMinimalDiagramSkillPack,
 } from "./index.js";
 import { diagramSkillDir } from "./paths.js";
+import { UNIFIED_DIAGRAM_STYLE_PROFILE } from "./unified-style-guide.js";
 
 describe("diagram-graph intent", () => {
   it("routes descriptive diagram asks", () => {
@@ -45,11 +48,10 @@ describe("diagram-graph store + generate", () => {
     }
   });
 
-  it("persists sample diagrams after style choice", async () => {
+  it("auto-applies unified Project OS style and persists sample diagrams", async () => {
     const root = mkdtempSync(join(tmpdir(), "projectos-diagram-"));
     roots.push(root);
     writeMinimalDiagramSkillPack(diagramSkillDir(root));
-    chooseDiagramStyle(root, { kind: "project-os-tech" });
 
     const artifact = await generateDiagramArtifact({
       workspaceRoot: root,
@@ -58,8 +60,32 @@ describe("diagram-graph store + generate", () => {
     });
 
     expect(artifact.html).toContain("<svg");
+    expect(artifact.styleProfile).toBe(UNIFIED_DIAGRAM_STYLE_PROFILE);
     expect(listDiagramArtifacts(root)).toHaveLength(1);
     expect(getDiagramArtifact(root, artifact.id)?.id).toBe(artifact.id);
+    const guide = readFileSync(
+      join(diagramSkillDir(root), "references", "style-guide.md"),
+      "utf8",
+    );
+    expect(guide).toContain("#181818");
+    expect(guide).toContain("No upstream brand residue");
+    expect(guide).not.toContain("#bf4520");
+    expect(getDiagramIndex(root).styleProfile).toBe(UNIFIED_DIAGRAM_STYLE_PROFILE);
+    expect(getDiagramIndex(root).styleProfileChosen).toBe(true);
+  });
+
+  it("coerces legacy style kinds to the unified Project OS skin", () => {
+    const root = mkdtempSync(join(tmpdir(), "projectos-diagram-"));
+    roots.push(root);
+    writeMinimalDiagramSkillPack(diagramSkillDir(root));
+    const index = chooseDiagramStyle(root, { kind: "default" });
+    expect(index.styleProfile).toBe(UNIFIED_DIAGRAM_STYLE_PROFILE);
+    expect(ensureUnifiedDiagramStyle(root).styleProfileChosen).toBe(true);
+    const skill = readFileSync(join(diagramSkillDir(root), "SKILL.md"), "utf8");
+    expect(skill).toContain("project-os-unified-style");
+    expect(existsSync(join(diagramSkillDir(root), "references", "style-guide.md"))).toBe(
+      true,
+    );
   });
 
   it("persists multi-block notes bound to a diagram", async () => {

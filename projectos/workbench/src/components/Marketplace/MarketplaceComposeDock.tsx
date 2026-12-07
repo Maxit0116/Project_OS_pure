@@ -1,13 +1,14 @@
 import { useRef, type KeyboardEvent } from 'react'
-import { ArrowUp, Bot } from 'lucide-react'
+import { Bot } from 'lucide-react'
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
 import { useI18n } from '../../i18n'
+import ComposerSendStopButton from '../ChatPanel/composer/ComposerSendStopButton'
+import { handleComposerReactKeyDown } from '../ChatPanel/composer/composerKeyboard'
 import { useComposePromptVoice } from '../ChatPanel/composer/useComposePromptVoice'
 import {
   VoiceInputDock,
   VoiceInputErrorBanner,
 } from '../ChatPanel/VoiceInputControls'
-import Button from '../ui/Button'
 import Chip from '../ui/Chip'
 import styles from './MarketplaceComposeDock.module.css'
 
@@ -17,6 +18,7 @@ export interface MarketplaceComposeDockProps {
   matching?: boolean
   onChange: (value: string) => void
   onSubmit: () => void
+  onStop?: () => void
 }
 
 /**
@@ -29,6 +31,7 @@ export default function MarketplaceComposeDock({
   matching = false,
   onChange,
   onSubmit,
+  onStop,
 }: MarketplaceComposeDockProps) {
   const { ts, locale } = useI18n()
   const textareaRef = useAutoResizeTextarea(value, 140)
@@ -37,6 +40,7 @@ export default function MarketplaceComposeDock({
   const onSubmitRef = useRef(onSubmit)
   onSubmitRef.current = onSubmit
   const canSend = !disabled && !matching && Boolean(value.trim())
+  const stopVisible = matching && Boolean(onStop)
 
   const composeVoice = useComposePromptVoice({
     locale,
@@ -48,6 +52,14 @@ export default function MarketplaceComposeDock({
       onSubmitRef.current()
     },
   })
+
+  const handleSend = () => {
+    if (!canSend) return
+    if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
+      composeVoice.stopVoice()
+    }
+    onSubmit()
+  }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
@@ -63,15 +75,23 @@ export default function MarketplaceComposeDock({
       composeVoice.dockProps.onMicToggle()
       return
     }
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault()
-      if (canSend) {
-        if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
-          composeVoice.stopVoice()
-        }
-        onSubmit()
-      }
-    }
+    handleComposerReactKeyDown(event, {
+      canSend,
+      stopVisible,
+      onSend: handleSend,
+      getValue: () => valueRef.current,
+      setValue: (next, cursor) => {
+        onChange(next)
+        composeVoice.syncBaseFromExternalText(next)
+        requestAnimationFrame(() => {
+          const el = textareaRef.current
+          if (!el) return
+          el.selectionStart = cursor
+          el.selectionEnd = cursor
+        })
+      },
+      getTextarea: () => textareaRef.current,
+    })
   }
 
   return (
@@ -91,7 +111,7 @@ export default function MarketplaceComposeDock({
               ref={textareaRef}
               className={styles.input}
               value={value}
-              disabled={disabled || matching}
+              disabled={disabled}
               placeholder={ts('chat.marketplace.composePlaceholder')}
               aria-label={ts('chat.marketplace.composeInput')}
               rows={2}
@@ -112,31 +132,17 @@ export default function MarketplaceComposeDock({
             </div>
             <div className={styles.rightCluster}>
               <VoiceInputDock {...composeVoice.dockProps} inline />
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                className={styles.sendButton}
-                disabled={!canSend}
-                aria-label={
+              <ComposerSendStopButton
+                stopVisible={stopVisible}
+                onStop={onStop}
+                sendDisabled={!canSend}
+                onSend={handleSend}
+                sendLabel={
                   matching
                     ? ts('chat.marketplace.composeMatching')
                     : ts('chat.marketplace.composeSubmit')
                 }
-                title={
-                  matching
-                    ? ts('chat.marketplace.composeMatching')
-                    : ts('chat.marketplace.composeSubmit')
-                }
-                onClick={() => {
-                  if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
-                    composeVoice.stopVoice()
-                  }
-                  onSubmit()
-                }}
-              >
-                <ArrowUp size={16} aria-hidden />
-              </Button>
+              />
             </div>
           </div>
         </div>

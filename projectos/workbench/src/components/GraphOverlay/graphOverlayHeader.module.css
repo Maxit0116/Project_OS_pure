@@ -1,0 +1,88 @@
+/*
+ * Shared center-overlay header — single compact row.
+ *
+ * StageRail collapsed hit strip is centered ~560×40 over the card top.
+ * Put interactive controls on the LEFT (and/or far RIGHT, outside that band).
+ * Put read-only title / status in the flexible middle (may overlap the band).
+ * Never grow to a second row — long text scrolls horizontally on hover.
+ */
+
+.chrome {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--tech-border);
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+
+/* Interactive cluster — prefer left edge (outside StageRail center band). */
+.leading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 62%;
+  min-width: 0;
+}
+
+/* Read-only identity — may sit under StageRail; scrolls when too long. */
+.title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  white-space: nowrap;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  scroll-behavior: smooth;
+}
+
+.title::-webkit-scrollbar {
+  height: 0;
+}
+
+.title:hover,
+.title:focus-within {
+  scrollbar-width: thin;
+}
+
+.title:hover::-webkit-scrollbar,
+.title:focus-within::-webkit-scrollbar {
+  height: 4px;
+}
+
+.title:hover::-webkit-scrollbar-thumb,
+.title:focus-within::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--tech-text-muted) 55%, transparent);
+  border-radius: 999px;
+}
+
+.titleText {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Interactive cluster — far right edge (usually outside StageRail band). */
+.trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title {
+    scroll-behavior: auto;
+  }
+}

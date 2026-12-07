@@ -363,6 +363,8 @@ export function buildDemoReminderTimeline(
 ): ReminderTimelineDocument {
   const mvpId = "milestone_mvp_acceptance";
   const v1Id = "milestone_v1_ship";
+  const today = nowIso.slice(0, 10);
+  const morningSessionId = "session_demo_morning";
   return normalizeTimeline({
     version: 1,
     composerMode: "ask",
@@ -374,14 +376,46 @@ export function buildDemoReminderTimeline(
       },
     ],
     pendingEditOffer: null,
+    sessions: [
+      {
+        id: morningSessionId,
+        date: today,
+        startTime: "09:00",
+        endTime: "12:00",
+        title: "上午并行开发",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
+        id: "session_demo_afternoon",
+        date: today,
+        startTime: "14:00",
+        endTime: "18:00",
+        title: "下午并行开发",
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+    memos: [
+      {
+        id: "memo_demo_scratch",
+        text: "试一下把 Reminder Graph 改成按工作时段组织",
+        done: false,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
     items: [
       {
         id: mvpId,
         kind: "milestone",
         title: "MVP 验收",
         summary: "All MVP-stage features accepted",
+        checklist: [],
         phaseIndex: 10,
         manualOrder: 0,
+        targetDate: today,
+        scheduledDate: today,
         milestoneStatus: "upcoming",
         dependsOn: [],
         binding: { type: "manual" },
@@ -405,10 +439,16 @@ export function buildDemoReminderTimeline(
         kind: "reminder",
         title: "Capability Marketplace 在全部 MVP 验收后开发",
         summary: "Deferred until MVP acceptance gate passes",
+        checklist: [
+          { id: "c1", text: "核对延期约束措辞", done: false },
+          { id: "c2", text: "确认依赖 MVP 门闩", done: true },
+        ],
         phaseIndex: 11,
         manualOrder: 0,
         reminderStatus: "parked",
         dependsOn: [mvpId],
+        sessionId: morningSessionId,
+        scheduledDate: today,
         sourceRefs: [
           {
             path: "docs/features/Capability-Marketplace-Dev-Plan.md",
@@ -425,10 +465,42 @@ export function buildDemoReminderTimeline(
         updatedAt: nowIso,
       },
       {
+        id: "reminder_day_parallel_ui",
+        kind: "reminder",
+        title: "Reminder Graph 日视图 / 工作时段",
+        summary: "Calendar + sessions + memo + detail drill",
+        checklist: [
+          { id: "d1", text: "左侧日历选日", done: true },
+          { id: "d2", text: "时段内并行任务", done: false },
+          { id: "d3", text: "详情 Markdown preview", done: false },
+        ],
+        phaseIndex: 12,
+        manualOrder: 1,
+        reminderStatus: "ready",
+        dependsOn: [],
+        sessionId: morningSessionId,
+        scheduledDate: today,
+        sourceRefs: [
+          {
+            path: "docs/features/Reminder-Graph-Dev-Plan.md",
+            heading: "UI / UX",
+            excerpt: "纵向 Timeline + Composer…",
+            updatedAt: nowIso,
+          },
+        ],
+        supersededSources: [],
+        userPinned: true,
+        locked: false,
+        featureIds: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      {
         id: v1Id,
         kind: "milestone",
         title: "v1 推向市场",
         summary: "Public v1 ship gate",
+        checklist: [],
         phaseIndex: 20,
         manualOrder: 0,
         targetDate: null,
@@ -448,6 +520,7 @@ export function buildDemoReminderTimeline(
         kind: "reminder",
         title: "Agent hard-gate 未到点功能（Stretch）",
         summary: "After Reminder Graph MVP + context injection",
+        checklist: [],
         phaseIndex: 21,
         manualOrder: 0,
         reminderStatus: "parked",

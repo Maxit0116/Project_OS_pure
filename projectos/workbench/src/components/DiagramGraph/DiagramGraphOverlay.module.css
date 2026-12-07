@@ -9,15 +9,6 @@
   background: var(--tech-bg-canvas);
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--tech-border);
-  flex-shrink: 0;
-}
-
 .title {
   margin: 0;
   font-size: var(--font-size-sm);
@@ -79,6 +70,8 @@
   min-width: 0;
   min-height: 0;
   flex: 1;
+  /* Allow composer tabs to step up over the stage edge. */
+  overflow: visible;
 }
 
 /* Stage + notebook only — composer stays full-width below (notebook must not eat prompt). */

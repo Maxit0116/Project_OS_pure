@@ -5,6 +5,7 @@ import { offlineKwsAssets } from './vite/offlineKwsAssets'
 import { offlineSpeechAssets } from './vite/offlineSpeechAssets'
 
 const nodeBrowserShim = path.resolve(__dirname, 'src/data/nodeBrowserShim.ts')
+const picomatchEsmShim = path.resolve(__dirname, 'src/shims/picomatchEsm.ts')
 
 export default defineConfig({
   plugins: [react(), offlineSpeechAssets(), offlineKwsAssets()],
@@ -31,6 +32,8 @@ export default defineConfig({
       'node:fs': nodeBrowserShim,
       'node:path': nodeBrowserShim,
       'node:os': nodeBrowserShim,
+      // CJS picomatch has no ESM default; @moeru/eventa (via @sherpaw/kws) needs one.
+      picomatch: picomatchEsmShim,
     },
   },
   server: {

@@ -37,6 +37,10 @@ import {
   pendingConfirmInputFromRecord,
   type PendingConfirmTarget,
 } from './sessionPendingConfirmation'
+import {
+  clearLeftPanelOverlaySnapshot,
+  syncLeftPanelWithOverlayTransition,
+} from './overlaySidebarFocus'
 
 const PERSIST_DEBOUNCE_MS = 500
 const TITLE_SUMMARIZE_DEBOUNCE_MS = 1500
@@ -88,6 +92,19 @@ let forkSessionInFlight = false
  * flag must not bump lastUpdatedAt (keeps parallel working-set order stable).
  */
 let activityDirty = false
+/**
+ * Bumped on intentional session navigation (switch / graph jump). A concurrent
+ * `createSession({ activate: true })` that started earlier must not steal Chat
+ * back to a fresh untitled empty shell after the jump has already landed.
+ */
+let sessionNavEpoch = 0
+/** Bumped only by `openSessionAtMessage` so rapid strip jumps supersede stale reveals. */
+let sessionJumpEpoch = 0
+
+function bumpSessionNavEpoch(): number {
+  sessionNavEpoch += 1
+  return sessionNavEpoch
+}
 
 /** Silent GC for empty shells — no toast; caller must ensure session is not active. */
 async function tryDeleteDisposableEmptySession(
@@ -437,13 +454,32 @@ function closeSettingsUnlessOverlay(overlay: CanvasOverlay) {
   useWorkbenchStore.setState({ settingsOpen: false, settingsFocusView: null })
 }
 
+function leftPanelApiForOverlayFocus() {
+  return {
+    getLeftPanelOpen: () => useWorkbenchStore.getState().leftPanelOpen,
+    setLeftPanelOpen: (open: boolean) => {
+      const wb = useWorkbenchStore.getState()
+      if (wb.leftPanelOpen === open) return
+      // Bypass setLeftPanelOpen so programmatic collapse/restore does not
+      // rewrite the overlay sidebar snapshot as a user override.
+      useWorkbenchStore.setState({ leftPanelOpen: open })
+      if (open && typeof window !== 'undefined') {
+        useWorkbenchStore.getState().reclampPanelLayout()
+      }
+    },
+  }
+}
+
 function setCanvasOverlayState(
   set: (partial: ReturnType<typeof overlayState> | Record<string, unknown>) => void,
   overlay: CanvasOverlay,
   extra?: Record<string, unknown>,
 ) {
+  // Action methods only — store is already created when this runs.
+  const previous = useChatSessionStore.getState().canvasOverlay
   set(extra ? { ...overlayState(overlay), ...extra } : overlayState(overlay))
   closeSettingsUnlessOverlay(overlay)
+  syncLeftPanelWithOverlayTransition(previous, overlay, leftPanelApiForOverlayFocus())
 }
 
 export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
@@ -476,6 +512,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       titleSummarizeTimer = null
     }
     clearPersistedCanvasOverlay()
+    // Project wipe — drop sidebar snapshot; do not resurrect the prior rail.
+    clearLeftPanelOverlaySnapshot()
     setCanvasOverlayState(set, 'none', {
       heads: [],
       pinnedIds: [],
@@ -502,9 +540,14 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   openSessionAtMessage: async (sessionId, messageId) => {
     const trimmed = messageId?.trim() ? messageId.trim() : null
     const sameSession = get().activeSessionId === sessionId
-    // Same session: travel from current scroll like Conversation Nav.
-    // Cross session: after load, sweep from the nearer transcript end.
+    // Same session: stay on this session — only scroll (Conversation Nav style).
+    // Cross session: switch once to the target, then sweep to the turn.
+    // Never create an intermediate untitled session on the way.
     const motion = trimmed && !sameSession ? 'sweep' : 'direct'
+    const jumpEpoch = ++sessionJumpEpoch
+    // Beat a concurrent blank-canvas createSession even when same-session
+    // switchSession early-returns without bumping nav.
+    bumpSessionNavEpoch()
     // Set before switch so ChatPanel suppresses auto-scroll-to-bottom while loading.
     set((state) => ({
       pendingRevealMessageId: trimmed,
@@ -514,6 +557,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     }))
     useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
     await get().switchSession(sessionId)
+    // A newer strip jump superseded this one — do not re-arm a stale reveal.
+    if (jumpEpoch !== sessionJumpEpoch) return
     // Bump again after the target transcript is applied so ChatPanel re-runs
     // reveal against the loaded messages (cross-session jumps).
     if (trimmed) {
@@ -767,6 +812,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 
     // Project open always lands on C4; overlays only after explicit user/run open.
     clearPersistedCanvasOverlay()
+    clearLeftPanelOverlaySnapshot()
     setCanvasOverlayState(set, 'none', { loading: true })
     try {
       let index = await client.getChatSessionIndex(project.projectId)
@@ -990,6 +1036,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       return
     }
 
+    bumpSessionNavEpoch()
+
     // Drop queued debounced persist so it cannot run mid-switch against a
     // mixed activeSessionId / workbench pairing.
     if (persistTimer) {
@@ -1047,6 +1095,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     }
     scheduledPersistSessionId = null
 
+    const navEpochAtStart = sessionNavEpoch
     const leavingId = get().activeSessionId
     await get().persistActiveSession()
 
@@ -1075,6 +1124,26 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     await client.upsertChatSession(project.projectId, record)
 
     let index = await client.getChatSessionIndex(project.projectId)
+    // Graph strip jump (or another switch) landed while we were creating —
+    // keep Chat on the navigated session; dispose this never-shown empty shell.
+    if (activate && navEpochAtStart !== sessionNavEpoch) {
+      set({
+        heads: index.heads,
+        pinnedIds: index.pinnedIds,
+        historyOpen: false,
+      })
+      const deleted = await tryDeleteDisposableEmptySession(
+        sessionId,
+        index.heads,
+        index.pinnedIds,
+      )
+      if (deleted) {
+        index = await client.getChatSessionIndex(project.projectId)
+        set({ heads: index.heads, pinnedIds: index.pinnedIds })
+      }
+      return sessionId
+    }
+
     if (activate) {
       // Activate before hydrate — same race window as switchSession.
       set({

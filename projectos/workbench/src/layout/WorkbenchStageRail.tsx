@@ -18,7 +18,10 @@ import { useChatSessionStore } from '../state/chatSessionStore'
 import { selectDiffReviewAttention } from '../state/pendingChangesDrawer'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import Button from '../components/ui/Button'
-import { STAGE_MANAGER_COLLAPSE_DELAY_MS } from './stageManagerHover'
+import {
+  isStageRailOverlayArmed,
+  STAGE_MANAGER_COLLAPSE_DELAY_MS,
+} from './stageManagerHover'
 import styles from './WorkbenchStageRail.module.css'
 
 /**
@@ -42,6 +45,19 @@ export default function WorkbenchStageRail() {
   const reminderGraphOpen = useChatSessionStore((s) => s.reminderGraphOpen)
   const marketplaceOpen = useChatSessionStore((s) => s.marketplaceOpen)
   const agentFlowOpen = useChatSessionStore((s) => s.agentFlowOpen)
+  const spatialCaptureOpen = useChatSessionStore((s) => s.spatialCaptureOpen)
+  const settingsOpen = useWorkbenchStore((s) => s.settingsOpen)
+  const overlayArmed = isStageRailOverlayArmed({
+    sessionGraphOpen,
+    loopGraphOpen,
+    githubGraphOpen,
+    diagramGraphOpen,
+    reminderGraphOpen,
+    marketplaceOpen,
+    agentFlowOpen,
+    spatialCaptureOpen,
+    settingsOpen,
+  })
   const toggleSessionGraph = useChatSessionStore((s) => s.toggleSessionGraph)
   const toggleLoopGraph = useChatSessionStore((s) => s.toggleLoopGraph)
   const toggleGithubGraph = useChatSessionStore((s) => s.toggleGithubGraph)
@@ -79,9 +95,12 @@ export default function WorkbenchStageRail() {
 
   return (
     <div
-      className={`${styles.host} ${revealed ? styles.revealed : ''}`}
+      className={`${styles.host}${revealed ? ` ${styles.revealed}` : ''}${
+        overlayArmed ? ` ${styles.overlayArmed}` : ''
+      }`}
       data-workbench-stage-rail=""
       data-revealed={revealed ? 'true' : 'false'}
+      data-overlay-armed={overlayArmed ? 'true' : 'false'}
     >
       <div
         className={styles.reach}

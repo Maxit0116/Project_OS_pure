@@ -14,7 +14,11 @@ import {
   type DiagramSkillPackStatus,
   type EnsureDiagramDesignSkillResult,
 } from "../../contracts/diagram-graph.js";
+import { ensureUnifiedDiagramStyle } from "./diagram-store.js";
 import { diagramSkillDir } from "./paths.js";
+import {
+  UNIFIED_DIAGRAM_STYLE_GUIDE,
+} from "./unified-style-guide.js";
 
 const UPSTREAM_TARBALL =
   "https://codeload.github.com/cathrynlavery/diagram-design/tar.gz/refs/heads/main";
@@ -137,7 +141,8 @@ export async function ensureDiagramDesignSkillPack(
 ): Promise<EnsureDiagramDesignSkillResult> {
   const current = skillStatus(options.workspaceRoot);
   if (current.installed && current.hasReferences) {
-    return { status: current, installedNow: false };
+    ensureUnifiedDiagramStyle(options.workspaceRoot);
+    return { status: skillStatus(options.workspaceRoot), installedNow: false };
   }
 
   const dest = diagramSkillDir(options.workspaceRoot);
@@ -146,6 +151,7 @@ export async function ensureDiagramDesignSkillPack(
   if (options.vendorRoot && existsSync(join(options.vendorRoot, "SKILL.md"))) {
     if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
     copyTree(options.vendorRoot, dest);
+    ensureUnifiedDiagramStyle(options.workspaceRoot);
     return { status: skillStatus(options.workspaceRoot), installedNow: true };
   }
 
@@ -157,6 +163,7 @@ export async function ensureDiagramDesignSkillPack(
 
   const fetchImpl = options.fetchImpl ?? fetch;
   await downloadSkillPack(dest, fetchImpl);
+  ensureUnifiedDiagramStyle(options.workspaceRoot);
   return { status: skillStatus(options.workspaceRoot), installedNow: true };
 }
 
@@ -186,7 +193,7 @@ Create one self-contained HTML file with inline SVG.
   );
   writeFileSync(
     join(destDir, "references", "style-guide.md"),
-    `# Style guide\n\npaper #181818\nink #ebebeb\naccent #ececec\n`,
+    `${UNIFIED_DIAGRAM_STYLE_GUIDE}\n`,
     "utf8",
   );
 }

@@ -110,4 +110,22 @@ describe('notificationCenterStore', () => {
     expect(active[0]?.body).toBe('new')
     expect(active[0]?.visionText).toBe('new vision')
   })
+
+  it('classifies on push and toggles starred', () => {
+    const id = useNotificationCenterStore.getState().pushNotification({
+      kind: 'decision',
+      title: 'Pick',
+      body: 'A or B',
+      destination: 'decisions',
+    })
+    const item = useNotificationCenterStore.getState().items.find((row) => row.id === id)
+    expect(item?.actionRequired).toBe(true)
+    expect(item?.valueDensity).toBe(3)
+    expect(item?.starred).toBeFalsy()
+
+    useNotificationCenterStore.getState().toggleStarred(id)
+    expect(useNotificationCenterStore.getState().items.find((row) => row.id === id)?.starred).toBe(
+      true,
+    )
+  })
 })

@@ -17,6 +17,7 @@ export {
   getWireframePack,
   generateWireframePack,
   updateWireframePackDraft,
+  persistWireframePackDraft,
   deleteWireframeScreen,
   freezeWireframePack,
   buildImplementAgainstPackBrief,
@@ -28,3 +29,9 @@ export {
   deleteWireframePack,
 } from "./pack-store.js";
 export { detectStructGaps, filterNewStructGaps } from "./detect-struct-gaps.js";
+export {
+  SAMPLE_WIREFRAME_PACK_ID,
+  buildSampleTeamBoardPack,
+  seedSampleWireframePack,
+} from "./seed-sample-pack.js";
+export type { SeedSampleWireframeResult } from "./seed-sample-pack.js";

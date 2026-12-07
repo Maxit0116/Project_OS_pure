@@ -16,6 +16,8 @@ import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
 import { useI18n } from '../../i18n'
 import { useLoopGraphStore } from '../../state/loopGraphStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import ComposerSendStopButton from '../ChatPanel/composer/ComposerSendStopButton'
+import { handleComposerReactKeyDown } from '../ChatPanel/composer/composerKeyboard'
 import { useComposePromptVoice } from '../ChatPanel/composer/useComposePromptVoice'
 import {
   VoiceInputDock,
@@ -23,7 +25,6 @@ import {
 } from '../ChatPanel/VoiceInputControls'
 import AgentDraftCard from '../AgentWorkforce/AgentDraftCard'
 import AgentActivityIndicator from '../ui/AgentActivityIndicator'
-import Button from '../ui/Button'
 import Chip from '../ui/Chip'
 import TextInput from '../ui/TextInput'
 import styles from './LoopGoalComposer.module.css'
@@ -50,6 +51,7 @@ export default function LoopGoalComposer() {
   const toggleComposerSheet = useLoopGraphStore((s) => s.toggleComposerSheet)
   const setComposerMode = useLoopGraphStore((s) => s.setComposerMode)
   const sendAuthoringTurn = useLoopGraphStore((s) => s.sendAuthoringTurn)
+  const cancelAuthoring = useLoopGraphStore((s) => s.cancelAuthoring)
   const answerGoalClarification = useLoopGraphStore((s) => s.answerGoalClarification)
   const cancelGoalClarification = useLoopGraphStore((s) => s.cancelGoalClarification)
   const confirmGoalContext = useLoopGraphStore((s) => s.confirmGoalContext)
@@ -74,6 +76,7 @@ export default function LoopGoalComposer() {
   const [modeMenuOpen, setModeMenuOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [draftBusy, setDraftBusy] = useState(false)
+  const draftEpochRef = useRef(0)
   const modeMenuRef = useRef<HTMLDivElement>(null)
   const settingsMenuRef = useRef<HTMLDivElement>(null)
   const textareaRef = useAutoResizeTextarea(composerDraft, 200)
@@ -144,15 +147,27 @@ export default function LoopGoalComposer() {
       if (currentMode === 'create_agent') {
         const text = (overrideText ?? useLoopGraphStore.getState().composerDraft).trim()
         if (!text) return
+        const epoch = ++draftEpochRef.current
         setDraftBusy(true)
         setComposerDraft('')
-        void submitCreateAgentPrompt(text, 'loop').finally(() => setDraftBusy(false))
+        void submitCreateAgentPrompt(text, 'loop').finally(() => {
+          if (draftEpochRef.current !== epoch) return
+          setDraftBusy(false)
+        })
         return
       }
       void sendAuthoringTurn()
     },
     [sendAuthoringTurn, setComposerDraft, submitCreateAgentPrompt],
   )
+
+  const onStop = useCallback(() => {
+    if (draftBusy) {
+      draftEpochRef.current += 1
+      setDraftBusy(false)
+    }
+    cancelAuthoring()
+  }, [cancelAuthoring, draftBusy])
 
   const composeVoice = useComposePromptVoice({
     locale,
@@ -186,11 +201,13 @@ export default function LoopGoalComposer() {
       : mode === 'create_agent'
         ? ts('workforce.createAgentMode')
         : ts('chat.loopGraph.modeEdit')
-  const submitDisabled =
-    authoringBusy ||
-    draftBusy ||
-    !composerDraft.trim() ||
-    (mode === 'ask' && needsClarification)
+  const stopVisible = authoringBusy || draftBusy
+  const canSend =
+    !authoringBusy &&
+    !draftBusy &&
+    Boolean(composerDraft.trim()) &&
+    !(mode === 'ask' && needsClarification)
+  const submitDisabled = !canSend
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
@@ -206,15 +223,28 @@ export default function LoopGoalComposer() {
       composeVoice.dockProps.onMicToggle()
       return
     }
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault()
-      if (!submitDisabled) {
+    handleComposerReactKeyDown(event, {
+      canSend,
+      stopVisible,
+      onSend: () => {
         if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
           composeVoice.stopVoice()
         }
         onSend()
-      }
-    }
+      },
+      getValue: () => useLoopGraphStore.getState().composerDraft,
+      setValue: (next, cursor) => {
+        setComposerDraft(next)
+        composeVoice.syncBaseFromExternalText(next)
+        requestAnimationFrame(() => {
+          const el = textareaRef.current
+          if (!el) return
+          el.selectionStart = cursor
+          el.selectionEnd = cursor
+        })
+      },
+      getTextarea: () => textareaRef.current,
+    })
   }
 
   const submitClarifications = () => {
@@ -286,7 +316,86 @@ export default function LoopGoalComposer() {
       data-loop-goal-composer=""
       data-loop-composer-prompt={composerPromptOpen ? 'open' : 'collapsed'}
     >
-      <div className={styles.bookmarkStack}>
+      <div className={styles.composerDock}>
+        <div
+          className={styles.bookmarkTabs}
+          role="tablist"
+          aria-label={ts('chat.loopGraph.composerSheets')}
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={flowOpen}
+            className={`${styles.bookmarkTab} ${flowOpen ? styles.bookmarkTabActive : ''} ${
+              authoringBusy || trace?.status === 'running' ? styles.bookmarkTabBusy : ''
+            }`}
+            onClick={() => toggleComposerSheet('flow')}
+          >
+            <ChevronUp
+              size={11}
+              aria-hidden
+              className={flowOpen ? styles.bookmarkChevronOpen : undefined}
+            />
+            {ts('chat.loopGraph.agentFlowSheet')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={contextOpen}
+            className={`${styles.bookmarkTab} ${contextOpen ? styles.bookmarkTabActive : ''}`}
+            onClick={() => toggleComposerSheet('context')}
+          >
+            <ChevronUp
+              size={11}
+              aria-hidden
+              className={contextOpen ? styles.bookmarkChevronOpen : undefined}
+            />
+            {ts('chat.loopGraph.goalContextSheet')}
+          </button>
+          {needsClarification ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={clarifyOpen}
+              className={`${styles.bookmarkTab} ${clarifyOpen ? styles.bookmarkTabActive : ''} ${
+                styles.bookmarkTabAttention
+              }`}
+              onClick={() => toggleComposerSheet('clarify')}
+            >
+              <ChevronUp
+                size={11}
+                aria-hidden
+                className={clarifyOpen ? styles.bookmarkChevronOpen : undefined}
+              />
+              {ts('chat.loopGraph.clarifySheet')}
+            </button>
+          ) : null}
+          {authoringFocus && focusLabel ? (
+            <div
+              className={styles.focusChip}
+              data-loop-authoring-focus={authoringFocus.type}
+              data-testid="loop-authoring-focus-chip"
+            >
+              <span className={styles.focusChipLabel}>
+                {authoringFocus.type === 'node'
+                  ? ts('chat.loopGraph.focusEditingNode', { title: focusLabel })
+                  : ts('chat.loopGraph.focusEditingEdge', { title: focusLabel })}
+              </span>
+              <button
+                type="button"
+                className={styles.focusChipClear}
+                aria-label={ts('chat.loopGraph.clearAuthoringFocus')}
+                title={ts('chat.loopGraph.clearAuthoringFocus')}
+                disabled={authoringBusy}
+                onClick={() => clearAuthoringFocus()}
+              >
+                <X size={12} aria-hidden />
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        <div className={styles.dockBody}>
         {flowOpen ? (
           <div
             className={styles.sheetCard}
@@ -428,85 +537,6 @@ export default function LoopGoalComposer() {
             </div>
           </div>
         ) : null}
-
-        <div
-          className={styles.bookmarkTabs}
-          role="tablist"
-          aria-label={ts('chat.loopGraph.composerSheets')}
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={flowOpen}
-            className={`${styles.bookmarkTab} ${flowOpen ? styles.bookmarkTabActive : ''} ${
-              authoringBusy || trace?.status === 'running' ? styles.bookmarkTabBusy : ''
-            }`}
-            onClick={() => toggleComposerSheet('flow')}
-          >
-            <ChevronUp
-              size={11}
-              aria-hidden
-              className={flowOpen ? styles.bookmarkChevronOpen : undefined}
-            />
-            {ts('chat.loopGraph.agentFlowSheet')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={contextOpen}
-            className={`${styles.bookmarkTab} ${contextOpen ? styles.bookmarkTabActive : ''}`}
-            onClick={() => toggleComposerSheet('context')}
-          >
-            <ChevronUp
-              size={11}
-              aria-hidden
-              className={contextOpen ? styles.bookmarkChevronOpen : undefined}
-            />
-            {ts('chat.loopGraph.goalContextSheet')}
-          </button>
-          {needsClarification ? (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={clarifyOpen}
-              className={`${styles.bookmarkTab} ${clarifyOpen ? styles.bookmarkTabActive : ''} ${
-                styles.bookmarkTabAttention
-              }`}
-              onClick={() => toggleComposerSheet('clarify')}
-            >
-              <ChevronUp
-                size={11}
-                aria-hidden
-                className={clarifyOpen ? styles.bookmarkChevronOpen : undefined}
-              />
-              {ts('chat.loopGraph.clarifySheet')}
-            </button>
-          ) : null}
-          {authoringFocus && focusLabel ? (
-            <div
-              className={styles.focusChip}
-              data-loop-authoring-focus={authoringFocus.type}
-              data-testid="loop-authoring-focus-chip"
-            >
-              <span className={styles.focusChipLabel}>
-                {authoringFocus.type === 'node'
-                  ? ts('chat.loopGraph.focusEditingNode', { title: focusLabel })
-                  : ts('chat.loopGraph.focusEditingEdge', { title: focusLabel })}
-              </span>
-              <button
-                type="button"
-                className={styles.focusChipClear}
-                aria-label={ts('chat.loopGraph.clearAuthoringFocus')}
-                title={ts('chat.loopGraph.clearAuthoringFocus')}
-                disabled={authoringBusy}
-                onClick={() => clearAuthoringFocus()}
-              >
-                <X size={12} aria-hidden />
-              </button>
-            </div>
-          ) : null}
-        </div>
-      </div>
 
       {offer ? (
         <div
@@ -684,7 +714,7 @@ export default function LoopGoalComposer() {
                         ? ts('chat.loopGraph.editEdgePlaceholder')
                         : ts('chat.loopGraph.editPlaceholder')
               }
-              disabled={authoringBusy || draftBusy || (mode === 'ask' && needsClarification)}
+              disabled={mode === 'ask' && needsClarification}
               onChange={(event) => {
                 const value = event.target.value
                 setComposerDraft(value)
@@ -704,7 +734,7 @@ export default function LoopGoalComposer() {
                   aria-expanded={modeMenuOpen}
                   aria-haspopup="listbox"
                   aria-label={ts('chat.loopGraph.composerModes')}
-                  disabled={authoringBusy}
+                  disabled={authoringBusy || draftBusy}
                   onClick={() => {
                     setSettingsOpen(false)
                     setModeMenuOpen((open) => !open)
@@ -846,19 +876,18 @@ export default function LoopGoalComposer() {
                 <span>{ts('chat.loopGraph.redoDraft')}</span>
               </button>
               <VoiceInputDock {...composeVoice.dockProps} inline />
-              <Button
-                type="button"
-                size="sm"
-                disabled={submitDisabled}
-                onClick={() => {
+              <ComposerSendStopButton
+                stopVisible={stopVisible}
+                onStop={onStop}
+                sendDisabled={submitDisabled}
+                sendLabel={ts('chat.loopGraph.send')}
+                onSend={() => {
                   if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
                     composeVoice.stopVoice()
                   }
                   onSend()
                 }}
-              >
-                {ts('chat.loopGraph.send')}
-              </Button>
+              />
             </div>
           </div>
         </div>
@@ -870,6 +899,8 @@ export default function LoopGoalComposer() {
             })}
           </span>
         ) : null}
+      </div>
+        </div>
       </div>
     </div>
   )

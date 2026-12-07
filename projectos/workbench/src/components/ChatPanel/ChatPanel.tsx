@@ -1020,6 +1020,14 @@ export default function ChatPanel() {
             }
             stopVisible={agentStopVisible}
             onStop={() => void stopAgentRun()}
+            onSubmit={() => {
+              if (isRecording || isTranscribing) stopVoice()
+              if (createAgentComposerActive) {
+                if (composerDraft.text.trim()) void sendPrompt(composerDraft)
+                return
+              }
+              if (composerDraft.text.trim() && canSubmit) void sendPrompt(composerDraft)
+            }}
             routeVisible={routeEnabled}
             routeDisabled={
               !composerDraft.text.trim() ||
@@ -1078,18 +1086,6 @@ export default function ChatPanel() {
               if (event.key === 'Tab' && event.shiftKey) {
                 event.preventDefault()
                 void setChatMode(cycleChatMode(chatMode))
-                return
-              }
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                event.preventDefault()
-                if (isRecording) stopVoice()
-                if (
-                  composerDraft.text.trim() &&
-                  !refineLoading &&
-                  (createAgentComposerActive || canSubmit)
-                ) {
-                  void sendPrompt(composerDraft)
-                }
               }
             }}
           />

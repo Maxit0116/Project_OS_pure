@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import { Mic, MicOff, Square, X } from 'lucide-react'
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
 import { useI18n } from '../../i18n'
+import ComposerSendStopButton from '../ChatPanel/composer/ComposerSendStopButton'
+import { handleComposerReactKeyDown } from '../ChatPanel/composer/composerKeyboard'
 import { useLocalWhisperStatus } from '../ChatPanel/voice/useLocalWhisperStatus'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
 import {
@@ -288,11 +290,22 @@ export default function VoiceAssistantOverlay() {
             rows={1}
             onChange={(event) => setComposerDraft(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey) {
-                event.preventDefault()
-                primaryComposerAction()
-              }
-              // Shift+Enter inserts a newline (default textarea behavior — no preventDefault needed)
+              handleComposerReactKeyDown(event, {
+                canSend: !busy && Boolean(composerDraft.trim()),
+                stopVisible: busy,
+                onSend: primaryComposerAction,
+                getValue: () => useVoiceAssistantStore.getState().composerDraft,
+                setValue: (next, cursor) => {
+                  setComposerDraft(next)
+                  requestAnimationFrame(() => {
+                    const el = textareaRef.current
+                    if (!el) return
+                    el.selectionStart = cursor
+                    el.selectionEnd = cursor
+                  })
+                },
+                getTextarea: () => textareaRef.current,
+              })
             }}
           />
           <Button
@@ -303,14 +316,13 @@ export default function VoiceAssistantOverlay() {
           >
             {ts('voiceAssistant.imDone')}
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={busy || !composerDraft.trim()}
-            onClick={primaryComposerAction}
-          >
-            {composerButtonLabel}
-          </Button>
+          <ComposerSendStopButton
+            stopVisible={busy}
+            onStop={() => useVoiceAssistantStore.getState().cancelInFlight()}
+            sendDisabled={busy || !composerDraft.trim()}
+            onSend={primaryComposerAction}
+            sendLabel={composerButtonLabel}
+          />
         </div>
 
         <div className={styles.footer}>

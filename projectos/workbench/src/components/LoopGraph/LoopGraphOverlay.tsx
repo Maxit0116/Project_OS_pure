@@ -182,6 +182,8 @@ import {
   setWorldDomPositions,
   setWorldWorkGroupDomPosition,
 } from './loopGraphDragDom'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './LoopGraphOverlay.module.css'
 
 const DEFAULT_VIEWPORT: LoopGraphViewport = { x: 32, y: 32, scale: 1 }
@@ -1588,18 +1590,11 @@ export default function LoopGraphOverlay() {
         }}
       />
       <div className={styles.main}>
-        <header className={styles.header}>
-          <div className={styles.headerLeft}>
-            <input
-              className={styles.title}
-              value={document?.title ?? ts('chat.loopGraph.title')}
-              aria-label={ts('chat.loopGraph.rename')}
-              disabled={!document}
-              onChange={(event) => {
-                if (!document) return
-                updateDraft(document.draft, event.target.value)
-              }}
-            />
+        <header
+          className={headerStyles.chrome}
+          data-graph-overlay-chrome=""
+        >
+          <div className={`${styles.headerLeft} ${headerStyles.leading}`}>
             <div className={styles.stepper} role="tablist" aria-label={ts('chat.loopGraph.phases')}>
               {steps.map((step) => (
                 <button
@@ -1638,28 +1633,41 @@ export default function LoopGraphOverlay() {
               </div>
             ) : null}
             {phase === 'draw' && focusedWorkGroup ? (
-              <div
-                className={styles.workGroupBreadcrumb}
-                aria-label={ts('chat.loopGraph.workGroup.interiorLabel')}
+              <button
+                type="button"
+                className={styles.iconButton}
+                onClick={() => exitWorkGroupGraph()}
+                title={ts('chat.loopGraph.workGroup.exitInterior')}
+                aria-label={ts('chat.loopGraph.workGroup.exitInterior')}
               >
-                <button
-                  type="button"
-                  className={styles.iconButton}
-                  onClick={() => exitWorkGroupGraph()}
-                  title={ts('chat.loopGraph.workGroup.exitInterior')}
-                  aria-label={ts('chat.loopGraph.workGroup.exitInterior')}
-                >
-                  <ArrowLeft size={14} aria-hidden />
-                </button>
-                <span className={styles.workGroupBreadcrumbText}>
-                  {ts('chat.loopGraph.workGroup.interiorBreadcrumb', {
-                    title: focusedWorkGroup.title,
-                  })}
-                </span>
-              </div>
+                <ArrowLeft size={14} aria-hidden />
+              </button>
             ) : null}
+            <input
+              className={styles.title}
+              value={document?.title ?? ts('chat.loopGraph.title')}
+              aria-label={ts('chat.loopGraph.rename')}
+              disabled={!document}
+              onChange={(event) => {
+                if (!document) return
+                updateDraft(document.draft, event.target.value)
+              }}
+            />
           </div>
-          <div className={styles.headerActions}>
+          {phase === 'draw' && focusedWorkGroup ? (
+            <GraphOverlayHeaderTitle
+              label={ts('chat.loopGraph.workGroup.interiorLabel')}
+            >
+              <span className={styles.workGroupBreadcrumbText}>
+                {ts('chat.loopGraph.workGroup.interiorBreadcrumb', {
+                  title: focusedWorkGroup.title,
+                })}
+              </span>
+            </GraphOverlayHeaderTitle>
+          ) : (
+            <div className={headerStyles.title} aria-hidden />
+          )}
+          <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
             {phase === 'draw' ? (
               <>
                 <button

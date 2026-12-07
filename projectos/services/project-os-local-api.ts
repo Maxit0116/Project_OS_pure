@@ -621,6 +621,13 @@ export interface ProjectOSLocalApiOptions {
   /** Agent runtimes a request may choose instead of a model profile. Empty by default. */
   executors?: ExecutorRegistry;
   sampleWorkspaceRoot?: string;
+  /**
+   * DEV ONLY: when true, every opened workspace gets the Team Board wireframe
+   * sample under `.projectos/wireframes/`. Desktop sets this for unpackaged
+   * builds; production/packaged must leave it false/undefined.
+   * Override with PROJECTOS_SEED_WIREFRAME_SAMPLE=0|1.
+   */
+  seedDevWireframeSample?: boolean;
   workspaceStore?: ProjectOSWorkspaceStore;
   secretStore?: SecretStore;
   runEventPersistence?: AgentRunEventPersistence;
@@ -963,8 +970,37 @@ export function wholeTreeLeafEvidenceAccepted(
     task.criteria.every((criterion, index) => criterion.criterion === expectedCriteria[index] && criterionOk(criterion.status));
 }
 
+function toWorkspaceGitMutationResult(result: {
+  ok: boolean;
+  message: string;
+  branch?: string | null;
+  code?: import("../contracts/workspace-git.js").WorkspaceGitMutationCode;
+}): import("../contracts/workspace-git.js").WorkspaceGitMutationResult {
+  return {
+    ok: result.ok,
+    message: result.message,
+    ...(result.branch !== undefined ? { branch: result.branch } : {}),
+    ...(result.code ? { code: result.code } : {}),
+  };
+}
+
+/**
+ * DEV wireframe sample gate. Explicit option wins; else PROJECTOS_SEED_WIREFRAME_SAMPLE;
+ * default off so unit tests / packaged builds stay clean.
+ */
+export function resolveSeedDevWireframeSample(explicit?: boolean): boolean {
+  if (explicit === true) return true;
+  if (explicit === false) return false;
+  const env = process.env.PROJECTOS_SEED_WIREFRAME_SAMPLE?.trim();
+  if (env === "1" || env === "true") return true;
+  if (env === "0" || env === "false") return false;
+  return false;
+}
+
 export class ProjectOSLocalApi implements ProjectOSApi {
   private readonly sampleWorkspaceRoot: string | undefined;
+  /** DEV ONLY — see ProjectOSLocalApiOptions.seedDevWireframeSample. */
+  private readonly seedDevWireframeSample: boolean;
   private readonly workspaceStore: ProjectOSWorkspaceStore;
   private readonly secretStore: SecretStore;
   protected readonly settingsService: SettingsService;
@@ -1072,6 +1108,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   constructor(options: ProjectOSLocalApiOptions = {}) {
     this.executors = options.executors ?? new ExecutorRegistry();
     this.sampleWorkspaceRoot = options.sampleWorkspaceRoot;
+    this.seedDevWireframeSample = resolveSeedDevWireframeSample(
+      options.seedDevWireframeSample,
+    );
     this.workspaceStore = options.workspaceStore ?? new ProjectOSWorkspaceStore();
     this.secretStore = options.secretStore ?? new InMemorySecretStore();
     this.settingsService = new SettingsService(this.secretStore);
@@ -1420,6 +1459,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     if (!workspace.workspaceRoot.startsWith("mock://")) {
       seedProjectSkills(workspace.workspaceRoot);
       refreshProjectStencilOverlay(workspace.workspaceRoot);
+      await this.ensureDevWireframeSample(
+        this.wireframeWorkspaceRoot(workspace.workspaceRoot, projectId),
+      );
       // Do not block workspace open on scanning every agent-runs/*.jsonl —
       // large history dirs were keeping the welcome screen stuck on loading.
       this.scheduleInterruptedAgentRunRecovery(workspace.projectOSRoot);
@@ -2153,11 +2195,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const result = checkoutGitBranch(workspace.workspaceRoot, branch, {
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async stashWorkspaceChanges(
@@ -2167,11 +2205,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { stashGitWorkingTree } = await import("./git-context-service.js");
     const result = stashGitWorkingTree(workspace.workspaceRoot, input.message);
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async commitWorkspaceChanges(
@@ -2181,11 +2215,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { commitGitWorkingTree } = await import("./git-context-service.js");
     const result = commitGitWorkingTree(workspace.workspaceRoot, input.message);
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async createWorkspaceBranch(
@@ -2207,11 +2237,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       push: input.push !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async renameWorkspaceBranch(
@@ -2231,11 +2257,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       deleteRemoteOld: input.deleteRemoteOld !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async deleteWorkspaceBranch(
@@ -2254,11 +2276,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       force: input.force !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async rollbackWorkspaceBranch(
@@ -2279,11 +2297,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       push: input.push !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async fetchWorkspaceGit(
@@ -2295,7 +2309,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const result = fetchGitRemote(workspace.workspaceRoot, {
       ...(accessToken ? { accessToken } : {}),
     });
-    return { ok: result.ok, message: result.message };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async pushWorkspaceBranch(
@@ -2308,11 +2322,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const result = pushGitBranch(workspace.workspaceRoot, branch, {
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async pullWorkspaceBranch(
@@ -2325,11 +2335,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const result = pullGitBranch(workspace.workspaceRoot, branch, {
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async revertWorkspaceCommit(
@@ -2343,11 +2349,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       push: input.push !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async listWorkspacePullRequests(
@@ -10666,6 +10668,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       writeMinimalDiagramSkillPack(
         join(root, ".projectos", "skills", "community.diagram-design"),
       );
+      const { ensureUnifiedDiagramStyle } = await import("./diagram-graph/index.js");
+      ensureUnifiedDiagramStyle(root);
       return {
         status: {
           installed: true,
@@ -10815,14 +10819,30 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return root;
   }
 
+  /**
+   * DEV ONLY: ensure the Team Board wireframe sample exists for walkthrough.
+   * No-op when seedDevWireframeSample is false (packaged / production).
+   */
+  private async ensureDevWireframeSample(workspaceRoot: string): Promise<void> {
+    if (!this.seedDevWireframeSample) return;
+    try {
+      const { seedSampleWireframePack } = await import(
+        "./ui-wireframe-pack/seed-sample-pack.js"
+      );
+      seedSampleWireframePack(workspaceRoot);
+    } catch (error) {
+      console.warn("[projectos] DEV wireframe sample seed failed", error);
+    }
+  }
+
   async listWireframePacks(
     projectId: string,
   ): Promise<import("../contracts/ui-wireframe-pack.js").WireframePackMeta[]> {
     const workspace = this.requireLoadedWorkspace(projectId);
+    const root = this.wireframeWorkspaceRoot(workspace.workspaceRoot, projectId);
+    await this.ensureDevWireframeSample(root);
     const { listWireframePacks } = await import("./ui-wireframe-pack/index.js");
-    return listWireframePacks(
-      this.wireframeWorkspaceRoot(workspace.workspaceRoot, projectId),
-    );
+    return listWireframePacks(root);
   }
 
   async getWireframePackIndex(
@@ -11399,6 +11419,30 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return setReminderComposerMode(
       this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
       ReminderComposerModeSchema.parse(mode),
+    );
+  }
+
+  async applyReminderDayMutation(
+    projectId: string,
+    mutation: import("../contracts/reminder-graph.js").ReminderDayMutation,
+  ): Promise<import("../contracts/reminder-graph.js").ReminderTimelineDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { applyReminderDayMutation } = await import("./reminder-graph/index.js");
+    return applyReminderDayMutation(
+      this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
+      mutation,
+    );
+  }
+
+  async getReminderSourceExcerpt(
+    projectId: string,
+    request: import("../contracts/reminder-graph.js").ReminderSourceExcerptRequest,
+  ): Promise<import("../contracts/reminder-graph.js").ReminderSourceExcerptResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { readReminderSourceExcerpt } = await import("./reminder-graph/index.js");
+    return readReminderSourceExcerpt(
+      this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
+      request,
     );
   }
 

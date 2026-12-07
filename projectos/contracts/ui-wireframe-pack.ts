@@ -144,6 +144,11 @@ export const WireframePackSchema = z
     nonGoals: z.array(z.string().max(500)).max(40).default([]),
     flow: z.array(ScreenFlowEdgeSchema).max(80).default([]),
     screens: z.array(WireframeScreenSchema).min(1).max(30),
+    /**
+     * Optional pack-level cover HTML shown when the pack (not a screen) is selected.
+     * When absent, the UI falls back to an intro card (title + prompt).
+     */
+    coverHtml: z.string().max(2_000_000).optional(),
     freezeMeta: WireframeFreezeMetaSchema.optional(),
     createdAt: z.string().min(1).max(64),
     updatedAt: z.string().min(1).max(64),

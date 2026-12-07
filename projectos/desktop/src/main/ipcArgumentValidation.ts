@@ -333,6 +333,8 @@ const PROJECTOS_IPC_SIGNATURES = {
   setReminderMilestoneStatus: ['string', 'record'],
   sendReminderAuthoringTurn: ['string', 'record'],
   setReminderComposerMode: ['string', 'string'],
+  applyReminderDayMutation: ['string', 'record'],
+  getReminderSourceExcerpt: ['string', 'record'],
 } as const satisfies Record<string, readonly IpcArgumentKind[]>
 
 export type ProjectOsIpcMethod = keyof typeof PROJECTOS_IPC_SIGNATURES

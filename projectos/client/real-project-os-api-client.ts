@@ -1981,6 +1981,20 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.setReminderComposerMode(projectId, mode);
   }
 
+  applyReminderDayMutation(
+    projectId: string,
+    mutation: import("../contracts/reminder-graph.js").ReminderDayMutation,
+  ) {
+    return this.transport.applyReminderDayMutation(projectId, mutation);
+  }
+
+  getReminderSourceExcerpt(
+    projectId: string,
+    request: import("../contracts/reminder-graph.js").ReminderSourceExcerptRequest,
+  ) {
+    return this.transport.getReminderSourceExcerpt(projectId, request);
+  }
+
   initMapArtifactStack(
     projectId: string,
     artifactId: string,

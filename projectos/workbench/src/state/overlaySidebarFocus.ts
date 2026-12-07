@@ -1,0 +1,136 @@
+/**
+ * Coordinates left-sidebar collapse/restore with center canvas overlays.
+ *
+ * Entering any GraphOverlayFrame surface (session, diagram, agent-flow,
+ * marketplace, settings, …) snapshots `leftPanelOpen` and collapses the rail.
+ * Leaving to `none` restores the snapshot — unless a center-tab switch asked
+ * to suppress restore (tab policy then owns the sidebar).
+ *
+ * Center-tab policy:
+ * - function-map / code → force open left panel
+ * - spatial-captures / browser → leave left panel as-is
+ */
+
+import type { CenterTab } from './workbenchStore'
+
+export type CanvasOverlayKind =
+  | 'none'
+  | 'session'
+  | 'loop'
+  | 'spatial'
+  | 'agent-flow'
+  | 'github'
+  | 'marketplace'
+  | 'diagram'
+  | 'wireframe'
+  | 'reminder'
+  | 'settings'
+
+/** Sidebar state to restore when the floating overlay closes without a tab switch. */
+let leftPanelSnapshot: boolean | null = null
+/** When true, the next none-transition skips restore and clears the snapshot. */
+let suppressRestoreOnce = false
+
+export function peekLeftPanelOverlaySnapshot(): boolean | null {
+  return leftPanelSnapshot
+}
+
+export function clearLeftPanelOverlaySnapshot(): void {
+  leftPanelSnapshot = null
+  suppressRestoreOnce = false
+}
+
+export function markSuppressOverlaySidebarRestore(): void {
+  suppressRestoreOnce = true
+}
+
+export function shouldForceOpenLeftPanelOnTab(tab: CenterTab): boolean {
+  return tab === 'function-map' || tab === 'code'
+}
+
+export function isOverlaySidebarFocusActive(): boolean {
+  return leftPanelSnapshot !== null
+}
+
+/**
+ * While an overlay focus session is active, manual sidebar toggles update the
+ * snapshot so closing the overlay respects the user's latest intent.
+ */
+export function noteLeftPanelChangeDuringOverlay(open: boolean): void {
+  if (leftPanelSnapshot === null) return
+  leftPanelSnapshot = open
+}
+
+type LeftPanelApi = {
+  getLeftPanelOpen: () => boolean
+  setLeftPanelOpen: (open: boolean) => void
+}
+
+/**
+ * Apply sidebar focus rules for a canvasOverlay transition.
+ * Safe to call for no-op transitions (prev === next).
+ */
+export function syncLeftPanelWithOverlayTransition(
+  prev: CanvasOverlayKind,
+  next: CanvasOverlayKind,
+  api: LeftPanelApi,
+): void {
+  if (prev === next) return
+
+  if (prev === 'none' && next !== 'none') {
+    if (leftPanelSnapshot === null) {
+      leftPanelSnapshot = api.getLeftPanelOpen()
+    }
+    if (api.getLeftPanelOpen()) {
+      api.setLeftPanelOpen(false)
+    }
+    return
+  }
+
+  if (prev !== 'none' && next === 'none') {
+    if (suppressRestoreOnce) {
+      suppressRestoreOnce = false
+      leftPanelSnapshot = null
+      return
+    }
+    if (leftPanelSnapshot !== null) {
+      const restore = leftPanelSnapshot
+      leftPanelSnapshot = null
+      if (api.getLeftPanelOpen() !== restore) {
+        api.setLeftPanelOpen(restore)
+      }
+    }
+  }
+
+  // overlay → overlay: keep snapshot; do not re-collapse or restore.
+}
+
+/**
+ * Dismiss any open canvas overlay without restoring the sidebar snapshot,
+ * then return the left-panel patch for the destination center tab.
+ */
+export function chromePatchForCenterTab(
+  tab: CenterTab,
+  dismissOverlay: () => void,
+  isOverlayOpen: () => boolean,
+): { leftPanelOpen?: boolean } {
+  markSuppressOverlaySidebarRestore()
+  if (isOverlayOpen()) {
+    dismissOverlay()
+  } else {
+    // Consume the suppress flag / clear any stale snapshot.
+    suppressRestoreOnce = false
+    leftPanelSnapshot = null
+  }
+
+  if (shouldForceOpenLeftPanelOnTab(tab)) {
+    return { leftPanelOpen: true }
+  }
+  return {}
+}
+
+/** Test helper — reset module state between cases. */
+export function resetOverlaySidebarFocusForTests(): void {
+  leftPanelSnapshot = null
+  suppressRestoreOnce = false
+}

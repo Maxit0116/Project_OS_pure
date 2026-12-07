@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect } from 'react'
 import { Bell, CalendarClock, RefreshCw, X } from 'lucide-react'
-import { sessionGraphShieldCssInsets, type ReminderTimelineItem } from '@contracts/index'
+import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -9,16 +9,19 @@ import {
   useNotificationCenterStore,
 } from '../../state/notificationCenterStore'
 import {
-  filterReminderItems,
   useReminderGraphStore,
   type ReminderFilter,
 } from '../../state/reminderGraphStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import Button from '../ui/Button'
+import ReminderCalendarSidebar from './ReminderCalendarSidebar'
+import ReminderDayView from './ReminderDayView'
 import ReminderGoalComposer from './ReminderGoalComposer'
+import ReminderItemDetail from './ReminderItemDetail'
 import ReminderNotificationCenter from './ReminderNotificationCenter'
-import { ReminderTimelineRow, statusLabel } from './ReminderTimelineRow'
 import styles from './ReminderGraphOverlay.module.css'
 
 const FILTERS: ReminderFilter[] = [
@@ -30,12 +33,6 @@ const FILTERS: ReminderFilter[] = [
   'inbox',
 ]
 
-function isPastItem(item: ReminderTimelineItem): boolean {
-  if (item.kind === 'milestone' && item.milestoneStatus === 'passed') return true
-  if (item.kind === 'reminder' && item.reminderStatus === 'done') return true
-  return false
-}
-
 export default function ReminderGraphOverlay() {
   const open = useChatSessionStore((s) => s.reminderGraphOpen)
   const setReminderGraphOpen = useChatSessionStore((s) => s.setReminderGraphOpen)
@@ -43,14 +40,13 @@ export default function ReminderGraphOverlay() {
   const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const project = useWorkbenchStore((s) => s.project)
-  const selectFile = useWorkbenchStore((s) => s.selectFile)
   const terminalOpen = useBottomDockStore((s) => s.open)
   const { ts } = useI18n()
 
   const document = useReminderGraphStore((s) => s.document)
-  const selectedId = useReminderGraphStore((s) => s.selectedId)
   const filter = useReminderGraphStore((s) => s.filter)
   const page = useReminderGraphStore((s) => s.page)
+  const detailItemId = useReminderGraphStore((s) => s.detailItemId)
   const busy = useReminderGraphStore((s) => s.busy)
   const syncing = useReminderGraphStore((s) => s.syncing)
   const error = useReminderGraphStore((s) => s.error)
@@ -61,18 +57,10 @@ export default function ReminderGraphOverlay() {
   const clear = useReminderGraphStore((s) => s.clear)
   const setFilter = useReminderGraphStore((s) => s.setFilter)
   const setPage = useReminderGraphStore((s) => s.setPage)
-  const selectItem = useReminderGraphStore((s) => s.selectItem)
-  const beginReorderConfirm = useReminderGraphStore((s) => s.beginReorderConfirm)
   const cancelReorderConfirm = useReminderGraphStore((s) => s.cancelReorderConfirm)
   const confirmReorder = useReminderGraphStore((s) => s.confirmReorder)
-  const completeMilestone = useReminderGraphStore((s) => s.completeMilestone)
   const notificationItems = useNotificationCenterStore((s) => s.items)
-  const unreadNotifications = useMemo(
-    () => selectActiveNotifications(notificationItems).length,
-    [notificationItems],
-  )
-
-  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const unreadNotifications = selectActiveNotifications(notificationItems).length
 
   useEffect(() => {
     if (!open || !project) return
@@ -86,25 +74,18 @@ export default function ReminderGraphOverlay() {
   useEffect(() => {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setReminderGraphOpen(false)
+      if (event.key === 'Escape') {
+        if (useReminderGraphStore.getState().detailItemId) {
+          useReminderGraphStore.getState().closeDetail()
+          return
+        }
+        setReminderGraphOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [open, setReminderGraphOpen])
 
-  const items = useMemo(
-    () => filterReminderItems(document?.items ?? [], filter),
-    [document?.items, filter],
-  )
-
-  const titleById = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const item of document?.items ?? []) map.set(item.id, item.title)
-    return map
-  }, [document?.items])
-
-  const past = items.filter(isPastItem)
-  const future = items.filter((item) => !isPastItem(item))
   if (!open) return null
 
   const shield = sessionGraphShieldCssInsets({
@@ -121,51 +102,6 @@ export default function ReminderGraphOverlay() {
         ? ts('chat.reminderGraph.statusReady')
         : ts('chat.reminderGraph.statusIdle')
 
-  const onDropOnItem = (target: ReminderTimelineItem) => {
-    if (!draggingId || draggingId === target.id) {
-      setDraggingId(null)
-      return
-    }
-    const source = document?.items.find((item) => item.id === draggingId)
-    if (!source || source.kind === 'milestone') {
-      setDraggingId(null)
-      return
-    }
-    beginReorderConfirm(source.id, target.phaseIndex, target.manualOrder + 1)
-    setDraggingId(null)
-  }
-
-  const onToggleRow = (itemId: string) => {
-    selectItem(selectedId === itemId ? null : itemId)
-  }
-
-  const onDragStartRow = (itemId: string) => {
-    setDraggingId(itemId)
-    if (selectedId) selectItem(null)
-  }
-
-  const renderRow = (item: ReminderTimelineItem, pastRow: boolean) => (
-    <ReminderTimelineRow
-      key={item.id}
-      item={item}
-      expanded={item.id === selectedId && item.id !== draggingId}
-      dragging={item.id === draggingId}
-      past={pastRow}
-      status={statusLabel(item, ts)}
-      titleById={titleById}
-      busy={busy}
-      onToggle={() => onToggleRow(item.id)}
-      onDragStart={() => onDragStartRow(item.id)}
-      onDragEnd={() => setDraggingId(null)}
-      onDrop={() => onDropOnItem(item)}
-      onCompleteMilestone={() =>
-        void completeMilestone(item.id, item.milestoneStatus !== 'passed')
-      }
-      onOpenSource={(path) => void selectFile(path)}
-      ts={ts}
-    />
-  )
-
   const filterToneClass = (entry: ReminderFilter): string => {
     if (entry === 'overdue') return styles.filterChipOverdue
     if (entry === 'conflicts') return styles.filterChipConflicts
@@ -180,58 +116,63 @@ export default function ReminderGraphOverlay() {
       label={ts('chat.reminderGraph.title')}
     >
       <div className={styles.root} data-reminder-graph-overlay="">
-        <div className={styles.header}>
-          <CalendarClock size={16} aria-hidden />
-          <h2 className={styles.title}>{ts('chat.reminderGraph.title')}</h2>
-          <div className={styles.pageTabs} role="tablist" aria-label={ts('chat.reminderGraph.pages')}>
+        <div className={headerStyles.chrome} data-graph-overlay-chrome="">
+          <div className={headerStyles.leading}>
+            <div className={styles.pageTabs} role="tablist" aria-label={ts('chat.reminderGraph.pages')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={page === 'timeline'}
+                className={`${styles.pageTab} ${page === 'timeline' ? styles.pageTabActive : ''}`}
+                onClick={() => setPage('timeline')}
+              >
+                {ts('chat.reminderGraph.page.timeline')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={page === 'notifications'}
+                className={`${styles.pageTab} ${page === 'notifications' ? styles.pageTabActive : ''}`}
+                onClick={() => setPage('notifications')}
+              >
+                <Bell size={12} strokeWidth={1.75} aria-hidden />
+                {ts('chat.reminderGraph.page.notifications')}
+                {unreadNotifications > 0 ? (
+                  <span className={styles.pageTabBadge}>{unreadNotifications}</span>
+                ) : null}
+              </button>
+            </div>
+          </div>
+          <GraphOverlayHeaderTitle label={ts('chat.reminderGraph.title')}>
+            <CalendarClock size={16} aria-hidden />
+            <h2 className={styles.title}>{ts('chat.reminderGraph.title')}</h2>
+            {page === 'timeline' ? (
+              <span className={styles.statusChip}>{statusLabelText}</span>
+            ) : null}
+          </GraphOverlayHeaderTitle>
+          <div className={headerStyles.trailing}>
+            {page === 'timeline' ? (
+              <button
+                type="button"
+                className={styles.syncButton}
+                aria-label={ts('chat.reminderGraph.sync')}
+                title={ts('chat.reminderGraph.sync')}
+                disabled={syncing || busy}
+                onClick={() => void syncNow()}
+              >
+                <RefreshCw size={16} aria-hidden />
+              </button>
+            ) : null}
             <button
               type="button"
-              role="tab"
-              aria-selected={page === 'timeline'}
-              className={`${styles.pageTab} ${page === 'timeline' ? styles.pageTabActive : ''}`}
-              onClick={() => setPage('timeline')}
+              className={styles.closeButton}
+              aria-label={ts('chat.reminderGraph.close')}
+              title={ts('chat.reminderGraph.close')}
+              onClick={() => setReminderGraphOpen(false)}
             >
-              {ts('chat.reminderGraph.page.timeline')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={page === 'notifications'}
-              className={`${styles.pageTab} ${page === 'notifications' ? styles.pageTabActive : ''}`}
-              onClick={() => setPage('notifications')}
-            >
-              <Bell size={12} strokeWidth={1.75} aria-hidden />
-              {ts('chat.reminderGraph.page.notifications')}
-              {unreadNotifications > 0 ? (
-                <span className={styles.pageTabBadge}>{unreadNotifications}</span>
-              ) : null}
+              <X size={16} aria-hidden />
             </button>
           </div>
-          {page === 'timeline' ? (
-            <span className={styles.statusChip}>{statusLabelText}</span>
-          ) : null}
-          <div className={styles.headerSpacer} />
-          {page === 'timeline' ? (
-            <button
-              type="button"
-              className={styles.syncButton}
-              aria-label={ts('chat.reminderGraph.sync')}
-              title={ts('chat.reminderGraph.sync')}
-              disabled={syncing || busy}
-              onClick={() => void syncNow()}
-            >
-              <RefreshCw size={16} aria-hidden />
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className={styles.closeButton}
-            aria-label={ts('chat.reminderGraph.close')}
-            title={ts('chat.reminderGraph.close')}
-            onClick={() => setReminderGraphOpen(false)}
-          >
-            <X size={16} aria-hidden />
-          </button>
         </div>
 
         {page === 'timeline' ? (
@@ -253,28 +194,19 @@ export default function ReminderGraphOverlay() {
             </div>
 
             <div className={styles.body}>
+              <ReminderCalendarSidebar />
               <div className={styles.main}>
                 <div className={styles.timeline}>
                   {error ? <div className={styles.error}>{error}</div> : null}
                   {!document && busy ? (
                     <div className={styles.loading}>{ts('chat.reminderGraph.loading')}</div>
-                  ) : items.length === 0 ? (
-                    <div className={styles.empty}>{ts('chat.reminderGraph.empty')}</div>
+                  ) : detailItemId ? (
+                    <ReminderItemDetail ts={ts} />
                   ) : (
-                    <div className={styles.track}>
-                      {past.map((item) => renderRow(item, true))}
-
-                      <div className={styles.nowLine} aria-label={ts('chat.reminderGraph.now')}>
-                        <span className={styles.nowDot} />
-                        <span className={styles.nowLabel}>{ts('chat.reminderGraph.now')}</span>
-                        <span className={styles.nowRule} />
-                      </div>
-
-                      {future.map((item) => renderRow(item, false))}
-                    </div>
+                    <ReminderDayView ts={ts} />
                   )}
                 </div>
-                <ReminderGoalComposer />
+                {!detailItemId ? <ReminderGoalComposer /> : null}
               </div>
             </div>
           </>

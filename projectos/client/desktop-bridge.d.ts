@@ -267,7 +267,11 @@ export interface ProjectOSBridge {
     onSnapshot(listener: (snapshot: unknown) => void): Disposable;
     onCommand(listener: (command: unknown) => void): Disposable;
     onRailPresent(
-      listener: (payload: { active: boolean }) => void,
+      listener: (payload: {
+        active: boolean;
+        /** True only while Spatial Pin capture is the foreground overlay session. */
+        captureActive?: boolean;
+      }) => void,
     ): Disposable;
     onCaptureEnded(listener: () => void): Disposable;
   };

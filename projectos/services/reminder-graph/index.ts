@@ -58,3 +58,8 @@ export {
   shouldSendReminderDigest,
   currentLocalDateKey,
 } from "./digest.js";
+export {
+  applyReminderDayMutation,
+  itemBelongsToDate,
+} from "./day-plan.js";
+export { readReminderSourceExcerpt } from "./source-excerpt.js";

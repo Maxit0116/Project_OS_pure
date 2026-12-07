@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
+import { useWireframePackStore } from '../../state/wireframePackStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import Button from '../ui/Button'
@@ -12,7 +13,7 @@ import WireframePackWorkspace from '../WireframePack/WireframePackWorkspace'
 import DiagramGoalComposer from './DiagramGoalComposer'
 import DiagramGraphRail from './DiagramGraphRail'
 import DiagramNotebookRail from './DiagramNotebookRail'
-import DiagramStagePager, { DiagramStyleOnboardingCard } from './DiagramStagePager'
+import DiagramStagePager from './DiagramStagePager'
 import {
   collectDiagramIds,
   createDiagramRailFolder,
@@ -30,6 +31,8 @@ import {
   syncRailLayoutWithDiagrams,
   type DiagramGraphRailLayout,
 } from './diagramGraphRailLayout'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './DiagramGraphOverlay.module.css'
 
 export default function DiagramGraphOverlay() {
@@ -47,10 +50,8 @@ export default function DiagramGraphOverlay() {
   const busy = useDiagramGraphStore((s) => s.busy)
   const ensuring = useDiagramGraphStore((s) => s.ensuring)
   const skillStatus = useDiagramGraphStore((s) => s.skillStatus)
-  const onboardingOpen = useDiagramGraphStore((s) => s.onboardingOpen)
   const loadForWorkspace = useDiagramGraphStore((s) => s.loadForWorkspace)
   const ensureSkill = useDiagramGraphStore((s) => s.ensureSkill)
-  const chooseStyle = useDiagramGraphStore((s) => s.chooseStyle)
   const selectArtifact = useDiagramGraphStore((s) => s.selectArtifact)
   const beginNewDiagram = useDiagramGraphStore((s) => s.beginNewDiagram)
   const deleteArtifact = useDiagramGraphStore((s) => s.deleteArtifact)
@@ -62,6 +63,10 @@ export default function DiagramGraphOverlay() {
   const setSurfaceMode = useDiagramGraphStore((s) => s.setSurfaceMode)
   const setTypeHint = useDiagramGraphStore((s) => s.setTypeHint)
   const typeHint = useDiagramGraphStore((s) => s.typeHint)
+
+  const wireframePack = useWireframePackStore((s) => s.currentPack)
+  const wireframeBusy = useWireframePackStore((s) => s.busy)
+  const wireframeStageMode = useWireframePackStore((s) => s.stageMode)
 
   const [railLayout, setRailLayout] = useState<DiagramGraphRailLayout>(() =>
     emptyDiagramGraphRailLayout(),
@@ -127,13 +132,18 @@ export default function DiagramGraphOverlay() {
     terminalOpen,
   })
 
-  const statusLabel = ensuring
-    ? ts('chat.diagramGraph.statusInstalling')
-    : !skillStatus?.installed
-      ? ts('chat.diagramGraph.statusMissing')
-      : onboardingOpen
-        ? ts('chat.diagramGraph.statusStylePending')
-        : ts('chat.diagramGraph.statusReady')
+  const statusLabel =
+    surfaceMode === 'wireframe'
+      ? wireframeBusy
+        ? ts('chat.wireframePack.statusBusy')
+        : wireframePack
+          ? `${wireframePack.status}${wireframePack.version > 0 ? ` v${wireframePack.version}` : ''}`
+          : ts('chat.wireframePack.statusIdle')
+      : ensuring
+        ? ts('chat.diagramGraph.statusInstalling')
+        : !skillStatus?.installed
+          ? ts('chat.diagramGraph.statusMissing')
+          : ts('chat.diagramGraph.statusReady')
 
   return (
     <GraphOverlayFrame
@@ -142,47 +152,72 @@ export default function DiagramGraphOverlay() {
       label={ts('chat.diagramGraph.title')}
     >
       <div className={styles.root} data-diagram-graph-overlay="">
-        <div className={styles.header}>
-          <Network size={16} aria-hidden />
-          <h2 className={styles.title}>{ts('chat.diagramGraph.title')}</h2>
-          <span className={styles.statusChip}>{statusLabel}</span>
-          <span className={styles.statusChip}>
-            {surfaceMode === 'wireframe'
-              ? ts('chat.diagramGraph.surfaceWireframe')
-              : ts('chat.diagramGraph.surfaceDiagram')}
-          </span>
-          <div className={styles.headerSpacer} />
-          <Button
-            type="button"
-            size="sm"
-            variant={surfaceMode === 'diagram' ? 'primary' : 'ghost'}
-            onClick={() => {
-              setSurfaceMode('diagram')
-              if (typeHint === 'ui-wireframe') setTypeHint('auto')
-            }}
-          >
-            {ts('chat.diagramGraph.surfaceDiagram')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={surfaceMode === 'wireframe' ? 'primary' : 'ghost'}
-            onClick={() => {
-              setSurfaceMode('wireframe')
-              setTypeHint('ui-wireframe')
-            }}
-          >
-            {ts('chat.diagramGraph.surfaceWireframe')}
-          </Button>
-          <button
-            type="button"
-            className={styles.closeButton}
-            aria-label={ts('chat.diagramGraph.close')}
-            title={ts('chat.diagramGraph.close')}
-            onClick={() => setDiagramGraphOpen(false)}
-          >
-            <X size={16} aria-hidden />
-          </button>
+        <div
+          className={headerStyles.chrome}
+          data-graph-overlay-chrome=""
+        >
+          <div className={headerStyles.leading}>
+            <Button
+              type="button"
+              size="sm"
+              variant={surfaceMode === 'diagram' ? 'primary' : 'ghost'}
+              onClick={() => {
+                setSurfaceMode('diagram')
+                if (typeHint === 'ui-wireframe') setTypeHint('auto')
+              }}
+            >
+              {ts('chat.diagramGraph.surfaceDiagram')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={surfaceMode === 'wireframe' ? 'primary' : 'ghost'}
+              onClick={() => {
+                setSurfaceMode('wireframe')
+                setTypeHint('ui-wireframe')
+              }}
+            >
+              {ts('chat.diagramGraph.surfaceWireframe')}
+            </Button>
+          </div>
+          <GraphOverlayHeaderTitle label={ts('chat.diagramGraph.title')}>
+            <Network size={16} aria-hidden />
+            <h2 className={styles.title}>{ts('chat.diagramGraph.title')}</h2>
+            <span className={styles.statusChip}>{statusLabel}</span>
+            <span className={styles.statusChip}>
+              {surfaceMode === 'wireframe'
+                ? ts('chat.diagramGraph.surfaceWireframe')
+                : ts('chat.diagramGraph.surfaceDiagram')}
+            </span>
+            {surfaceMode === 'wireframe' && wireframePack?.featureId ? (
+              <span
+                className={styles.statusChip}
+                title={ts('chat.wireframePack.featureBound')}
+              >
+                {ts('chat.wireframePack.featureBadge', { id: wireframePack.featureId })}
+              </span>
+            ) : null}
+            {surfaceMode === 'wireframe' &&
+            wireframePack?.freezeMeta?.mode === 'main_path' ? (
+              <span className={styles.statusChip}>
+                {ts('chat.wireframePack.partialFreezeBadge')}
+              </span>
+            ) : null}
+            {surfaceMode === 'wireframe' && wireframeStageMode === 'split' ? (
+              <span className={styles.statusChip}>{ts('chat.wireframePack.modeSplit')}</span>
+            ) : null}
+          </GraphOverlayHeaderTitle>
+          <div className={headerStyles.trailing}>
+            <button
+              type="button"
+              className={styles.closeButton}
+              aria-label={ts('chat.diagramGraph.close')}
+              title={ts('chat.diagramGraph.close')}
+              onClick={() => setDiagramGraphOpen(false)}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </div>
         </div>
 
         <div className={styles.body}>
@@ -263,16 +298,7 @@ export default function DiagramGraphOverlay() {
 
               <div className={styles.main}>
                 <div className={styles.stageRow}>
-                  <DiagramStagePager
-                    orderedDiagramIds={orderedDiagramIds}
-                    onboarding={
-                      <DiagramStyleOnboardingCard
-                        busy={busy}
-                        onChooseProjectOs={() => void chooseStyle('project-os-tech')}
-                        onChooseDefault={() => void chooseStyle('default')}
-                      />
-                    }
-                  />
+                  <DiagramStagePager orderedDiagramIds={orderedDiagramIds} />
                   <DiagramNotebookRail />
                 </div>
                 <DiagramGoalComposer />

@@ -25,11 +25,22 @@ export type WireframePendingSummary = {
 
 export type WireframeStageMode = 'wireframe' | 'split'
 
+/** Notebook sections in the right rail (flow always visible; regions/nonGoals collapsible). */
+export type WireframeNotebookSection = 'regions' | 'nonGoals'
+
 interface WireframePackStore {
   packs: WireframePackMeta[]
   currentPack: WireframePack | null
+  /**
+   * null = pack-level focus (cover / intro). Non-null = a concrete screen.
+   */
   currentScreenId: string | null
+  /** Pack ids whose screen children are expanded in the rail tree. */
+  expandedPackIds: string[]
   gaps: WireframeGap[]
+  /** Gaps sheet filter: null = entire pack; otherwise only that screen. */
+  gapsFilterScreenId: string | null
+  collapsedNotebookSections: WireframeNotebookSection[]
   composerDraft: string
   stageMode: WireframeStageMode
   previewHtml: string
@@ -41,6 +52,11 @@ interface WireframePackStore {
   setComposerDraft: (value: string) => void
   setStageMode: (mode: WireframeStageMode) => void
   setPreviewHtml: (html: string) => void
+  setGapsFilterScreenId: (screenId: string | null) => void
+  toggleNotebookSection: (section: WireframeNotebookSection) => void
+  togglePackExpanded: (packId: string) => void
+  /** Focus pack cover/intro without changing the loaded pack document. */
+  focusPackLevel: () => void
   clearError: () => void
   clearPendingSummary: () => void
   clear: () => void
@@ -69,11 +85,18 @@ function clientAndProject() {
   return { client, projectId: project.projectId }
 }
 
+function withExpanded(ids: string[], packId: string): string[] {
+  return ids.includes(packId) ? ids : [...ids, packId]
+}
+
 export const useWireframePackStore = create<WireframePackStore>((set, get) => ({
   packs: [],
   currentPack: null,
   currentScreenId: null,
+  expandedPackIds: [],
   gaps: [],
+  gapsFilterScreenId: null,
+  collapsedNotebookSections: ['nonGoals'],
   composerDraft: '',
   stageMode: 'wireframe',
   previewHtml: '',
@@ -85,6 +108,30 @@ export const useWireframePackStore = create<WireframePackStore>((set, get) => ({
   setComposerDraft: (value) => set({ composerDraft: value }),
   setStageMode: (mode) => set({ stageMode: mode }),
   setPreviewHtml: (html) => set({ previewHtml: html }),
+  setGapsFilterScreenId: (screenId) => set({ gapsFilterScreenId: screenId }),
+  toggleNotebookSection: (section) =>
+    set((state) => {
+      const collapsed = state.collapsedNotebookSections.includes(section)
+      return {
+        collapsedNotebookSections: collapsed
+          ? state.collapsedNotebookSections.filter((item) => item !== section)
+          : [...state.collapsedNotebookSections, section],
+      }
+    }),
+  togglePackExpanded: (packId) =>
+    set((state) => ({
+      expandedPackIds: state.expandedPackIds.includes(packId)
+        ? state.expandedPackIds.filter((id) => id !== packId)
+        : [...state.expandedPackIds, packId],
+    })),
+  focusPackLevel: () => {
+    const pack = get().currentPack
+    if (!pack) return
+    set({
+      currentScreenId: null,
+      expandedPackIds: withExpanded(get().expandedPackIds, pack.id),
+    })
+  },
   clearError: () => set({ error: null }),
   clearPendingSummary: () => set({ pendingSummary: null }),
 
@@ -93,7 +140,10 @@ export const useWireframePackStore = create<WireframePackStore>((set, get) => ({
       packs: [],
       currentPack: null,
       currentScreenId: null,
+      expandedPackIds: [],
       gaps: [],
+      gapsFilterScreenId: null,
+      collapsedNotebookSections: ['nonGoals'],
       composerDraft: '',
       stageMode: 'wireframe',
       previewHtml: '',
@@ -106,7 +156,10 @@ export const useWireframePackStore = create<WireframePackStore>((set, get) => ({
   presentPack: (pack, source = 'overlay') => {
     set({
       currentPack: pack,
-      currentScreenId: pack.screens[0]?.id ?? null,
+      // Chat/overlay open lands on pack cover/intro; user drills into screens from the rail.
+      currentScreenId: null,
+      expandedPackIds: withExpanded(get().expandedPackIds, pack.id),
+      gapsFilterScreenId: null,
       pendingSummary: {
         packId: pack.id,
         title: pack.title,
@@ -147,7 +200,9 @@ export const useWireframePackStore = create<WireframePackStore>((set, get) => ({
       }
       set({
         currentPack: pack,
-        currentScreenId: pack.screens[0]?.id ?? null,
+        currentScreenId: null,
+        expandedPackIds: withExpanded(get().expandedPackIds, pack.id),
+        gapsFilterScreenId: null,
         busy: false,
       })
       await get().refreshGaps()
@@ -159,7 +214,15 @@ export const useWireframePackStore = create<WireframePackStore>((set, get) => ({
     }
   },
 
-  selectScreen: (screenId) => set({ currentScreenId: screenId }),
+  selectScreen: (screenId) => {
+    const pack = get().currentPack
+    set({
+      currentScreenId: screenId,
+      expandedPackIds: pack
+        ? withExpanded(get().expandedPackIds, pack.id)
+        : get().expandedPackIds,
+    })
+  },
 
   loadForWorkspace: async () => {
     try {
@@ -193,7 +256,9 @@ export const useWireframePackStore = create<WireframePackStore>((set, get) => ({
         packs,
         busy: false,
         currentPack: pack,
-        currentScreenId: pack.screens[0]?.id ?? null,
+        currentScreenId: null,
+        expandedPackIds: withExpanded(get().expandedPackIds, pack.id),
+        gapsFilterScreenId: null,
         stageMode: 'wireframe',
         pendingSummary: {
           packId: pack.id,

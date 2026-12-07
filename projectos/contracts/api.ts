@@ -169,8 +169,11 @@ import type {
   ReminderAuthoringTurnRequest,
   ReminderAuthoringTurnResult,
   ReminderComposerMode,
+  ReminderDayMutation,
   ReminderMilestoneCompleteInput,
   ReminderReorderInput,
+  ReminderSourceExcerptRequest,
+  ReminderSourceExcerptResult,
   ReminderTimelineDocument,
 } from "./reminder-graph.js";
 import type { LabLaunchProfile, LabStateDocument } from "./product-lab.js";
@@ -1382,5 +1385,13 @@ export interface ProjectOSApi {
     projectId: string,
     mode: ReminderComposerMode,
   ): Promise<ReminderTimelineDocument>;
+  applyReminderDayMutation(
+    projectId: string,
+    mutation: ReminderDayMutation,
+  ): Promise<ReminderTimelineDocument>;
+  getReminderSourceExcerpt(
+    projectId: string,
+    request: ReminderSourceExcerptRequest,
+  ): Promise<ReminderSourceExcerptResult>;
   transcribeAudio(request: TranscribeAudioRequest): Promise<TranscribeAudioResult>;
 }

@@ -1,5 +1,9 @@
 import { create } from 'zustand'
 import {
+  classifyNotification,
+  ensureNotificationClassification,
+} from '../notifications/classifyNotification'
+import {
   NOTIFICATION_CENTER_MAX_ARCHIVED,
   NOTIFICATION_STACK_GROUP_ORDER,
   stackGroupForKind,
@@ -25,6 +29,18 @@ function clearAutoDismiss(id: string) {
   }
 }
 
+function isPersistedArchivedRow(value: unknown): value is AppNotification {
+  if (!value || typeof value !== 'object') return false
+  const row = value as AppNotification
+  return (
+    typeof row.id === 'string' &&
+    typeof row.title === 'string' &&
+    typeof row.body === 'string' &&
+    row.status === 'archived' &&
+    !row.ephemeral
+  )
+}
+
 function loadArchived(): AppNotification[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -32,17 +48,8 @@ function loadArchived(): AppNotification[] {
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
     return parsed
-      .filter((item): item is AppNotification => {
-        if (!item || typeof item !== 'object') return false
-        const row = item as AppNotification
-        return (
-          typeof row.id === 'string' &&
-          typeof row.title === 'string' &&
-          typeof row.body === 'string' &&
-          row.status === 'archived' &&
-          !row.ephemeral
-        )
-      })
+      .filter(isPersistedArchivedRow)
+      .map(ensureNotificationClassification)
       .slice(0, NOTIFICATION_CENTER_MAX_ARCHIVED)
   } catch {
     return []
@@ -75,6 +82,7 @@ interface NotificationCenterState {
   removeArchived: (id: string) => void
   clearArchived: () => void
   setGroupExpanded: (group: NotificationStackGroup, expanded: boolean) => void
+  toggleStarred: (id: string) => void
 }
 
 function withArchivedTrim(items: AppNotification[]): AppNotification[] {
@@ -112,6 +120,7 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
     // Ephemeral banners never shelve into Notification Center.
     const archiveImmediately =
       !ephemeral && (Boolean(input.archiveImmediately) || deliveredViaSystem)
+    const classified = classifyNotification(input, now)
     const next: AppNotification = {
       id,
       kind: input.kind,
@@ -127,6 +136,12 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
       ...(ephemeral ? { ephemeral: true } : {}),
       ...(input.visionText ? { visionText: input.visionText } : {}),
       ...(typeof input.autoDismissMs === 'number' ? { autoDismissMs: input.autoDismissMs } : {}),
+      actionRequired: classified.actionRequired,
+      urgency: classified.urgency,
+      valueDensity: classified.valueDensity,
+      ...(classified.blocking ? { blocking: true } : {}),
+      ...(typeof input.dueAt === 'number' ? { dueAt: input.dueAt } : {}),
+      ...(input.starred ? { starred: true } : {}),
     }
     set((state) => {
       // Replace any prior active ephemeral of the same kind (avoid stacking soft suggests).
@@ -322,6 +337,18 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
     set((state) => ({
       expandedGroups: { ...state.expandedGroups, [group]: expanded },
     })),
+
+  toggleStarred: (id) => {
+    set((state) => {
+      const items = withArchivedTrim(
+        state.items.map((item) =>
+          item.id === id ? { ...item, starred: !item.starred } : item,
+        ),
+      )
+      persistArchived(items)
+      return { items }
+    })
+  },
 }))
 
 export function selectActiveNotifications(items: AppNotification[]): AppNotification[] {

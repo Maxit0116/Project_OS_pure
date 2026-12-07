@@ -219,6 +219,11 @@ interface LoopGraphStore {
   composerDraft: string
   composerSheet: LoopComposerSheet
   authoringBusy: boolean
+  /**
+   * Bumped by cancelAuthoring so in-flight authoring responses are ignored
+   * after the user stops from the composer.
+   */
+  authoringEpoch: number
   /** Default provider; rules only when user explicitly selects. */
   authoringEngine: LoopAuthoringEngine
   /** Canvas selection for AI Edit context (DutyCard / Overlay). */
@@ -394,6 +399,8 @@ interface LoopGraphStore {
   setComposerSheet: (sheet: LoopComposerSheet) => void
   setComposerMode: (mode: LoopComposerMode) => Promise<void>
   sendAuthoringTurn: () => Promise<void>
+  /** Soft-cancel in-flight authoring: settles busy UI; late responses are ignored. */
+  cancelAuthoring: () => void
   answerGoalClarification: (answers: LoopGoalClarificationAnswer[]) => Promise<void>
   cancelGoalClarification: () => Promise<void>
   confirmGoalContext: () => Promise<void>
@@ -678,6 +685,7 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
   composerDraft: '',
   composerSheet: 'none',
   authoringBusy: false,
+  authoringEpoch: 0,
   runMaterials: [],
   runBranch: '',
   preflightResult: null,
@@ -727,6 +735,7 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
       composerDraft: '',
       composerSheet: 'none',
       authoringBusy: false,
+      authoringEpoch: 0,
       authoringEngine: 'provider',
       canvasSelectedNodeId: null,
       canvasSelectedEdgeId: null,
@@ -2214,6 +2223,14 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
     }
   },
 
+  cancelAuthoring: () => {
+    if (!get().authoringBusy) return
+    set((state) => ({
+      authoringBusy: false,
+      authoringEpoch: state.authoringEpoch + 1,
+    }))
+  },
+
   sendAuthoringTurn: async () => {
     const { client, project } = useWorkbenchStore.getState()
     const loopId = get().activeLoopId
@@ -2227,6 +2244,7 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
       return
     }
 
+    const epoch = get().authoringEpoch
     set({ authoringBusy: true, composerSheet: 'flow', error: null })
     try {
       const focus = get().authoringFocus
@@ -2249,7 +2267,9 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
         ...(selectedEdgeId ? { selectedEdgeId } : {}),
         useProvider,
       })
+      if (get().authoringEpoch !== epoch) return
       const heads = await client.listLoopGraphs(project.projectId)
+      if (get().authoringEpoch !== epoch) return
       set({
         document: next,
         heads,
@@ -2258,6 +2278,7 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
         composerSheet: next.composerMode === 'ask' ? sheetAfterAskTurn(next) : 'flow',
       })
     } catch (error) {
+      if (get().authoringEpoch !== epoch) return
       set({
         authoringBusy: false,
         error: error instanceof Error ? error.message : 'Authoring turn failed',

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,6 +10,90 @@ import { evaluateToolCall } from "./harness/tool-policy.js";
 import { deniedToolResult, sealToolResult } from "./harness/tool-result.js";
 
 const DEFAULT_MAX_DIFF_CHARS = 32_000;
+/** Keep Electron main responsive — hung `gh` must not beach-ball the UI. */
+const GH_SPAWN_TIMEOUT_MS = 8_000;
+const GH_SPAWN_MAX_BUFFER = 2 * 1024 * 1024;
+
+type GhSpawnResult = {
+  ok: boolean;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  message: string;
+};
+
+/**
+ * Async `gh` — never use spawnSync for network-bound CLI on Electron main.
+ * A hung sync spawn freezes window chrome and shows the system wait cursor.
+ */
+function runGhAsync(
+  workspaceRoot: string,
+  args: string[],
+  timeoutMs: number = GH_SPAWN_TIMEOUT_MS,
+): Promise<GhSpawnResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const finish = (result: GhSpawnResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const child = spawn("gh", args, {
+      cwd: workspaceRoot,
+      env: process.env,
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+    }, timeoutMs);
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      if (stdout.length < GH_SPAWN_MAX_BUFFER) {
+        stdout += chunk;
+        if (stdout.length > GH_SPAWN_MAX_BUFFER) {
+          stdout = stdout.slice(0, GH_SPAWN_MAX_BUFFER);
+        }
+      }
+    });
+    child.stderr?.on("data", (chunk: string) => {
+      if (stderr.length < GH_SPAWN_MAX_BUFFER) {
+        stderr += chunk;
+        if (stderr.length > GH_SPAWN_MAX_BUFFER) {
+          stderr = stderr.slice(0, GH_SPAWN_MAX_BUFFER);
+        }
+      }
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      finish({
+        ok: false,
+        timedOut: false,
+        stdout,
+        stderr,
+        message: error.message || "gh unavailable",
+      });
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      const failed = timedOut || signal === "SIGTERM" || code !== 0;
+      finish({
+        ok: !failed,
+        timedOut,
+        stdout,
+        stderr,
+        message: (
+          timedOut
+            ? "GitHub CLI timed out."
+            : stderr || stdout || (signal ? `gh killed (${signal})` : "gh unavailable")
+        ).trim(),
+      });
+    });
+  });
+}
 
 export interface GitDiffResult {
   diff: string;
@@ -465,10 +549,14 @@ function resolveBranchStartPoint(
   return requested;
 }
 
+export type GitMutationCode = "WORKING_TREE_DIRTY" | "MERGE_CONFLICT";
+
 export interface GitMutationResult {
   ok: boolean;
   branch?: string | null;
   message: string;
+  /** Stable code for UI recovery — prefer over parsing `message`. */
+  code?: GitMutationCode;
 }
 
 export type GitAuthOptions = {
@@ -626,6 +714,7 @@ export function checkoutGitBranch(
   if (status.dirty) {
     return {
       ok: false,
+      code: "WORKING_TREE_DIRTY",
       message:
         "Working tree is dirty. Commit or stash changes before switching branches.",
     };
@@ -695,6 +784,7 @@ export function createGitBranch(
     if (status.dirty) {
       return {
         ok: false,
+        code: "WORKING_TREE_DIRTY",
         message:
           "Working tree is dirty. Commit or stash changes before creating and switching to a branch.",
       };
@@ -925,6 +1015,7 @@ export function deleteGitBranch(
     if (status.dirty) {
       return {
         ok: false,
+        code: "WORKING_TREE_DIRTY",
         message:
           "Working tree is dirty. Commit or stash before deleting the current branch.",
       };
@@ -1011,6 +1102,7 @@ export function rollbackGitBranch(
   if (status.dirty) {
     return {
       ok: false,
+      code: "WORKING_TREE_DIRTY",
       message:
         "Working tree is dirty. Commit or stash before rolling back a branch.",
     };
@@ -1072,6 +1164,7 @@ export function pullGitBranch(
   if (status.dirty) {
     return {
       ok: false,
+      code: "WORKING_TREE_DIRTY",
       message:
         "Working tree is dirty. Commit or stash before pulling.",
     };
@@ -1121,6 +1214,7 @@ export function revertGitCommit(
   if (status.dirty) {
     return {
       ok: false,
+      code: "WORKING_TREE_DIRTY",
       message:
         "Working tree is dirty. Commit or stash before reverting.",
     };
@@ -1135,6 +1229,7 @@ export function revertGitCommit(
     return {
       ok: false,
       branch: status.branch,
+      code: "MERGE_CONFLICT",
       message: `Revert failed (often conflicts): ${reverted.message}`,
     };
   }
@@ -1477,30 +1572,30 @@ export type GithubApiOptions = {
   fetchImpl?: typeof fetch | undefined;
 };
 
-function listGithubPullRequestsViaGh(workspaceRoot: string): {
+async function listGithubPullRequestsViaGh(workspaceRoot: string): Promise<{
   available: boolean;
   pullRequests: ListedPullRequest[];
   message?: string;
-} {
-  const result = spawnSync(
-    "gh",
-    [
-      "pr",
-      "list",
-      "--state",
-      "open",
-      "--json",
-      "number,title,url,headRefName,baseRefName,state,headRepositoryOwner,headRefOid",
-      "--limit",
-      "50",
-    ],
-    { cwd: workspaceRoot, encoding: "utf8", maxBuffer: 2 * 1024 * 1024 },
-  );
-  if (result.error || result.status !== 0) {
+}> {
+  const result = await runGhAsync(workspaceRoot, [
+    "pr",
+    "list",
+    "--state",
+    "open",
+    "--json",
+    "number,title,url,headRefName,baseRefName,state,headRepositoryOwner,headRefOid",
+    "--limit",
+    "50",
+  ]);
+  if (!result.ok) {
     return {
       available: false,
       pullRequests: [],
-      message: (result.stderr || result.error?.message || "gh unavailable").trim(),
+      message: (
+        result.timedOut
+          ? "GitHub CLI timed out listing pull requests."
+          : result.message || "gh unavailable"
+      ).trim(),
     };
   }
   try {
@@ -1579,7 +1674,7 @@ export async function listGithubPullRequests(
         "Signed in with GitHub, but could not parse owner/repo from the git remote. Sign in with GitHub still helps once a GitHub remote is set.",
     };
   }
-  const viaGh = listGithubPullRequestsViaGh(workspaceRoot);
+  const viaGh = await listGithubPullRequestsViaGh(workspaceRoot);
   if (!viaGh.available) {
     return {
       ...viaGh,
@@ -1693,19 +1788,15 @@ export async function createGithubPullRequest(
 
   const args = ["pr", "create", "--title", input.title, "--fill", "--head", head, "--base", base];
   if (input.body) args.push("--body", input.body);
-  const result = spawnSync("gh", args, {
-    cwd: workspaceRoot,
-    encoding: "utf8",
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  if (result.error || result.status !== 0) {
+  const result = await runGhAsync(workspaceRoot, args);
+  if (!result.ok) {
     return {
       ok: false,
       message: (
-        result.stderr ||
-        result.stdout ||
-        result.error?.message ||
-        "gh pr create failed. Sign in with GitHub in Settings to use the API."
+        result.timedOut
+          ? "GitHub CLI timed out creating the pull request. Sign in with GitHub in Settings to use the API."
+          : result.message ||
+            "gh pr create failed. Sign in with GitHub in Settings to use the API."
       ).trim(),
     };
   }

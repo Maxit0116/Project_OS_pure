@@ -2,26 +2,44 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  border-top: 1px solid var(--tech-border);
+  border-top: none;
   flex-shrink: 0;
-  background: var(--tech-bg-side-panel);
+  background: transparent;
   min-height: 0;
+  overflow: visible;
 }
 
-.bookmarkStack {
+.composerDock {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 0;
-  border-bottom: 1px solid var(--tech-border);
-  background: var(--tech-bg-side-panel);
+  overflow: visible;
+  background: transparent;
+}
+
+.dockBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-top: 1px solid var(--tech-border);
+  background: transparent;
 }
 
 .bookmarkTabs {
+  position: absolute;
+  left: 12px;
+  bottom: 100%;
+  z-index: 6;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
-  padding: 6px 10px 0;
-  min-height: 30px;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 0 0 4px;
+  background: transparent;
+  pointer-events: auto;
 }
 
 .bookmarkTab {
@@ -31,31 +49,39 @@
   justify-content: center;
   gap: 4px;
   margin: 0;
-  padding: 6px 12px 7px;
+  padding: 5px 10px;
   border: 1px solid var(--tech-border);
-  border-bottom: none;
-  border-radius: 8px 8px 0 0;
-  background: color-mix(in srgb, var(--tech-bg-muted) 70%, transparent);
+  border-radius: 6px;
+  background: var(--tech-bg-muted);
   color: var(--tech-text-muted);
   font-size: var(--font-size-xs);
   font-weight: 500;
   cursor: pointer;
-  transform: translateY(1px);
   z-index: 1;
+  transition:
+    color 160ms var(--ease-out, ease-out),
+    background 160ms var(--ease-out, ease-out),
+    border-color 160ms var(--ease-out, ease-out),
+    box-shadow 160ms var(--ease-out, ease-out);
 }
 
 .bookmarkTab:hover {
   color: var(--tech-text-primary);
-  background: var(--tech-bg-muted);
+  border-color: var(--tech-border-strong);
+  background: var(--tech-bg-elevated);
+}
+
+.bookmarkTab:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
 }
 
 .bookmarkTabActive {
   z-index: 2;
-  transform: translateY(0);
   color: var(--tech-text-primary);
-  background: var(--tech-bg-canvas);
+  background: var(--tech-bg-elevated);
   border-color: var(--tech-border-strong);
-  box-shadow: 0 -1px 0 var(--tech-bg-canvas);
+  box-shadow: var(--tech-shadow-sm);
   font-weight: 600;
 }
 
@@ -79,9 +105,12 @@
 .sheetPanel {
   max-height: 160px;
   overflow: auto;
+  margin: 0;
   padding: 10px 12px;
-  border-top: 1px solid var(--tech-border-strong);
-  background: var(--tech-bg-canvas);
+  border: 0;
+  border-bottom: 1px solid var(--tech-border);
+  border-radius: 0;
+  background: var(--tech-bg-elevated);
 }
 
 .flowCurrent {
@@ -191,9 +220,10 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px 12px;
+  padding: 8px 12px 12px;
   flex: 1;
   min-height: 140px;
+  background: transparent;
 }
 
 .inputComposer {

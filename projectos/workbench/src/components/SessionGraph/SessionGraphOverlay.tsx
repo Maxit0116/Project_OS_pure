@@ -32,6 +32,7 @@ import {
   type SessionGraphCssInsets,
 } from '@contracts/index'
 import { collectUserTurns } from '../ChatPanel/conversationNavTurns'
+import { shouldActivateBlankCanvasOnPointerUp } from './sessionGraphCanvasPointer'
 import {
   placeForkChildPositionClearOfObstacles,
   resolveSessionForkPlacementForPreview,
@@ -146,6 +147,8 @@ import SessionSweepReviewSheet from './SessionSweepReviewSheet'
 import SessionTidyReviewSheet from './SessionTidyReviewSheet'
 import { useSessionSweepStore } from '../../state/sessionSweepStore'
 import sheetStyles from './SessionGraphCenterSheet.module.css'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './SessionGraphOverlay.module.css'
 
 const TASK_ICON = {
@@ -1046,7 +1049,6 @@ export default function SessionGraphOverlay() {
    */
   const activateBlankCanvasSession = useCallback(async () => {
     setFocusedSessionId(null)
-    clearPendingRevealMessage()
 
     const activeId = useChatSessionStore.getState().activeSessionId
     const activeHead = useChatSessionStore
@@ -1064,12 +1066,15 @@ export default function SessionGraphOverlay() {
       !composerDraftHasContent(composerDraft)
 
     if (alreadyScratch) {
+      clearPendingRevealMessage()
       setRightPanelOpen(true)
       return
     }
     if (blankSessionInFlightRef.current) return
     blankSessionInFlightRef.current = true
     try {
+      // Clear only once we commit to a blank scratch — not on strip bubble-ups.
+      clearPendingRevealMessage()
       await createSession({ seedWelcome: false })
       setRightPanelOpen(true)
     } finally {
@@ -1217,13 +1222,11 @@ export default function SessionGraphOverlay() {
         onPointerUp={onSessionPointerUp}
       />
       <div className={styles.main}>
-        <header className={styles.header}>
-          <div className={styles.headerMain}>
-            <h2 className={styles.title}>
-              {activeGraphId
-                ? graphRailTitle(heads, activeGraphId, ts('chat.sessionGraph.title'))
-                : ts('chat.sessionGraph.title')}
-            </h2>
+        <header
+          className={headerStyles.chrome}
+          data-graph-overlay-chrome=""
+        >
+          <div className={`${styles.headerMain} ${headerStyles.leading}`}>
             <input
               className={styles.searchInput}
               type="search"
@@ -1257,14 +1260,23 @@ export default function SessionGraphOverlay() {
               </button>
             ) : null}
           </div>
-          <button
-            type="button"
-            className={styles.closeButton}
-            aria-label={ts('chat.sessionGraph.close')}
-            onClick={() => setSessionGraphOpen(false)}
-          >
-            <X size={16} aria-hidden />
-          </button>
+          <GraphOverlayHeaderTitle label={ts('chat.sessionGraph.title')}>
+            <h2 className={styles.title}>
+              {activeGraphId
+                ? graphRailTitle(heads, activeGraphId, ts('chat.sessionGraph.title'))
+                : ts('chat.sessionGraph.title')}
+            </h2>
+          </GraphOverlayHeaderTitle>
+          <div className={headerStyles.trailing}>
+            <button
+              type="button"
+              className={styles.closeButton}
+              aria-label={ts('chat.sessionGraph.close')}
+              onClick={() => setSessionGraphOpen(false)}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </div>
         </header>
         <div
           className={`${styles.canvas} ${dragging || nodeCanvasDrag?.mode === 'position' ? styles.canvasDragging : ''} ${
@@ -1306,12 +1318,23 @@ export default function SessionGraphOverlay() {
             }))
           }}
           onPointerUp={() => {
-            if (nodeDragRef.current) return
             const wasPan = canvasPannedRef.current
+            const canvasPointerStarted = dragRef.current !== null
+            const nodeDragging = nodeDragRef.current !== null
             dragRef.current = null
             canvasPannedRef.current = false
             setDragging(false)
-            if (!wasPan) void activateBlankCanvasSession()
+            // Strip / drag-ignore clicks bubble pointerup here without arming
+            // canvas drag — must not create an untitled scratch session.
+            if (
+              shouldActivateBlankCanvasOnPointerUp({
+                nodeDragging,
+                canvasPointerStarted,
+                wasPan,
+              })
+            ) {
+              void activateBlankCanvasSession()
+            }
           }}
           onPointerCancel={() => {
             if (nodeDragRef.current) return

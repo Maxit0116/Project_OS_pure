@@ -8,21 +8,13 @@
   background: var(--tech-bg-side-panel);
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--tech-border);
-  flex-shrink: 0;
-}
-
 .titleBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .title {

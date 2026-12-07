@@ -359,8 +359,14 @@
   /* Above GraphOverlayFrame (12); below terminal; chat history drawer left of chat. */
   --z-chat-history-drawer: 50;
   --z-workbench-terminal: 55;
-  /* Above session / loop / agent-flow overlays; scrub rail floats over the center. */
-  --z-conversation-nav: 70;
+  /*
+   * Body-portaled Conversation Nav stack bars — must sit above the AI Chat
+   * sidebar (--z-workbench-side-panel). On Function Map, shellChromeBleed
+   * traps side panels in a low stacking context so a lower value appeared to
+   * work; other center tabs do not, so the rail must outrank the side panel
+   * at the root stacking level. Keep below toasts / palettes / dialogs.
+   */
+  --z-conversation-nav: 95;
   /* Center Stage Manager hover — must stay below side panels. */
   --z-workbench-stage-rail: 80;
 

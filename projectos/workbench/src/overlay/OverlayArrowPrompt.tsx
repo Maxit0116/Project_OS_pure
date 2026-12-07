@@ -1,5 +1,6 @@
-import type { CSSProperties } from 'react'
+import type { CSSProperties, KeyboardEvent } from 'react'
 import { Send, X } from 'lucide-react'
+import { handleComposerReactKeyDown } from '../components/ChatPanel/composer/composerKeyboard'
 
 interface Props {
   index: number
@@ -28,6 +29,26 @@ export function OverlayArrowPrompt({
   onFocus,
   onDelete,
 }: Props) {
+  const canSend = !disabled && !submitting && Boolean(prompt.trim())
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const textarea = event.currentTarget
+    handleComposerReactKeyDown(event, {
+      canSend,
+      stopVisible: Boolean(submitting),
+      onSend: onSubmit,
+      getValue: () => prompt,
+      setValue: (next, cursor) => {
+        onPromptChange(next)
+        requestAnimationFrame(() => {
+          textarea.selectionStart = cursor
+          textarea.selectionEnd = cursor
+        })
+      },
+      getTextarea: () => textarea,
+    })
+  }
+
   return (
     <div
       className={`overlay-arrow-prompt${dimmed ? ' overlay-arrow-prompt-dimmed' : ''}`}
@@ -50,12 +71,7 @@ export function OverlayArrowPrompt({
         value={prompt}
         placeholder="Describe this callout…"
         onChange={(event) => onPromptChange(event.target.value)}
-        onKeyDown={(event) => {
-          if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-            event.preventDefault()
-            if (!disabled && prompt.trim()) onSubmit()
-          }
-        }}
+        onKeyDown={onKeyDown}
       />
       <div className="overlay-arrow-prompt-actions">
         {onDelete ? (
@@ -72,9 +88,9 @@ export function OverlayArrowPrompt({
         <button
           type="button"
           className="overlay-send"
-          disabled={disabled || submitting || !prompt.trim()}
+          disabled={!canSend}
           aria-label={submitting ? 'Sending' : 'Submit arrow'}
-          title="Submit (⌘↵)"
+          title="Submit (Enter)"
           onClick={onSubmit}
         >
           <Send size={13} strokeWidth={2.25} aria-hidden />

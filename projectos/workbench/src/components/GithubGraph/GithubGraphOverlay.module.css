@@ -8,28 +8,21 @@
   background: var(--tech-bg-side-panel);
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--tech-border);
-  flex-shrink: 0;
-}
-
 .headerLeft {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .titleBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .title {
@@ -625,7 +618,8 @@ button.crumbActive {
   background: color-mix(in srgb, var(--tech-bg-muted) 88%, #9ca3af);
   filter: grayscale(0.9);
   opacity: 0.72;
-  cursor: wait;
+  /* Do not use cursor:wait — it reads as a frozen app when hovering nodes. */
+  cursor: default;
   box-shadow: none;
 }
 

@@ -10,6 +10,7 @@ import ComposerStageDock from './ComposerStageDock'
 import ComposerTriggerMenu from './ComposerTriggerMenu'
 import ContextUsageCard from './ContextUsageCard'
 import { CONTEXT_USAGE_CARD_ID, buildContextUsageMetrics } from './contextUsageMetrics'
+import { handleComposerReactKeyDown } from './composerKeyboard'
 import {
   appendAttachment,
   detectComposerTrigger,
@@ -50,6 +51,8 @@ interface PromptComposerProps {
   submitDisabled: boolean
   stopVisible?: boolean
   onStop?: () => void
+  /** Called on Enter when send is allowed (after menu handling). */
+  onSubmit?: () => void
   voice: VoiceProps
   onKeyDownExtra?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
   routeVisible?: boolean
@@ -70,6 +73,7 @@ export default function PromptComposer({
   submitDisabled,
   stopVisible = false,
   onStop,
+  onSubmit,
   voice,
   onKeyDownExtra,
   routeVisible = false,
@@ -193,6 +197,24 @@ export default function PromptComposer({
       }
     }
     onKeyDownExtra?.(event)
+    if (event.defaultPrevented) return
+
+    handleComposerReactKeyDown(event, {
+      canSend: !submitDisabled && !stopVisible,
+      stopVisible,
+      onSend: () => onSubmit?.(),
+      getValue: () => draft.text,
+      setValue: (next, cursor) => {
+        onDraftChange(setComposerText(draft, next))
+        requestAnimationFrame(() => {
+          const el = textareaRef.current
+          if (!el) return
+          el.selectionStart = cursor
+          el.selectionEnd = cursor
+        })
+      },
+      getTextarea: () => textareaRef.current,
+    })
   }
 
   return (

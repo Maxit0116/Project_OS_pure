@@ -36,6 +36,8 @@ import TeamGithubSection from './TeamGithubSection'
 import VerificationSettingsSection from './VerificationSettingsSection'
 import ThemeSettingsSection from './ThemeSettingsSection'
 import VoiceSettingsSection from './VoiceSettingsSection'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './SettingsPanel.module.css'
 
 export type SettingsView =
@@ -251,16 +253,23 @@ export default function SettingsPanel() {
         </aside>
 
         <div className={styles.detail}>
-          <header className={styles.detailHeader}>
-            <h2 className={styles.detailTitle}>{activeLabel}</h2>
-            <button
-              type="button"
-              className={styles.closeButton}
-              aria-label={ts('settings.close')}
-              onClick={() => setSettingsOpen(false)}
-            >
-              <X size={16} aria-hidden />
-            </button>
+          <header
+            className={`${headerStyles.chrome} ${styles.detailHeader}`}
+            data-graph-overlay-chrome=""
+          >
+            <GraphOverlayHeaderTitle label={activeLabel}>
+              <h2 className={styles.detailTitle}>{activeLabel}</h2>
+            </GraphOverlayHeaderTitle>
+            <div className={headerStyles.trailing}>
+              <button
+                type="button"
+                className={styles.closeButton}
+                aria-label={ts('settings.close')}
+                onClick={() => setSettingsOpen(false)}
+              >
+                <X size={16} aria-hidden />
+              </button>
+            </div>
           </header>
           <div className={styles.detailBody}>
             {view === 'project' && <ProjectDescriptionSection />}

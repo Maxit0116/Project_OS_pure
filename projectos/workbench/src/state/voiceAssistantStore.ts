@@ -86,6 +86,8 @@ interface VoiceAssistantStore {
   /** True after speech ended (silence or I’m-done) until draft is submitted or revised. */
   awaitingSendOrOrganize: boolean
   busy: boolean
+  /** Bumped by cancelInFlight so late ask replies are ignored after Stop. */
+  inFlightEpoch: number
   lastInvokeSource: VoiceInvokeSource | null
   /** True while wake-word spotting session is active (tracks leftover listening). */
   wakeSpotterActive: boolean
@@ -117,6 +119,8 @@ interface VoiceAssistantStore {
   sendComposerDraft: () => Promise<void>
   confirmPendingAction: () => Promise<void>
   cancelPendingAction: () => void
+  /** Soft-cancel busy ask / settle UI; also clears a pending confirm card. */
+  cancelInFlight: () => void
   confirmOrganizeCard: () => Promise<void>
   cancelOrganizeCard: () => void
   /** Regenerate organize card from current composer draft (revision path). */
@@ -255,6 +259,7 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
   dictationPhase: 'idle',
   awaitingSendOrOrganize: false,
   busy: false,
+  inFlightEpoch: 0,
   lastInvokeSource: null,
   wakeSpotterActive: false,
 
@@ -424,6 +429,7 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     const trimmed = text.trim()
     if (!trimmed || get().busy) return
 
+    const epoch = get().inFlightEpoch
     const userTurn = makeTurn('user', trimmed)
     set((state) => ({
       turns: [...state.turns, userTurn],
@@ -435,6 +441,7 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     }))
 
     if (isDisallowedLocalComputerUseIntent(trimmed)) {
+      if (get().inFlightEpoch !== epoch) return
       const refuse = makeTurn(
         'assistant',
         'I will not send messages, make purchases, or connect OAuth/SaaS accounts. I can open a local app or control Project OS DevTool after you confirm.',
@@ -445,6 +452,7 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
 
     const devToolAction = matchVoiceDevToolAction(trimmed)
     if (devToolAction) {
+      if (get().inFlightEpoch !== epoch) return
       const { prefs } = get()
       if (!prefs.computerUseAllowed) {
         set((state) => ({ turns: [...state.turns, computerUseDeniedTurn()], busy: false }))
@@ -464,6 +472,7 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
 
     const localAppAction = matchVoiceLocalAppAction(trimmed)
     if (localAppAction) {
+      if (get().inFlightEpoch !== epoch) return
       const { prefs } = get()
       if (!prefs.computerUseAllowed) {
         set((state) => ({ turns: [...state.turns, computerUseDeniedTurn()], busy: false }))
@@ -482,6 +491,7 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     }
 
     const reply = await askLocalOrAgent(trimmed)
+    if (get().inFlightEpoch !== epoch) return
     const assistantTurn = makeTurn('assistant', reply)
     set((state) => ({
       turns: [...state.turns, assistantTurn],
@@ -548,6 +558,17 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     }))
   },
 
+  cancelInFlight: () => {
+    if (get().busy) {
+      set((state) => ({
+        busy: false,
+        inFlightEpoch: state.inFlightEpoch + 1,
+      }))
+      return
+    }
+    get().cancelPendingAction()
+  },
+
   confirmOrganizeCard: async () => {
     const pending = get().pendingOrganize
     if (!pending || pending.status !== 'ready' || get().busy) return
@@ -591,6 +612,7 @@ export function resetVoiceAssistantStoreForTests(): void {
     dictationPhase: 'idle',
     awaitingSendOrOrganize: false,
     busy: false,
+    inFlightEpoch: 0,
     lastInvokeSource: null,
     wakeSpotterActive: false,
   })

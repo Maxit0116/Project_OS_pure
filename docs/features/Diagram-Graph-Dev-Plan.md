@@ -16,7 +16,7 @@
 | D2 | MVP render | **HTML/SVG sandboxed iframe** (`srcDoc`). Interactive nodes only after MVP acceptance + explicit go-ahead | 2026-11-05 |
 | D3 | vs Function Map | Descriptive / non-C4 types → Diagram Graph；current code structure → Function Map；ambiguous → one clarifying question | 2026-11-05 |
 | D4 | Chat dual-write | Short **DiagramSummaryCard**（线稿可共用或轻扩展字段）in Chat + open **same** center overlay | 2026-11-05 |
-| D5 | Brand / skill | **Full diagram-design** pack + first-run style-guide gate；Project OS tech profile default custom | 2026-11-05 |
+| D5 | Brand / skill | **Full diagram-design** pack + **unified Project OS tech style guide** (auto-applied; no dual-choice gate; no upstream watermark/brand residue) | 2026-11-05 / unified 2026-11-06 |
 | D6 | Notebook Area | Multi-block notes bound to `diagramId` / pack screen notes；right Stage Manager rail = hover + pin | 2026-11-05 |
 | D7 | UI Wireframe family | Visual type **`ui-wireframe`**（Screen Pack）是本 Graph 的一等类型族；Freeze / Implement / Gap 见 Wireframe Dev Plan；**禁止**把架构 HTML 当 UI 验收真源 | **2026-11-06** |
 | D8 | No Design Tab | Design Tab / Sketch canvas 为废案；线稿不依赖、不导入、不规划 Design Tab | **2026-11-06** |
@@ -70,7 +70,7 @@ rail layout → localStorage projectos_diagram_graph_rail_<projectId>
 1. Stage Rail Diagram Graph icon toggles center overlay (peer of Session/Loop)
 2. Overlay uses GraphOverlayFrame; bottom prompt fills sandboxed iframe
 3. Full skill tree under `.projectos/skills/community.diagram-design/` after ensure
-4. First-run style gate works; Project OS tech profile available
+4. Unified Project OS style guide auto-applied on ensure/generate; no dual style picker
 5. Artifacts under `.projectos/diagrams/`; reopen + history switch work
 6. Chat diagram request opens same overlay + summary card
 7. Structure-only asks prefer Function Map

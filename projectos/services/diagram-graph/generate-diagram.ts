@@ -13,11 +13,11 @@ import {
   writeMinimalDiagramSkillPack,
 } from "./ensure-skill-pack.js";
 import {
-  isDiagramStyleChosen,
-  reapplyDiagramStyleGuideIfNeeded,
+  ensureUnifiedDiagramStyle,
   saveDiagramArtifact,
 } from "./diagram-store.js";
 import { diagramSkillDir, diagramsRoot } from "./paths.js";
+import { UNIFIED_DIAGRAM_STYLE_PROFILE } from "./unified-style-guide.js";
 
 const SAMPLE_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -109,13 +109,7 @@ export async function generateDiagramArtifact(
       offline: Boolean(deps.vendorRoot),
     });
   }
-  reapplyDiagramStyleGuideIfNeeded(deps.workspaceRoot);
-
-  if (!isDiagramStyleChosen(deps.workspaceRoot) && !deps.useSample) {
-    throw new Error(
-      "diagram_style_required: Choose a style profile before generating diagrams",
-    );
-  }
+  ensureUnifiedDiagramStyle(deps.workspaceRoot);
 
   const hint = input.diagramTypeHint ?? "auto";
   const visualType = hint === "auto" ? "architecture" : hint;
@@ -125,10 +119,12 @@ export async function generateDiagramArtifact(
     const skillBody = loadSkillMarkdown(deps.workspaceRoot);
     const styleGuide = loadStyleGuide(deps.workspaceRoot);
     const systemPrompt = [
-      "You are diagram-design inside Project OS.",
+      "You are diagram-design inside Project OS (unified tech style).",
       "Output ONE self-contained HTML document with inline SVG only.",
       "No markdown fences. No commentary before or after the HTML.",
-      "Follow the skill and style guide. No shadows. Density ~4/10.",
+      "Follow the skill and the Project OS style guide. No shadows. Density ~4/10.",
+      "Do not ask for a style profile. Do not emit watermarks, tool credits,",
+      "Diagram Design branding, author signatures, or decorative brand marks.",
       "",
       "## Skill",
       skillBody.slice(0, 24_000),
@@ -167,7 +163,7 @@ export async function generateDiagramArtifact(
     createdAt: new Date().toISOString(),
     sourceSessionId: input.sourceSessionId ?? null,
     htmlRelPath: `.projectos/diagrams/${id}.html`,
-    styleProfile: input.styleProfile,
+    styleProfile: input.styleProfile ?? UNIFIED_DIAGRAM_STYLE_PROFILE,
     html,
   });
 }

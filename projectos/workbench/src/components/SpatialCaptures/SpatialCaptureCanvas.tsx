@@ -86,6 +86,7 @@ import { useSpatialCaptureStore } from '../../state/spatialCaptureStore'
 import { syncComposeSubagentsToPool } from '../AgentFlow/AgentPool/syncComposeSubagents'
 import ComposerModeSwitch from '../ChatPanel/composer/ComposerModeSwitch'
 import ComposerModelThinkingMenu from '../ChatPanel/composer/ComposerModelThinkingMenu'
+import { handleComposerReactKeyDown } from '../ChatPanel/composer/composerKeyboard'
 import { useComposePromptVoice } from '../ChatPanel/composer/useComposePromptVoice'
 import {
   VoiceInputDock,
@@ -2691,13 +2692,35 @@ export default function SpatialCaptureCanvas({
                               composeVoice.cancelVoice()
                               return
                             }
-                            if (
-                              (event.metaKey || event.ctrlKey) &&
-                              event.key === 'Enter'
-                            ) {
-                              event.preventDefault()
-                              void onSubmitArrow(region.id, arrow.id)
-                            }
+                            const textarea = event.currentTarget
+                            const promptValue =
+                              region.arrows.find((item) => item.id === arrow.id)
+                                ?.prompt ?? ''
+                            handleComposerReactKeyDown(event, {
+                              canSend: Boolean(promptValue.trim()),
+                              onSend: () => {
+                                void onSubmitArrow(region.id, arrow.id)
+                              },
+                              getValue: () =>
+                                region.arrows.find((item) => item.id === arrow.id)
+                                  ?.prompt ?? '',
+                              setValue: (next, cursor) => {
+                                updateRegion(region.id, (r) => ({
+                                  ...r,
+                                  arrows: r.arrows.map((a) =>
+                                    a.id === arrow.id
+                                      ? { ...a, prompt: next }
+                                      : a,
+                                  ),
+                                }))
+                                composeVoice.syncBaseFromExternalText(next)
+                                requestAnimationFrame(() => {
+                                  textarea.selectionStart = cursor
+                                  textarea.selectionEnd = cursor
+                                })
+                              },
+                              getTextarea: () => textarea,
+                            })
                           }}
                         />
                         {placementsForArrow(region, arrow.id).length > 0 ? (

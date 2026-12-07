@@ -39,6 +39,16 @@
 }
 
 /*
+ * While a center overlay is open, shrink the collapsed hit strip to the peep
+ * only so overlay titlebar controls below ~14px are not stolen by StageRail.
+ * Title-bar .reach still reveals the rail; intentional peep hover still works.
+ */
+.host.overlayArmed:not(.revealed) .float {
+  height: 14px;
+  padding-top: 2px;
+}
+
+/*
  * The desktop title bar above is a native drag region: the DOM gets no pointer
  * events there, so the pointer at the top edge could never reveal the rail.
  * A narrow no-drag strip over the title bar center catches it; the rest of the

@@ -23,17 +23,38 @@ let labDesktopRailDesired = false
 /** Spatial Pin capture UI is the foreground overlay session. */
 let spatialPinCaptureActive = false
 
+function sendRailPresent(
+  win: BrowserWindow,
+  active: boolean,
+): void {
+  if (win.isDestroyed()) return
+  win.webContents.send('lab-desktop:railPresent', {
+    active,
+    captureActive: active ? spatialPinCaptureActive : false,
+  })
+}
+
+/** Clear Spatial Pin chrome without arming a new capture session. */
+function clearOverlayCaptureChrome(win: BrowserWindow): void {
+  if (win.isDestroyed()) return
+  win.webContents.send('lab-desktop:captureEnded', { ok: true })
+}
+
 function installOverlayLifecycleIpc(): void {
   if (overlayLifecycleIpcInstalled) return
   overlayLifecycleIpcInstalled = true
   // First load: did-finish-load often fires before React mounts, so beginCapture
-  // would be missed. Renderer announces mount; we re-emit beginCapture.
+  // would be missed. Renderer announces mount; we re-emit beginCapture only when
+  // Spatial Pin capture is already the intended session.
   ipcMain.on('spatial-pin:overlayMounted', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender)
     if (!win || win.isDestroyed() || win !== getOverlayWindow()) return
-    // Lab-rail-only shells must not start Spatial Pin capture on mount.
-    if (!spatialPinCaptureActive && labDesktopRailDesired) {
-      win.webContents.send('lab-desktop:railPresent', { active: true })
+    if (!spatialPinCaptureActive) {
+      // Soft-hidden shell or Lab-rail-only — never arm Exit/dim from remount.
+      if (labDesktopRailDesired) {
+        clearOverlayCaptureChrome(win)
+        sendRailPresent(win, true)
+      }
       return
     }
     emitBeginCapture(win)
@@ -211,12 +232,16 @@ export function presentLabDesktopRail(): BrowserWindow {
   if (!spatialPinCaptureActive) {
     // Click-through until the Lab edge/panel asks for hits.
     setOverlayIgnoreMouseEvents(true, { forward: true })
+    // Soft-hide used to leave beginCapture chrome armed (displayBounds set).
+    // Raising opacity here without clearing that chrome showed a stuck Spatial
+    // Pin UI with Escape released and mouse events ignored — Exit/Esc dead.
+    clearOverlayCaptureChrome(win)
     presentOverlayWindowAtOpacity(win, 1)
     // Lab-rail-only: do not register Escape-as-hide (Spatial Pin owns that).
     releaseOverlayEscapeShortcut()
-    win.webContents.send('lab-desktop:railPresent', { active: true })
+    sendRailPresent(win, true)
   } else {
-    win.webContents.send('lab-desktop:railPresent', { active: true })
+    sendRailPresent(win, true)
   }
   return win
 }
@@ -225,7 +250,7 @@ export function hideLabDesktopRail(): void {
   labDesktopRailDesired = false
   const win = getOverlayWindow()
   if (!win || win.isDestroyed()) return
-  win.webContents.send('lab-desktop:railPresent', { active: false })
+  sendRailPresent(win, false)
   if (spatialPinCaptureActive) return
   // No Lab rail and no capture → soft-hide like spatial pin dismiss.
   hideOverlayWindow()
@@ -299,7 +324,7 @@ export function createOrShowOverlayWindow(_opts?: {
       }
       existing.setOpacity(1)
       if (labDesktopRailDesired) {
-        existing.webContents.send('lab-desktop:railPresent', { active: true })
+        sendRailPresent(existing, true)
       }
     })
     return existing
@@ -377,7 +402,8 @@ export function createOrShowOverlayWindow(_opts?: {
       win.setOpacity(1)
       releaseOverlayEscapeShortcut()
       if (labDesktopRailDesired) {
-        win.webContents.send('lab-desktop:railPresent', { active: true })
+        clearOverlayCaptureChrome(win)
+        sendRailPresent(win, true)
       }
       return
     }
@@ -391,7 +417,7 @@ export function createOrShowOverlayWindow(_opts?: {
       presentOverlayWindowAtOpacity(win, 0)
       win.setOpacity(1)
       if (labDesktopRailDesired) {
-        win.webContents.send('lab-desktop:railPresent', { active: true })
+        sendRailPresent(win, true)
       }
     })
   }
@@ -414,28 +440,34 @@ export function hideOverlayWindow(): void {
   if (!win || win.isDestroyed()) return
   ++overlaySessionGeneration
   if (labDesktopRailDesired) {
-    // Capture ended but Lab rail stays — click-through shell, no capture reset.
+    // Capture ended but Lab rail stays — click-through shell, no capture chrome.
     if (typeof win.setIgnoreMouseEvents === 'function') {
       win.setIgnoreMouseEvents(true, { forward: true })
     }
     win.setOpacity(1)
     presentOverlayWindow(win)
-    win.webContents.send('lab-desktop:railPresent', { active: true })
-    win.webContents.send('lab-desktop:captureEnded', { ok: true })
+    // presentOverlayWindow registers Escape; Lab rail must not keep it.
+    releaseOverlayEscapeShortcut()
+    clearOverlayCaptureChrome(win)
+    sendRailPresent(win, true)
     return
   }
   // Do not hide(): on macOS the window-server caches the last opaque frame
   // (regions/arrows). The next showInactive() flashes that cache for a frame
   // even if React cleared the DOM while the window was hidden.
-  // Stay mapped at opacity 0, pass clicks through, and reset the session UI.
+  // Stay mapped at opacity 0, pass clicks through, and clear capture chrome.
+  // Do NOT emit beginCapture here — that left displayBounds armed so a later
+  // Lab rail present showed stuck Spatial Pin Exit/dim with Esc unregistered.
   win.setOpacity(0)
   if (typeof win.setIgnoreMouseEvents === 'function') {
     win.setIgnoreMouseEvents(true, { forward: true })
   }
-  emitBeginCapture(win)
+  clearOverlayCaptureChrome(win)
 }
 
 export function closeOverlayWindow(): void {
+  spatialPinCaptureActive = false
+  labDesktopRailDesired = false
   releaseOverlayEscapeShortcut()
   const win = getOverlayWindow()
   if (!win) return

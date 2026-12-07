@@ -703,13 +703,19 @@ const api = {
       }
     },
     onRailPresent(
-      listener: (payload: { active: boolean }) => void,
+      listener: (payload: {
+        active: boolean
+        captureActive?: boolean
+      }) => void,
     ): Disposable {
       const handler = (
         _event: unknown,
-        payload: { active?: boolean },
+        payload: { active?: boolean; captureActive?: boolean },
       ) => {
-        listener({ active: Boolean(payload?.active) })
+        listener({
+          active: Boolean(payload?.active),
+          captureActive: Boolean(payload?.captureActive),
+        })
       }
       ipcRenderer.on('lab-desktop:railPresent', handler)
       return {

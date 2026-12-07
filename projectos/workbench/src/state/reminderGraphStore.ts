@@ -1,8 +1,14 @@
 import { create } from 'zustand'
 import type {
+  ReminderChecklistItem,
   ReminderComposerMode,
+  ReminderDayMutation,
+  ReminderMemoInput,
+  ReminderSourceExcerptResult,
   ReminderTimelineDocument,
   ReminderTimelineItem,
+  ReminderWorkSession,
+  ReminderWorkSessionInput,
 } from '@contracts/index'
 import { collectReminderNotifyEvents } from '../notifications/reminderNotification'
 import { useWorkbenchStore } from './workbenchStore'
@@ -29,25 +35,56 @@ export type ReminderComposerSheet = 'none' | 'activity' | 'context'
 
 export type ReminderGraphPage = 'timeline' | 'notifications'
 
+function localDateKey(date = new Date()): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function parseDateKey(dateKey: string): Date {
+  const [y, m, d] = dateKey.split('-').map(Number)
+  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1)
+}
+
 interface ReminderGraphStore {
   document: ReminderTimelineDocument | null
   selectedId: string | null
+  /** Row ids with summary expanded (independent of selection / detail). */
+  expandedSummaryIds: string[]
+  /** Drill-down detail item; null = day list view. */
+  detailItemId: string | null
+  detailExcerpt: ReminderSourceExcerptResult | null
+  detailSourceIndex: number
+  detailLoading: boolean
+  selectedDate: string
+  calendarMonth: string
   filter: ReminderFilter
   page: ReminderGraphPage
   composerDraft: string
   composerSheet: ReminderComposerSheet
   askReply: string | null
   busy: boolean
+  /** Bumped by cancelAuthoring so late sendAuthoringTurn results are ignored. */
+  authoringEpoch: number
   syncing: boolean
   error: string | null
   /** Local drag preview before confirm dialog. */
   dragPreview: { itemId: string; phaseIndex: number; manualOrder: number } | null
   confirmOpen: boolean
+  sessionDraftOpen: boolean
 
   setComposerDraft: (value: string) => void
   setFilter: (filter: ReminderFilter) => void
   setPage: (page: ReminderGraphPage) => void
   selectItem: (id: string | null) => void
+  toggleSummaryExpanded: (id: string) => void
+  setSelectedDate: (dateKey: string) => void
+  setCalendarMonth: (monthKey: string) => void
+  openDetail: (itemId: string) => Promise<void>
+  closeDetail: () => void
+  setDetailSourceIndex: (index: number) => Promise<void>
+  setSessionDraftOpen: (open: boolean) => void
   toggleComposerSheet: (sheet: Exclude<ReminderComposerSheet, 'none'>) => void
   clearError: () => void
   clear: () => void
@@ -60,7 +97,21 @@ interface ReminderGraphStore {
   acceptEditOffer: () => Promise<void>
   dismissEditOffer: () => Promise<void>
   completeMilestone: (milestoneId: string, passed: boolean) => Promise<void>
+  applyDayMutation: (mutation: ReminderDayMutation) => Promise<void>
+  upsertSession: (session: ReminderWorkSessionInput) => Promise<void>
+  deleteSession: (sessionId: string) => Promise<void>
+  assignItemToSession: (
+    itemId: string,
+    sessionId: string | null,
+    scheduledDate?: string | null,
+  ) => Promise<void>
+  upsertMemo: (memo: ReminderMemoInput) => Promise<void>
+  deleteMemo: (memoId: string) => Promise<void>
+  promoteMemo: (memoId: string, sessionId?: string | null) => Promise<void>
+  setChecklist: (itemId: string, checklist: ReminderChecklistItem[]) => Promise<void>
   sendAuthoringTurn: () => Promise<void>
+  /** Soft-cancel in-flight authoring turn. */
+  cancelAuthoring: () => void
 }
 
 function projectClient() {
@@ -69,28 +120,115 @@ function projectClient() {
   return { client, projectId: project.projectId }
 }
 
+async function loadExcerptForItem(
+  item: ReminderTimelineItem,
+  sourceIndex: number,
+): Promise<ReminderSourceExcerptResult | null> {
+  const ctx = projectClient()
+  const ref = item.sourceRefs?.[sourceIndex] ?? item.sourceRefs?.[0]
+  if (!ctx || !ref) return null
+  return ctx.client.getReminderSourceExcerpt(ctx.projectId, {
+    path: ref.path,
+    heading: ref.heading,
+    maxChars: 8_000,
+  })
+}
+
 export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   document: null,
   selectedId: null,
+  expandedSummaryIds: [],
+  detailItemId: null,
+  detailExcerpt: null,
+  detailSourceIndex: 0,
+  detailLoading: false,
+  selectedDate: localDateKey(),
+  calendarMonth: localDateKey().slice(0, 7),
   filter: 'all',
   page: 'timeline',
   composerDraft: '',
   composerSheet: 'none',
   askReply: null,
   busy: false,
+  authoringEpoch: 0,
   syncing: false,
   error: null,
   dragPreview: null,
   confirmOpen: false,
+  sessionDraftOpen: false,
 
   setComposerDraft: (value) => set({ composerDraft: value }),
   setFilter: (filter) => set({ filter }),
-  setPage: (page) => set({ page }),
+  setPage: (page) => set({ page, ...(page === 'timeline' ? {} : { detailItemId: null }) }),
   selectItem: (id) =>
     set({
       selectedId: id,
       ...(id ? { composerSheet: 'context' as const } : {}),
     }),
+  toggleSummaryExpanded: (id) =>
+    set((state) => ({
+      expandedSummaryIds: state.expandedSummaryIds.includes(id)
+        ? state.expandedSummaryIds.filter((entry) => entry !== id)
+        : [...state.expandedSummaryIds, id],
+    })),
+  setSelectedDate: (dateKey) =>
+    set({
+      selectedDate: dateKey,
+      calendarMonth: dateKey.slice(0, 7),
+      detailItemId: null,
+      detailExcerpt: null,
+    }),
+  setCalendarMonth: (monthKey) => set({ calendarMonth: monthKey }),
+  openDetail: async (itemId) => {
+    const document = get().document
+    const item = document?.items.find((entry) => entry.id === itemId)
+    if (!item) return
+    set({
+      detailItemId: itemId,
+      selectedId: itemId,
+      detailSourceIndex: 0,
+      detailLoading: true,
+      detailExcerpt: null,
+      page: 'timeline',
+    })
+    try {
+      const excerpt = await loadExcerptForItem(item, 0)
+      if (get().detailItemId !== itemId) return
+      set({ detailExcerpt: excerpt, detailLoading: false })
+    } catch (error) {
+      if (get().detailItemId !== itemId) return
+      set({
+        detailLoading: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  },
+  closeDetail: () =>
+    set({
+      detailItemId: null,
+      detailExcerpt: null,
+      detailSourceIndex: 0,
+      detailLoading: false,
+    }),
+  setDetailSourceIndex: async (index) => {
+    const document = get().document
+    const itemId = get().detailItemId
+    const item = document?.items.find((entry) => entry.id === itemId)
+    if (!item || !itemId) return
+    set({ detailSourceIndex: index, detailLoading: true })
+    try {
+      const excerpt = await loadExcerptForItem(item, index)
+      if (get().detailItemId !== itemId) return
+      set({ detailExcerpt: excerpt, detailLoading: false })
+    } catch (error) {
+      if (get().detailItemId !== itemId) return
+      set({
+        detailLoading: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  },
+  setSessionDraftOpen: (open) => set({ sessionDraftOpen: open }),
   toggleComposerSheet: (sheet) =>
     set((state) => ({
       composerSheet: state.composerSheet === sheet ? 'none' : sheet,
@@ -100,14 +238,23 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
     set({
       document: null,
       selectedId: null,
+      expandedSummaryIds: [],
+      detailItemId: null,
+      detailExcerpt: null,
+      detailSourceIndex: 0,
+      detailLoading: false,
+      selectedDate: localDateKey(),
+      calendarMonth: localDateKey().slice(0, 7),
       composerDraft: '',
       composerSheet: 'none',
       askReply: null,
       busy: false,
+      authoringEpoch: 0,
       syncing: false,
       error: null,
       dragPreview: null,
       confirmOpen: false,
+      sessionDraftOpen: false,
     }),
 
   loadForWorkspace: async () => {
@@ -249,17 +396,80 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
     }
   },
 
+  applyDayMutation: async (mutation) => {
+    const ctx = projectClient()
+    if (!ctx) return
+    set({ busy: true, error: null })
+    try {
+      const document = await ctx.client.applyReminderDayMutation(ctx.projectId, mutation)
+      set({ document, busy: false, sessionDraftOpen: false })
+    } catch (error) {
+      set({
+        busy: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  },
+
+  upsertSession: async (session) => {
+    await get().applyDayMutation({ op: 'upsert_session', session })
+  },
+
+  deleteSession: async (sessionId) => {
+    await get().applyDayMutation({ op: 'delete_session', sessionId })
+  },
+
+  assignItemToSession: async (itemId, sessionId, scheduledDate) => {
+    await get().applyDayMutation({
+      op: 'assign_item',
+      itemId,
+      sessionId,
+      scheduledDate: scheduledDate === undefined ? undefined : scheduledDate,
+    })
+  },
+
+  upsertMemo: async (memo) => {
+    await get().applyDayMutation({ op: 'upsert_memo', memo })
+  },
+
+  deleteMemo: async (memoId) => {
+    await get().applyDayMutation({ op: 'delete_memo', memoId })
+  },
+
+  promoteMemo: async (memoId, sessionId = null) => {
+    await get().applyDayMutation({
+      op: 'promote_memo',
+      memoId,
+      date: get().selectedDate,
+      sessionId,
+    })
+  },
+
+  setChecklist: async (itemId, checklist) => {
+    await get().applyDayMutation({ op: 'set_checklist', itemId, checklist })
+  },
+
+  cancelAuthoring: () => {
+    if (!get().busy) return
+    set((state) => ({
+      busy: false,
+      authoringEpoch: state.authoringEpoch + 1,
+    }))
+  },
+
   sendAuthoringTurn: async () => {
     const ctx = projectClient()
     const draft = get().composerDraft.trim()
     const document = get().document
     if (!ctx || !draft || !document) return
+    const epoch = get().authoringEpoch
     set({ busy: true, error: null, askReply: null, composerSheet: 'activity' })
     try {
       const result = await ctx.client.sendReminderAuthoringTurn(ctx.projectId, {
         mode: document.composerMode ?? 'ask',
         prompt: draft,
       })
+      if (get().authoringEpoch !== epoch) return
       const hasOffer = Boolean(result.document.pendingEditOffer)
       set({
         document: result.document,
@@ -269,6 +479,7 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
         composerSheet: hasOffer ? 'activity' : get().composerSheet,
       })
     } catch (error) {
+      if (get().authoringEpoch !== epoch) return
       set({
         busy: false,
         error: error instanceof Error ? error.message : String(error),
@@ -303,3 +514,96 @@ export function filterReminderItems(
       return items
   }
 }
+
+export function itemDateKey(
+  item: ReminderTimelineItem,
+  sessions: ReminderWorkSession[],
+): string | null {
+  if (item.sessionId) {
+    const session = sessions.find((entry) => entry.id === item.sessionId)
+    if (session) return session.date
+  }
+  if (item.scheduledDate) return item.scheduledDate.slice(0, 10)
+  if (item.targetDate) return item.targetDate.slice(0, 10)
+  if (item.dueAt) return item.dueAt.slice(0, 10)
+  return null
+}
+
+export function itemBelongsToSelectedDate(
+  item: ReminderTimelineItem,
+  dateKey: string,
+  sessions: ReminderWorkSession[],
+): boolean {
+  return itemDateKey(item, sessions) === dateKey
+}
+
+export function datesWithReminderLoad(
+  document: ReminderTimelineDocument | null,
+): Set<string> {
+  const dates = new Set<string>()
+  if (!document) return dates
+  for (const session of document.sessions ?? []) dates.add(session.date)
+  for (const item of document.items) {
+    const key = itemDateKey(item, document.sessions ?? [])
+    if (key) dates.add(key)
+  }
+  return dates
+}
+
+export function sessionsForDate(
+  document: ReminderTimelineDocument | null,
+  dateKey: string,
+): ReminderWorkSession[] {
+  return (document?.sessions ?? [])
+    .filter((session) => session.date === dateKey)
+    .slice()
+    .sort((a, b) => a.startTime.localeCompare(b.startTime))
+}
+
+export function itemsForSession(
+  document: ReminderTimelineDocument | null,
+  sessionId: string,
+  filter: ReminderFilter,
+): ReminderTimelineItem[] {
+  const items = filterReminderItems(document?.items ?? [], filter).filter(
+    (item) => item.sessionId === sessionId,
+  )
+  return items.slice().sort((a, b) => {
+    if (a.manualOrder !== b.manualOrder) return a.manualOrder - b.manualOrder
+    return a.title.localeCompare(b.title)
+  })
+}
+
+export function unscheduledForDate(
+  document: ReminderTimelineDocument | null,
+  dateKey: string,
+  filter: ReminderFilter,
+): ReminderTimelineItem[] {
+  const sessions = document?.sessions ?? []
+  return filterReminderItems(document?.items ?? [], filter)
+    .filter((item) => !item.sessionId && itemBelongsToSelectedDate(item, dateKey, sessions))
+    .slice()
+    .sort((a, b) => a.title.localeCompare(b.title))
+}
+
+/** Items not tied to any calendar day or session — planning backlog. */
+export function undatedBacklogItems(
+  document: ReminderTimelineDocument | null,
+  filter: ReminderFilter,
+): ReminderTimelineItem[] {
+  const sessions = document?.sessions ?? []
+  return filterReminderItems(document?.items ?? [], filter)
+    .filter((item) => !item.sessionId && !itemDateKey(item, sessions))
+    .slice()
+    .sort((a, b) => a.title.localeCompare(b.title))
+}
+
+export function shiftMonth(monthKey: string, delta: number): string {
+  const base = parseDateKey(`${monthKey}-01`)
+  base.setMonth(base.getMonth() + delta)
+  const y = base.getFullYear()
+  const m = String(base.getMonth() + 1).padStart(2, '0')
+  return `${y}-${m}`
+}
+
+export { localDateKey }

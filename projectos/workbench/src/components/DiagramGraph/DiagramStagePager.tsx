@@ -4,11 +4,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type ReactNode,
 } from 'react'
 import { useI18n } from '../../i18n'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
-import Button from '../ui/Button'
 import {
   clampPagerOffset,
   isHorizontalGesture,
@@ -20,7 +18,6 @@ import styles from './DiagramStagePager.module.css'
 
 interface Props {
   orderedDiagramIds: string[]
-  onboarding?: ReactNode
 }
 
 type DragSession = {
@@ -65,7 +62,7 @@ function PageFrame({
   )
 }
 
-export default function DiagramStagePager({ orderedDiagramIds, onboarding }: Props) {
+export default function DiagramStagePager({ orderedDiagramIds }: Props) {
   const { ts } = useI18n()
   const currentArtifactId = useDiagramGraphStore((s) => s.currentArtifactId)
   const currentHtml = useDiagramGraphStore((s) => s.currentHtml)
@@ -73,7 +70,6 @@ export default function DiagramStagePager({ orderedDiagramIds, onboarding }: Pro
   const busy = useDiagramGraphStore((s) => s.busy)
   const ensuring = useDiagramGraphStore((s) => s.ensuring)
   const error = useDiagramGraphStore((s) => s.error)
-  const onboardingOpen = useDiagramGraphStore((s) => s.onboardingOpen)
   const selectArtifact = useDiagramGraphStore((s) => s.selectArtifact)
   const warmupArtifact = useDiagramGraphStore((s) => s.warmupArtifact)
 
@@ -270,7 +266,7 @@ export default function DiagramStagePager({ orderedDiagramIds, onboarding }: Pro
   const translateX =
     viewportWidth > 0 ? pagerTrackTranslatePx(viewportWidth, dragOffset) : dragOffset
 
-  const showEmpty = !currentHtml && !busy && !ensuring && !error && !onboardingOpen
+  const showEmpty = !currentHtml && !busy && !ensuring && !error
 
   return (
     <div
@@ -316,50 +312,10 @@ export default function DiagramStagePager({ orderedDiagramIds, onboarding }: Pro
         </div>
       </div>
 
-      {onboardingOpen && onboarding ? <div className={styles.onboarding}>{onboarding}</div> : null}
       {busy || ensuring ? (
         <div className={styles.loading}>{ts('chat.diagramGraph.generating')}</div>
       ) : null}
       {error && !(busy || ensuring) ? <div className={styles.error}>{error}</div> : null}
-    </div>
-  )
-}
-
-/** Onboarding card body used by the overlay (keeps pager free of style-choice wiring). */
-export function DiagramStyleOnboardingCard({
-  busy,
-  onChooseProjectOs,
-  onChooseDefault,
-}: {
-  busy: boolean
-  onChooseProjectOs: () => void
-  onChooseDefault: () => void
-}) {
-  const { ts } = useI18n()
-  return (
-    <div className={styles.onboardingCard}>
-      <h3>{ts('chat.diagramGraph.onboardingTitle')}</h3>
-      <p>{ts('chat.diagramGraph.onboardingBody')}</p>
-      <div className={styles.onboardingActions}>
-        <Button
-          type="button"
-          variant="primary"
-          size="sm"
-          disabled={busy}
-          onClick={onChooseProjectOs}
-        >
-          {ts('chat.diagramGraph.styleProjectOs')}
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={busy}
-          onClick={onChooseDefault}
-        >
-          {ts('chat.diagramGraph.styleDefault')}
-        </Button>
-      </div>
     </div>
   )
 }

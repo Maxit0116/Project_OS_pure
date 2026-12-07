@@ -10,6 +10,7 @@ import {
   markDirtyTreeRepairExecuting,
   markDirtyTreeRepairFailed,
   proposeDirtyTreeRepairPlans,
+  resolveGithubGraphBlocker,
   resumePendingGithubGraphAction,
   selectDirtyTreeRepairAction,
 } from './githubGraphAgentRecovery'
@@ -28,12 +29,61 @@ describe('githubGraphAgentRecovery', () => {
     ).toBe(true)
   })
 
+  it('classifies zh dirtyBlocked UI copy without requiring English phrases', () => {
+    expect(
+      classifyGithubGraphBlocker(
+        '工作区有未提交更改 — 请先提交或 stash 再切换分支。',
+      ),
+    ).toBe('working-tree-dirty')
+    expect(
+      classifyGithubGraphBlocker(
+        '工作区有未提交更改 — 请先提交或暂存后再继续。',
+      ),
+    ).toBe('working-tree-dirty')
+    expect(
+      beginDirtyTreeRepairSession({
+        blockerMessage: '工作区有未提交更改 — 请先提交或 stash 再切换分支。',
+        pending: { type: 'none' },
+      })?.phase,
+    ).toBe('awaiting-confirm')
+  })
+
+  it('prefers structured kind/code over message heuristics', () => {
+    expect(
+      resolveGithubGraphBlocker({
+        kind: 'working-tree-dirty',
+        message: 'Sign in with GitHub',
+      }),
+    ).toBe('working-tree-dirty')
+    expect(
+      classifyGithubGraphBlocker('anything localized', 'WORKING_TREE_DIRTY'),
+    ).toBe('working-tree-dirty')
+    expect(
+      beginDirtyTreeRepairSession({
+        blockerMessage: '工作区有未提交更改 — 请先提交或 stash 再切换分支。',
+        kind: 'working-tree-dirty',
+        pending: {
+          type: 'checkout',
+          branch: 'feat/x',
+          nodeId: 'branch:feat/x',
+        },
+      })?.pending,
+    ).toEqual({
+      type: 'checkout',
+      branch: 'feat/x',
+      nodeId: 'branch:feat/x',
+    })
+  })
+
   it('classifies conflict messages', () => {
     expect(
       classifyGithubGraphBlocker(
         'Revert failed (often conflicts): could not apply',
       ),
     ).toBe('merge-conflict')
+    expect(classifyGithubGraphBlocker('x', 'MERGE_CONFLICT')).toBe(
+      'merge-conflict',
+    )
   })
 
   it('ignores unrelated errors', () => {

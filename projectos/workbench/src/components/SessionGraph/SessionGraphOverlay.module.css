@@ -34,16 +34,6 @@
   flex: 1;
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--tech-border);
-  flex-shrink: 0;
-}
-
 .headerMain {
   display: flex;
   align-items: center;
@@ -53,10 +43,12 @@
 }
 
 .title {
+  margin: 0;
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--tech-text-primary);
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .searchInput {

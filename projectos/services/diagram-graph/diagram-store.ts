@@ -15,7 +15,6 @@ import {
   type DiagramIndex,
   type DiagramNoteBlock,
   type DiagramNotesDocument,
-  type DiagramStyleProfileKind,
   type UpdateDiagramNotesInput,
 } from "../../contracts/diagram-graph.js";
 import {
@@ -27,6 +26,12 @@ import {
   diagramStyleMarkerPath,
 } from "./paths.js";
 import { join } from "node:path";
+import {
+  PROJECT_OS_SKILL_OVERRIDE,
+  PROJECT_OS_SKILL_PATCH_MARKER,
+  UNIFIED_DIAGRAM_STYLE_GUIDE,
+  UNIFIED_DIAGRAM_STYLE_PROFILE,
+} from "./unified-style-guide.js";
 
 function readIndex(workspaceRoot: string): DiagramIndex {
   const path = diagramsIndexPath(workspaceRoot);
@@ -206,66 +211,79 @@ export function deleteDiagramArtifact(workspaceRoot: string, id: string): boolea
   return true;
 }
 
-const PROJECT_OS_TECH_STYLE_GUIDE = `# Project OS tech theme (diagram-design profile)
+function writeUnifiedStyleGuideFiles(workspaceRoot: string): void {
+  const skillDir = diagramSkillDir(workspaceRoot);
+  const refsDir = join(skillDir, "references");
+  mkdirSync(refsDir, { recursive: true });
+  writeFileSync(
+    join(refsDir, "style-guide.md"),
+    `${UNIFIED_DIAGRAM_STYLE_GUIDE}\n`,
+    "utf8",
+  );
+  patchDiagramSkillMarkdown(skillDir);
+}
 
-| Role | Hex |
-|------|-----|
-| paper | #181818 |
-| paper-2 | #1c1c1c |
-| ink | #ebebeb |
-| muted | #a0a0a0 |
-| soft | #6e6e6e |
-| rule | #2a2a2a |
-| rule-solid | #3a3a3a |
-| accent | #ececec |
-| accent-tint | #2a2a2a |
-| link | #8cb4ff |
+/** Neutralize upstream first-run style gate + stamp Project OS overrides. */
+export function patchDiagramSkillMarkdown(skillDir: string): void {
+  const skillPath = join(skillDir, "SKILL.md");
+  if (!existsSync(skillPath)) return;
+  let body = readFileSync(skillPath, "utf8");
+  if (body.includes(PROJECT_OS_SKILL_PATCH_MARKER)) {
+    body = body
+      .split(PROJECT_OS_SKILL_PATCH_MARKER)[0]!
+      .trimEnd();
+  }
+  // Soften upstream §0 gate so models don't pause for dual style choice.
+  body = body.replace(
+    /## 0\. First-time setup — style guide gate[\s\S]*?(?=\n## 1\. )/,
+    `## 0. First-time setup — style guide gate
 
-Typography: Geist Sans for node names; Geist Mono for ports/commands; Instrument Serif optional for H1.
-Shadows: none. Max corner radius: 8px.
-Focal accent: 1–2 nodes max.
-`;
+**Project OS:** the unified tech style guide is already applied under \`references/style-guide.md\`.
+Skip customization prompts, onboarding options (a–f), and “keep diagram-design default”.
+Proceed to draw using the Project OS skin. No watermarks or third-party credits.
 
-export function chooseDiagramStyle(
-  workspaceRoot: string,
-  input: ChooseDiagramStyleInput,
-): DiagramIndex {
-  const kind: DiagramStyleProfileKind = input.kind;
+`,
+  );
+  body = `${body.trimEnd()}\n\n${PROJECT_OS_SKILL_OVERRIDE.trimEnd()}\n`;
+  writeFileSync(skillPath, body, "utf8");
+}
+
+/**
+ * Always apply the single Project OS ↔ diagram-design merged style.
+ * Ignores alternate kinds from older clients — one skin only.
+ */
+export function ensureUnifiedDiagramStyle(workspaceRoot: string): DiagramIndex {
   mkdirSync(diagramsRoot(workspaceRoot), { recursive: true });
+  try {
+    writeUnifiedStyleGuideFiles(workspaceRoot);
+  } catch {
+    /* skill pack may not be installed yet; ensure pack then re-call */
+  }
   const marker = {
-    profile: kind,
+    profile: UNIFIED_DIAGRAM_STYLE_PROFILE,
     updatedAt: new Date().toISOString(),
-    ...(kind === "project-os-tech"
-      ? { styleGuide: PROJECT_OS_TECH_STYLE_GUIDE }
-      : {}),
-    ...(input.value?.trim() ? { value: input.value.trim() } : {}),
+    styleGuide: UNIFIED_DIAGRAM_STYLE_GUIDE,
+    unified: true,
   };
   writeFileSync(
     diagramStyleMarkerPath(workspaceRoot),
     `${JSON.stringify(marker, null, 2)}\n`,
     "utf8",
   );
-  if (kind === "project-os-tech") {
-    const guidePath = join(
-      diagramSkillDir(workspaceRoot),
-      "references",
-      "style-guide.md",
-    );
-    try {
-      mkdirSync(join(diagramSkillDir(workspaceRoot), "references"), {
-        recursive: true,
-      });
-      writeFileSync(guidePath, `${PROJECT_OS_TECH_STYLE_GUIDE}\n`, "utf8");
-    } catch {
-      /* skill pack may not be installed yet; ensure will create it later */
-    }
-  }
   const index = readIndex(workspaceRoot);
   return writeIndex(workspaceRoot, {
     ...index,
     styleProfileChosen: true,
-    styleProfile: kind,
+    styleProfile: UNIFIED_DIAGRAM_STYLE_PROFILE,
   });
+}
+
+/** @deprecated Prefer ensureUnifiedDiagramStyle — kinds other than unified are ignored. */
+export function chooseDiagramStyle(
+  workspaceRoot: string,
+  _input: ChooseDiagramStyleInput,
+): DiagramIndex {
+  return ensureUnifiedDiagramStyle(workspaceRoot);
 }
 
 export function isDiagramStyleChosen(workspaceRoot: string): boolean {
@@ -274,25 +292,7 @@ export function isDiagramStyleChosen(workspaceRoot: string): boolean {
   return existsSync(diagramStyleMarkerPath(workspaceRoot));
 }
 
-/** Re-apply Project OS tech style-guide after a late skill-pack install. */
+/** Re-apply unified style guide after skill-pack install / before generate. */
 export function reapplyDiagramStyleGuideIfNeeded(workspaceRoot: string): void {
-  const markerPath = diagramStyleMarkerPath(workspaceRoot);
-  if (!existsSync(markerPath)) return;
-  try {
-    const raw = JSON.parse(readFileSync(markerPath, "utf8")) as {
-      profile?: string;
-    };
-    if (raw.profile !== "project-os-tech") return;
-    const guidePath = join(
-      diagramSkillDir(workspaceRoot),
-      "references",
-      "style-guide.md",
-    );
-    mkdirSync(join(diagramSkillDir(workspaceRoot), "references"), {
-      recursive: true,
-    });
-    writeFileSync(guidePath, `${PROJECT_OS_TECH_STYLE_GUIDE}\n`, "utf8");
-  } catch {
-    /* ignore corrupt marker */
-  }
+  ensureUnifiedDiagramStyle(workspaceRoot);
 }

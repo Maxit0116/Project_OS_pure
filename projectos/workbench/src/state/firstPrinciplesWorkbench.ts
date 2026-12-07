@@ -109,7 +109,7 @@ export async function maybeGenerateFirstPrinciplesDiagram(
     await diagramStore.ensureSkill()
     await diagramStore.loadForWorkspace()
     if (!diagramStore.styleChosen) {
-      await diagramStore.chooseStyle('project-os-tech')
+      await diagramStore.ensureUnifiedStyle()
     }
     diagramStore.setComposerDraft(buildDiagramPrompt(session, kind))
     const artifact = await diagramStore.generate('chat')

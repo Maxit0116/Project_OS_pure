@@ -4,13 +4,14 @@ import type { ReminderComposerMode } from '@contracts/index'
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
 import { useI18n } from '../../i18n'
 import { useReminderGraphStore } from '../../state/reminderGraphStore'
+import ComposerSendStopButton from '../ChatPanel/composer/ComposerSendStopButton'
+import { handleComposerReactKeyDown } from '../ChatPanel/composer/composerKeyboard'
 import { useComposePromptVoice } from '../ChatPanel/composer/useComposePromptVoice'
 import {
   VoiceInputDock,
   VoiceInputErrorBanner,
 } from '../ChatPanel/VoiceInputControls'
 import AgentActivityIndicator from '../ui/AgentActivityIndicator'
-import Button from '../ui/Button'
 import Chip from '../ui/Chip'
 import styles from './ReminderGoalComposer.module.css'
 
@@ -35,6 +36,7 @@ export default function ReminderGoalComposer() {
   const toggleComposerSheet = useReminderGraphStore((s) => s.toggleComposerSheet)
   const setComposerMode = useReminderGraphStore((s) => s.setComposerMode)
   const sendAuthoringTurn = useReminderGraphStore((s) => s.sendAuthoringTurn)
+  const cancelAuthoring = useReminderGraphStore((s) => s.cancelAuthoring)
   const acceptEditOffer = useReminderGraphStore((s) => s.acceptEditOffer)
   const dismissEditOffer = useReminderGraphStore((s) => s.dismissEditOffer)
   const textareaRef = useAutoResizeTextarea(composerDraft, 200)
@@ -46,7 +48,8 @@ export default function ReminderGoalComposer() {
   const offer = document?.pendingEditOffer ?? null
   const selected = document?.items.find((item) => item.id === selectedId) ?? null
   const working = busy || syncing
-  const submitDisabled = working || !composerDraft.trim()
+  const canSend = !working && Boolean(composerDraft.trim())
+  const stopVisible = busy
 
   const recentChangelog = useMemo(
     () => (document?.lastSyncChangelog ?? []).slice(0, 5),
@@ -58,7 +61,7 @@ export default function ReminderGoalComposer() {
 
   const composeVoice = useComposePromptVoice({
     locale,
-    disabled: !document || working,
+    disabled: !document || syncing,
     getText: () => useReminderGraphStore.getState().composerDraft,
     setText: setComposerDraft,
     onSubmit: () => {
@@ -86,7 +89,7 @@ export default function ReminderGoalComposer() {
     mode === 'ask' ? ts('chat.reminderGraph.mode.ask') : ts('chat.reminderGraph.mode.edit')
 
   const onSend = () => {
-    if (submitDisabled) return
+    if (!canSend) return
     if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
       composeVoice.stopVoice()
     }
@@ -107,10 +110,23 @@ export default function ReminderGoalComposer() {
       composeVoice.dockProps.onMicToggle()
       return
     }
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault()
-      if (!submitDisabled) onSend()
-    }
+    handleComposerReactKeyDown(event, {
+      canSend,
+      stopVisible,
+      onSend,
+      getValue: () => useReminderGraphStore.getState().composerDraft,
+      setValue: (next, cursor) => {
+        setComposerDraft(next)
+        composeVoice.syncBaseFromExternalText(next)
+        requestAnimationFrame(() => {
+          const el = textareaRef.current
+          if (!el) return
+          el.selectionStart = cursor
+          el.selectionEnd = cursor
+        })
+      },
+      getTextarea: () => textareaRef.current,
+    })
   }
 
   const activityLabel = syncing
@@ -125,7 +141,7 @@ export default function ReminderGoalComposer() {
 
   return (
     <div className={styles.composer} data-reminder-goal-composer="">
-      <div className={styles.bookmarkStack}>
+      <div className={styles.composerDock}>
         <div
           className={styles.bookmarkTabs}
           role="tablist"
@@ -163,84 +179,86 @@ export default function ReminderGoalComposer() {
           </button>
         </div>
 
-        {activityOpen ? (
-          <div className={styles.sheetPanel} role="tabpanel" data-reminder-sheet="activity">
-            {working || error || askReply ? (
-              <div className={styles.flowCurrent}>
-                <AgentActivityIndicator
-                  state={working ? 'working' : 'composing'}
-                  label={activityLabel}
-                />
+        <div className={styles.dockBody}>
+          {activityOpen ? (
+            <div className={styles.sheetPanel} role="tabpanel" data-reminder-sheet="activity">
+              {working || error || askReply ? (
+                <div className={styles.flowCurrent}>
+                  <AgentActivityIndicator
+                    state={working ? 'working' : 'composing'}
+                    label={activityLabel}
+                  />
+                </div>
+              ) : (
+                <p className={styles.contextEmpty}>{ts('chat.reminderGraph.authoringIdle')}</p>
+              )}
+              {askReply && !working ? (
+                <p className={styles.contextSection}>{askReply}</p>
+              ) : null}
+              {recentChangelog.length > 0 ? (
+                <ul className={styles.flowSteps}>
+                  {recentChangelog.map((entry) => (
+                    <li key={`${entry.at}-${entry.message}`} className={styles.flowStep}>
+                      {entry.message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+
+          {contextOpen ? (
+            <div className={styles.sheetPanel} role="tabpanel" data-reminder-sheet="context">
+              {!selected ? (
+                <p className={styles.contextEmpty}>{ts('chat.reminderGraph.contextEmpty')}</p>
+              ) : (
+                <div className={styles.contextBlock}>
+                  <h3 className={styles.contextTitle}>{selected.title}</h3>
+                  <p className={styles.contextMeta}>
+                    {ts(`chat.reminderGraph.kind.${selected.kind}`)}
+                    {selected.reminderStatus
+                      ? ` · ${ts(`chat.reminderGraph.reminderStatus.${selected.reminderStatus}`)}`
+                      : null}
+                    {selected.milestoneStatus
+                      ? ` · ${ts(`chat.reminderGraph.milestoneStatus.${selected.milestoneStatus}`)}`
+                      : null}
+                  </p>
+                  {selected.summary ? (
+                    <p className={styles.contextSection}>{selected.summary}</p>
+                  ) : null}
+                  <p className={styles.contextSection}>
+                    {ts('chat.reminderGraph.contextInlineHint')}
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {offer ? (
+            <div className={styles.offerCard} data-reminder-edit-offer="">
+              <p>{offer.reason}</p>
+              <div className={styles.offerActions}>
+                <button
+                  type="button"
+                  className={`${styles.actionButton} ${styles.actionButtonPrimary}`}
+                  disabled={working}
+                  onClick={() => void acceptEditOffer()}
+                >
+                  {ts('chat.reminderGraph.offerAccept')}
+                </button>
+                <button
+                  type="button"
+                  className={styles.actionButton}
+                  disabled={working}
+                  onClick={() => void dismissEditOffer()}
+                >
+                  {ts('chat.reminderGraph.offerDismiss')}
+                </button>
               </div>
-            ) : (
-              <p className={styles.contextEmpty}>{ts('chat.reminderGraph.authoringIdle')}</p>
-            )}
-            {askReply && !working ? (
-              <p className={styles.contextSection}>{askReply}</p>
-            ) : null}
-            {recentChangelog.length > 0 ? (
-              <ul className={styles.flowSteps}>
-                {recentChangelog.map((entry) => (
-                  <li key={`${entry.at}-${entry.message}`} className={styles.flowStep}>
-                    {entry.message}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        ) : null}
+            </div>
+          ) : null}
 
-        {contextOpen ? (
-          <div className={styles.sheetPanel} role="tabpanel" data-reminder-sheet="context">
-            {!selected ? (
-              <p className={styles.contextEmpty}>{ts('chat.reminderGraph.contextEmpty')}</p>
-            ) : (
-              <div className={styles.contextBlock}>
-                <h3 className={styles.contextTitle}>{selected.title}</h3>
-                <p className={styles.contextMeta}>
-                  {ts(`chat.reminderGraph.kind.${selected.kind}`)}
-                  {selected.reminderStatus
-                    ? ` · ${ts(`chat.reminderGraph.reminderStatus.${selected.reminderStatus}`)}`
-                    : null}
-                  {selected.milestoneStatus
-                    ? ` · ${ts(`chat.reminderGraph.milestoneStatus.${selected.milestoneStatus}`)}`
-                    : null}
-                </p>
-                {selected.summary ? (
-                  <p className={styles.contextSection}>{selected.summary}</p>
-                ) : null}
-                <p className={styles.contextSection}>{ts('chat.reminderGraph.contextInlineHint')}</p>
-              </div>
-            )}
-          </div>
-        ) : null}
-      </div>
-
-      {offer ? (
-        <div className={styles.offerCard} data-reminder-edit-offer="">
-          <p>{offer.reason}</p>
-          <div className={styles.offerActions}>
-            <button
-              type="button"
-              className={`${styles.actionButton} ${styles.actionButtonPrimary}`}
-              disabled={working}
-              onClick={() => void acceptEditOffer()}
-            >
-              {ts('chat.reminderGraph.offerAccept')}
-            </button>
-            <button
-              type="button"
-              className={styles.actionButton}
-              disabled={working}
-              onClick={() => void dismissEditOffer()}
-            >
-              {ts('chat.reminderGraph.offerDismiss')}
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      <div className={styles.promptDock}>
+          <div className={styles.promptDock}>
         {composeVoice.voice.state.error ? (
           <VoiceInputErrorBanner
             errorKey={composeVoice.voice.state.error}
@@ -254,7 +272,7 @@ export default function ReminderGoalComposer() {
               ref={textareaRef}
               className={styles.input}
               value={composerDraft}
-              disabled={working}
+              disabled={syncing}
               placeholder={
                 mode === 'ask'
                   ? ts('chat.reminderGraph.askPlaceholder')
@@ -314,9 +332,13 @@ export default function ReminderGoalComposer() {
             </div>
             <div className={styles.rightCluster}>
               <VoiceInputDock {...composeVoice.dockProps} inline />
-              <Button type="button" size="sm" disabled={submitDisabled} onClick={onSend}>
-                {ts('chat.reminderGraph.send')}
-              </Button>
+              <ComposerSendStopButton
+                stopVisible={stopVisible}
+                onStop={() => cancelAuthoring()}
+                sendDisabled={!canSend}
+                onSend={onSend}
+                sendLabel={ts('chat.reminderGraph.send')}
+              />
             </div>
           </div>
         </div>
@@ -327,6 +349,8 @@ export default function ReminderGoalComposer() {
             })}
           </span>
         ) : null}
+          </div>
+        </div>
       </div>
     </div>
   )

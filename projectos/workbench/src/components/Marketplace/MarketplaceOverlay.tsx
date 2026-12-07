@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Loader2, Package, RefreshCw, X } from 'lucide-react'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import type {
@@ -25,6 +25,7 @@ import TextInput from '../ui/TextInput'
 import MarketplaceCard, { type MarketplaceCardAction } from './MarketplaceCard'
 import MarketplaceComposeDock from './MarketplaceComposeDock'
 import MarketplaceDetail from './MarketplaceDetail'
+import MarketplaceAgentDetailBody from './MarketplaceAgentDetailBody'
 import LabCapabilityPrepPage from './LabCapabilityPrepPage'
 import MarketplaceDetailSections from './MarketplaceDetailSections'
 import MarketplaceWorkflowPreview from './MarketplaceWorkflowPreview'
@@ -53,6 +54,8 @@ import {
   filterAgentListings,
   groupAgentListingsByDepartment,
 } from './agentTalentLibrary'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './MarketplaceOverlay.module.css'
 
 const TAB_STORAGE_KEY = 'projectos.marketplace.activeTab'
@@ -209,7 +212,7 @@ export default function MarketplaceOverlay() {
   )
   const sendPrompt = useWorkbenchStore((s) => s.sendPrompt)
   const setRightPanelOpen = useWorkbenchStore((s) => s.setRightPanelOpen)
-  const { ts } = useI18n()
+  const { ts, locale } = useI18n()
 
   const tabs = useMemo(() => visibleMarketplaceTabs(), [])
   const [tab, setTab] = useState<MarketplaceTabId>(() => loadStoredTab('mcp'))
@@ -228,6 +231,7 @@ export default function MarketplaceOverlay() {
   const [composeConsentOpen, setComposeConsentOpen] = useState(false)
   const [composeMatching, setComposeMatching] = useState(false)
   const [composeBusy, setComposeBusy] = useState(false)
+  const composeMatchEpochRef = useRef(0)
   const [assemblyResult, setAssemblyResult] = useState<AssembleWorkforceAgentResult | null>(null)
   const [createdAssemblyId, setCreatedAssemblyId] = useState<string | null>(null)
   const [assemblyInstallErrors, setAssemblyInstallErrors] = useState<string[]>([])
@@ -521,6 +525,7 @@ export default function MarketplaceOverlay() {
     async (scope: AssemblySearchScope) => {
       const prompt = composePrompt.trim()
       if (!prompt) return
+      const epoch = ++composeMatchEpochRef.current
       setComposeConsentOpen(false)
       setComposeMatching(true)
       setError(null)
@@ -528,17 +533,26 @@ export default function MarketplaceOverlay() {
       setAssemblyInstallErrors([])
       try {
         const result = await assembleWorkforceAgent({ prompt, scope })
+        if (composeMatchEpochRef.current !== epoch) return
         if (!result) {
           setError(ts('chat.marketplace.composeFailed'))
           return
         }
         setAssemblyResult(result)
       } finally {
-        setComposeMatching(false)
+        if (composeMatchEpochRef.current === epoch) {
+          setComposeMatching(false)
+        }
       }
     },
     [assembleWorkforceAgent, composePrompt, ts],
   )
+
+  const cancelComposeMatching = useCallback(() => {
+    if (!composeMatching) return
+    composeMatchEpochRef.current += 1
+    setComposeMatching(false)
+  }, [composeMatching])
 
   const updateAssemblyDraft = useCallback((draft: WorkforceAgentDraft) => {
     setAssemblyResult((prev) => (prev ? { ...prev, draft } : prev))
@@ -1323,7 +1337,7 @@ export default function MarketplaceOverlay() {
           community: ts('chat.marketplace.community'),
           installPath: ts('chat.marketplace.detailInstallPath'),
           installConfig: ts('chat.marketplace.detailInstallConfig'),
-          documentation: ts('chat.marketplace.detailDocumentation'),
+          documentation: ts('chat.marketplace.agentInstructionsFold'),
           gettingStartedPath: ts('chat.marketplace.detailAgentStepPath'),
           gettingStartedInvoke: ts('chat.marketplace.detailAgentStepInvoke'),
           communityRisk: ts('chat.marketplace.agentsCommunityRisk'),
@@ -1369,10 +1383,6 @@ export default function MarketplaceOverlay() {
           backLabel={ts('chat.marketplace.back')}
           homepageLabel={ts('chat.marketplace.openHomepage')}
           model={model}
-          dependenciesTitle={ts('chat.marketplace.detailDependencies')}
-          goInstallLabel={ts('chat.marketplace.goInstallDependency')}
-          installedDepLabel={ts('chat.marketplace.dependencyInstalled')}
-          onNavigateDependency={navigateToDependency}
           onBack={() => setDetail(null)}
           onAction={(action) => {
             void runAgentAction(listing, action)
@@ -1405,6 +1415,48 @@ export default function MarketplaceOverlay() {
                 {ts('chat.marketplace.report')}
               </Button>
             </>
+          }
+          paged={false}
+          body={
+            <MarketplaceAgentDetailBody
+              listingId={listing.id}
+              agentName={listing.name}
+              locale={locale}
+              community={community}
+              model={model}
+              disabled={loading}
+              busy={busyId === listing.id}
+              onNavigateDependency={navigateToDependency}
+              labels={{
+                overviewTitle: ts('chat.marketplace.detailOverview'),
+                keyFactsTitle: ts('chat.marketplace.agentKeyFacts'),
+                aboutTitle: ts('chat.marketplace.agentAboutFold'),
+                collaborationTitle: ts('chat.marketplace.agentCollaborationFold'),
+                permissionsTitle: ts('chat.marketplace.agentPermissionsFold'),
+                setupTitle: ts('chat.marketplace.agentSetupFold'),
+                dependenciesTitle: ts('chat.marketplace.detailDependencies'),
+                riskTitle: ts('chat.marketplace.detailRisk'),
+                trackRecordTitle: ts('chat.marketplace.agentTrackRecord'),
+                trackRecordHint: ts('chat.marketplace.agentTrackRecordHint'),
+                sampleBadge: ts('chat.marketplace.agentSampleBadge'),
+                wouldHireAgain: ts('chat.marketplace.agentWouldHireAgain'),
+                evidenceLink: ts('chat.marketplace.agentEvidenceLink'),
+                avgRating: ts('chat.marketplace.agentAvgRating'),
+                caseCount: ts('chat.marketplace.agentCaseCount'),
+                missingDeps: ts('chat.marketplace.agentMissingDeps'),
+                allDepsOk: ts('chat.marketplace.agentAllDepsOk'),
+                goInstallLabel: ts('chat.marketplace.goInstallDependency'),
+                installedDepLabel: ts('chat.marketplace.dependencyInstalled'),
+                expandSection: ts('chat.marketplace.agentExpandSection'),
+                collapseSection: ts('chat.marketplace.agentCollapseSection'),
+                moreChips: ts('chat.marketplace.agentMoreChips'),
+                showReviewDetail: ts('chat.marketplace.agentShowReviewDetail'),
+                hideReviewDetail: ts('chat.marketplace.agentHideReviewDetail'),
+                prevReview: ts('chat.marketplace.agentPrevReview'),
+                nextReview: ts('chat.marketplace.agentNextReview'),
+                reviewPosition: ts('chat.marketplace.agentReviewPosition'),
+              }}
+            />
           }
         />
       )
@@ -1609,20 +1661,31 @@ export default function MarketplaceOverlay() {
       label={ts('chat.marketplace.title')}
     >
       <div className={styles.main} data-marketplace-overlay="">
-        <header className={styles.header}>
-          <div className={styles.titleBlock}>
-            <h2 className={styles.title}>
-              {labPrepOpen
+        <header
+          className={headerStyles.chrome}
+          data-graph-overlay-chrome=""
+        >
+          <GraphOverlayHeaderTitle
+            label={
+              labPrepOpen
                 ? ts('productLab.prep.title')
-                : ts('chat.marketplace.title')}
-            </h2>
-            <div className={styles.subtitle}>
-              {labPrepOpen
-                ? ts('productLab.prep.subtitle')
-                : ts('chat.marketplace.subtitle')}
+                : ts('chat.marketplace.title')
+            }
+          >
+            <div className={styles.titleBlock}>
+              <h2 className={styles.title}>
+                {labPrepOpen
+                  ? ts('productLab.prep.title')
+                  : ts('chat.marketplace.title')}
+              </h2>
+              <div className={styles.subtitle}>
+                {labPrepOpen
+                  ? ts('productLab.prep.subtitle')
+                  : ts('chat.marketplace.subtitle')}
+              </div>
             </div>
-          </div>
-          <div className={styles.headerActions}>
+          </GraphOverlayHeaderTitle>
+          <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
             {!labPrepOpen ? (
               <Button
                 variant="ghost"
@@ -2065,6 +2128,7 @@ export default function MarketplaceOverlay() {
             matching={composeMatching}
             onChange={setComposePrompt}
             onSubmit={beginComposeConsent}
+            onStop={cancelComposeMatching}
           />
         ) : null}
           </>

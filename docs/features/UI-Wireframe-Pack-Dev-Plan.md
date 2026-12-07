@@ -5,6 +5,13 @@
 **One-liner**: 在 Diagram Graph 里用 `ui-wireframe` 类型生成并冻结多屏 L1 线稿契约，再交给 Agent / Loop 对照实现 → Split check → Gap → 人验收。  
 **Philosophy**: From Vibe Coding to Vibe Engineering — `Intent → Pack (in Diagram Graph) → Freeze → Plan → Agent → Validate → Graph Update`。禁止 `线稿 → 代码` 直通。
 
+### DEV sample（上线前删除）
+
+Unpackaged desktop (`!app.isPackaged`) 打开任意项目时会自动写入  
+`[DEV] Sample · Team Board`（id `wfp_sample_team_board`）到该项目的 `.projectos/wireframes/`。  
+实现：`seedSampleWireframePack` + `ProjectOSLocalApi.seedDevWireframeSample`。  
+**正式打包前**：关掉 `seedDevWireframeSample` / 删除 seed 模块，并清掉各工作区里的 sample pack。
+
 ---
 
 ## 0. 需求重述（本次锁定）

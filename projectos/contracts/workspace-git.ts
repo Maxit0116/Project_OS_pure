@@ -40,11 +40,22 @@ export const WorkspaceGitBranchListSchema = z
 
 export type WorkspaceGitBranchList = z.infer<typeof WorkspaceGitBranchListSchema>;
 
+/** Stable machine codes for UI recovery — do not parse localized `message`. */
+export const WorkspaceGitMutationCodeSchema = z.enum([
+  "WORKING_TREE_DIRTY",
+  "MERGE_CONFLICT",
+]);
+
+export type WorkspaceGitMutationCode = z.infer<
+  typeof WorkspaceGitMutationCodeSchema
+>;
+
 export const WorkspaceGitMutationResultSchema = z
   .object({
     ok: z.boolean(),
     branch: z.string().min(1).max(240).nullable().optional(),
     message: z.string().max(2_000),
+    code: WorkspaceGitMutationCodeSchema.optional(),
   })
   .strict();
 

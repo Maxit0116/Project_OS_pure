@@ -15,6 +15,19 @@ export type AppNotificationStatus = 'active' | 'archived'
 /** Separate Mac-style stacks per notification family. */
 export type NotificationStackGroup = 'ask' | 'diff' | 'reminder' | 'decision' | 'alert'
 
+/** 0 = none, 1 = soft, 2 = soon, 3 = now */
+export type NotificationUrgency = 0 | 1 | 2 | 3
+
+/** 0 = noise, 1 = low, 2 = medium, 3 = high */
+export type NotificationValueDensity = 0 | 1 | 2 | 3
+
+export type NotificationClassification = {
+  actionRequired: boolean
+  urgency: NotificationUrgency
+  valueDensity: NotificationValueDensity
+  blocking: boolean
+}
+
 export type AppNotification = {
   id: string
   kind: AppNotificationKind
@@ -37,6 +50,16 @@ export type AppNotification = {
   visionText?: string
   /** Auto-remove after this many ms while still active (ephemeral path). */
   autoDismissMs?: number
+  /** Needs a human response / review before work can proceed. */
+  actionRequired: boolean
+  urgency: NotificationUrgency
+  valueDensity: NotificationValueDensity
+  /** Blocks agent / workflow progress until handled. */
+  blocking?: boolean
+  /** Optional deadline for time-critical ranking. */
+  dueAt?: number
+  /** User-pinned; surfaces in Starred view across kinds. */
+  starred?: boolean
 }
 
 export type PushAppNotificationInput = {
@@ -53,6 +76,12 @@ export type PushAppNotificationInput = {
   ephemeral?: boolean
   visionText?: string
   autoDismissMs?: number
+  actionRequired?: boolean
+  urgency?: NotificationUrgency
+  valueDensity?: NotificationValueDensity
+  blocking?: boolean
+  dueAt?: number
+  starred?: boolean
 }
 
 /** Soft First Principles suggest: linger briefly, then drop without shelving. */

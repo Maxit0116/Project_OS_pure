@@ -8,12 +8,13 @@
 }
 
 .toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--space-sm);
-  padding: 6px 8px 0;
-  flex-shrink: 0;
+  border-bottom: 1px solid var(--tech-border);
+}
+
+.toolbarTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--tech-text-primary);
 }
 
 .closeButton {

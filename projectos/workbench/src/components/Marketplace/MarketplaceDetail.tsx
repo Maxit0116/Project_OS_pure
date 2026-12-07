@@ -45,6 +45,11 @@ interface Props {
    * Use for multi-page surfaces (e.g. workflow Graph / Plan / Details).
    */
   body?: ReactNode
+  /**
+   * When body is set, defaults to true (fill remaining height).
+   * Pass false for scrollable long-form bodies (e.g. agent detail).
+   */
+  paged?: boolean
   children?: ReactNode
   onBack: () => void
   onAction: (action: MarketplaceCardAction) => void
@@ -85,6 +90,7 @@ export default function MarketplaceDetail({
   installedDepLabel,
   model,
   body,
+  paged,
   children,
   onBack,
   onAction,
@@ -92,9 +98,10 @@ export default function MarketplaceDetail({
   secondaryActions,
 }: Props) {
   const link = homepage ?? model.homepage
+  const isPaged = paged ?? Boolean(body)
 
   return (
-    <div className={`${styles.detail} ${body ? styles.detailPaged : ''}`}>
+    <div className={`${styles.detail} ${isPaged ? styles.detailPaged : ''}`}>
       <div className={styles.toolbar}>
         <Button variant="ghost" size="sm" onClick={onBack} aria-label={backLabel}>
           <ArrowLeft size={16} aria-hidden />

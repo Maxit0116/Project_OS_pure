@@ -17,3 +17,57 @@ describe('hideOverlay no-cancel guarantee', () => {
     expect(source).not.toMatch(/cancelRun|stopRun|abortRun/)
   })
 })
+
+/**
+ * Soft-hide used to emit beginCapture, leaving displayBounds armed. Opening a
+ * repo then presentLabDesktopRail raised opacity with Escape released and
+ * click-through on — stuck Spatial Pin chrome that Esc/Exit could not dismiss.
+ */
+describe('lab rail must not resurrect soft-hidden Spatial Pin chrome', () => {
+  it('hideOverlay clears chrome instead of re-arming beginCapture', () => {
+    const source = readFileSync(
+      join(__dirname, 'createOverlayWindow.ts'),
+      'utf8',
+    )
+    const hideFn = source.slice(source.indexOf('export function hideOverlayWindow'))
+    const hideBody = hideFn.slice(0, hideFn.indexOf('export function closeOverlayWindow'))
+    expect(hideBody).toContain('clearOverlayCaptureChrome')
+    expect(hideBody).not.toMatch(/emitBeginCapture\(/)
+  })
+
+  it('overlayMounted only re-emits beginCapture while capture is active', () => {
+    const source = readFileSync(
+      join(__dirname, 'createOverlayWindow.ts'),
+      'utf8',
+    )
+    const mount = source.slice(
+      source.indexOf("ipcMain.on('spatial-pin:overlayMounted'"),
+    )
+    const mountBody = mount.slice(0, mount.indexOf('function waitForOverlayPainted'))
+    expect(mountBody).toMatch(/if \(!spatialPinCaptureActive\)/)
+    expect(mountBody).toContain('clearOverlayCaptureChrome')
+    // Soft-hidden remount must return before emitBeginCapture.
+    const inactiveGuard = mountBody.indexOf('if (!spatialPinCaptureActive)')
+    const emitIdx = mountBody.lastIndexOf('emitBeginCapture')
+    expect(inactiveGuard).toBeGreaterThanOrEqual(0)
+    expect(emitIdx).toBeGreaterThan(inactiveGuard)
+  })
+
+  it('presentLabDesktopRail clears stale capture chrome when not capturing', () => {
+    const source = readFileSync(
+      join(__dirname, 'createOverlayWindow.ts'),
+      'utf8',
+    )
+    const present = source.slice(
+      source.indexOf('export function presentLabDesktopRail'),
+    )
+    const presentBody = present.slice(
+      0,
+      present.indexOf('export function hideLabDesktopRail'),
+    )
+    expect(presentBody).toContain('clearOverlayCaptureChrome')
+    expect(presentBody).toContain('releaseOverlayEscapeShortcut')
+    expect(presentBody).toContain('sendRailPresent')
+    expect(source).toContain('captureActive: active ? spatialPinCaptureActive')
+  })
+})

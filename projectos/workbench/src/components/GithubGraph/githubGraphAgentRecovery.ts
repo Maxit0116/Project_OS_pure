@@ -1,12 +1,19 @@
 /**
  * Detect GitHub Graph blockers and drive dirty-tree repair with
  * propose → confirm → execute semantics (never mutate before confirm).
+ *
+ * Prefer structured `kind` / `code` from callers and git APIs. Message
+ * heuristics are a fallback for English server strings only — never feed
+ * localized UI copy into classification as the sole signal.
  */
 
 export type GithubGraphRecoveryKind =
   | 'working-tree-dirty'
   | 'merge-conflict'
   | 'generic-git'
+
+/** Mirrors `WorkspaceGitMutationCode` without importing contracts into UI heuristics. */
+export type GithubGraphMutationCode = 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
 
 export type PendingGithubGraphAction =
   | { type: 'none' }
@@ -70,14 +77,21 @@ export type PendingActionOps = {
 
 export function classifyGithubGraphBlocker(
   message: string | null | undefined,
+  code?: string | null,
 ): GithubGraphRecoveryKind | null {
+  if (code === 'WORKING_TREE_DIRTY') return 'working-tree-dirty'
+  if (code === 'MERGE_CONFLICT') return 'merge-conflict'
   if (!message) return null
   const m = message.toLowerCase()
   if (
     m.includes('working tree is dirty') ||
     m.includes('commit or stash') ||
     (m.includes('dirty') &&
-      (m.includes('before') || m.includes('stash') || m.includes('commit')))
+      (m.includes('before') || m.includes('stash') || m.includes('commit'))) ||
+    // Localized UI copy must not be required, but keep zh phrases as a safety net.
+    m.includes('未提交更改') ||
+    m.includes('提交或 stash') ||
+    m.includes('提交或暂存')
   ) {
     return 'working-tree-dirty'
   }
@@ -91,10 +105,22 @@ export function classifyGithubGraphBlocker(
   return null
 }
 
+export function resolveGithubGraphBlocker(input: {
+  kind?: GithubGraphRecoveryKind | null
+  code?: string | null
+  message?: string | null
+}): GithubGraphRecoveryKind | null {
+  if (input.kind === 'working-tree-dirty' || input.kind === 'merge-conflict') {
+    return input.kind
+  }
+  return classifyGithubGraphBlocker(input.message, input.code)
+}
+
 export function isGithubGraphAgentRecoverable(
   message: string | null | undefined,
+  code?: string | null,
 ): boolean {
-  return classifyGithubGraphBlocker(message) !== null
+  return classifyGithubGraphBlocker(message, code) !== null
 }
 
 function pendingHint(pending: PendingGithubGraphAction): string {
@@ -164,8 +190,16 @@ export function beginDirtyTreeRepairSession(input: {
   blockerMessage: string
   pending?: PendingGithubGraphAction
   branch?: string | null
+  /** Prefer when the caller already knows the blocker (e.g. model.dirty). */
+  kind?: GithubGraphRecoveryKind | null
+  /** Stable code from workspace git mutation APIs. */
+  code?: string | null
 }): DirtyTreeRepairSession | null {
-  const kind = classifyGithubGraphBlocker(input.blockerMessage)
+  const kind = resolveGithubGraphBlocker({
+    kind: input.kind,
+    code: input.code,
+    message: input.blockerMessage,
+  })
   // Confirm-then-execute repair covers dirty-tree blockers (stash/commit).
   if (kind !== 'working-tree-dirty') return null
   const pending = input.pending ?? { type: 'none' }

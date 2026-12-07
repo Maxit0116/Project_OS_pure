@@ -8,6 +8,8 @@ import { useSpatialCaptureStore } from '../../state/spatialCaptureStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import SpatialCaptureCanvas from './SpatialCaptureCanvas'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './SpatialCaptureOverlay.module.css'
 
 export default function SpatialCaptureOverlay() {
@@ -68,23 +70,30 @@ export default function SpatialCaptureOverlay() {
       label={ts('spatialCaptures.title')}
     >
       <div className={styles.root}>
-        <div className={styles.toolbar}>
-          <h2 className={styles.title}>
-            {session?.title ?? ts('spatialCaptures.title')}
-          </h2>
-          <span className={styles.frozenTag}>
-            {ts('spatialCaptures.frozenBanner')}
-          </span>
-          <button
-            type="button"
-            className={styles.exitBtn}
-            aria-label={ts('common.close')}
-            title="Exit (Esc)"
-            onClick={() => closeSession()}
-          >
-            <X size={14} strokeWidth={2.25} aria-hidden />
-            <span>Exit</span>
-          </button>
+        <div
+          className={`${headerStyles.chrome} ${styles.toolbar}`}
+          data-graph-overlay-chrome=""
+        >
+          <GraphOverlayHeaderTitle label={ts('spatialCaptures.title')}>
+            <h2 className={styles.title}>
+              {session?.title ?? ts('spatialCaptures.title')}
+            </h2>
+            <span className={styles.frozenTag}>
+              {ts('spatialCaptures.frozenBanner')}
+            </span>
+          </GraphOverlayHeaderTitle>
+          <div className={headerStyles.trailing}>
+            <button
+              type="button"
+              className={styles.exitBtn}
+              aria-label={ts('common.close')}
+              title="Exit (Esc)"
+              onClick={() => closeSession()}
+            >
+              <X size={14} strokeWidth={2.25} aria-hidden />
+              <span>Exit</span>
+            </button>
+          </div>
         </div>
         {session ? (
           <SpatialCaptureCanvas

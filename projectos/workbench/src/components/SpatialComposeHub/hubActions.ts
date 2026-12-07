@@ -45,6 +45,8 @@ export interface HubGitMutationResult {
   ok: boolean
   branch?: string | null
   message: string
+  /** Stable recovery code from workspace git APIs. */
+  code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
 }
 
 /**
