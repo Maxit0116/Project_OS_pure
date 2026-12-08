@@ -1,5 +1,6 @@
 import type {
   ChatThread,
+  CollabAgent,
   CollabChannel,
   CollabDepartment,
   CollabPerson,
@@ -70,6 +71,59 @@ export const MOCK_REPOS: CollabRepo[] = [
   { key: 'acme/api-core' },
 ]
 
+/** Mock installed workforce / specialist-pool Instances. */
+export const MOCK_AGENTS: CollabAgent[] = [
+  {
+    id: 'agent_fe_specialist',
+    displayName: 'Frontend Specialist',
+    roleLabel: 'Frontend',
+    departmentId: 'software_development',
+    departmentLabel: 'Software Development',
+    responsibilities:
+      'Workbench UI, notification surfaces, Reminder Graph chrome, design-token hygiene.',
+    boundaries: 'Does not own API contracts or infra deploy. Hands off auth protocol to Backend.',
+    capabilities: 'React · CSS Modules · a11y review · UI regression notes',
+    taskTypes: 'UI implementation · polish · empty states · interaction bugs',
+    installed: true,
+  },
+  {
+    id: 'agent_be_specialist',
+    displayName: 'Backend Specialist',
+    roleLabel: 'Backend',
+    departmentId: 'software_development',
+    departmentLabel: 'Software Development',
+    responsibilities: 'Session/API contracts, graph sync endpoints, auth edge cases.',
+    boundaries: 'Does not change workbench chrome. Asks before breaking public schemas.',
+    capabilities: 'HTTP APIs · schema design · sync reliability',
+    taskTypes: 'API design · endpoint fixes · contract reviews',
+    installed: true,
+  },
+  {
+    id: 'agent_qa_specialist',
+    displayName: 'QA Specialist',
+    roleLabel: 'QA',
+    departmentId: 'quality_infrastructure',
+    departmentLabel: 'Quality & Infrastructure',
+    responsibilities: 'Acceptance criteria, regression plans, risk callouts before merge.',
+    boundaries: 'Does not implement features. Flags gaps; humans decide ship/no-ship.',
+    capabilities: 'Test plans · edge-case matrices · release checklist',
+    taskTypes: 'Acceptance review · regression plan · bug triage',
+    installed: true,
+  },
+  {
+    id: 'agent_arch_specialist',
+    displayName: 'Architecture Specialist',
+    roleLabel: 'Architecture',
+    departmentId: 'product_architecture',
+    departmentLabel: 'Product & Architecture',
+    responsibilities: 'Cross-cutting design, module boundaries, long-term tradeoffs.',
+    boundaries: 'Advisory unless explicitly assigned an implementation task.',
+    capabilities: 'System design · ADR drafts · dependency maps',
+    taskTypes: 'Design review · ADR · decomposition',
+    installed: true,
+  },
+]
+
 export const MOCK_CHANNELS: CollabChannel[] = [
   {
     id: 'ch_web_general',
@@ -130,12 +184,33 @@ export function workThreadId(notificationId: string): string {
   return `work:notif:${notificationId}`
 }
 
+export function agentDmThreadId(agentId: string): string {
+  return `agent:${agentId}`
+}
+
+export function squadThreadId(squadKey: string): string {
+  return `squad:${squadKey}`
+}
+
 export function personById(id: string): CollabPerson | undefined {
   return MOCK_PEOPLE.find((person) => person.id === id)
 }
 
+export function agentById(id: string): CollabAgent | undefined {
+  return MOCK_AGENTS.find((agent) => agent.id === id)
+}
+
 export function channelById(id: string): CollabChannel | undefined {
   return MOCK_CHANNELS.find((channel) => channel.id === id)
+}
+
+export function displayNameForParticipant(id: string): string {
+  if (id === 'system') return 'Project OS'
+  return personById(id)?.displayName ?? agentById(id)?.displayName ?? id
+}
+
+export function installedAgents(): CollabAgent[] {
+  return MOCK_AGENTS.filter((agent) => agent.installed)
 }
 
 function unreadFor(threads: ChatThread[], threadId: string): number {
@@ -153,6 +228,7 @@ export function buildChatDirectory(
   if (lens === 'repo') return buildRepoLens(threads)
   if (lens === 'org') return buildOrgLens(threads)
   if (lens === 'role') return buildRoleLens(threads)
+  if (lens === 'agents') return buildAgentsLens(threads)
   return buildDirectLens(threads)
 }
 
@@ -329,11 +405,75 @@ function buildRoleLens(threads: ChatThread[]): DirectoryNode[] {
   return nodes
 }
 
+function buildAgentsLens(threads: ChatThread[]): DirectoryNode[] {
+  const nodes: DirectoryNode[] = [
+    {
+      id: 'sec-agents',
+      kind: 'section',
+      depth: 0,
+      label: 'Installed agents',
+      labelKey: 'lensSection.agents',
+    },
+  ]
+  const byDept = new Map<string, CollabAgent[]>()
+  for (const agent of installedAgents()) {
+    const list = byDept.get(agent.departmentId) ?? []
+    list.push(agent)
+    byDept.set(agent.departmentId, list)
+  }
+  for (const [, agents] of byDept) {
+    const label = agents[0]?.departmentLabel ?? 'Agents'
+    nodes.push({ id: `adept:${agents[0]!.departmentId}`, kind: 'group', depth: 0, label })
+    for (const agent of agents) {
+      const threadId = agentDmThreadId(agent.id)
+      nodes.push({
+        id: threadId,
+        kind: 'agent',
+        depth: 1,
+        label: agent.displayName,
+        threadId,
+        agentId: agent.id,
+        unread: unreadFor(threads, threadId),
+      })
+    }
+  }
+
+  const squads = threads.filter((thread) => thread.kind === 'squad')
+  nodes.push({
+    id: 'sec-squads',
+    kind: 'section',
+    depth: 0,
+    label: 'Project squads',
+    labelKey: 'lensSection.squads',
+  })
+  if (squads.length === 0) {
+    nodes.push({
+      id: 'squads-empty',
+      kind: 'group',
+      depth: 0,
+      label: 'No squads yet',
+      labelKey: 'squadsEmpty',
+    })
+  } else {
+    for (const squad of [...squads].sort((a, b) => b.updatedAt - a.updatedAt)) {
+      nodes.push({
+        id: squad.id,
+        kind: 'squad',
+        depth: 0,
+        label: squad.title,
+        threadId: squad.id,
+        unread: squad.unread,
+      })
+    }
+  }
+  return nodes
+}
+
 function buildDirectLens(threads: ChatThread[]): DirectoryNode[] {
   const nodes: DirectoryNode[] = [
     { id: 'sec-direct', kind: 'section', depth: 0, label: 'Direct', labelKey: 'lensSection.direct' },
   ]
-  const people = [...peopleExceptSelf()].sort((a, b) => {
+  const people = [...peopleExceptSelf()].filter((person) => !person.isAgent).sort((a, b) => {
     const aUnread = unreadFor(threads, dmThreadId(a.id))
     const bUnread = unreadFor(threads, dmThreadId(b.id))
     if (bUnread !== aUnread) return bUnread - aUnread
@@ -353,6 +493,48 @@ function buildDirectLens(threads: ChatThread[]): DirectoryNode[] {
       unread: unreadFor(threads, threadId),
     })
   }
+
+  nodes.push({
+    id: 'sec-direct-agents',
+    kind: 'section',
+    depth: 0,
+    label: 'Agents',
+    labelKey: 'lensSection.agentsShort',
+  })
+  for (const agent of installedAgents()) {
+    const threadId = agentDmThreadId(agent.id)
+    nodes.push({
+      id: `direct-${threadId}`,
+      kind: 'agent',
+      depth: 0,
+      label: agent.displayName,
+      threadId,
+      agentId: agent.id,
+      unread: unreadFor(threads, threadId),
+    })
+  }
+
+  const squads = threads.filter((thread) => thread.kind === 'squad')
+  if (squads.length > 0) {
+    nodes.push({
+      id: 'sec-direct-squads',
+      kind: 'section',
+      depth: 0,
+      label: 'Squads',
+      labelKey: 'lensSection.squads',
+    })
+    for (const squad of squads) {
+      nodes.push({
+        id: `direct-${squad.id}`,
+        kind: 'squad',
+        depth: 0,
+        label: squad.title,
+        threadId: squad.id,
+        unread: squad.unread,
+      })
+    }
+  }
+
   const work = threads.filter((thread) => thread.kind === 'work')
   if (work.length > 0) {
     nodes.push({

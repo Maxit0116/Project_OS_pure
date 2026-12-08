@@ -175,7 +175,10 @@ import { useActivityStore } from './activityStore'
 import { useBottomDockStore } from './bottomDockStore'
 import { useDiagnosticsStore } from './diagnosticsStore'
 import { useOutlineStore } from './outlineStore'
-import { useChatSessionStore } from './chatSessionStore'
+import {
+  invalidatePendingRunRestores,
+  useChatSessionStore,
+} from './chatSessionStore'
 import {
   chromePatchForCenterTab,
   noteLeftPanelChangeDuringOverlay,
@@ -2623,6 +2626,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   openSampleWorkspace: async () => {
     const { client, locale } = get()
     disposeActiveRunSubscriptions(get, set)
+    // Cancel restores from the previous project's session before the new one hydrates.
+    invalidatePendingRunRestores()
     set({
       phase: 'loading',
       error: null,
@@ -2646,6 +2651,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const trimmed = path.trim()
     if (!trimmed) return
     disposeActiveRunSubscriptions(get, set)
+    // Cancel restores from the previous project's session before the new one hydrates.
+    invalidatePendingRunRestores()
     set({
       phase: 'loading',
       error: null,

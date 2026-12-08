@@ -1,4 +1,5 @@
 .mailbox {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -20,6 +21,32 @@
   gap: 4px;
   padding: 8px;
   border-bottom: 1px solid var(--tech-border);
+}
+
+.sidebarActions {
+  padding: 6px 8px 0;
+}
+
+.sidebarActionBtn {
+  appearance: none;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.sidebarActionBtn:hover {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
 }
 
 .lensBtn {
@@ -193,11 +220,191 @@
   color: var(--tech-text-primary);
 }
 
+.bubbleTask {
+  border-color: var(--tech-border-strong);
+}
+
+.taskInlineBtn {
+  appearance: none;
+  margin-top: 6px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 10px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.taskInlineBtn:hover {
+  color: var(--tech-text-primary);
+}
+
+.inlinePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--tech-border);
+  background: var(--tech-bg-chrome);
+}
+
+.inlineActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.selectField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--tech-text-muted);
+}
+
+.select {
+  appearance: none;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 9px;
+}
+
+.assignBtn {
+  appearance: none;
+  flex-shrink: 0;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 10px;
+  padding: 0 8px;
+  height: 32px;
+  cursor: pointer;
+}
+
+.assignBtn:hover {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
 .composer {
   display: flex;
   gap: 8px;
   padding: 10px 12px;
   border-top: 1px solid var(--tech-border);
+}
+
+.modalBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--tech-bg-canvas) 55%, transparent);
+}
+
+.modal {
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--tech-border);
+  border-radius: 8px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+}
+
+.modalTitle {
+  margin: 0;
+  font-size: 13px;
+  color: var(--tech-text-primary);
+}
+
+.modalHint,
+.modalSection {
+  margin: 0;
+  font-size: 11px;
+  color: var(--tech-text-muted);
+}
+
+.modalSection {
+  margin-top: 4px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.memberPicker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.memberPick {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.memberPick:hover {
+  background: var(--tech-bg-muted);
+}
+
+.memberPick small {
+  display: block;
+  color: var(--tech-text-muted);
+  font-size: 10px;
+}
+
+.taskList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.taskItem {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.taskMain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.taskTitle {
+  font-size: 12px;
+  color: var(--tech-text-primary);
+}
+
+.taskMeta {
+  font-size: 10px;
+  color: var(--tech-text-muted);
 }
 
 .composerInput {
@@ -235,17 +442,39 @@
 }
 
 .context {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   min-width: 0;
   overflow: auto;
-  padding: 14px 16px;
+  padding: 12px 14px 16px;
   border-left: 1px solid var(--tech-border);
   background: var(--tech-bg-elevated);
 }
 
+.contextHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.contextHeadingBlock {
+  flex: 1;
+  min-width: 0;
+}
+
 .contextTitle {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 13px;
+  font-weight: 600;
   color: var(--tech-text-primary);
+}
+
+.contextSub {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--tech-text-muted);
 }
 
 .contextLine {
@@ -254,11 +483,109 @@
   color: var(--tech-text-secondary);
 }
 
-.memberList {
-  margin: 8px 0 0;
-  padding-left: 16px;
-  font-size: 12px;
+.contextEditActions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.contextIconBtn,
+.contextTextBtn,
+.contextAddBtn,
+.contextRemoveBtn {
+  appearance: none;
+  border: 1px solid var(--tech-border);
+  background: transparent;
   color: var(--tech-text-secondary);
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.contextIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.contextTextBtn {
+  padding: 3px 6px;
+  font-size: 10px;
+}
+
+.contextIconBtn:hover,
+.contextTextBtn:hover,
+.contextAddBtn:hover,
+.contextRemoveBtn:hover {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+}
+
+.contextSections {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.contextBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--tech-border);
+}
+
+.contextBlock:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.contextBlockTitle {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tech-text-muted);
+}
+
+.contextBlockBody {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--tech-text-secondary);
+  white-space: pre-wrap;
+}
+
+.contextField {
+  width: 100%;
+  gap: 0;
+}
+
+.contextAddBtn,
+.contextRemoveBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.contextRemoveBtn {
+  align-self: flex-start;
+  border-color: transparent;
+  color: var(--tech-text-muted);
+}
+
+.memberList {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 11px;
+  color: var(--tech-text-muted);
 }
 
 @media (max-width: 980px) {

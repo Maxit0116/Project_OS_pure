@@ -162,6 +162,82 @@ describe('leaving a conversation', () => {
     expect(listRunDecisions).toHaveBeenCalledWith('proj_1', 'run_new')
     expect(useWorkbenchStore.getState().pendingIntent).toBeNull()
   })
+
+  it('clears a dangling activeRunId on hydrate instead of raising the global error dialog', async () => {
+    // Opening another repo hydrates its last session; a snapshot can still point at a
+    // run that was never registered / already gone. That must not modal-block ready.
+    const missing = Object.assign(new Error('missing'), { code: 'run_not_found' })
+    const getAgentRun = vi.fn(async () => {
+      throw missing
+    })
+    useWorkbenchStore.setState({
+      error: null,
+      client: clientFor(
+        {
+          chat_stale: record('chat_stale', 'change', {
+            activeRunId: 'run_6b3ffcb3-f6e4-4edf-9f3d-99a9ffba3e7d',
+            flowStatus: 'complete',
+          }),
+        },
+        { getAgentRun, getAgentRunEvents: vi.fn(async () => []) },
+      ),
+    })
+
+    await useChatSessionStore.getState().switchSession('chat_stale')
+    await vi.waitFor(() => expect(getAgentRun).toHaveBeenCalled())
+    await vi.waitFor(() => expect(useWorkbenchStore.getState().activeRunId).toBeNull())
+
+    const state = useWorkbenchStore.getState()
+    expect(state.flowStatus).toBe('idle')
+    expect(state.error).toBeNull()
+  })
+
+  it('does not let a previous session missing-run restore clobber the next project', async () => {
+    let releaseMissing: (() => void) | undefined
+    const missingGate = new Promise<void>((resolve) => {
+      releaseMissing = resolve
+    })
+    const missing = Object.assign(new Error('missing'), { code: 'run_not_found' })
+    const getAgentRun = vi.fn(async (runId: string) => {
+      if (runId === 'run_old_project') {
+        await missingGate
+        throw missing
+      }
+      return { runId, status: 'complete' }
+    })
+
+    useWorkbenchStore.setState({
+      error: null,
+      client: clientFor(
+        {
+          chat_old: record('chat_old', 'change', {
+            activeRunId: 'run_old_project',
+            flowStatus: 'complete',
+          }),
+          chat_new: record('chat_new', 'ask'),
+        },
+        {
+          getAgentRun,
+          getAgentRunEvents: vi.fn(async () => []),
+        },
+      ),
+    })
+
+    const staleSwitch = useChatSessionStore.getState().switchSession('chat_old')
+    await vi.waitFor(() => expect(getAgentRun).toHaveBeenCalledWith('run_old_project'))
+
+    await useChatSessionStore.getState().switchSession('chat_new')
+    expect(useWorkbenchStore.getState().activeRunId).toBeNull()
+    expect(useWorkbenchStore.getState().error).toBeNull()
+
+    releaseMissing?.()
+    await staleSwitch
+    await Promise.resolve()
+
+    expect(useWorkbenchStore.getState().activeRunId).toBeNull()
+    expect(useWorkbenchStore.getState().error).toBeNull()
+    expect(useWorkbenchStore.getState().flowStatus).not.toBe('error')
+  })
 })
 
 describe('persist must not revert the active session after a fork switch', () => {

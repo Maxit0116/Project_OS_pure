@@ -100,10 +100,26 @@ let activityDirty = false
 let sessionNavEpoch = 0
 /** Bumped only by `openSessionAtMessage` so rapid strip jumps supersede stale reveals. */
 let sessionJumpEpoch = 0
+/**
+ * Bumped when a session hydrate / Agent Flow jump starts, and when a workspace
+ * opens. In-flight `restoreRunFlow` calls with an older epoch must not write
+ * missing-run errors into the newly opened project.
+ */
+let runRestoreEpoch = 0
 
 function bumpSessionNavEpoch(): number {
   sessionNavEpoch += 1
   return sessionNavEpoch
+}
+
+function bumpRunRestoreEpoch(): number {
+  runRestoreEpoch += 1
+  return runRestoreEpoch
+}
+
+/** Drop in-flight session run restores (e.g. while opening another workspace). */
+export function invalidatePendingRunRestores(): void {
+  bumpRunRestoreEpoch()
 }
 
 /** Silent GC for empty shells — no toast; caller must ensure session is not active. */
@@ -300,9 +316,17 @@ interface ChatSessionStore {
   resetForDemo: () => Promise<void>
 }
 
-function markAssociatedRunMissing(runId: string): void {
+function runRestoreStillCurrent(runId: string, epoch: number): boolean {
+  return (
+    epoch === runRestoreEpoch &&
+    useWorkbenchStore.getState().activeRunId === runId
+  )
+}
+
+function markAssociatedRunMissing(runId: string, epoch: number): void {
   // GC-6.6: missing durable run must look like an honest error — not the idle
   // empty "success" page that previously masqueraded as a jump.
+  if (!runRestoreStillCurrent(runId, epoch)) return
   useWorkbenchStore.setState({
     activeRunId: runId,
     flowStatus: 'error',
@@ -317,19 +341,55 @@ function markAssociatedRunMissing(runId: string): void {
   })
 }
 
-async function restoreRunFlow(activeRunId: string): Promise<void> {
+/**
+ * Session snapshots keep `activeRunId` after the durable run is gone (deleted,
+ * never registered, or left behind when switching projects). Opening another
+ * repo must heal that pointer quietly — a modal is only for an explicit jump.
+ */
+function clearStaleAssociatedRun(runId: string, epoch: number): void {
+  if (!runRestoreStillCurrent(runId, epoch)) return
+  const currentError = useWorkbenchStore.getState().error
+  useWorkbenchStore.setState({
+    activeRunId: null,
+    flowStatus: 'idle',
+    flowSteps: [],
+    flowActions: [],
+    flowCorrections: [],
+    flowTransientTraces: [],
+    flowDelegationEvents: [],
+    refineLoading: false,
+    runDisposable: null,
+    error:
+      typeof currentError === 'string' && currentError.includes(runId)
+        ? null
+        : currentError,
+  })
+  // Drop the dangling pointer so the next open of this project stays clean.
+  useChatSessionStore.getState().schedulePersist()
+}
+
+type RestoreRunMissingBehavior = 'error' | 'clear'
+
+async function restoreRunFlow(
+  activeRunId: string,
+  options?: { onMissing?: RestoreRunMissingBehavior; epoch?: number },
+): Promise<void> {
+  const onMissing = options?.onMissing ?? 'error'
+  const epoch = options?.epoch ?? runRestoreEpoch
   const { client } = useWorkbenchStore.getState()
   if (!client) return
   let rootRunId = activeRunId
   try {
     const run = await client.getAgentRun(activeRunId)
+    if (!runRestoreStillCurrent(activeRunId, epoch)) return
     rootRunId = run.rootRunId ?? run.runId
   } catch (error) {
     const code = typeof error === 'object' && error !== null && 'code' in error
       ? (error as { code?: string }).code
       : null
     if (code === 'run_not_found') {
-      markAssociatedRunMissing(activeRunId)
+      if (onMissing === 'clear') clearStaleAssociatedRun(activeRunId, epoch)
+      else markAssociatedRunMissing(activeRunId, epoch)
       return
     }
     console.error('[chatSessionStore] failed to resolve run before restore', error)
@@ -340,6 +400,7 @@ async function restoreRunFlow(activeRunId: string): Promise<void> {
   void useWorkbenchStore.getState().loadRunDecisions(rootRunId)
   try {
     const events = await client.getAgentRunEvents(activeRunId)
+    if (!runRestoreStillCurrent(activeRunId, epoch)) return
     if (events.length > 0) {
       useWorkbenchStore.setState((state) => ({
         ...state,
@@ -350,9 +411,12 @@ async function restoreRunFlow(activeRunId: string): Promise<void> {
     // Replaying the events leaves a run "running" from its start event on, and the saved status can be
     // stale too. The run on disk says where it actually ended: a finished run must not reopen with a Stop button.
     const current = useWorkbenchStore.getState()
-    if (current.activeRunId === activeRunId) {
+    if (current.activeRunId === activeRunId && epoch === runRestoreEpoch) {
       const reconciled = await reconcileStaleFlowStatus(client, activeRunId, current.flowStatus)
-      if (reconciled !== current.flowStatus && useWorkbenchStore.getState().activeRunId === activeRunId) {
+      if (
+        reconciled !== current.flowStatus &&
+        runRestoreStillCurrent(activeRunId, epoch)
+      ) {
         useWorkbenchStore.setState({ flowStatus: reconciled })
       }
     }
@@ -361,7 +425,8 @@ async function restoreRunFlow(activeRunId: string): Promise<void> {
       ? (error as { code?: string }).code
       : null
     if (code === 'run_not_found') {
-      markAssociatedRunMissing(activeRunId)
+      if (onMissing === 'clear') clearStaleAssociatedRun(activeRunId, epoch)
+      else markAssociatedRunMissing(activeRunId, epoch)
       return
     }
     console.error('[chatSessionStore] failed to restore run flow', error)
@@ -370,6 +435,7 @@ async function restoreRunFlow(activeRunId: string): Promise<void> {
 
 function applySessionToWorkbench(record: ChatSessionRecord): void {
   const hydrated = hydrateChatSessionState(record)
+  const restoreEpoch = bumpRunRestoreEpoch()
   useChatSessionStore.setState({
     inheritedDigest: record.inheritedDigest ?? null,
   })
@@ -417,12 +483,18 @@ function applySessionToWorkbench(record: ChatSessionRecord): void {
     decisionRootRunId: null,
     focusedDecisionId: null,
     decisionResolvingIds: [],
+    // A previous project's missing-run modal must not survive into this hydrate.
+    error: null,
   })
   // Restore run evidence into the store, but do not open the Agent Flow overlay.
   // Project open / session hydrate must land on Function Map (C4); overlays open
   // only via explicit user action or a newly started in-session run.
   if (hydrated.activeRunId) {
-    void restoreRunFlow(hydrated.activeRunId)
+    // Dangling session pointers are healed quietly; DutyCard jumps still error.
+    void restoreRunFlow(hydrated.activeRunId, {
+      onMissing: 'clear',
+      epoch: restoreEpoch,
+    })
   }
 }
 
@@ -789,8 +861,9 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     // GC-6.6: opening the associated Agent Run must bind that run into the
     // Agent Flow surface — overlay-only open leaves the idle empty page.
     if (runId) {
+      const epoch = bumpRunRestoreEpoch()
       useWorkbenchStore.setState({ activeRunId: runId })
-      void restoreRunFlow(runId)
+      void restoreRunFlow(runId, { onMissing: 'error', epoch })
     }
   },
 
@@ -810,6 +883,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     const { client, project, locale } = useWorkbenchStore.getState()
     if (!client || !project) return
 
+    // Drop any restore still finishing for the previous workspace/session.
+    bumpRunRestoreEpoch()
     // Project open always lands on C4; overlays only after explicit user/run open.
     clearPersistedCanvasOverlay()
     clearLeftPanelOverlaySnapshot()

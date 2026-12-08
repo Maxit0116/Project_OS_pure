@@ -1,17 +1,22 @@
 import { useMemo, useState } from 'react'
-import { Hash, Send, UserRound } from 'lucide-react'
+import { Bot, Hash, Send, Users, UserRound } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import {
   buildChatDirectory,
-  personById,
-  channelById,
+  displayNameForParticipant,
+  installedAgents,
   SELF_PERSON_ID,
+  MOCK_PEOPLE,
 } from '../../notifications/collaborationDirectory'
 import type { DirectoryLens } from '../../notifications/collaborationChatTypes'
 import { useCollaborationChatStore } from '../../state/collaborationChatStore'
+import Button from '../ui/Button'
+import TextArea from '../ui/TextArea'
+import TextInput from '../ui/TextInput'
+import ChatContextRail from './ChatContextRail'
 import styles from './CollaborationChatPanel.module.css'
 
-const LENSES: DirectoryLens[] = ['repo', 'org', 'role', 'direct']
+const LENSES: DirectoryLens[] = ['repo', 'org', 'role', 'agents', 'direct']
 
 function formatTime(at: number): string {
   try {
@@ -29,11 +34,26 @@ export default function CollaborationChatPanel() {
   const lens = useCollaborationChatStore((s) => s.lens)
   const threads = useCollaborationChatStore((s) => s.threads)
   const messages = useCollaborationChatStore((s) => s.messages)
+  const tasks = useCollaborationChatStore((s) => s.tasks)
   const activeThreadId = useCollaborationChatStore((s) => s.activeThreadId)
   const setLens = useCollaborationChatStore((s) => s.setLens)
   const openThread = useCollaborationChatStore((s) => s.openThread)
   const sendMessage = useCollaborationChatStore((s) => s.sendMessage)
+  const createSquad = useCollaborationChatStore((s) => s.createSquad)
+  const assignTask = useCollaborationChatStore((s) => s.assignTask)
+  const advanceTask = useCollaborationChatStore((s) => s.advanceTask)
+
   const [draft, setDraft] = useState('')
+  const [squadOpen, setSquadOpen] = useState(false)
+  const [squadTitle, setSquadTitle] = useState('')
+  const [squadGoal, setSquadGoal] = useState('')
+  const [squadMembers, setSquadMembers] = useState<string[]>([
+    'agent_fe_specialist',
+    'agent_be_specialist',
+  ])
+  const [taskOpen, setTaskOpen] = useState(false)
+  const [taskTitle, setTaskTitle] = useState('')
+  const [taskAssignee, setTaskAssignee] = useState('agent_fe_specialist')
 
   const nodes = useMemo(() => buildChatDirectory(lens, threads), [lens, threads])
   const activeThread = threads.find((thread) => thread.id === activeThreadId) ?? null
@@ -45,12 +65,49 @@ export default function CollaborationChatPanel() {
     [messages, activeThreadId],
   )
 
-  const contextPerson = activeThread?.personId ? personById(activeThread.personId) : undefined
-  const contextChannel = activeThread?.channelId ? channelById(activeThread.channelId) : undefined
+  const assignable = useMemo(() => {
+    if (!activeThread) return installedAgents()
+    const ids = new Set(activeThread.memberIds)
+    const agents = installedAgents().filter(
+      (agent) => ids.has(agent.id) || activeThread.agentId === agent.id,
+    )
+    return agents.length > 0 ? agents : installedAgents()
+  }, [activeThread])
 
   const onSend = () => {
     if (!activeThreadId) return
     sendMessage(activeThreadId, draft)
+    setDraft('')
+  }
+
+  const toggleMember = (id: string) => {
+    setSquadMembers((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    )
+  }
+
+  const submitSquad = () => {
+    createSquad({
+      title: squadTitle || ts('notificationCenter.chat.defaultSquadTitle'),
+      goal: squadGoal,
+      memberIds: squadMembers,
+      linkedRepoKey: 'acme/app-web',
+    })
+    setSquadOpen(false)
+    setSquadTitle('')
+    setSquadGoal('')
+  }
+
+  const submitTask = () => {
+    if (!activeThreadId) return
+    assignTask({
+      threadId: activeThreadId,
+      title: taskTitle || draft || ts('notificationCenter.chat.defaultTaskTitle'),
+      body: draft.trim() || taskTitle,
+      assigneeId: taskAssignee,
+    })
+    setTaskOpen(false)
+    setTaskTitle('')
     setDraft('')
   }
 
@@ -71,6 +128,12 @@ export default function CollaborationChatPanel() {
             </button>
           ))}
         </div>
+        <div className={styles.sidebarActions}>
+          <button type="button" className={styles.sidebarActionBtn} onClick={() => setSquadOpen(true)}>
+            <Users size={12} strokeWidth={1.75} aria-hidden />
+            {ts('notificationCenter.chat.newSquad')}
+          </button>
+        </div>
         <ul className={styles.sidebarList}>
           {nodes.map((node) => {
             const selected = Boolean(node.threadId && node.threadId === activeThreadId)
@@ -88,6 +151,14 @@ export default function CollaborationChatPanel() {
                 </li>
               )
             }
+            const Icon =
+              node.kind === 'channel'
+                ? Hash
+                : node.kind === 'agent'
+                  ? Bot
+                  : node.kind === 'squad'
+                    ? Users
+                    : UserRound
             return (
               <li key={node.id}>
                 <button
@@ -96,11 +167,7 @@ export default function CollaborationChatPanel() {
                   style={{ paddingLeft: 8 + node.depth * 12 }}
                   onClick={() => openThread(node.threadId!)}
                 >
-                  {node.kind === 'channel' ? (
-                    <Hash size={12} strokeWidth={1.75} aria-hidden />
-                  ) : (
-                    <UserRound size={12} strokeWidth={1.75} aria-hidden />
-                  )}
+                  <Icon size={12} strokeWidth={1.75} aria-hidden />
                   <span className={styles.sidebarLabel}>
                     {node.labelKey
                       ? ts(`notificationCenter.chat.${node.labelKey}`)
@@ -119,6 +186,12 @@ export default function CollaborationChatPanel() {
           <>
             <header className={styles.threadHeader}>
               <h3 className={styles.threadTitle}>{activeThread.title}</h3>
+              {activeThread.agentId ? (
+                <span className={styles.threadMeta}>{ts('notificationCenter.chat.agentBadge')}</span>
+              ) : null}
+              {activeThread.kind === 'squad' ? (
+                <span className={styles.threadMeta}>{ts('notificationCenter.chat.squadBadge')}</span>
+              ) : null}
               {activeThread.repoKey ? (
                 <span className={styles.threadMeta}>{activeThread.repoKey}</span>
               ) : null}
@@ -132,11 +205,18 @@ export default function CollaborationChatPanel() {
                   const author =
                     message.authorId === 'system'
                       ? ts('notificationCenter.chat.systemAuthor')
-                      : (personById(message.authorId)?.displayName ?? message.authorId)
+                      : displayNameForParticipant(message.authorId)
+                  const task = message.taskId
+                    ? tasks.find((item) => item.id === message.taskId)
+                    : undefined
                   return (
                     <article
                       key={message.id}
-                      className={`${styles.bubble} ${mine ? styles.bubbleMine : ''}`}
+                      className={`${styles.bubble} ${mine ? styles.bubbleMine : ''} ${
+                        message.kind === 'task_card' || message.kind === 'agent_event'
+                          ? styles.bubbleTask
+                          : ''
+                      }`}
                     >
                       <header className={styles.bubbleMeta}>
                         <span>{author}</span>
@@ -146,11 +226,54 @@ export default function CollaborationChatPanel() {
                         <p className={styles.card}>{message.cardTitle}</p>
                       ) : null}
                       <p className={styles.bubbleBody}>{message.body}</p>
+                      {task && task.status !== 'done' && task.status !== 'cancelled' ? (
+                        <button
+                          type="button"
+                          className={styles.taskInlineBtn}
+                          onClick={() => advanceTask(task.id)}
+                        >
+                          {ts('notificationCenter.chat.taskAdvance')} ·{' '}
+                          {ts(`notificationCenter.chat.taskStatus.${task.status}`)}
+                        </button>
+                      ) : null}
                     </article>
                   )
                 })
               )}
             </div>
+            {taskOpen ? (
+              <div className={styles.inlinePanel}>
+                <TextInput
+                  size="sm"
+                  fieldClassName={styles.contextField}
+                  value={taskTitle}
+                  placeholder={ts('notificationCenter.chat.taskTitlePlaceholder')}
+                  onChange={(event) => setTaskTitle(event.target.value)}
+                />
+                <label className={styles.selectField}>
+                  <span>{ts('notificationCenter.chat.taskAssignee')}</span>
+                  <select
+                    className={styles.select}
+                    value={taskAssignee}
+                    onChange={(event) => setTaskAssignee(event.target.value)}
+                  >
+                    {assignable.map((agent) => (
+                      <option key={agent.id} value={agent.id}>
+                        {agent.displayName} · {agent.roleLabel}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className={styles.inlineActions}>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setTaskOpen(false)}>
+                    {ts('notificationCenter.chat.contextCancel')}
+                  </Button>
+                  <Button type="button" variant="secondary" size="sm" onClick={submitTask}>
+                    {ts('notificationCenter.chat.assignTaskConfirm')}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             <form
               className={styles.composer}
               onSubmit={(event) => {
@@ -158,6 +281,17 @@ export default function CollaborationChatPanel() {
                 onSend()
               }}
             >
+              <button
+                type="button"
+                className={styles.assignBtn}
+                onClick={() => {
+                  setTaskAssignee(assignable[0]?.id ?? 'agent_fe_specialist')
+                  setTaskTitle(draft)
+                  setTaskOpen(true)
+                }}
+              >
+                {ts('notificationCenter.chat.assignTask')}
+              </button>
               <input
                 className={styles.composerInput}
                 value={draft}
@@ -179,47 +313,82 @@ export default function CollaborationChatPanel() {
         )}
       </section>
 
-      <aside className={styles.context} aria-label={ts('notificationCenter.chat.contextLabel')}>
-        {contextPerson ? (
-          <>
-            <h3 className={styles.contextTitle}>{contextPerson.displayName}</h3>
-            <p className={styles.contextLine}>
-              {contextPerson.roleTags
-                .map((role) => ts(`notificationCenter.chat.role.${role}`))
-                .join(' · ')}
-            </p>
-            {contextPerson.githubLogin ? (
-              <p className={styles.contextLine}>@{contextPerson.githubLogin}</p>
-            ) : null}
-            {contextPerson.managerId ? (
-              <p className={styles.contextLine}>
-                {ts('notificationCenter.chat.reportsTo', {
-                  name: personById(contextPerson.managerId)?.displayName ?? contextPerson.managerId,
-                })}
-              </p>
-            ) : null}
-          </>
-        ) : contextChannel ? (
-          <>
-            <h3 className={styles.contextTitle}>#{contextChannel.title}</h3>
-            {contextChannel.repoKey ? (
-              <p className={styles.contextLine}>{contextChannel.repoKey}</p>
-            ) : null}
-            <ul className={styles.memberList}>
-              {contextChannel.memberIds.map((id) => (
-                <li key={id}>{personById(id)?.displayName ?? id}</li>
+      <ChatContextRail thread={activeThread} />
+
+      {squadOpen ? (
+        <div className={styles.modalBackdrop} role="presentation" onClick={() => setSquadOpen(false)}>
+          <div
+            className={styles.modal}
+            role="dialog"
+            aria-label={ts('notificationCenter.chat.newSquad')}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3 className={styles.modalTitle}>{ts('notificationCenter.chat.newSquad')}</h3>
+            <p className={styles.modalHint}>{ts('notificationCenter.chat.newSquadHint')}</p>
+            <TextInput
+              size="sm"
+              label={ts('notificationCenter.chat.squadName')}
+              value={squadTitle}
+              placeholder={ts('notificationCenter.chat.defaultSquadTitle')}
+              onChange={(event) => setSquadTitle(event.target.value)}
+            />
+            <TextArea
+              size="sm"
+              resize="none"
+              rows={3}
+              label={ts('notificationCenter.chat.squadGoal')}
+              value={squadGoal}
+              placeholder={ts('notificationCenter.chat.squadGoalPlaceholder')}
+              onChange={(event) => setSquadGoal(event.target.value)}
+            />
+            <p className={styles.modalSection}>{ts('notificationCenter.chat.pickAgents')}</p>
+            <div className={styles.memberPicker}>
+              {installedAgents().map((agent) => (
+                <label key={agent.id} className={styles.memberPick}>
+                  <input
+                    type="checkbox"
+                    checked={squadMembers.includes(agent.id)}
+                    onChange={() => toggleMember(agent.id)}
+                  />
+                  <span>
+                    {agent.displayName}
+                    <small>
+                      {agent.roleLabel} · {agent.departmentLabel}
+                    </small>
+                  </span>
+                </label>
               ))}
-            </ul>
-          </>
-        ) : activeThread?.kind === 'work' ? (
-          <>
-            <h3 className={styles.contextTitle}>{ts('notificationCenter.chat.workContext')}</h3>
-            <p className={styles.contextLine}>{activeThread.title}</p>
-          </>
-        ) : (
-          <p className={styles.contextLine}>{ts('notificationCenter.chat.contextEmpty')}</p>
-        )}
-      </aside>
+            </div>
+            <p className={styles.modalSection}>{ts('notificationCenter.chat.pickHumans')}</p>
+            <div className={styles.memberPicker}>
+              {MOCK_PEOPLE.filter((person) => !person.isSelf && !person.isAgent).map((person) => (
+                <label key={person.id} className={styles.memberPick}>
+                  <input
+                    type="checkbox"
+                    checked={squadMembers.includes(person.id)}
+                    onChange={() => toggleMember(person.id)}
+                  />
+                  <span>{person.displayName}</span>
+                </label>
+              ))}
+            </div>
+            <div className={styles.inlineActions}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setSquadOpen(false)}>
+                {ts('notificationCenter.chat.contextCancel')}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={submitSquad}
+                disabled={squadMembers.length === 0}
+              >
+                {ts('notificationCenter.chat.createSquad')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   )
 }

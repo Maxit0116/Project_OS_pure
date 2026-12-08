@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildChatDirectory, dmThreadId } from './collaborationDirectory'
+import { buildChatDirectory, dmThreadId, agentDmThreadId } from './collaborationDirectory'
 import type { ChatThread } from './collaborationChatTypes'
 
 const threads: ChatThread[] = [
@@ -37,5 +37,14 @@ describe('buildChatDirectory', () => {
     const nodes = buildChatDirectory('role', [])
     expect(nodes.some((node) => node.label === '#agent-logic')).toBe(true)
     expect(nodes.some((node) => node.personId === 'person_agent')).toBe(true)
+  })
+
+  it('lists installed specialist agents under the agents lens', () => {
+    const nodes = buildChatDirectory('agents', [])
+    expect(nodes.some((node) => node.agentId === 'agent_fe_specialist')).toBe(true)
+    expect(nodes.some((node) => node.threadId === agentDmThreadId('agent_be_specialist'))).toBe(
+      true,
+    )
+    expect(nodes.some((node) => node.labelKey === 'lensSection.squads')).toBe(true)
   })
 })
