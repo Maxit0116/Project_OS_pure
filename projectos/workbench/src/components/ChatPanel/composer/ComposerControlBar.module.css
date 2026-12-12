@@ -16,6 +16,76 @@
   overflow: visible;
 }
 
+/* Agent flyout: left pin rail + right agent list */
+.agentFlyoutDual {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-height: 0;
+}
+
+.pinRail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 36px;
+  width: 36px;
+  padding: 6px 4px;
+  border-right: 1px solid var(--tech-border, var(--color-border));
+  box-sizing: border-box;
+}
+
+.pinRailBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pin-color, var(--tech-text-secondary, var(--color-text-secondary)));
+  cursor: pointer;
+}
+
+.pinRailBtn:hover {
+  background: color-mix(in srgb, var(--pin-color, var(--tech-accent)) 14%, transparent);
+}
+
+.pinRailBtnActive {
+  background: color-mix(in srgb, var(--pin-color, var(--tech-accent)) 18%, transparent);
+  border-color: color-mix(in srgb, var(--pin-color, var(--tech-accent)) 42%, var(--tech-border, var(--color-border)));
+}
+
+.pinRailBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.pinAuto {
+  --pin-color: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.pinAnswer {
+  --pin-color: var(--chat-mode-ask, var(--color-success));
+}
+
+.pinPlan {
+  --pin-color: var(--chat-mode-plan, var(--color-warning));
+}
+
+.pinBuild {
+  --pin-color: var(--tech-text-primary, var(--color-text-primary));
+}
+
+.agentFlyoutAgents {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .rightCluster {
   display: flex;
   align-items: center;
@@ -147,17 +217,24 @@
   flex-direction: row;
   align-items: flex-end;
   gap: 0;
-  /* Primary 132 + secondary 176 = 308; leave a little room for shadows. */
-  max-width: min(320px, calc(100vw - 32px));
+  /* Primary 132 + agent flyout (pin 36 + list 176) ≈ 344 */
+  max-width: min(360px, calc(100vw - 32px));
 }
 
 .agentFlyoutHost {
   flex: 0 0 auto;
+  width: 212px;
+  min-width: 212px;
+  max-width: 212px;
+  /* Overlap 1px so the pointer never falls through the seam into the parent leave. */
+  margin-left: -1px;
+}
+
+.agentFlyoutHostPlain {
+  /* Capture surfaces without protocol pin: keep prior agent-only width. */
   width: 176px;
   min-width: 176px;
   max-width: 176px;
-  /* Overlap 1px so the pointer never falls through the seam into the parent leave. */
-  margin-left: -1px;
 }
 
 .agentFlyout {
@@ -299,6 +376,10 @@
 
 .modeAgent {
   --mode-color: var(--tech-text-primary, var(--color-text-primary));
+}
+
+.modeDeepTalk {
+  --mode-color: var(--chat-mode-deeptalk, var(--color-info, #6ea8fe));
 }
 
 .modeDebug {

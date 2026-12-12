@@ -308,7 +308,14 @@ export interface DirectoryListing {
   status: 'loading' | 'ready' | 'error'
   entries: WorkspaceDirectoryEntry[]
 }
-export type ChatMode = 'ask' | 'change' | 'plan' | 'debug' | 'anchored'
+/** Canonical: change | deeptalk | debug. Legacy ask/plan/anchored kept for hydrate. */
+export type ChatMode =
+  | 'change'
+  | 'deeptalk'
+  | 'debug'
+  | 'ask'
+  | 'plan'
+  | 'anchored'
 export type AgentFlowSubject = 'ask' | 'run' | 'plan' | 'debug'
 export type LatestAskTrace =
   | { status: 'running'; scope: AgentConversationScope }
@@ -499,10 +506,11 @@ export function canSubmitAgentPrompt(state: {
   // person would be facing a disabled Send with nothing on screen to say why.
   if (state.pendingIntent && state.chatMode === 'change') return false
   if (isGlobalAgentScope(state)) {
-    // M3.B: Ask/Debug/Anchored + Plan/Agent (global planner → leaf child runs)
+    // Consolidation: Agent / DeepTalk / Debug (+ legacy ask/plan/anchored)
     return (
       state.chatMode === 'ask' ||
       state.chatMode === 'debug' ||
+      state.chatMode === 'deeptalk' ||
       state.chatMode === 'anchored' ||
       state.chatMode === 'plan' ||
       state.chatMode === 'change'
@@ -514,7 +522,7 @@ export function canSubmitAgentPrompt(state: {
     state.fileScopeError
   ) return false
   if (
-    state.chatMode === 'plan' &&
+    (state.chatMode === 'plan' || state.chatMode === 'change') &&
     state.pendingPlan?.status === 'needs_clarification'
   ) {
     return false
@@ -661,9 +669,20 @@ export interface WorkbenchState {
   /** Chat sidebar Compose Hub (Stage Dock) — same shape as spatial pin hub. */
   composerHub: PinComposerHub
   chatMode: ChatMode
-  /** Ask-only secondary mode: Chat vs First Principles (立论). Not a ChatMode. */
+  /**
+   * @deprecated Consolidation: DeepTalk is a primary stance (`deeptalk`).
+   * Kept for hydrate / spatial pin compat; first_principles maps to deeptalk.
+   */
   askSubMode: AskSubMode
-  /** Active First Principles session (in-memory + thesis disk on upsert). */
+  /** Agent Semantic Routing pin: Auto | Answer | Plan | Build. */
+  composerPin: import('@contracts/index').ComposerPin
+  /** Confirm-card choice waiting for Answer / Plan / Build. */
+  pendingRoutingConfirm: {
+    prompt: string
+    draft: ComposerDraft
+    reasons: string[]
+  } | null
+  /** Active First Principles / DeepTalk session (in-memory + thesis disk on upsert). */
   pendingFirstPrinciples: FirstPrinciplesSession | null
   firstPrinciplesBusy: boolean
   /** Soft-suggest dismissed for this chat session. */
@@ -842,8 +861,17 @@ export interface WorkbenchState {
     opts?: { focusedItemId?: string | null },
   ) => void
   maybeNotifyAgentComplete: (item: Omit<DiffReadyCompletion, 'context'> & { context?: DiffReadyCompletion['context'] }) => void
-  pushToast: (opts: { type: ToastType; message: string; autoDismiss?: number }) => void
+  pushToast: (opts: {
+    type: ToastType
+    message: string
+    autoDismiss?: number
+    /** When true, do not mirror into Notification Center history (dev samples). */
+    skipNotificationCenter?: boolean
+  }) => void
   dismissToast: (id: string) => void
+  /** Pause toast auto-dismiss while hovered (Mac banner behavior). */
+  pauseToastDismiss: (id: string) => void
+  resumeToastDismiss: (id: string) => void
   setAgentFlowViewMode: (mode: AgentFlowViewMode) => void
   setTreeViewMode: (mode: TreeViewMode) => void
   toggleSemanticTreeExpanded: (nodeId: string, depth: number) => void
@@ -907,8 +935,11 @@ export interface WorkbenchState {
    */
   setChatMode: (mode: ChatMode, options?: { isolate?: boolean }) => Promise<void>
   setAskSubMode: (mode: AskSubMode) => void
+  setComposerPin: (pin: import('@contracts/index').ComposerPin) => void
+  resolveRoutingConfirm: (choice: 'answer' | 'plan' | 'build') => Promise<void>
+  dismissRoutingConfirm: () => void
   dismissFirstPrinciplesSuggest: () => void
-  /** After Ask send: soft-suggest First Principles via ephemeral notification. */
+  /** Soft-suggest DeepTalk via ephemeral notification (Agent stance). */
   maybeSuggestFirstPrinciplesAfterAskSend: (prompt: string) => void
   beginFirstPrinciplesFromVision: (vision: string) => Promise<void>
   answerFirstPrinciplesQuestion: (input: {
@@ -1249,6 +1280,36 @@ function msgId() {
 
 function toastId() {
   return createClientId('toast_')
+}
+
+type ToastDismissTimer = {
+  timeoutId: ReturnType<typeof setTimeout>
+  remainingMs: number
+  startedAt: number
+  paused: boolean
+}
+
+const toastDismissTimers = new Map<string, ToastDismissTimer>()
+
+function clearToastDismiss(id: string) {
+  const entry = toastDismissTimers.get(id)
+  if (!entry) return
+  clearTimeout(entry.timeoutId)
+  toastDismissTimers.delete(id)
+}
+
+function armToastDismiss(id: string, remainingMs: number, dismiss: (id: string) => void) {
+  clearToastDismiss(id)
+  if (remainingMs <= 0) {
+    dismiss(id)
+    return
+  }
+  const startedAt = Date.now()
+  const timeoutId = setTimeout(() => {
+    toastDismissTimers.delete(id)
+    dismiss(id)
+  }, remainingMs)
+  toastDismissTimers.set(id, { timeoutId, remainingMs, startedAt, paused: false })
 }
 
 function notifyMemoryWrite(
@@ -1710,8 +1771,14 @@ const initialTransientState = {
   debugSession: null as import('@contracts/index').DebugSession | null,
   composerDraft: emptyComposerDraft(),
   composerHub: emptyPinComposerHub(),
-  chatMode: 'ask' as ChatMode,
+  chatMode: 'change' as ChatMode,
   askSubMode: 'chat' as AskSubMode,
+  composerPin: 'auto' as import('@contracts/index').ComposerPin,
+  pendingRoutingConfirm: null as {
+    prompt: string
+    draft: ComposerDraft
+    reasons: string[]
+  } | null,
   pendingFirstPrinciples: null as FirstPrinciplesSession | null,
   firstPrinciplesBusy: false,
   firstPrinciplesSuggestDismissed: false,
@@ -2344,11 +2411,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({ resolvedTheme })
   },
 
-  pushToast: ({ type, message, autoDismiss = 5000 }) => {
+  pushToast: ({ type, message, autoDismiss = 5000, skipNotificationCenter = false }) => {
     const id = toastId()
     set((s) => ({ toasts: [...s.toasts, { id, type, message }] }))
     // Keep toast ephemeral in the corner; durable copy goes straight to Notification Center.
-    if (type === 'error' || type === 'warning' || type === 'info') {
+    if (
+      !skipNotificationCenter &&
+      (type === 'error' || type === 'warning' || type === 'info')
+    ) {
       useNotificationCenterStore.getState().pushNotification({
         kind: type === 'error' ? 'toast_error' : type === 'warning' ? 'toast_warning' : 'toast_info',
         title: getStoreMessage(get().locale, 'notificationCenter.toastTitle'),
@@ -2358,12 +2428,29 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       })
     }
     if (autoDismiss > 0) {
-      setTimeout(() => get().dismissToast(id), autoDismiss)
+      armToastDismiss(id, autoDismiss, (targetId) => get().dismissToast(targetId))
     }
   },
 
-  dismissToast: (id) =>
-    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  pauseToastDismiss: (id) => {
+    const entry = toastDismissTimers.get(id)
+    if (!entry || entry.paused) return
+    clearTimeout(entry.timeoutId)
+    const elapsed = Date.now() - entry.startedAt
+    entry.remainingMs = Math.max(0, entry.remainingMs - elapsed)
+    entry.paused = true
+  },
+
+  resumeToastDismiss: (id) => {
+    const entry = toastDismissTimers.get(id)
+    if (!entry || !entry.paused) return
+    armToastDismiss(id, entry.remainingMs, (targetId) => get().dismissToast(targetId))
+  },
+
+  dismissToast: (id) => {
+    clearToastDismiss(id)
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  },
 
   setAgentFlowViewMode: (mode) => set({ agentFlowViewMode: mode }),
   setTreeViewMode: (mode) => set({ treeViewMode: mode }),
@@ -2983,16 +3070,48 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   setAskSubMode: (mode) => {
     set({
       askSubMode: mode,
-      ...(mode === 'first_principles' ? { firstPrinciplesSuggestDismissed: true } : {}),
+      ...(mode === 'first_principles'
+        ? { chatMode: 'deeptalk' as ChatMode, firstPrinciplesSuggestDismissed: true }
+        : {}),
     })
     scheduleChatSessionPersist()
+  },
+  setComposerPin: (pin) => {
+    set({ composerPin: pin })
+    scheduleChatSessionPersist()
+  },
+  dismissRoutingConfirm: () => {
+    set({ pendingRoutingConfirm: null })
+  },
+  resolveRoutingConfirm: async (choice) => {
+    const pending = get().pendingRoutingConfirm
+    if (!pending) return
+    const pin =
+      choice === 'answer' ? 'answer' : choice === 'plan' ? 'plan' : 'build'
+    const draft = {
+      ...pending.draft,
+      text: pending.prompt,
+    }
+    set({
+      pendingRoutingConfirm: null,
+      composerPin: pin as import('@contracts/index').ComposerPin,
+    })
+    await get().sendPrompt(draft)
+    set({ composerPin: 'auto' })
   },
   dismissFirstPrinciplesSuggest: () => {
     set({ firstPrinciplesSuggestDismissed: true })
   },
   maybeSuggestFirstPrinciplesAfterAskSend: (prompt: string) => {
-    const { chatMode, askSubMode, firstPrinciplesSuggestDismissed, locale } = get()
-    if (chatMode !== 'ask' || askSubMode !== 'chat' || firstPrinciplesSuggestDismissed) return
+    const { chatMode, firstPrinciplesSuggestDismissed, locale } = get()
+    // Soft-suggest DeepTalk from Agent (or legacy ask) — never from deeptalk itself
+    if (
+      chatMode === 'deeptalk' ||
+      chatMode === 'debug' ||
+      firstPrinciplesSuggestDismissed
+    ) {
+      return
+    }
     if (!looksLikeVisionPrompt(prompt)) return
     useNotificationCenterStore.getState().pushNotification({
       kind: 'first_principles_suggest',
@@ -3013,7 +3132,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }
     }
     set({
-      chatMode: 'ask',
+      chatMode: 'deeptalk',
       askSubMode: 'first_principles',
       firstPrinciplesBusy: true,
       firstPrinciplesSuggestDismissed: true,
@@ -3038,7 +3157,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         role: 'user' as const,
         content: vision.trim(),
         timestamp: new Date().toISOString(),
-        chatMode: 'ask' as const,
+        chatMode: 'deeptalk' as const,
       }
       const assistantMsg = assistantReflectMessage(session, locale)
       set((current) => ({
@@ -3194,7 +3313,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     }
   },
   handoffFirstPrinciples: async (target) => {
-    const { pendingFirstPrinciples, setAskSubMode, setChatMode, setChatInput } = get()
+    const { pendingFirstPrinciples, setAskSubMode, setChatMode, setChatInput, setComposerPin } =
+      get()
     if (!pendingFirstPrinciples) return
     set({ firstPrinciplesBusy: true })
     try {
@@ -3204,6 +3324,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         setAskSubMode,
         setChatMode,
         setChatInput,
+        setComposerPin,
       })
       set({ firstPrinciplesBusy: false })
     } catch (error) {
@@ -3215,29 +3336,48 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
   setChatMode: async (mode, options) => {
     const state = get()
-    if (state.chatMode === mode) return
+    const { normalizeChatSessionMode } = await import('@contracts/index')
+    const canonical =
+      mode === 'ask' || mode === 'plan' || mode === 'anchored'
+        ? mode
+        : normalizeChatSessionMode(mode)
+    // Legacy ask/plan still accepted for hydrate callers; UI passes canonical.
+    const nextMode = (canonical === 'change' || canonical === 'deeptalk' || canonical === 'debug'
+      ? canonical
+      : mode) as ChatMode
+    if (state.chatMode === nextMode) return
 
     const isolate = options?.isolate ?? state.chatModeSwitch === 'new_session'
     if (!isolate || !state.project) {
-      set({ chatMode: mode })
+      set({
+        chatMode: nextMode,
+        ...(nextMode === 'deeptalk'
+          ? { askSubMode: 'first_principles' as AskSubMode }
+          : nextMode === 'change' && state.askSubMode === 'first_principles'
+            ? { askSubMode: 'chat' as AskSubMode }
+            : {}),
+        pendingRoutingConfirm: null,
+      })
       scheduleChatSessionPersist()
       return
     }
 
     const modeTitleKey =
-      mode === 'ask'
-        ? 'chat.askMode'
-        : mode === 'plan'
-          ? 'chat.planMode'
-          : mode === 'debug'
-            ? 'chat.debugMode'
-            : mode === 'anchored'
-              ? 'chat.anchoredMode'
-              : 'chat.changeMode'
+      nextMode === 'deeptalk'
+        ? 'chat.deeptalkMode'
+        : nextMode === 'debug'
+          ? 'chat.debugMode'
+          : nextMode === 'ask'
+            ? 'chat.askMode'
+            : nextMode === 'plan'
+              ? 'chat.planMode'
+              : nextMode === 'anchored'
+                ? 'chat.anchoredMode'
+                : 'chat.changeMode'
 
     await useChatSessionStore.getState().createSession({
       seedWelcome: false,
-      chatMode: mode,
+      chatMode: nextMode,
       draftInput: state.composerDraft.text,
       activate: true,
       title: getStoreMessage(state.locale, modeTitleKey),
@@ -3858,87 +3998,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }
     }
 
-    if (chatMode === 'anchored') {
-      const anchor =
-        get().chatAnchor ??
-        (selectedNodeId ? { kind: 'node' as const, id: selectedNodeId } : null)
-      if (!anchor || anchor.kind !== 'node') {
-        pushToast({
-          type: 'warning',
-          message: getStoreMessage(get().locale, 'chat.anchoredPlaceholder'),
-          autoDismiss: 3000,
-        })
-        return
-      }
-      const askScope: AgentConversationScope = {
-        kind: 'node',
-        nodeId: resolveProjectedCodeNode(get().graph?.fileIndex, anchor.id)?.nodeId ?? anchor.id,
-      }
-      const userMsg = buildUserMessage()
-      set((current) => ({
-        messages: [...current.messages, userMsg],
-        composerDraft: clearedDraft,
-        refineLoading: true,
-        rightPanelTab: 'chat',
-        latestAskTrace: { status: 'running', scope: askScope },
-      }))
-      syncChatSessionHeadNow()
-      try {
-        const answer = await client.askAgent({
-          projectId: project.projectId,
-          scope: askScope,
-          question: agentPrompt,
-          language: { mode: 'auto' },
-          ...chatSessionRequestFields(),
-          ...composerFieldsWithMode,
-        })
-        if (get().latestAskTrace?.status === 'cancelled') {
-          set({ refineLoading: false })
-          return
-        }
-        set((current) => ({
-          refineLoading: false,
-          lastAnchoredAnswer: { answer: answer.answer, recorded: false },
-          latestAskTrace: {
-            status: 'complete',
-            scope: answer.scope,
-            result: answer,
-          },
-          latestContextAssembly: answer.contextAssembly ?? null,
-          messages: [
-            ...current.messages,
-            {
-              id: answer.id,
-              role: 'assistant' as const,
-              content: answer.answer,
-              format: 'markdown' as const,
-              timestamp: answer.createdAt,
-            },
-          ],
-        }))
-        notifyMemoryWrite(pushToast, get().locale, answer.memoryWrite)
-      } catch (error) {
-        if (isOperationCancelled(error) || get().latestAskTrace?.status === 'cancelled') {
-          set({
-            refineLoading: false,
-            latestAskTrace: { status: 'cancelled', scope: askScope },
-          })
-          return
-        }
-        set({
-          refineLoading: false,
-          latestAskTrace: {
-            status: 'error',
-            scope: askScope,
-            message: errorMessage(error, 'Anchored ask failed'),
-          },
-          error: errorMessage(error, 'Anchored ask failed'),
-        })
-      }
-      return
-    }
-
-    if (chatMode === 'ask' && get().askSubMode === 'first_principles') {
+    // Consolidation: DeepTalk stance (ex-Ask·First Principles)
+    if (
+      chatMode === 'deeptalk' ||
+      (chatMode === 'ask' && get().askSubMode === 'first_principles')
+    ) {
       const pending = get().pendingFirstPrinciples
       if (!pending || pending.status === 'concluded' || pending.status === 'abandoned') {
         await get().beginFirstPrinciplesFromVision(visiblePrompt)
@@ -3969,7 +4033,61 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       return
     }
 
-    if (chatMode === 'ask') {
+    // Agent Semantic Routing — Ask/Plan protocols live inside Agent (legacy modes remap too).
+    let routedMode: ChatMode = chatMode
+    if (
+      chatMode === 'change' ||
+      chatMode === 'ask' ||
+      chatMode === 'plan' ||
+      chatMode === 'anchored'
+    ) {
+      const { routeWorkbenchTurn, effectiveProtocolIntent } = await import(
+        './semanticRoutingWorkbench'
+      )
+      const decision = routeWorkbenchTurn({
+        prompt: visiblePrompt,
+        chatMode,
+        askSubMode: get().askSubMode,
+        composerPin: get().composerPin,
+        pendingPlanStatus: get().pendingPlan?.status ?? null,
+        pendingIntent: get().pendingIntent?.status === 'draft',
+        specialty: null,
+        hasSelectedNode: Boolean(selectedNodeId),
+        hasSelectedFile: Boolean(selectedFilePath),
+      })
+      if (import.meta.env.DEV) {
+        console.debug('[semantic-routing]', decision)
+      }
+      if (decision.disposition === 'confirm_card') {
+        const confirmDraft =
+          typeof input === 'string' ? emptyComposerDraft(visiblePrompt) : { ...draft, text: visiblePrompt }
+        set({
+          pendingRoutingConfirm: {
+            prompt: visiblePrompt,
+            draft: confirmDraft,
+            reasons: decision.reasons,
+          },
+          composerDraft: clearedDraft,
+        })
+        return
+      }
+      if (decision.intent === 'suggest_deeptalk') {
+        get().maybeSuggestFirstPrinciplesAfterAskSend(visiblePrompt)
+      }
+      if (decision.intent === 'suggest_debug') {
+        pushToast({
+          type: 'info',
+          message: getStoreMessage(get().locale, 'chat.suggestDebugBanner'),
+          autoDismiss: 4500,
+        })
+      }
+      const protocol = effectiveProtocolIntent(decision)
+      if (protocol === 'answer') routedMode = 'ask'
+      else if (protocol === 'plan') routedMode = 'plan'
+      else routedMode = 'change'
+    }
+
+    if (routedMode === 'ask' || routedMode === 'anchored') {
       get().maybeSuggestFirstPrinciplesAfterAskSend(visiblePrompt)
       const askScope: AgentConversationScope = conversationScopeFromSelection(state)
       const userMsg = buildUserMessage()
@@ -4100,7 +4218,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       return
     }
 
-    if (chatMode === 'plan') {
+    if (routedMode === 'plan') {
       const planScope: AgentConversationScope = conversationScopeFromSelection(state)
       const userMsg = buildUserMessage()
       useChatSessionStore.getState().presentAgentFlow()
@@ -4207,9 +4325,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     }
 
     if (chatMode === 'debug') {
-      const debugScope: AgentConversationScope = conversationScopeFromSelection(state)
+      // Debug System SoT = Product Lab UX; seed a Lab session from the prompt.
       const userMsg = buildUserMessage()
-      useChatSessionStore.getState().presentAgentFlow()
       set((current) => ({
         messages: [...current.messages, userMsg],
         composerDraft: clearedDraft,
@@ -4219,37 +4336,55 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }))
       syncChatSessionHeadNow()
       try {
-        const session = await client.startDebugSession({
-          projectId: project.projectId,
-          scope: debugScope,
-          bugDescription: agentPrompt,
-          ...chatSessionRequestFields(),
-          ...composerFieldsWithMode,
-        })
+        const { useProductLabStore } = await import('./productLabStore')
+        const lab = useProductLabStore.getState()
+        if (!lab.activeSession()) {
+          await lab.startLab()
+        }
+        const note = visiblePrompt.trim()
+        if (note) {
+          lab.setNoteDraft(note)
+          await lab.recordManualFinding()
+        }
         set((current) => ({
           refineLoading: false,
-          debugSession: session,
           messages: [
             ...current.messages,
             {
               id: msgId(),
               role: 'system' as const,
-              content: getStoreMessage(current.locale, 'debug.chatStageReproduce'),
+              content: getStoreMessage(current.locale, 'chat.debugLabOpened'),
               timestamp: new Date().toISOString(),
             },
           ],
         }))
       } catch (error) {
-        set({
-          refineLoading: false,
-          error: errorMessage(error, 'Failed to start debug session'),
-        })
+        // Fallback: legacy hypothesize panel if Lab cannot start
+        try {
+          const debugScope: AgentConversationScope = conversationScopeFromSelection(state)
+          const session = await client.startDebugSession({
+            projectId: project.projectId,
+            scope: debugScope,
+            bugDescription: agentPrompt,
+            ...chatSessionRequestFields(),
+            ...composerFieldsWithMode,
+          })
+          set({
+            refineLoading: false,
+            debugSession: session,
+          })
+        } catch {
+          set({
+            refineLoading: false,
+            error: errorMessage(error, 'Failed to start debug session'),
+          })
+        }
       }
       scheduleChatSessionPersist()
       return
     }
 
-    if (chatMode === 'change') {
+    if (routedMode === 'change') {
       const executorSelection = composerFieldsWithMode.executorSelection
       if (!executorSelection) {
         pushToast({ type: 'warning', message: getStoreMessage(state.locale, 'chat.configureModel') })

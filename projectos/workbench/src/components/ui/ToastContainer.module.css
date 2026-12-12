@@ -1,15 +1,11 @@
-.container {
-  position: fixed;
-  /* Right side, ~1/5 from top — clears title/top chrome and chat composer */
-  top: max(20vh, calc(var(--titlebar-height) + var(--topbar-height) + var(--space-lg)));
-  right: var(--space-lg);
-  z-index: 1000;
+.rail {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
+  width: 100%;
   pointer-events: none;
 }
 
-.container > * {
+.rail > * {
   pointer-events: auto;
 }

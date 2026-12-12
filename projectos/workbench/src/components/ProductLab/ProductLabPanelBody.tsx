@@ -28,6 +28,8 @@ export interface ProductLabPanelBodyProps {
   onToggleDebugListItem?: (findingId: string) => void
   onDismissFinding?: (findingId: string) => void
   onHandoffFinding?: (findingId: string) => void
+  /** Optional Deep Diagnose (legacy hypothesize/instrument pipeline) on a finding. */
+  onDeepDiagnoseFinding?: (findingId: string) => void
   onMarkVerified?: (findingId: string, fixed: boolean) => void
   onShowFindingOnMap?: (findingId: string) => void
   onBeginReview?: () => void
@@ -55,6 +57,7 @@ export default function ProductLabPanelBody({
   onToggleDebugListItem,
   onDismissFinding,
   onHandoffFinding,
+  onDeepDiagnoseFinding,
   onMarkVerified,
   onShowFindingOnMap,
   onBeginReview,
@@ -180,10 +183,19 @@ export default function ProductLabPanelBody({
                           >
                             {ts('productLab.fix')}
                           </Button>
+                          {onDeepDiagnoseFinding ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => void onDeepDiagnoseFinding(finding.id)}
+                            >
+                              {ts('productLab.deepDiagnose')}
+                            </Button>
+                          ) : null}
                           {onDismissFinding ? (
                             <Button
                               size="sm"
-                              variant="ghost"
+                              variant="secondary"
                               onClick={() => void onDismissFinding(finding.id)}
                             >
                               {ts('productLab.dismiss')}

@@ -1,8 +1,19 @@
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .toast {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  width: min(340px, calc(100vw - var(--space-lg) * 2));
+  width: 100%;
   padding: 10px 10px 10px 12px;
   border-radius: 6px;
   border: 1px solid var(--tech-border);
@@ -17,6 +28,13 @@
     border-color 150ms var(--ease-out),
     background 150ms var(--ease-out);
   touch-action: pan-y;
+  animation: toastEnter 220ms var(--ease-out);
+  cursor: grab;
+  user-select: none;
+}
+
+.toast:active {
+  cursor: grabbing;
 }
 
 .toast:hover {
@@ -67,4 +85,12 @@
 .dismiss:focus-visible {
   outline: none;
   box-shadow: var(--tech-shadow-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .dismissing {
+    transition: none;
+    animation: none;
+  }
 }

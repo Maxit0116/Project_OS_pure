@@ -11,6 +11,7 @@ import PendingChangesDrawer from '../PendingChangesDrawer/PendingChangesDrawer'
 import { useI18n } from '../../i18n'
 import { modelProfileLabel } from '@contracts/index'
 import PromptRefinementCard from './PromptRefinementCard'
+import RoutingConfirmCard from './RoutingConfirmCard'
 import RequestIntentCard from './RequestIntentCard'
 import PlanReviewCard from './PlanReviewCard'
 import PendingRunDecisions from './PendingRunDecisions'
@@ -101,6 +102,7 @@ export default function ChatPanel() {
   const approveRequestIntent = useWorkbenchStore((s) => s.approveRequestIntent)
   const reviseRequestIntent = useWorkbenchStore((s) => s.reviseRequestIntent)
   const pendingPlan = useWorkbenchStore((s) => s.pendingPlan)
+  const pendingRoutingConfirm = useWorkbenchStore((s) => s.pendingRoutingConfirm)
   const activeChatSessionId = useChatSessionStore((s) => s.activeSessionId)
   const labChatSessionId = useProductLabStore((s) => {
     const id = s.document.activeSessionId
@@ -253,14 +255,16 @@ export default function ChatPanel() {
 
   const chatModeNavLabel = useMemo(() => {
     switch (chatMode) {
-      case 'ask':
-        return ts('chat.askMode')
+      case 'deeptalk':
+        return ts('chat.deeptalkMode')
       case 'change':
         return ts('chat.changeMode')
-      case 'plan':
-        return ts('chat.planMode')
       case 'debug':
         return ts('chat.debugMode')
+      case 'ask':
+        return ts('chat.askMode')
+      case 'plan':
+        return ts('chat.planMode')
       case 'anchored':
         return ts('chat.anchoredMode')
       default:
@@ -680,6 +684,7 @@ export default function ChatPanel() {
             onRevise={handleRevise}
           />
         )}
+        {pendingRoutingConfirm ? <RoutingConfirmCard /> : null}
         {reviewingPoolTask &&
         (!reviewingPoolTask.chatSessionId ||
           reviewingPoolTask.chatSessionId === activeSessionId) ? (
@@ -700,7 +705,7 @@ export default function ChatPanel() {
         {pendingWireframeSummary ? (
           <WireframePackSummaryCard summary={pendingWireframeSummary} />
         ) : null}
-        {chatMode === 'plan' && pendingPlan && (
+        {pendingPlan && (chatMode === 'plan' || chatMode === 'change') && (
           <PlanReviewCard
             plan={pendingPlan}
             confirmed={planConfirmed}
@@ -734,7 +739,7 @@ export default function ChatPanel() {
             onSubmitClarification={(answers) => void submitPlanClarification(answers)}
           />
         )}
-        {chatMode === 'plan' && !pendingPlan && (
+        {(chatMode === 'plan' || chatMode === 'change') && !pendingPlan && (
           <div className={styles.returnToPlanBar}>
             <button
               type="button"
@@ -845,8 +850,8 @@ export default function ChatPanel() {
             ) : null}
           </div>
         ) : null}
-        {chatMode === 'ask' &&
-        askSubMode === 'first_principles' &&
+        {(chatMode === 'deeptalk' ||
+          (chatMode === 'ask' && askSubMode === 'first_principles')) &&
         pendingFirstPrinciples?.status === 'layer_active' ? (
           <FirstPrinciplesLayerCard
             session={pendingFirstPrinciples}
@@ -854,8 +859,8 @@ export default function ChatPanel() {
             onAnswer={(input) => void answerFirstPrinciplesQuestion(input)}
           />
         ) : null}
-        {chatMode === 'ask' &&
-        askSubMode === 'first_principles' &&
+        {(chatMode === 'deeptalk' ||
+          (chatMode === 'ask' && askSubMode === 'first_principles')) &&
         pendingFirstPrinciples?.status === 'conflict' ? (
           <FirstPrinciplesConflictCard
             session={pendingFirstPrinciples}
@@ -865,8 +870,8 @@ export default function ChatPanel() {
             }
           />
         ) : null}
-        {chatMode === 'ask' &&
-        askSubMode === 'first_principles' &&
+        {(chatMode === 'deeptalk' ||
+          (chatMode === 'ask' && askSubMode === 'first_principles')) &&
         pendingFirstPrinciples &&
         (pendingFirstPrinciples.status === 'thesis_review' ||
           pendingFirstPrinciples.status === 'concluded') ? (
@@ -960,6 +965,7 @@ export default function ChatPanel() {
             </div>
           ) : null}
           {!suggestPlanDismissed &&
+          (chatMode === 'change' || chatMode === 'ask') &&
           shouldSuggestPlanMode(composerDraft.text, chatMode) ? (
             <div className={styles.suggestPlanBanner}>
               <span>{ts('plan.suggestBanner')}</span>
@@ -967,7 +973,10 @@ export default function ChatPanel() {
                 <button
                   type="button"
                   className={styles.returnToPlanBtn}
-                  onClick={() => void setChatMode('plan')}
+                  onClick={() => {
+                    useWorkbenchStore.getState().setComposerPin('plan')
+                    setSuggestPlanDismissed(true)
+                  }}
                 >
                   {ts('plan.suggestBannerAction')}
                 </button>
@@ -1051,12 +1060,11 @@ export default function ChatPanel() {
               createAgentComposerActive
                 ? ts('workforce.createAgentPlaceholder')
                 : ts(
-                    chatMode === 'ask'
-                      ? askSubMode === 'first_principles'
-                        ? 'chat.firstPrinciplesPlaceholder'
-                        : 'chat.askPlaceholder'
-                      : chatMode === 'anchored'
-                        ? 'chat.anchoredPlaceholder'
+                    chatMode === 'deeptalk' ||
+                      (chatMode === 'ask' && askSubMode === 'first_principles')
+                      ? 'chat.deeptalkPlaceholder'
+                      : chatMode === 'ask'
+                        ? 'chat.askPlaceholder'
                         : chatMode === 'plan'
                           ? pendingPlan?.status === 'needs_clarification'
                             ? 'plan.planClarificationPlaceholder'

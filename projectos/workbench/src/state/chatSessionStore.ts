@@ -5,10 +5,12 @@ import type {
   SessionGraphPlacement,
 } from '@contracts/index'
 import {
+  composerPinFromLegacyMode,
   demoteChatSessionToMisc,
   emptyComposerDraft,
   extractSubtreeToNewGraph,
   mergeSessionGraphs,
+  normalizeChatSessionMode,
   orderSessionIdsForDeletion,
   placeChatSessionOnGraph,
   preserveChatSessionContext,
@@ -439,10 +441,16 @@ function applySessionToWorkbench(record: ChatSessionRecord): void {
   useChatSessionStore.setState({
     inheritedDigest: record.inheritedDigest ?? null,
   })
+  const normalizedMode = normalizeChatSessionMode(hydrated.chatMode)
   useWorkbenchStore.setState({
     messages: hydrated.messages,
     composerDraft: hydrated.composerDraft,
-    chatMode: hydrated.chatMode,
+    chatMode: normalizedMode,
+    composerPin: composerPinFromLegacyMode(hydrated.chatMode),
+    askSubMode:
+      hydrated.chatMode === 'deeptalk' || normalizedMode === 'deeptalk'
+        ? 'first_principles'
+        : 'chat',
     pendingRefinement: hydrated.pendingRefinement,
     refinementConfirmed: hydrated.refinementConfirmed,
     pendingPlan: hydrated.pendingPlan,
@@ -914,7 +922,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
             title: '',
             createdAt: new Date().toISOString(),
             lastUpdatedAt: new Date().toISOString(),
-            chatMode: 'ask',
+            chatMode: 'change',
             isArchived: false,
             status: 'idle',
             classification: 'misc',
@@ -953,7 +961,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
             title: '',
             createdAt: new Date().toISOString(),
             lastUpdatedAt: new Date().toISOString(),
-            chatMode: 'ask',
+            chatMode: 'change',
             isArchived: false,
             status: 'idle',
             classification: 'misc',
@@ -1482,7 +1490,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
         title: '',
         createdAt: new Date().toISOString(),
         lastUpdatedAt: new Date().toISOString(),
-        chatMode: 'ask',
+        chatMode: 'change',
         isArchived: false,
         status: 'idle',
         classification: 'misc',

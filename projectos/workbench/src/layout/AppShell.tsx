@@ -6,9 +6,8 @@ import WorkbenchTopBar from './WorkbenchTopBar'
 import WorkbenchStageRail from './WorkbenchStageRail'
 import DesktopTitleBar from './DesktopTitleBar'
 import WelcomeScreen from '../components/WelcomeScreen'
-import ToastContainer from '../components/ui/ToastContainer'
 import WorkbenchErrorDialog from '../components/ui/WorkbenchErrorDialog'
-import NotificationStack from '../components/NotificationStack/NotificationStack'
+import NotificationHost from '../components/NotificationStack/NotificationHost'
 import CommandPalette from '../components/CommandPalette/CommandPalette'
 import VoiceAssistantHost from '../components/VoiceAssistant/VoiceAssistantHost'
 import AppMenuBridge from '../appMenu/AppMenuBridge'
@@ -140,7 +139,7 @@ export default function AppShell() {
             onOpenWorkspace={(path) => void openWorkspace(path)}
           />
         </div>
-        <ToastContainer />
+        <NotificationHost showStack={false} />
         <CommandPalette />
         <VoiceAssistantHost />
         <AppMenuBridge />
@@ -196,8 +195,7 @@ export default function AppShell() {
           </CaptureFolderDnDProvider>
         </div>
 
-        <NotificationStack />
-        <ToastContainer />
+        <NotificationHost />
         <CommandPalette />
         <VoiceAssistantHost />
         <AppMenuBridge />

@@ -33,6 +33,7 @@ export const HarnessCapabilityModeSchema = z.enum([
   "debug",
   "anchored",
   "team_memory",
+  "deeptalk",
   "system",
 ]);
 

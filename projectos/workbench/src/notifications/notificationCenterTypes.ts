@@ -84,19 +84,33 @@ export type PushAppNotificationInput = {
   starred?: boolean
 }
 
+/**
+ * DEV notification sample marker (`runIds`). Never navigate; never persist to NC storage.
+ * Remove with the sample panel before production ship.
+ */
+export const NOTIFICATION_DEV_SAMPLE_RUN_ID = '__dev_notification_sample__'
+
 /** Soft First Principles suggest: linger briefly, then drop without shelving. */
 export const FIRST_PRINCIPLES_SUGGEST_AUTO_DISMISS_MS = 10_000
 
-/** Minimum linger before swipe-to-archive is accepted (avoids accidental dismiss). */
-export const NOTIFICATION_MIN_LINGER_MS = 5000
+/**
+ * Brief guard after appear so the arrival animation / finger-down doesn't
+ * instantly dismiss. Mac banners are dismissible almost immediately — keep this short.
+ */
+export const NOTIFICATION_MIN_LINGER_MS = 300
 export const NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX = 72
-/** Width of the Clear/trash rail revealed by swiping left (Mac NC pattern). */
+/** @deprecated Left Clear rail removed — delete via ×. Kept for clamp defaults/tests. */
 export const NOTIFICATION_SWIPE_DELETE_REVEAL_PX = 72
 export const NOTIFICATION_CENTER_MAX_ARCHIVED = 100
 export const NOTIFICATION_STACK_MAX_HEIGHT_PX = 420
+/**
+ * Instant banners auto-shelve into the storage center after this linger
+ * (Mac temporary alert → Notification Center).
+ */
+export const NOTIFICATION_INSTANT_AUTO_SHELVE_MS = 8_000
 
-/** @deprecated Auto-archive removed — swipe-right only. Kept for callers/tests. */
-export const NOTIFICATION_AUTO_ARCHIVE_MS = NOTIFICATION_MIN_LINGER_MS
+/** Instant auto-shelve timer (also used by deprecated alias). */
+export const NOTIFICATION_AUTO_ARCHIVE_MS = NOTIFICATION_INSTANT_AUTO_SHELVE_MS
 
 export const NOTIFICATION_STACK_GROUP_ORDER: NotificationStackGroup[] = [
   'ask',

@@ -10,12 +10,27 @@ import {
   useAgentPoolStore,
 } from './agentPoolStore'
 import AgentPoolRow from './AgentPoolRow'
-import { projectAgentPool } from './projectAgentPool'
+import { projectAgentPool, type AgentPoolTask } from './projectAgentPool'
 import { useAgentPoolNow } from './useAgentPoolNow'
+import { useAgentFlowSampleStore } from '../sample/agentFlowSampleStore'
 import styles from './AgentPoolPanel.module.css'
 
 export default function AgentPoolPanel() {
   const { ts } = useI18n()
+  const sampleEnabled = useAgentFlowSampleStore((s) => s.enabled)
+  const sampleSnapshot = useAgentFlowSampleStore((s) => s.snapshot)
+  const sampleOverlay = useAgentFlowSampleStore((s) => s.poolOverlay)
+  const sampleExpandedTaskIds = useAgentFlowSampleStore((s) => s.expandedTaskIds)
+  const sampleHistoryExpandedTaskIds = useAgentFlowSampleStore(
+    (s) => s.historyExpandedTaskIds,
+  )
+  const toggleSampleExpanded = useAgentFlowSampleStore((s) => s.toggleExpandedTaskId)
+  const toggleSampleHistory = useAgentFlowSampleStore(
+    (s) => s.toggleHistoryExpandedTaskId,
+  )
+  const startSampleReview = useAgentFlowSampleStore((s) => s.startSampleReview)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
+
   const activeRunId = useWorkbenchStore((s) => s.activeRunId)
   const flowStatus = useWorkbenchStore((s) => s.flowStatus)
   const steps = useWorkbenchStore((s) => s.flowSteps)
@@ -42,6 +57,7 @@ export default function AgentPoolPanel() {
   )
 
   useEffect(() => {
+    if (sampleEnabled) return
     void ensureDiskPoolRun({
       rootRunId: activeRunId,
       sessionId: chatSessionId,
@@ -50,7 +66,7 @@ export default function AgentPoolPanel() {
         : 'def_root_workspace',
       title: 'Agent run',
     })
-  }, [activeRunId, chatSessionId, ensureDiskPoolRun])
+  }, [sampleEnabled, activeRunId, chatSessionId, ensureDiskPoolRun])
 
   const selectedModel = settings?.modelProfiles.find(
     (profile) => profile.id === selectedModelProfileId,
@@ -59,34 +75,37 @@ export default function AgentPoolPanel() {
     ? modelProfileLabel(selectedModel)
     : ts('chat.executionModel')
 
-  const tasks = useMemo(
+  const liveTasks = useMemo(
     () =>
-      projectAgentPool({
-        activeRunId,
-        flowStatus,
-        steps,
-        flowActions,
-        flowDelegationEvents,
-        delegatedRunTraces,
-        modelLabel,
-        modelId: selectedModelProfileId,
-        chatSessionId,
-        poolRunId: activePoolRunId,
-        overlay: agentPoolOverlayFromStore({
-          removedTaskIds,
-          reviewingTaskId,
-          continuingTaskIds,
-          historyByTaskId,
-          acceptanceByTaskId,
-        }),
-        workingSessions: heads.map((head) => ({
-          id: head.id,
-          title: head.title,
-          status: head.status,
-        })),
-        composeSubagents,
-      }),
+      sampleEnabled
+        ? []
+        : projectAgentPool({
+            activeRunId,
+            flowStatus,
+            steps,
+            flowActions,
+            flowDelegationEvents,
+            delegatedRunTraces,
+            modelLabel,
+            modelId: selectedModelProfileId,
+            chatSessionId,
+            poolRunId: activePoolRunId,
+            overlay: agentPoolOverlayFromStore({
+              removedTaskIds,
+              reviewingTaskId,
+              continuingTaskIds,
+              historyByTaskId,
+              acceptanceByTaskId,
+            }),
+            workingSessions: heads.map((head) => ({
+              id: head.id,
+              title: head.title,
+              status: head.status,
+            })),
+            composeSubagents,
+          }),
     [
+      sampleEnabled,
       activeRunId,
       flowStatus,
       steps,
@@ -107,24 +126,47 @@ export default function AgentPoolPanel() {
     ],
   )
 
+  const sampleTasks = useMemo(
+    () =>
+      sampleEnabled
+        ? projectAgentPool({
+            ...sampleSnapshot.poolInput,
+            overlay: sampleOverlay,
+          })
+        : [],
+    [sampleEnabled, sampleSnapshot, sampleOverlay],
+  )
+
+  const tasks = sampleEnabled ? sampleTasks : liveTasks
+  const rowExpandedIds = sampleEnabled ? sampleExpandedTaskIds : expandedTaskIds
+  const rowHistoryExpandedIds = sampleEnabled
+    ? sampleHistoryExpandedTaskIds
+    : historyExpandedTaskIds
+
   const nowMs = useAgentPoolNow(tasks)
   const poolOriginMs = useMemo(() => {
+    if (sampleEnabled && sampleSnapshot.poolInput.poolOriginMs != null) {
+      return sampleSnapshot.poolInput.poolOriginMs
+    }
     const origins = tasks
       .map((task) => task.originMs)
       .filter((value): value is number => Number.isFinite(value))
     return origins.length > 0 ? Math.min(...origins) : Date.now()
-  }, [tasks])
+  }, [sampleEnabled, sampleSnapshot, tasks])
 
   const historyHydrationKey = useMemo(
     () =>
-      tasks
-        .map((task) => `${task.taskId}|${task.definitionId}|${task.runId ?? ''}`)
-        .sort()
-        .join(';'),
-    [tasks],
+      sampleEnabled
+        ? ''
+        : tasks
+            .map((task) => `${task.taskId}|${task.definitionId}|${task.runId ?? ''}`)
+            .sort()
+            .join(';'),
+    [sampleEnabled, tasks],
   )
 
   useEffect(() => {
+    if (sampleEnabled || !historyHydrationKey) return
     for (const task of tasks) {
       if (!task.definitionId) continue
       void hydrateTaskHistoryFromDisk({
@@ -134,7 +176,7 @@ export default function AgentPoolPanel() {
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by historyHydrationKey
-  }, [historyHydrationKey, hydrateTaskHistoryFromDisk])
+  }, [historyHydrationKey, hydrateTaskHistoryFromDisk, sampleEnabled])
 
   const summary = useMemo(() => {
     let running = 0
@@ -159,9 +201,32 @@ export default function AgentPoolPanel() {
   }
 
   const isLive = summary.running > 0
+  const poolRunTitle = sampleEnabled
+    ? sampleSnapshot.poolInput.poolRunId ?? undefined
+    : activePoolRunId ?? undefined
+
+  const handleDone = (task: AgentPoolTask) => {
+    if (sampleEnabled) {
+      startSampleReview(task)
+      pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+      return
+    }
+    useAgentPoolStore.getState().startReview(task)
+    useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
+    if (task.chatSessionId) {
+      const sessions = useChatSessionStore.getState()
+      if (sessions.activeSessionId !== task.chatSessionId) {
+        void sessions.switchSession(task.chatSessionId)
+      }
+    }
+  }
 
   return (
-    <div className={styles.panel} aria-label={ts('agentFlow.pool.title')}>
+    <div
+      className={styles.panel}
+      aria-label={ts('agentFlow.pool.title')}
+      data-agent-flow-sample-pool={sampleEnabled ? 'on' : 'off'}
+    >
       <div className={styles.header}>
         <div className={styles.titleBlock}>
           <h2 className={styles.title}>{ts('agentFlow.pool.title')}</h2>
@@ -177,7 +242,7 @@ export default function AgentPoolPanel() {
       <div
         className={styles.summary}
         aria-label={ts('agentFlow.pool.summaryAria')}
-        title={activePoolRunId ?? undefined}
+        title={poolRunTitle}
       >
         <span className={styles.summaryChip}>
           <span className={styles.summaryValue}>{summary.total}</span>
@@ -211,24 +276,17 @@ export default function AgentPoolPanel() {
               task={task}
               nowMs={nowMs}
               poolOriginMs={poolOriginMs}
-              expanded={expandedTaskIds.includes(task.taskId)}
-              historyExpanded={historyExpandedTaskIds.includes(task.taskId)}
+              expanded={rowExpandedIds.includes(task.taskId)}
+              historyExpanded={rowHistoryExpandedIds.includes(task.taskId)}
               onToggleExpand={() => {
-                useAgentPoolStore.getState().toggleExpandedTaskId(task.taskId)
+                if (sampleEnabled) toggleSampleExpanded(task.taskId)
+                else useAgentPoolStore.getState().toggleExpandedTaskId(task.taskId)
               }}
               onToggleHistory={() => {
-                useAgentPoolStore.getState().toggleHistoryExpandedTaskId(task.taskId)
+                if (sampleEnabled) toggleSampleHistory(task.taskId)
+                else useAgentPoolStore.getState().toggleHistoryExpandedTaskId(task.taskId)
               }}
-              onDone={() => {
-                useAgentPoolStore.getState().startReview(task)
-                useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
-                if (task.chatSessionId) {
-                  const sessions = useChatSessionStore.getState()
-                  if (sessions.activeSessionId !== task.chatSessionId) {
-                    void sessions.switchSession(task.chatSessionId)
-                  }
-                }
-              }}
+              onDone={() => handleDone(task)}
             />
           </div>
         ))}

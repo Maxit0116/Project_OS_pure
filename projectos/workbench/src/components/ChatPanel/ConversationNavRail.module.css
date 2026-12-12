@@ -105,6 +105,10 @@
   --mode-bar-color: var(--tech-text-muted, var(--tech-text-secondary));
 }
 
+.modeDeepTalk {
+  --mode-bar-color: var(--chat-mode-deeptalk, var(--color-info, #6ea8fe));
+}
+
 .modeDebug {
   --mode-bar-color: var(--chat-mode-debug, var(--color-error));
 }

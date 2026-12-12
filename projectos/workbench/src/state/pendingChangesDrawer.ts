@@ -12,7 +12,7 @@ export type PendingChangesDrawerSlice = {
 }
 
 export function selectPendingChangesDrawerVisible(state: {
-  chatMode: 'ask' | 'change' | 'plan' | 'debug' | 'anchored'
+  chatMode: 'ask' | 'change' | 'plan' | 'debug' | 'anchored' | 'deeptalk'
   generatedDiff: { files: unknown[] } | null
   activeRunId: string | null
   pendingChangesDrawerDismissedRunId: string | null

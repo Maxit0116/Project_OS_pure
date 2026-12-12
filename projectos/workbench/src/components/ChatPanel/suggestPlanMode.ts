@@ -5,7 +5,8 @@ const PLAN_HINT =
  * Heuristic: long or complex prompts suggest switching to Plan mode (DevPlan M2.A / P4).
  */
 export function shouldSuggestPlanMode(text: string, chatMode: string): boolean {
-  if (chatMode === 'plan') return false
+  // Plan is no longer a primary stance; still suppress when already pinned/sticky via pending plan UI.
+  if (chatMode === 'plan' || chatMode === 'deeptalk' || chatMode === 'debug') return false
   const trimmed = text.trim()
   if (trimmed.length < 40) return false
   if (PLAN_HINT.test(trimmed)) return true

@@ -76,7 +76,7 @@ export interface ActivityProjectionInput {
   activeRunId: string | null
   flowActions: AgentActionEvent[]
   flowTransientTraces: AgentTransientTrace[]
-  chatMode: 'ask' | 'change' | 'plan' | 'debug' | 'anchored'
+  chatMode: 'ask' | 'change' | 'plan' | 'debug' | 'anchored' | 'deeptalk'
   /**
    * Which kind of run is the latest (the store's `agentFlowSubject`). A failed Ask or Plan is kept in
    * the store, and in the saved chat, until the next run of the same kind replaces it, so without this
@@ -271,7 +271,10 @@ function projectFlowActivities(
   labels: ActivityLabels,
   startedAt: string,
 ): AgentActivity[] {
-  const mode = input.chatMode === 'anchored' ? 'ask' : input.chatMode
+  const mode =
+    input.chatMode === 'anchored' || input.chatMode === 'deeptalk'
+      ? 'ask'
+      : input.chatMode
   const activities: AgentActivity[] = []
 
   for (const trace of input.flowTransientTraces) {

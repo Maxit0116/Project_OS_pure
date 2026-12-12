@@ -1,6 +1,7 @@
 import { Crosshair, FlaskConical, MessageSquare, PanelLeft, Settings } from 'lucide-react'
 import { useState } from 'react'
 import { isDesktopApp } from '../data/clientMode'
+import NotificationSamplePanel from '../dev/NotificationSamplePanel'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useProductLabStore } from '../state/productLabStore'
 import { useI18n } from '../i18n'
@@ -35,6 +36,7 @@ export default function WorkbenchChromeActions({ onOpenSettings, compact = false
 
   return (
     <div className={`${styles.actions} ${compact ? styles.compact : ''}`}>
+      {import.meta.env.DEV ? <NotificationSamplePanel compact={compact} /> : null}
       {showSpatialPin && (
         <button
           type="button"

@@ -8,28 +8,30 @@ import {
 } from './chatModeVisuals'
 
 describe('chatModeVisuals', () => {
-  it('cycles Ask → Plan → Agent(change) → Debug and skips Anchored', () => {
-    expect(CYCLE_CHAT_MODES).toEqual(['ask', 'plan', 'change', 'debug'])
+  it('cycles Agent → DeepTalk → Debug', () => {
+    expect(CYCLE_CHAT_MODES).toEqual(['change', 'deeptalk', 'debug'])
     expect(CYCLE_CHAT_MODES).not.toContain('anchored')
-    expect(CHAT_MODES).toContain('anchored')
+    expect(CYCLE_CHAT_MODES).not.toContain('ask')
+    expect(CYCLE_CHAT_MODES).not.toContain('plan')
+    expect(CHAT_MODES).toEqual(['change', 'deeptalk', 'debug'])
 
-    expect(cycleChatMode('ask')).toBe('plan')
+    expect(cycleChatMode('change')).toBe('deeptalk')
+    expect(cycleChatMode('deeptalk')).toBe('debug')
+    expect(cycleChatMode('debug')).toBe('change')
+  })
+
+  it('enters the main cycle from legacy modes at Agent', () => {
+    expect(cycleChatMode('anchored')).toBe('change')
+    expect(cycleChatMode('ask')).toBe('change')
     expect(cycleChatMode('plan')).toBe('change')
-    expect(cycleChatMode('change')).toBe('debug')
-    expect(cycleChatMode('debug')).toBe('ask')
   })
 
-  it('enters the main cycle from Anchored at Ask', () => {
-    expect(cycleChatMode('anchored')).toBe('ask')
-  })
-
-  it('maps modes to ask/plan/agent/debug tones', () => {
-    expect(CHAT_MODE_VISUALS.ask.toneClass).toBe('modeAsk')
-    expect(CHAT_MODE_VISUALS.anchored.toneClass).toBe('modeAsk')
-    expect(CHAT_MODE_VISUALS.plan.toneClass).toBe('modePlan')
+  it('maps modes to tones', () => {
     expect(CHAT_MODE_VISUALS.change.toneClass).toBe('modeAgent')
+    expect(CHAT_MODE_VISUALS.deeptalk.toneClass).toBe('modeDeepTalk')
     expect(CHAT_MODE_VISUALS.debug.toneClass).toBe('modeDebug')
     expect(toneClassForChatMode('ask')).toBe('modeAsk')
+    expect(toneClassForChatMode('deeptalk')).toBe('modeDeepTalk')
     expect(toneClassForChatMode('change')).toBe('modeAgent')
     expect(toneClassForChatMode(undefined)).toBeNull()
   })

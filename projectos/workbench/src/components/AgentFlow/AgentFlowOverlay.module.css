@@ -9,6 +9,7 @@
 
 .toolbar {
   border-bottom: 1px solid var(--tech-border);
+  gap: var(--space-sm);
 }
 
 .toolbarTitle {

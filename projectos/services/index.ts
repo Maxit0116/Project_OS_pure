@@ -6,3 +6,4 @@ export * from "./project-os-local-api.js";
 export * from "./prompt-refinement-service.js";
 export * from "./scenario-registry.js";
 export * from "./settings-service.js";
+export * from "./semantic-routing/index.js";

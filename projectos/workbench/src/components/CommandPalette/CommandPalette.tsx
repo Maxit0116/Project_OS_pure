@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useMemo, useRef } from 'react'
 import { Search, CornerDownLeft } from 'lucide-react'
 import { useChatSessionStore } from '../../state/chatSessionStore'
+import { useNotificationCenterStore } from '../../state/notificationCenterStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useTerminalStore } from '../../state/terminalStore'
@@ -128,6 +129,12 @@ export default function CommandPalette() {
         label: ts('commandPalette.goCode'),
         group: 'Navigation',
         action: () => setCenterTab('code'),
+      },
+      {
+        id: 'toggle-notification-center',
+        label: ts('commandPalette.toggleNotificationCenter'),
+        group: 'Navigation',
+        action: () => useNotificationCenterStore.getState().toggleStorageCenter(),
       },
       {
         id: 'lang',

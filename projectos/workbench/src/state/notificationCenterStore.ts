@@ -5,6 +5,8 @@ import {
 } from '../notifications/classifyNotification'
 import {
   NOTIFICATION_CENTER_MAX_ARCHIVED,
+  NOTIFICATION_DEV_SAMPLE_RUN_ID,
+  NOTIFICATION_INSTANT_AUTO_SHELVE_MS,
   NOTIFICATION_STACK_GROUP_ORDER,
   stackGroupForKind,
   type AppNotification,
@@ -15,7 +17,17 @@ import {
 
 const STORAGE_KEY = 'projectos_notification_center_v1'
 
-const autoDismissTimers = new Map<string, ReturnType<typeof setTimeout>>()
+type AutoDismissAction = 'remove' | 'archive'
+
+type AutoDismissTimer = {
+  timeoutId: ReturnType<typeof setTimeout>
+  remainingMs: number
+  startedAt: number
+  paused: boolean
+  action: AutoDismissAction
+}
+
+const autoDismissTimers = new Map<string, AutoDismissTimer>()
 
 function notificationId(): string {
   return `notif_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -24,9 +36,31 @@ function notificationId(): string {
 function clearAutoDismiss(id: string) {
   const timer = autoDismissTimers.get(id)
   if (timer != null) {
-    clearTimeout(timer)
+    clearTimeout(timer.timeoutId)
     autoDismissTimers.delete(id)
   }
+}
+
+function fireAutoDismiss(id: string, action: AutoDismissAction) {
+  const state = useNotificationCenterStore.getState()
+  const stillActive = state.items.some((item) => item.id === id && item.status === 'active')
+  if (!stillActive) return
+  if (action === 'archive') state.archiveNotification(id)
+  else state.removeNotification(id)
+}
+
+function armAutoDismiss(id: string, remainingMs: number, action: AutoDismissAction) {
+  clearAutoDismiss(id)
+  if (remainingMs <= 0) {
+    fireAutoDismiss(id, action)
+    return
+  }
+  const startedAt = Date.now()
+  const timeoutId = setTimeout(() => {
+    autoDismissTimers.delete(id)
+    fireAutoDismiss(id, action)
+  }, remainingMs)
+  autoDismissTimers.set(id, { timeoutId, remainingMs, startedAt, paused: false, action })
 }
 
 function isPersistedArchivedRow(value: unknown): value is AppNotification {
@@ -56,10 +90,16 @@ function loadArchived(): AppNotification[] {
   }
 }
 
+function isDevSampleNotification(item: AppNotification): boolean {
+  return item.runIds.includes(NOTIFICATION_DEV_SAMPLE_RUN_ID)
+}
+
 function persistArchived(items: AppNotification[]) {
   try {
     const archived = items
       .filter((item) => item.status === 'archived' && !item.ephemeral)
+      // Dev samples must never stick in Notification Center storage across reloads.
+      .filter((item) => !isDevSampleNotification(item))
       .slice(0, NOTIFICATION_CENTER_MAX_ARCHIVED)
     localStorage.setItem(STORAGE_KEY, JSON.stringify(archived))
   } catch {
@@ -69,8 +109,10 @@ function persistArchived(items: AppNotification[]) {
 
 interface NotificationCenterState {
   items: AppNotification[]
-  /** Which typed stacks are vertically expanded. */
+  /** Which typed stacks are vertically expanded (click-only). */
   expandedGroups: Partial<Record<NotificationStackGroup, boolean>>
+  /** Mac-style right storage center (shelved messages). */
+  storageCenterOpen: boolean
   pushNotification: (input: PushAppNotificationInput) => string
   archiveNotification: (id: string) => void
   archiveActive: () => void
@@ -82,7 +124,12 @@ interface NotificationCenterState {
   removeArchived: (id: string) => void
   clearArchived: () => void
   setGroupExpanded: (group: NotificationStackGroup, expanded: boolean) => void
+  setStorageCenterOpen: (open: boolean) => void
+  toggleStorageCenter: () => void
   toggleStarred: (id: string) => void
+  /** Pause instant auto-shelve / ephemeral timers while hovered. */
+  pauseAutoDismiss: (id: string) => void
+  resumeAutoDismiss: (id: string) => void
 }
 
 function withArchivedTrim(items: AppNotification[]): AppNotification[] {
@@ -111,6 +158,7 @@ function pruneExpandedGroups(
 export const useNotificationCenterStore = create<NotificationCenterState>((set, get) => ({
   items: loadArchived(),
   expandedGroups: {},
+  storageCenterOpen: false,
 
   pushNotification: (input) => {
     const id = notificationId()
@@ -162,19 +210,47 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
           : { ...state.expandedGroups, [group]: false },
       }
     })
-    if (ephemeral && next.status === 'active' && typeof input.autoDismissMs === 'number' && input.autoDismissMs > 0) {
-      clearAutoDismiss(id)
-      const timer = setTimeout(() => {
-        autoDismissTimers.delete(id)
-        const stillActive = get().items.some(
-          (item) => item.id === id && item.status === 'active',
-        )
-        if (stillActive) get().removeNotification(id)
-      }, input.autoDismissMs)
-      autoDismissTimers.set(id, timer)
+    if (next.status === 'active') {
+      if (ephemeral && typeof input.autoDismissMs === 'number' && input.autoDismissMs > 0) {
+        armAutoDismiss(id, input.autoDismissMs, 'remove')
+      } else if (!ephemeral && !archiveImmediately) {
+        // Instant banners auto-shelve into the storage center (Mac temporary → NC).
+        armAutoDismiss(id, NOTIFICATION_INSTANT_AUTO_SHELVE_MS, 'archive')
+      }
     }
     return id
   },
+
+  pauseAutoDismiss: (id) => {
+    const entry = autoDismissTimers.get(id)
+    if (!entry || entry.paused) return
+    clearTimeout(entry.timeoutId)
+    const elapsed = Date.now() - entry.startedAt
+    entry.remainingMs = Math.max(0, entry.remainingMs - elapsed)
+    entry.paused = true
+  },
+
+  resumeAutoDismiss: (id) => {
+    const entry = autoDismissTimers.get(id)
+    if (!entry || !entry.paused) return
+    armAutoDismiss(id, entry.remainingMs, entry.action)
+  },
+
+  setStorageCenterOpen: (open) =>
+    set({
+      storageCenterOpen: open,
+      // Mac NC opens with stacks collapsed — expand only on click.
+      ...(open ? { expandedGroups: {} } : {}),
+    }),
+
+  toggleStorageCenter: () =>
+    set((state) => {
+      const open = !state.storageCenterOpen
+      return {
+        storageCenterOpen: open,
+        ...(open ? { expandedGroups: {} } : {}),
+      }
+    }),
 
   archiveNotification: (id) => {
     const current = get().items.find((item) => item.id === id)

@@ -14,6 +14,7 @@ import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
 import refinementStyles from '../ChatPanel/PromptRefinementCard.module.css'
 import LabChecklistSection from './LabChecklistSection'
+import { startDeepDiagnoseFromFinding } from '../../state/deepDiagnoseFromFinding'
 import styles from './ProductLabCard.module.css'
 
 export default function ProductLabCard() {
@@ -231,7 +232,14 @@ export default function ProductLabCard() {
                           </Button>
                           <Button
                             size="sm"
-                            variant="ghost"
+                            variant="secondary"
+                            onClick={() => void startDeepDiagnoseFromFinding(finding.id)}
+                          >
+                            {ts('productLab.deepDiagnose')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
                             onClick={() => void dismissFinding(finding.id)}
                           >
                             {ts('productLab.dismiss')}

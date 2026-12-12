@@ -33,6 +33,7 @@ export * from "./diagnostic-item.js";
 export * from "./document-symbol.js";
 export * from "./file-timeline.js";
 export * from "./chat-session.js";
+export * from "./chat-mode-normalize.js";
 export * from "./chat-session-title.js";
 export * from "./chat-session-context.js";
 export * from "./chat-session-empty.js";

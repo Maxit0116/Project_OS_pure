@@ -2,7 +2,11 @@ import { z } from "zod";
 
 import { ClarifyingQuestionSchema } from "./implementation-plan.js";
 
-/** Ask · First Principles — Ask sub-mode (not a ChatSessionMode). */
+/**
+ * Legacy Ask sub-mode. Consolidation promotes `first_principles` to SessionStance
+ * `deeptalk`; schema kept for hydrate / spatial pin compat.
+ * @see docs/features/Chat-Modes-Consolidation-Dev-Plan.md
+ */
 
 export const AskSubModeSchema = z.enum(["chat", "first_principles"]);
 export type AskSubMode = z.infer<typeof AskSubModeSchema>;

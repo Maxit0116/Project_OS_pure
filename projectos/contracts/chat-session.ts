@@ -43,6 +43,11 @@ export const ChatSessionStatusSchema = z.enum([
   "error",
 ]);
 
+/**
+ * Persisted chat modes. Canonical UI stances are `change` | `deeptalk` | `debug`.
+ * Legacy ask/plan/anchored/team_memory remain parseable for hydrate; normalize via
+ * `normalizeChatSessionMode` (see chat-mode-normalize.ts / Consolidation Dev Plan).
+ */
 export const ChatSessionModeSchema = z.enum([
   "ask",
   "change",
@@ -50,6 +55,7 @@ export const ChatSessionModeSchema = z.enum([
   "debug",
   "team_memory",
   "anchored",
+  "deeptalk",
 ]);
 
 export const ChatSessionTitleSourceSchema = z.enum(["auto", "manual"]);

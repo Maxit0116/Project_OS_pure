@@ -2791,29 +2791,22 @@ export default function SpatialCaptureCanvas({
                             onModeChange={(next) => {
                               setActiveArrowId(arrow.id)
                               setFocusedRegionIds([region.id])
-                              if (next === 'anchored') return
                               updateRegion(region.id, {
                                 mode: next,
-                                ...(next === 'ask'
-                                  ? {}
-                                  : {
-                                      askSubMode: undefined,
-                                      agentDefinitionId:
-                                        next === 'change'
-                                          ? region.agentDefinitionId
-                                          : null,
-                                      agentDisplayName:
-                                        next === 'change'
-                                          ? region.agentDisplayName
-                                          : null,
-                                    }),
+                                askSubMode:
+                                  next === 'deeptalk' ? 'first_principles' : undefined,
+                                agentDefinitionId:
+                                  next === 'change' ? region.agentDefinitionId : null,
+                                agentDisplayName:
+                                  next === 'change' ? region.agentDisplayName : null,
                               })
                             }}
                             onAskSubModeChange={(subMode: AskSubMode) => {
                               setActiveArrowId(arrow.id)
                               setFocusedRegionIds([region.id])
                               updateRegion(region.id, {
-                                mode: 'ask',
+                                mode:
+                                  subMode === 'first_principles' ? 'deeptalk' : 'change',
                                 askSubMode: subMode,
                                 agentDefinitionId: null,
                                 agentDisplayName: null,

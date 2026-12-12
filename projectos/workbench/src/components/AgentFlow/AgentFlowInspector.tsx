@@ -14,6 +14,7 @@ import Button from '../ui/Button'
 import TextArea from '../ui/TextArea'
 import AgentActionRow from './AgentActionRow'
 import AgentActivityDetails from './AgentActivityDetails'
+import { useAgentFlowSampleStore } from './sample/agentFlowSampleStore'
 import styles from './AgentFlowInspector.module.css'
 
 interface Props {
@@ -43,6 +44,9 @@ export default function AgentFlowInspector({
 }: Props) {
   const selectFile = useWorkbenchStore((s) => s.selectFile)
   const injectFlowCorrection = useWorkbenchStore((s) => s.injectFlowCorrection)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
+  const sampleEnabled = useAgentFlowSampleStore((s) => s.enabled)
+  const addLocalCorrection = useAgentFlowSampleStore((s) => s.addLocalCorrection)
   const { ts } = useI18n()
   const [correction, setCorrection] = useState('')
   const activityAnchorRef = useRef<HTMLElement | null>(null)
@@ -58,6 +62,15 @@ export default function AgentFlowInspector({
 
   const handleSubmitCorrection = () => {
     if (!step || !correction.trim()) return
+    if (sampleEnabled) {
+      addLocalCorrection(step.id, correction.trim())
+      pushToast({
+        type: 'info',
+        message: `${ts('agentFlow.correction')}: ${correction.trim()}`,
+      })
+      setCorrection('')
+      return
+    }
     void injectFlowCorrection(step.id, correction.trim())
     setCorrection('')
   }

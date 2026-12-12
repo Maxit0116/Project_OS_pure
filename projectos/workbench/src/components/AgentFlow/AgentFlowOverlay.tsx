@@ -9,6 +9,8 @@ import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import AgentFlowPanel from './AgentFlowPanel'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
+import AgentFlowSampleToolbar from './sample/AgentFlowSampleToolbar'
+import { useAgentFlowSampleStore } from './sample/agentFlowSampleStore'
 import styles from './AgentFlowOverlay.module.css'
 
 export default function AgentFlowOverlay() {
@@ -23,7 +25,15 @@ export default function AgentFlowOverlay() {
   const activeRunId = useWorkbenchStore((s) => s.activeRunId)
   const diffReady = useWorkbenchStore((s) => s.diffReady)
   const navigateToDiffReview = useWorkbenchStore((s) => s.navigateToDiffReview)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
+  const sampleEnabled = useAgentFlowSampleStore((s) => s.enabled)
+  const sampleSnapshot = useAgentFlowSampleStore((s) => s.snapshot)
   const { ts } = useI18n()
+
+  const panelSteps = sampleEnabled ? sampleSnapshot.steps : flowSteps
+  const panelStatus = sampleEnabled ? sampleSnapshot.status : flowStatus
+  const panelDiffReady = sampleEnabled ? sampleSnapshot.diffReady : diffReady
+  const panelActiveRunId = sampleEnabled ? sampleSnapshot.activeRunId : activeRunId
 
   useEffect(() => {
     if (!open) return undefined
@@ -51,7 +61,8 @@ export default function AgentFlowOverlay() {
       <div
         className={styles.root}
         data-tour="agent-flow"
-        data-agent-flow-active-run={activeRunId ?? ''}
+        data-agent-flow-active-run={panelActiveRunId ?? ''}
+        data-agent-flow-sample={sampleEnabled ? 'on' : 'off'}
       >
         <div
           className={`${headerStyles.chrome} ${styles.toolbar}`}
@@ -61,6 +72,7 @@ export default function AgentFlowOverlay() {
             <span className={styles.toolbarTitle}>{ts('agentFlow.title')}</span>
           </GraphOverlayHeaderTitle>
           <div className={headerStyles.trailing}>
+            <AgentFlowSampleToolbar />
             <button
               type="button"
               className={styles.closeButton}
@@ -74,10 +86,17 @@ export default function AgentFlowOverlay() {
         </div>
         <div className={styles.body}>
           <AgentFlowPanel
-            steps={flowSteps}
-            status={flowStatus}
-            diffReady={diffReady}
+            steps={panelSteps}
+            status={panelStatus}
+            diffReady={panelDiffReady}
             onReviewDiff={() => {
+              if (sampleEnabled) {
+                pushToast({
+                  type: 'info',
+                  message: ts('agentFlow.sample.noBackend'),
+                })
+                return
+              }
               void navigateToDiffReview()
             }}
           />

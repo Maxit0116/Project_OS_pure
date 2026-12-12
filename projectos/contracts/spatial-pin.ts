@@ -24,7 +24,14 @@ export const SpatialPinStatusSchema = z.enum([
   "orphaned",
 ]);
 
-export const SpatialPinModeSchema = z.enum(["ask", "change", "plan", "debug"]);
+/** Capture/composer modes. Prefer change|deeptalk|debug; ask/plan kept for hydrate. */
+export const SpatialPinModeSchema = z.enum([
+  "ask",
+  "change",
+  "plan",
+  "debug",
+  "deeptalk",
+]);
 
 /** Primary path is screen/workspace; chrome/browser are optional DOM enhancers. */
 export const SpatialPinSurfaceSchema = z.enum([

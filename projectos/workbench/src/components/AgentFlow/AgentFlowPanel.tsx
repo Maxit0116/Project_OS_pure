@@ -30,6 +30,7 @@ import Button from '../ui/Button'
 import EmptyState from '../ui/EmptyState'
 import AgentActivityIndicator from '../ui/AgentActivityIndicator'
 import { Workflow } from 'lucide-react'
+import { useAgentFlowSampleStore } from './sample/agentFlowSampleStore'
 import styles from './AgentFlowPanel.module.css'
 
 interface Props {
@@ -59,32 +60,59 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
   const setSelectedFlowStepId = useWorkbenchStore((s) => s.setSelectedFlowStepId)
   const flowInspectorFollowLive = useWorkbenchStore((s) => s.flowInspectorFollowLive)
   const setFlowInspectorFollowLive = useWorkbenchStore((s) => s.setFlowInspectorFollowLive)
-  const flowCorrections = useWorkbenchStore((s) => s.flowCorrections)
-  const flowActions = useWorkbenchStore((s) => s.flowActions)
-  const flowTransientTraces = useWorkbenchStore((s) => s.flowTransientTraces)
-  const flowDelegationEvents = useWorkbenchStore((s) => s.flowDelegationEvents)
-  const delegatedRunTraces = useWorkbenchStore((s) => s.delegatedRunTraces)
+  const liveFlowCorrections = useWorkbenchStore((s) => s.flowCorrections)
+  const liveFlowActions = useWorkbenchStore((s) => s.flowActions)
+  const liveFlowTransientTraces = useWorkbenchStore((s) => s.flowTransientTraces)
+  const liveFlowDelegationEvents = useWorkbenchStore((s) => s.flowDelegationEvents)
+  const liveDelegatedRunTraces = useWorkbenchStore((s) => s.delegatedRunTraces)
   const applyResult = useWorkbenchStore((s) => s.applyResult)
   const verificationResult = useWorkbenchStore((s) => s.verificationResult)
   const undoLoading = useWorkbenchStore((s) => s.undoLoading)
   const undoCurrentApply = useWorkbenchStore((s) => s.undoCurrentApply)
   const applyCurrentDiff = useWorkbenchStore((s) => s.applyCurrentDiff)
-  const agentFlowSubject = useWorkbenchStore((s) => s.agentFlowSubject)
+  const liveAgentFlowSubject = useWorkbenchStore((s) => s.agentFlowSubject)
   const startError = useWorkbenchStore((s) => s.error)
-  const latestAskTrace = useWorkbenchStore((s) => s.latestAskTrace)
+  const liveLatestAskTrace = useWorkbenchStore((s) => s.latestAskTrace)
   const latestPlanTrace = useWorkbenchStore((s) => s.latestPlanTrace)
   const messages = useWorkbenchStore((s) => s.messages)
-  const chatMode = useWorkbenchStore((s) => s.chatMode)
-  const activeRunId = useWorkbenchStore((s) => s.activeRunId)
+  const liveChatMode = useWorkbenchStore((s) => s.chatMode)
+  const liveActiveRunId = useWorkbenchStore((s) => s.activeRunId)
   const selectedActivityId = useWorkbenchStore((s) => s.selectedActivityId)
-  const debugSession = useWorkbenchStore((s) => s.debugSession)
+  const liveDebugSession = useWorkbenchStore((s) => s.debugSession)
   const stopAgentRun = useWorkbenchStore((s) => s.stopAgentRun)
   const refineLoading = useWorkbenchStore((s) => s.refineLoading)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
+  const sampleEnabled = useAgentFlowSampleStore((s) => s.enabled)
+  const sampleSnapshot = useAgentFlowSampleStore((s) => s.snapshot)
+  const sampleCorrections = useAgentFlowSampleStore((s) => s.localCorrections)
   const { ts } = useI18n()
+
+  const flowCorrections = sampleEnabled ? sampleCorrections : liveFlowCorrections
+  const flowActions = sampleEnabled ? sampleSnapshot.flowActions : liveFlowActions
+  const flowTransientTraces = sampleEnabled
+    ? sampleSnapshot.flowTransientTraces
+    : liveFlowTransientTraces
+  const flowDelegationEvents = sampleEnabled
+    ? sampleSnapshot.flowDelegationEvents
+    : liveFlowDelegationEvents
+  const delegatedRunTraces = sampleEnabled
+    ? sampleSnapshot.delegatedRunTraces
+    : liveDelegatedRunTraces
+  const agentFlowSubject = sampleEnabled
+    ? sampleSnapshot.agentFlowSubject
+    : liveAgentFlowSubject
+  const latestAskTrace = sampleEnabled ? sampleSnapshot.latestAskTrace : liveLatestAskTrace
+  const chatMode = sampleEnabled ? sampleSnapshot.chatMode : liveChatMode
+  const activeRunId = sampleEnabled ? sampleSnapshot.activeRunId : liveActiveRunId
+  const debugSession = sampleEnabled ? sampleSnapshot.debugSession : liveDebugSession
+  const effectiveRefineLoading = sampleEnabled ? false : refineLoading
+  const effectiveApplyResult = sampleEnabled ? null : applyResult
+  const effectiveVerificationResult = sampleEnabled ? null : verificationResult
+
   const activities = useMemo(() => projectAgentActivities({
-    messages,
+    messages: sampleEnabled ? [] : messages,
     latestAskTrace,
-    latestPlanTrace,
+    latestPlanTrace: sampleEnabled ? null : latestPlanTrace,
     activeRunId,
     flowActions,
       flowTransientTraces,
@@ -92,6 +120,7 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
       flowSubject: agentFlowSubject,
       debugExploration: debugSession?.explorationTrace ?? null,
     }, buildActivityLabels(ts)), [
+    sampleEnabled,
     messages,
     latestAskTrace,
     latestPlanTrace,
@@ -306,12 +335,18 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
       <span className={styles.status}>
         {ts(`agentFlow.status.${status}` as 'agentFlow.status.running')}
       </span>
-      {status === 'running' || refineLoading ? (
+      {status === 'running' || effectiveRefineLoading ? (
         <Button
           type="button"
           size="sm"
           variant="secondary"
-          onClick={() => void stopAgentRun()}
+          onClick={() => {
+            if (sampleEnabled) {
+              pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+              return
+            }
+            void stopAgentRun()
+          }}
         >
           {ts('chat.stop')}
         </Button>
@@ -390,10 +425,10 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
 
   const runBody = (
     <div className={styles.runBody}>
-      {applyResult?.applied && verificationResult && (
+      {effectiveApplyResult?.applied && effectiveVerificationResult && (
         <AutomaticApplySummary
-          applyResult={applyResult}
-          verificationResult={verificationResult}
+          applyResult={effectiveApplyResult}
+          verificationResult={effectiveVerificationResult}
           onReviewDiff={onReviewDiff}
         />
       )}
@@ -406,23 +441,40 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
 
   const runFooter = (
     <>
-      {diffReady && !applyResult?.applied && (
+      {diffReady && !effectiveApplyResult?.applied && (
         <div className={styles.footer}>
           <Button className={styles.reviewBtnPulse} onClick={onReviewDiff}>
             {ts('agentFlow.reviewDiff')}
           </Button>
         </div>
       )}
-      {delegatedBatchAwaitingApply && !applyResult && (
+      {delegatedBatchAwaitingApply && !effectiveApplyResult && (
         <div className={styles.footer}>
-          <Button onClick={() => void applyCurrentDiff()}>
+          <Button
+            onClick={() => {
+              if (sampleEnabled) {
+                pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+                return
+              }
+              void applyCurrentDiff()
+            }}
+          >
             {ts('agentFlow.applyTransactionGroup')}
           </Button>
         </div>
       )}
-      {applyResult?.backupId && applyResult.outcome === 'applied' && (
+      {effectiveApplyResult?.backupId && effectiveApplyResult.outcome === 'applied' && (
         <div className={styles.footer}>
-          <Button onClick={() => void undoCurrentApply()} disabled={undoLoading}>
+          <Button
+            onClick={() => {
+              if (sampleEnabled) {
+                pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+                return
+              }
+              void undoCurrentApply()
+            }}
+            disabled={undoLoading}
+          >
             {undoLoading ? ts('diff.undoing') : ts('agentFlow.undoTransactionGroup')}
           </Button>
         </div>

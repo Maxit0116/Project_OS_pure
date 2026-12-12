@@ -280,7 +280,20 @@
 .shellChromeBleed [data-terminal-dock],
 .shellChromeBleed :global([data-edge-rail]),
 .shellChromeBleed :global([data-workbench-side-panel-content]),
-.shellChromeBleed :global([data-chat-history-drawer-shield]) {
+.shellChromeBleed :global([data-chat-history-drawer-shield]),
+.shellChromeBleed :global([data-notification-host]),
+.shellChromeBleed :global([data-notification-storage]),
+.shellChromeBleed :global([data-notification-sample-panel]),
+.shellChromeBleed :global([data-notification-surface]) {
+  pointer-events: auto;
+}
+
+/* Keep the instant rail host itself non-blocking; only surfaces take hits. */
+.shellChromeBleed :global([data-notification-host]) {
+  pointer-events: none;
+}
+
+.shellChromeBleed :global([data-notification-host]) :global([data-notification-surface]) {
   pointer-events: auto;
 }
 

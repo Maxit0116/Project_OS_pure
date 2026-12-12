@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   selectGroupActive,
   selectNotificationStacks,
@@ -12,7 +12,15 @@ describe('notificationCenterStore', () => {
     } catch {
       /* vitest node env may lack localStorage */
     }
-    useNotificationCenterStore.setState({ items: [], expandedGroups: {} })
+    useNotificationCenterStore.setState({
+      items: [],
+      expandedGroups: {},
+      storageCenterOpen: false,
+    })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('keeps active notifications and archives on dismiss', () => {
@@ -127,5 +135,56 @@ describe('notificationCenterStore', () => {
     expect(useNotificationCenterStore.getState().items.find((row) => row.id === id)?.starred).toBe(
       true,
     )
+  })
+
+  it('pauses and resumes ephemeral auto-dismiss while hovered', () => {
+    vi.useFakeTimers()
+    const id = useNotificationCenterStore.getState().pushNotification({
+      kind: 'first_principles_suggest',
+      title: 'First Principles',
+      body: 'Suggest',
+      ephemeral: true,
+      autoDismissMs: 1000,
+      visionText: 'vision',
+    })
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'ask')).toHaveLength(1)
+
+    vi.advanceTimersByTime(600)
+    useNotificationCenterStore.getState().pauseAutoDismiss(id)
+    vi.advanceTimersByTime(800)
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'ask')).toHaveLength(1)
+
+    useNotificationCenterStore.getState().resumeAutoDismiss(id)
+    vi.advanceTimersByTime(399)
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'ask')).toHaveLength(1)
+    vi.advanceTimersByTime(2)
+    expect(useNotificationCenterStore.getState().items).toHaveLength(0)
+  })
+
+  it('auto-shelves durable instant banners into storage after linger', () => {
+    vi.useFakeTimers()
+    const id = useNotificationCenterStore.getState().pushNotification({
+      kind: 'agent_diff',
+      title: 'Diff ready',
+      body: 'Review',
+      destination: 'diff',
+      runIds: ['run-1'],
+    })
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'diff')).toHaveLength(1)
+
+    vi.advanceTimersByTime(8_000)
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'diff')).toHaveLength(0)
+    const shelved = useNotificationCenterStore
+      .getState()
+      .items.find((item) => item.id === id && item.status === 'archived')
+    expect(shelved).toBeTruthy()
+  })
+
+  it('toggles the storage center open state', () => {
+    expect(useNotificationCenterStore.getState().storageCenterOpen).toBe(false)
+    useNotificationCenterStore.getState().toggleStorageCenter()
+    expect(useNotificationCenterStore.getState().storageCenterOpen).toBe(true)
+    useNotificationCenterStore.getState().setStorageCenterOpen(false)
+    expect(useNotificationCenterStore.getState().storageCenterOpen).toBe(false)
   })
 })

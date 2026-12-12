@@ -2,17 +2,21 @@
 
 **状态**：Implemented（M0–M3 mode 层切片，2026-10-19；打磨：测试 / Custom Mode badge / Ask 多轮 / Plan 回读）  
 **范围**：Workbench AI Chat sidebar 的 Ask / Change(Agent) / Plan / Debug / Anchored，以及 mode 切换、上下文隔离、Custom Modes  
+
+> **Mode 表面权威已迁移**：一级 stance / Ask·Plan 并入 Agent / Anchored 删除 / DeepTalk / Debug System 以 [`Chat-Modes-Consolidation-Dev-Plan.md`](./Chat-Modes-Consolidation-Dev-Plan.md) 为准。本文保留 Ask 探索、Plan 可编辑等**能力缺口**叙述；与 Consolidation 冲突时服从 Consolidation。
+
 **权威交叉引用**：
+- [`Chat-Modes-Consolidation-Dev-Plan.md`](./Chat-Modes-Consolidation-Dev-Plan.md) — **现行** mode 表面（Agent / DeepTalk / Debug）
 - `agent-requirements.md` — 图作用域 agent、leaf-only write、诚实 pipeline（D1–D3 / E / F）
 - `docs/features/Agent-Harness-Dev-Plan.md` — Agent Harness 总地图（ToolPolicy、sandbox×approval、与 Cursor/Codex/Devin 差距）
 - `docs/AI-Devtool-UI-Gap-and-Target.md` — 聊天表面视觉语言
-- [`Ask-First-Principles-Mode-Dev-Plan.md`](./Ask-First-Principles-Mode-Dev-Plan.md) — Ask **二级**立论 mode（不进 `CHAT_MODES`）；Why/Whether 在 Plan/Agent 之前
+- [`Ask-First-Principles-Mode-Dev-Plan.md`](./Ask-First-Principles-Mode-Dev-Plan.md) — 立论协议（现升格 DeepTalk；见 Consolidation）
 - Cursor 公开文档：Ask / Agent / Plan / Debug / Custom Modes（skill-as-mode）
 
 **明确不复制**：
 - 不引入「模型可自行扩大写权限」的 Cursor 式开放 Agent
 - 不放弃图 scope / leaf-only write / 服务器授权（`agent-requirements` Part 5 不变量）
-- 不把 Anchored、功能地图绑定当成错误；它们是产品差异化
+- 功能地图绑定仍是产品差异化；Anchored **一级 mode** 已按 Consolidation 删除（节点 scope 注入保留）
 
 **对标目标一句话**：用户在模式意图、切换手感、探索力、计划审阅、调试闭环上感到「像 Cursor 一样可靠」；在写权限与可逆性上仍是 Project OS。
 

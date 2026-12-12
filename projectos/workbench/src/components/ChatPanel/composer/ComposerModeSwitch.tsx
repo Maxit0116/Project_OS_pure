@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import { Lightbulb, MessageCircle } from 'lucide-react'
-import type { AgentDefinition, AskSubMode, SpatialPinMode } from '@contracts/index'
+import {
+  ListTree,
+  MessageCircle,
+  Sparkles,
+  SquarePen,
+  type LucideIcon,
+} from 'lucide-react'
+import type {
+  AgentDefinition,
+  AskSubMode,
+  CanonicalChatMode,
+  ComposerPin,
+} from '@contracts/index'
+import { normalizeChatSessionMode } from '@contracts/index'
 import { useI18n } from '../../../i18n'
 import { GlassLens } from '../../Glass'
 import Chip from '../../ui/Chip'
@@ -13,21 +25,37 @@ import {
 } from './chatModeVisuals'
 import styles from './ComposerControlBar.module.css'
 
-export type ComposerModeSwitchMode = SpatialPinMode | 'anchored'
+export type ComposerModeSwitchMode = CanonicalChatMode
 
-type ModeFlyout = 'ask' | 'agent' | null
+type ModeFlyout = 'agent' | null
+
+const PROTOCOL_PINS: ReadonlyArray<{
+  pin: ComposerPin
+  icon: LucideIcon
+  toneClass: 'pinAuto' | 'pinAnswer' | 'pinPlan' | 'pinBuild'
+  labelKey: 'chat.composerPin.auto' | 'chat.composerPin.answer' | 'chat.composerPin.plan' | 'chat.composerPin.build'
+}> = [
+  { pin: 'auto', icon: Sparkles, toneClass: 'pinAuto', labelKey: 'chat.composerPin.auto' },
+  { pin: 'answer', icon: MessageCircle, toneClass: 'pinAnswer', labelKey: 'chat.composerPin.answer' },
+  { pin: 'plan', icon: ListTree, toneClass: 'pinPlan', labelKey: 'chat.composerPin.plan' },
+  { pin: 'build', icon: SquarePen, toneClass: 'pinBuild', labelKey: 'chat.composerPin.build' },
+]
 
 export interface ComposerModeSwitchProps {
-  mode: ComposerModeSwitchMode
-  askSubMode?: AskSubMode
+  mode: string
   agentDefinitionId?: string | null
   agentDisplayName?: string | null
   /** When true, chip shows Create Agent label (Chat only). */
   createAgentActive?: boolean
-  /** Modes listed in the primary menu. Defaults to Ask/Plan/Agent/Debug. */
+  /** Modes listed in the primary menu. Defaults to Agent / DeepTalk / Debug. */
   modes?: readonly ComposerModeSwitchMode[]
-  /** Show Anchored in the menu (Chat). Ignored if `modes` is provided. */
+  /** @deprecated Anchored removed — ignored. */
   includeAnchored?: boolean
+  /** @deprecated Ask sub-mode removed — DeepTalk is a primary stance. */
+  askSubMode?: string
+  /** Agent protocol pin (Auto / Answer / Plan / Build). Shown in Agent flyout rail when handlers set. */
+  composerPin?: ComposerPin
+  onComposerPinChange?: (pin: ComposerPin) => void
   /** Agent flyout: Create Agent row. Default false for capture surfaces. */
   showCreateAgent?: boolean
   /** Agent flyout: Export pack action. */
@@ -37,7 +65,8 @@ export interface ComposerModeSwitchProps {
   /** Called when the agent flyout opens so the host can load workforce agents. */
   onAgentFlyoutOpen?: () => void
   onModeChange: (mode: ComposerModeSwitchMode) => void
-  onAskSubModeChange: (subMode: AskSubMode) => void
+  /** @deprecated no-op kept for call-site compatibility */
+  onAskSubModeChange?: (subMode: AskSubMode) => void
   onSelectGeneralAgent: () => void
   onSelectAgent: (definitionId: string, displayName: string | null) => void
   onCreateAgent?: () => void
@@ -49,27 +78,33 @@ export interface ComposerModeSwitchProps {
   disabled?: boolean
 }
 
-const DEFAULT_CAPTURE_MODES: readonly ComposerModeSwitchMode[] = CYCLE_CHAT_MODES
+const DEFAULT_MODES: readonly ComposerModeSwitchMode[] = CYCLE_CHAT_MODES
 
-function visualFor(mode: ComposerModeSwitchMode): ChatModeVisual {
-  return CHAT_MODE_VISUALS[mode]
+function visualFor(mode: string): ChatModeVisual {
+  const canonical = normalizeChatSessionMode(mode)
+  return CHAT_MODE_VISUALS[canonical]
+}
+
+function modeLabelKey(mode: ComposerModeSwitchMode): string {
+  if (mode === 'change') return 'chat.changeMode'
+  if (mode === 'deeptalk') return 'chat.deeptalkMode'
+  return 'chat.debugMode'
 }
 
 export default function ComposerModeSwitch({
   mode,
-  askSubMode = 'chat',
   agentDefinitionId = null,
   agentDisplayName = null,
   createAgentActive = false,
   modes,
-  includeAnchored = false,
+  composerPin = 'auto',
+  onComposerPinChange,
   showCreateAgent = false,
   showExportAgent = false,
   agents,
   agentsLoading = false,
   onAgentFlyoutOpen,
   onModeChange,
-  onAskSubModeChange,
   onSelectGeneralAgent,
   onSelectAgent,
   onCreateAgent,
@@ -84,11 +119,9 @@ export default function ComposerModeSwitch({
   const [modeFlyout, setModeFlyout] = useState<ModeFlyout>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
 
-  const menuModes =
-    modes ??
-    (includeAnchored
-      ? (['ask', 'plan', 'change', 'debug', 'anchored'] as const)
-      : DEFAULT_CAPTURE_MODES)
+  const menuModes = modes ?? DEFAULT_MODES
+  const canonicalMode = normalizeChatSessionMode(mode)
+  const showPinRail = typeof onComposerPinChange === 'function'
 
   useEffect(() => {
     if (!open) return
@@ -106,30 +139,28 @@ export default function ComposerModeSwitch({
     if (modeFlyout === 'agent') onAgentFlyoutOpen?.()
   }, [modeFlyout, onAgentFlyoutOpen])
 
-  const currentVisual = visualFor(mode)
+  const currentVisual = visualFor(canonicalMode)
   const CurrentModeIcon = currentVisual.icon
 
   const modeChipLabel = (() => {
     if (createAgentActive) return ts('workforce.createAgentMode')
-    if (mode === 'change' && agentDefinitionId && agentDisplayName) {
+    if (canonicalMode === 'change' && agentDefinitionId && agentDisplayName) {
       return ts('workforce.agentChipSuffix', { name: agentDisplayName })
     }
-    if (mode === 'change' && agentDefinitionId) {
+    if (canonicalMode === 'change' && agentDefinitionId) {
       return ts('workforce.agentChipSuffix', {
         name: agentDefinitionId.slice(0, 8),
       })
     }
-    if (mode === 'ask' && askSubMode === 'first_principles') {
-      return ts('chat.askFirstPrinciplesChip')
+    if (canonicalMode === 'change' && showPinRail && composerPin !== 'auto') {
+      return `${ts('chat.changeMode')} · ${ts(`chat.composerPin.${composerPin}` as 'chat.composerPin.answer')}`
     }
-    return ts(`chat.${mode}Mode` as 'chat.askMode')
+    return ts(modeLabelKey(canonicalMode) as 'chat.changeMode')
   })()
 
-  const selectAskSubMode = (subMode: AskSubMode) => {
-    onAskSubModeChange(subMode)
-    onModeChange('ask')
-    setOpen(false)
-    setModeFlyout(null)
+  const selectPin = (pin: ComposerPin) => {
+    onComposerPinChange?.(pin)
+    onModeChange('change')
   }
 
   return (
@@ -174,10 +205,8 @@ export default function ComposerModeSwitch({
               {menuModes.map((item) => {
                 const visual = visualFor(item)
                 const ModeIcon = visual.icon
-                const isActive = item === mode && !createAgentActive
+                const isActive = item === canonicalMode && !createAgentActive
                 const isAgentRow = item === 'change'
-                const isAskRow = item === 'ask'
-                const hasFlyout = isAgentRow || isAskRow
                 return (
                   <button
                     key={item}
@@ -190,17 +219,12 @@ export default function ComposerModeSwitch({
                         setModeFlyout('agent')
                         return
                       }
-                      if (isAskRow) {
-                        setModeFlyout('ask')
-                        return
-                      }
                       onModeChange(item)
                       setOpen(false)
                       setModeFlyout(null)
                     }}
                     onMouseEnter={() => {
                       if (isAgentRow) setModeFlyout('agent')
-                      else if (isAskRow) setModeFlyout('ask')
                       else setModeFlyout(null)
                     }}
                   >
@@ -211,89 +235,20 @@ export default function ComposerModeSwitch({
                       aria-hidden
                     />
                     <span className={styles.modeLabel}>
-                      {ts(`chat.${item}Mode` as 'chat.askMode')}
+                      {ts(modeLabelKey(item) as 'chat.changeMode')}
                     </span>
-                    {hasFlyout ? (
+                    {isAgentRow ? (
                       <span className={styles.submenuChevron}>›</span>
                     ) : null}
                   </button>
                 )
               })}
             </GlassLens>
-            {modeFlyout === 'ask' ? (
-              <div
-                className={styles.agentFlyoutHost}
-                onMouseEnter={() => setModeFlyout('ask')}
-              >
-                <GlassLens
-                  radius={16}
-                  tint="overlay"
-                  className={`${styles.dropdown} ${styles.askFlyout} glass-overlay-enter`}
-                >
-                  <div
-                    className={styles.askSubPicker}
-                    role="listbox"
-                    aria-label={ts('firstPrinciples.subModeLabel')}
-                  >
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={mode === 'ask' && askSubMode === 'chat'}
-                      className={`${styles.askSubItem} ${
-                        mode === 'ask' && askSubMode === 'chat'
-                          ? styles.askSubItemActive
-                          : ''
-                      }`}
-                      onClick={() => selectAskSubMode('chat')}
-                    >
-                      <MessageCircle
-                        size={14}
-                        className={styles.askSubIcon}
-                        aria-hidden
-                      />
-                      <span className={styles.askSubBody}>
-                        <span className={styles.askSubTitle}>
-                          {ts('chat.askSubMode.chat')}
-                        </span>
-                        <span className={styles.askSubMeta}>
-                          {ts('chat.askModeHelp')}
-                        </span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={
-                        mode === 'ask' && askSubMode === 'first_principles'
-                      }
-                      className={`${styles.askSubItem} ${
-                        mode === 'ask' && askSubMode === 'first_principles'
-                          ? styles.askSubItemActive
-                          : ''
-                      }`}
-                      onClick={() => selectAskSubMode('first_principles')}
-                    >
-                      <Lightbulb
-                        size={14}
-                        className={styles.askSubIcon}
-                        aria-hidden
-                      />
-                      <span className={styles.askSubBody}>
-                        <span className={styles.askSubTitle}>
-                          {ts('chat.askSubMode.firstPrinciples')}
-                        </span>
-                        <span className={styles.askSubMeta}>
-                          {ts('chat.firstPrinciplesModeHelp')}
-                        </span>
-                      </span>
-                    </button>
-                  </div>
-                </GlassLens>
-              </div>
-            ) : null}
             {modeFlyout === 'agent' ? (
               <div
-                className={styles.agentFlyoutHost}
+                className={`${styles.agentFlyoutHost}${
+                  showPinRail ? '' : ` ${styles.agentFlyoutHostPlain}`
+                }`}
                 onMouseEnter={() => setModeFlyout('agent')}
               >
                 <GlassLens
@@ -301,52 +256,83 @@ export default function ComposerModeSwitch({
                   tint="overlay"
                   className={`${styles.dropdown} ${styles.agentFlyout} glass-overlay-enter`}
                 >
-                  <AgentPicker
-                    agents={agents}
-                    selectedDefinitionId={agentDefinitionId}
-                    loading={agentsLoading}
-                    compact
-                    showCreate={showCreateAgent && Boolean(onCreateAgent)}
-                    onSelectGeneral={() => {
-                      onSelectGeneralAgent()
-                      onModeChange('change')
-                      setOpen(false)
-                      setModeFlyout(null)
-                    }}
-                    onSelectAgent={(definitionId) => {
-                      const match = agents.find(
-                        (a) => a.definitionId === definitionId,
-                      )
-                      onSelectAgent(
-                        definitionId,
-                        match?.config.displayName ?? null,
-                      )
-                      onModeChange('change')
-                      setOpen(false)
-                      setModeFlyout(null)
-                    }}
-                    onBrowseTalentLibrary={() => {
-                      openMarketplaceTalentLibrary()
-                      setOpen(false)
-                      setModeFlyout(null)
-                    }}
-                    onCreateAgent={
-                      showCreateAgent && onCreateAgent
-                        ? () => {
-                            onCreateAgent()
-                            setOpen(false)
-                            setModeFlyout(null)
-                          }
-                        : undefined
-                    }
-                    onExportAgent={
-                      showExportAgent && onExportAgent
-                        ? (definitionId) => {
-                            onExportAgent(definitionId)
-                          }
-                        : undefined
-                    }
-                  />
+                  <div className={styles.agentFlyoutDual}>
+                    {showPinRail ? (
+                      <div
+                        className={styles.pinRail}
+                        role="group"
+                        aria-label={ts('chat.composerPinLabel')}
+                      >
+                        {PROTOCOL_PINS.map((item) => {
+                          const PinIcon = item.icon
+                          const active = composerPin === item.pin
+                          return (
+                            <button
+                              key={item.pin}
+                              type="button"
+                              className={`${styles.pinRailBtn} ${styles[item.toneClass]}${
+                                active ? ` ${styles.pinRailBtnActive}` : ''
+                              }`}
+                              aria-label={ts(item.labelKey)}
+                              aria-pressed={active}
+                              title={ts(item.labelKey)}
+                              onClick={() => selectPin(item.pin)}
+                            >
+                              <PinIcon size={14} strokeWidth={2.25} aria-hidden />
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : null}
+                    <div className={styles.agentFlyoutAgents}>
+                      <AgentPicker
+                        agents={agents}
+                        selectedDefinitionId={agentDefinitionId}
+                        loading={agentsLoading}
+                        compact
+                        showCreate={showCreateAgent && Boolean(onCreateAgent)}
+                        onSelectGeneral={() => {
+                          onSelectGeneralAgent()
+                          onModeChange('change')
+                          setOpen(false)
+                          setModeFlyout(null)
+                        }}
+                        onSelectAgent={(definitionId) => {
+                          const match = agents.find(
+                            (a) => a.definitionId === definitionId,
+                          )
+                          onSelectAgent(
+                            definitionId,
+                            match?.config.displayName ?? null,
+                          )
+                          onModeChange('change')
+                          setOpen(false)
+                          setModeFlyout(null)
+                        }}
+                        onBrowseTalentLibrary={() => {
+                          openMarketplaceTalentLibrary()
+                          setOpen(false)
+                          setModeFlyout(null)
+                        }}
+                        onCreateAgent={
+                          showCreateAgent && onCreateAgent
+                            ? () => {
+                                onCreateAgent()
+                                setOpen(false)
+                                setModeFlyout(null)
+                              }
+                            : undefined
+                        }
+                        onExportAgent={
+                          showExportAgent && onExportAgent
+                            ? (definitionId) => {
+                                onExportAgent(definitionId)
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
+                  </div>
                 </GlassLens>
               </div>
             ) : null}

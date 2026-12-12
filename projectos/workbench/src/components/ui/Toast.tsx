@@ -1,6 +1,8 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback } from 'react'
 import { Check, Info, AlertTriangle, X, type LucideIcon } from 'lucide-react'
-import { NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX } from '../../notifications/notificationCenterTypes'
+import { useNotificationSwipe } from '../../hooks/useNotificationSwipe'
+import { useI18n } from '../../i18n'
+import { useWorkbenchStore } from '../../state/workbenchStore'
 import styles from './Toast.module.css'
 
 export type ToastType = 'success' | 'info' | 'warning' | 'error'
@@ -24,74 +26,51 @@ const TYPE_ICON: Record<ToastType, LucideIcon> = {
 }
 
 export default function Toast({ toast, onDismiss }: Props) {
+  const { ts } = useI18n()
   const IconComponent = TYPE_ICON[toast.type]
-  const [dismissing, setDismissing] = useState(false)
-  const [dragOffset, setDragOffset] = useState(0)
-  const dragStartX = useRef<number | null>(null)
-  const wheelAccum = useRef(0)
+  const pauseToastDismiss = useWorkbenchStore((s) => s.pauseToastDismiss)
+  const resumeToastDismiss = useWorkbenchStore((s) => s.resumeToastDismiss)
 
-  const animateDismiss = useCallback(() => {
-    setDismissing(true)
+  const finishDismiss = useCallback(() => {
     window.setTimeout(() => onDismiss(toast.id), 180)
   }, [onDismiss, toast.id])
 
-  const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    if (event.deltaX <= 0) {
-      wheelAccum.current = 0
-      return
-    }
-    event.preventDefault()
-    wheelAccum.current += event.deltaX
-    setDragOffset(Math.min(wheelAccum.current, 160))
-    if (wheelAccum.current >= NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX) {
-      animateDismiss()
-    }
-  }
+  const { offset: dragOffset, phase, swipeHandlers, beginExitRight } = useNotificationSwipe({
+    mode: 'toast',
+    allowLeftReveal: false,
+    onDismissRight: finishDismiss,
+  })
 
-  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return
-    dragStartX.current = event.clientX
-    event.currentTarget.setPointerCapture(event.pointerId)
-  }
-
-  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStartX.current === null) return
-    const delta = Math.max(0, event.clientX - dragStartX.current)
-    setDragOffset(Math.min(delta, 160))
-  }
-
-  const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStartX.current === null) return
-    const delta = Math.max(0, event.clientX - dragStartX.current)
-    dragStartX.current = null
-    event.currentTarget.releasePointerCapture(event.pointerId)
-    if (delta >= NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX) {
-      animateDismiss()
-      return
-    }
-    setDragOffset(0)
-    wheelAccum.current = 0
+  const animateDismiss = () => {
+    beginExitRight()
+    finishDismiss()
   }
 
   return (
     <div
-      className={`${styles.toast} ${dismissing ? styles.dismissing : ''}`}
+      className={`${styles.toast} ${phase === 'exiting-right' ? styles.dismissing : ''}`}
       style={{ transform: `translateX(${dragOffset}px)` }}
       role="status"
       data-toast-type={toast.type}
-      onWheel={handleWheel}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      data-swipe-surface
+      data-notification-surface=""
+      onPointerEnter={() => pauseToastDismiss(toast.id)}
+      onPointerLeave={() => resumeToastDismiss(toast.id)}
+      {...swipeHandlers}
+      onPointerDown={(event) => {
+        event.stopPropagation()
+        swipeHandlers.onPointerDown(event)
+      }}
+      onClick={(event) => event.stopPropagation()}
     >
       <IconComponent className={styles.icon} size={14} strokeWidth={1.75} aria-hidden />
       <span className={styles.message}>{toast.message}</span>
       <button
         type="button"
         className={styles.dismiss}
+        data-no-swipe
         onClick={animateDismiss}
-        aria-label="Dismiss"
+        aria-label={ts('notificationCenter.dismiss')}
       >
         <X size={12} strokeWidth={1.75} aria-hidden />
       </button>

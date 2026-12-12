@@ -157,24 +157,30 @@ export async function runFirstPrinciplesHandoff(input: {
   session: FirstPrinciplesSession
   target: FirstPrinciplesHandoffTarget
   setAskSubMode: (mode: AskSubMode) => void
-  setChatMode: (mode: 'ask' | 'plan' | 'change', options?: { isolate?: boolean }) => Promise<void>
+  setChatMode: (
+    mode: 'ask' | 'plan' | 'change' | 'deeptalk' | 'debug' | 'anchored',
+    options?: { isolate?: boolean },
+  ) => Promise<void>
   setChatInput: (value: string) => void
+  setComposerPin?: (pin: 'auto' | 'answer' | 'plan' | 'build') => void
   sendPrompt?: (text: string) => Promise<void>
 }): Promise<void> {
   const payload = buildHandoffPayload(input.session, input.target)
   if (input.target === 'ask_chat') {
     input.setAskSubMode('chat')
-    await input.setChatMode('ask', { isolate: false })
+    input.setComposerPin?.('answer')
+    await input.setChatMode('change', { isolate: false })
     return
   }
   if (input.target === 'plan') {
     input.setAskSubMode('chat')
-    await input.setChatMode('plan', { isolate: false })
+    input.setComposerPin?.('plan')
+    await input.setChatMode('change', { isolate: false })
     input.setChatInput(payload.brief)
-    // Store clarifying answers on session via createPlan when user sends — brief is enough for MVP.
     return
   }
   input.setAskSubMode('chat')
+  input.setComposerPin?.('build')
   await input.setChatMode('change', { isolate: false })
   input.setChatInput(payload.brief)
 }

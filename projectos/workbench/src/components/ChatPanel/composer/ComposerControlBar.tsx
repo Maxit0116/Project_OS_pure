@@ -78,14 +78,14 @@ export default function ComposerControlBar({
   const beginCreateAgentComposer = useWorkbenchStore((s) => s.beginCreateAgentComposer)
   const exportCapabilityPack = useWorkbenchStore((s) => s.exportCapabilityPack)
   const pushToast = useWorkbenchStore((s) => s.pushToast)
-  const askSubMode = useWorkbenchStore((s) => s.askSubMode)
+  const composerPin = useWorkbenchStore((s) => s.composerPin)
+  const setComposerPin = useWorkbenchStore((s) => s.setComposerPin)
   // Registered agent runtimes (empty in a production build): an Agent request may run on one of them
   // instead of a model profile.
   const executorOptions = useWorkbenchStore((s) => s.executorOptions)
   const selectedRuntimeId = useWorkbenchStore((s) => s.selectedRuntimeId)
   const loadExecutorOptions = useWorkbenchStore((s) => s.loadExecutorOptions)
   const selectRuntimeExecutor = useWorkbenchStore((s) => s.selectRuntimeExecutor)
-  const setAskSubMode = useWorkbenchStore((s) => s.setAskSubMode)
   const { ts } = useI18n()
 
   const [workforceAgents, setWorkforceAgents] = useState<AgentDefinition[]>([])
@@ -125,18 +125,17 @@ export default function ComposerControlBar({
       <div className={styles.leftCluster}>
         <ComposerModeSwitch
           mode={chatMode}
-          askSubMode={askSubMode}
           agentDefinitionId={activeAgentDefinitionId}
           agentDisplayName={activeAgentDisplayName}
           createAgentActive={createAgentComposerActive}
-          includeAnchored
+          composerPin={composerPin}
+          onComposerPinChange={setComposerPin}
           showCreateAgent
           showExportAgent
           agents={workforceAgents}
           agentsLoading={agentsLoading}
           onAgentFlyoutOpen={loadWorkforceAgents}
           onModeChange={(next) => onChatModeChange(next as ChatMode)}
-          onAskSubModeChange={setAskSubMode}
           onSelectGeneralAgent={() => setActiveAgentDefinitionId(null)}
           onSelectAgent={(definitionId, displayName) => {
             setActiveAgentDefinitionId(definitionId, displayName)
