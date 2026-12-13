@@ -91,6 +91,17 @@ export interface ProjectOSBridge {
       decisionId?: string
     }) => void): Disposable;
   };
+  trackpad: {
+    isAvailable(): Promise<boolean>;
+    onContact(
+      listener: (payload: {
+        phase: number;
+        momentumPhase: number;
+        scrollingDeltaX: number;
+        scrollingDeltaY: number;
+      }) => void,
+    ): Disposable;
+  };
   keepAwake: {
     getStatus(): Promise<KeepAwakeStatus>;
     setMode(mode: KeepAwakeMode): Promise<KeepAwakeStatus>;

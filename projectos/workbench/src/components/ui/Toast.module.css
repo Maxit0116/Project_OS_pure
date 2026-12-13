@@ -23,18 +23,33 @@
   font-size: var(--font-size-sm);
   line-height: 1.4;
   transition:
-    transform 180ms var(--ease-out),
-    opacity 180ms var(--ease-out),
+    transform 220ms var(--ease-out),
+    opacity 220ms var(--ease-out),
     border-color 150ms var(--ease-out),
     background 150ms var(--ease-out);
   touch-action: pan-y;
+  will-change: transform, opacity;
   animation: toastEnter 220ms var(--ease-out);
   cursor: grab;
   user-select: none;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .toast:active {
   cursor: grabbing;
+}
+
+.following {
+  transition: none;
+  cursor: grabbing;
+}
+
+.snapping {
+  /* Spring overshoot for satisfying snap-back; inline style from hook takes precedence. */
+  transition:
+    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 255ms ease-out;
 }
 
 .toast:hover {
@@ -42,9 +57,22 @@
   background: var(--tech-bg-muted);
 }
 
+/* Right-swipe pressure indicator: chevron fades in as you approach dismiss threshold. */
+.pressureHint {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  color: var(--tech-text-muted);
+  pointer-events: none;
+  /* opacity is driven by inline style from pressureRatio */
+}
+
 .dismissing {
-  opacity: 0;
+  opacity: 0 !important;
   transform: translateX(120%) !important;
+  transition:
+    transform 240ms cubic-bezier(0.25, 1, 0.5, 1) !important,
+    opacity 200ms ease-out !important;
 }
 
 .icon {
@@ -89,6 +117,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .toast,
+  .following,
+  .snapping,
   .dismissing {
     transition: none;
     animation: none;

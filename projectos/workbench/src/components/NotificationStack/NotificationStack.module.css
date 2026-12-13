@@ -1,15 +1,29 @@
 /* Shared top-right rail (NotificationHost) — above AI Chat sidebar. */
 .host {
+  /* Left gutter keeps the rubber-band swipe visible after overflow-x is clipped. */
+  --notify-swipe-gutter: 96px;
   position: fixed;
   top: 52px;
   right: var(--space-lg);
   z-index: var(--z-notification-rail, 120);
-  width: min(320px, calc(100vw - var(--space-lg) * 2));
+  width: calc(min(320px, calc(100vw - var(--space-lg) * 2)) + var(--notify-swipe-gutter));
+  padding-left: var(--notify-swipe-gutter);
   display: flex;
   flex-direction: column;
   gap: 12px;
   pointer-events: none;
   isolation: isolate;
+  /* clip (not hidden) so overflow-y can stay visible without becoming a scrollport. */
+  overflow-x: clip;
+  overflow-y: visible;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+}
+
+.host::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 .host > * {
@@ -21,6 +35,7 @@
   flex-direction: column;
   gap: 12px;
   width: 100%;
+  overscroll-behavior: none;
 }
 
 .typeStack {
@@ -59,6 +74,11 @@
   overflow: hidden;
   border-radius: 6px;
   isolation: isolate;
+}
+
+.swiping {
+  overflow: visible;
+  z-index: 3;
 }
 
 .stackedCard {
@@ -149,20 +169,36 @@
   background: var(--tech-bg-elevated);
   box-shadow: var(--tech-shadow-sm);
   transition:
-    transform 180ms var(--ease-out),
-    opacity 180ms var(--ease-out),
+    transform 220ms var(--ease-out),
+    opacity 220ms var(--ease-out),
     border-color 150ms var(--ease-out),
     background 150ms var(--ease-out);
   transform-origin: top center;
+  will-change: transform, opacity;
   /* Allow horizontal trackpad/pointer swipes while keeping vertical page scroll. */
   touch-action: pan-y;
   cursor: grab;
   user-select: none;
+  overflow: hidden;
+  overscroll-behavior: none;
   animation: notifyEnter 220ms var(--ease-out);
 }
 
 .card:active {
   cursor: grabbing;
+}
+
+.following {
+  transition: none;
+  cursor: grabbing;
+}
+
+.snapping {
+  /* Spring overshoot — replicates macOS NC snap-back physics.
+     The inline transitionStyle from the hook takes precedence; this is a CSS fallback. */
+  transition:
+    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 255ms ease-out;
 }
 
 .card:hover {
@@ -201,14 +237,34 @@
   box-shadow: var(--tech-shadow-focus);
 }
 
+/* Right-swipe pressure indicator: chevron fades in as you approach dismiss threshold. */
+.pressureHint {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tech-text-muted);
+  pointer-events: none;
+  /* opacity is driven by inline style from pressureRatio */
+}
+
 .archiving {
   opacity: 0 !important;
   transform: translateX(120%) !important;
+  transition:
+    transform 240ms cubic-bezier(0.25, 1, 0.5, 1) !important,
+    opacity 200ms ease-out !important;
 }
 
 .deleting {
   opacity: 0 !important;
-  transform: translateX(-72px) !important;
+  transform: translateX(0) scale(0.97) !important;
+  transition:
+    transform 180ms ease-in !important,
+    opacity 160ms ease-in !important;
 }
 
 .content {
@@ -345,16 +401,30 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  overflow: hidden;
+  width: calc(100% + var(--notify-swipe-gutter, 96px));
+  margin-left: calc(-1 * var(--notify-swipe-gutter, 96px));
+  overflow-x: clip;
+  overflow-y: visible;
 }
 
 .expandedList {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  overflow: auto;
-  max-height: inherit;
+  box-sizing: border-box;
+  width: 100%;
+  padding-left: var(--notify-swipe-gutter, 96px);
   padding-bottom: 2px;
+  overflow-x: clip;
+  overflow-y: auto;
+  max-height: inherit;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.expandedList::-webkit-scrollbar:horizontal {
+  display: none;
+  height: 0;
 }
 
 .archivedDivider {
@@ -367,6 +437,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .card,
+  .following,
+  .snapping,
   .archiving,
   .deleting,
   .clearButton,

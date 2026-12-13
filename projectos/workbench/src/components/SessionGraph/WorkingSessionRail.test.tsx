@@ -101,4 +101,40 @@ describe('WorkingSessionRail', () => {
     expect(html).toContain('data-folder-revealed="false"')
     expect(html).toContain('data-folder-children')
   })
+
+  it('nests workspace items under a graph when expanded', () => {
+    const html = renderToStaticMarkup(
+      <WorkingSessionRail
+        layout={layout}
+        heads={[head]}
+        activeGraphId="graph_a"
+        forceExpanded
+        focusWorkspaceId="ws_auth"
+        workspaceDocsByGraphId={{
+          graph_a: {
+            version: '0.1.0',
+            graphId: 'graph_a',
+            workspaceSeq: 1,
+            links: [],
+            workspaces: [
+              {
+                id: 'ws_auth',
+                graphId: 'graph_a',
+                title: 'Auth',
+                colorKey: 'sky',
+                memberSessionIds: ['s1'],
+                source: 'manual',
+                locked: false,
+                createdAt: head.createdAt,
+                updatedAt: head.lastUpdatedAt,
+              },
+            ],
+          },
+        }}
+        {...railProps}
+      />,
+    )
+    expect(html).toContain('Auth')
+    expect(html).toContain('aria-current="true"')
+  })
 })

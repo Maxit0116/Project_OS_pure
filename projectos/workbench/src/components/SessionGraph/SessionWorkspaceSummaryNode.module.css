@@ -1,0 +1,143 @@
+.node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--tech-border);
+  border-radius: 8px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+  text-align: left;
+  cursor: pointer;
+  box-shadow: var(--tech-shadow-sm);
+}
+
+.node:hover {
+  border-color: var(--tech-border-strong);
+  background: var(--tech-bg-muted);
+}
+
+.node:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.selected {
+  border-color: var(--tech-accent);
+}
+
+.dimmed {
+  opacity: 0.38;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--tech-text-muted);
+  flex-shrink: 0;
+}
+
+.statusRunning {
+  background: var(--tech-accent);
+}
+
+.statusReview {
+  background: #d4a017;
+}
+
+.statusError {
+  background: #c45c5c;
+}
+
+.responsibility {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.highlights {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+}
+
+.highlights li {
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  font-size: 11px;
+  color: var(--tech-text-muted);
+}
+
+.linkHandle {
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border-strong);
+  background: var(--tech-bg-canvas);
+  transform: translateY(-50%);
+}
+
+.color_coral {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, #d9897a 70%, transparent);
+}
+
+.color_sand {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, #cbb892 70%, transparent);
+}
+
+.color_sage {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, #8eaa8a 70%, transparent);
+}
+
+.color_sky {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, #86a4be 70%, transparent);
+}
+
+.color_lilac {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, #a898b8 70%, transparent);
+}
+
+.color_slate {
+  box-shadow: inset 3px 0 0 color-mix(in srgb, #9aa0a6 70%, transparent);
+}

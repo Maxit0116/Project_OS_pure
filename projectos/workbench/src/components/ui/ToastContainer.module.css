@@ -4,6 +4,8 @@
   gap: var(--space-sm);
   width: 100%;
   pointer-events: none;
+  overflow: visible;
+  overscroll-behavior: none;
 }
 
 .rail > * {

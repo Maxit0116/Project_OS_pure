@@ -8,8 +8,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import type { ChatSessionHead } from '@contracts/index'
+import type { ChatSessionHead, SessionWorkspace, SessionWorkspaceDoc } from '@contracts/index'
 import {
+  childWorkspaces,
   pickGraphRepresentative,
   sessionsInGraph,
 } from '@contracts/index'
@@ -75,6 +76,10 @@ interface Props {
   draggingFolderId?: string | null
   railDropIndex?: number | null
   onOpenGraph: (graphId: string) => void
+  workspaceDoc?: SessionWorkspaceDoc | null
+  workspaceDocsByGraphId?: Record<string, SessionWorkspaceDoc>
+  focusWorkspaceId?: string | null
+  onOpenWorkspace?: (graphId: string, workspaceId: string | null) => void
   onCreate: () => void
   onCreateFolder: () => void
   onRenameFolder: (folderId: string, title: string) => void
@@ -108,6 +113,10 @@ export default function WorkingSessionRail({
   draggingFolderId = null,
   railDropIndex = null,
   onOpenGraph,
+  workspaceDoc = null,
+  workspaceDocsByGraphId = {},
+  focusWorkspaceId = null,
+  onOpenWorkspace,
   onCreate,
   onCreateFolder,
   onRenameFolder,
@@ -255,8 +264,8 @@ export default function WorkingSessionRail({
           ? 'awaiting_review'
           : 'idle'
     return (
+      <div key={graphId} className={styles.workspaceTree}>
       <GraphRailItem
-        key={graphId}
         graphId={graphId}
         index={options.index}
         nested={options.nested}
@@ -264,7 +273,7 @@ export default function WorkingSessionRail({
         responsibility={rep?.responsibility}
         status={status}
         expanded={isExpanded}
-        active={graphId === activeGraphId}
+        active={graphId === activeGraphId && !focusWorkspaceId}
         dropActive={dropHighlight === 'graph' && dropGraphId === graphId}
         lifted={draggingGraphId === graphId}
         memberCount={members.length}
@@ -280,7 +289,35 @@ export default function WorkingSessionRail({
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
       />
+      {(() => {
+        const doc =
+          workspaceDocsByGraphId[graphId] ??
+          (workspaceDoc && workspaceDoc.graphId === graphId ? workspaceDoc : null)
+        return doc && doc.workspaces.length > 0
+          ? renderWorkspaceTree(graphId, null, 1, doc)
+          : null
+      })()}
+      </div>
     )
+  }
+
+  const renderWorkspaceTree = (
+    graphId: string,
+    parentWorkspaceId: string | null,
+    depth: number,
+    doc: SessionWorkspaceDoc,
+  ): ReactNode => {
+    return childWorkspaces(doc, parentWorkspaceId).map((workspace) => (
+      <WorkspaceRailItem
+        key={workspace.id}
+        workspace={workspace}
+        depth={depth}
+        expanded={isExpanded}
+        active={workspace.id === focusWorkspaceId}
+        onOpen={() => onOpenWorkspace?.(graphId, workspace.id)}
+        children={renderWorkspaceTree(graphId, workspace.id, depth + 1, doc)}
+      />
+    ))
   }
 
   const renderFolder = (
@@ -399,6 +436,46 @@ export default function WorkingSessionRail({
           </button>
         </div>
       </nav>
+    </div>
+  )
+}
+
+function WorkspaceRailItem({
+  workspace,
+  depth,
+  expanded,
+  active,
+  onOpen,
+  children,
+}: {
+  workspace: SessionWorkspace
+  depth: number
+  expanded: boolean
+  active: boolean
+  onOpen: () => void
+  children: ReactNode
+}) {
+  return (
+    <div className={styles.workspaceBranch} style={{ paddingLeft: expanded ? depth * 10 : 0 }}>
+      <button
+        type="button"
+        className={`${styles.item} ${styles.folderChild} ${active ? styles.itemActive : ''}`}
+        aria-current={active ? 'true' : undefined}
+        aria-label={workspace.title}
+        title={workspace.title}
+        onClick={onOpen}
+      >
+        <span className={styles.icon}>
+          <Box size={14} strokeWidth={2} aria-hidden />
+        </span>
+        {expanded ? (
+          <span className={styles.label}>
+            <span className={styles.labelTitle}>{workspace.title}</span>
+            <span className={styles.labelMeta}>{workspace.memberSessionIds.length}</span>
+          </span>
+        ) : null}
+      </button>
+      {expanded ? children : null}
     </div>
   )
 }

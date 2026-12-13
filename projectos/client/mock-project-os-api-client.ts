@@ -65,6 +65,19 @@ import {
   mockUpsertChatSession,
 } from "./mock-chat-session-store.js";
 import {
+  mockApplySuggestedSessionWorkspaces,
+  mockGetSessionWorkspaceDoc,
+  mockGetSessionWorkspacePrefs,
+  mockInheritSessionWorkspaceFork,
+  mockListSessionWorkspaceDocs,
+  mockMatchChatSessionToWorkspace,
+  mockMergeSessionWorkspaceGraphs,
+  mockMutateSessionWorkspace,
+  mockPruneSessionWorkspacesForSession,
+  mockSetSessionWorkspacePrefs,
+  mockSuggestSessionWorkspaces,
+} from "./mock-session-workspace-store.js";
+import {
   mockDeleteSpatialPin,
   mockGetSpatialPin,
   mockListSpatialPins,
@@ -903,7 +916,9 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     sessionId: string,
     archived: boolean,
   ): Promise<ChatSessionHead | null> {
-    return Promise.resolve(mockSetChatSessionArchived(projectId, sessionId, archived));
+    const head = mockSetChatSessionArchived(projectId, sessionId, archived);
+    if (archived) mockPruneSessionWorkspacesForSession(projectId, sessionId);
+    return Promise.resolve(head);
   }
 
   override setChatSessionPinned(
@@ -957,6 +972,7 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
       deriveSessionContextDigest(slice) ?? parent.contextDigest ?? null;
     const child = buildForkedChatSession(parent, inherited, forkId);
     const saved = mockUpsertChatSession(projectId, child);
+    mockInheritSessionWorkspaceFork(projectId, parentSessionId, saved.head.id);
     if (slice.length > 0) {
       void summarizeChatSessionContextForRecord(
         projectId,
@@ -990,16 +1006,87 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     sessionId: string,
     classification: "topic" | "misc",
   ): Promise<ChatSessionHead | null> {
-    return Promise.resolve(mockSetChatSessionClassification(projectId, sessionId, classification));
+    const head = mockSetChatSessionClassification(projectId, sessionId, classification);
+    if (classification === "misc") mockPruneSessionWorkspacesForSession(projectId, sessionId);
+    return Promise.resolve(head);
   }
 
   override deleteChatSession(projectId: string, sessionId: string): Promise<boolean> {
-    return Promise.resolve(mockDeleteChatSession(projectId, sessionId));
+    const deleted = mockDeleteChatSession(projectId, sessionId);
+    if (deleted) mockPruneSessionWorkspacesForSession(projectId, sessionId);
+    return Promise.resolve(deleted);
   }
 
   override setLastActiveChatSession(projectId: string, sessionId: string): Promise<void> {
     mockSetLastActiveChatSession(projectId, sessionId);
     return Promise.resolve();
+  }
+
+  override getSessionWorkspacePrefs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return Promise.resolve(mockGetSessionWorkspacePrefs(projectId));
+  }
+
+  override setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<import("../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return Promise.resolve(mockSetSessionWorkspacePrefs(projectId, prefs));
+  }
+
+  override listSessionWorkspaceDocs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    return Promise.resolve(mockListSessionWorkspaceDocs(projectId));
+  }
+
+  override getSessionWorkspaceDoc(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return Promise.resolve(mockGetSessionWorkspaceDoc(projectId, graphId));
+  }
+
+  override mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: import("../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return Promise.resolve(mockMutateSessionWorkspace(projectId, graphId, mutation));
+  }
+
+  override mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return Promise.resolve(mockMergeSessionWorkspaceGraphs(projectId, fromGraphId, toGraphId));
+  }
+
+  override suggestSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlan> {
+    return Promise.resolve(mockSuggestSessionWorkspaces(projectId, graphId));
+  }
+
+  override applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: import("../contracts/session-workspace.js").SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return Promise.resolve(
+      mockApplySuggestedSessionWorkspaces(projectId, graphId, plan, acceptedIds),
+    );
+  }
+
+  override matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    return Promise.resolve(mockMatchChatSessionToWorkspace(projectId, sessionId));
   }
 
 }

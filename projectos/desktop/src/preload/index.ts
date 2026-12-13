@@ -16,6 +16,12 @@ import type { AppMenuState } from '../../../contracts/app-menu.js'
 import type { KeepAwakeMode, KeepAwakeStatus } from '../../../contracts/keep-awake.js'
 type RunEventListener = (runId: string, event: AgentRunEvent) => void
 type KeepAwakeStatusListener = (status: KeepAwakeStatus) => void
+type TrackpadContactListener = (payload: {
+  phase: number
+  momentumPhase: number
+  scrollingDeltaX: number
+  scrollingDeltaY: number
+}) => void
 type RunTransientTraceListener = (runId: string, trace: AgentTransientTrace) => void
 type StructureScanEventListener = (
   projectId: string,
@@ -41,6 +47,7 @@ const lspMessageListeners = new Set<LspMessageListener>()
 const focusChangeListeners = new Set<FocusChangeListener>()
 const diffReadyActivatedListeners = new Set<DiffReadyActivatedListener>()
 const keepAwakeStatusListeners = new Set<KeepAwakeStatusListener>()
+const trackpadContactListeners = new Set<TrackpadContactListener>()
 ipcRenderer.on('projectos:runEvent', (_event, runId: string, agentEvent: AgentRunEvent) => {
   for (const listener of runEventListeners) {
     listener(runId, agentEvent)
@@ -107,6 +114,22 @@ ipcRenderer.on('keepAwake:status', (_event, status: KeepAwakeStatus) => {
     listener(status)
   }
 })
+ipcRenderer.on(
+  'trackpad:contact',
+  (
+    _event,
+    payload: {
+      phase: number
+      momentumPhase: number
+      scrollingDeltaX: number
+      scrollingDeltaY: number
+    },
+  ) => {
+    for (const listener of trackpadContactListeners) {
+      listener(payload)
+    }
+  },
+)
 
 const api = {
   platform: process.platform,
@@ -275,6 +298,19 @@ const api = {
       return {
         dispose() {
           diffReadyActivatedListeners.delete(listener)
+        },
+      }
+    },
+  },
+  trackpad: {
+    isAvailable(): Promise<boolean> {
+      return ipcRenderer.invoke('trackpad:isAvailable')
+    },
+    onContact(listener: TrackpadContactListener): Disposable {
+      trackpadContactListeners.add(listener)
+      return {
+        dispose() {
+          trackpadContactListeners.delete(listener)
         },
       }
     },

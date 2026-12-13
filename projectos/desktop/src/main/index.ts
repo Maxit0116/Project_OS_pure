@@ -6,6 +6,11 @@ import { applyIsolatedUserDataPath } from './applyIsolatedUserDataPath.js'
 import { createMainWindow } from './createWindow.js'
 import { registerProjectOsIpc } from './registerProjectOsIpc.js'
 import { registerNotificationIpc } from './registerNotificationIpc.js'
+import { registerTrackpadContactIpc } from './registerTrackpadContactIpc.js'
+import {
+  startTrackpadContactMonitor,
+  stopTrackpadContactMonitor,
+} from './trackpadContactMonitor.js'
 import { getKeepAwakeService, registerKeepAwakeIpc } from './registerKeepAwakeIpc.js'
 import { registerShellIpc } from './registerShellIpc.js'
 import { registerTerminalIpc } from './terminal/registerTerminalIpc.js'
@@ -48,6 +53,8 @@ void app.whenReady().then(() => {
   registerWorkspaceWindowIpc()
   registerProjectOsIpc()
   registerNotificationIpc()
+  registerTrackpadContactIpc()
+  startTrackpadContactMonitor()
   registerKeepAwakeIpc()
   registerShellIpc()
   registerTerminalIpc()
@@ -99,6 +106,7 @@ const quitCoordinator = new AppQuitCoordinator(
 app.on('before-quit', (event) => {
   unregisterSpatialPinOverlayShortcuts()
   stopSpatialPinBridge()
+  stopTrackpadContactMonitor()
   quitCoordinator.handleBeforeQuit(event)
 })
 }

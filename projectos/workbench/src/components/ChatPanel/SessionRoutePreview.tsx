@@ -33,6 +33,13 @@ export default function SessionRoutePreview({ suggestion }: Props) {
         </span>
       </div>
       <div className={styles.title}>{selected?.title ?? suggestion.title}</div>
+      {suggestion.workspaceTitle ? (
+        <div className={styles.reasons}>
+          <span className={styles.chip}>
+            {ts('chat.sessionRoute.workspace', { title: suggestion.workspaceTitle })}
+          </span>
+        </div>
+      ) : null}
       <div className={styles.reasons}>
         {(selected?.reasons ?? suggestion.reasons).map((reason) => (
           <span key={reason} className={styles.chip}>

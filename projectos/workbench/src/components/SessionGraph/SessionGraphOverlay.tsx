@@ -20,8 +20,10 @@ import type {
 } from '@contracts/index'
 import {
   buildSessionGraph,
+  buildSessionWorkspaceCanvas,
   chatSessionHasUserMessage,
   composerDraftHasContent,
+  emptySessionWorkspaceDoc,
   pickGraphRepresentative,
   resolveChatSessionClassification,
   resolveSessionGraphId,
@@ -30,6 +32,7 @@ import {
   shouldHardDeleteInsteadOfMisc,
   SESSION_GRAPH_STRIP_MAX_ITEMS,
   type SessionGraphCssInsets,
+  type SessionWorkspaceCanvasModel,
 } from '@contracts/index'
 import { collectUserTurns } from '../ChatPanel/conversationNavTurns'
 import { shouldActivateBlankCanvasOnPointerUp } from './sessionGraphCanvasPointer'
@@ -68,10 +71,17 @@ import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import {
   SESSION_NODE_HEIGHT,
   SESSION_NODE_WIDTH,
+  SESSION_WORKSPACE_NODE_HEIGHT,
+  SESSION_WORKSPACE_NODE_WIDTH,
+  SESSION_WORKSPACE_STUB_HEIGHT,
+  SESSION_WORKSPACE_STUB_WIDTH,
   estimateSessionNodeHeight,
   layoutSessionGraph,
   type SessionGraphLayout,
 } from './layoutSessionGraph'
+import SessionWorkspaceSummaryNode from './SessionWorkspaceSummaryNode'
+import SessionWorkspaceReviewSheet from './SessionWorkspaceReviewSheet'
+import { useSessionWorkspaceStore } from '../../state/sessionWorkspaceStore'
 import { toneClassForChatMode } from '../ChatPanel/composer/chatModeVisuals'
 import SessionStripWorkingTitle from './SessionStripWorkingTitle'
 import { classifySessionTask } from './sessionTaskKind'
@@ -208,6 +218,17 @@ export default function SessionGraphOverlay() {
   const placeSessionOnGraph = useChatSessionStore((s) => s.placeSessionOnGraph)
   const extractSubtreeToGraph = useChatSessionStore((s) => s.extractSubtreeToGraph)
   const mergeGraphs = useChatSessionStore((s) => s.mergeGraphs)
+  const workspaceDocs = useSessionWorkspaceStore((s) => s.docsByGraphId)
+  const focusByGraphId = useSessionWorkspaceStore((s) => s.focusByGraphId)
+  const loadWorkspaceGraph = useSessionWorkspaceStore((s) => s.loadGraph)
+  const mutateWorkspace = useSessionWorkspaceStore((s) => s.mutate)
+  const setFocusWorkspace = useSessionWorkspaceStore((s) => s.setFocusWorkspace)
+  const suggestWorkspaces = useSessionWorkspaceStore((s) => s.suggest)
+  const pendingWorkspacePlan = useSessionWorkspaceStore((s) => s.pendingPlan)
+  const matchSuggestion = useSessionWorkspaceStore((s) => s.matchSuggestion)
+  const acceptMatch = useSessionWorkspaceStore((s) => s.acceptMatch)
+  const dismissMatch = useSessionWorkspaceStore((s) => s.dismissMatch)
+  const matchSession = useSessionWorkspaceStore((s) => s.matchSession)
   const client = useWorkbenchStore((s) => s.client)
   const projectId = useWorkbenchStore((s) => s.project?.projectId ?? null)
   const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
@@ -240,6 +261,8 @@ export default function SessionGraphOverlay() {
   const [dragging, setDragging] = useState(false)
   const [filterQuery, setFilterQuery] = useState('')
   const [focusedSessionId, setFocusedSessionId] = useState<string | null>(null)
+  const [selectedSessionIds, setSelectedSessionIds] = useState<string[]>([])
+  const [linkFromWorkspaceId, setLinkFromWorkspaceId] = useState<string | null>(null)
   /** Bumps when a card reports a new rendered height (live strip growth). */
   const [liveHeightsVersion, setLiveHeightsVersion] = useState(0)
   const liveNodeHeightsRef = useRef<Record<string, number>>({})
@@ -289,10 +312,32 @@ export default function SessionGraphOverlay() {
     () => resolveActiveGraphId(heads, activeSessionId, preferredGraphId),
     [heads, activeSessionId, preferredGraphId],
   )
-  const model = useMemo(
+  const workspaceDoc = useMemo(() => {
+    if (!activeGraphId) return emptySessionWorkspaceDoc('graph_default')
+    return workspaceDocs[activeGraphId] ?? emptySessionWorkspaceDoc(activeGraphId)
+  }, [activeGraphId, workspaceDocs])
+  const focusWorkspaceId = activeGraphId ? (focusByGraphId[activeGraphId] ?? null) : null
+  const workspaceCanvas = useMemo<SessionWorkspaceCanvasModel | null>(() => {
+    if (!activeGraphId) return null
+    return buildSessionWorkspaceCanvas(heads, workspaceDoc, {
+      focusWorkspaceId,
+      graphTitle: graphRailTitle(heads, activeGraphId, ts('chat.sessionGraph.title')),
+    })
+  }, [activeGraphId, focusWorkspaceId, heads, ts, workspaceDoc])
+  const fullModel = useMemo(
     () => buildSessionGraph(heads, { graphId: activeGraphId }),
     [heads, activeGraphId],
   )
+  const model = useMemo(() => {
+    if (!workspaceCanvas || workspaceDoc.workspaces.length === 0) return fullModel
+    const visible = new Set(workspaceCanvas.sessionIds)
+    const nodes = fullModel.nodes.filter((node) => visible.has(node.id))
+    return {
+      ...fullModel,
+      nodes,
+      edges: workspaceCanvas.sessionEdges,
+    }
+  }, [fullModel, workspaceCanvas, workspaceDoc.workspaces.length])
   const mergedRail = useMemo(
     () => syncRailLayoutWithGraphs(railLayout, heads),
     [railLayout, heads],
@@ -305,18 +350,30 @@ export default function SessionGraphOverlay() {
     () =>
       baseLayout
         ? applyCanvasPositionOverrides(baseLayout, graphCanvasPositions, {
-            liveIds: model.nodes.map((node) => node.id),
-            fallbackHeights: Object.fromEntries(
-              model.nodes.map((node) => [
+            liveIds: [
+              ...model.nodes.map((node) => node.id),
+              ...(workspaceCanvas?.workspaces.map((node) => node.id) ?? []),
+              ...(workspaceCanvas?.stubs.map((stub) => stub.id) ?? []),
+            ],
+            fallbackHeights: Object.fromEntries([
+              ...model.nodes.map((node) => [
                 node.id,
                 estimateSessionNodeHeight(
                   node.stripCount + (node.parentId ? 1 : 0),
                 ),
               ]),
-            ),
+              ...(workspaceCanvas?.workspaces.map((node) => [
+                node.id,
+                SESSION_WORKSPACE_NODE_HEIGHT,
+              ]) ?? []),
+              ...(workspaceCanvas?.stubs.map((stub) => [
+                stub.id,
+                SESSION_WORKSPACE_STUB_HEIGHT,
+              ]) ?? []),
+            ]),
           })
         : null,
-    [baseLayout, graphCanvasPositions, model.nodes],
+    [baseLayout, graphCanvasPositions, model.nodes, workspaceCanvas],
   )
 
   /** Rendered card heights — edges must track these, not the stale ELK estimate. */
@@ -348,8 +405,20 @@ export default function SessionGraphOverlay() {
       width = Math.max(width, position.x + SESSION_NODE_WIDTH + 40)
       height = Math.max(height, position.y + nodeHeight + 40)
     }
+    for (const node of workspaceCanvas?.workspaces ?? []) {
+      const position = layout.positions[node.id]
+      if (!position) continue
+      width = Math.max(width, position.x + SESSION_WORKSPACE_NODE_WIDTH + 40)
+      height = Math.max(height, position.y + SESSION_WORKSPACE_NODE_HEIGHT + 40)
+    }
+    for (const stub of workspaceCanvas?.stubs ?? []) {
+      const position = layout.positions[stub.id]
+      if (!position) continue
+      width = Math.max(width, position.x + SESSION_WORKSPACE_STUB_WIDTH + 40)
+      height = Math.max(height, position.y + SESSION_WORKSPACE_STUB_HEIGHT + 40)
+    }
     return { width, height }
-  }, [layout, liveNodeHeights, model.nodes])
+  }, [layout, liveNodeHeights, model.nodes, workspaceCanvas])
   const layoutRef = useRef(layout)
   layoutRef.current = layout
 
@@ -461,14 +530,26 @@ export default function SessionGraphOverlay() {
   const openGraph = useCallback(
     async (graphId: string) => {
       setPreferredGraphId(graphId)
+      setFocusWorkspace(graphId, null)
+      void loadWorkspaceGraph(graphId)
       const rep = pickGraphRepresentative(heads, graphId)
       if (rep) {
         await switchSession(rep.id)
         setRightPanelOpen(true)
       }
     },
-    [heads, setRightPanelOpen, switchSession],
+    [heads, loadWorkspaceGraph, setFocusWorkspace, setRightPanelOpen, switchSession],
   )
+
+  useEffect(() => {
+    if (!open || !activeGraphId) return
+    void loadWorkspaceGraph(activeGraphId)
+  }, [activeGraphId, loadWorkspaceGraph, open])
+
+  useEffect(() => {
+    if (!open || !activeSessionId) return
+    void matchSession(activeSessionId)
+  }, [activeSessionId, matchSession, open])
 
   const demoteToMisc = useCallback(
     async (sessionId: string) => {
@@ -704,26 +785,55 @@ export default function SessionGraphOverlay() {
         setForceRailExpanded(false)
         return
       }
+      if (focusWorkspaceId && activeGraphId) {
+        const current = workspaceDoc.workspaces.find((item) => item.id === focusWorkspaceId)
+        setFocusWorkspace(activeGraphId, current?.parentWorkspaceId ?? null)
+        return
+      }
       if (!sessionDrag) setSessionGraphOpen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, sessionDrag, setSessionGraphOpen])
+  }, [
+    activeGraphId,
+    focusWorkspaceId,
+    open,
+    sessionDrag,
+    setFocusWorkspace,
+    setSessionGraphOpen,
+    workspaceDoc.workspaces,
+  ])
 
   useEffect(() => {
     if (!open) return undefined
     let cancelled = false
-    void layoutSessionGraph(model).then((next) => {
+    const extras = [
+      ...(workspaceCanvas?.workspaces ?? []).map((node) => ({
+        id: node.id,
+        width: SESSION_WORKSPACE_NODE_WIDTH,
+        height: SESSION_WORKSPACE_NODE_HEIGHT,
+      })),
+      ...(workspaceCanvas?.stubs ?? []).map((stub) => ({
+        id: stub.id,
+        width: SESSION_WORKSPACE_STUB_WIDTH,
+        height: SESSION_WORKSPACE_STUB_HEIGHT,
+      })),
+    ]
+    void layoutSessionGraph(model, extras).then((next) => {
       if (!cancelled) setBaseLayout(next)
     })
     return () => {
       cancelled = true
     }
-  }, [open, model])
+  }, [open, model, workspaceCanvas])
 
   useEffect(() => {
     if (!activeGraphId) return
-    const liveIds = model.nodes.map((node) => node.id)
+    const liveIds = [
+      ...model.nodes.map((node) => node.id),
+      ...(workspaceCanvas?.workspaces.map((node) => node.id) ?? []),
+      ...(workspaceCanvas?.stubs.map((stub) => stub.id) ?? []),
+    ]
     const liveIdSet = new Set(liveIds)
     const heightIds = Object.keys(liveNodeHeightsRef.current)
     let heightsChanged = false
@@ -739,7 +849,7 @@ export default function SessionGraphOverlay() {
       liveIds,
     )
     if (pruned !== canvasLayoutRef.current) persistCanvas(pruned)
-  }, [activeGraphId, model.nodes, persistCanvas])
+  }, [activeGraphId, model.nodes, persistCanvas, workspaceCanvas])
 
   const onNodeCardHeightChange = useCallback((sessionId: string, height: number) => {
     const prev = liveNodeHeightsRef.current[sessionId]
@@ -1145,7 +1255,9 @@ export default function SessionGraphOverlay() {
         layout={mergedRail}
         heads={heads}
         activeGraphId={activeGraphId}
-        forceExpanded={forceRailExpanded || renamingFolderId != null}
+        forceExpanded={
+          forceRailExpanded || renamingFolderId != null || Boolean(focusWorkspaceId)
+        }
         renamingFolderId={renamingFolderId}
         dropHighlight={dropHighlight}
         dropGraphId={activeDropTarget?.graphId ?? null}
@@ -1162,6 +1274,14 @@ export default function SessionGraphOverlay() {
         }
         onOpenGraph={(graphId) => {
           void openGraph(graphId)
+        }}
+        workspaceDoc={workspaceDoc}
+        workspaceDocsByGraphId={workspaceDocs}
+        focusWorkspaceId={focusWorkspaceId}
+        onOpenWorkspace={(graphId, workspaceId) => {
+          setPreferredGraphId(graphId)
+          setFocusWorkspace(graphId, workspaceId)
+          void loadWorkspaceGraph(graphId)
         }}
         onCreate={createWorkingSession}
         onCreateFolder={() => {
@@ -1248,6 +1368,112 @@ export default function SessionGraphOverlay() {
                 })}
               </button>
             ) : null}
+            {workspaceCanvas && workspaceCanvas.breadcrumb.length > 1 ? (
+              <nav className={styles.workspaceCrumbs} aria-label={ts('chat.sessionGraph.workspace.breadcrumbRoot')}>
+                {workspaceCanvas.breadcrumb.map((crumb, index) => (
+                  <button
+                    key={`${crumb.workspaceId ?? 'root'}-${index}`}
+                    type="button"
+                    className={styles.workspaceCrumb}
+                    onClick={() => {
+                      if (!activeGraphId) return
+                      setFocusWorkspace(activeGraphId, crumb.workspaceId)
+                    }}
+                  >
+                    {crumb.title}
+                  </button>
+                ))}
+              </nav>
+            ) : null}
+            <button
+              type="button"
+              className={sheetStyles.pendingBadge}
+              onClick={() => {
+                if (!activeGraphId) return
+                const title = window.prompt(ts('chat.sessionGraph.workspace.createTitle'), '')
+                void mutateWorkspace(activeGraphId, {
+                  op: 'create',
+                  title: title?.trim() || undefined,
+                  sessionIds: selectedSessionIds,
+                  parentWorkspaceId: focusWorkspaceId,
+                }).then(() => setSelectedSessionIds([]))
+              }}
+            >
+              {selectedSessionIds.length > 0
+                ? ts('chat.sessionGraph.workspace.createFromSelection')
+                : ts('chat.sessionGraph.workspace.create')}
+            </button>
+            {focusWorkspaceId && selectedSessionIds.length > 0 ? (
+              <button
+                type="button"
+                className={sheetStyles.pendingBadge}
+                onClick={() => {
+                  if (!activeGraphId) return
+                  void mutateWorkspace(activeGraphId, {
+                    op: 'moveMembers',
+                    sessionIds: selectedSessionIds,
+                    toWorkspaceId: focusWorkspaceId,
+                  }).then(() => setSelectedSessionIds([]))
+                }}
+              >
+                {ts('chat.sessionGraph.workspace.assign')}
+              </button>
+            ) : null}
+            {focusWorkspaceId ? (
+              <>
+                <button
+                  type="button"
+                  className={sheetStyles.pendingBadge}
+                  onClick={() => {
+                    if (!activeGraphId || !focusWorkspaceId) return
+                    const current = workspaceDoc.workspaces.find(
+                      (item) => item.id === focusWorkspaceId,
+                    )
+                    const title = window.prompt(
+                      ts('chat.sessionGraph.workspace.rename'),
+                      current?.title ?? '',
+                    )
+                    if (!title?.trim()) return
+                    void mutateWorkspace(activeGraphId, {
+                      op: 'rename',
+                      workspaceId: focusWorkspaceId,
+                      title: title.trim(),
+                    })
+                  }}
+                >
+                  {ts('chat.sessionGraph.workspace.rename')}
+                </button>
+                <button
+                  type="button"
+                  className={sheetStyles.pendingBadge}
+                  onClick={() => {
+                    if (!activeGraphId || !focusWorkspaceId) return
+                    void mutateWorkspace(activeGraphId, {
+                      op: 'dissolve',
+                      workspaceId: focusWorkspaceId,
+                    }).then(() => setFocusWorkspace(activeGraphId, null))
+                  }}
+                >
+                  {ts('chat.sessionGraph.workspace.dissolve')}
+                </button>
+              </>
+            ) : null}
+            <button
+              type="button"
+              className={sheetStyles.pendingBadge}
+              onClick={() => {
+                if (activeGraphId) void suggestWorkspaces(activeGraphId)
+              }}
+            >
+              {ts('chat.sessionGraph.workspace.scan')}
+            </button>
+            {pendingWorkspacePlan && pendingWorkspacePlan.items.length > 0 ? (
+              <span className={sheetStyles.pendingBadge}>
+                {ts('chat.sessionGraph.workspace.pendingBadge', {
+                  count: pendingWorkspacePlan.items.length,
+                })}
+              </span>
+            ) : null}
             {pendingSweepPlan && pendingSweepPlan.candidates.length > 0 ? (
               <button
                 type="button"
@@ -1288,6 +1514,8 @@ export default function SessionGraphOverlay() {
             if (event.button !== 0) return
             if (sessionDrag || nodeDragRef.current) return
             if ((event.target as HTMLElement).closest('[data-session-node]')) return
+            if ((event.target as HTMLElement).closest('[data-session-workspace]')) return
+            if ((event.target as HTMLElement).closest('[data-session-workspace-stub]')) return
             canvasPannedRef.current = false
             dragRef.current = {
               x: viewport.x,
@@ -1343,7 +1571,9 @@ export default function SessionGraphOverlay() {
             setDragging(false)
           }}
         >
-          {model.nodes.length === 0 ? (
+          {model.nodes.length === 0 &&
+          (workspaceCanvas?.workspaces.length ?? 0) === 0 &&
+          (workspaceCanvas?.stubs.length ?? 0) === 0 ? (
             <p className={styles.empty}>{ts('chat.sessionGraph.empty')}</p>
           ) : layout ? (
             <div
@@ -1400,6 +1630,89 @@ export default function SessionGraphOverlay() {
                   )
                 })}
               </svg>
+              {(workspaceCanvas?.workspaceLinks ?? []).map((link) => {
+                const source = layout.positions[link.fromWorkspaceId]
+                const target = layout.positions[link.toWorkspaceId]
+                if (!source || !target) return null
+                return (
+                  <svg
+                    key={link.id}
+                    className={styles.edges}
+                    width={worldSize?.width ?? layout.width}
+                    height={worldSize?.height ?? layout.height}
+                    aria-hidden
+                  >
+                    <path
+                      className={styles.edge}
+                      d={`M ${source.x + SESSION_WORKSPACE_NODE_WIDTH / 2} ${
+                        source.y + SESSION_WORKSPACE_NODE_HEIGHT
+                      } L ${target.x + SESSION_WORKSPACE_NODE_WIDTH / 2} ${target.y}`}
+                    />
+                  </svg>
+                )
+              })}
+              {(workspaceCanvas?.workspaces ?? []).map((node) => {
+                const position = layout.positions[node.id]
+                if (!position) return null
+                const matches =
+                  !filterQuery.trim() ||
+                  node.title.toLowerCase().includes(filterQuery.trim().toLowerCase()) ||
+                  node.summary.responsibility
+                    .toLowerCase()
+                    .includes(filterQuery.trim().toLowerCase())
+                return (
+                  <SessionWorkspaceSummaryNode
+                    key={node.id}
+                    node={node}
+                    x={position.x}
+                    y={position.y}
+                    width={SESSION_WORKSPACE_NODE_WIDTH}
+                    height={SESSION_WORKSPACE_NODE_HEIGHT}
+                    selected={focusWorkspaceId === node.id}
+                    dimmed={!matches}
+                    onOpen={() => {
+                      if (!activeGraphId) return
+                      if (linkFromWorkspaceId && linkFromWorkspaceId !== node.id) {
+                        void mutateWorkspace(activeGraphId, {
+                          op: 'link',
+                          fromWorkspaceId: linkFromWorkspaceId,
+                          toWorkspaceId: node.id,
+                          kind: 'depends_on',
+                        })
+                        setLinkFromWorkspaceId(null)
+                        return
+                      }
+                      setFocusWorkspace(activeGraphId, node.id)
+                    }}
+                    onLinkStart={() => setLinkFromWorkspaceId(node.id)}
+                  />
+                )
+              })}
+              {(workspaceCanvas?.stubs ?? []).map((stub) => {
+                const position = layout.positions[stub.id]
+                if (!position) return null
+                return (
+                  <button
+                    key={stub.id}
+                    type="button"
+                    className={styles.workspaceStub}
+                    data-session-workspace-stub={stub.id}
+                    style={{
+                      left: position.x,
+                      top: position.y,
+                      width: SESSION_WORKSPACE_STUB_WIDTH,
+                      height: SESSION_WORKSPACE_STUB_HEIGHT,
+                    }}
+                    onClick={() => {
+                      if (!activeGraphId) return
+                      setFocusWorkspace(activeGraphId, stub.workspaceId)
+                    }}
+                  >
+                    {ts('chat.sessionGraph.workspace.stub', { title: stub.title })}
+                    <span>{ts(`chat.sessionGraph.workspace.linkKind.${stub.linkKind}`)}</span>
+                  </button>
+                )
+              })}
               {model.nodes.map((node) => {
                 const position = layout.positions[node.id]
                 if (!position) return null
@@ -1489,7 +1802,16 @@ export default function SessionGraphOverlay() {
                     }}
                     shouldSuppressClick={() => suppressNodeClickRef.current}
                     onCardHeightChange={onNodeCardHeightChange}
-                    onPointerDown={(event) =>
+                    onPointerDown={(event) => {
+                      if (event.shiftKey) {
+                        event.stopPropagation()
+                        setSelectedSessionIds((current) =>
+                          current.includes(node.id)
+                            ? current.filter((id) => id !== node.id)
+                            : [...current, node.id],
+                        )
+                        return
+                      }
                       onNodeCanvasPointerDown(event, {
                         sessionId: node.id,
                         graphId: node.graphId,
@@ -1497,7 +1819,7 @@ export default function SessionGraphOverlay() {
                         x: position.x,
                         y: position.y,
                       })
-                    }
+                    }}
                   />
                 )
               })}
@@ -1572,6 +1894,32 @@ export default function SessionGraphOverlay() {
       ) : null}
       {centerSheet?.type === 'history' ? (
         <SessionPromptHistorySheet sessionId={centerSheet.sessionId} />
+      ) : null}
+      {pendingWorkspacePlan && pendingWorkspacePlan.items.length > 0 ? (
+        <SessionWorkspaceReviewSheet plan={pendingWorkspacePlan} />
+      ) : null}
+      {matchSuggestion?.targetWorkspaceId ? (
+        <div className={styles.workspaceMatchBanner} role="status">
+          <span>
+            {ts('chat.sessionGraph.workspace.matchTitle', {
+              title:
+                workspaceDoc.workspaces.find(
+                  (item) => item.id === matchSuggestion.targetWorkspaceId,
+                )?.title ?? matchSuggestion.title,
+            })}
+          </span>
+          <button type="button" onClick={() => void acceptMatch()}>
+            {ts('chat.sessionGraph.workspace.matchAccept')}
+          </button>
+          <button type="button" onClick={() => dismissMatch()}>
+            {ts('chat.sessionGraph.workspace.matchDismiss')}
+          </button>
+        </div>
+      ) : null}
+      {linkFromWorkspaceId ? (
+        <div className={styles.workspaceMatchBanner} role="status">
+          {ts('chat.sessionGraph.workspace.linkPick')}
+        </div>
       ) : null}
     </SessionGraphFrame>
   )

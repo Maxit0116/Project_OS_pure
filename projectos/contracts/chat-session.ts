@@ -143,6 +143,8 @@ export const ChatSessionHeadSchema = z
     forkAnchorOffsetY: z.number().finite().optional(),
     /** Shared canvas group for topic sessions. Multi-root forests share one graphId. */
     graphId: z.string().min(1).optional(),
+    /** Cache of Session Workspace membership. Authoritative list lives in the workspace doc. */
+    workspaceId: z.string().min(1).optional(),
     classification: ChatSessionClassificationSchema.optional(),
     classificationSource: ChatSessionClassificationSourceSchema.optional(),
     responsibility: z.string().trim().min(1).max(240).optional(),

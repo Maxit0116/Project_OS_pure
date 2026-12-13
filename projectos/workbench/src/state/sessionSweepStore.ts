@@ -246,6 +246,7 @@ export const useSessionSweepStore = create<SessionSweepStore>((set, get) => ({
         const l0Tidy = buildSessionTidyPlan(records, chat.pinnedIds, {
           activeSessionId: chat.activeSessionId,
           snoozedUntil: tidySnoozedUntil,
+          restrictToSameWorkspace: true,
         })
         if (l0Tidy.clusters.length > 0) {
           let tidyJudgments = new Map<string, AffinityJudgeResult>()
@@ -274,10 +275,18 @@ export const useSessionSweepStore = create<SessionSweepStore>((set, get) => ({
       // 2) Sweep after tidy (L0 → optional L1); tidy members stay excluded
       let sweepPlan: SessionSweepPlanWithLlm | null = null
       if (preferences.enabled) {
+        const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+        const lockedSessionIds: string[] = []
+        for (const doc of Object.values(useSessionWorkspaceStore.getState().docsByGraphId)) {
+          for (const workspace of doc.workspaces) {
+            if (!workspace.locked) continue
+            lockedSessionIds.push(...workspace.memberSessionIds)
+          }
+        }
         const l0Sweep = buildSessionSweepPlan(records, chat.pinnedIds, {
           activeSessionId: chat.activeSessionId,
           snoozedUntil,
-          excludeSessionIds: sessionIdsInTidyPlan(tidyPlan),
+          excludeSessionIds: [...sessionIdsInTidyPlan(tidyPlan), ...lockedSessionIds],
         })
         if (l0Sweep.candidates.length > 0) {
           let sweepJudgments = new Map<string, AffinityJudgeResult>()
@@ -334,6 +343,15 @@ export const useSessionSweepStore = create<SessionSweepStore>((set, get) => ({
           }),
           getStoreMessage(locale, 'chat.sessionGraph.sweep.notificationBody'),
         )
+      }
+
+      // 3) Workspace organize nominations after sweep/tidy. Confirm before apply.
+      const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+      const workspaceStore = useSessionWorkspaceStore.getState()
+      if (workspaceStore.preferences.autoOrganizeEnabled) {
+        const activeHead = chat.heads.find((head) => head.id === chat.activeSessionId)
+        const graphId = activeHead?.graphId?.trim()
+        if (graphId) await workspaceStore.suggest(graphId)
       }
 
       return { tidy: tidyPlan, sweep: sweepPlan }

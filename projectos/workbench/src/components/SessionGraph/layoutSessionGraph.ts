@@ -42,14 +42,31 @@ export interface SessionGraphLayout {
 
 const elk = new ELK()
 
-export async function layoutSessionGraph(model: SessionGraphModel): Promise<SessionGraphLayout> {
-  if (model.nodes.length === 0) {
+export const SESSION_WORKSPACE_NODE_WIDTH = 268
+export const SESSION_WORKSPACE_NODE_HEIGHT = 148
+export const SESSION_WORKSPACE_STUB_WIDTH = 176
+export const SESSION_WORKSPACE_STUB_HEIGHT = 56
+
+export interface SessionGraphLayoutExtraNode {
+  id: string
+  width: number
+  height: number
+}
+
+export async function layoutSessionGraph(
+  model: SessionGraphModel,
+  extras: SessionGraphLayoutExtraNode[] = [],
+): Promise<SessionGraphLayout> {
+  if (model.nodes.length === 0 && extras.length === 0) {
     return { width: 0, height: 0, positions: {}, heights: {} }
   }
 
   const heights: Record<string, number> = {}
   for (const node of model.nodes) {
     heights[node.id] = estimateSessionNodeHeight(node.stripCount)
+  }
+  for (const extra of extras) {
+    heights[extra.id] = extra.height
   }
 
   const graph: ElkNode = {
@@ -62,11 +79,18 @@ export async function layoutSessionGraph(model: SessionGraphModel): Promise<Sess
       'elk.spacing.nodeNode': '40',
       'elk.layered.spacing.nodeNodeBetweenLayers': '64',
     },
-    children: model.nodes.map((node) => ({
-      id: node.id,
-      width: SESSION_NODE_WIDTH,
-      height: heights[node.id] ?? SESSION_NODE_HEIGHT,
-    })),
+    children: [
+      ...extras.map((extra) => ({
+        id: extra.id,
+        width: extra.width,
+        height: extra.height,
+      })),
+      ...model.nodes.map((node) => ({
+        id: node.id,
+        width: SESSION_NODE_WIDTH,
+        height: heights[node.id] ?? SESSION_NODE_HEIGHT,
+      })),
+    ],
     edges: model.edges.map((edge) => ({
       id: `${edge.source}-${edge.target}`,
       sources: [edge.source],

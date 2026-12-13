@@ -983,6 +983,9 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
         loading: false,
       })
 
+      const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+      await useSessionWorkspaceStore.getState().loadForProject()
+
       if (activeId) {
         const record = await client.getChatSession(project.projectId, activeId)
         if (record) applySessionToWorkbench(record)
@@ -1438,6 +1441,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     }
     const index = await client.getChatSessionIndex(project.projectId)
     set({ heads: index.heads, pinnedIds: index.pinnedIds })
+    const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+    await useSessionWorkspaceStore.getState().loadForProject()
     return { newGraphId, movedIds }
   },
 
@@ -1456,6 +1461,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     }
     const index = await client.getChatSessionIndex(project.projectId)
     set({ heads: index.heads, pinnedIds: index.pinnedIds })
+    const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+    await useSessionWorkspaceStore.getState().mergeGraphs(fromGraphId, toGraphId)
     return true
   },
 

@@ -1285,20 +1285,29 @@ function toastId() {
 type ToastDismissTimer = {
   timeoutId: ReturnType<typeof setTimeout>
   remainingMs: number
+  fullMs: number
   startedAt: number
   paused: boolean
 }
 
 const toastDismissTimers = new Map<string, ToastDismissTimer>()
+const toastHoverPausedIds = new Set<string>()
+let toastSwipeHoldActive = false
 
 function clearToastDismiss(id: string) {
   const entry = toastDismissTimers.get(id)
   if (!entry) return
   clearTimeout(entry.timeoutId)
   toastDismissTimers.delete(id)
+  toastHoverPausedIds.delete(id)
 }
 
-function armToastDismiss(id: string, remainingMs: number, dismiss: (id: string) => void) {
+function armToastDismiss(
+  id: string,
+  remainingMs: number,
+  dismiss: (id: string) => void,
+  fullMs = remainingMs,
+) {
   clearToastDismiss(id)
   if (remainingMs <= 0) {
     dismiss(id)
@@ -1309,7 +1318,40 @@ function armToastDismiss(id: string, remainingMs: number, dismiss: (id: string) 
     toastDismissTimers.delete(id)
     dismiss(id)
   }, remainingMs)
-  toastDismissTimers.set(id, { timeoutId, remainingMs, startedAt, paused: false })
+  toastDismissTimers.set(id, {
+    timeoutId,
+    remainingMs,
+    fullMs,
+    startedAt,
+    paused: false,
+  })
+}
+
+function pauseToastTimer(entry: ToastDismissTimer) {
+  if (entry.paused) return
+  clearTimeout(entry.timeoutId)
+  const elapsed = Date.now() - entry.startedAt
+  entry.remainingMs = Math.max(0, entry.remainingMs - elapsed)
+  entry.paused = true
+}
+
+export function holdAndResetToastDismissTimers() {
+  toastSwipeHoldActive = true
+  for (const entry of toastDismissTimers.values()) {
+    pauseToastTimer(entry)
+    entry.remainingMs = entry.fullMs
+  }
+}
+
+export function resumeToastDismissTimersAfterSwipe() {
+  toastSwipeHoldActive = false
+  for (const [id, entry] of [...toastDismissTimers.entries()]) {
+    if (!entry.paused) continue
+    if (toastHoverPausedIds.has(id)) continue
+    armToastDismiss(id, entry.remainingMs, (targetId) => {
+      useWorkbenchStore.getState().dismissToast(targetId)
+    }, entry.fullMs)
+  }
 }
 
 function notifyMemoryWrite(
@@ -2433,18 +2475,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   pauseToastDismiss: (id) => {
+    toastHoverPausedIds.add(id)
     const entry = toastDismissTimers.get(id)
     if (!entry || entry.paused) return
-    clearTimeout(entry.timeoutId)
-    const elapsed = Date.now() - entry.startedAt
-    entry.remainingMs = Math.max(0, entry.remainingMs - elapsed)
-    entry.paused = true
+    pauseToastTimer(entry)
   },
 
   resumeToastDismiss: (id) => {
+    toastHoverPausedIds.delete(id)
+    if (toastSwipeHoldActive) return
     const entry = toastDismissTimers.get(id)
     if (!entry || !entry.paused) return
-    armToastDismiss(id, entry.remainingMs, (targetId) => get().dismissToast(targetId))
+    armToastDismiss(id, entry.remainingMs, (targetId) => get().dismissToast(targetId), entry.fullMs)
   },
 
   dismissToast: (id) => {

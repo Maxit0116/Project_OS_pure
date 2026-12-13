@@ -98,9 +98,21 @@ export const FIRST_PRINCIPLES_SUGGEST_AUTO_DISMISS_MS = 10_000
  * instantly dismiss. Mac banners are dismissible almost immediately — keep this short.
  */
 export const NOTIFICATION_MIN_LINGER_MS = 300
-export const NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX = 72
+/** Right-swipe dismiss threshold — requires a deliberate drag (~40% card width). */
+export const NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX = 130
+/**
+ * Left swipe elastic soft-limit. The card uses a tanh rubber-band so it never
+ * truly hard-stops, but asymptotically resists travel past this point.
+ */
+export const NOTIFICATION_SWIPE_LEFT_MAX_PX = 80
+/** @deprecated Use NOTIFICATION_SWIPE_LEFT_MAX_PX — swipe-left is the rubber-band / snap side. */
+export const NOTIFICATION_SWIPE_RIGHT_MAX_PX = NOTIFICATION_SWIPE_LEFT_MAX_PX
 /** @deprecated Left Clear rail removed — delete via ×. Kept for clamp defaults/tests. */
-export const NOTIFICATION_SWIPE_DELETE_REVEAL_PX = 72
+export const NOTIFICATION_SWIPE_DELETE_REVEAL_PX = NOTIFICATION_SWIPE_LEFT_MAX_PX
+/** Snap-back spring — 300ms gives a satisfying overshoot without feeling slow. */
+export const NOTIFICATION_SWIPE_SNAP_MS = 300
+/** After the last swipe on any banner/toast, wait this long before restarting auto-shelve. */
+export const NOTIFICATION_SWIPE_IDLE_RESUME_MS = 700
 export const NOTIFICATION_CENTER_MAX_ARCHIVED = 100
 export const NOTIFICATION_STACK_MAX_HEIGHT_PX = 420
 /**

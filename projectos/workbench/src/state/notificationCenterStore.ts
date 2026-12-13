@@ -22,12 +22,15 @@ type AutoDismissAction = 'remove' | 'archive'
 type AutoDismissTimer = {
   timeoutId: ReturnType<typeof setTimeout>
   remainingMs: number
+  fullMs: number
   startedAt: number
   paused: boolean
   action: AutoDismissAction
 }
 
 const autoDismissTimers = new Map<string, AutoDismissTimer>()
+const hoverPausedIds = new Set<string>()
+let swipeHoldActive = false
 
 function notificationId(): string {
   return `notif_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -49,7 +52,12 @@ function fireAutoDismiss(id: string, action: AutoDismissAction) {
   else state.removeNotification(id)
 }
 
-function armAutoDismiss(id: string, remainingMs: number, action: AutoDismissAction) {
+function armAutoDismiss(
+  id: string,
+  remainingMs: number,
+  action: AutoDismissAction,
+  fullMs = remainingMs,
+) {
   clearAutoDismiss(id)
   if (remainingMs <= 0) {
     fireAutoDismiss(id, action)
@@ -60,7 +68,41 @@ function armAutoDismiss(id: string, remainingMs: number, action: AutoDismissActi
     autoDismissTimers.delete(id)
     fireAutoDismiss(id, action)
   }, remainingMs)
-  autoDismissTimers.set(id, { timeoutId, remainingMs, startedAt, paused: false, action })
+  autoDismissTimers.set(id, {
+    timeoutId,
+    remainingMs,
+    fullMs,
+    startedAt,
+    paused: false,
+    action,
+  })
+}
+
+function pauseTimer(entry: AutoDismissTimer) {
+  if (entry.paused) return
+  clearTimeout(entry.timeoutId)
+  const elapsed = Date.now() - entry.startedAt
+  entry.remainingMs = Math.max(0, entry.remainingMs - elapsed)
+  entry.paused = true
+}
+
+/** Swipe on any banner/toast: hold every instant timer and restore full linger. */
+export function holdAndResetInstantNotificationTimers() {
+  swipeHoldActive = true
+  for (const entry of autoDismissTimers.values()) {
+    pauseTimer(entry)
+    entry.remainingMs = entry.fullMs
+  }
+}
+
+/** After swipe idle, restart countdowns unless that banner is still hovered. */
+export function resumeInstantNotificationTimersAfterSwipe() {
+  swipeHoldActive = false
+  for (const [id, entry] of [...autoDismissTimers.entries()]) {
+    if (!entry.paused) continue
+    if (hoverPausedIds.has(id)) continue
+    armAutoDismiss(id, entry.remainingMs, entry.action, entry.fullMs)
+  }
 }
 
 function isPersistedArchivedRow(value: unknown): value is AppNotification {
@@ -222,18 +264,18 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
   },
 
   pauseAutoDismiss: (id) => {
+    hoverPausedIds.add(id)
     const entry = autoDismissTimers.get(id)
     if (!entry || entry.paused) return
-    clearTimeout(entry.timeoutId)
-    const elapsed = Date.now() - entry.startedAt
-    entry.remainingMs = Math.max(0, entry.remainingMs - elapsed)
-    entry.paused = true
+    pauseTimer(entry)
   },
 
   resumeAutoDismiss: (id) => {
+    hoverPausedIds.delete(id)
+    if (swipeHoldActive) return
     const entry = autoDismissTimers.get(id)
     if (!entry || !entry.paused) return
-    armAutoDismiss(id, entry.remainingMs, entry.action)
+    armAutoDismiss(id, entry.remainingMs, entry.action, entry.fullMs)
   },
 
   setStorageCenterOpen: (open) =>

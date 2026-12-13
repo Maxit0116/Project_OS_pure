@@ -123,6 +123,22 @@ export const useSessionRouteStore = create<SessionRouteStore>((set, get) => ({
         }
       }
 
+      const targetHead = useChatSessionStore
+        .getState()
+        .heads.find((head) => head.id === suggestion.targetSessionId)
+      const workspaceId = targetHead?.workspaceId
+      if (workspaceId) {
+        const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+        const docs = Object.values(useSessionWorkspaceStore.getState().docsByGraphId)
+        for (const doc of docs) {
+          const workspace = doc.workspaces.find((item) => item.id === workspaceId)
+          if (workspace) {
+            suggestion = { ...suggestion, workspaceTitle: workspace.title }
+            break
+          }
+        }
+      }
+
       if (suggestion.autoApply) {
         const ok = await get().applySuggestion(suggestion)
         if (ok) {

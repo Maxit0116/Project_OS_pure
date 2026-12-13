@@ -530,6 +530,76 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.deleteChatSession(projectId, sessionId);
   }
 
+  getSessionWorkspacePrefs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return this.transport.getSessionWorkspacePrefs(projectId);
+  }
+
+  setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<import("../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return this.transport.setSessionWorkspacePrefs(projectId, prefs);
+  }
+
+  listSessionWorkspaceDocs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    return this.transport.listSessionWorkspaceDocs(projectId);
+  }
+
+  getSessionWorkspaceDoc(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.transport.getSessionWorkspaceDoc(projectId, graphId);
+  }
+
+  mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: import("../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.transport.mutateSessionWorkspace(projectId, graphId, mutation);
+  }
+
+  mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.transport.mergeSessionWorkspaceGraphs(projectId, fromGraphId, toGraphId);
+  }
+
+  suggestSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlan> {
+    return this.transport.suggestSessionWorkspaces(projectId, graphId);
+  }
+
+  applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: import("../contracts/session-workspace.js").SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.transport.applySuggestedSessionWorkspaces(
+      projectId,
+      graphId,
+      plan,
+      acceptedIds,
+    );
+  }
+
+  matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    return this.transport.matchChatSessionToWorkspace(projectId, sessionId);
+  }
+
   setLastActiveChatSession(projectId: string, sessionId: string): Promise<void> {
     return this.transport.setLastActiveChatSession(projectId, sessionId);
   }

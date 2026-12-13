@@ -2826,7 +2826,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   ): Promise<import("../contracts/chat-session.js").ChatSessionHead | null> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { setChatSessionArchived } = await import("./chat-session-service.js");
-    return setChatSessionArchived(workspace.workspaceRoot, sessionId, archived);
+    const head = setChatSessionArchived(workspace.workspaceRoot, sessionId, archived);
+    if (archived) {
+      const { pruneSessionWorkspacesForSession } = await import("./session-workspace-service.js");
+      pruneSessionWorkspacesForSession(workspace.workspaceRoot, sessionId);
+    }
+    return head;
   }
 
   async setChatSessionPinned(
@@ -2990,6 +2995,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       deriveSessionContextDigest(slice) ?? parent.contextDigest ?? null;
     const child = buildForkedChatSession(parent, inherited, forkId);
     const saved = upsertChatSession(workspace.workspaceRoot, child);
+    const { inheritSessionWorkspaceFork } = await import("./session-workspace-service.js");
+    inheritSessionWorkspaceFork(workspace.workspaceRoot, parentSessionId, saved.head.id);
     if (slice.length > 0) {
       void this.upgradeForkInheritedDigest(projectId, saved.head.id, parent, slice);
     }
@@ -3044,19 +3051,117 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     if (classification !== "topic" && classification !== "misc") return null;
     const workspace = this.requireLoadedWorkspace(projectId);
     const { setChatSessionClassification } = await import("./chat-session-service.js");
-    return setChatSessionClassification(workspace.workspaceRoot, sessionId, classification);
+    const head = setChatSessionClassification(workspace.workspaceRoot, sessionId, classification);
+    if (classification === "misc") {
+      const { pruneSessionWorkspacesForSession } = await import("./session-workspace-service.js");
+      pruneSessionWorkspacesForSession(workspace.workspaceRoot, sessionId);
+    }
+    return head;
   }
 
   async deleteChatSession(projectId: string, sessionId: string): Promise<boolean> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { deleteChatSession } = await import("./chat-session-service.js");
-    return deleteChatSession(workspace.workspaceRoot, sessionId);
+    const deleted = deleteChatSession(workspace.workspaceRoot, sessionId);
+    if (deleted) {
+      const { pruneSessionWorkspacesForSession } = await import("./session-workspace-service.js");
+      pruneSessionWorkspacesForSession(workspace.workspaceRoot, sessionId);
+    }
+    return deleted;
   }
 
   async setLastActiveChatSession(projectId: string, sessionId: string): Promise<void> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { setLastActiveChatSession } = await import("./chat-session-service.js");
     setLastActiveChatSession(workspace.workspaceRoot, sessionId);
+  }
+
+  async getSessionWorkspacePrefs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getSessionWorkspacePrefs } = await import("./session-workspace-service.js");
+    return getSessionWorkspacePrefs(workspace.workspaceRoot);
+  }
+
+  async setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<import("../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { setSessionWorkspacePrefs } = await import("./session-workspace-service.js");
+    return setSessionWorkspacePrefs(workspace.workspaceRoot, prefs);
+  }
+
+  async listSessionWorkspaceDocs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { listSessionWorkspaceDocs } = await import("./session-workspace-service.js");
+    return listSessionWorkspaceDocs(workspace.workspaceRoot);
+  }
+
+  async getSessionWorkspaceDoc(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getSessionWorkspaceDoc } = await import("./session-workspace-service.js");
+    return getSessionWorkspaceDoc(workspace.workspaceRoot, graphId);
+  }
+
+  async mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: import("../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { mutateSessionWorkspace } = await import("./session-workspace-service.js");
+    return mutateSessionWorkspace(workspace.workspaceRoot, graphId, mutation);
+  }
+
+  async mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { mergeSessionWorkspaceGraphs } = await import("./session-workspace-service.js");
+    return mergeSessionWorkspaceGraphs(workspace.workspaceRoot, fromGraphId, toGraphId);
+  }
+
+  async suggestSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlan> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { suggestSessionWorkspaces } = await import("./session-workspace-service.js");
+    return suggestSessionWorkspaces(workspace.workspaceRoot, graphId);
+  }
+
+  async applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: import("../contracts/session-workspace.js").SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { applySuggestedSessionWorkspaces } = await import("./session-workspace-service.js");
+    return applySuggestedSessionWorkspaces(
+      workspace.workspaceRoot,
+      graphId,
+      plan,
+      acceptedIds,
+    );
+  }
+
+  async matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { matchChatSessionToWorkspace } = await import("./session-workspace-service.js");
+    return matchChatSessionToWorkspace(workspace.workspaceRoot, sessionId);
   }
 
   async askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
@@ -3886,7 +3991,26 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     if (!chatSessionId) return { markdown: "", omissions: [] };
     const record = await this.getChatSession(projectId, chatSessionId);
     const { prepareSessionSlot } = await import("./session-compaction.js");
-    const prepared = prepareSessionSlot(record, new Date().toISOString());
+    let workspaceMarkdown = "";
+    if (record?.head.workspaceId && record.head.graphId) {
+      const { getSessionWorkspaceDoc } = await import("./session-workspace-service.js");
+      const { formatSessionWorkspaceContextMarkdown } = await import(
+        "../contracts/session-workspace.js"
+      );
+      const workspace = this.requireLoadedWorkspace(projectId);
+      const doc = getSessionWorkspaceDoc(workspace.workspaceRoot, record.head.graphId);
+      workspaceMarkdown = formatSessionWorkspaceContextMarkdown(
+        doc,
+        record.head.workspaceId,
+        (await this.getChatSessionIndex(projectId)).heads,
+      );
+    }
+    const prepared = prepareSessionSlot(
+      record,
+      new Date().toISOString(),
+      undefined,
+      workspaceMarkdown,
+    );
     if (prepared.changed && record && prepared.compaction) {
       await this.upsertChatSession(projectId, {
         ...record,

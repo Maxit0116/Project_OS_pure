@@ -37,6 +37,14 @@
   box-shadow: var(--tech-shadow-md);
 }
 
+.workspaceTree,
+.workspaceBranch {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 2px;
+}
+
 .list {
   display: flex;
   flex-direction: column;

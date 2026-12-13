@@ -120,6 +120,13 @@ import type {
   SessionAffinityRouteJudgeRequest,
   SessionAffinityRouteJudgeResponse,
 } from "./session-affinity-llm.js";
+import type {
+  SessionWorkspaceDoc,
+  SessionWorkspaceMutation,
+  SessionWorkspacePlan,
+  SessionWorkspacePlanItem,
+  SessionWorkspacePrefs,
+} from "./session-workspace.js";
 import type { ExecutorOption } from "./executor-selection.js";
 import type { ListSkillsResult, SkillContent } from "./skills.js";
 import type {
@@ -499,6 +506,34 @@ export interface ProjectOSApi {
   ): Promise<ChatSessionHead | null>;
   deleteChatSession(projectId: string, sessionId: string): Promise<boolean>;
   setLastActiveChatSession(projectId: string, sessionId: string): Promise<void>;
+  getSessionWorkspacePrefs(projectId: string): Promise<SessionWorkspacePrefs>;
+  setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<SessionWorkspacePrefs>,
+  ): Promise<SessionWorkspacePrefs>;
+  listSessionWorkspaceDocs(projectId: string): Promise<SessionWorkspaceDoc[]>;
+  getSessionWorkspaceDoc(projectId: string, graphId: string): Promise<SessionWorkspaceDoc>;
+  mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: SessionWorkspaceMutation,
+  ): Promise<SessionWorkspaceDoc>;
+  mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<SessionWorkspaceDoc>;
+  suggestSessionWorkspaces(projectId: string, graphId: string): Promise<SessionWorkspacePlan>;
+  applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<SessionWorkspaceDoc>;
+  matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<SessionWorkspacePlanItem | null>;
   getCurrentWork(projectId: string): Promise<CurrentWorkState>;
   getProjectDescription(projectId: string): Promise<ProjectDescription>;
   updateProjectDescription(

@@ -42,6 +42,7 @@ export * from "./session-continuity.js";
 export * from "./session-route.js";
 export * from "./session-affinity.js";
 export * from "./session-affinity-llm.js";
+export * from "./session-workspace.js";
 export * from "./browser-channels.js";
 export * from "./events.js";
 export * from "./exec-command.js";

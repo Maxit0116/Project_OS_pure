@@ -29,12 +29,14 @@ module.exports = {
     '**/node_modules/node-pty/**',
     '**/node_modules/typescript/**',
     '**/node_modules/typescript-language-server/**',
+    '**/native/**/*.node',
   ],
   extraResources: [
     { from: '../../sample-graph-saas', to: 'sample-graph-saas', filter: ['**/*'] },
     // Runtime Dock/About helpers; mac .app icon itself comes from build/icon.icns via buildResources.
     { from: 'build/icon.png', to: 'icon.png' },
     { from: 'build/icon.icns', to: 'icon.icns' },
+    { from: 'native/build/trackpad_contact.node', to: 'trackpad_contact.node' },
   ],
   mac: {
     ...(signing ? {} : { identity: null }),

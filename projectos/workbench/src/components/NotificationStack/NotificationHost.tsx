@@ -1,9 +1,18 @@
-import type { MouseEventHandler, PointerEventHandler } from 'react'
+import { useEffect, type MouseEventHandler, type PointerEventHandler } from 'react'
 import { createPortal } from 'react-dom'
 import NotificationStack from './NotificationStack'
 import NotificationStorageCenter from './NotificationStorageCenter'
 import ToastContainer from '../ui/ToastContainer'
 import { useNotificationStorageShortcut } from '../../hooks/useNotificationStorageShortcut'
+import { registerNotificationSwipeInteraction } from '../../notifications/notificationSwipeInteraction'
+import {
+  holdAndResetInstantNotificationTimers,
+  resumeInstantNotificationTimersAfterSwipe,
+} from '../../state/notificationCenterStore'
+import {
+  holdAndResetToastDismissTimers,
+  resumeToastDismissTimersAfterSwipe,
+} from '../../state/workbenchStore'
 import styles from './NotificationStack.module.css'
 
 /**
@@ -13,6 +22,18 @@ import styles from './NotificationStack.module.css'
  */
 export default function NotificationHost({ showStack = true }: { showStack?: boolean }) {
   useNotificationStorageShortcut()
+  useEffect(() => {
+    return registerNotificationSwipeInteraction({
+      resetAndHold: () => {
+        holdAndResetInstantNotificationTimers()
+        holdAndResetToastDismissTimers()
+      },
+      resumeAll: () => {
+        resumeInstantNotificationTimersAfterSwipe()
+        resumeToastDismissTimersAfterSwipe()
+      },
+    })
+  }, [])
 
   const guardChatClickThrough: PointerEventHandler<HTMLDivElement> = (event) => {
     event.stopPropagation()

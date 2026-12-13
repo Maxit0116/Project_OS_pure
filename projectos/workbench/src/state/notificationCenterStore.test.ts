@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  holdAndResetInstantNotificationTimers,
+  resumeInstantNotificationTimersAfterSwipe,
   selectGroupActive,
   selectNotificationStacks,
   useNotificationCenterStore,
@@ -159,6 +161,29 @@ describe('notificationCenterStore', () => {
     expect(selectGroupActive(useNotificationCenterStore.getState().items, 'ask')).toHaveLength(1)
     vi.advanceTimersByTime(2)
     expect(useNotificationCenterStore.getState().items).toHaveLength(0)
+  })
+
+  it('resets every instant linger after a swipe, then restarts after idle', () => {
+    vi.useFakeTimers()
+    const id = useNotificationCenterStore.getState().pushNotification({
+      kind: 'agent_diff',
+      title: 'Diff ready',
+      body: 'Review',
+      destination: 'diff',
+      runIds: ['run-1'],
+    })
+    vi.advanceTimersByTime(5_000)
+    holdAndResetInstantNotificationTimers()
+    vi.advanceTimersByTime(8_000)
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'diff')).toHaveLength(1)
+
+    resumeInstantNotificationTimersAfterSwipe()
+    vi.advanceTimersByTime(7_999)
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'diff')).toHaveLength(1)
+    vi.advanceTimersByTime(2)
+    expect(
+      useNotificationCenterStore.getState().items.find((item) => item.id === id)?.status,
+    ).toBe('archived')
   })
 
   it('auto-shelves durable instant banners into storage after linger', () => {

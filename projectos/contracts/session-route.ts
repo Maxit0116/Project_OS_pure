@@ -41,6 +41,8 @@ export interface SessionRouteSuggestion {
   alternatives: SessionRouteCandidate[];
   /** High confidence → apply without preview. */
   autoApply: boolean;
+  /** Target session workspace title, when the session belongs to one. */
+  workspaceTitle?: string;
 }
 
 const BRANCH_CUE =

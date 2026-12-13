@@ -81,6 +81,9 @@ export function placeChatSessionOnGraph(
     graphId,
     lastUpdatedAt: new Date().toISOString(),
   };
+  if (head.graphId && head.graphId !== graphId) {
+    delete next.workspaceId;
+  }
   delete next.parentSessionId;
   delete next.forkMessageId;
   delete next.forkLayout;
@@ -98,6 +101,7 @@ export function demoteChatSessionToMisc(head: ChatSessionHead): ChatSessionHead 
   // Misc is a root-only shelf. Detach from any Session Graph parent so child
   // chats never continue to surface under both a node card and Misc.
   delete next.graphId;
+  delete next.workspaceId;
   delete next.responsibility;
   delete next.parentSessionId;
   delete next.forkMessageId;

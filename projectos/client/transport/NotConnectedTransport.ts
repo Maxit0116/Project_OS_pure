@@ -579,6 +579,71 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async getSessionWorkspacePrefs(
+    _projectId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return transportNotConnected();
+  }
+
+  async setSessionWorkspacePrefs(
+    _projectId: string,
+    _prefs: Partial<import("../../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return transportNotConnected();
+  }
+
+  async listSessionWorkspaceDocs(
+    _projectId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    return transportNotConnected();
+  }
+
+  async getSessionWorkspaceDoc(
+    _projectId: string,
+    _graphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return transportNotConnected();
+  }
+
+  async mutateSessionWorkspace(
+    _projectId: string,
+    _graphId: string,
+    _mutation: import("../../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return transportNotConnected();
+  }
+
+  async mergeSessionWorkspaceGraphs(
+    _projectId: string,
+    _fromGraphId: string,
+    _toGraphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return transportNotConnected();
+  }
+
+  async suggestSessionWorkspaces(
+    _projectId: string,
+    _graphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePlan> {
+    return transportNotConnected();
+  }
+
+  async applySuggestedSessionWorkspaces(
+    _projectId: string,
+    _graphId: string,
+    _plan: import("../../contracts/session-workspace.js").SessionWorkspacePlan,
+    _acceptedIds: string[],
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return transportNotConnected();
+  }
+
+  async matchChatSessionToWorkspace(
+    _projectId: string,
+    _sessionId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    return transportNotConnected();
+  }
+
   async getCurrentWork(_projectId: string): Promise<CurrentWorkState> {
     return transportNotConnected();
   }

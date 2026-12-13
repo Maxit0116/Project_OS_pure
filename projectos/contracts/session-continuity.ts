@@ -163,6 +163,8 @@ export function buildSessionTidyPlan(
     nowMs?: number;
     generatedAt?: string;
     minPairScore?: number;
+    /** When true, skip pairs that belong to different assigned workspaces. */
+    restrictToSameWorkspace?: boolean;
   } = {},
 ): SessionTidyPlan {
   const nowMs = options.nowMs ?? Date.now();
@@ -221,6 +223,11 @@ export function buildSessionTidyPlan(
       if (alreadyRelated(idA, idB, parentOf)) continue;
       const recA = byId.get(idA)!;
       const recB = byId.get(idB)!;
+      if (options.restrictToSameWorkspace) {
+        const wsA = recA.head.workspaceId?.trim() || "";
+        const wsB = recB.head.workspaceId?.trim() || "";
+        if (wsA && wsB && wsA !== wsB) continue;
+      }
       const scored = scorePair(recA, recB);
       if (scored.score < minScore || scored.reasons.length === 0) continue;
       pairMeta.set(pairKey(idA, idB), scored);

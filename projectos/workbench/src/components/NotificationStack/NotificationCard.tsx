@@ -1,5 +1,5 @@
 import { useCallback, useRef, type PointerEvent as ReactPointerEvent } from 'react'
-import { Bell, FileDiff, Lightbulb, MessageSquareWarning, X } from 'lucide-react'
+import { Bell, ChevronRight, FileDiff, Lightbulb, MessageSquareWarning, X } from 'lucide-react'
 import { useNotificationSwipe } from '../../hooks/useNotificationSwipe'
 import { useI18n } from '../../i18n'
 import { canGestureDismiss } from '../../notifications/notificationGestures'
@@ -34,7 +34,8 @@ function iconFor(notification: AppNotification) {
 /**
  * Mac-inspired notification card:
  * - × (top-right) → delete
- * - Swipe / drag right → shelve (收起)
+ * - Swipe / drag left → hard stop, snap back, restart linger
+ * - Swipe / drag right → shelve only after release past threshold
  * - No left Clear rail
  * - Hover pauses instant auto-shelve / ephemeral timers
  */
@@ -60,30 +61,38 @@ export default function NotificationCard({
     !muted && (notification.ephemeral || canGestureDismiss(notification.createdAt))
 
   const finishArchive = useCallback(() => {
-    window.setTimeout(() => onArchive(notification.id), 200)
+    window.setTimeout(() => onArchive(notification.id), 220)
   }, [notification.id, onArchive])
 
   const finishDelete = useCallback(() => {
-    window.setTimeout(() => onDelete(), 200)
+    window.setTimeout(() => onDelete(), 220)
   }, [onDelete])
 
   const {
     offset: dragOffset,
     phase,
+    pressureRatio,
+    transitionStyle,
     beginExitLeft,
     shouldIgnoreClick,
+    bindSwipeSurface,
     swipeHandlers,
   } = useNotificationSwipe({
     mode: 'stack',
     enabled: interactive,
     canDismissRight: muted ? true : canSwipeShelve,
-    allowLeftReveal: false,
     onDismissRight: () => {
       // Archived/muted cards: right-swipe clears. Active: shelve into storage.
       if (muted || notification.status === 'archived') finishDelete()
       else finishArchive()
     },
   })
+  const setCardNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      bindSwipeSurface(node)
+    },
+    [bindSwipeSurface],
+  )
 
   const deleteViaButton = useCallback(() => {
     beginExitLeft()
@@ -124,6 +133,12 @@ export default function NotificationCard({
     ? `translateY(${stackIndex * 10}px) scale(${1 - stackIndex * 0.04}) translateX(${dragOffset}px)`
     : `translateX(${dragOffset}px)`
 
+  const motionClass =
+    phase === 'following'
+      ? styles.following
+      : phase === 'snapping'
+        ? styles.snapping
+        : ''
   const exitClass =
     phase === 'exiting-right'
       ? styles.archiving
@@ -131,12 +146,28 @@ export default function NotificationCard({
         ? styles.deleting
         : ''
 
+  // Progressive opacity: fades 1→0.65 as right-swipe approaches dismiss threshold.
+  // Subtle scale: 1→0.97 gives the card a "compressing toward the wall" feel.
+  const swipeOpacity =
+    stacked || muted
+      ? undefined
+      : dragOffset > 0
+        ? Math.max(0.65, 1 - pressureRatio * 0.35)
+        : 1
+  const swipeScale =
+    !stacked && !muted && dragOffset > 0 ? 1 - pressureRatio * 0.03 : 1
+
+  // The pressure hint is always in the DOM (position: absolute — no layout impact).
+  // We control visibility via opacity only, eliminating DOM insertion mid-drag jank.
+  const pressureHintOpacity =
+    !stacked && !muted && pressureRatio > 0.3 ? (pressureRatio - 0.3) / 0.7 : 0
+
   return (
     <div
       ref={shellRef}
       className={`${styles.cardShell} ${stacked ? styles.stackedCard : ''} ${
         muted ? styles.mutedCard : ''
-      }`}
+      } ${phase === 'following' || phase === 'snapping' || exitClass ? styles.swiping : ''}`}
       style={{
         zIndex: Math.max(1, 20 - stackIndex),
       }}
@@ -147,10 +178,16 @@ export default function NotificationCard({
       data-notification-surface=""
     >
       <div
-        className={`${styles.card} ${exitClass}`}
+        ref={interactive ? setCardNode : undefined}
+        className={`${styles.card} ${motionClass} ${exitClass}`}
         style={{
-          transform: stackTransform,
-          opacity: stacked ? Math.max(0.55, 1 - stackIndex * 0.18) : muted ? 0.78 : 1,
+          transform: `${stackTransform} scale(${swipeScale})`,
+          opacity: stacked
+            ? Math.max(0.55, 1 - stackIndex * 0.18)
+            : muted
+              ? 0.78
+              : swipeOpacity,
+          ...transitionStyle,
         }}
         role="status"
         data-swipe-surface
@@ -178,6 +215,15 @@ export default function NotificationCard({
             <X size={12} strokeWidth={1.75} aria-hidden />
           </button>
         ) : null}
+
+        {/* Mac-style right-swipe pressure hint: always in DOM, opacity-only transition. */}
+        <div
+          className={styles.pressureHint}
+          aria-hidden
+          style={{ opacity: pressureHintOpacity }}
+        >
+          <ChevronRight size={14} strokeWidth={2} />
+        </div>
 
         {isFpSuggest && !muted ? (
           <div className={styles.suggestBody}>

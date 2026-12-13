@@ -1,5 +1,5 @@
-import { useCallback } from 'react'
-import { Check, Info, AlertTriangle, X, type LucideIcon } from 'lucide-react'
+import { useCallback, useRef } from 'react'
+import { Check, ChevronRight, Info, AlertTriangle, X, type LucideIcon } from 'lucide-react'
 import { useNotificationSwipe } from '../../hooks/useNotificationSwipe'
 import { useI18n } from '../../i18n'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -32,24 +32,50 @@ export default function Toast({ toast, onDismiss }: Props) {
   const resumeToastDismiss = useWorkbenchStore((s) => s.resumeToastDismiss)
 
   const finishDismiss = useCallback(() => {
-    window.setTimeout(() => onDismiss(toast.id), 180)
+    window.setTimeout(() => onDismiss(toast.id), 220)
   }, [onDismiss, toast.id])
 
-  const { offset: dragOffset, phase, swipeHandlers, beginExitRight } = useNotificationSwipe({
+  const {
+    offset: dragOffset,
+    phase,
+    pressureRatio,
+    transitionStyle,
+    swipeHandlers,
+    bindSwipeSurface,
+    beginExitRight,
+  } = useNotificationSwipe({
     mode: 'toast',
-    allowLeftReveal: false,
     onDismissRight: finishDismiss,
   })
+  const toastRef = useRef<HTMLDivElement | null>(null)
+  const setToastNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      toastRef.current = node
+      bindSwipeSurface(node)
+    },
+    [bindSwipeSurface],
+  )
 
   const animateDismiss = () => {
     beginExitRight()
     finishDismiss()
   }
 
+  const motionClass =
+    phase === 'following' ? styles.following : phase === 'snapping' ? styles.snapping : ''
+  const swipeOpacity = dragOffset > 0 ? Math.max(0.65, 1 - pressureRatio * 0.35) : 1
+  const swipeScale = dragOffset > 0 ? 1 - pressureRatio * 0.03 : 1
+  const showPressureHint = pressureRatio > 0.3
+
   return (
     <div
-      className={`${styles.toast} ${phase === 'exiting-right' ? styles.dismissing : ''}`}
-      style={{ transform: `translateX(${dragOffset}px)` }}
+      ref={setToastNode}
+      className={`${styles.toast} ${motionClass} ${phase === 'exiting-right' ? styles.dismissing : ''}`}
+      style={{
+        transform: `translateX(${dragOffset}px) scale(${swipeScale})`,
+        opacity: swipeOpacity,
+        ...transitionStyle,
+      }}
       role="status"
       data-toast-type={toast.type}
       data-swipe-surface
@@ -65,6 +91,15 @@ export default function Toast({ toast, onDismiss }: Props) {
     >
       <IconComponent className={styles.icon} size={14} strokeWidth={1.75} aria-hidden />
       <span className={styles.message}>{toast.message}</span>
+      {showPressureHint ? (
+        <div
+          className={styles.pressureHint}
+          aria-hidden
+          style={{ opacity: (pressureRatio - 0.3) / 0.7 }}
+        >
+          <ChevronRight size={12} strokeWidth={2} />
+        </div>
+      ) : null}
       <button
         type="button"
         className={styles.dismiss}

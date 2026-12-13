@@ -717,6 +717,77 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("setLastActiveChatSession", projectId, sessionId);
   }
 
+  getSessionWorkspacePrefs(
+    projectId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return this.invoke("getSessionWorkspacePrefs", projectId);
+  }
+
+  setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<import("../../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return this.invoke("setSessionWorkspacePrefs", projectId, prefs);
+  }
+
+  listSessionWorkspaceDocs(
+    projectId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    return this.invoke("listSessionWorkspaceDocs", projectId);
+  }
+
+  getSessionWorkspaceDoc(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.invoke("getSessionWorkspaceDoc", projectId, graphId);
+  }
+
+  mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: import("../../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.invoke("mutateSessionWorkspace", projectId, graphId, mutation);
+  }
+
+  mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.invoke("mergeSessionWorkspaceGraphs", projectId, fromGraphId, toGraphId);
+  }
+
+  suggestSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePlan> {
+    return this.invoke("suggestSessionWorkspaces", projectId, graphId);
+  }
+
+  applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: import("../../contracts/session-workspace.js").SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.invoke(
+      "applySuggestedSessionWorkspaces",
+      projectId,
+      graphId,
+      plan,
+      acceptedIds,
+    );
+  }
+
+  matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    return this.invoke("matchChatSessionToWorkspace", projectId, sessionId);
+  }
+
   getCurrentWork(projectId: string): Promise<CurrentWorkState> {
     return this.invoke("getCurrentWork", projectId);
   }
