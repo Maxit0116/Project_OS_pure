@@ -105,6 +105,13 @@ export const NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX = 130
  * truly hard-stops, but asymptotically resists travel past this point.
  */
 export const NOTIFICATION_SWIPE_LEFT_MAX_PX = 80
+/**
+ * Furthest visual left travel allowed by the elastic model (`limit * 3`).
+ * Display clipping must stay outside this distance so the card remains fully visible.
+ */
+export const NOTIFICATION_SWIPE_LEFT_TRAVEL_CAP_PX = NOTIFICATION_SWIPE_LEFT_MAX_PX * 3
+/** Paint gutter: travel cap plus shadow/bleed so clipping never crops the card. */
+export const NOTIFICATION_SWIPE_PAINT_GUTTER_PX = NOTIFICATION_SWIPE_LEFT_TRAVEL_CAP_PX + 16
 /** @deprecated Use NOTIFICATION_SWIPE_LEFT_MAX_PX — swipe-left is the rubber-band / snap side. */
 export const NOTIFICATION_SWIPE_RIGHT_MAX_PX = NOTIFICATION_SWIPE_LEFT_MAX_PX
 /** @deprecated Left Clear rail removed — delete via ×. Kept for clamp defaults/tests. */

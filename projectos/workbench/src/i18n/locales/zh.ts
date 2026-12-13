@@ -4583,7 +4583,7 @@ const zh = {
     stackLabel: '活动通知',
     expandStack: '{count} 条 — 展开',
     expandedTitle: '{count} 条通知',
-    collapseStack: '收起',
+    collapseStack: '更少内容',
     empty: '暂无已收起的通知。右滑收起后会出现在这里。',
     clearAll: '全部清除',
     remove: '移除通知',

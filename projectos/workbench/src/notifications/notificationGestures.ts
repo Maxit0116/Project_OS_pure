@@ -8,6 +8,7 @@ import {
   NOTIFICATION_MIN_LINGER_MS,
   NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX,
   NOTIFICATION_SWIPE_LEFT_MAX_PX,
+  NOTIFICATION_SWIPE_LEFT_TRAVEL_CAP_PX,
 } from './notificationCenterTypes'
 
 /**
@@ -17,6 +18,24 @@ import {
 export const NOTIFICATION_GESTURE_SETTLE_MS = 480
 /** Vertical scroll wins unless horizontal delta clearly dominates. */
 export const NOTIFICATION_WHEEL_HORIZONTAL_RATIO = 0.6
+/** Ignore sub-pixel trackpad noise so the card does not shimmer in place. */
+export const NOTIFICATION_SWIPE_NOISE_PX = 0.35
+/**
+ * Opposite-direction micro deltas are treated as noise once a direction is locked.
+ * Intentional reverses still pass as soon as they exceed this threshold.
+ */
+export const NOTIFICATION_SWIPE_REVERSE_NOISE_PX = 1.75
+/** After settle, ignore leftover momentum wheel so the card does not yank back out. */
+export const NOTIFICATION_SWIPE_MOMENTUM_LOCKOUT_MS = 90
+/**
+ * Hold the card still until horizontal intent is clear.
+ * Stops a light swipe from twitching the wrong way on the first noisy pixels.
+ */
+export const NOTIFICATION_SWIPE_COMMIT_PX = 3.5
+/** Cap one follow step so a coalesced flick cannot teleport the card. */
+export const NOTIFICATION_SWIPE_MAX_STEP_PX = 28
+/** Above this speed (~1800 px/s) a short flick is damped instead of overshooting. */
+export const NOTIFICATION_SWIPE_FLICK_VELOCITY = 1.8
 
 /**
  * CSS cubic-bezier for the snap-back spring.
@@ -111,7 +130,48 @@ export function applySwipeDelta(
   const resistance = 1 - Math.tanh(depth / limit) ** 2
   const next = currentVisualOffset + rawDelta * resistance
   // Soft absolute floor — prevents absurd values after extreme continuous left swipes.
-  return Math.max(-(limit * 3), next)
+  // This caps travel only; it is not a display/clip boundary.
+  return Math.max(-NOTIFICATION_SWIPE_LEFT_TRAVEL_CAP_PX, next)
+}
+
+export function roundSwipeOffset(offset: number): number {
+  return Math.round(offset * 100) / 100
+}
+
+export type SwipeDirection = -1 | 0 | 1
+
+/**
+ * Drop trackpad sign noise that would otherwise reverse the card by 1px
+ * at the rubber-band wall or the right travel cap.
+ */
+export function stabilizeSwipeDelta(
+  rawDelta: number,
+  direction: SwipeDirection,
+): { delta: number; direction: SwipeDirection } {
+  const abs = Math.abs(rawDelta)
+  if (abs < NOTIFICATION_SWIPE_NOISE_PX) {
+    return { delta: 0, direction }
+  }
+  const nextDirection: SwipeDirection = rawDelta > 0 ? 1 : -1
+  if (direction !== 0 && nextDirection !== direction && abs < NOTIFICATION_SWIPE_REVERSE_NOISE_PX) {
+    return { delta: 0, direction }
+  }
+  return { delta: rawDelta, direction: nextDirection }
+}
+
+/**
+ * Start a swipe only when the wheel is clearly horizontal.
+ * Once locked, keep consuming pixel wheel events so a noisy diagonal frame
+ * cannot drop motion and then jump on the next accepted event.
+ */
+export function shouldConsumeTrackpadSwipe(
+  event: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode' | 'shiftKey'>,
+  locked: boolean,
+): boolean {
+  if (event.shiftKey) return false
+  if (event.deltaMode !== 0) return false
+  if (locked) return event.deltaX !== 0 || event.deltaY !== 0
+  return isTrackpadHorizontalSwipe(event)
 }
 
 /**
@@ -157,4 +217,77 @@ export function isTrackpadHorizontalSwipe(
 
 export function canGestureDismiss(createdAt: number, now = Date.now()): boolean {
   return now - createdAt >= NOTIFICATION_MIN_LINGER_MS
+}
+
+export type SwipeFollowFilter = {
+  committed: boolean
+  rawTravel: number
+  pending: number
+  lastTs: number | null
+}
+
+export function createSwipeFollowFilter(now: number | null = null): SwipeFollowFilter {
+  return { committed: false, rawTravel: 0, pending: 0, lastTs: now }
+}
+
+/**
+ * Slow / deliberate deltas stay ~1:1. Fast flick bursts are reduced so a light
+ * two-finger swipe cannot throw the card farther than the fingers travelled.
+ */
+export function swipeFollowGain(absDelta: number, dtMs: number): number {
+  const dt = Math.min(32, Math.max(8, dtMs || 16))
+  const velocity = absDelta / dt
+  const over = Math.max(0, velocity - NOTIFICATION_SWIPE_FLICK_VELOCITY)
+  return 1 / (1 + over * 0.85)
+}
+
+function clampFollowStep(value: number): number {
+  if (value > NOTIFICATION_SWIPE_MAX_STEP_PX) return NOTIFICATION_SWIPE_MAX_STEP_PX
+  if (value < -NOTIFICATION_SWIPE_MAX_STEP_PX) return -NOTIFICATION_SWIPE_MAX_STEP_PX
+  return value
+}
+
+/**
+ * Shape one stabilized trackpad delta for live follow.
+ * - Ignore travel until COMMIT so direction matches the actual short swipe
+ * - Damp high-velocity bursts
+ * - Bank leftover above MAX_STEP for the next live wheel event only.
+ *   After release, leftover must be discarded so the card snaps from the
+ *   actual end position instead of catching up first.
+ */
+export function shapeSwipeFollowDelta(
+  filter: SwipeFollowFilter,
+  stabilizedDelta: number,
+  now: number,
+): { delta: number; filter: SwipeFollowFilter } {
+  const next: SwipeFollowFilter = { ...filter }
+  const dt = next.lastTs == null ? 16 : now - next.lastTs
+  next.lastTs = now
+
+  if (!next.committed) {
+    next.rawTravel += stabilizedDelta
+    if (Math.abs(next.rawTravel) < NOTIFICATION_SWIPE_COMMIT_PX) {
+      return { delta: 0, filter: next }
+    }
+    next.committed = true
+    const sign = next.rawTravel > 0 ? 1 : -1
+    const overflow = next.rawTravel - sign * NOTIFICATION_SWIPE_COMMIT_PX
+    next.pending = overflow * swipeFollowGain(Math.abs(next.rawTravel), dt)
+  } else if (stabilizedDelta !== 0) {
+    next.rawTravel += stabilizedDelta
+    next.pending += stabilizedDelta * swipeFollowGain(Math.abs(stabilizedDelta), dt)
+  }
+
+  if (next.pending === 0) return { delta: 0, filter: next }
+
+  const step = clampFollowStep(next.pending)
+  next.pending -= step
+  if (Math.abs(next.pending) < 0.01) next.pending = 0
+  return { delta: step, filter: next }
+}
+
+/** Drop unapplied follow remainder so release cannot invent extra travel. */
+export function discardSwipeFollowPending(filter: SwipeFollowFilter): SwipeFollowFilter {
+  if (filter.pending === 0) return filter
+  return { ...filter, pending: 0 }
 }

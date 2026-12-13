@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import {
+  NOTIFICATION_SWIPE_LEFT_TRAVEL_CAP_PX,
+  NOTIFICATION_SWIPE_PAINT_GUTTER_PX,
+} from './notificationCenterTypes'
+import {
   applySwipeDelta,
   canGestureDismiss,
   clampSwipeOffset,
   elasticLeft,
   isTrackpadHorizontalSwipe,
   offsetDeltaFromTrackpadSwipe,
+  createSwipeFollowFilter,
+  discardSwipeFollowPending,
   settleSwipeOffset,
+  shapeSwipeFollowDelta,
+  shouldConsumeTrackpadSwipe,
+  stabilizeSwipeDelta,
+  swipeFollowGain,
   swipePressureRatio,
 } from './notificationGestures'
 
@@ -88,6 +98,11 @@ describe('notificationGestures', () => {
       expect(result).toBeLessThan(-160)
     })
 
+    it('caps left travel without shrinking the rubber-band range', () => {
+      expect(applySwipeDelta(-400, -239.9, 'toast')).toBe(-NOTIFICATION_SWIPE_LEFT_TRAVEL_CAP_PX)
+      expect(NOTIFICATION_SWIPE_PAINT_GUTTER_PX).toBeGreaterThan(NOTIFICATION_SWIPE_LEFT_TRAVEL_CAP_PX)
+    })
+
     it('monotonically increasing resistance — deeper = more compressed', () => {
       const d0 = applySwipeDelta(-10, 0, 'toast') - 0           // delta near 0
       const d40 = applySwipeDelta(-10, -40, 'toast') - (-40)   // delta at depth 40
@@ -100,6 +115,19 @@ describe('notificationGestures', () => {
       expect(Math.abs(d0)).toBeGreaterThan(Math.abs(d40))
       expect(Math.abs(d40)).toBeGreaterThan(Math.abs(d80))
     })
+  })
+
+  it('drops reverse micro-deltas so the card does not jitter at the rubber-band wall', () => {
+    expect(stabilizeSwipeDelta(0.2, 0)).toEqual({ delta: 0, direction: 0 })
+    expect(stabilizeSwipeDelta(-8, 0)).toEqual({ delta: -8, direction: -1 })
+    expect(stabilizeSwipeDelta(1.2, -1)).toEqual({ delta: 0, direction: -1 })
+    expect(stabilizeSwipeDelta(3, -1)).toEqual({ delta: 3, direction: 1 })
+  })
+
+  it('keeps consuming a locked horizontal swipe even if one frame is diagonal', () => {
+    const noisy = { deltaX: 4, deltaY: 12, deltaMode: 0, shiftKey: false }
+    expect(shouldConsumeTrackpadSwipe(noisy, false)).toBe(false)
+    expect(shouldConsumeTrackpadSwipe(noisy, true)).toBe(true)
   })
 
   it('accepts pixel horizontal trackpad swipes and rejects mouse/shift wheel', () => {
@@ -115,6 +143,66 @@ describe('notificationGestures', () => {
     expect(
       isTrackpadHorizontalSwipe({ deltaX: 40, deltaY: 0, deltaMode: 0, shiftKey: true }),
     ).toBe(false)
+  })
+
+  describe('shapeSwipeFollowDelta — short swipe stays proportional', () => {
+    it('holds the card still until horizontal intent is committed', () => {
+      const first = shapeSwipeFollowDelta(createSwipeFollowFilter(0), 1.4, 16)
+      expect(first.delta).toBe(0)
+      expect(first.filter.committed).toBe(false)
+      const second = shapeSwipeFollowDelta(first.filter, 1.2, 32)
+      expect(second.delta).toBe(0)
+      expect(second.filter.committed).toBe(false)
+    })
+
+    it('a light committed swipe only moves the overflow past the slop', () => {
+      const shaped = shapeSwipeFollowDelta(createSwipeFollowFilter(0), -8, 16)
+      expect(shaped.filter.committed).toBe(true)
+      expect(shaped.delta).toBeCloseTo(-4.5, 5)
+    })
+
+    it('keeps a slow deliberate long swipe nearly 1:1 after commit', () => {
+      let filter = createSwipeFollowFilter(0)
+      let visual = 0
+      let now = 0
+      for (let i = 0; i < 20; i += 1) {
+        now += 16
+        const shaped = shapeSwipeFollowDelta(filter, 6, now)
+        filter = shaped.filter
+        visual += shaped.delta
+      }
+      // 20 * 6 = 120 raw; minus 3.5 slop; slow gain stays 1
+      expect(visual).toBeCloseTo(116.5, 5)
+    })
+
+    it('damps a high-velocity flick so the card does not overshoot the fingers', () => {
+      expect(swipeFollowGain(6, 16)).toBe(1)
+      expect(swipeFollowGain(40, 16)).toBeLessThan(0.75)
+      const shaped = shapeSwipeFollowDelta(createSwipeFollowFilter(0), 40, 16)
+      expect(shaped.delta).toBeLessThan(28)
+      expect(shaped.delta).toBeGreaterThan(8)
+    })
+
+    it('banks overflow above the per-step cap instead of jumping in one frame', () => {
+      let filter = createSwipeFollowFilter(0)
+      filter = shapeSwipeFollowDelta(filter, 6, 16).filter
+      const shaped = shapeSwipeFollowDelta(filter, 40, 48)
+      expect(Math.abs(shaped.delta)).toBeLessThanOrEqual(28)
+      expect(shaped.filter.pending).not.toBe(0)
+      const drained = shapeSwipeFollowDelta(shaped.filter, 0, 64)
+      expect(Math.abs(drained.delta)).toBeGreaterThan(0)
+    })
+
+    it('discards leftover follow travel so release can snap from the end position', () => {
+      let filter = createSwipeFollowFilter(0)
+      filter = shapeSwipeFollowDelta(filter, 6, 16).filter
+      const shaped = shapeSwipeFollowDelta(filter, 40, 48)
+      expect(shaped.filter.pending).not.toBe(0)
+      const frozen = discardSwipeFollowPending(shaped.filter)
+      expect(frozen.pending).toBe(0)
+      const afterRelease = shapeSwipeFollowDelta(frozen, 0, 64)
+      expect(afterRelease.delta).toBe(0)
+    })
   })
 
   it('enforces a short post-appear gesture guard', () => {

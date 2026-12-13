@@ -1,4 +1,6 @@
+import { useRef } from 'react'
 import { useI18n } from '../../i18n'
+import { useNotificationStackMotion } from '../../hooks/useNotificationStackMotion'
 import {
   NOTIFICATION_DEV_SAMPLE_RUN_ID,
   NOTIFICATION_STACK_MAX_HEIGHT_PX,
@@ -35,9 +37,15 @@ export default function NotificationTypeStack({ bucket, mode = 'instant' }: Prop
   const beginFirstPrinciplesFromVision = useWorkbenchStore((s) => s.beginFirstPrinciplesFromVision)
   const setAskSubMode = useWorkbenchStore((s) => s.setAskSubMode)
   const dismissFirstPrinciplesSuggest = useWorkbenchStore((s) => s.dismissFirstPrinciplesSuggest)
+  const motionRootRef = useRef<HTMLDivElement>(null)
 
   const { active, archived, group } = bucket
   const items = mode === 'storage' ? archived : active
+  const { layoutExpanded, motion, animating } = useNotificationStackMotion({
+    expanded,
+    itemCount: items.length,
+    rootRef: motionRootRef,
+  })
   if (items.length === 0) return null
 
   const handleActivate = (id: string) => {
@@ -61,8 +69,10 @@ export default function NotificationTypeStack({ bucket, mode = 'instant' }: Prop
     dismissFirstPrinciplesSuggest()
   }
 
-  const collapsed = !expanded && items.length > 1
-  const visible = collapsed ? items.slice(0, 3) : items
+  const collapsed = !layoutExpanded && items.length > 1
+  // Keep tucked cards mounted while collapsing so they can slide back into the pile.
+  const visible = collapsed && motion !== 'collapsing' ? items.slice(0, 3) : items
+  const showExpandedChrome = layoutExpanded || motion === 'expanding'
 
   return (
     <section className={styles.typeStack} aria-label={ts(groupLabelKey(group))}>
@@ -76,26 +86,53 @@ export default function NotificationTypeStack({ bucket, mode = 'instant' }: Prop
         {items.length > 1 ? (
           <button
             type="button"
-            className={styles.collapseBtn}
+            className={`${styles.collapseBtn} ${showExpandedChrome ? styles.collapseBtnExpanded : ''}`}
+            aria-expanded={expanded}
+            disabled={animating}
             onClick={() => setGroupExpanded(group, !expanded)}
           >
-            {expanded
+            {showExpandedChrome
               ? ts('notificationCenter.collapseStack')
               : ts('notificationCenter.expandStack', { count: items.length })}
           </button>
         ) : null}
       </div>
 
-      {collapsed ? (
-        <div className={styles.stack} style={{ minHeight: 88 + Math.min(items.length - 1, 2) * 10 }}>
+      <div
+        className={
+          collapsed
+            ? undefined
+            : `${styles.expanded} ${animating ? styles.expandedAnimating : ''}`
+        }
+        style={
+          collapsed ? undefined : { maxHeight: animating ? undefined : NOTIFICATION_STACK_MAX_HEIGHT_PX }
+        }
+      >
+        <div
+          ref={motionRootRef}
+          className={`${collapsed ? `${styles.stack} ${styles.collapsedStack}` : styles.expandedList} ${
+            styles.stackMotion
+          } ${animating ? styles.stackMotionActive : ''}`}
+          data-peek={collapsed ? Math.min(items.length - 1, 2) : undefined}
+          onClick={
+            collapsed
+              ? () => {
+                  if (!animating) setGroupExpanded(group, true)
+                }
+              : undefined
+          }
+        >
           {visible.map((notification, index) => (
             <NotificationCard
               key={notification.id}
               notification={notification}
-              stacked
-              stackIndex={index}
+              stacked={collapsed}
+              stackIndex={collapsed ? Math.min(index, 2) : 0}
               muted={mode === 'storage'}
-              onExpandStack={() => setGroupExpanded(group, true)}
+              stackAnimating={animating}
+              onExpandStack={() => {
+                if (!animating) setGroupExpanded(group, true)
+              }}
               onActivate={handleActivate}
               onArchive={archiveNotification}
               onDelete={() => removeNotification(notification.id)}
@@ -105,25 +142,7 @@ export default function NotificationTypeStack({ bucket, mode = 'instant' }: Prop
             />
           ))}
         </div>
-      ) : (
-        <div className={styles.expanded} style={{ maxHeight: NOTIFICATION_STACK_MAX_HEIGHT_PX }}>
-          <div className={styles.expandedList}>
-            {visible.map((notification) => (
-              <NotificationCard
-                key={notification.id}
-                notification={notification}
-                muted={mode === 'storage'}
-                onActivate={handleActivate}
-                onArchive={archiveNotification}
-                onDelete={() => removeNotification(notification.id)}
-                onIgnore={
-                  notification.kind === 'first_principles_suggest' ? handleIgnore : undefined
-                }
-              />
-            ))}
-          </div>
-        </div>
-      )}
+      </div>
     </section>
   )
 }

@@ -1,4 +1,4 @@
-import { useCallback, useRef, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { Bell, ChevronRight, FileDiff, Lightbulb, MessageSquareWarning, X } from 'lucide-react'
 import { useNotificationSwipe } from '../../hooks/useNotificationSwipe'
 import { useI18n } from '../../i18n'
@@ -12,6 +12,8 @@ interface Props {
   stacked?: boolean
   stackIndex?: number
   muted?: boolean
+  /** Shared expand/collapse FLIP is running; swipe stays paused. */
+  stackAnimating?: boolean
   /** Collapsed pile: primary click expands the typed stack (Mac). */
   onExpandStack?: () => void
   onActivate: (id: string) => void
@@ -44,6 +46,7 @@ export default function NotificationCard({
   stacked = false,
   stackIndex = 0,
   muted = false,
+  stackAnimating = false,
   onExpandStack,
   onActivate,
   onArchive,
@@ -54,6 +57,7 @@ export default function NotificationCard({
   const pauseAutoDismiss = useNotificationCenterStore((s) => s.pauseAutoDismiss)
   const resumeAutoDismiss = useNotificationCenterStore((s) => s.resumeAutoDismiss)
   const shellRef = useRef<HTMLDivElement>(null)
+  const [entered, setEntered] = useState(false)
   const Icon = iconFor(notification)
   const interactive = !stacked || stackIndex === 0
   const isFpSuggest = notification.kind === 'first_principles_suggest'
@@ -79,8 +83,12 @@ export default function NotificationCard({
     swipeHandlers,
   } = useNotificationSwipe({
     mode: 'stack',
-    enabled: interactive,
+    enabled: interactive && !stackAnimating,
     canDismissRight: muted ? true : canSwipeShelve,
+    followTransform: (next) =>
+      stacked
+        ? `translateY(${stackIndex * 10}px) scale(${1 - stackIndex * 0.04}) translateX(${next}px)`
+        : `translateX(${next}px)`,
     onDismissRight: () => {
       // Archived/muted cards: right-swipe clears. Active: shelve into storage.
       if (muted || notification.status === 'archived') finishDelete()
@@ -93,6 +101,15 @@ export default function NotificationCard({
     },
     [bindSwipeSurface],
   )
+
+  useEffect(() => {
+    if (phase !== 'idle') setEntered(true)
+  }, [phase])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setEntered(true), 240)
+    return () => window.clearTimeout(timer)
+  }, [])
 
   const deleteViaButton = useCallback(() => {
     beginExitLeft()
@@ -154,8 +171,6 @@ export default function NotificationCard({
       : dragOffset > 0
         ? Math.max(0.65, 1 - pressureRatio * 0.35)
         : 1
-  const swipeScale =
-    !stacked && !muted && dragOffset > 0 ? 1 - pressureRatio * 0.03 : 1
 
   // The pressure hint is always in the DOM (position: absolute — no layout impact).
   // We control visibility via opacity only, eliminating DOM insertion mid-drag jank.
@@ -165,23 +180,33 @@ export default function NotificationCard({
   return (
     <div
       ref={shellRef}
-      className={`${styles.cardShell} ${stacked ? styles.stackedCard : ''} ${
-        muted ? styles.mutedCard : ''
-      } ${phase === 'following' || phase === 'snapping' || exitClass ? styles.swiping : ''}`}
+      className={`${styles.cardShell} ${
+        stacked ? (stackIndex === 0 ? styles.stackedFront : styles.stackedBehind) : ''
+      } ${muted ? styles.mutedCard : ''} ${
+        phase === 'following' || phase === 'snapping' || exitClass ? styles.swiping : ''
+      } ${stackAnimating ? styles.stackAnimating : ''}`}
       style={{
         zIndex: Math.max(1, 20 - stackIndex),
       }}
+      data-stack-flip={notification.id}
       onPointerEnter={handleHoverPause}
       onPointerLeave={handleHoverResume}
       onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        if (!stacked || stackAnimating || !onExpandStack) return
+        const target = event.target as HTMLElement
+        if (target.closest('[data-no-swipe]')) return
+        if (interactive && shouldIgnoreClick()) return
+        onExpandStack()
+      }}
       data-notification-surface=""
     >
       <div
         ref={interactive ? setCardNode : undefined}
-        className={`${styles.card} ${motionClass} ${exitClass}`}
+        className={`${styles.card} ${entered ? styles.entered : ''} ${motionClass} ${exitClass}`}
         style={{
-          transform: `${stackTransform} scale(${swipeScale})`,
+          transform: stackTransform,
           opacity: stacked
             ? Math.max(0.55, 1 - stackIndex * 0.18)
             : muted
@@ -191,6 +216,10 @@ export default function NotificationCard({
         }}
         role="status"
         data-swipe-surface
+        onAnimationEnd={(event) => {
+          if (event.target !== event.currentTarget) return
+          setEntered(true)
+        }}
         {...(interactive ? swipeHandlers : {})}
         {...(interactive
           ? {
@@ -227,13 +256,17 @@ export default function NotificationCard({
 
         {isFpSuggest && !muted ? (
           <div className={styles.suggestBody}>
-            <div className={styles.suggestCopy}>
+            <button
+              type="button"
+              className={styles.suggestCopy}
+              onClick={handlePrimaryClick}
+            >
               <Icon className={styles.icon} size={14} strokeWidth={1.75} aria-hidden />
               <div className={styles.text}>
                 <span className={styles.title}>{notification.title}</span>
                 <span className={styles.body}>{notification.body}</span>
               </div>
-            </div>
+            </button>
             <div className={styles.suggestActions}>
               <button
                 type="button"

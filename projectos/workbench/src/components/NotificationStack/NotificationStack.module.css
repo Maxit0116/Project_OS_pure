@@ -1,7 +1,7 @@
 /* Shared top-right rail (NotificationHost) — above AI Chat sidebar. */
 .host {
-  /* Left gutter keeps the rubber-band swipe visible after overflow-x is clipped. */
-  --notify-swipe-gutter: 96px;
+  /* Paint gutter covers the full left travel cap so overflow clip never crops the card. */
+  --notify-swipe-gutter: 256px;
   position: fixed;
   top: 52px;
   right: var(--space-lg);
@@ -68,10 +68,51 @@
   position: relative;
 }
 
+.collapsedStack {
+  cursor: pointer;
+}
+
+.stackMotion {
+  position: relative;
+}
+
+.stackMotionActive {
+  overflow: visible;
+}
+
+/* Keep tucked cards at their own height while the pile height animates. */
+.stackMotionActive .stackedBehind,
+.stackMotionActive .stackedBehind .card {
+  height: auto;
+}
+
+.stackAnimating {
+  transition: none;
+}
+
+.stackAnimating .card {
+  transition: none;
+}
+
+.expandedAnimating,
+.expandedAnimating .expandedList {
+  overflow: visible;
+  max-height: none;
+}
+
+/* Reserve the Mac peek so the next typed stack does not cover the plates. */
+.stack[data-peek='1'] {
+  margin-bottom: 10px;
+}
+
+.stack[data-peek='2'] {
+  margin-bottom: 20px;
+}
+
 .cardShell {
   position: relative;
   width: 100%;
-  overflow: hidden;
+  overflow: visible;
   border-radius: 6px;
   isolation: isolate;
 }
@@ -81,11 +122,22 @@
   z-index: 3;
 }
 
-.stackedCard {
+.stackedFront {
+  position: relative;
+  z-index: 20;
+}
+
+.stackedBehind {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
+  height: 100%;
+  pointer-events: auto;
+}
+
+.stackedBehind .card {
+  height: 100%;
 }
 
 .mutedCard .card {
@@ -184,6 +236,15 @@
   animation: notifyEnter 220ms var(--ease-out);
 }
 
+/* Enter animation must run once. Re-applying it after snap-back looks like a refresh. */
+.entered,
+.following,
+.snapping,
+.archiving,
+.deleting {
+  animation: none;
+}
+
 .card:active {
   cursor: grabbing;
 }
@@ -252,6 +313,7 @@
 }
 
 .archiving {
+  animation: none;
   opacity: 0 !important;
   transform: translateX(120%) !important;
   transition:
@@ -260,6 +322,7 @@
 }
 
 .deleting {
+  animation: none;
   opacity: 0 !important;
   transform: translateX(0) scale(0.97) !important;
   transition:
@@ -337,6 +400,19 @@
   align-items: flex-start;
   gap: 10px;
   min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.suggestCopy:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+  border-radius: 4px;
 }
 
 .suggestActions {
@@ -397,12 +473,31 @@
   color: var(--tech-text-primary);
 }
 
+.collapseBtnExpanded {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  line-height: 1.3;
+}
+
+.collapseBtnExpanded:hover {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.collapseBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
 .expanded {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  width: calc(100% + var(--notify-swipe-gutter, 96px));
-  margin-left: calc(-1 * var(--notify-swipe-gutter, 96px));
+  width: calc(100% + var(--notify-swipe-gutter, 256px));
+  margin-left: calc(-1 * var(--notify-swipe-gutter, 256px));
   overflow-x: clip;
   overflow-y: visible;
 }
@@ -410,10 +505,10 @@
 .expandedList {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
   width: 100%;
-  padding-left: var(--notify-swipe-gutter, 96px);
+  padding-left: var(--notify-swipe-gutter, 256px);
   padding-bottom: 2px;
   overflow-x: clip;
   overflow-y: auto;
@@ -442,7 +537,9 @@
   .archiving,
   .deleting,
   .clearButton,
-  .closeButton {
+  .closeButton,
+  .stackMotion,
+  .stackAnimating {
     transition: none;
     animation: none;
   }

@@ -36,6 +36,13 @@
   overscroll-behavior: none;
 }
 
+.entered,
+.following,
+.snapping,
+.dismissing {
+  animation: none;
+}
+
 .toast:active {
   cursor: grabbing;
 }

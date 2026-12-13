@@ -4654,7 +4654,7 @@ const en = {
     stackLabel: 'Active notifications',
     expandStack: '{count} — expand',
     expandedTitle: '{count} notifications',
-    collapseStack: 'Collapse',
+    collapseStack: 'Show less',
     empty: 'No dismissed notifications yet. Swipe right to shelve them here.',
     clearAll: 'Clear all',
     remove: 'Remove notification',
