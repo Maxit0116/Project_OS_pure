@@ -11,13 +11,52 @@ import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import BrowserPanel from './BrowserPanel'
+import BrowserSidebar from './BrowserSidebar'
 import styles from './BrowserOverlay.module.css'
 
 /**
+ * Browser overlay chrome + inside-left sidebar + panel.
+ * Exported for markup tests without desktop / mount gates.
+ */
+export function BrowserOverlayContent({ onClose }: { onClose: () => void }) {
+  const { ts } = useI18n()
+
+  return (
+    <div className={styles.body}>
+      <header className={headerStyles.chrome} data-graph-overlay-chrome="">
+        <GraphOverlayHeaderTitle label={ts('centerTabs.browser')}>
+          <Globe size={16} aria-hidden />
+          <h2 className={styles.title}>{ts('centerTabs.browser')}</h2>
+        </GraphOverlayHeaderTitle>
+        <div className={headerStyles.trailing}>
+          <button
+            type="button"
+            className={styles.closeButton}
+            aria-label={ts('common.close')}
+            title={ts('common.close')}
+            onClick={onClose}
+          >
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+      </header>
+      <div className={styles.content}>
+        <aside className={styles.sidebarRail} aria-label={ts('browser.sidebar.title')}>
+          <BrowserSidebar />
+        </aside>
+        <div className={styles.main}>
+          <BrowserPanel />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
  * Browser is a center floating overlay, mutually exclusive with the other
- * canvas overlays. BrowserPanel stays mounted after the first open so closing
- * and reopening does not reload the page. The left-panel sidebar is unchanged
- * in this step; a later agent moves it into this overlay.
+ * canvas overlays. BrowserPanel (and its sidebar) stay mounted after the first
+ * open so closing and reopening does not reload the page. The workbench left
+ * panel keeps the center-tab sidebar — BrowserSidebar lives inside this overlay.
  */
 export default function BrowserOverlay() {
   const open = useChatSessionStore((s) => s.canvasOverlay === 'browser')
@@ -76,26 +115,7 @@ export default function BrowserOverlay() {
         resizing={panelResizing}
         label={ts('centerTabs.browser')}
       >
-        <div className={styles.body}>
-          <header className={headerStyles.chrome} data-graph-overlay-chrome="">
-            <GraphOverlayHeaderTitle label={ts('centerTabs.browser')}>
-              <Globe size={16} aria-hidden />
-              <h2 className={styles.title}>{ts('centerTabs.browser')}</h2>
-            </GraphOverlayHeaderTitle>
-            <div className={headerStyles.trailing}>
-              <button
-                type="button"
-                className={styles.closeButton}
-                aria-label={ts('common.close')}
-                title={ts('common.close')}
-                onClick={() => setBrowserOverlayOpen(false)}
-              >
-                <X size={16} aria-hidden />
-              </button>
-            </div>
-          </header>
-          <BrowserPanel />
-        </div>
+        <BrowserOverlayContent onClose={() => setBrowserOverlayOpen(false)} />
       </GraphOverlayFrame>
     </div>
   )

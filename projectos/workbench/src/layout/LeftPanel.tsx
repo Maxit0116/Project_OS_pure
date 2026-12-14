@@ -1,12 +1,10 @@
 import { type AnimationEvent, useEffect, useRef } from 'react'
-import { useChatSessionStore } from '../state/chatSessionStore'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useI18n } from '../i18n'
 import SemanticFileTree from '../components/SemanticFileTree/SemanticFileTree'
 import DirectoryTree from '../components/SemanticFileTree/DirectoryTree'
 import CaptureMiscSidebar from '../components/SpatialCaptures/CaptureMiscSidebar'
 import FunctionMapNodeDetailSidebar from '../components/FunctionMap/FunctionMapNodeDetailSidebar'
-import BrowserSidebar from '../components/Browser/BrowserSidebar'
 import TabBar from '../components/ui/TabBar'
 import Button from '../components/ui/Button'
 import { GlassPanelShell } from '../components/Glass'
@@ -46,9 +44,6 @@ export default function LeftPanel({
   const timelineExpanded = useWorkbenchStore((s) => s.timelineExpanded)
   const setOutlineExpanded = useWorkbenchStore((s) => s.setOutlineExpanded)
   const setTimelineExpanded = useWorkbenchStore((s) => s.setTimelineExpanded)
-  // Browser sidebar stays in this panel while the Browser overlay is active.
-  // A later step moves <BrowserSidebar> into the overlay; leave it mounted here.
-  const showBrowserSidebar = useChatSessionStore((s) => s.canvasOverlay === 'browser')
   const { ts } = useI18n()
 
   const activeEditorFile = getActiveEditorFilePath({
@@ -83,13 +78,11 @@ export default function LeftPanel({
         ? ''
         : 'glass-slide-left'
 
-  const zone = showBrowserSidebar
-    ? 'browser-sidebar'
-    : showCaptureMisc
-      ? 'capture-misc'
-      : showMapNodeDetail
-        ? 'map-node-detail'
-        : 'file-tree'
+  const zone = showCaptureMisc
+    ? 'capture-misc'
+    : showMapNodeDetail
+      ? 'map-node-detail'
+      : 'file-tree'
 
   const panel = (
     <aside
@@ -99,23 +92,7 @@ export default function LeftPanel({
       onAnimationEnd={shellMotion ? undefined : onMotionEnd}
     >
       <div className={styles.inner}>
-        {showBrowserSidebar ? (
-          <>
-            <div className={styles.header}>
-              <div className={styles.headerTop}>
-                <span className={styles.title}>{ts('browser.sidebar.title')}</span>
-                {drawer && onClose && (
-                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
-                    ×
-                  </Button>
-                )}
-              </div>
-            </div>
-            <div className={styles.body}>
-              <BrowserSidebar />
-            </div>
-          </>
-        ) : showCaptureMisc ? (
+        {showCaptureMisc ? (
           <>
             <div className={styles.header}>
               <div className={styles.headerTop}>
