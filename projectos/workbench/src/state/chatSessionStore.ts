@@ -18,7 +18,7 @@ import {
   withSessionGraphHeadProjection,
 } from '@contracts/index'
 import { create } from 'zustand'
-import { resolveClientMode } from '../data/clientMode'
+import { isDesktopApp, resolveClientMode } from '../data/clientMode'
 import {
   createSampleChatSessionFixtures,
   sampleActiveSessionId,
@@ -41,6 +41,7 @@ import {
 } from './sessionPendingConfirmation'
 import {
   clearLeftPanelOverlaySnapshot,
+  graphTabVisibility,
   syncLeftPanelWithOverlayTransition,
 } from './overlaySidebarFocus'
 
@@ -54,6 +55,7 @@ export type CanvasOverlay =
   | 'none'
   | 'session'
   | 'loop'
+  | 'browser'
   | 'spatial'
   | 'agent-flow'
   | 'github'
@@ -180,9 +182,18 @@ interface ChatSessionStore {
   activeSessionId: string | null
   historyOpen: boolean
   canvasOverlay: CanvasOverlay
-  /** Derived: canvasOverlay === 'session' (kept for existing callers). */
+  /**
+   * Sessions center tab is current and no floating overlay covers it.
+   * Kept for existing callers; no longer `canvasOverlay === 'session'`.
+   */
   sessionGraphOpen: boolean
+  /**
+   * Organization center tab is current and no floating overlay covers it.
+   * The tab temporarily embeds the Loop graph.
+   */
   loopGraphOpen: boolean
+  /** Derived: canvasOverlay === 'browser'. Desktop-only surface. */
+  browserOverlayOpen: boolean
   spatialCaptureOpen: boolean
   agentFlowOpen: boolean
   githubGraphOpen: boolean
@@ -236,6 +247,8 @@ interface ChatSessionStore {
   toggleSessionGraph: () => void
   setLoopGraphOpen: (open: boolean) => void
   toggleLoopGraph: () => void
+  setBrowserOverlayOpen: (open: boolean) => void
+  toggleBrowserOverlay: () => void
   setSpatialCaptureOpen: (open: boolean) => void
   toggleSpatialCapture: () => void
   setAgentFlowOpen: (open: boolean) => void
@@ -509,8 +522,7 @@ function applySessionToWorkbench(record: ChatSessionRecord): void {
 function overlayState(overlay: CanvasOverlay) {
   return {
     canvasOverlay: overlay,
-    sessionGraphOpen: overlay === 'session',
-    loopGraphOpen: overlay === 'loop',
+    browserOverlayOpen: overlay === 'browser',
     spatialCaptureOpen: overlay === 'spatial',
     agentFlowOpen: overlay === 'agent-flow',
     githubGraphOpen: overlay === 'github',
@@ -560,6 +572,10 @@ function setCanvasOverlayState(
   set(extra ? { ...overlayState(overlay), ...extra } : overlayState(overlay))
   closeSettingsUnlessOverlay(overlay)
   syncLeftPanelWithOverlayTransition(previous, overlay, leftPanelApiForOverlayFocus())
+  // Organization / Sessions stay mounted in the center tab and hide while a
+  // floating overlay (including Browser) covers them.
+  const centerTab = useWorkbenchStore.getState().centerTab
+  set(graphTabVisibility(centerTab, overlay))
 }
 
 export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
@@ -568,6 +584,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   activeSessionId: null,
   historyOpen: false,
   ...overlayState('none'),
+  sessionGraphOpen: false,
+  loopGraphOpen: false,
   githubGraphRefreshNonce: 0,
   githubGraphFocusBranch: null,
   githubGraphFocusPrNumber: null,
@@ -744,23 +762,68 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   toggleHistory: () => set((state) => ({ historyOpen: !state.historyOpen })),
 
   setCanvasOverlay: (overlay) => {
+    // Legacy overlay ids now land on center tabs. Do not open a floating card.
+    if (overlay === 'session') {
+      useWorkbenchStore.getState().setCenterTab('sessions')
+      return
+    }
+    if (overlay === 'loop') {
+      useWorkbenchStore.getState().setCenterTab('organization')
+      return
+    }
     setCanvasOverlayState(set, overlay)
   },
 
   setSessionGraphOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'session' : 'none')
+    const wb = useWorkbenchStore.getState()
+    if (open) {
+      wb.setCenterTab('sessions')
+      return
+    }
+    if (wb.centerTab === 'sessions') {
+      wb.setCenterTab('function-map')
+      return
+    }
+    set({ sessionGraphOpen: false })
   },
 
   toggleSessionGraph: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'session' ? 'none' : 'session')
+    const wb = useWorkbenchStore.getState()
+    const showing = wb.centerTab === 'sessions' && get().canvasOverlay === 'none'
+    wb.setCenterTab(showing ? 'function-map' : 'sessions')
   },
 
   setLoopGraphOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'loop' : 'none')
+    const wb = useWorkbenchStore.getState()
+    if (open) {
+      wb.setCenterTab('organization')
+      return
+    }
+    if (wb.centerTab === 'organization') {
+      wb.setCenterTab('function-map')
+      return
+    }
+    set({ loopGraphOpen: false })
   },
 
   toggleLoopGraph: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'loop' ? 'none' : 'loop')
+    const wb = useWorkbenchStore.getState()
+    const showing = wb.centerTab === 'organization' && get().canvasOverlay === 'none'
+    wb.setCenterTab(showing ? 'function-map' : 'organization')
+  },
+
+  setBrowserOverlayOpen: (open) => {
+    if (open) {
+      if (!isDesktopApp()) return
+      setCanvasOverlayState(set, 'browser')
+      return
+    }
+    if (get().canvasOverlay === 'browser') setCanvasOverlayState(set, 'none')
+  },
+
+  toggleBrowserOverlay: () => {
+    if (!isDesktopApp()) return
+    setCanvasOverlayState(set, get().canvasOverlay === 'browser' ? 'none' : 'browser')
   },
 
   setGithubGraphOpen: (open) => {

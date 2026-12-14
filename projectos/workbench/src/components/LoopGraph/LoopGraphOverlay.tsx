@@ -31,7 +31,6 @@ import {
   oppositeLoopWorkGroupPort,
   pickNodesInMarquee,
   resizeRectFromEdge,
-  sessionGraphShieldCssInsets,
   type AgentDefinition,
   type IntentEdgePort,
   type IntentGraph,
@@ -57,7 +56,6 @@ import {
   X,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
-import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import {
   useLoopGraphStore,
@@ -67,7 +65,6 @@ import {
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import AgentPicker from '../AgentWorkforce/AgentPicker'
 import { openMarketplaceTalentLibrary } from '../Marketplace/openMarketplaceTalentLibrary'
-import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import LoopGoalComposer from './LoopGoalComposer'
 import LoopReviewPanel, { reviewApproveEnabled } from './LoopReviewPanel'
 import LoopGraphContextMenu, {
@@ -184,6 +181,7 @@ import {
 } from './loopGraphDragDom'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
+import OrganizationLevel from './OrganizationLevel'
 import styles from './LoopGraphOverlay.module.css'
 
 const DEFAULT_VIEWPORT: LoopGraphViewport = { x: 32, y: 32, scale: 1 }
@@ -193,14 +191,15 @@ const NODE_H = LOOP_NODE_H
 
 export default function LoopGraphOverlay() {
   const open = useChatSessionStore((s) => s.loopGraphOpen)
-  const setLoopGraphOpen = useChatSessionStore((s) => s.setLoopGraphOpen)
   const activeSessionId = useChatSessionStore((s) => s.activeSessionId)
-  const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
-  const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
-  const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const project = useWorkbenchStore((s) => s.project)
-  const terminalOpen = useBottomDockStore((s) => s.open)
   const { ts } = useI18n()
+  /**
+   * Organization tab shows the org-level overview first. Drill into a loop to
+   * reveal the existing Loops canvas; close / Escape returns here instead of
+   * leaving the Organization tab for Function Map.
+   */
+  const [loopCanvasOpen, setLoopCanvasOpen] = useState(false)
 
   const heads = useLoopGraphStore((s) => s.heads)
   const document = useLoopGraphStore((s) => s.document)
@@ -747,13 +746,17 @@ export default function LoopGraphOverlay() {
           setPendingDelete(null)
           return
         }
-        setLoopGraphOpen(false)
+        if (loopCanvasOpen) {
+          setLoopCanvasOpen(false)
+        }
+        // Organization tab: Escape never leaves for Function Map.
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [
     open,
+    loopCanvasOpen,
     connectingFromId,
     selectedWorkGroupId,
     selectedLayerId,
@@ -765,7 +768,6 @@ export default function LoopGraphOverlay() {
     dissolveLayer,
     setConnectingFrom,
     setPendingDelete,
-    setLoopGraphOpen,
     setSelectedWorkGroupId,
     setSelectedLayerId,
   ])
@@ -830,11 +832,36 @@ export default function LoopGraphOverlay() {
 
   if (!open) return null
 
-  const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
-    rightOpen: rightPanelOpen,
-    terminalOpen,
-  })
+  if (!loopCanvasOpen) {
+    return (
+      <OrganizationLevel
+        heads={heads}
+        rail={mergedRail}
+        activeDocument={
+          document
+            ? {
+                id: document.id,
+                title: document.title,
+                draft: document.draft,
+              }
+            : null
+        }
+        onOpenLoop={(loopId) => {
+          void (async () => {
+            await selectLoop(loopId)
+            if (useLoopGraphStore.getState().activeLoopId === loopId) {
+              setLoopCanvasOpen(true)
+            }
+          })()
+        }}
+        onCreateLoop={() => {
+          void createLoop().then((id) => {
+            if (id) setLoopCanvasOpen(true)
+          })
+        }}
+      />
+    )
+  }
 
   const draft = document?.draft ?? {
     revision: 0,
@@ -1520,10 +1547,11 @@ export default function LoopGraphOverlay() {
       : ts('chat.loopGraph.deleteEdgeConfirm')
 
   return (
-    <GraphOverlayFrame
-      shield={shield}
-      resizing={panelResizing}
-      label={ts('chat.loopGraph.title')}
+    <section
+      className={styles.embeddedSurface}
+      role="region"
+      aria-label={ts('centerTabs.organization')}
+      data-organization-canvas=""
     >
       <LoopGraphRail
         layout={mergedRail}
@@ -1787,8 +1815,9 @@ export default function LoopGraphOverlay() {
             <button
               type="button"
               className={styles.closeButton}
-              aria-label={ts('chat.loopGraph.close')}
-              onClick={() => setLoopGraphOpen(false)}
+              aria-label={ts('chat.loopGraph.organization.backToLevel')}
+              data-organization-back=""
+              onClick={() => setLoopCanvasOpen(false)}
             >
               <X size={16} aria-hidden />
             </button>
@@ -5160,6 +5189,6 @@ export default function LoopGraphOverlay() {
           </div>
         </div>
       ) : null}
-    </GraphOverlayFrame>
+    </section>
   )
 }

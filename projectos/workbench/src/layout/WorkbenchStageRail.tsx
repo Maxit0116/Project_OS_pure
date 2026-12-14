@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Building2,
   CalendarClock,
   Code2,
   GitBranch,
@@ -8,7 +9,6 @@ import {
   Map,
   Network,
   Package,
-  RefreshCw,
   Scan,
   Workflow,
 } from 'lucide-react'
@@ -38,8 +38,7 @@ export default function WorkbenchStageRail() {
   const flowStatus = useWorkbenchStore((s) => s.flowStatus)
   const refineLoading = useWorkbenchStore((s) => s.refineLoading)
 
-  const sessionGraphOpen = useChatSessionStore((s) => s.sessionGraphOpen)
-  const loopGraphOpen = useChatSessionStore((s) => s.loopGraphOpen)
+  const browserOverlayOpen = useChatSessionStore((s) => s.browserOverlayOpen)
   const githubGraphOpen = useChatSessionStore((s) => s.githubGraphOpen)
   const diagramGraphOpen = useChatSessionStore((s) => s.diagramGraphOpen)
   const reminderGraphOpen = useChatSessionStore((s) => s.reminderGraphOpen)
@@ -48,8 +47,7 @@ export default function WorkbenchStageRail() {
   const spatialCaptureOpen = useChatSessionStore((s) => s.spatialCaptureOpen)
   const settingsOpen = useWorkbenchStore((s) => s.settingsOpen)
   const overlayArmed = isStageRailOverlayArmed({
-    sessionGraphOpen,
-    loopGraphOpen,
+    browserOverlayOpen,
     githubGraphOpen,
     diagramGraphOpen,
     reminderGraphOpen,
@@ -58,8 +56,7 @@ export default function WorkbenchStageRail() {
     spatialCaptureOpen,
     settingsOpen,
   })
-  const toggleSessionGraph = useChatSessionStore((s) => s.toggleSessionGraph)
-  const toggleLoopGraph = useChatSessionStore((s) => s.toggleLoopGraph)
+  const toggleBrowserOverlay = useChatSessionStore((s) => s.toggleBrowserOverlay)
   const toggleGithubGraph = useChatSessionStore((s) => s.toggleGithubGraph)
   const toggleDiagramGraph = useChatSessionStore((s) => s.toggleDiagramGraph)
   const toggleReminderGraph = useChatSessionStore((s) => s.toggleReminderGraph)
@@ -164,20 +161,30 @@ export default function WorkbenchStageRail() {
               <Code2 size={16} aria-hidden />
               {diffReviewAttention ? <span className={styles.liveDot} aria-hidden /> : null}
             </Button>
-            {isDesktopApp() ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={centerTab === 'browser' ? styles.pressed : undefined}
-                aria-label={ts('centerTabs.browser')}
-                aria-pressed={centerTab === 'browser'}
-                title={ts('centerTabs.browser')}
-                onClick={() => setCenterTab('browser')}
-              >
-                <Globe size={16} aria-hidden />
-              </Button>
-            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={centerTab === 'organization' ? styles.pressed : undefined}
+              aria-label={ts('centerTabs.organization')}
+              aria-pressed={centerTab === 'organization'}
+              title={ts('centerTabs.organization')}
+              onClick={() => setCenterTab('organization')}
+            >
+              <Building2 size={16} aria-hidden />
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={centerTab === 'sessions' ? styles.pressed : undefined}
+              aria-label={ts('centerTabs.sessions')}
+              aria-pressed={centerTab === 'sessions'}
+              title={ts('centerTabs.sessions')}
+              onClick={() => setCenterTab('sessions')}
+            >
+              <GitBranch size={16} aria-hidden />
+            </Button>
           </div>
 
           <span className={styles.separator} role="separator" aria-orientation="vertical">
@@ -185,30 +192,21 @@ export default function WorkbenchStageRail() {
           </span>
 
           <div className={styles.group} role="group" aria-label={ts('topBar.stageRail.graphs')}>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={sessionGraphOpen ? styles.pressed : undefined}
-              aria-label={ts('chat.sessionGraph.title')}
-              aria-pressed={sessionGraphOpen}
-              title={ts('chat.sessionGraph.title')}
-              onClick={toggleSessionGraph}
-            >
-              <GitBranch size={16} aria-hidden />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={loopGraphOpen ? styles.pressed : undefined}
-              aria-label={ts('chat.loopGraph.title')}
-              aria-pressed={loopGraphOpen}
-              title={ts('chat.loopGraph.title')}
-              onClick={toggleLoopGraph}
-            >
-              <RefreshCw size={16} aria-hidden />
-            </Button>
+            {isDesktopApp() ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-chat-tool="browser"
+                className={browserOverlayOpen ? styles.pressed : undefined}
+                aria-label={ts('centerTabs.browser')}
+                aria-pressed={browserOverlayOpen}
+                title={ts('centerTabs.browser')}
+                onClick={toggleBrowserOverlay}
+              >
+                <Globe size={16} aria-hidden />
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="ghost"

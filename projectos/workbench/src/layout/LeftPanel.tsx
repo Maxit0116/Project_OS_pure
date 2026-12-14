@@ -5,7 +5,6 @@ import SemanticFileTree from '../components/SemanticFileTree/SemanticFileTree'
 import DirectoryTree from '../components/SemanticFileTree/DirectoryTree'
 import CaptureMiscSidebar from '../components/SpatialCaptures/CaptureMiscSidebar'
 import FunctionMapNodeDetailSidebar from '../components/FunctionMap/FunctionMapNodeDetailSidebar'
-import BrowserSidebar from '../components/Browser/BrowserSidebar'
 import TabBar from '../components/ui/TabBar'
 import Button from '../components/ui/Button'
 import { GlassPanelShell } from '../components/Glass'
@@ -55,7 +54,6 @@ export default function LeftPanel({
   const showCodeTree = centerTab === 'code'
   const showCaptureMisc = centerTab === 'spatial-captures'
   const showMapNodeDetail = centerTab === 'function-map'
-  const showBrowserSidebar = centerTab === 'browser'
 
   useEffect(() => {
     if (motionPhase === 'enter') {
@@ -84,9 +82,7 @@ export default function LeftPanel({
     ? 'capture-misc'
     : showMapNodeDetail
       ? 'map-node-detail'
-      : showBrowserSidebar
-        ? 'browser-sidebar'
-        : 'file-tree'
+      : 'file-tree'
 
   const panel = (
     <aside
@@ -126,22 +122,6 @@ export default function LeftPanel({
             </div>
             <div className={styles.body}>
               <FunctionMapNodeDetailSidebar />
-            </div>
-          </>
-        ) : showBrowserSidebar ? (
-          <>
-            <div className={styles.header}>
-              <div className={styles.headerTop}>
-                <span className={styles.title}>{ts('browser.sidebar.title')}</span>
-                {drawer && onClose && (
-                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
-                    ×
-                  </Button>
-                )}
-              </div>
-            </div>
-            <div className={styles.body}>
-              <BrowserSidebar />
             </div>
           </>
         ) : showCodeTree ? (

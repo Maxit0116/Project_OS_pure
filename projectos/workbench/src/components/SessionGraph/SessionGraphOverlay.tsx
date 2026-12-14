@@ -28,7 +28,6 @@ import {
   resolveChatSessionClassification,
   resolveSessionGraphId,
   sessionsInGraph,
-  sessionGraphShieldCssInsets,
   shouldHardDeleteInsteadOfMisc,
   SESSION_GRAPH_STRIP_MAX_ITEMS,
   type SessionGraphCssInsets,
@@ -58,7 +57,6 @@ import {
   X,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
-import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { selectPendingChangesDrawerVisible } from '../../state/pendingChangesDrawer'
 import {
@@ -201,7 +199,6 @@ export default function SessionGraphOverlay() {
   const open = useChatSessionStore((s) => s.sessionGraphOpen)
   const heads = useChatSessionStore((s) => s.heads)
   const activeSessionId = useChatSessionStore((s) => s.activeSessionId)
-  const setSessionGraphOpen = useChatSessionStore((s) => s.setSessionGraphOpen)
   const switchSession = useChatSessionStore((s) => s.switchSession)
   const openSessionAtMessage = useChatSessionStore((s) => s.openSessionAtMessage)
   const openSessionAtPendingConfirmation = useChatSessionStore(
@@ -231,11 +228,7 @@ export default function SessionGraphOverlay() {
   const matchSession = useSessionWorkspaceStore((s) => s.matchSession)
   const client = useWorkbenchStore((s) => s.client)
   const projectId = useWorkbenchStore((s) => s.project?.projectId ?? null)
-  const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
-  const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
   const setRightPanelOpen = useWorkbenchStore((s) => s.setRightPanelOpen)
-  const panelResizing = useWorkbenchStore((s) => s.panelResizing)
-  const terminalOpen = useBottomDockStore((s) => s.open)
   const pendingSweepPlan = useSessionSweepStore((s) => s.pendingPlan)
   const pendingTidyPlan = useSessionSweepStore((s) => s.pendingTidyPlan)
   const centerSheet = useSessionSweepStore((s) => s.centerSheet)
@@ -764,6 +757,9 @@ export default function SessionGraphOverlay() {
     },
   })
 
+  // Sessions is a center tab: Escape cancels in-graph gestures only.
+  // Never call setSessionGraphOpen(false) — that leaves the tab for Function Map.
+  // sessionDrag Escape is owned by useSessionGraphDrag.
   useEffect(() => {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
@@ -788,9 +784,7 @@ export default function SessionGraphOverlay() {
       if (focusWorkspaceId && activeGraphId) {
         const current = workspaceDoc.workspaces.find((item) => item.id === focusWorkspaceId)
         setFocusWorkspace(activeGraphId, current?.parentWorkspaceId ?? null)
-        return
       }
-      if (!sessionDrag) setSessionGraphOpen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -798,9 +792,7 @@ export default function SessionGraphOverlay() {
     activeGraphId,
     focusWorkspaceId,
     open,
-    sessionDrag,
     setFocusWorkspace,
-    setSessionGraphOpen,
     workspaceDoc.workspaces,
   ])
 
@@ -1155,7 +1147,6 @@ export default function SessionGraphOverlay() {
   /**
    * Blank-canvas click: clear graph selection and land on an unassociated empty
    * misc session (no parent / graph). Smart routing / tidy may attach it later.
-   * Must stay above the `if (!open)` return so hook order is stable.
    */
   const activateBlankCanvasSession = useCallback(async () => {
     setFocusedSessionId(null)
@@ -1192,14 +1183,9 @@ export default function SessionGraphOverlay() {
     }
   }, [clearPendingRevealMessage, createSession, setRightPanelOpen])
 
-  if (!open) return null
-
-  const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
-    rightOpen: rightPanelOpen,
-    terminalOpen,
-  })
-
+  // Always mount the embedded surface. CenterPanel keeps this tree in a hidden
+  // slot when another center tab is active so viewport/drag state survives
+  // tab switches. `open` still gates Escape and layout work above.
   const onWheel = (event: WheelEvent<HTMLDivElement>) => {
     event.preventDefault()
     const nextScale = Math.min(1.8, Math.max(0.45, viewport.scale * (event.deltaY > 0 ? 0.92 : 1.08)))
@@ -1246,10 +1232,11 @@ export default function SessionGraphOverlay() {
   const GhostIcon = ghostTask ? TASK_ICON[ghostTask] : null
 
   return (
-    <SessionGraphFrame
-      shield={shield}
-      resizing={panelResizing}
-      label={ts('chat.sessionGraph.title')}
+    <section
+      className={styles.embeddedSurface}
+      role="region"
+      aria-label={ts('centerTabs.sessions')}
+      data-sessions-canvas=""
     >
       <WorkingSessionRail
         layout={mergedRail}
@@ -1493,16 +1480,6 @@ export default function SessionGraphOverlay() {
                 : ts('chat.sessionGraph.title')}
             </h2>
           </GraphOverlayHeaderTitle>
-          <div className={headerStyles.trailing}>
-            <button
-              type="button"
-              className={styles.closeButton}
-              aria-label={ts('chat.sessionGraph.close')}
-              onClick={() => setSessionGraphOpen(false)}
-            >
-              <X size={16} aria-hidden />
-            </button>
-          </div>
         </header>
         <div
           className={`${styles.canvas} ${dragging || nodeCanvasDrag?.mode === 'position' ? styles.canvasDragging : ''} ${
@@ -1921,7 +1898,7 @@ export default function SessionGraphOverlay() {
           {ts('chat.sessionGraph.workspace.linkPick')}
         </div>
       ) : null}
-    </SessionGraphFrame>
+    </section>
   )
 }
 

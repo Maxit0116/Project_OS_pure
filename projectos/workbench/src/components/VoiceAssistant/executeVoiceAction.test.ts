@@ -5,6 +5,7 @@ const setLeftPanelOpen = vi.fn()
 const setCenterTab = vi.fn()
 const togglePanel = vi.fn()
 const setSessionGraphOpen = vi.fn()
+const setBrowserOverlayOpen = vi.fn()
 const createSession = vi.fn(async () => 'chat_1')
 const dispatchCommandPalette = vi.fn()
 const openLocalApp = vi.fn(async () => ({ ok: true as const, method: 'open_bundle' }))
@@ -33,6 +34,7 @@ vi.mock('../../state/chatSessionStore', () => ({
     getState: () => ({
       setSessionGraphOpen,
       setLoopGraphOpen: vi.fn(),
+      setBrowserOverlayOpen,
       createSession,
     }),
   },
@@ -77,6 +79,9 @@ describe('executeVoiceDevToolAction', () => {
     expect(togglePanel).toHaveBeenCalled()
     await executeVoiceDevToolAction('open_session_graph')
     expect(setSessionGraphOpen).toHaveBeenCalledWith(true)
+    await executeVoiceDevToolAction('open_browser')
+    expect(setBrowserOverlayOpen).toHaveBeenCalledWith(true)
+    expect(setCenterTab).not.toHaveBeenCalledWith('browser')
   })
 })
 

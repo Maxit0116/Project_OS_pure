@@ -786,7 +786,7 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
     const linkBrowser =
       Boolean(profile?.hasWebPreview) && Boolean(session?.previewUrl)
     if (linkBrowser && session?.previewUrl) {
-      wb.setCenterTab('browser')
+      useChatSessionStore.getState().setBrowserOverlayOpen(true)
       useBrowserStore.getState().openOrSwitchTab(session.previewUrl)
     }
     if (
@@ -925,7 +925,7 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
           void kickLabStartAgent(profile)
         }
         if (profile.hasWebPreview && previewUrl) {
-          wb.setCenterTab('browser')
+          useChatSessionStore.getState().setBrowserOverlayOpen(true)
           useBrowserStore.getState().openOrSwitchTab(previewUrl)
           const tabId = useBrowserStore.getState().activeTabId
           document = patchLabSession(document, started.session.id, {
@@ -1313,7 +1313,7 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
     }
     let document = get().document
     if (profile.hasWebPreview && session.previewUrl) {
-      useWorkbenchStore.getState().setCenterTab('browser')
+      useChatSessionStore.getState().setBrowserOverlayOpen(true)
       useBrowserStore.getState().openOrSwitchTab(session.previewUrl)
       document = patchLabSession(document, session.id, {
         browserTabId: useBrowserStore.getState().activeTabId,

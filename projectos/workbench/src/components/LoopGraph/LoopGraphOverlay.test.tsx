@@ -1,13 +1,15 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { useChatSessionStore } from '../../state/chatSessionStore'
+import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import LoopGraphOverlay from './LoopGraphOverlay'
 import { sessionGraphShieldInsets } from '@contracts/index'
 
 describe('LoopGraphOverlay', () => {
   it('stays closed until the user opens it', () => {
-    useChatSessionStore.getState().setLoopGraphOpen(false)
+    useWorkbenchStore.setState({ centerTab: 'function-map' })
+    useChatSessionStore.setState({ loopGraphOpen: false, canvasOverlay: 'none' })
     expect(renderToStaticMarkup(<LoopGraphOverlay />)).toBe('')
   })
 

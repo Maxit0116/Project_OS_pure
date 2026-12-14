@@ -14,6 +14,7 @@ import type {
 } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import Checkbox from '../ui/Checkbox'
+import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { useBrowserStore } from '../../state/browserStore'
 import { useTerminalStore } from '../../state/terminalStore'
@@ -470,7 +471,7 @@ function UrlsBody({ artifact }: { artifact: UrlsMapArtifact }) {
 
   const handleUrlClick = (url: string) => {
     useBrowserStore.getState().openOrSwitchTab(url)
-    useWorkbenchStore.getState().setCenterTab('browser')
+    useChatSessionStore.getState().setBrowserOverlayOpen(true)
   }
 
   const handleContextMenu = (e: React.MouseEvent, itemId: string) => {

@@ -1,19 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
-import { isDesktopApp } from '../data/clientMode'
 import { useI18n } from '../i18n'
 import FunctionMap from '../components/FunctionMap/FunctionMap'
 import MapChromeAnchor from '../components/FunctionMap/MapChromeAnchor'
 import DiffReviewPanel from '../components/DiffReview/DiffReviewPanel'
 import CodeEditorWorkspace from '../components/CodeEditor/CodeEditorWorkspace'
 import { hasOpenEditorFiles } from '../components/CodeEditor/editorPaneHelpers'
-import BrowserPanel from '../components/Browser/BrowserPanel'
+import LoopGraphOverlay from '../components/LoopGraph/LoopGraphOverlay'
+import SessionGraphOverlay from '../components/SessionGraph/SessionGraphOverlay'
 import SpatialCapturesPanel from '../components/SpatialCaptures/SpatialCapturesPanel'
 import TabBar from '../components/ui/TabBar'
 import EmptyState from '../components/ui/EmptyState'
 import { Code2 } from 'lucide-react'
 import styles from './CenterPanel.module.css'
-import { setPersistentPanelVisibility } from './persistentPanelInert'
 
 interface Props {
   mapBleed?: boolean
@@ -55,35 +53,34 @@ export default function CenterPanel({ mapBleed }: Props) {
   ]
 
   const mapBleedActive = mapBleed && centerTab === 'function-map'
-  const showBrowser = centerTab === 'browser' && isDesktopApp()
-  const [browserEverOpened, setBrowserEverOpened] = useState(showBrowser)
-  const keepBrowserAlive = isDesktopApp() && (browserEverOpened || showBrowser)
-  const browserPanelRef = useCallback((element: HTMLDivElement | null) => {
-    setPersistentPanelVisibility(element, showBrowser)
-  }, [showBrowser])
-
-  useEffect(() => {
-    if (showBrowser) {
-      setBrowserEverOpened(true)
-    }
-  }, [showBrowser])
+  const showOrganization = centerTab === 'organization'
+  const showSessions = centerTab === 'sessions'
+  const showStandard = !showOrganization && !showSessions
 
   return (
     <section className={`${styles.panel} ${mapBleedActive ? styles.mapBleed : ''}`}>
-      {keepBrowserAlive && (
-        <div
-          ref={browserPanelRef}
-          className={`${styles.body} tab-content-fade ${showBrowser ? styles.browserVisible : styles.browserHidden}`}
-          data-zone-interactive
-          aria-hidden={!showBrowser}
-        >
-          <div className={`${styles.codePanel} ${styles.browserPanel}`}>
-            <BrowserPanel />
-          </div>
-        </div>
-      )}
+      {/*
+        Temporary mounts. Organization embeds the existing Loop graph until the
+        organization view (departments, work groups, supervisors) lands in this
+        slot. Sessions embeds the existing Session graph. Both stay mounted so
+        canvas state survives tab switches. Do not move the Browser sidebar here.
+      */}
+      <div
+        className={showOrganization ? styles.tabPane : styles.slotHidden}
+        data-center-tab-slot="organization"
+        aria-hidden={!showOrganization}
+      >
+        <LoopGraphOverlay />
+      </div>
+      <div
+        className={showSessions ? styles.tabPane : styles.slotHidden}
+        data-center-tab-slot="sessions"
+        aria-hidden={!showSessions}
+      >
+        <SessionGraphOverlay />
+      </div>
 
-      {!showBrowser && (
+      {showStandard && (
         <div className={`${styles.body} tab-content-fade`} key={centerTab}>
           {centerTab === 'function-map' && graph && (
             <div className={styles.tabPane} data-tour="function-map">

@@ -56,7 +56,8 @@ export async function executeVoiceDevToolAction(
         workbench.setCenterTab('code')
         return { ok: true }
       case 'open_browser':
-        workbench.setCenterTab('browser')
+        if (!isDesktopApp()) return { ok: false, reason: 'not_desktop' }
+        chat.setBrowserOverlayOpen(true)
         return { ok: true }
       case 'open_spatial_captures':
         workbench.setCenterTab('spatial-captures')
