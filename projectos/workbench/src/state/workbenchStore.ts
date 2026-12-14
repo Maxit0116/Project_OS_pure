@@ -181,6 +181,7 @@ import {
 } from './chatSessionStore'
 import {
   chromePatchForCenterTab,
+  graphTabVisibility,
   noteLeftPanelChangeDuringOverlay,
 } from './overlaySidebarFocus'
 import {
@@ -291,7 +292,8 @@ export type CenterTab =
   | 'function-map'
   | 'spatial-captures'
   | 'code'
-  | 'browser'
+  | 'organization'
+  | 'sessions'
 
 export type DesignSurfaceFocus =
   | { kind: 'epic'; epicId: string }
@@ -2928,25 +2930,25 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setCenterTab: (tab) => {
-    const resolvedTab =
-      tab === 'browser' && !isDesktopApp() ? ('function-map' as const) : tab
     const state = get()
-    const onDiffView = resolvedTab === 'code' && state.codeSubTab === 'diff'
+    const onDiffView = tab === 'code' && state.codeSubTab === 'diff'
     if (onDiffView) {
       useNotificationCenterStore.getState().archiveActiveByDestination('diff')
     }
     const chat = useChatSessionStore.getState()
     const chrome = chromePatchForCenterTab(
-      resolvedTab,
+      tab,
       () => chat.setCanvasOverlay('none'),
       () => chat.canvasOverlay !== 'none',
     )
     set({
-      centerTab: resolvedTab,
+      centerTab: tab,
       ...(onDiffView ? { diffReadyBanner: null } : {}),
-      // Map / Code force-open the left rail; Captures / Browser preserve it.
+      // Map / Code force-open the left rail. Other center tabs preserve it.
       ...chrome,
     })
+    const overlay = useChatSessionStore.getState().canvasOverlay
+    useChatSessionStore.setState(graphTabVisibility(tab, overlay))
     if (chrome.leftPanelOpen && typeof window !== 'undefined') {
       get().reclampPanelLayout()
     }
@@ -9193,4 +9195,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     }
   },
 }
+})
+
+// Direct `set({ centerTab })` paths (file select, diff review, timeline) do not
+// go through setCenterTab. Keep the embedded graph flags aligned with the tab.
+useWorkbenchStore.subscribe((state, prev) => {
+  if (state.centerTab === prev.centerTab) return
+  const chat = useChatSessionStore as {
+    getState?: () => { canvasOverlay?: Parameters<typeof graphTabVisibility>[1] }
+    setState?: (partial: ReturnType<typeof graphTabVisibility>) => void
+  }
+  if (typeof chat.getState !== 'function' || typeof chat.setState !== 'function') return
+  const overlay = chat.getState()?.canvasOverlay
+  if (overlay === undefined) return
+  chat.setState(graphTabVisibility(state.centerTab, overlay))
 })

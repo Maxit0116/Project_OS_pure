@@ -130,6 +130,8 @@ const en = {
     agentFlow: 'Agent Flow',
     designPreview: 'Design',
     browser: 'Browser',
+    organization: 'Organization',
+    sessions: 'Sessions',
   },
   spatialCaptures: {
     title: 'Spatial Captures',

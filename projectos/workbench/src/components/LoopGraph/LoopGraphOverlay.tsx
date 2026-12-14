@@ -31,7 +31,6 @@ import {
   oppositeLoopWorkGroupPort,
   pickNodesInMarquee,
   resizeRectFromEdge,
-  sessionGraphShieldCssInsets,
   type AgentDefinition,
   type IntentEdgePort,
   type IntentGraph,
@@ -57,7 +56,6 @@ import {
   X,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
-import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import {
   useLoopGraphStore,
@@ -67,7 +65,6 @@ import {
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import AgentPicker from '../AgentWorkforce/AgentPicker'
 import { openMarketplaceTalentLibrary } from '../Marketplace/openMarketplaceTalentLibrary'
-import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import LoopGoalComposer from './LoopGoalComposer'
 import LoopReviewPanel, { reviewApproveEnabled } from './LoopReviewPanel'
 import LoopGraphContextMenu, {
@@ -195,11 +192,7 @@ export default function LoopGraphOverlay() {
   const open = useChatSessionStore((s) => s.loopGraphOpen)
   const setLoopGraphOpen = useChatSessionStore((s) => s.setLoopGraphOpen)
   const activeSessionId = useChatSessionStore((s) => s.activeSessionId)
-  const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
-  const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
-  const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const project = useWorkbenchStore((s) => s.project)
-  const terminalOpen = useBottomDockStore((s) => s.open)
   const { ts } = useI18n()
 
   const heads = useLoopGraphStore((s) => s.heads)
@@ -829,12 +822,6 @@ export default function LoopGraphOverlay() {
         ?.graphRevision
 
   if (!open) return null
-
-  const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
-    rightOpen: rightPanelOpen,
-    terminalOpen,
-  })
 
   const draft = document?.draft ?? {
     revision: 0,
@@ -1520,10 +1507,11 @@ export default function LoopGraphOverlay() {
       : ts('chat.loopGraph.deleteEdgeConfirm')
 
   return (
-    <GraphOverlayFrame
-      shield={shield}
-      resizing={panelResizing}
-      label={ts('chat.loopGraph.title')}
+    <section
+      className={styles.embeddedSurface}
+      role="region"
+      aria-label={ts('centerTabs.organization')}
+      data-organization-canvas=""
     >
       <LoopGraphRail
         layout={mergedRail}
@@ -5160,6 +5148,6 @@ export default function LoopGraphOverlay() {
           </div>
         </div>
       ) : null}
-    </GraphOverlayFrame>
+    </section>
   )
 }

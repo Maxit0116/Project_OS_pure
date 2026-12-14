@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   chromePatchForCenterTab,
   clearLeftPanelOverlaySnapshot,
+  graphTabVisibility,
   isOverlaySidebarFocusActive,
   noteLeftPanelChangeDuringOverlay,
   peekLeftPanelOverlaySnapshot,
@@ -16,6 +17,7 @@ afterEach(() => {
   resetOverlaySidebarFocusForTests()
   useChatSessionStore.setState({
     canvasOverlay: 'none',
+    browserOverlayOpen: false,
     sessionGraphOpen: false,
     loopGraphOpen: false,
     spatialCaptureOpen: false,
@@ -39,7 +41,27 @@ describe('overlaySidebarFocus pure helpers', () => {
     expect(shouldForceOpenLeftPanelOnTab('function-map')).toBe(true)
     expect(shouldForceOpenLeftPanelOnTab('code')).toBe(true)
     expect(shouldForceOpenLeftPanelOnTab('spatial-captures')).toBe(false)
-    expect(shouldForceOpenLeftPanelOnTab('browser')).toBe(false)
+    expect(shouldForceOpenLeftPanelOnTab('organization')).toBe(false)
+    expect(shouldForceOpenLeftPanelOnTab('sessions')).toBe(false)
+  })
+
+  it('shows embedded graphs only on their center tab with no overlay', () => {
+    expect(graphTabVisibility('organization', 'none')).toEqual({
+      sessionGraphOpen: false,
+      loopGraphOpen: true,
+    })
+    expect(graphTabVisibility('sessions', 'none')).toEqual({
+      sessionGraphOpen: true,
+      loopGraphOpen: false,
+    })
+    expect(graphTabVisibility('organization', 'browser')).toEqual({
+      sessionGraphOpen: false,
+      loopGraphOpen: false,
+    })
+    expect(graphTabVisibility('code', 'none')).toEqual({
+      sessionGraphOpen: false,
+      loopGraphOpen: false,
+    })
   })
 
   it('snapshots and collapses on overlay enter, restores on exit', () => {
@@ -164,14 +186,23 @@ describe('overlay sidebar focus integration', () => {
     expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
   })
 
-  it('exits overlay and force-opens sidebar when entering function-map or code', () => {
+  it('routes legacy session and loop overlays onto center tabs', () => {
     useWorkbenchStore.setState({ leftPanelOpen: true, centerTab: 'function-map' })
     useChatSessionStore.getState().setCanvasOverlay('session')
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
+    expect(useWorkbenchStore.getState().centerTab).toBe('sessions')
+    expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
+    expect(useChatSessionStore.getState().sessionGraphOpen).toBe(true)
+    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
+
+    useChatSessionStore.getState().setCanvasOverlay('loop')
+    expect(useWorkbenchStore.getState().centerTab).toBe('organization')
+    expect(useChatSessionStore.getState().loopGraphOpen).toBe(true)
+    expect(useChatSessionStore.getState().sessionGraphOpen).toBe(false)
 
     useWorkbenchStore.getState().setCenterTab('code')
     expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
     expect(useWorkbenchStore.getState().centerTab).toBe('code')
+    expect(useChatSessionStore.getState().loopGraphOpen).toBe(false)
     expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
   })
 
@@ -186,21 +217,26 @@ describe('overlay sidebar focus integration', () => {
     expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
   })
 
-  it('preserves sidebar for browser chrome patch (desktop policy)', () => {
-    // Browser tab is desktop-only in setCenterTab; exercise the shared chrome helper.
-    useWorkbenchStore.setState({ leftPanelOpen: false })
-    useChatSessionStore.getState().setCanvasOverlay('marketplace')
+  it('does not open the browser overlay outside the desktop app', () => {
+    useWorkbenchStore.setState({ leftPanelOpen: true, centerTab: 'function-map' })
+    useChatSessionStore.getState().setBrowserOverlayOpen(true)
+    expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
+    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
+  })
+
+  it('treats browser as a canvas overlay and hides the embedded session graph while it covers the tab', () => {
+    useWorkbenchStore.setState({ leftPanelOpen: true, centerTab: 'sessions' })
+    useChatSessionStore.getState().setCanvasOverlay('browser')
+    expect(useChatSessionStore.getState().canvasOverlay).toBe('browser')
+    expect(useChatSessionStore.getState().browserOverlayOpen).toBe(true)
+    expect(useChatSessionStore.getState().sessionGraphOpen).toBe(false)
+    expect(useWorkbenchStore.getState().centerTab).toBe('sessions')
     expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
 
-    const dismiss = () => useChatSessionStore.getState().setCanvasOverlay('none')
-    const patch = chromePatchForCenterTab(
-      'browser',
-      dismiss,
-      () => useChatSessionStore.getState().canvasOverlay !== 'none',
-    )
+    useChatSessionStore.getState().setCanvasOverlay('none')
     expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
-    expect(patch).toEqual({})
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
+    expect(useChatSessionStore.getState().sessionGraphOpen).toBe(true)
+    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
   })
 
   it('records manual sidebar reopen as the restore target', () => {

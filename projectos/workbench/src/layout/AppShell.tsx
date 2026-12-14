@@ -19,8 +19,7 @@ import { useEditorShortcuts } from '../components/CodeEditor/useEditorShortcuts'
 import { useKeepAwakeSync } from '../hooks/useKeepAwakeSync'
 import { useReminderDigestScheduler } from '../hooks/useReminderDigestScheduler'
 import WorkbenchSidePanels from './WorkbenchSidePanels'
-import SessionGraphOverlay from '../components/SessionGraph/SessionGraphOverlay'
-import LoopGraphOverlay from '../components/LoopGraph/LoopGraphOverlay'
+import BrowserOverlay from '../components/Browser/BrowserOverlay'
 import DiagramGraphOverlay from '../components/DiagramGraph/DiagramGraphOverlay'
 import ReminderGraphOverlay from '../components/ReminderGraph/ReminderGraphOverlay'
 import GithubGraphOverlay from '../components/GithubGraph/GithubGraphOverlay'
@@ -115,7 +114,8 @@ export default function AppShell() {
     centerTab === 'function-map' ||
     centerTab === 'spatial-captures' ||
     centerTab === 'code' ||
-    centerTab === 'browser'
+    centerTab === 'organization' ||
+    centerTab === 'sessions'
 
   const workbenchBodyClassName = [
     styles.workbenchBody,
@@ -170,8 +170,7 @@ export default function AppShell() {
               />
             </main>
 
-            <SessionGraphOverlay />
-            <LoopGraphOverlay />
+            <BrowserOverlay />
             <DiagramGraphOverlay />
             <ReminderGraphOverlay />
             <GithubGraphOverlay />

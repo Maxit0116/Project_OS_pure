@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { Globe } from 'lucide-react'
 import { useServicesStore } from '../../state/servicesStore'
 import { useBrowserStore } from '../../state/browserStore'
-import { useWorkbenchStore } from '../../state/workbenchStore'
+import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useI18n } from '../../i18n'
 import styles from './ServicesView.module.css'
 
@@ -21,7 +21,7 @@ export default function ServicesView() {
 
   const openInBrowser = (url: string) => {
     useBrowserStore.getState().openOrSwitchTab(url)
-    useWorkbenchStore.getState().setCenterTab('browser')
+    useChatSessionStore.getState().setBrowserOverlayOpen(true)
   }
 
   return (

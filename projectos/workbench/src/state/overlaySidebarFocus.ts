@@ -1,14 +1,17 @@
 /**
  * Coordinates left-sidebar collapse/restore with center canvas overlays.
  *
- * Entering any GraphOverlayFrame surface (session, diagram, agent-flow,
+ * Entering any GraphOverlayFrame surface (browser, diagram, agent-flow,
  * marketplace, settings, …) snapshots `leftPanelOpen` and collapses the rail.
  * Leaving to `none` restores the snapshot — unless a center-tab switch asked
  * to suppress restore (tab policy then owns the sidebar).
  *
  * Center-tab policy:
  * - function-map / code → force open left panel
- * - spatial-captures / browser → leave left panel as-is
+ * - spatial-captures / organization / sessions → leave left panel as-is
+ *
+ * Organization and Sessions are center tabs, not overlays. Browser is an
+ * overlay and follows the collapse/restore rule above.
  */
 
 import type { CenterTab } from './workbenchStore'
@@ -17,6 +20,7 @@ export type CanvasOverlayKind =
   | 'none'
   | 'session'
   | 'loop'
+  | 'browser'
   | 'spatial'
   | 'agent-flow'
   | 'github'
@@ -25,6 +29,22 @@ export type CanvasOverlayKind =
   | 'wireframe'
   | 'reminder'
   | 'settings'
+
+/**
+ * Organization and Sessions render in the center only when that tab is current
+ * and no floating overlay is covering it. `session` / `loop` remain in the
+ * overlay union so older callers can be redirected; they are not open surfaces.
+ */
+export function graphTabVisibility(
+  centerTab: CenterTab,
+  overlay: CanvasOverlayKind,
+): { sessionGraphOpen: boolean; loopGraphOpen: boolean } {
+  const covered = overlay !== 'none'
+  return {
+    sessionGraphOpen: centerTab === 'sessions' && !covered,
+    loopGraphOpen: centerTab === 'organization' && !covered,
+  }
+}
 
 /** Sidebar state to restore when the floating overlay closes without a tab switch. */
 let leftPanelSnapshot: boolean | null = null

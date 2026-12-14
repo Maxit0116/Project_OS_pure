@@ -1,4 +1,5 @@
 import { type AnimationEvent, useEffect, useRef } from 'react'
+import { useChatSessionStore } from '../state/chatSessionStore'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useI18n } from '../i18n'
 import SemanticFileTree from '../components/SemanticFileTree/SemanticFileTree'
@@ -45,6 +46,9 @@ export default function LeftPanel({
   const timelineExpanded = useWorkbenchStore((s) => s.timelineExpanded)
   const setOutlineExpanded = useWorkbenchStore((s) => s.setOutlineExpanded)
   const setTimelineExpanded = useWorkbenchStore((s) => s.setTimelineExpanded)
+  // Browser sidebar stays in this panel while the Browser overlay is active.
+  // A later step moves <BrowserSidebar> into the overlay; leave it mounted here.
+  const showBrowserSidebar = useChatSessionStore((s) => s.canvasOverlay === 'browser')
   const { ts } = useI18n()
 
   const activeEditorFile = getActiveEditorFilePath({
@@ -55,7 +59,6 @@ export default function LeftPanel({
   const showCodeTree = centerTab === 'code'
   const showCaptureMisc = centerTab === 'spatial-captures'
   const showMapNodeDetail = centerTab === 'function-map'
-  const showBrowserSidebar = centerTab === 'browser'
 
   useEffect(() => {
     if (motionPhase === 'enter') {
@@ -80,12 +83,12 @@ export default function LeftPanel({
         ? ''
         : 'glass-slide-left'
 
-  const zone = showCaptureMisc
-    ? 'capture-misc'
-    : showMapNodeDetail
-      ? 'map-node-detail'
-      : showBrowserSidebar
-        ? 'browser-sidebar'
+  const zone = showBrowserSidebar
+    ? 'browser-sidebar'
+    : showCaptureMisc
+      ? 'capture-misc'
+      : showMapNodeDetail
+        ? 'map-node-detail'
         : 'file-tree'
 
   const panel = (
@@ -96,7 +99,23 @@ export default function LeftPanel({
       onAnimationEnd={shellMotion ? undefined : onMotionEnd}
     >
       <div className={styles.inner}>
-        {showCaptureMisc ? (
+        {showBrowserSidebar ? (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('browser.sidebar.title')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={styles.body}>
+              <BrowserSidebar />
+            </div>
+          </>
+        ) : showCaptureMisc ? (
           <>
             <div className={styles.header}>
               <div className={styles.headerTop}>
@@ -126,22 +145,6 @@ export default function LeftPanel({
             </div>
             <div className={styles.body}>
               <FunctionMapNodeDetailSidebar />
-            </div>
-          </>
-        ) : showBrowserSidebar ? (
-          <>
-            <div className={styles.header}>
-              <div className={styles.headerTop}>
-                <span className={styles.title}>{ts('browser.sidebar.title')}</span>
-                {drawer && onClose && (
-                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
-                    ×
-                  </Button>
-                )}
-              </div>
-            </div>
-            <div className={styles.body}>
-              <BrowserSidebar />
             </div>
           </>
         ) : showCodeTree ? (

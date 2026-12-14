@@ -132,6 +132,8 @@ const zh = {
     agentFlow: 'Agent 流程',
     designPreview: '设计',
     browser: '浏览器',
+    organization: '组织',
+    sessions: '会话',
   },
   spatialCaptures: {
     title: '空间截图',
