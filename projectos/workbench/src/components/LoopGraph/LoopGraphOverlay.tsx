@@ -830,8 +830,11 @@ export default function LoopGraphOverlay() {
       document!.approvedSpecs.find((spec) => spec.version === activeInstance?.specVersion)
         ?.graphRevision
 
-  if (!open) return null
-
+  // Always mount Organization or the loop canvas. CenterPanel keeps this tree in
+  // a hidden slot when another center tab is active (and overlays cover it via
+  // z-order) so `loopCanvasOpen` and canvas state survive tab / overlay switches.
+  // Do not `return null` when `!open` — that remounts the overview and drops the
+  // drilled-in loop. `open` still gates Escape and layout work above.
   if (!loopCanvasOpen) {
     return (
       <OrganizationLevel
@@ -1319,7 +1322,8 @@ export default function LoopGraphOverlay() {
     : null
 
   const hideWiringSatellites = wiringViewMode === 'compact'
-  // Plain Set — must NOT use hooks here (this block runs after `if (!open) return null`).
+  // Plain Set — must NOT use hooks here (this block runs after the
+  // `if (!loopCanvasOpen)` return above).
   const workGroupMemberIds = (() => {
     const ids = new Set<string>()
     for (const node of draft.nodes) {
@@ -1370,7 +1374,7 @@ export default function LoopGraphOverlay() {
     : []
 
   // Frustum for mount culling — based on committed viewport (refreshes after pan).
-  // Plain calc (not useMemo): this block sits after `if (!open) return null`.
+  // Plain calc (not useMemo): this block sits after `if (!loopCanvasOpen)`.
   const viewRect = visibleWorldRect(viewport, canvasSize)
 
   const worldWidth = Math.max(

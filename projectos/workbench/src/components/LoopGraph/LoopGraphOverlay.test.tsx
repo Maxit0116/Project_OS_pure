@@ -7,10 +7,14 @@ import LoopGraphOverlay from './LoopGraphOverlay'
 import { sessionGraphShieldInsets } from '@contracts/index'
 
 describe('LoopGraphOverlay', () => {
-  it('stays closed until the user opens it', () => {
+  it('keeps the organization surface mounted when the Organization tab is inactive', () => {
     useWorkbenchStore.setState({ centerTab: 'function-map' })
     useChatSessionStore.setState({ loopGraphOpen: false, canvasOverlay: 'none' })
-    expect(renderToStaticMarkup(<LoopGraphOverlay />)).toBe('')
+    const html = renderToStaticMarkup(<LoopGraphOverlay />)
+    // CenterPanel hides the slot with CSS; returning null here would remount and
+    // drop a drilled-in loop when the tab becomes active again.
+    expect(html).toContain('data-organization-level')
+    expect(html).not.toContain('data-organization-canvas')
   })
 
   it('reuses the shared overlay frame insets', () => {
