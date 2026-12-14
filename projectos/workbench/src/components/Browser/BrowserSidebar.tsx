@@ -5,8 +5,8 @@ import TabBar from '../ui/TabBar'
 import styles from './BrowserSidebar.module.css'
 
 /**
- * Browser-only left rail: Chrome-style vertical URL tabs + agent HTML docs.
- * Mode switch (Pages | Docs) is optional — user picks which vertical list to work with.
+ * Inside-left rail for the Browser overlay: Pages / Docs lists plus create/close.
+ * Lives in BrowserOverlay — not the workbench left panel.
  */
 export default function BrowserSidebar() {
   const { ts } = useI18n()
