@@ -181,6 +181,7 @@ import {
 } from './loopGraphDragDom'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
+import OrganizationLevel from './OrganizationLevel'
 import styles from './LoopGraphOverlay.module.css'
 
 const DEFAULT_VIEWPORT: LoopGraphViewport = { x: 32, y: 32, scale: 1 }
@@ -190,10 +191,15 @@ const NODE_H = LOOP_NODE_H
 
 export default function LoopGraphOverlay() {
   const open = useChatSessionStore((s) => s.loopGraphOpen)
-  const setLoopGraphOpen = useChatSessionStore((s) => s.setLoopGraphOpen)
   const activeSessionId = useChatSessionStore((s) => s.activeSessionId)
   const project = useWorkbenchStore((s) => s.project)
   const { ts } = useI18n()
+  /**
+   * Organization tab shows the org-level overview first. Drill into a loop to
+   * reveal the existing Loops canvas; close / Escape returns here instead of
+   * leaving the Organization tab for Function Map.
+   */
+  const [loopCanvasOpen, setLoopCanvasOpen] = useState(false)
 
   const heads = useLoopGraphStore((s) => s.heads)
   const document = useLoopGraphStore((s) => s.document)
@@ -740,13 +746,17 @@ export default function LoopGraphOverlay() {
           setPendingDelete(null)
           return
         }
-        setLoopGraphOpen(false)
+        if (loopCanvasOpen) {
+          setLoopCanvasOpen(false)
+        }
+        // Organization tab: Escape never leaves for Function Map.
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [
     open,
+    loopCanvasOpen,
     connectingFromId,
     selectedWorkGroupId,
     selectedLayerId,
@@ -758,7 +768,6 @@ export default function LoopGraphOverlay() {
     dissolveLayer,
     setConnectingFrom,
     setPendingDelete,
-    setLoopGraphOpen,
     setSelectedWorkGroupId,
     setSelectedLayerId,
   ])
@@ -822,6 +831,37 @@ export default function LoopGraphOverlay() {
         ?.graphRevision
 
   if (!open) return null
+
+  if (!loopCanvasOpen) {
+    return (
+      <OrganizationLevel
+        heads={heads}
+        rail={mergedRail}
+        activeDocument={
+          document
+            ? {
+                id: document.id,
+                title: document.title,
+                draft: document.draft,
+              }
+            : null
+        }
+        onOpenLoop={(loopId) => {
+          void (async () => {
+            await selectLoop(loopId)
+            if (useLoopGraphStore.getState().activeLoopId === loopId) {
+              setLoopCanvasOpen(true)
+            }
+          })()
+        }}
+        onCreateLoop={() => {
+          void createLoop().then((id) => {
+            if (id) setLoopCanvasOpen(true)
+          })
+        }}
+      />
+    )
+  }
 
   const draft = document?.draft ?? {
     revision: 0,
@@ -1775,8 +1815,9 @@ export default function LoopGraphOverlay() {
             <button
               type="button"
               className={styles.closeButton}
-              aria-label={ts('chat.loopGraph.close')}
-              onClick={() => setLoopGraphOpen(false)}
+              aria-label={ts('chat.loopGraph.organization.backToLevel')}
+              data-organization-back=""
+              onClick={() => setLoopCanvasOpen(false)}
             >
               <X size={16} aria-hidden />
             </button>
