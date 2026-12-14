@@ -26,9 +26,12 @@ function head(partial: Partial<ChatSessionHead> & Pick<ChatSessionHead, 'id'>): 
 }
 
 describe('SessionGraphOverlay', () => {
-  it('stays closed until the user opens it', () => {
+  it('keeps the embedded surface mounted when the Sessions tab is inactive', () => {
     useChatSessionStore.setState({ sessionGraphOpen: false })
-    expect(renderToStaticMarkup(<SessionGraphOverlay />)).toBe('')
+    const html = renderToStaticMarkup(<SessionGraphOverlay />)
+    expect(html).toContain('data-sessions-canvas')
+    // Floating-window dismiss must not exist — closing left the Sessions tab.
+    expect(html).not.toContain('aria-label="Close session graph"')
   })
 
   it('estimates taller cards when the preview strip has rows, capped at the visible max', () => {
