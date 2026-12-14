@@ -16,6 +16,36 @@
   min-height: 0;
 }
 
+.content {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.sidebarRail {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 240px;
+  min-width: 200px;
+  max-width: 280px;
+  min-height: 0;
+  border-right: 1px solid var(--tech-border);
+  background: var(--tech-bg-side-panel, var(--color-bg-muted));
+  overflow: hidden;
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .title {
   margin: 0;
   font-size: var(--font-size-sm);
