@@ -28,6 +28,14 @@ export const NOTIFICATION_SWIPE_REVERSE_NOISE_PX = 1.75
 /** After settle, ignore leftover momentum wheel so the card does not yank back out. */
 export const NOTIFICATION_SWIPE_MOMENTUM_LOCKOUT_MS = 90
 /**
+ * After the snap animation completes, macOS momentum events can still arrive for
+ * up to ~1-2 seconds and would restart the following phase (visible micro-motion
+ * from home).  Absorb them silently for this window.  A fresh live contact (new
+ * intentional swipe) clears this lockout immediately so back-to-back swipes are
+ * never blocked.
+ */
+export const NOTIFICATION_SWIPE_POST_SNAP_LOCKOUT_MS = 400
+/**
  * Hold the card still until horizontal intent is clear.
  * Stops a light swipe from twitching the wrong way on the first noisy pixels.
  */
@@ -36,12 +44,36 @@ export const NOTIFICATION_SWIPE_COMMIT_PX = 3.5
 export const NOTIFICATION_SWIPE_MAX_STEP_PX = 28
 /** Above this speed (~1800 px/s) a short flick is damped instead of overshooting. */
 export const NOTIFICATION_SWIPE_FLICK_VELOCITY = 1.8
+/**
+ * After this quiet window without meaningful horizontal motion, freeze the card.
+ * Trackpad coast / deceleration deltas must not "complete" a short swipe.
+ */
+export const NOTIFICATION_SWIPE_MOTION_IDLE_MS = 48
+/** Delta that counts as real motion (resume after a coast freeze). */
+export const NOTIFICATION_SWIPE_MOTION_RESUME_PX = 2.25
+/**
+ * Legacy threshold kept for tests / callers. Snap-back no longer switches to a
+ * spring: overshoot (cubic-bezier y>1) read as a two-stage "收回→弹出→回位".
+ */
+export const NOTIFICATION_SWIPE_SHORT_SNAP_PX = 48
 
 /**
- * CSS cubic-bezier for the snap-back spring.
- * Slight overshoot (springiness) replicates macOS notification spring physics.
+ * Single snap-back curve for every release distance.
+ * Ease-out only — never overshoot past home (that looked like a second bounce).
+ * Softer than (0.22, 1, 0.36, 1): less front-loaded so the magnetic pull feels gentler.
  */
-export const NOTIFICATION_SNAP_EASING = 'cubic-bezier(0.34, 1.56, 0.64, 1)' as const
+export const NOTIFICATION_SNAP_EASING = 'cubic-bezier(0.33, 1, 0.68, 1)' as const
+/** @deprecated Alias of NOTIFICATION_SNAP_EASING — one curve for all snaps. */
+export const NOTIFICATION_SNAP_SHORT_EASING = NOTIFICATION_SNAP_EASING
+
+export function snapEasingForOffset(_offset: number): string {
+  return NOTIFICATION_SNAP_EASING
+}
+
+/** True when a stabilized delta is large enough to count as intentional motion. */
+export function isMeaningfulSwipeDelta(delta: number): boolean {
+  return Math.abs(delta) >= NOTIFICATION_SWIPE_MOTION_RESUME_PX
+}
 
 export type NotificationSwipeMode = 'stack' | 'toast'
 

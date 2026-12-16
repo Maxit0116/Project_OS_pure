@@ -31,6 +31,8 @@ type AutoDismissTimer = {
 const autoDismissTimers = new Map<string, AutoDismissTimer>()
 const hoverPausedIds = new Set<string>()
 let swipeHoldActive = false
+/** Mac Notification Center open: linger timers hold until the center closes. */
+let storageHoldActive = false
 
 function notificationId(): string {
   return `notif_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
@@ -64,6 +66,18 @@ function armAutoDismiss(
     return
   }
   const startedAt = Date.now()
+  // While Notification Center / a swipe hold is active, park the linger — do not fire.
+  if (storageHoldActive || swipeHoldActive) {
+    autoDismissTimers.set(id, {
+      timeoutId: 0 as ReturnType<typeof setTimeout>,
+      remainingMs,
+      fullMs,
+      startedAt,
+      paused: true,
+      action,
+    })
+    return
+  }
   const timeoutId = setTimeout(() => {
     autoDismissTimers.delete(id)
     fireAutoDismiss(id, action)
@@ -98,6 +112,26 @@ export function holdAndResetInstantNotificationTimers() {
 /** After swipe idle, restart countdowns unless that banner is still hovered. */
 export function resumeInstantNotificationTimersAfterSwipe() {
   swipeHoldActive = false
+  if (storageHoldActive) return
+  for (const [id, entry] of [...autoDismissTimers.entries()]) {
+    if (!entry.paused) continue
+    if (hoverPausedIds.has(id)) continue
+    armAutoDismiss(id, entry.remainingMs, entry.action, entry.fullMs)
+  }
+}
+
+/** Open Notification Center: hold every linger so messages stay until the user leaves. */
+export function holdInstantNotificationTimersForStorage() {
+  storageHoldActive = true
+  for (const entry of autoDismissTimers.values()) {
+    pauseTimer(entry)
+  }
+}
+
+/** Close Notification Center: resume linger unless swipe/hover still holds it. */
+export function resumeInstantNotificationTimersAfterStorage() {
+  storageHoldActive = false
+  if (swipeHoldActive) return
   for (const [id, entry] of [...autoDismissTimers.entries()]) {
     if (!entry.paused) continue
     if (hoverPausedIds.has(id)) continue
@@ -272,27 +306,31 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
 
   resumeAutoDismiss: (id) => {
     hoverPausedIds.delete(id)
-    if (swipeHoldActive) return
+    if (swipeHoldActive || storageHoldActive) return
     const entry = autoDismissTimers.get(id)
     if (!entry || !entry.paused) return
     armAutoDismiss(id, entry.remainingMs, entry.action, entry.fullMs)
   },
 
-  setStorageCenterOpen: (open) =>
+  setStorageCenterOpen: (open) => {
+    if (open) holdInstantNotificationTimersForStorage()
+    else resumeInstantNotificationTimersAfterStorage()
     set({
       storageCenterOpen: open,
       // Mac NC opens with stacks collapsed — expand only on click.
       ...(open ? { expandedGroups: {} } : {}),
-    }),
+    })
+  },
 
-  toggleStorageCenter: () =>
-    set((state) => {
-      const open = !state.storageCenterOpen
-      return {
-        storageCenterOpen: open,
-        ...(open ? { expandedGroups: {} } : {}),
-      }
-    }),
+  toggleStorageCenter: () => {
+    const open = !get().storageCenterOpen
+    if (open) holdInstantNotificationTimersForStorage()
+    else resumeInstantNotificationTimersAfterStorage()
+    set({
+      storageCenterOpen: open,
+      ...(open ? { expandedGroups: {} } : {}),
+    })
+  },
 
   archiveNotification: (id) => {
     const current = get().items.find((item) => item.id === id)

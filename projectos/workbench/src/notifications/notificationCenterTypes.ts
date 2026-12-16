@@ -116,8 +116,8 @@ export const NOTIFICATION_SWIPE_PAINT_GUTTER_PX = NOTIFICATION_SWIPE_LEFT_TRAVEL
 export const NOTIFICATION_SWIPE_RIGHT_MAX_PX = NOTIFICATION_SWIPE_LEFT_MAX_PX
 /** @deprecated Left Clear rail removed — delete via ×. Kept for clamp defaults/tests. */
 export const NOTIFICATION_SWIPE_DELETE_REVEAL_PX = NOTIFICATION_SWIPE_LEFT_MAX_PX
-/** Snap-back spring — 300ms gives a satisfying overshoot without feeling slow. */
-export const NOTIFICATION_SWIPE_SNAP_MS = 300
+/** Snap-back duration — 380ms softens the magnetic pull vs a snappier 300ms. */
+export const NOTIFICATION_SWIPE_SNAP_MS = 380
 /** After the last swipe on any banner/toast, wait this long before restarting auto-shelve. */
 export const NOTIFICATION_SWIPE_IDLE_RESUME_MS = 700
 export const NOTIFICATION_CENTER_MAX_ARCHIVED = 100

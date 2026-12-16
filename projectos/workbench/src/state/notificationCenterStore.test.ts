@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   holdAndResetInstantNotificationTimers,
+  resumeInstantNotificationTimersAfterStorage,
   resumeInstantNotificationTimersAfterSwipe,
   selectGroupActive,
   selectNotificationStacks,
@@ -14,6 +15,8 @@ describe('notificationCenterStore', () => {
     } catch {
       /* vitest node env may lack localStorage */
     }
+    resumeInstantNotificationTimersAfterStorage()
+    resumeInstantNotificationTimersAfterSwipe()
     useNotificationCenterStore.setState({
       items: [],
       expandedGroups: {},
@@ -211,5 +214,31 @@ describe('notificationCenterStore', () => {
     expect(useNotificationCenterStore.getState().storageCenterOpen).toBe(true)
     useNotificationCenterStore.getState().setStorageCenterOpen(false)
     expect(useNotificationCenterStore.getState().storageCenterOpen).toBe(false)
+  })
+
+  it('holds auto-shelve linger while Notification Center is open', () => {
+    vi.useFakeTimers()
+    const id = useNotificationCenterStore.getState().pushNotification({
+      kind: 'agent_diff',
+      title: 'Diff ready',
+      body: 'Review',
+      destination: 'diff',
+      runIds: ['run-1'],
+    })
+    vi.advanceTimersByTime(5_000)
+    useNotificationCenterStore.getState().setStorageCenterOpen(true)
+    vi.advanceTimersByTime(20_000)
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'diff')).toHaveLength(1)
+    expect(
+      useNotificationCenterStore.getState().items.find((item) => item.id === id)?.status,
+    ).toBe('active')
+
+    useNotificationCenterStore.getState().setStorageCenterOpen(false)
+    vi.advanceTimersByTime(2_999)
+    expect(selectGroupActive(useNotificationCenterStore.getState().items, 'diff')).toHaveLength(1)
+    vi.advanceTimersByTime(2)
+    expect(
+      useNotificationCenterStore.getState().items.find((item) => item.id === id)?.status,
+    ).toBe('archived')
   })
 })

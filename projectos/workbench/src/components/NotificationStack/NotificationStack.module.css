@@ -140,9 +140,9 @@
   height: 100%;
 }
 
+/* Storage cards share the same elevated surface as temporary banners. */
 .mutedCard .card {
-  background: var(--tech-bg-chrome);
-  box-shadow: none;
+  background: var(--tech-bg-elevated);
 }
 
 /* Mac NC Clear rail — sits under the card on the right; left-swipe reveals it. */
@@ -236,13 +236,24 @@
   animation: notifyEnter 220ms var(--ease-out);
 }
 
-/* Enter animation must run once. Re-applying it after snap-back looks like a refresh. */
-.entered,
+/* After first appearance, suppress enter animation for all motion states. */
 .following,
 .snapping,
 .archiving,
 .deleting {
   animation: none;
+}
+
+/*
+ * .entered — idle resting state.
+ * Keep hover color transitions; exclude transform + opacity to prevent the base
+ * `transition: transform 220ms` from triggering a second-stage bounce after snap.
+ */
+.entered {
+  animation: none;
+  transition:
+    border-color 150ms var(--ease-out),
+    background 150ms var(--ease-out);
 }
 
 .card:active {
@@ -255,11 +266,10 @@
 }
 
 .snapping {
-  /* Spring overshoot — replicates macOS NC snap-back physics.
-     The inline transitionStyle from the hook takes precedence; this is a CSS fallback. */
+  /* Fallback only — hook drives a single ease-out (no overshoot). */
   transition:
-    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    opacity 255ms ease-out;
+    transform 380ms cubic-bezier(0.33, 1, 0.68, 1),
+    opacity 323ms ease-out;
 }
 
 .card:hover {

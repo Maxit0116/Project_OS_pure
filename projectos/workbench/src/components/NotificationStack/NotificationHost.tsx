@@ -8,6 +8,7 @@ import { registerNotificationSwipeInteraction } from '../../notifications/notifi
 import {
   holdAndResetInstantNotificationTimers,
   resumeInstantNotificationTimersAfterSwipe,
+  useNotificationCenterStore,
 } from '../../state/notificationCenterStore'
 import {
   holdAndResetToastDismissTimers,
@@ -22,6 +23,7 @@ import styles from './NotificationStack.module.css'
  */
 export default function NotificationHost({ showStack = true }: { showStack?: boolean }) {
   useNotificationStorageShortcut()
+  const storageOpen = useNotificationCenterStore((s) => s.storageCenterOpen)
   useEffect(() => {
     return registerNotificationSwipeInteraction({
       resetAndHold: () => {
@@ -44,18 +46,24 @@ export default function NotificationHost({ showStack = true }: { showStack?: boo
 
   if (typeof document === 'undefined') return null
 
+  // Notification Center owns the rail while open; otherwise keep toasts visible even
+  // on the welcome shell (showStack=false), and only mount live stacks when allowed.
+  const showInstantRail = !storageOpen
+
   return createPortal(
     <>
-      <div
-        className={styles.host}
-        data-notification-host=""
-        onPointerDown={guardChatClickThrough}
-        onPointerUp={guardChatClickThrough}
-        onClick={guardChatClick}
-      >
-        {showStack ? <NotificationStack /> : null}
-        <ToastContainer />
-      </div>
+      {showInstantRail ? (
+        <div
+          className={styles.host}
+          data-notification-host=""
+          onPointerDown={guardChatClickThrough}
+          onPointerUp={guardChatClickThrough}
+          onClick={guardChatClick}
+        >
+          {showStack ? <NotificationStack /> : null}
+          <ToastContainer />
+        </div>
+      ) : null}
       {showStack ? <NotificationStorageCenter /> : null}
     </>,
     document.body,

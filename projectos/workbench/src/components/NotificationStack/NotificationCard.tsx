@@ -209,9 +209,7 @@ export default function NotificationCard({
           transform: stackTransform,
           opacity: stacked
             ? Math.max(0.55, 1 - stackIndex * 0.18)
-            : muted
-              ? 0.78
-              : swipeOpacity,
+            : swipeOpacity,
           ...transitionStyle,
         }}
         role="status"

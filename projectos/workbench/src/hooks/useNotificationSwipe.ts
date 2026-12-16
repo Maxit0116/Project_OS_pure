@@ -2,17 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { NOTIFICATION_SWIPE_SNAP_MS } from '../notifications/notificationCenterTypes'
 import {
   NOTIFICATION_GESTURE_SETTLE_MS,
-  NOTIFICATION_SNAP_EASING,
+  NOTIFICATION_SWIPE_MOTION_IDLE_MS,
   NOTIFICATION_SWIPE_MOMENTUM_LOCKOUT_MS,
+  NOTIFICATION_SWIPE_POST_SNAP_LOCKOUT_MS,
   applySwipeDelta,
   clampSwipeOffset,
   createSwipeFollowFilter,
   discardSwipeFollowPending,
+  isMeaningfulSwipeDelta,
   offsetDeltaFromTrackpadSwipe,
   roundSwipeOffset,
   settleSwipeOffset,
   shapeSwipeFollowDelta,
   shouldConsumeTrackpadSwipe,
+  snapEasingForOffset,
   stabilizeSwipeDelta,
   swipePressureRatio,
   type SwipeFollowFilter,
@@ -84,6 +87,17 @@ export function useNotificationSwipe({
   const swipeDirection = useRef<SwipeDirection>(0)
   const wheelLockoutUntil = useRef(0)
   const followFilter = useRef<SwipeFollowFilter>(createSwipeFollowFilter())
+  const lastMeaningfulMotionAt = useRef(0)
+  /** After finger coast, freeze until a real push or gesture end — prevents catch-up creep. */
+  const coastFrozen = useRef(false)
+  /**
+   * Once release settles into snap/dismiss, ignore leftover coast wheels until
+   * the animation finishes (or a fresh two-finger contact re-grabs). Without
+   * this lock, snapBackFrom clears coastFrozen and residual 1px deltas restart
+   * follow during the double-rAF prelude — the visible "补全 then return".
+   */
+  const releaseLocked = useRef(false)
+  const snapFromOffset = useRef(0)
   const followTransformRef = useRef(followTransform)
   followTransformRef.current = followTransform
 
@@ -137,48 +151,113 @@ export function useNotificationSwipe({
 
   const freezeFollowAtRelease = useCallback(() => {
     followFilter.current = discardSwipeFollowPending(followFilter.current)
-    const visual = roundSwipeOffset(readVisualOffset(wheelAccum.current))
-    wheelAccum.current = visual
+    // Trust the follow accumulator — matrix.m41 can include stack scale/translateY
+    // and would mis-read the swipe offset in Notification Center cards.
+    const visual = roundSwipeOffset(wheelAccum.current)
     paintFollow(visual)
     return visual
-  }, [paintFollow, readVisualOffset])
+  }, [paintFollow])
 
   const finishSnap = useCallback(() => {
     clearSnapTimer()
     const node = surfaceNode.current
-    if (node) node.style.animation = 'none'
+    if (node) {
+      // Stop the CSS transition before React transitions to idle.
+      // Do NOT clear node.style.transform here — the value is already translateX(0).
+      // Clearing it to '' would create a none → translateX(0) change that the base
+      // .toast { transition: transform 220ms } would animate as a second bounce.
+      node.style.transition = 'none'
+      node.style.animation = 'none'
+      void node.offsetWidth
+    }
+    snapFromOffset.current = 0
+    releaseLocked.current = false
+    coastFrozen.current = false
     // Trackpad swipes never fire pointerdown, so a leftover suppressClick
     // would permanently swallow the next click-to-expand.
     suppressClick.current = false
+    // sawContactThisGesture was kept true throughout the snap animation to block
+    // momentum DOM events (see finishTrackpadGesture).  Reset it here now that
+    // the card has settled.
+    sawContactThisGesture.current = false
+    // macOS momentum events continue for up to ~1-2 s after finger lift.
+    // After the snap completes, they can restart the following phase and produce
+    // a tiny visible motion from home.  Extend the lockout so they are silently
+    // absorbed.  A fresh live two-finger contact clears this lockout immediately
+    // (see applyWheelSwipe) so back-to-back swipes are never blocked.
+    wheelLockoutUntil.current = performance.now() + NOTIFICATION_SWIPE_POST_SNAP_LOCKOUT_MS
+    setOffset(0)
     setPhase((current) => (current === 'snapping' ? 'idle' : current))
+    if (node) {
+      requestAnimationFrame(() => {
+        if (surfaceNode.current !== node) return
+        if (phaseRef.current !== 'idle') return
+        // Clear imperative lock — hover color transitions (border-color, background)
+        // restored here via CSS .entered class (which excludes transform).
+        node.style.transition = ''
+        node.style.animation = ''
+      })
+    }
   }, [clearSnapTimer])
 
   const snapBackFrom = useCallback(
     (fromOffset: number) => {
+      releaseLocked.current = true
       gestureLocked.current = false
       swipeDirection.current = 0
+      lastMeaningfulMotionAt.current = 0
+      coastFrozen.current = false
       resetFollowFilter()
       wheelLockoutUntil.current = performance.now() + NOTIFICATION_SWIPE_MOMENTUM_LOCKOUT_MS
-      // Pin React + DOM to the exact release pose first (no transition), so the
-      // spring starts there instead of catching up to a larger offset mid-snap.
       const from = roundSwipeOffset(fromOffset)
-      wheelAccum.current = from
-      paintFollow(from)
-      setPhase('following')
-      setOffset(from)
+      snapFromOffset.current = from
       clearSnapTimer()
-      requestAnimationFrame(() => {
-        if (phaseRef.current === 'exiting-right' || phaseRef.current === 'exiting-left') return
-        wheelAccum.current = 0
-        setPhase('snapping')
-        setOffset(0)
-        snapTimer.current = setTimeout(() => {
-          snapTimer.current = null
-          finishSnap()
-        }, NOTIFICATION_SWIPE_SNAP_MS + 32)
-      })
+
+      // ── Synchronous CSS transition (no rAF) ───────────────────────────────
+      //
+      // Why synchronous?  On a quick light flick, macOS sends momentum DOM
+      // WheelEvents in the same render frame as the finger-lift NSEvent, while
+      // the contact-ended IPC callback (which calls finishTrackpadGesture →
+      // snapBackFrom) runs between frames.  With the previous rAF approach there
+      // was a 16 ms "hold" at the momentum-pushed position before the snap
+      // animation started — the user perceived this pause as a two-stage motion
+      // (drift, then snap).
+      //
+      // By doing the forced-reflow synchronously we start the snap animation in
+      // the SAME call as the settlement decision.  The 1-frame momentum drift and
+      // the snap blend into one continuous motion.
+      //
+      // CSS transition guarantee: set start pose → void offsetWidth (commits V1
+      // to layout) → set transition + end pose → browser fires exactly one
+      // transition.  No React render-timing race because inline styles take
+      // precedence over class-based styles and React's async render for the
+      // 'snapping' phase only sets { animation: 'none' } (which does not conflict).
+      const node = surfaceNode.current
+      if (node) {
+        const compose = followTransformRef.current
+        const startPose = compose ? compose(from) : `translateX(${from}px)`
+        const endPose = compose ? compose(0) : `translateX(0px)`
+        const easing = snapEasingForOffset(from)
+        // 1. Commit start pose — no transition so the browser stores it as V1.
+        node.style.transition = 'none'
+        node.style.animation = 'none'
+        node.style.transform = startPose
+        void node.offsetWidth // synchronous forced layout → V1 committed
+        // 2. Enable easing and move to home — browser fires exactly one transition.
+        node.style.transition = `transform ${NOTIFICATION_SWIPE_SNAP_MS}ms ${easing}, opacity ${Math.round(NOTIFICATION_SWIPE_SNAP_MS * 0.85)}ms ease-out`
+        node.style.transform = endPose
+      }
+      // 3. Sync React state.  The async render will match what we set imperatively
+      //    and will not restart the already-running transition.
+      wheelAccum.current = 0
+      setOffset(0)
+      setPhase('snapping')
+      snapTimer.current = setTimeout(() => {
+        snapTimer.current = null
+        finishSnap()
+      }, NOTIFICATION_SWIPE_SNAP_MS + 32)
     },
-    [clearSnapTimer, finishSnap, paintFollow, resetFollowFilter],
+    [clearSnapTimer, finishSnap, resetFollowFilter],
   )
 
   const settleFromOffset = useCallback(
@@ -186,8 +265,11 @@ export function useNotificationSwipe({
       const releaseOffset = freezeFollowAtRelease()
       const settleOffset = Number.isFinite(releaseOffset) ? releaseOffset : next
       if (settleSwipeOffset(settleOffset, { canDismissRight }) === 'dismiss') {
+        releaseLocked.current = true
         gestureLocked.current = false
         swipeDirection.current = 0
+        lastMeaningfulMotionAt.current = 0
+        coastFrozen.current = false
         resetFollowFilter()
         wheelLockoutUntil.current = performance.now() + NOTIFICATION_SWIPE_MOMENTUM_LOCKOUT_MS
         setOffset(settleOffset)
@@ -206,7 +288,11 @@ export function useNotificationSwipe({
     if (dragStartX.current !== null) return
     clearWheelSettleTimer()
     contactHeld.current = false
-    sawContactThisGesture.current = false
+    // Keep sawContactThisGesture=true until finishSnap so the sawContact guard
+    // in applyWheelSwipe (nativeAvailable && sawContact && !contactHeld) blocks
+    // ALL momentum DOM events for the entire duration of the snap animation.
+    // finishSnap resets it and extends the lockout for post-snap residuals.
+    releaseLocked.current = true
     // Freeze before clearing filter so settle reads the true release pose.
     settleFromOffset(wheelAccum.current)
     endSwipe()
@@ -214,6 +300,7 @@ export function useNotificationSwipe({
 
   const applyFollowStep = useCallback(
     (shapedDelta: number) => {
+      if (releaseLocked.current) return
       if (phaseRef.current === 'snapping' || phaseRef.current === 'exiting-right' || phaseRef.current === 'exiting-left') {
         return
       }
@@ -240,7 +327,15 @@ export function useNotificationSwipe({
       if (!shouldConsumeTrackpadSwipe(event, gestureLocked.current)) return false
       event.preventDefault()
       event.stopPropagation()
-      if (performance.now() < wheelLockoutUntil.current) return true
+      if (performance.now() < wheelLockoutUntil.current) {
+        // A new live two-finger contact immediately overrides the post-snap
+        // momentum lockout so the user can start another swipe right away.
+        if (nativeContactAvailable.current && contactHeld.current) {
+          wheelLockoutUntil.current = 0
+        } else {
+          return true
+        }
+      }
       // After fingers lift, leftover momentum must not keep sliding a short swipe.
       if (
         nativeContactAvailable.current &&
@@ -249,30 +344,74 @@ export function useNotificationSwipe({
       ) {
         return true
       }
+      // Settling / snapping: absorb coast noise. Only a live two-finger contact
+      // may cancel the return and re-grab (never residual deceleration wheels).
+      if (releaseLocked.current) {
+        if (!nativeContactAvailable.current || !contactHeld.current) return true
+        releaseLocked.current = false
+        coastFrozen.current = false
+      }
       if (phaseRef.current === 'snapping') {
-        // Momentum after lift must not yank the card back out of the snap.
-        if (nativeContactAvailable.current && !contactHeld.current) return true
+        // Snap-back must finish undisturbed. Coast / momentum wheels after a short
+        // swipe used to cancel the spring and "complete" travel mid-return.
+        // Only a fresh two-finger contact may re-grab the card mid-snap.
+        if (!nativeContactAvailable.current || !contactHeld.current) return true
         // Read the ACTUAL visual position mid-animation so the card doesn't jump.
         const visualOffset = readVisualOffset(offset)
         clearSnapTimer()
         wheelAccum.current = visualOffset
+        lastMeaningfulMotionAt.current = performance.now()
+        coastFrozen.current = false
+        releaseLocked.current = false
         resetFollowFilter()
         setOffset(visualOffset)
         setPhase('following')
       }
       beginSwipe()
       gestureLocked.current = true
+      const now = performance.now()
       const stabilized = stabilizeSwipeDelta(
         offsetDeltaFromTrackpadSwipe(event.deltaX),
         swipeDirection.current,
       )
       swipeDirection.current = stabilized.direction
+
+      // Finger coast after a short swipe: tiny leftover deltas must not keep
+      // pushing the card ("补全") before contact ends / snap-back.
+      if (isMeaningfulSwipeDelta(stabilized.delta)) {
+        coastFrozen.current = false
+        lastMeaningfulMotionAt.current = now
+      } else if (
+        gestureLocked.current &&
+        (coastFrozen.current ||
+          (lastMeaningfulMotionAt.current > 0 &&
+            now - lastMeaningfulMotionAt.current >= NOTIFICATION_SWIPE_MOTION_IDLE_MS))
+      ) {
+        coastFrozen.current = true
+        followFilter.current = discardSwipeFollowPending(followFilter.current)
+        paintFollow(wheelAccum.current)
+        setPhase('following')
+        clearWheelSettleTimer()
+        // Fingers still down: hold the release pose.
+        if (nativeContactAvailable.current && contactHeld.current) {
+          return true
+        }
+        // Motion has coasted out and contact is gone (or unavailable): snap from
+        // this exact pose immediately — do not keep absorbing leftover deltas.
+        finishTrackpadGesture()
+        return true
+      }
+
       const shaped = shapeSwipeFollowDelta(
         followFilter.current,
         stabilized.delta,
-        performance.now(),
+        now,
       )
       followFilter.current = shaped.filter
+      if (isMeaningfulSwipeDelta(shaped.delta)) {
+        lastMeaningfulMotionAt.current = now
+        coastFrozen.current = false
+      }
       applyFollowStep(shaped.delta)
       clearWheelSettleTimer()
       // Native contact keeps operating state through a pause. Idle settle is fallback only.
@@ -282,6 +421,7 @@ export function useNotificationSwipe({
       wheelSettleTimer.current = setTimeout(() => {
         wheelSettleTimer.current = null
         if (contactHeld.current || sawContactThisGesture.current) return
+        if (releaseLocked.current) return
         finishTrackpadGesture()
       }, NOTIFICATION_GESTURE_SETTLE_MS)
       return true
@@ -294,6 +434,7 @@ export function useNotificationSwipe({
       enabled,
       finishTrackpadGesture,
       offset,
+      paintFollow,
       readVisualOffset,
       resetFollowFilter,
     ],
@@ -384,7 +525,23 @@ export function useNotificationSwipe({
       if (!disposed) nativeContactAvailable.current = available
     })
     const subscription = bridge.onContact((payload: TrackpadContactPayload) => {
-      if (isTrackpadMomentum(payload)) return
+      if (isTrackpadMomentum(payload)) {
+        // Momentum phase = fingers are definitely off the trackpad.
+        //
+        // On quick light flicks there is a renderer event-queue race:
+        // macOS sends NSEventPhaseMomentumBegan immediately after NSEventPhaseEnded.
+        // The momentum DOM WheelEvent (synchronous, in-process) often arrives 1–2
+        // frames BEFORE this IPC async callback, pushing wheelAccum past the actual
+        // finger-release position.  Calling finishTrackpadGesture() here sets
+        // releaseLocked=true so ALL subsequent momentum DOM events are blocked, capping
+        // the extra drift to at most one IPC-latency window (~1 frame, ≤ 8 px).
+        // Without this, the card follows the full momentum curve (20-40 px extra) and
+        // the user sees a visible "drift further then return" two-stage motion.
+        if (swipeActive.current && !releaseLocked.current) {
+          finishTrackpadGesture()
+        }
+        return
+      }
       if (isTrackpadContactActive(payload.phase)) {
         contactHeld.current = true
         sawContactThisGesture.current = true
@@ -455,11 +612,15 @@ export function useNotificationSwipe({
         // Zero transition during drag — card must be pixel-perfect with finger position.
         return { transition: 'none', animation: 'none', cursor: 'grabbing' }
       case 'snapping':
-        // Spring overshoot on snap-back replicates macOS NC physics.
-        return {
-          animation: 'none',
-          transition: `transform ${NOTIFICATION_SWIPE_SNAP_MS}ms ${NOTIFICATION_SNAP_EASING}, opacity ${Math.round(NOTIFICATION_SWIPE_SNAP_MS * 0.85)}ms ease-out`,
-        }
+        // Transition is driven purely imperatively in snapBackFrom.
+        // Only suppress the enter animation; leave transition to the DOM node.
+        return { animation: 'none' }
+      case 'idle':
+        // Don't set `transition` here — React would permanently override CSS .entered's
+        // hover color transitions. The imperative `transition:none` in finishSnap holds
+        // for the commit frame; the rAF inside finishSnap then restores '' so CSS .entered
+        // (border-color + background only, no transform) takes back control.
+        return { animation: 'none' }
       default:
         return {}
     }

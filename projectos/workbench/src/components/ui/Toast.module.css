@@ -36,11 +36,24 @@
   overscroll-behavior: none;
 }
 
-.entered,
+/* After first appearance, suppress the enter animation for all motion states. */
 .following,
 .snapping,
 .dismissing {
   animation: none;
+}
+
+/*
+ * .entered — idle resting state (no active swipe / snap).
+ * Keep hover color transitions; explicitly exclude transform + opacity so the
+ * base `transition: transform 220ms` cannot fire a stray second-stage bounce
+ * after the snap animation finishes.
+ */
+.entered {
+  animation: none;
+  transition:
+    border-color 150ms var(--ease-out),
+    background 150ms var(--ease-out);
 }
 
 .toast:active {
@@ -53,10 +66,10 @@
 }
 
 .snapping {
-  /* Spring overshoot for satisfying snap-back; inline style from hook takes precedence. */
+  /* Fallback only — hook drives a single ease-out (no overshoot). */
   transition:
-    transform 300ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    opacity 255ms ease-out;
+    transform 380ms cubic-bezier(0.33, 1, 0.68, 1),
+    opacity 323ms ease-out;
 }
 
 .toast:hover {

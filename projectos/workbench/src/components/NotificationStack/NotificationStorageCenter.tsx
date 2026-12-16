@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react'
-import { Bell, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import {
   selectNotificationStacks,
@@ -9,8 +9,9 @@ import NotificationTypeStack from './NotificationTypeStack'
 import styles from './NotificationStorageCenter.module.css'
 
 /**
- * Mac-style Notification Center (storage): shelved messages in click-to-expand stacks.
- * Opened via shortcut (⌘⇧N / Ctrl+Shift+N).
+ * Mac-style Notification Center: same typed stacks as temporary banners,
+ * over a dimmed workbench, with no bordered side panel. Linger timers hold
+ * while open so messages do not auto-shelve.
  */
 export default function NotificationStorageCenter() {
   const { ts } = useI18n()
@@ -41,7 +42,7 @@ export default function NotificationStorageCenter() {
       className={styles.root}
       data-notification-storage=""
       role="dialog"
-      aria-label={ts('notificationCenter.storageTitle')}
+      aria-label={ts('notificationCenter.title')}
     >
       <button
         type="button"
@@ -52,9 +53,8 @@ export default function NotificationStorageCenter() {
       <aside className={styles.panel} data-notification-surface="">
         <header className={styles.header}>
           <div className={styles.headerCopy}>
-            <Bell size={14} strokeWidth={1.75} aria-hidden />
             <div className={styles.headerText}>
-              <span className={styles.title}>{ts('notificationCenter.storageTitle')}</span>
+              <span className={styles.title}>{ts('notificationCenter.title')}</span>
               <span className={styles.subtitle}>
                 {ts('notificationCenter.storageHint', { count: archivedCount })}
               </span>

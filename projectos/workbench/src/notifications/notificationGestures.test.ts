@@ -12,12 +12,16 @@ import {
   offsetDeltaFromTrackpadSwipe,
   createSwipeFollowFilter,
   discardSwipeFollowPending,
+  isMeaningfulSwipeDelta,
   settleSwipeOffset,
   shapeSwipeFollowDelta,
   shouldConsumeTrackpadSwipe,
+  snapEasingForOffset,
   stabilizeSwipeDelta,
   swipeFollowGain,
   swipePressureRatio,
+  NOTIFICATION_SNAP_EASING,
+  NOTIFICATION_SNAP_SHORT_EASING,
 } from './notificationGestures'
 
 describe('notificationGestures', () => {
@@ -201,6 +205,14 @@ describe('notificationGestures', () => {
       const frozen = discardSwipeFollowPending(shaped.filter)
       expect(frozen.pending).toBe(0)
       expect(shapeSwipeFollowDelta(frozen, 0, 48).delta).toBe(0)
+    })
+
+    it('treats coasting micro deltas as non-meaningful after a short swipe', () => {
+      expect(isMeaningfulSwipeDelta(0.8)).toBe(false)
+      expect(isMeaningfulSwipeDelta(2.5)).toBe(true)
+      expect(snapEasingForOffset(-12)).toBe(NOTIFICATION_SNAP_EASING)
+      expect(snapEasingForOffset(80)).toBe(NOTIFICATION_SNAP_EASING)
+      expect(NOTIFICATION_SNAP_SHORT_EASING).toBe(NOTIFICATION_SNAP_EASING)
     })
   })
 
