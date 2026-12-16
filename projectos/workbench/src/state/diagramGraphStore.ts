@@ -228,8 +228,10 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   },
 
   selectArtifact: async (id) => {
-    const { client, project } = useWorkbenchStore.getState()
-    if (!client || !project) return
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    const sampleOn = useDiagramGraphSampleStore.getState().enabled
     const cached = get().previewCache[id]
     if (cached) {
       set({
@@ -239,7 +241,11 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
         error: null,
         composerSheet: 'details',
       })
+      if (sampleOn) return
     }
+    if (sampleOn) return
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project) return
     try {
       const artifact = await client.getDiagram(project.projectId, id)
       if (!artifact) {
@@ -265,6 +271,10 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
 
   warmupArtifact: async (id) => {
     if (!id || get().previewCache[id]) return
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    if (useDiagramGraphSampleStore.getState().enabled) return
     const { client, project } = useWorkbenchStore.getState()
     if (!client || !project) return
     try {
@@ -283,6 +293,16 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   },
 
   deleteArtifact: async (id) => {
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    if (useDiagramGraphSampleStore.getState().enabled) {
+      useWorkbenchStore.getState().pushToast({
+        type: 'info',
+        message: 'Sample mode only — this action does not call the backend.',
+      })
+      return false
+    }
     const { client, project } = useWorkbenchStore.getState()
     if (!client || !project) return false
     try {
@@ -313,6 +333,10 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   },
 
   loadForWorkspace: async () => {
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    if (useDiagramGraphSampleStore.getState().enabled) return
     const { client, project } = useWorkbenchStore.getState()
     if (!client || !project) {
       get().clear()
@@ -343,6 +367,10 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   },
 
   ensureSkill: async () => {
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    if (useDiagramGraphSampleStore.getState().enabled) return
     const { client, project } = useWorkbenchStore.getState()
     if (!client || !project) return
     set({ ensuring: true, error: null })
@@ -385,6 +413,16 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   },
 
   generate: async (source = 'overlay') => {
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    if (useDiagramGraphSampleStore.getState().enabled) {
+      useWorkbenchStore.getState().pushToast({
+        type: 'info',
+        message: 'Sample mode only — this action does not call the backend.',
+      })
+      return null
+    }
     const { client, project } = useWorkbenchStore.getState()
     const draft = get().composerDraft.trim()
     if (!client || !project || !draft) return null
@@ -533,9 +571,42 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   },
 
   saveNotes: async (blocks, forDiagramId) => {
-    const { client, project } = useWorkbenchStore.getState()
     const diagramId = forDiagramId ?? get().currentArtifactId
-    if (!client || !project || !diagramId) return
+    if (!diagramId) return
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    if (useDiagramGraphSampleStore.getState().enabled) {
+      const notes = {
+        version: 1 as const,
+        diagramId,
+        blocks,
+        updatedAt: new Date().toISOString(),
+      }
+      const stillCurrent = get().currentArtifactId === diagramId
+      const cachedHtml =
+        get().previewCache[diagramId]?.html ?? (stillCurrent ? get().currentHtml : null)
+      set({
+        ...(stillCurrent ? { currentNotes: notes } : {}),
+        ...(cachedHtml
+          ? {
+              previewCache: rememberPreview(get().previewCache, diagramId, cachedHtml, notes),
+            }
+          : {}),
+        artifacts: get().artifacts.map((item) =>
+          item.id === diagramId
+            ? {
+                ...item,
+                hasNotes: notesDocumentHasContent(notes),
+                notesUpdatedAt: notes.updatedAt,
+              }
+            : item,
+        ),
+      })
+      return
+    }
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project) return
     set({ notesSaving: true })
     try {
       const notes = await client.updateDiagramNotes(project.projectId, diagramId, { blocks })

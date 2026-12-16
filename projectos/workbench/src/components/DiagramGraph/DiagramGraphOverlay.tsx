@@ -33,6 +33,8 @@ import {
 } from './diagramGraphRailLayout'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
+import DiagramGraphSampleToolbar from './sample/DiagramGraphSampleToolbar'
+import { useDiagramGraphSampleStore } from './sample/diagramGraphSampleStore'
 import styles from './DiagramGraphOverlay.module.css'
 
 export default function DiagramGraphOverlay() {
@@ -43,7 +45,12 @@ export default function DiagramGraphOverlay() {
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const project = useWorkbenchStore((s) => s.project)
   const terminalOpen = useBottomDockStore((s) => s.open)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
   const { ts } = useI18n()
+
+  const sampleEnabled = useDiagramGraphSampleStore((s) => s.enabled)
+  const sampleSeedEpoch = useDiagramGraphSampleStore((s) => s.seedEpoch)
+  const applySample = useDiagramGraphSampleStore((s) => s.applyToWorkbench)
 
   const artifacts = useDiagramGraphStore((s) => s.artifacts)
   const currentArtifactId = useDiagramGraphStore((s) => s.currentArtifactId)
@@ -90,24 +97,42 @@ export default function DiagramGraphOverlay() {
   }
 
   useEffect(() => {
-    if (!open || !project) return
+    if (!open) return
+    if (sampleEnabled) {
+      applySample()
+      return
+    }
+    if (!project) return
     void (async () => {
       await ensureSkill()
       await loadForWorkspace()
     })()
-  }, [open, project, ensureSkill, loadForWorkspace])
+  }, [
+    open,
+    project,
+    ensureSkill,
+    loadForWorkspace,
+    sampleEnabled,
+    sampleSeedEpoch,
+    applySample,
+  ])
 
   useEffect(() => {
+    if (sampleEnabled) {
+      setRailLayout(emptyDiagramGraphRailLayout())
+      return
+    }
     if (!project?.projectId) {
       setRailLayout(emptyDiagramGraphRailLayout())
       return
     }
     setRailLayout(loadDiagramGraphRailLayout(project.projectId))
-  }, [project?.projectId])
+  }, [project?.projectId, sampleEnabled])
 
   useEffect(() => {
+    if (sampleEnabled) return
     clear()
-  }, [project?.projectId, clear])
+  }, [project?.projectId, clear, sampleEnabled])
 
   useEffect(() => {
     if (!open) return undefined
@@ -151,7 +176,11 @@ export default function DiagramGraphOverlay() {
       resizing={panelResizing}
       label={ts('chat.diagramGraph.title')}
     >
-      <div className={styles.root} data-diagram-graph-overlay="">
+      <div
+        className={styles.root}
+        data-diagram-graph-overlay=""
+        data-diagram-graph-sample={sampleEnabled ? 'on' : 'off'}
+      >
         <div
           className={headerStyles.chrome}
           data-graph-overlay-chrome=""
@@ -208,6 +237,7 @@ export default function DiagramGraphOverlay() {
             ) : null}
           </GraphOverlayHeaderTitle>
           <div className={headerStyles.trailing}>
+            <DiagramGraphSampleToolbar />
             <button
               type="button"
               className={styles.closeButton}
@@ -234,8 +264,24 @@ export default function DiagramGraphOverlay() {
                 activeDiagramId={currentArtifactId}
                 renamingFolderId={renamingFolderId}
                 onOpen={(id) => void selectArtifact(id)}
-                onCreate={beginNewDiagram}
+                onCreate={() => {
+                  if (sampleEnabled) {
+                    pushToast({
+                      type: 'info',
+                      message: ts('chat.diagramGraph.sample.noBackend'),
+                    })
+                    return
+                  }
+                  beginNewDiagram()
+                }}
                 onCreateFolder={() => {
+                  if (sampleEnabled) {
+                    pushToast({
+                      type: 'info',
+                      message: ts('chat.diagramGraph.sample.noBackend'),
+                    })
+                    return
+                  }
                   const created = createDiagramRailFolder(
                     railLayoutRef.current,
                     ts('chat.diagramGraph.folderUntitled'),
@@ -266,6 +312,13 @@ export default function DiagramGraphOverlay() {
                   setRenamingFolderId(null)
                 }}
                 onRemoveDiagram={(diagramId) => {
+                  if (sampleEnabled) {
+                    pushToast({
+                      type: 'info',
+                      message: ts('chat.diagramGraph.sample.noBackend'),
+                    })
+                    return
+                  }
                   void deleteArtifact(diagramId).then((ok) => {
                     if (ok) {
                       persistRail(removeDiagramFromLayout(railLayoutRef.current, diagramId))

@@ -368,6 +368,20 @@ const en = {
       newDoc: 'New HTML doc',
       closeDoc: 'Close document',
     },
+    sample: {
+      toggle: 'Sample',
+      toggleTitle:
+        'Load Browser HTML Doc samples (PRD / Dev Plan / standard). Dev-only — remove before shipping.',
+      hint: 'Dev preview · HTML Docs',
+      badge: 'Sample · delete before ship',
+      launcherTitle: 'Open Browser HTML Doc sample (dev)',
+      scenario: {
+        gallery: 'Gallery',
+        standard: 'Standard',
+        prd: 'PRD',
+        'dev-plan': 'Dev Plan',
+      },
+    },
   },
   productLab: {
     title: 'Debug',
@@ -1555,6 +1569,21 @@ const en = {
       associationRemoved: 'Link removed.',
       featureUpdateFailed: 'Could not update feature.',
       featureDeleteFailed: 'Could not delete feature.',
+      sample: {
+        toggle: 'Sample',
+        toggleTitle:
+          'Load a local GitHub Graph sample (no GitHub / git backend). Dev-only — remove before shipping.',
+        hint: 'Dev preview · no backend',
+        badge: 'Sample · delete before ship',
+        noBackend: 'Sample mode only — this action does not call GitHub or git.',
+        launcherTitle: 'Open GitHub Graph sample (dev)',
+        scenario: {
+          partition: 'Branches',
+          features: 'Features',
+          history: 'History',
+          dirty: 'Dirty',
+        },
+      },
     },
     marketplace: {
       title: 'Marketplace',
@@ -2600,6 +2629,24 @@ const en = {
         regenKeep: 'Keep notes',
         regenDiscard: 'Discard notes',
         regenCancel: 'Cancel',
+      },
+      sample: {
+        toggle: 'Sample',
+        toggleTitle:
+          'Load local Diagram Graph samples (no model / skill install). Dev-only — remove before shipping.',
+        hint: 'Dev preview · no backend',
+        badge: 'Sample · delete before ship',
+        noBackend: 'Sample mode only — generate / save does not call the backend.',
+        launcherTitle: 'Open Diagram Graph sample (dev)',
+        scenario: {
+          gallery: 'Gallery',
+          architecture: 'Architecture',
+          sequence: 'Sequence',
+          flowchart: 'Flowchart',
+          'data-flow': 'Data flow',
+          state: 'State',
+          'ui-wireframe': 'Wireframe',
+        },
       },
     },
     wireframePack: {

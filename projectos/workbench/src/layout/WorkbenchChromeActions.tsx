@@ -2,6 +2,9 @@ import { Crosshair, FlaskConical, MessageSquare, PanelLeft, Settings } from 'luc
 import { useState } from 'react'
 import { isDesktopApp } from '../data/clientMode'
 import NotificationSamplePanel from '../dev/NotificationSamplePanel'
+import GithubGraphSampleLauncher from '../components/GithubGraph/sample/GithubGraphSampleLauncher'
+import DiagramGraphSampleLauncher from '../components/DiagramGraph/sample/DiagramGraphSampleLauncher'
+import BrowserHtmlDocSampleLauncher from '../components/Browser/sample/BrowserHtmlDocSampleLauncher'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useProductLabStore } from '../state/productLabStore'
 import { useI18n } from '../i18n'
@@ -37,6 +40,9 @@ export default function WorkbenchChromeActions({ onOpenSettings, compact = false
   return (
     <div className={`${styles.actions} ${compact ? styles.compact : ''}`}>
       {import.meta.env.DEV ? <NotificationSamplePanel compact={compact} /> : null}
+      {import.meta.env.DEV ? <GithubGraphSampleLauncher compact={compact} /> : null}
+      {import.meta.env.DEV ? <DiagramGraphSampleLauncher compact={compact} /> : null}
+      {import.meta.env.DEV ? <BrowserHtmlDocSampleLauncher compact={compact} /> : null}
       {showSpatialPin && (
         <button
           type="button"

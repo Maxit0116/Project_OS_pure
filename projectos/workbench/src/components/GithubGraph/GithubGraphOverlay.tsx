@@ -103,6 +103,8 @@ import {
 } from './githubGraphReload'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
+import GithubGraphSampleToolbar from './sample/GithubGraphSampleToolbar'
+import { useGithubGraphSampleStore } from './sample/githubGraphSampleStore'
 import styles from './GithubGraphOverlay.module.css'
 
 type GraphModelInput = {
@@ -223,6 +225,10 @@ export default function GithubGraphOverlay() {
   const terminalOpen = useBottomDockStore((s) => s.open)
   const client = useWorkbenchStore((s) => s.client)
   const project = useWorkbenchStore((s) => s.project)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
+  const sampleEnabled = useGithubGraphSampleStore((s) => s.enabled)
+  const sampleSnapshot = useGithubGraphSampleStore((s) => s.snapshot)
+  const sampleSeedEpoch = useGithubGraphSampleStore((s) => s.seedEpoch)
   const { ts } = useI18n()
 
   const [initialLoading, setInitialLoading] = useState(false)
@@ -268,6 +274,11 @@ export default function GithubGraphOverlay() {
     key: string
     promise: Promise<void>
   } | null>(null)
+  const lastSampleSeedEpochRef = useRef(0)
+
+  const effectiveModelInput = sampleEnabled
+    ? sampleSnapshot.modelInput
+    : modelInput
 
   useEffect(() => {
     const timers = leaveTimers.current
@@ -277,6 +288,17 @@ export default function GithubGraphOverlay() {
     }
   }, [])
 
+  const rejectSampleMutation = useCallback((): boolean => {
+    if (!sampleEnabled) return false
+    pushToast({
+      type: 'info',
+      message: ts('chat.githubGraph.sample.noBackend'),
+    })
+    setPopup(null)
+    setCommitPopup(null)
+    return true
+  }, [sampleEnabled, pushToast, ts])
+
   const reload = useCallback(
     async (opts?: {
       fetchFirst?: boolean
@@ -284,6 +306,7 @@ export default function GithubGraphOverlay() {
       /** Skip commit history (partition tree only). Default false. */
       skipCommits?: boolean
     }) => {
+      if (useGithubGraphSampleStore.getState().enabled) return
       if (!client || !project) {
         setModelInput(null)
         loadedProjectIdRef.current = null
@@ -463,8 +486,41 @@ export default function GithubGraphOverlay() {
     [client, project, ts],
   )
 
+  // Seed nav / connection chips when sample turns on or scenario changes.
+  useEffect(() => {
+    if (!sampleEnabled) {
+      if (lastSampleSeedEpochRef.current !== 0 && open && client && project) {
+        lastSampleSeedEpochRef.current = 0
+        setRepairSession(null)
+        void reload({ soft: Boolean(modelInputRef.current) })
+      }
+      return
+    }
+    if (sampleSeedEpoch === lastSampleSeedEpochRef.current) return
+    lastSampleSeedEpochRef.current = sampleSeedEpoch
+    setNav(sampleSnapshot.navSeed)
+    setSelectedId(sampleSnapshot.selectedId)
+    setGithubConnected(sampleSnapshot.githubConnected)
+    setInitialLoading(false)
+    setMessage(null)
+    setPopup(null)
+    setCommitPopup(null)
+    setFocusPicker(null)
+    setRepairSession(null)
+    setViewport({ x: 32, y: 32, scale: 1 })
+  }, [
+    sampleEnabled,
+    sampleSeedEpoch,
+    sampleSnapshot,
+    open,
+    client,
+    project,
+    reload,
+  ])
+
   // Prefetch partition tree as soon as the project is ready (not when the overlay opens).
   useEffect(() => {
+    if (sampleEnabled) return
     if (!client || !project) {
       setModelInput(null)
       loadedProjectIdRef.current = null
@@ -472,13 +528,14 @@ export default function GithubGraphOverlay() {
       return
     }
     void reload({ soft: loadedProjectIdRef.current === project.projectId })
-  }, [client, project, reload])
+  }, [client, project, reload, sampleEnabled])
 
   // Opening: soft-refresh when cached so the tree paints immediately.
   useEffect(() => {
+    if (sampleEnabled) return
     if (!open || !client || !project) return
     void reload({ soft: loadedProjectIdRef.current === project.projectId })
-  }, [open, client, project, reload])
+  }, [open, client, project, reload, sampleEnabled])
 
   const githubGraphRefreshNonce = useChatSessionStore(
     (s) => s.githubGraphRefreshNonce,
@@ -496,6 +553,7 @@ export default function GithubGraphOverlay() {
 
   // Compose Hub / Stage Dock mutations bump nonce → soft reload + optional focus.
   useEffect(() => {
+    if (sampleEnabled) return
     if (!open || !client || !project) return
     if (githubGraphRefreshNonce === 0) return
     if (githubGraphRefreshNonce === lastHandledRefreshNonce.current) return
@@ -531,34 +589,48 @@ export default function GithubGraphOverlay() {
     githubGraphFocusPrNumber,
     reload,
     clearGithubGraphFocus,
+    sampleEnabled,
   ])
 
   const model = useMemo(
     () =>
-      modelInput
+      effectiveModelInput
         ? buildGithubGraphModel({
-            ...modelInput,
-            parentByBranchName: modelInput.parentByBranchName,
+            ...effectiveModelInput,
+            parentByBranchName: effectiveModelInput.parentByBranchName,
           })
         : null,
-    [modelInput],
+    [effectiveModelInput],
   )
-  const domainModel = useMemo(
-    () =>
-      modelInput
-        ? assembleGithubDomainModel({
-            repoLabel: modelInput.repoLabel,
-            defaultBranch: modelInput.defaultBranch,
-            remoteUrl: modelInput.remoteUrl,
-            branches: modelInput.branches,
-            commits: modelInput.commits,
-            pullRequests: modelInput.pullRequests,
-            features: modelInput.features,
-            associations: modelInput.relations,
-          })
-        : null,
-    [modelInput],
-  )
+  const domainModel = useMemo(() => {
+    if (!effectiveModelInput) return null
+    const assembled = assembleGithubDomainModel({
+      repoLabel: effectiveModelInput.repoLabel,
+      defaultBranch: effectiveModelInput.defaultBranch,
+      remoteUrl: effectiveModelInput.remoteUrl,
+      branches: effectiveModelInput.branches,
+      commits: effectiveModelInput.commits,
+      pullRequests: effectiveModelInput.pullRequests,
+      features: effectiveModelInput.features,
+      associations: effectiveModelInput.relations,
+    })
+    if (!sampleEnabled) return assembled
+    return {
+      ...assembled,
+      branches: assembled.branches.map((branch) => ({
+        ...branch,
+        ...(sampleSnapshot.branchHeadShas[branch.name]
+          ? { headSha: sampleSnapshot.branchHeadShas[branch.name] }
+          : {}),
+      })),
+      pullRequests: assembled.pullRequests.map((pr) => ({
+        ...pr,
+        ...(sampleSnapshot.prHeadShas[pr.number]
+          ? { headSha: sampleSnapshot.prHeadShas[pr.number] }
+          : {}),
+      })),
+    }
+  }, [effectiveModelInput, sampleEnabled, sampleSnapshot])
   const featureProjection = useMemo(
     () =>
       domainModel
@@ -589,17 +661,17 @@ export default function GithubGraphOverlay() {
     return buildGithubSwimlaneModel({
       scope: historyScope,
       domainModel,
-      commits: modelInput?.commits ?? [],
-      truncated: modelInput?.commitsTruncated ?? false,
-      dirty: modelInput?.dirty ?? false,
+      commits: effectiveModelInput?.commits ?? [],
+      truncated: effectiveModelInput?.commitsTruncated ?? false,
+      dirty: effectiveModelInput?.dirty ?? false,
     })
   }, [
     activeMode,
     domainModel,
     historyScope,
-    modelInput?.commits,
-    modelInput?.commitsTruncated,
-    modelInput?.dirty,
+    effectiveModelInput?.commits,
+    effectiveModelInput?.commitsTruncated,
+    effectiveModelInput?.dirty,
   ])
   const featureCount = domainModel?.features.length ?? 0
 
@@ -771,6 +843,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function reloadHistoryCommits(scope: GithubHistoryScope) {
+    if (sampleEnabled) return
     if (!client || !project || !modelInput) return
     const query = commitsQueryFromScope(scope, modelInput.defaultBranch)
     try {
@@ -847,6 +920,7 @@ export default function GithubGraphOverlay() {
   // Scoped commit fetch when entering / changing L2 swimlane scope.
   useEffect(() => {
     if (!open || activeMode !== 'git-history' || !historyScope) return
+    if (sampleEnabled) return
     if (historyScope.emptyReason) {
       setModelInput((prev) =>
         prev ? { ...prev, commits: [], commitsTruncated: false } : prev,
@@ -858,6 +932,7 @@ export default function GithubGraphOverlay() {
   }, [
     open,
     activeMode,
+    sampleEnabled,
     historyScope?.sourceId,
     historyScope?.window.kind,
     historyScope?.window.commitCap,
@@ -875,11 +950,23 @@ export default function GithubGraphOverlay() {
       setCheckRuns([])
       return
     }
+    const sha = nav.selectedCommitSha
+    if (sampleEnabled) {
+      setCommitDetailLoading(false)
+      setCommitDetail(
+        sampleSnapshot.commitDetails[sha] ?? {
+          ok: false,
+          message: ts('chat.githubGraph.detailLoadFailed'),
+        },
+      )
+      setCheckRuns(sampleSnapshot.checkRunsBySha[sha] ?? [])
+      return
+    }
     if (!client || !project) return
     let cancelled = false
     setCommitDetailLoading(true)
     void client
-      .getWorkspaceGitCommit(project.projectId, nav.selectedCommitSha, {
+      .getWorkspaceGitCommit(project.projectId, sha, {
         includePatch: true,
       })
       .then((detail) => {
@@ -900,10 +987,7 @@ export default function GithubGraphOverlay() {
         if (!cancelled) setCommitDetailLoading(false)
       })
     void client
-      .listWorkspaceCommitCheckRuns(
-        project.projectId,
-        nav.selectedCommitSha,
-      )
+      .listWorkspaceCommitCheckRuns(project.projectId, sha)
       .then((listed) => {
         if (!cancelled) setCheckRuns(listed.checkRuns ?? [])
       })
@@ -913,7 +997,16 @@ export default function GithubGraphOverlay() {
     return () => {
       cancelled = true
     }
-  }, [open, activeMode, nav.selectedCommitSha, client, project, ts])
+  }, [
+    open,
+    activeMode,
+    nav.selectedCommitSha,
+    client,
+    project,
+    ts,
+    sampleEnabled,
+    sampleSnapshot,
+  ])
 
   const selectedFeature = useMemo(() => {
     const id =
@@ -1004,6 +1097,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function createFeatureFromNode(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating || !featureTitle.trim()) return
     if (!canPromoteFeature(node.kind)) return
     const title = featureTitle.trim()
@@ -1137,6 +1231,7 @@ export default function GithubGraphOverlay() {
     patch: FeatureEditPatch,
     successKey: string,
   ) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     const next = applyFeatureEdit(feature, patch)
     if (!next) return
@@ -1193,6 +1288,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function deleteFeature(featureId: string) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     setMutating(true)
     setMessage(ts('chat.githubGraph.creatingFeature'))
@@ -1219,6 +1315,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function removeFeatureAssociation(relationId: string) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     setMutating(true)
     try {
@@ -1444,6 +1541,13 @@ export default function GithubGraphOverlay() {
   }, [ts])
 
   const confirmAgentRecovery = useCallback(async () => {
+    if (useGithubGraphSampleStore.getState().enabled) {
+      pushToast({
+        type: 'info',
+        message: ts('chat.githubGraph.sample.noBackend'),
+      })
+      return
+    }
     if (!client || !project) return
     const current = repairSessionRef.current
     if (
@@ -1524,7 +1628,7 @@ export default function GithubGraphOverlay() {
     if (shouldRefresh) {
       void reload({ soft: true })
     }
-  }, [client, project, reload, ts])
+  }, [client, project, reload, ts, pushToast])
 
   const noteMutationOutcome = useCallback(
     (
@@ -1558,6 +1662,7 @@ export default function GithubGraphOverlay() {
   const parentPrefix = popupNode ? parentPathForNode(popupNode) : null
 
   async function checkoutSelected(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     if (node.kind !== 'branch' && node.kind !== 'default') return
     if (node.pending) return
@@ -1612,6 +1717,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function createChildBranch(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating || !shortName.trim()) return
     if (!canCreateChild(node.kind)) return
     if (node.pending) return
@@ -1721,6 +1827,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function createPr(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     if (node.kind !== 'branch' && node.kind !== 'default') return
     if (node.pending) return
@@ -1759,6 +1866,7 @@ export default function GithubGraphOverlay() {
   }
 
   function openRemote() {
+    if (rejectSampleMutation()) return
     const remote = model?.remoteUrl
       ?.replace(/^git@github\.com:/i, 'https://github.com/')
       .replace(/\.git$/i, '')
@@ -1766,6 +1874,7 @@ export default function GithubGraphOverlay() {
   }
 
   function openNodeOnGithub(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     const remote = model?.remoteUrl
       ?.replace(/^git@github\.com:/i, 'https://github.com/')
       .replace(/\.git$/i, '')
@@ -1782,6 +1891,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function renameBranch(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     if (!canMutateBranch(node.kind) || node.pending) return
     const to = renameTo.trim()
@@ -1839,6 +1949,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function deleteBranch(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     if (!canMutateBranch(node.kind) || node.pending) return
     setPopup(null)
@@ -1879,6 +1990,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function rollbackBranch(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     if (!canMutateBranch(node.kind) || node.pending) return
     setPopup(null)
@@ -1917,6 +2029,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function pushBranch(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     if (node.kind !== 'branch' && node.kind !== 'default') return
     if (!githubConnected) {
@@ -1953,6 +2066,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function pullBranch(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     if (node.kind !== 'branch' && node.kind !== 'default') return
     setPopup(null)
@@ -1985,6 +2099,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function mergePr(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating || !node.prNumber) return
     if (!githubConnected) {
       setMessage(ts('chat.githubGraph.githubAuthRequired'))
@@ -2012,6 +2127,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function closePr(node: GithubGraphNode) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating || !node.prNumber) return
     if (!githubConnected) {
       setMessage(ts('chat.githubGraph.githubAuthRequired'))
@@ -2038,6 +2154,7 @@ export default function GithubGraphOverlay() {
   }
 
   async function safeRevertCommit(sha: string) {
+    if (rejectSampleMutation()) return
     if (!client || !project || mutating) return
     setCommitPopup(null)
     setMutating(true)
@@ -2074,7 +2191,10 @@ export default function GithubGraphOverlay() {
       resizing={panelResizing}
       label={ts('chat.githubGraph.title')}
     >
-      <div className={styles.main}>
+      <div
+        className={styles.main}
+        data-github-graph-sample={sampleEnabled ? 'on' : 'off'}
+      >
         <header
           className={headerStyles.chrome}
           data-graph-overlay-chrome=""
@@ -2171,6 +2291,7 @@ export default function GithubGraphOverlay() {
             ) : null}
           </GraphOverlayHeaderTitle>
           <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
+            <GithubGraphSampleToolbar />
             {activeMode === 'partition' ? (
               <button
                 type="button"
@@ -2211,8 +2332,11 @@ export default function GithubGraphOverlay() {
             <button
               type="button"
               className={styles.actionButton}
-              disabled={!client || !project || busy}
-              onClick={() => void reload({ fetchFirst: true })}
+              disabled={sampleEnabled ? busy : !client || !project || busy}
+              onClick={() => {
+                if (rejectSampleMutation()) return
+                void reload({ fetchFirst: true })
+              }}
             >
               {ts('chat.githubGraph.fetch')}
             </button>
@@ -2221,8 +2345,11 @@ export default function GithubGraphOverlay() {
               className={styles.iconButton}
               aria-label={ts('chat.githubGraph.refresh')}
               title={ts('chat.githubGraph.refresh')}
-              disabled={!client || !project || busy}
-              onClick={() => void reload({ soft: Boolean(modelInput) })}
+              disabled={sampleEnabled ? busy : !client || !project || busy}
+              onClick={() => {
+                if (rejectSampleMutation()) return
+                void reload({ soft: Boolean(modelInput) })
+              }}
             >
               <RefreshCw size={14} aria-hidden />
             </button>
