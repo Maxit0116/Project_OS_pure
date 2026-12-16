@@ -14,6 +14,7 @@
 | `contracts/github-domain.ts`、`github-graph-nav.ts` | 领域模型与 L0/L1/L2 nav（复用并小幅扩展） |
 | `layoutGithubCommitDag.ts` | **将被泳道路局替换**为默认 History 布局（可暂留测或删除） |
 | `GithubGraphOverlay.tsx`、`GithubGraphDetailPanel.tsx` | 主改动面 |
+| [`GitHub-Graph-History-Rail-Polish-Dev-Plan.md`](./GitHub-Graph-History-Rail-Polish-Dev-Plan.md) | L2 轨线/节点视觉抛光（贝塞尔、色环、选中）；**不**改拓扑语义 |
 | 参考（外部）：[sourcegit-scm/sourcegit](https://github.com/sourcegit-scm/sourcegit)、[the0807/git-graph-plus](https://github.com/the0807/git-graph-plus)、[graph-lab](https://www.npmjs.com/package/graph-lab) | 算法/交互借鉴；**不**引入为运行时依赖，除非 spike 证明必要 |
 
 ---

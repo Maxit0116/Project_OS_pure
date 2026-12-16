@@ -288,7 +288,9 @@ describe("git-context-service", () => {
       expect(listed.commits[0]?.message).toContain("subject line");
       expect(listed.commits[0]?.message).toContain("body paragraph two");
       expect(listed.commits[0]?.authorName).toBe("Test");
+      expect(listed.commits[0]?.authorEmail).toBe("test@example.com");
       expect(listed.commits[0]?.authoredAt).toBeTruthy();
+      expect(listed.commits[0]?.additions).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

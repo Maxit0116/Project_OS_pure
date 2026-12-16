@@ -100,7 +100,12 @@ export const WorkspaceGitCommitSchema = z
     parentShas: z.array(z.string().min(7).max(64)).max(16),
     message: z.string().min(1).max(8_000),
     authorName: z.string().min(1).max(240).optional(),
+    /** Author email when available (gravatar / filter); never required. */
+    authorEmail: z.string().min(1).max(320).optional(),
     authoredAt: z.string().min(1).max(64).optional(),
+    /** Optional shortstat from `git log --shortstat` (list) or summed from detail. */
+    additions: z.number().int().nonnegative().optional(),
+    deletions: z.number().int().nonnegative().optional(),
   })
   .strict();
 

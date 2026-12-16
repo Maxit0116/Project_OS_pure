@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type {
   GithubHistoryScope,
   GithubHistoryWindow,
@@ -9,21 +9,19 @@ import { useI18n } from '../../i18n'
 import type { GithubSwimlaneModel, GithubSwimlaneRow } from './buildGithubSwimlaneModel'
 import GithubGraphDetailPanel from './GithubGraphDetailPanel'
 import styles from './GithubHistorySwimlane.module.css'
-
-const LANE_COLORS = [
-  '#f97316',
-  '#22c55e',
-  '#14b8a6',
-  '#3b82f6',
-  '#a855f7',
-  '#eab308',
-  '#ec4899',
-  '#94a3b8',
-]
-
-const ROW_H = 32
-const LANE_GAP = 14
-const PAD_X = 10
+import SwimlaneGraphCanvas from './SwimlaneGraphCanvas'
+import {
+  buildSwimlaneActivitySeries,
+  changeBarWidths,
+  gravatarUrl,
+  rowMatchesSwimlaneFilter,
+} from './swimlaneHistoryChrome'
+import {
+  SWIMLANE_ROW_H,
+  authorInitials,
+  swimlaneGraphWidth,
+  swimlaneLaneColor,
+} from './swimlaneRailPath'
 
 type Props = {
   scope: GithubHistoryScope
@@ -37,6 +35,7 @@ type Props = {
   checkRuns: WorkspaceGitCheckRun[]
   detailLoading: boolean
   onSafeRevert?: () => void
+  enableGravatar?: boolean
 }
 
 function relativeTime(iso: string | undefined, fallback: string): string {
@@ -54,87 +53,127 @@ function relativeTime(iso: string | undefined, fallback: string): string {
   return iso.slice(0, 10)
 }
 
-function RailCell({
+function RefPill({ label, lane }: { label: string; lane: number }) {
+  const color = swimlaneLaneColor(lane)
+  return (
+    <span
+      className={styles.pill}
+      style={{
+        background: `color-mix(in srgb, ${color} 14%, var(--tech-bg-muted))`,
+        color: `color-mix(in srgb, ${color} 70%, var(--tech-text-primary))`,
+        boxShadow: `inset 2px 0 0 ${color}`,
+      }}
+    >
+      {label}
+    </span>
+  )
+}
+
+function ChangeCell({
+  additions,
+  deletions,
+}: {
+  additions?: number
+  deletions?: number
+}) {
+  const has =
+    typeof additions === 'number' || typeof deletions === 'number'
+  if (!has) {
+    return <span className={styles.changeEmpty}>—</span>
+  }
+  const add = additions ?? 0
+  const del = deletions ?? 0
+  const { addPct, delPct } = changeBarWidths(add, del)
+  return (
+    <span className={styles.changeCell} title={`+${add} / −${del}`}>
+      <span className={styles.changeBar} aria-hidden>
+        <span className={styles.changeAdd} style={{ width: `${addPct}%` }} />
+        <span className={styles.changeDel} style={{ width: `${delPct}%` }} />
+      </span>
+      <span className={styles.changeNums}>
+        <span className={styles.changePlus}>+{add}</span>
+        <span className={styles.changeMinus}>−{del}</span>
+      </span>
+    </span>
+  )
+}
+
+function AuthorAvatar({
   row,
-  laneCount,
+  enableGravatar,
 }: {
   row: GithubSwimlaneRow
-  laneCount: number
+  enableGravatar: boolean
 }) {
-  const width = Math.max(PAD_X * 2 + laneCount * LANE_GAP, 48)
-  const cy = ROW_H / 2
-  const xFor = (lane: number) => PAD_X + lane * LANE_GAP
-  const color = LANE_COLORS[row.layout.lane % LANE_COLORS.length] ?? LANE_COLORS[0]
+  const [imgFailed, setImgFailed] = useState(false)
+  const color = swimlaneLaneColor(row.layout.lane)
+  const initials = authorInitials(row.authorName)
+  const showImg =
+    enableGravatar && Boolean(row.authorEmail) && !imgFailed
 
   return (
-    <svg
-      className={styles.graphSvg}
-      width={width}
-      height={ROW_H}
-      viewBox={`0 0 ${width} ${ROW_H}`}
+    <span
+      className={styles.authorAvatar}
+      style={{ borderColor: color, color }}
       aria-hidden
     >
-      {row.layout.rails.map((rail, index) => {
-        const x1 = xFor(rail.fromLane)
-        const x2 = xFor(rail.toLane)
-        const railColor =
-          LANE_COLORS[rail.toLane % LANE_COLORS.length] ?? LANE_COLORS[0]
-        if (x1 === x2) {
-          return (
-            <line
-              key={`r-${index}`}
-              x1={x1}
-              y1={0}
-              x2={x2}
-              y2={ROW_H}
-              stroke={railColor}
-              strokeWidth={1.5}
-            />
-          )
-        }
-        const mid = ROW_H / 2
-        return (
-          <path
-            key={`r-${index}`}
-            d={`M ${x1} 0 L ${x1} ${mid * 0.35} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${mid * 1.65} L ${x2} ${ROW_H}`}
-            fill="none"
-            stroke={railColor}
-            strokeWidth={1.5}
-          />
-        )
-      })}
-      {row.kind === 'wip' ? (
-        <rect
-          x={xFor(row.layout.lane) - 4}
-          y={cy - 4}
-          width={8}
-          height={8}
-          rx={1}
-          fill={color}
+      {showImg ? (
+        <img
+          className={styles.authorAvatarImg}
+          src={gravatarUrl(row.authorEmail!, 36)}
+          alt=""
+          width={18}
+          height={18}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
         />
       ) : (
-        <circle
-          cx={xFor(row.layout.lane)}
-          cy={cy}
-          r={row.isMerge ? 5 : 3.5}
-          fill={color}
-          stroke="var(--tech-bg-side-panel)"
-          strokeWidth={1}
-        />
+        initials
       )}
-      {row.isMerge ? (
-        <text
-          x={xFor(row.layout.lane)}
-          y={cy + 3}
-          textAnchor="middle"
-          fontSize={8}
-          fill="var(--tech-bg-side-panel)"
-          fontWeight={700}
-        >
-          +
-        </text>
-      ) : null}
-    </svg>
+    </span>
+  )
+}
+
+function ActivityStrip({
+  buckets,
+  label,
+}: {
+  buckets: ReturnType<typeof buildSwimlaneActivitySeries>
+  label: string
+}) {
+  if (buckets.length === 0) return null
+  const max = Math.max(1, ...buckets.map((b) => b.count))
+  const w = Math.max(buckets.length * 3, 48)
+  const h = 22
+  const points = buckets
+    .map((b, i) => {
+      const x = (i / Math.max(1, buckets.length - 1)) * (w - 2) + 1
+      const y = h - 2 - (b.count / max) * (h - 6)
+      return `${x},${y}`
+    })
+    .join(' ')
+
+  return (
+    <div className={styles.activityStrip} title={label} aria-label={label}>
+      <svg
+        className={styles.activitySvg}
+        width={w}
+        height={h}
+        viewBox={`0 0 ${w} ${h}`}
+        aria-hidden
+      >
+        <polyline
+          points={points}
+          fill="none"
+          stroke="color-mix(in srgb, var(--tech-accent) 55%, var(--tech-text-secondary))"
+          strokeWidth={1.25}
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          opacity={0.85}
+        />
+      </svg>
+    </div>
   )
 }
 
@@ -150,8 +189,11 @@ export default function GithubHistorySwimlane({
   checkRuns,
   detailLoading,
   onSafeRevert,
+  enableGravatar = true,
 }: Props) {
   const { ts } = useI18n()
+  const [filterQuery, setFilterQuery] = useState('')
+
   const scopeLabel = useMemo(() => {
     if (scope.sourceKind === 'pr' && scope.prNumber) {
       return `PR #${scope.prNumber}`
@@ -162,6 +204,23 @@ export default function GithubHistorySwimlane({
     }
     return scope.sourceId
   }, [scope])
+
+  const activityBuckets = useMemo(
+    () =>
+      buildSwimlaneActivitySeries(
+        model.rows.map((row) => row.authoredAt),
+      ),
+    [model.rows],
+  )
+
+  const graphWidth = swimlaneGraphWidth(model.layout.laneCount)
+  const filterActive = filterQuery.trim().length > 0
+  const matchCount = useMemo(() => {
+    if (!filterActive) return model.rows.length
+    return model.rows.filter((row) =>
+      rowMatchesSwimlaneFilter(row, filterQuery),
+    ).length
+  }, [filterActive, filterQuery, model.rows])
 
   if (model.emptyReason || model.rows.length === 0) {
     return (
@@ -192,7 +251,11 @@ export default function GithubHistorySwimlane({
         <span className={styles.scopeChip} title={scope.branchRefs.join(', ')}>
           {scopeLabel}
         </span>
-        <div className={styles.toolbarGroup} role="group" aria-label={ts('chat.githubGraph.swimlaneWindow')}>
+        <div
+          className={styles.toolbarGroup}
+          role="group"
+          aria-label={ts('chat.githubGraph.swimlaneWindow')}
+        >
           <button
             type="button"
             className={`${styles.toolButton}${windowKind === 'commit-cap' ? ` ${styles.toolButtonActive}` : ''}`}
@@ -241,14 +304,46 @@ export default function GithubHistorySwimlane({
         >
           {ts('chat.githubGraph.swimlaneFirstParent')}
         </button>
+        <label className={styles.filterField}>
+          <span className={styles.srOnly}>
+            {ts('chat.githubGraph.swimlaneFilter')}
+          </span>
+          <input
+            className={styles.filterInput}
+            type="search"
+            value={filterQuery}
+            onChange={(event) => setFilterQuery(event.target.value)}
+            placeholder={ts('chat.githubGraph.swimlaneFilterPlaceholder')}
+            spellCheck={false}
+          />
+        </label>
+        <ActivityStrip
+          buckets={activityBuckets}
+          label={ts('chat.githubGraph.swimlaneActivity')}
+        />
         <span className={styles.orderHint}>
-          {ts('chat.githubGraph.swimlaneTopoHint')}
+          {filterActive
+            ? ts('chat.githubGraph.swimlaneFilterCount')
+                .replace('{n}', String(matchCount))
+                .replace('{total}', String(model.rows.length))
+            : ts('chat.githubGraph.swimlaneTopoHint')}
         </span>
       </div>
 
       <div className={styles.body}>
         <div className={styles.listPane}>
-          <table className={styles.table}>
+          <table
+            className={styles.table}
+            style={{ ['--swim-graph-w' as string]: `${graphWidth}px` }}
+          >
+            <colgroup>
+              <col style={{ width: graphWidth }} />
+              <col />
+              <col style={{ width: 96 }} />
+              <col style={{ width: 132 }} />
+              <col style={{ width: 72 }} />
+              <col style={{ width: 88 }} />
+            </colgroup>
             <thead>
               <tr>
                 <th className={`${styles.th} ${styles.thGraph}`}>
@@ -256,6 +351,9 @@ export default function GithubHistorySwimlane({
                 </th>
                 <th className={`${styles.th} ${styles.thSubject}`}>
                   {ts('chat.githubGraph.swimlaneColSubject')}
+                </th>
+                <th className={`${styles.th} ${styles.thChange}`}>
+                  {ts('chat.githubGraph.swimlaneColChange')}
                 </th>
                 <th className={`${styles.th} ${styles.thAuthor}`}>
                   {ts('chat.githubGraph.swimlaneColAuthor')}
@@ -269,20 +367,38 @@ export default function GithubHistorySwimlane({
               </tr>
             </thead>
             <tbody>
-              {model.rows.map((row) => {
+              {model.rows.map((row, rowIndex) => {
                 const selected =
                   row.kind === 'commit' && row.sha === selectedSha
+                const matched = rowMatchesSwimlaneFilter(row, filterQuery)
                 return (
                   <tr
                     key={row.id}
-                    className={`${styles.row}${selected ? ` ${styles.rowSelected}` : ''}${row.highlighted ? ` ${styles.rowHighlighted}` : ''}`}
+                    className={`${styles.row}${selected ? ` ${styles.rowSelected}` : ''}${row.highlighted ? ` ${styles.rowHighlighted}` : ''}${filterActive && !matched ? ` ${styles.rowDimmed}` : ''}`}
+                    style={{ height: SWIMLANE_ROW_H }}
                     onClick={() => {
+                      if (filterActive && !matched) return
                       if (row.kind === 'commit' && row.sha) onSelectSha(row.sha)
                       else onSelectSha(null)
                     }}
                   >
                     <td className={`${styles.td} ${styles.graphCell}`}>
-                      <RailCell row={row} laneCount={model.layout.laneCount} />
+                      {rowIndex === 0 ? (
+                        <div
+                          className={styles.graphCanvasWrap}
+                          style={{
+                            width: graphWidth,
+                            height: model.rows.length * SWIMLANE_ROW_H,
+                          }}
+                        >
+                          <SwimlaneGraphCanvas
+                            rows={model.rows}
+                            laneCount={model.layout.laneCount}
+                            selectedSha={selectedSha}
+                            enableGravatar={enableGravatar}
+                          />
+                        </div>
+                      ) : null}
                     </td>
                     <td className={styles.td}>
                       <span className={styles.subject}>
@@ -292,9 +408,11 @@ export default function GithubHistorySwimlane({
                           </span>
                         ) : null}
                         {row.refLabels.map((label) => (
-                          <span key={label} className={styles.pill}>
-                            {label}
-                          </span>
+                          <RefPill
+                            key={label}
+                            label={label}
+                            lane={row.layout.lane}
+                          />
                         ))}
                         {row.prBadges.map((number) => (
                           <span
@@ -307,11 +425,33 @@ export default function GithubHistorySwimlane({
                         <span className={styles.subjectText}>{row.subject}</span>
                       </span>
                     </td>
-                    <td className={`${styles.td} ${styles.tdMuted}`}>
-                      {row.authorName ?? '—'}
+                    <td className={`${styles.td} ${styles.tdChange}`}>
+                      {row.kind === 'wip' ? (
+                        <span className={styles.changeEmpty}>—</span>
+                      ) : (
+                        <ChangeCell
+                          additions={row.additions}
+                          deletions={row.deletions}
+                        />
+                      )}
                     </td>
                     <td className={`${styles.td} ${styles.tdMuted}`}>
-                      {row.sha ? row.sha.slice(0, 10) : '—'}
+                      <span className={styles.authorCell}>
+                        {row.kind === 'commit' ? (
+                          <AuthorAvatar
+                            row={row}
+                            enableGravatar={enableGravatar}
+                          />
+                        ) : null}
+                        <span className={styles.authorName}>
+                          {row.authorName ?? '—'}
+                        </span>
+                      </span>
+                    </td>
+                    <td
+                      className={`${styles.td} ${styles.tdMuted} ${styles.tdSha}`}
+                    >
+                      {row.sha ? row.sha.slice(0, 7) : '—'}
                     </td>
                     <td className={`${styles.td} ${styles.tdMuted}`}>
                       {row.kind === 'wip'

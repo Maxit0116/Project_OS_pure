@@ -1265,7 +1265,33 @@ export interface ListedGitCommit {
   parentShas: string[];
   message: string;
   authorName?: string;
+  authorEmail?: string;
   authoredAt?: string;
+  additions?: number;
+  deletions?: number;
+}
+
+const SHORTSTAT_RE =
+  /^(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/u;
+
+function parseShortstat(line: string): {
+  additions?: number;
+  deletions?: number;
+} | null {
+  const match = line.trim().match(SHORTSTAT_RE);
+  if (!match) return null;
+  const additions =
+    match[2] !== undefined ? Number.parseInt(match[2], 10) : undefined;
+  const deletions =
+    match[3] !== undefined ? Number.parseInt(match[3], 10) : undefined;
+  return {
+    ...(typeof additions === "number" && Number.isFinite(additions)
+      ? { additions }
+      : {}),
+    ...(typeof deletions === "number" && Number.isFinite(deletions)
+      ? { deletions }
+      : {}),
+  };
 }
 
 export interface ListedGitCommitSet {
@@ -1319,7 +1345,9 @@ export function listGitCommits(
   const args: string[] = [
     "log",
     `--max-count=${limit + 1}`,
-    "--pretty=format:%H%x1f%P%x1f%an%x1f%aI%x1f%B%x1e",
+    // sha, parents, author, email, date, body + shortstat after each \x1e record
+    "--pretty=format:%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%B%x1e",
+    "--shortstat",
   ];
   if (options.firstParentOnly) {
     args.push("--first-parent");
@@ -1342,30 +1370,52 @@ export function listGitCommits(
   if (!result.ok) {
     return { commits: [], truncated: false, tips: revArgs };
   }
-  const records = result.stdout
-    .split("\x1e")
-    .map((record) => record.replace(/^\n/u, "").replace(/\n$/u, ""))
-    .filter((record) => record.length > 0);
-  const truncated = records.length > limit;
+  const records = result.stdout.split("\x1e");
   const commits: ListedGitCommit[] = [];
-  for (const record of truncated ? records.slice(0, limit) : records) {
-    const fields = record.split("\x1f");
+  for (const record of records) {
+    let body = record.replace(/^\n+/u, "").replace(/\n+$/u, "");
+    if (!body) continue;
+
+    // Shortstat for the previous commit is prepended to this chunk.
+    const firstLineEnd = body.indexOf("\n");
+    const firstLine =
+      firstLineEnd === -1 ? body : body.slice(0, firstLineEnd);
+    const shortstat = parseShortstat(firstLine);
+    if (shortstat && commits.length > 0) {
+      const prev = commits[commits.length - 1]!;
+      if (shortstat.additions !== undefined) prev.additions = shortstat.additions;
+      if (shortstat.deletions !== undefined) prev.deletions = shortstat.deletions;
+      body =
+        firstLineEnd === -1
+          ? ""
+          : body.slice(firstLineEnd + 1).replace(/^\n+/u, "");
+      if (!body) continue;
+    }
+
+    const fields = body.split("\x1f");
     const sha = fields[0]?.trim() ?? "";
-    if (!sha) continue;
+    if (!sha || !/^[0-9a-fA-F]{7,64}$/u.test(sha)) continue;
     const parentShas = (fields[1] ?? "")
       .trim()
       .split(/\s+/u)
       .filter(Boolean);
     const authorName = fields[2]?.trim() || undefined;
-    const authoredAt = fields[3]?.trim() || undefined;
-    const message = fields.slice(4).join("\x1f").trim() || "(empty)";
+    const authorEmail = fields[3]?.trim() || undefined;
+    const authoredAt = fields[4]?.trim() || undefined;
+    const message = fields.slice(5).join("\x1f").trim() || "(empty)";
     commits.push({
       sha,
       parentShas,
       message,
       ...(authorName ? { authorName } : {}),
+      ...(authorEmail ? { authorEmail } : {}),
       ...(authoredAt ? { authoredAt } : {}),
     });
+  }
+
+  const truncated = commits.length > limit;
+  if (truncated) {
+    commits.length = limit;
   }
 
   return { commits, truncated, tips: revArgs };
@@ -1409,7 +1459,7 @@ export function getGitCommitShow(
   const meta = tryGit(workspaceRoot, [
     "show",
     "-s",
-    "--format=%H%n%P%n%an%n%aI%n%B",
+    "--format=%H%n%P%n%an%n%ae%n%aI%n%B",
     name,
   ]);
   if (!meta.ok) return { ok: false, message: meta.message };
@@ -1420,8 +1470,9 @@ export function getGitCommitShow(
     .map((part) => part.trim())
     .filter(Boolean);
   const authorName = metaLines[2]?.trim() || undefined;
-  const authoredAt = metaLines[3]?.trim() || undefined;
-  const message = metaLines.slice(4).join("\n").trim() || "(empty)";
+  const authorEmail = metaLines[3]?.trim() || undefined;
+  const authoredAt = metaLines[4]?.trim() || undefined;
+  const message = metaLines.slice(5).join("\n").trim() || "(empty)";
 
   const files: GitCommitFileChange[] = [];
   const nameStatus = tryGit(workspaceRoot, [
@@ -1529,6 +1580,20 @@ export function getGitCommitShow(
     }
   }
 
+  let additionsSum = 0;
+  let deletionsSum = 0;
+  let hasStats = false;
+  for (const file of files) {
+    if (typeof file.additions === "number") {
+      additionsSum += file.additions;
+      hasStats = true;
+    }
+    if (typeof file.deletions === "number") {
+      deletionsSum += file.deletions;
+      hasStats = true;
+    }
+  }
+
   return {
     ok: true,
     message: `Loaded commit ${fullSha.slice(0, 12)}.`,
@@ -1537,7 +1602,11 @@ export function getGitCommitShow(
       parentShas,
       message,
       ...(authorName ? { authorName } : {}),
+      ...(authorEmail ? { authorEmail } : {}),
       ...(authoredAt ? { authoredAt } : {}),
+      ...(hasStats
+        ? { additions: additionsSum, deletions: deletionsSum }
+        : {}),
     },
     files,
     ...(patch !== undefined ? { patch, patchTruncated } : {}),
