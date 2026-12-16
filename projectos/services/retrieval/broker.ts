@@ -23,6 +23,7 @@ import { lookupSymbols } from "../code-intelligence/index.js";
 import { AgentMemoryStore } from "../harness/memory.js";
 import { containsHighConfidenceSecret } from "../high-confidence-secret-patterns.js";
 import { DefaultWorkspaceIgnorePolicy } from "../local-context-assembler.js";
+import { formatCitationBlock } from "./citation.js";
 import { searchCodeIndex } from "./code-index.js";
 import { searchExternalDocs } from "./external-docs.js";
 import { searchRunRecords } from "./run-records.js";
@@ -257,17 +258,18 @@ export function renderRetrievalFence(snapshot: RetrievalSnapshot): string {
     lines.push("No current hits.");
     return lines.join("\n\n");
   }
-  for (const hit of snapshot.hits) {
+  snapshot.hits.forEach((hit, offset) => {
     lines.push(
-      [
-        `### ${hit.label}`,
-        `${hit.corpus} · ${hit.stableId}`,
-        "```",
-        hit.quote.replaceAll("```", "'''"),
-        "```",
-      ].join("\n"),
+      formatCitationBlock({
+        index: offset + 1,
+        corpus: hit.corpus,
+        ...(hit.path ? { path: hit.path } : {}),
+        label: hit.label,
+        sourceRevision: hit.sourceRevision,
+        quote: hit.quote,
+      }),
     );
-  }
+  });
   return lines.join("\n\n");
 }
 

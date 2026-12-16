@@ -21,10 +21,12 @@ describe('voiceAgentActions', () => {
     expect(matchVoiceDevToolAction('what is a graph?')).toBeNull()
   })
 
-  it('lists wired DevTool actions and keeps deeper automation stubbed', () => {
+  it('lists wired DevTool actions and keeps messaging/purchase/oauth refused', () => {
     expect(WIRED_VOICE_DEVTOOL_ACTIONS.has('open_settings')).toBe(true)
     expect(STUBBED_VOICE_CAPABILITIES).not.toContain('other_app_computer_use')
-    expect(STUBBED_VOICE_CAPABILITIES).toContain('desktop_window_control')
-    expect(STUBBED_VOICE_CAPABILITIES).toContain('system_wide_automation')
+    expect(STUBBED_VOICE_CAPABILITIES).not.toContain('desktop_window_control')
+    expect(STUBBED_VOICE_CAPABILITIES).toContain('send_external_messages')
+    expect(STUBBED_VOICE_CAPABILITIES).toContain('purchases')
+    expect(STUBBED_VOICE_CAPABILITIES).toContain('oauth_account_connect')
   })
 })

@@ -125,6 +125,8 @@ describe("retrieval broker", () => {
     expect(writePathsIgnoringSnapshot(writePaths, outcome.snapshot)).toEqual(writePaths);
     expect(JSON.stringify(outcome.summary)).not.toContain("InvoiceTotal");
     expect(outcome.fence).toContain("not write authorization");
+    expect(outcome.fence).toMatch(/\[1\] src\/billing\.ts@sha256:[a-f0-9]{8}/u);
+    expect(outcome.fence).toContain("(current_code)");
   });
 
   it("omits secret-bearing files without copying the secret into the snapshot", () => {

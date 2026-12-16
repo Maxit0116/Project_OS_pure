@@ -666,6 +666,18 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async runDesktopComputerUse(
+    _request: import("../../contracts/desktop-computer-use.js").DesktopComputerUseRequest,
+  ): Promise<import("../../contracts/desktop-computer-use.js").DesktopComputerUseResult> {
+    return transportNotConnected();
+  }
+
+  async getDesktopComputerUseProgress(
+    _projectId: string,
+  ): Promise<import("../../contracts/desktop-computer-use.js").DesktopComputerUseProgress> {
+    return transportNotConnected();
+  }
+
   async askAgent(_request: AgentAskRequest): Promise<AgentAnswerResult> {
     return transportNotConnected();
   }

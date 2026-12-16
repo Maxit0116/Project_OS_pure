@@ -183,25 +183,24 @@ describe('notificationGestures', () => {
       expect(shaped.delta).toBeGreaterThan(8)
     })
 
-    it('banks overflow above the per-step cap instead of jumping in one frame', () => {
+    it('caps one frame and drops leftover so later idle frames cannot catch up', () => {
       let filter = createSwipeFollowFilter(0)
       filter = shapeSwipeFollowDelta(filter, 6, 16).filter
       const shaped = shapeSwipeFollowDelta(filter, 40, 48)
       expect(Math.abs(shaped.delta)).toBeLessThanOrEqual(28)
-      expect(shaped.filter.pending).not.toBe(0)
-      const drained = shapeSwipeFollowDelta(shaped.filter, 0, 64)
-      expect(Math.abs(drained.delta)).toBeGreaterThan(0)
+      expect(shaped.filter.pending).toBe(0)
+      const idle = shapeSwipeFollowDelta(shaped.filter, 0, 64)
+      expect(idle.delta).toBe(0)
     })
 
-    it('discards leftover follow travel so release can snap from the end position', () => {
-      let filter = createSwipeFollowFilter(0)
-      filter = shapeSwipeFollowDelta(filter, 6, 16).filter
-      const shaped = shapeSwipeFollowDelta(filter, 40, 48)
-      expect(shaped.filter.pending).not.toBe(0)
+    it('does not invent catch-up travel on zero-delta noise after a short swipe', () => {
+      const shaped = shapeSwipeFollowDelta(createSwipeFollowFilter(0), -8, 16)
+      expect(shaped.delta).toBeCloseTo(-4.5, 5)
+      const noise = shapeSwipeFollowDelta(shaped.filter, 0, 32)
+      expect(noise.delta).toBe(0)
       const frozen = discardSwipeFollowPending(shaped.filter)
       expect(frozen.pending).toBe(0)
-      const afterRelease = shapeSwipeFollowDelta(frozen, 0, 64)
-      expect(afterRelease.delta).toBe(0)
+      expect(shapeSwipeFollowDelta(frozen, 0, 48).delta).toBe(0)
     })
   })
 

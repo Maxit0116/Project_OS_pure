@@ -99,6 +99,8 @@ const PROJECTOS_IPC_SIGNATURES = {
   updateProjectDescription: ['string', 'string'],
   ensureCodeFileUnderstanding: ['string', 'string'],
   askAgent: ['record'],
+  runDesktopComputerUse: ['record'],
+  getDesktopComputerUseProgress: ['string'],
   listSkills: ['string'],
   listExecutors: ['string'],
   getComposerMentions: ['string', 'string'],

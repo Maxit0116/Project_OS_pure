@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Mic } from 'lucide-react'
+import { DESKDIVE_MCP_SERVER_ID } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import {
   DEFAULT_VOICE_SHORTCUT,
   DEFAULT_VOICE_WAKE_WORD,
 } from '../../preferences/voiceAssistant'
 import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
+import { useWorkbenchStore } from '../../state/workbenchStore'
 import { formatShortcutLabel } from '../VoiceAssistant/parseShortcut'
 import {
   validateVoiceInvokeDraft,
@@ -22,6 +24,9 @@ import styles from './SettingsPanel.module.css'
 export default function VoiceSettingsSection() {
   const { ts } = useI18n()
   const prefs = useVoiceAssistantStore((s) => s.prefs)
+  const settings = useWorkbenchStore((s) => s.settings)
+  const saveMcpServer = useWorkbenchStore((s) => s.saveMcpServer)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
   const micPermission = useVoiceAssistantStore((s) => s.micPermission)
   const wakeSpotterActive = useVoiceAssistantStore((s) => s.wakeSpotterActive)
   const listeningStatus = useVoiceAssistantStore((s) => s.listeningStatus)
@@ -232,6 +237,39 @@ export default function VoiceSettingsSection() {
           description={ts('voiceAssistant.computerUseDesc')}
           onChange={(checked) => updatePrefs({ computerUseAllowed: checked })}
         />
+        <SettingsRow
+          title={ts('voiceAssistant.addDeskdiveMcp')}
+          description={ts('voiceAssistant.deskdiveMcpHint')}
+        >
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              void (async () => {
+                const existing = (settings?.mcpServers ?? []).find(
+                  (server) => server.id === DESKDIVE_MCP_SERVER_ID,
+                )
+                const ok = await saveMcpServer({
+                  id: DESKDIVE_MCP_SERVER_ID,
+                  name: existing?.name ?? 'DeskDive',
+                  enabled: true,
+                  transport: 'stdio',
+                  command: existing?.command?.trim() || 'deskdive',
+                  args: existing?.args?.length ? existing.args : ['mcp'],
+                  ...(existing?.cwd ? { cwd: existing.cwd } : {}),
+                })
+                pushToast({
+                  type: ok ? 'success' : 'error',
+                  message: ok
+                    ? ts('voiceAssistant.addDeskdiveMcpDone')
+                    : ts('voiceAssistant.addDeskdiveMcpFailed'),
+                })
+              })()
+            }}
+          >
+            {ts('voiceAssistant.addDeskdiveMcp')}
+          </Button>
+        </SettingsRow>
         <PresentationModeToggle
           checked={prefs.organizeBeforeConfirm}
           label={ts('voiceAssistant.organizeBeforeConfirm')}

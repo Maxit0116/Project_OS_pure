@@ -99,10 +99,11 @@ export interface VoiceLocalAppAction {
   displayName: string
 }
 
-/** Still out of scope after phase 2. */
+/**
+ * Still refused after DeskDive. General GUI automation is wired via
+ * voiceDesktopComputerUse + runDesktopComputerUse (not this open-app path).
+ */
 export const STUBBED_VOICE_CAPABILITIES_PHASE2 = [
-  'desktop_window_control',
-  'system_wide_automation',
   'send_external_messages',
   'purchases',
   'oauth_account_connect',

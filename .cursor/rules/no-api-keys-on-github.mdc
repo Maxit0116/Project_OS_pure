@@ -1,14 +1,15 @@
 ---
-description: Never upload API keys or other secrets to GitHub from this machine unless the user explicitly allows it
+description: Never upload API keys or other secrets to GitHub unless the user explicitly allows that upload
 alwaysApply: true
 ---
 
 # No API keys on GitHub
 
-以后包括但不局限于project os，所有从我本地上传到GitHub上的repo都不能带有我的API key，除非我直接告诉你允许。
+以后包括但不局限于 Project OS，所有从本机上传到 GitHub 的 repo **默认都不能带有我的 API key**。除非我明确告诉你“这次可以上传 API / 可以带上这个 key”，否则一律不要把 API key 带上 GitHub。
 
-- Keep live keys only in gitignored local files or the OS credential store.
+- Keep live keys only in gitignored local files (for example `deepseek_api.md`, `.env`) or the OS credential store.
 - Before any `git add`, commit, push, PR, or GitHub upload, scan the files that would leave this machine for API keys, tokens, passwords, and private credentials.
 - If a secret would be included, stop and remove it. Do not commit, push, or open a PR with that secret.
 - This includes Project OS and every other local repo uploaded to GitHub.
-- Exception: the user directly says this upload may include that key.
+- Default: do **not** upload API keys.
+- Exception: only when I directly and explicitly say this upload may include that key.

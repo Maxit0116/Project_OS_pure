@@ -55,6 +55,15 @@ import {
   type AgentAskRequest,
   type AgentConversationScope,
 } from "../contracts/agent-conversation.js";
+import {
+  DesktopComputerUseProgressSchema,
+  DesktopComputerUseRequestSchema,
+  DesktopComputerUseResultSchema,
+  type DesktopComputerUseProgress,
+  type DesktopComputerUseRequest,
+  type DesktopComputerUseResult,
+} from "../contracts/desktop-computer-use.js";
+import { DesktopComputerUseService } from "./desktop-computer-use-service.js";
 import type {
   PromptRefineRequest,
   PromptRefinement,
@@ -520,6 +529,12 @@ import { GroundedAnswerService } from "./grounded-answer-service.js";
 import { PlanService, buildPromptFromPlan } from "./plan-service.js";
 import { exploreForAskQuestion } from "./ask-exploration-service.js";
 import { retrieveForUtterance } from "./retrieval/broker.js";
+import {
+  compileMirabaseContext,
+  hashRetrievalFence,
+  mergeRetrievalFences,
+  resolveMirabaseEndpoint,
+} from "./mirabase/mirabase-context-adapter.js";
 import {
   parsePlanMarkdown,
   serializePlanMarkdown,
@@ -1009,6 +1024,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   protected readonly chatTitleService: ChatTitleService;
   protected readonly codeFileUnderstandingService: CodeFileUnderstandingService;
   private readonly groundedAnswerService: GroundedAnswerService;
+  private desktopComputerUseService: DesktopComputerUseService | undefined;
   private readonly mcpSessionManager: McpSessionManager;
   private readonly mcpCatalogClient: McpCatalogClient;
   private readonly skillCatalogClient: SkillCatalogClient;
@@ -3164,6 +3180,66 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return matchChatSessionToWorkspace(workspace.workspaceRoot, sessionId);
   }
 
+  private getDesktopComputerUseService(): DesktopComputerUseService {
+    if (!this.desktopComputerUseService) {
+      this.desktopComputerUseService = new DesktopComputerUseService({
+        gateway: this.modelGateway,
+        getClient: async ({ projectId, config }) => {
+          const workspace = this.requireLoadedWorkspace(projectId);
+          return this.mcpSessionManager.getClient({
+            projectId,
+            config,
+            workspaceRoot: workspace.workspaceRoot,
+            secretStore: this.secretStore,
+          });
+        },
+        resolveProfile: (projectId) => {
+          const workspace = this.requireLoadedWorkspace(projectId);
+          return resolveModelExecution(workspace.settings)?.profile ?? null;
+        },
+        getMcpServers: (projectId) => {
+          const workspace = this.requireLoadedWorkspace(projectId);
+          return workspace.settings.mcpServers ?? [];
+        },
+        getWorkspaceRoot: (projectId) =>
+          this.requireLoadedWorkspace(projectId).workspaceRoot,
+      });
+    }
+    return this.desktopComputerUseService;
+  }
+
+  async runDesktopComputerUse(
+    request: DesktopComputerUseRequest,
+  ): Promise<DesktopComputerUseResult> {
+    const parsed = DesktopComputerUseRequestSchema.parse(request);
+    this.requireLoadedWorkspace(parsed.projectId);
+    const abort = this.beginProjectModelTurnAbort(parsed.projectId);
+    try {
+      if (abort.signal.aborted) {
+        throw new ProjectOSError(
+          "operation_cancelled",
+          "Model request cancelled",
+        );
+      }
+      const result = await this.getDesktopComputerUseService().run(
+        parsed,
+        abort.signal,
+      );
+      return DesktopComputerUseResultSchema.parse(result);
+    } finally {
+      this.endProjectModelTurnAbort(parsed.projectId, abort);
+    }
+  }
+
+  async getDesktopComputerUseProgress(
+    projectId: string,
+  ): Promise<DesktopComputerUseProgress> {
+    this.requireLoadedWorkspace(projectId);
+    return DesktopComputerUseProgressSchema.parse(
+      this.getDesktopComputerUseService().getProgress(projectId),
+    );
+  }
+
   async askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
     const parsedRequest = AgentAskRequestSchema.parse(request);
     const workspace = this.requireLoadedWorkspace(parsedRequest.projectId);
@@ -3258,12 +3334,20 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       "ask",
       this.retrievalOptions(workspace),
     );
+    const retrievalForAsk = await this.augmentRetrievalWithMirabase(
+      workspace,
+      parsedRequest.question,
+      retrieval.fence,
+      retrieval.summary.searched,
+      retrieval.summary.contentHash,
+      askAbort.signal,
+    );
     const supplementalMarkdown = [
       largeFileNote ?? "",
       augmented.supplementalMarkdown,
       sessionContext,
       exploration?.supplementalMarkdown ?? "",
-      retrieval.fence,
+      retrievalForAsk.fence,
     ]
       .filter((part) => part.trim().length > 0)
       .join("\n\n");
@@ -3297,9 +3381,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       pinsMarkdown: augmented.supplementalMarkdown,
       explorationMarkdown: exploration?.supplementalMarkdown ?? "",
       retrieval: {
-        searched: retrieval.summary.searched,
-        fence: retrieval.fence,
-        contentHash: retrieval.summary.contentHash,
+        searched: retrievalForAsk.searched,
+        fence: retrievalForAsk.fence,
+        contentHash: retrievalForAsk.contentHash,
       },
       memoryMarkdown: memoryTurn.index,
       sessionMarkdown: sessionContext,
@@ -4138,6 +4222,14 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       "plan",
       this.retrievalOptions(workspace),
     );
+    const planRetrievalAugmented = await this.augmentRetrievalWithMirabase(
+      workspace,
+      parsedRequest.objective,
+      planRetrieval.fence,
+      planRetrieval.summary.searched,
+      planRetrieval.summary.contentHash,
+      planAbort.signal,
+    );
     const planSession = await this.sessionContextMarkdown(
       parsedRequest.projectId,
       parsedRequest.chatSessionId,
@@ -4167,9 +4259,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       pinsMarkdown: augmented.supplementalMarkdown,
       explorationMarkdown: planExploration.supplementalMarkdown,
       retrieval: {
-        searched: planRetrieval.summary.searched,
-        fence: planRetrieval.fence,
-        contentHash: planRetrieval.summary.contentHash,
+        searched: planRetrievalAugmented.searched,
+        fence: planRetrievalAugmented.fence,
+        contentHash: planRetrievalAugmented.contentHash,
       },
       sessionMarkdown: planSession.markdown,
       deliverInstructions: true,
@@ -13140,6 +13232,45 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       ...(this.agentMemoryRoot ? { memoryRoot: this.agentMemoryRoot } : {}),
       memoryEgress: workspace.settings.retrieval?.memoryEgress === true,
       allowExternalDocs: workspace.settings.retrieval?.externalDocs === true,
+    };
+  }
+
+  /**
+   * Optional Mirabase Context Compiler pack for Ask/Plan.
+   * Fail-open: never throws; never widens write paths.
+   */
+  private async augmentRetrievalWithMirabase(
+    workspace: LoadedProjectOSWorkspace,
+    query: string,
+    fence: string,
+    searched: boolean,
+    contentHash: string,
+    signal?: AbortSignal,
+  ): Promise<{ fence: string; searched: boolean; contentHash: string }> {
+    const endpoint = resolveMirabaseEndpoint(workspace.settings);
+    if (!endpoint) {
+      return { fence, searched, contentHash };
+    }
+    let apiKey: string | undefined;
+    if (endpoint.authRef) {
+      apiKey = (await this.secretStore.get(endpoint.authRef)) ?? undefined;
+    }
+    const pack = await compileMirabaseContext({
+      query,
+      apiUrl: endpoint.apiUrl,
+      ...(apiKey ? { apiKey } : {}),
+      budgetTokens: endpoint.budgetTokens,
+      timeoutMs: endpoint.timeoutMs,
+      ...(signal ? { signal } : {}),
+    });
+    if (!pack?.fence) {
+      return { fence, searched, contentHash };
+    }
+    const merged = mergeRetrievalFences(fence, pack.fence);
+    return {
+      fence: merged,
+      searched: true,
+      contentHash: hashRetrievalFence(merged),
     };
   }
 

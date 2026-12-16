@@ -19,9 +19,14 @@ import {
   type VoiceLocalAppAction,
 } from '../components/VoiceAssistant/voiceLocalAppActions'
 import {
+  matchVoiceDesktopComputerUseAction,
+  type VoiceDesktopComputerUseAction,
+} from '../components/VoiceAssistant/voiceDesktopComputerUse'
+import {
   executeVoiceDevToolAction,
   executeVoiceLocalAppAction,
 } from '../components/VoiceAssistant/executeVoiceAction'
+import type { DesktopComputerUseProgress } from '@contracts/index'
 import {
   buildOrganizeCardPrompt,
   formatOrganizeCardForSubmit,
@@ -61,6 +66,7 @@ export interface VoiceTurn {
 export type PendingVoiceAction =
   | { kind: 'devtool'; action: VoiceDevToolAction; utterance: string }
   | { kind: 'local_app'; action: VoiceLocalAppAction; utterance: string }
+  | { kind: 'desktop_cu'; action: VoiceDesktopComputerUseAction; utterance: string }
 
 export type PendingOrganizeState =
   | { status: 'generating'; revision: number }
@@ -91,6 +97,8 @@ interface VoiceAssistantStore {
   lastInvokeSource: VoiceInvokeSource | null
   /** True while wake-word spotting session is active (tracks leftover listening). */
   wakeSpotterActive: boolean
+  /** Live DeskDive computer-use progress while a CU run is in flight. */
+  cuProgress: DesktopComputerUseProgress | null
 
   hydrate: () => void
   updatePrefs: (patch: Partial<VoiceAssistantPreferences>) => void
@@ -176,10 +184,10 @@ async function askLocalOrAgent(question: string): Promise<string> {
     }
   }
   return (
-    'I can help with Project OS DevTool and open other local apps on the desktop. ' +
-    'Try “open settings”, “toggle terminal”, or “open Safari”. Computer use requires ' +
-    'permission in Settings and a confirmation here. I will not send messages, make ' +
-    'purchases, or connect accounts.'
+    'I can help with Project OS DevTool, open other local apps, and run desktop computer use ' +
+    'via local DeskDive. Try “open settings”, “open Safari”, or “click the Submit button”. ' +
+    'Computer use requires permission in Settings and a confirmation here. I will not send ' +
+    'messages, make purchases, or connect accounts.'
   )
 }
 
@@ -262,6 +270,7 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
   inFlightEpoch: 0,
   lastInvokeSource: null,
   wakeSpotterActive: false,
+  cuProgress: null,
 
   hydrate: () => {
     set({ prefs: loadVoiceAssistantPreferences() })
@@ -490,6 +499,28 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
       return
     }
 
+    const desktopCuAction = matchVoiceDesktopComputerUseAction(trimmed)
+    if (desktopCuAction) {
+      if (get().inFlightEpoch !== epoch) return
+      const { prefs } = get()
+      if (!prefs.computerUseAllowed) {
+        set((state) => ({ turns: [...state.turns, computerUseDeniedTurn()], busy: false }))
+        return
+      }
+      const prompt = makeTurn(
+        'assistant',
+        'I can run desktop computer use via local DeskDive (observe screen, then click/type). ' +
+          'Destructive clicks may still need Confirm on the DeskDive overlay. ' +
+          'I will not send messages, make purchases, or sign in. Confirm to continue?',
+      )
+      set((state) => ({
+        turns: [...state.turns, prompt],
+        pendingAction: { kind: 'desktop_cu', action: desktopCuAction, utterance: trimmed },
+        busy: false,
+      }))
+      return
+    }
+
     const reply = await askLocalOrAgent(trimmed)
     if (get().inFlightEpoch !== epoch) return
     const assistantTurn = makeTurn('assistant', reply)
@@ -527,6 +558,11 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
       return
     }
 
+    if (pending.kind === 'desktop_cu') {
+      await runDesktopComputerUseFromVoice(get, set, pending.action.goal)
+      return
+    }
+
     set({ busy: true })
     const result =
       pending.kind === 'devtool'
@@ -560,9 +596,16 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
 
   cancelInFlight: () => {
     if (get().busy) {
+      const { client, project } = useWorkbenchStore.getState()
+      if (client?.cancelAsk && project?.projectId) {
+        void client.cancelAsk(project.projectId)
+      }
       set((state) => ({
         busy: false,
         inFlightEpoch: state.inFlightEpoch + 1,
+        cuProgress: state.cuProgress
+          ? { ...state.cuProgress, active: false, phase: 'done', message: 'Stopped.' }
+          : null,
       }))
       return
     }
@@ -615,5 +658,82 @@ export function resetVoiceAssistantStoreForTests(): void {
     inFlightEpoch: 0,
     lastInvokeSource: null,
     wakeSpotterActive: false,
+    cuProgress: null,
   })
+}
+
+async function runDesktopComputerUseFromVoice(
+  get: () => VoiceAssistantStore,
+  set: (
+    partial:
+      | Partial<VoiceAssistantStore>
+      | ((state: VoiceAssistantStore) => Partial<VoiceAssistantStore>),
+  ) => void,
+  goal: string,
+): Promise<void> {
+  const epoch = get().inFlightEpoch
+  const { client, project } = useWorkbenchStore.getState()
+  if (!client?.runDesktopComputerUse || !project?.projectId) {
+    set((state) => ({
+      busy: false,
+      pendingAction: null,
+      turns: [
+        ...state.turns,
+        makeTurn(
+          'assistant',
+          'Desktop computer use needs the Project OS desktop app with a loaded project.',
+        ),
+      ],
+    }))
+    return
+  }
+
+  set({
+    busy: true,
+    pendingAction: null,
+    cuProgress: {
+      projectId: project.projectId,
+      active: true,
+      phase: 'starting',
+      toolCallCount: 0,
+      message: 'Starting desktop computer use…',
+      updatedAt: new Date().toISOString(),
+    },
+  })
+
+  const pollId = window.setInterval(() => {
+    void client.getDesktopComputerUseProgress?.(project.projectId).then((progress) => {
+      if (get().inFlightEpoch !== epoch) return
+      if (progress) set({ cuProgress: progress })
+    })
+  }, 400)
+
+  try {
+    const result = await client.runDesktopComputerUse({
+      projectId: project.projectId,
+      goal,
+    })
+    if (get().inFlightEpoch !== epoch) return
+    set((state) => ({
+      busy: false,
+      cuProgress: null,
+      turns: [...state.turns, makeTurn('assistant', result.summary)],
+    }))
+    if (get().prefs.syncToChat) {
+      void syncTurnsToChat(get().turns)
+    }
+  } catch (error) {
+    if (get().inFlightEpoch !== epoch) return
+    const message = error instanceof Error ? error.message : String(error)
+    set((state) => ({
+      busy: false,
+      cuProgress: null,
+      turns: [
+        ...state.turns,
+        makeTurn('assistant', `Desktop computer use failed: ${message}`),
+      ],
+    }))
+  } finally {
+    window.clearInterval(pollId)
+  }
 }

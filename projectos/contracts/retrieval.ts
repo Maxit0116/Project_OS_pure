@@ -29,6 +29,8 @@ export const RetrievalCorpusSchema = z.enum([
   "run_record_failed",
   "agent_memory",
   "external_doc",
+  /** Optional Mirabase Context Compiler pack (Ask/Plan only; never write auth). */
+  "mirabase",
 ]);
 
 export const RetrievalOmissionReasonSchema = z.enum([

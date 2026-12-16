@@ -8,6 +8,7 @@ export * from "./request-intent.js";
 export * from "./agent-validation.js";
 export * from "./batch-validation.js";
 export * from "./agent-conversation.js";
+export * from "./desktop-computer-use.js";
 export * from "./api.js";
 export * from "./model-gateway.js";
 export * from "./node-scaffold-plan.js";

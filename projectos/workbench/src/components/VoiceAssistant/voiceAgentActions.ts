@@ -105,12 +105,11 @@ export const WIRED_VOICE_DEVTOOL_ACTIONS: ReadonlySet<VoiceDevToolActionId> = ne
 ])
 
 /**
- * Still stubbed after Phase 2. Local-app open/activate is wired separately
- * (see voiceLocalAppActions + shell.openLocalApp).
+ * Still refused after DeskDive computer-use. Window control / system automation
+ * go through DeskDive MCP (see voiceDesktopComputerUse). Local-app open stays
+ * on the Phase-2 fast path.
  */
 export const STUBBED_VOICE_CAPABILITIES = [
-  'desktop_window_control',
-  'system_wide_automation',
   'send_external_messages',
   'purchases',
   'oauth_account_connect',

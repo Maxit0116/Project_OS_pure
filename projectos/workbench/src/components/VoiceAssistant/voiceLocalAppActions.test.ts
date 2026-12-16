@@ -40,8 +40,9 @@ describe('voiceLocalAppActions', () => {
     expect(sanitizeLocalAppName('')).toBeNull()
   })
 
-  it('keeps deeper automation capabilities stubbed', () => {
-    expect(STUBBED_VOICE_CAPABILITIES_PHASE2).toContain('desktop_window_control')
+  it('keeps messaging/purchase/oauth capabilities refused after DeskDive', () => {
+    expect(STUBBED_VOICE_CAPABILITIES_PHASE2).not.toContain('desktop_window_control')
     expect(STUBBED_VOICE_CAPABILITIES_PHASE2).toContain('send_external_messages')
+    expect(STUBBED_VOICE_CAPABILITIES_PHASE2).toContain('purchases')
   })
 })

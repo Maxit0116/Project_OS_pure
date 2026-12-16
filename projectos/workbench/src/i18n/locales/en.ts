@@ -5027,6 +5027,10 @@ const en = {
     confirmAction: 'Confirm before this DevTool action runs.',
     confirmLocalAppAction:
       'Confirm before opening “{app}” on this Mac. Cancel leaves the system unchanged.',
+    confirmDesktopCuAction:
+      'Confirm before desktop computer use (local DeskDive). It may observe your screen and click/type. Destructive clicks may still need Confirm on the DeskDive overlay.',
+    desktopCuProgress: 'Desktop computer use: {message}',
+    desktopCuProgressIdle: 'Desktop computer use in progress…',
     mute: 'Mute listening',
     unmute: 'Unmute listening',
     muteDesc: 'Pause wake-word spotting without turning always-on off.',
@@ -5098,7 +5102,12 @@ const en = {
     listeningState: 'Listening state',
     computerUse: 'Allow computer use',
     computerUseDesc:
-      'When on, Pure Voice may operate Project OS DevTool and open/activate other local apps after you confirm each action. It does not send messages, make purchases, or connect accounts. Local-app open currently requires the macOS desktop app; the OS may still ask for Accessibility/Automation permission.',
+      'When on, Pure Voice may operate Project OS DevTool, open/activate other local apps, and run general desktop computer use via local DeskDive MCP after you confirm each action. It does not send messages, make purchases, or connect accounts. DeskDive and local-app open require the macOS desktop app; the OS may still ask for Screen Recording / Accessibility permission.',
+    deskdiveMcpHint:
+      'General desktop computer use needs a local DeskDive install and an MCP server id “deskdive” (command: deskdive, args: mcp), plus allow mcp:deskdive:* in .projectos/permissions.json.',
+    addDeskdiveMcp: 'Add DeskDive MCP',
+    addDeskdiveMcpDone: 'DeskDive MCP saved. Allow mcp:deskdive:* in permissions if tools stay empty.',
+    addDeskdiveMcpFailed: 'Could not save DeskDive MCP server.',
     syncToChat: 'Sync transcripts to AI Chat',
     syncToChatDesc:
       'Save voice turns into a background chat session without opening the chat sidebar.',
@@ -5116,6 +5125,7 @@ const en = {
       openLoopGraph: 'Open Loop Graph',
       newChatSession: 'New chat session',
       openLocalApp: 'Open local app',
+      desktopComputerUse: 'Desktop computer use',
     },
   },
 }

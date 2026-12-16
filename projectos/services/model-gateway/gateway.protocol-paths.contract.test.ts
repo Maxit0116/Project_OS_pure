@@ -32,6 +32,7 @@ const EVERY_REQUEST_KIND = [
   "question_answer",
   "chat_title",
   "loop_authoring",
+  "desktop_computer_use",
 ] as const satisfies readonly ModelRequestKind[];
 
 const ClarifyOutputSchema = z.object({

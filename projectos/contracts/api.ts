@@ -549,6 +549,17 @@ export interface ProjectOSApi {
     path: string,
   ): Promise<CodeFileUnderstandingEntry>;
   askAgent(request: AgentAskRequest): Promise<AgentAnswerResult>;
+  /**
+   * Pure Voice / Chat desktop computer-use via DeskDive MCP (observe → act loop).
+   * Cancel with {@link cancelAsk} (shared project model-turn abort).
+   */
+  runDesktopComputerUse(
+    request: import("./desktop-computer-use.js").DesktopComputerUseRequest,
+  ): Promise<import("./desktop-computer-use.js").DesktopComputerUseResult>;
+  /** Latest desktop computer-use progress snapshot for Voice overlay (or idle). */
+  getDesktopComputerUseProgress(
+    projectId: string,
+  ): Promise<import("./desktop-computer-use.js").DesktopComputerUseProgress>;
   listSkills(projectId: string): Promise<ListSkillsResult>;
   /** Agent runtimes registered in this build that a request may choose instead of a model profile. */
   listExecutors(projectId: string): Promise<ExecutorOption[]>;

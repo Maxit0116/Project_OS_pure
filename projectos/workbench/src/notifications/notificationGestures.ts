@@ -251,9 +251,9 @@ function clampFollowStep(value: number): number {
  * Shape one stabilized trackpad delta for live follow.
  * - Ignore travel until COMMIT so direction matches the actual short swipe
  * - Damp high-velocity bursts
- * - Bank leftover above MAX_STEP for the next live wheel event only.
- *   After release, leftover must be discarded so the card snaps from the
- *   actual end position instead of catching up first.
+ * - Cap one frame so a coalesced flick cannot teleport
+ * - Never bank leftover for later frames: idle / noise / post-release
+ *   wheel events must not "complete" the swipe after the fingers stop
  */
 export function shapeSwipeFollowDelta(
   filter: SwipeFollowFilter,
@@ -264,6 +264,11 @@ export function shapeSwipeFollowDelta(
   const dt = next.lastTs == null ? 16 : now - next.lastTs
   next.lastTs = now
 
+  // Zero-delta frames (noise, axis lock, idle) must not invent catch-up travel.
+  if (stabilizedDelta === 0) {
+    return { delta: 0, filter: next }
+  }
+
   if (!next.committed) {
     next.rawTravel += stabilizedDelta
     if (Math.abs(next.rawTravel) < NOTIFICATION_SWIPE_COMMIT_PX) {
@@ -273,7 +278,7 @@ export function shapeSwipeFollowDelta(
     const sign = next.rawTravel > 0 ? 1 : -1
     const overflow = next.rawTravel - sign * NOTIFICATION_SWIPE_COMMIT_PX
     next.pending = overflow * swipeFollowGain(Math.abs(next.rawTravel), dt)
-  } else if (stabilizedDelta !== 0) {
+  } else {
     next.rawTravel += stabilizedDelta
     next.pending += stabilizedDelta * swipeFollowGain(Math.abs(stabilizedDelta), dt)
   }
@@ -281,8 +286,9 @@ export function shapeSwipeFollowDelta(
   if (next.pending === 0) return { delta: 0, filter: next }
 
   const step = clampFollowStep(next.pending)
-  next.pending -= step
-  if (Math.abs(next.pending) < 0.01) next.pending = 0
+  // Drop remainder in this frame. Banking it for the next event made short
+  // swipes keep sliding after the fingers stopped ("补全" then snap back).
+  next.pending = 0
   return { delta: step, filter: next }
 }
 

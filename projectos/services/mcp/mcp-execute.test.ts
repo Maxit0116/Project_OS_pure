@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { executeMcpToolCall, MCP_TOOL_RESULT_MAX_CHARS } from "./mcp-execute.js";
+import {
+  executeMcpToolCall,
+  MCP_TOOL_RESULT_MAX_CHARS,
+  parseMcpToolResult,
+} from "./mcp-execute.js";
 
 describe("mcp execute", () => {
   it("calls the underlying client and redacts output", async () => {
@@ -46,5 +50,39 @@ describe("mcp execute", () => {
       },
     });
     expect(bad.isError).toBe(true);
+  });
+
+  it("extracts PNG/JPEG base64 images from MCP content for model vision", async () => {
+    const pngB64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const result = await executeMcpToolCall({
+      call: {
+        id: "call_obs",
+        name: "mcp:deskdive:desktop_observe",
+        arguments: "{}",
+      },
+      getClient: async () =>
+        ({
+          callTool: async () => ({
+            content: [
+              { type: "text", text: '{"observation_id":1}' },
+              { type: "image", mimeType: "image/png", data: pngB64 },
+            ],
+          }),
+        }) as never,
+    });
+    expect(result.content).toContain("observation_id");
+    expect(result.content).toContain("attached for model vision");
+    expect(result.images).toEqual([{ mimeType: "image/png", base64: pngB64 }]);
+  });
+
+  it("parseMcpToolResult omits invalid or oversized images", () => {
+    const parsed = parseMcpToolResult({
+      content: [
+        { type: "image", mimeType: "image/gif", data: "AAAA" },
+        { type: "image", mimeType: "image/png", data: "" },
+      ],
+    });
+    expect(parsed.images).toEqual([]);
+    expect(parsed.text).toMatch(/omitted/);
   });
 });

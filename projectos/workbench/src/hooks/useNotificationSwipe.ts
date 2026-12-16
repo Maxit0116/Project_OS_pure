@@ -153,20 +153,33 @@ export function useNotificationSwipe({
     setPhase((current) => (current === 'snapping' ? 'idle' : current))
   }, [clearSnapTimer])
 
-  const snapBack = useCallback(() => {
-    wheelAccum.current = 0
-    gestureLocked.current = false
-    swipeDirection.current = 0
-    resetFollowFilter()
-    wheelLockoutUntil.current = performance.now() + NOTIFICATION_SWIPE_MOMENTUM_LOCKOUT_MS
-    setPhase('snapping')
-    setOffset(0)
-    clearSnapTimer()
-    snapTimer.current = setTimeout(() => {
-      snapTimer.current = null
-      finishSnap()
-    }, NOTIFICATION_SWIPE_SNAP_MS + 32)
-  }, [clearSnapTimer, finishSnap, resetFollowFilter])
+  const snapBackFrom = useCallback(
+    (fromOffset: number) => {
+      gestureLocked.current = false
+      swipeDirection.current = 0
+      resetFollowFilter()
+      wheelLockoutUntil.current = performance.now() + NOTIFICATION_SWIPE_MOMENTUM_LOCKOUT_MS
+      // Pin React + DOM to the exact release pose first (no transition), so the
+      // spring starts there instead of catching up to a larger offset mid-snap.
+      const from = roundSwipeOffset(fromOffset)
+      wheelAccum.current = from
+      paintFollow(from)
+      setPhase('following')
+      setOffset(from)
+      clearSnapTimer()
+      requestAnimationFrame(() => {
+        if (phaseRef.current === 'exiting-right' || phaseRef.current === 'exiting-left') return
+        wheelAccum.current = 0
+        setPhase('snapping')
+        setOffset(0)
+        snapTimer.current = setTimeout(() => {
+          snapTimer.current = null
+          finishSnap()
+        }, NOTIFICATION_SWIPE_SNAP_MS + 32)
+      })
+    },
+    [clearSnapTimer, finishSnap, paintFollow, resetFollowFilter],
+  )
 
   const settleFromOffset = useCallback(
     (next: number) => {
@@ -182,9 +195,9 @@ export function useNotificationSwipe({
         onDismissRight()
         return
       }
-      snapBack()
+      snapBackFrom(settleOffset)
     },
-    [canDismissRight, freezeFollowAtRelease, onDismissRight, resetFollowFilter, snapBack],
+    [canDismissRight, freezeFollowAtRelease, onDismissRight, resetFollowFilter, snapBackFrom],
   )
 
   const finishTrackpadGesture = useCallback(() => {
@@ -194,10 +207,10 @@ export function useNotificationSwipe({
     clearWheelSettleTimer()
     contactHeld.current = false
     sawContactThisGesture.current = false
-    resetFollowFilter()
+    // Freeze before clearing filter so settle reads the true release pose.
     settleFromOffset(wheelAccum.current)
     endSwipe()
-  }, [clearWheelSettleTimer, endSwipe, resetFollowFilter, settleFromOffset])
+  }, [clearWheelSettleTimer, endSwipe, settleFromOffset])
 
   const applyFollowStep = useCallback(
     (shapedDelta: number) => {

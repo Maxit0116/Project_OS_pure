@@ -90,6 +90,24 @@ const HttpEndpointSchema = z.string().min(1).max(2_048).superRefine((endpoint, c
 
 export const McpTransportSchema = z.enum(["stdio", "http"]);
 
+/**
+ * Optional Mirabase Context Compiler sidecar (Ask/Plan only).
+ * Default off. Prefer Marketplace → community.mirabase MCP, or set this
+ * explicitly. Never widens write paths.
+ */
+export const MirabaseSettingsSchema = z
+  .object({
+    /** Master switch for the Context Compiler adapter. */
+    enabled: z.boolean(),
+    /** Engine root (not the /mcp path). Default local starter. */
+    apiUrl: HttpEndpointSchema.default("http://127.0.0.1:4010"),
+    /** SecretStore ref for Bearer API key (agent-scoped key, never root). */
+    authRef: z.string().min(1).max(200).optional(),
+    budgetTokens: z.number().int().min(500).max(16_000).optional(),
+    timeoutMs: z.number().int().min(500).max(8_000).optional(),
+  })
+  .strict();
+
 export const McpServerConfigSchema = z
   .object({
     id: z.string().min(1).max(80),
@@ -210,6 +228,7 @@ export const ProjectOSSettingsSchema = z
       memoryEgress: z.boolean(),
       externalDocs: z.boolean(),
     }).strict().optional(),
+    mirabase: MirabaseSettingsSchema.optional(),
   })
   .strict();
 
@@ -246,6 +265,7 @@ export type AgentProfile = z.infer<typeof AgentProfileSchema>;
 export type McpTransport = z.infer<typeof McpTransportSchema>;
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 export type McpToolDescriptor = z.infer<typeof McpToolDescriptorSchema>;
+export type MirabaseSettings = z.infer<typeof MirabaseSettingsSchema>;
 export type ProjectOSSettings = z.infer<typeof ProjectOSSettingsSchema>;
 export type SettingsPatch = z.infer<typeof SettingsPatchSchema>;
 export type ConnectionTestResult = z.infer<typeof ConnectionTestResultSchema>;

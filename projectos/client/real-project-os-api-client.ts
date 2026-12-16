@@ -630,6 +630,18 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.askAgent(request);
   }
 
+  runDesktopComputerUse(
+    request: import("../contracts/desktop-computer-use.js").DesktopComputerUseRequest,
+  ): Promise<import("../contracts/desktop-computer-use.js").DesktopComputerUseResult> {
+    return this.transport.runDesktopComputerUse(request);
+  }
+
+  getDesktopComputerUseProgress(
+    projectId: string,
+  ): Promise<import("../contracts/desktop-computer-use.js").DesktopComputerUseProgress> {
+    return this.transport.getDesktopComputerUseProgress(projectId);
+  }
+
   listSkills(projectId: string): Promise<ListSkillsResult> {
     return this.transport.listSkills(projectId);
   }

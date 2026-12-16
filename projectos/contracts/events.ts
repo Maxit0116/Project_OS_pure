@@ -215,6 +215,7 @@ export const ModelRequestPayloadSchema = z.object({
     "question_answer",
     "chat_title",
     "loop_authoring",
+    "desktop_computer_use",
   ]),
   provider: z.string().min(1),
   model: z.string().min(1),

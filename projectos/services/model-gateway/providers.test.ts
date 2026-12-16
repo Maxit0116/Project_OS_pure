@@ -417,6 +417,38 @@ describe("thinking depth body mapping", () => {
     expect(parts.some((part) => part.type === "image_url")).toBe(true);
   });
 
+  it("embeds per-message images on intermediate OpenAI user turns (tool screenshots)", () => {
+    const body = buildOpenAiChatBody(openAiProfile, {
+      messages: [
+        { role: "user", content: "click the button" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: "c1",
+              name: "mcp:deskdive:desktop_observe",
+              arguments: "{}",
+            },
+          ],
+        },
+        { role: "tool", toolCallId: "c1", content: "ok" },
+        {
+          role: "user",
+          content: "screenshot",
+          images: [{ mimeType: "image/png", base64: "shot" }],
+        },
+      ],
+    });
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    const shot = messages.find(
+      (message) => message.role === "user" && Array.isArray(message.content),
+    );
+    expect(shot).toBeTruthy();
+    const parts = shot!.content as Array<Record<string, unknown>>;
+    expect(parts.some((part) => part.type === "image_url")).toBe(true);
+  });
+
   it("embeds images in Anthropic user content when provided", () => {
     const body = buildAnthropicMessagesBody(anthropicProfile, {
       userPrompt: "describe this",

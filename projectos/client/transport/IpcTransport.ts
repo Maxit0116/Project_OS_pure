@@ -814,6 +814,18 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("askAgent", request);
   }
 
+  runDesktopComputerUse(
+    request: import("../../contracts/desktop-computer-use.js").DesktopComputerUseRequest,
+  ): Promise<import("../../contracts/desktop-computer-use.js").DesktopComputerUseResult> {
+    return this.invoke("runDesktopComputerUse", request);
+  }
+
+  getDesktopComputerUseProgress(
+    projectId: string,
+  ): Promise<import("../../contracts/desktop-computer-use.js").DesktopComputerUseProgress> {
+    return this.invoke("getDesktopComputerUseProgress", projectId);
+  }
+
   listSkills(projectId: string): Promise<ListSkillsResult> {
     return this.invoke("listSkills", projectId);
   }

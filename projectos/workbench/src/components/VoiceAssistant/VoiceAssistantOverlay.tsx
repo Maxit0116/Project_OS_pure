@@ -23,6 +23,7 @@ export default function VoiceAssistantOverlay() {
   const composerDraft = useVoiceAssistantStore((s) => s.composerDraft)
   const dictationPhase = useVoiceAssistantStore((s) => s.dictationPhase)
   const busy = useVoiceAssistantStore((s) => s.busy)
+  const cuProgress = useVoiceAssistantStore((s) => s.cuProgress)
   const prefs = useVoiceAssistantStore((s) => s.prefs)
   const listeningStatus = useVoiceAssistantStore((s) => s.listeningStatus)
   const closeOverlay = useVoiceAssistantStore((s) => s.closeOverlay)
@@ -65,7 +66,7 @@ export default function VoiceAssistantOverlay() {
     const el = turnsRef.current
     if (!el) return
     el.scrollTop = el.scrollHeight
-  }, [turns, pendingAction, pendingOrganize])
+  }, [turns, pendingAction, pendingOrganize, cuProgress])
 
   if (!open) return null
 
@@ -249,6 +250,16 @@ export default function VoiceAssistantOverlay() {
           </div>
         ) : null}
 
+        {cuProgress?.active ? (
+          <div className={styles.pending} data-voice-cu-progress="">
+            <p className={styles.pendingText}>
+              {cuProgress.message
+                ? ts('voiceAssistant.desktopCuProgress', { message: cuProgress.message })
+                : ts('voiceAssistant.desktopCuProgressIdle')}
+            </p>
+          </div>
+        ) : null}
+
         {pendingAction ? (
           <div className={styles.pending} data-voice-pending-action="">
             <p className={styles.pendingText}>
@@ -256,7 +267,9 @@ export default function VoiceAssistantOverlay() {
                 ? ts('voiceAssistant.confirmLocalAppAction', {
                     app: pendingAction.action.displayName,
                   })
-                : ts('voiceAssistant.confirmAction')}
+                : pendingAction.kind === 'desktop_cu'
+                  ? ts('voiceAssistant.confirmDesktopCuAction')
+                  : ts('voiceAssistant.confirmAction')}
             </p>
             <div className={styles.pendingActions}>
               <Button

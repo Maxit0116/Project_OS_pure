@@ -75,6 +75,8 @@ export type ProviderMessage = {
   content: string;
   toolCalls?: ModelToolCall[];
   toolCallId?: string;
+  /** Per-message images (tool screenshots forwarded as user turns). */
+  images?: ProviderImagePart[];
 };
 
 export interface ProviderCompleteResult {
@@ -552,11 +554,22 @@ export function buildOpenAiChatBody(
         ...(input.systemPrompt
           ? [{ role: "system", content: input.systemPrompt }]
           : []),
-        ...input.messages.map((message, index) => ({
+        ...input.messages.map((message, index) => {
+        const isLastUser =
+          message.role === "user" && index === input.messages!.length - 1;
+        const messageImages =
+          message.role === "user"
+            ? message.images?.length
+              ? message.images
+              : isLastUser
+                ? input.images
+                : undefined
+            : undefined;
+        return {
         role: message.role,
         content:
-          message.role === "user" && index === input.messages!.length - 1
-            ? buildOpenAiUserContent(message.content, input.images)
+          message.role === "user" && messageImages?.length
+            ? buildOpenAiUserContent(message.content, messageImages)
             : message.content,
         ...(message.toolCalls
           ? {
@@ -571,7 +584,8 @@ export function buildOpenAiChatBody(
             }
           : {}),
         ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
-      })),
+      };
+      }),
       ]
     : [
         ...(input.systemPrompt
@@ -665,11 +679,17 @@ export function buildAnthropicMessagesBody(
         }],
       };
     }
+    const messageImages =
+      message.images?.length
+        ? message.images
+        : index === lastUserIndex
+          ? input.images
+          : undefined;
     return {
       role: "user",
       content:
-        index === lastUserIndex
-          ? buildAnthropicUserContent(message.content, input.images)
+        messageImages?.length
+          ? buildAnthropicUserContent(message.content, messageImages)
           : message.content,
     };
   });

@@ -4953,6 +4953,10 @@ const zh = {
     cancel: '取消',
     confirmAction: '运行此 DevTool 操作前请确认。',
     confirmLocalAppAction: '打开本机应用「{app}」前请确认。取消不会改动系统。',
+    confirmDesktopCuAction:
+      '开始桌面 computer-use（本机 DeskDive）前请确认。可能会截屏并点击/输入；破坏性操作仍可能需要在 DeskDive 浮层点 Confirm。',
+    desktopCuProgress: '桌面操作：{message}',
+    desktopCuProgressIdle: '正在进行桌面 computer-use…',
     mute: '静音监听',
     unmute: '取消静音',
     muteDesc: '暂停唤醒词识别，但不关闭常开监听。',
@@ -5023,7 +5027,12 @@ const zh = {
     listeningState: '监听状态',
     computerUse: '允许计算机控制',
     computerUseDesc:
-      '开启后，Pure 语音可在你确认后操作 Project OS DevTool，并打开/激活本机其他应用。不会发送消息、下单购买或连接账号。打开本机应用目前需要 macOS 桌面端；系统仍可能要求辅助功能/自动化权限。',
+      '开启后，Pure 语音可在你确认后操作 Project OS DevTool、打开/激活本机应用，以及通过本机 DeskDive MCP 做通用桌面 computer-use。不会发送消息、下单购买或连接账号。DeskDive 与打开本机应用需要 macOS 桌面端；系统仍可能要求屏幕录制/辅助功能权限。',
+    deskdiveMcpHint:
+      '通用桌面 computer-use 需要本机安装 DeskDive，并在 MCP 中配置 id 为 deskdive（command: deskdive，args: mcp），且在 .projectos/permissions.json 中 allow mcp:deskdive:*。',
+    addDeskdiveMcp: '添加 DeskDive MCP',
+    addDeskdiveMcpDone: '已保存 DeskDive MCP。若工具列表为空，请在 permissions 中 allow mcp:deskdive:*。',
+    addDeskdiveMcpFailed: '无法保存 DeskDive MCP 服务器。',
     syncToChat: '同步到 AI Chat',
     syncToChatDesc: '在后台将会话写入聊天记录，不会强制打开聊天侧栏。',
     actions: {
@@ -5040,6 +5049,7 @@ const zh = {
       openLoopGraph: '打开循环图',
       newChatSession: '新建对话',
       openLocalApp: '打开本机应用',
+      desktopComputerUse: '桌面 computer-use',
     },
   },
 } satisfies Messages

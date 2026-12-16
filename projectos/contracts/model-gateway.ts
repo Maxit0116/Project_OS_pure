@@ -16,6 +16,7 @@ export const ModelRequestKindSchema = z.enum([
   "question_answer",
   "chat_title",
   "loop_authoring",
+  "desktop_computer_use",
 ]);
 
 export const RedactionPolicySchema = z.enum([
