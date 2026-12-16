@@ -36,7 +36,7 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  background: var(--tech-bg-side-panel);
+  background: var(--tech-bg-map);
 }
 
 .main {
@@ -47,12 +47,120 @@
   flex: 1;
 }
 
-.headerMain {
-  display: flex;
+.headerChrome {
+  position: relative;
+  z-index: 2;
+  background: var(--tech-bg-map);
+}
+
+.headerLeading {
+  display: inline-flex;
   align-items: center;
   gap: var(--space-sm);
   min-width: 0;
-  flex: 1;
+  flex: 0 1 auto;
+  max-width: min(48%, 420px);
+}
+
+/* Bottom dock above Misc — rides up/down with Misc expand/collapse. */
+.sessionDockBar {
+  --session-dock-height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--session-dock-height);
+  padding: 0 12px;
+  border-top: 1px solid var(--tech-border);
+  background: var(--tech-bg-side-panel);
+  flex-shrink: 0;
+}
+
+.sessionDockSearch {
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  flex: 1 1 160px;
+  max-width: 280px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background-color: var(--tech-bg-muted);
+  background-image: none;
+  color: var(--tech-text-primary);
+  caret-color: var(--tech-text-primary);
+  font-size: var(--font-size-xs);
+  outline: none;
+  box-shadow: none;
+}
+
+.sessionDockSearch::placeholder {
+  color: var(--tech-text-muted);
+  opacity: 1;
+}
+
+.sessionDockSearch:hover:not(:disabled) {
+  border-color: var(--tech-border-strong);
+}
+
+.sessionDockSearch:focus,
+.sessionDockSearch:focus-visible {
+  outline: none;
+  border-color: var(--tech-accent);
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.sessionDockActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.sessionDockIconButton,
+.sessionDockIconBadge {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sessionDockIconBadge {
+  cursor: default;
+}
+
+.sessionDockIconButton:hover {
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.sessionDockIconButton:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+  color: var(--tech-text-primary);
+}
+
+.sessionDockIconCount {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--tech-text-primary);
+  min-width: 0.75rem;
+  text-align: center;
 }
 
 .workspaceCrumbs {
@@ -228,11 +336,8 @@
   min-height: 0;
   overflow: hidden;
   cursor: grab;
-  background:
-    linear-gradient(var(--tech-border) 1px, transparent 1px),
-    linear-gradient(90deg, var(--tech-border) 1px, transparent 1px);
-  background-size: 24px 24px;
-  background-position: center;
+  /* Solid map canvas — matches Function Map; no grid stripes. */
+  background: var(--tech-bg-map);
 }
 
 .canvasDragging {
@@ -889,6 +994,7 @@
   --misc-row-gap: 6px;
   --misc-panel-pad-y: 8px;
   --misc-collapsed-height: 44px;
+  --session-dock-height: 40px;
   --misc-list-max-height: calc(5 * var(--misc-chip-row) + 4 * var(--misc-row-gap));
   position: relative;
   flex-shrink: 0;
@@ -896,16 +1002,33 @@
 }
 
 .miscSpacer {
-  height: var(--misc-collapsed-height);
+  /* Reserve dock bar + collapsed Misc so canvas content clears both. */
+  height: calc(var(--session-dock-height) + var(--misc-collapsed-height));
   pointer-events: none;
 }
 
-.miscPanel {
+.miscDockStack {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 7;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  pointer-events: none;
+}
+
+.miscDockStack > * {
+  pointer-events: auto;
+}
+
+.miscPanel {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  z-index: 1;
   box-sizing: border-box;
   display: flex;
   flex-direction: row;

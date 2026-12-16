@@ -60,6 +60,20 @@ describe('LoopGraphRail', () => {
     expect(html.includes('新建 Loop') || html.includes('Create loop')).toBe(true)
   })
 
+  it('docks expanded into the LeftPanel sidebar variant', () => {
+    const html = renderToStaticMarkup(
+      <LoopGraphRail
+        variant="sidebar"
+        layout={layout}
+        items={[head]}
+        activeLoopId="loop_1"
+        {...railProps}
+      />,
+    )
+    expect(html).toContain('data-rail-variant="sidebar"')
+    expect(html).toContain('data-expanded="true"')
+  })
+
   it('keeps folder children mounted but collapsed until revealed', () => {
     const html = renderToStaticMarkup(
       <LoopGraphRail

@@ -1,12 +1,16 @@
+import { useEffect, useRef, useState } from 'react'
 import { FileCode2, Globe, Plus, X } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useBrowserStore, isBrowserHomeTab } from '../../state/browserStore'
-import TabBar from '../ui/TabBar'
+import railStyles from '../GraphOverlay/graphOverlayRail.module.css'
 import styles from './BrowserSidebar.module.css'
 
+const EXPAND_DELAY_MS = 350
+const COLLAPSE_DELAY_MS = 180
+
 /**
- * Inside-left rail for the Browser overlay: Pages / Docs lists plus create/close.
- * Lives in BrowserOverlay — not the workbench left panel.
+ * Stage Manager–style left rail inside the Browser overlay.
+ * Collapsed icon strip (40px) expands on hover / focus, collapses on leave.
  */
 export default function BrowserSidebar() {
   const { ts } = useI18n()
@@ -23,119 +27,227 @@ export default function BrowserSidebar() {
   const closeHtmlDoc = useBrowserStore((s) => s.closeHtmlDoc)
   const switchHtmlDoc = useBrowserStore((s) => s.switchHtmlDoc)
 
-  const modeTabs = [
-    { id: 'pages', label: ts('browser.sidebar.pages') },
-    { id: 'docs', label: ts('browser.sidebar.docs') },
-  ]
+  const [expanded, setExpanded] = useState(false)
+  const expandTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const collapseTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (expandTimer.current) clearTimeout(expandTimer.current)
+      if (collapseTimer.current) clearTimeout(collapseTimer.current)
+    }
+  }, [])
+
+  const clearExpandTimers = () => {
+    if (expandTimer.current) {
+      clearTimeout(expandTimer.current)
+      expandTimer.current = null
+    }
+    if (collapseTimer.current) {
+      clearTimeout(collapseTimer.current)
+      collapseTimer.current = null
+    }
+  }
+
+  const onEnter = () => {
+    clearExpandTimers()
+    expandTimer.current = setTimeout(() => setExpanded(true), EXPAND_DELAY_MS)
+  }
+
+  const onLeave = () => {
+    clearExpandTimers()
+    collapseTimer.current = setTimeout(() => setExpanded(false), COLLAPSE_DELAY_MS)
+  }
+
+  const createLabel =
+    sidebarMode === 'pages' ? ts('browser.newTab') : ts('browser.sidebar.newDoc')
+  const createAction = sidebarMode === 'pages' ? () => createTab() : () => createHtmlDoc()
 
   return (
-    <div className={styles.root} data-browser-sidebar="">
-      <div className={styles.modeBar}>
-        <TabBar
-          tabs={modeTabs}
-          activeId={sidebarMode}
-          onChange={(id) => setSidebarMode(id as 'pages' | 'docs')}
-          size="sm"
-          chrome="nested"
-        />
-      </div>
+    <div className={railStyles.slot} data-browser-sidebar-slot="">
+      <nav
+        className={`${railStyles.rail} ${expanded ? railStyles.railExpanded : ''} ${styles.rail}`}
+        aria-label={ts('browser.sidebar.title')}
+        data-browser-sidebar=""
+        data-expanded={expanded ? 'true' : 'false'}
+        onPointerEnter={onEnter}
+        onPointerLeave={onLeave}
+        onFocusCapture={() => {
+          clearExpandTimers()
+          setExpanded(true)
+        }}
+        onBlurCapture={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            onLeave()
+          }
+        }}
+      >
+        <div className={styles.modeBar} role="tablist" aria-label={ts('browser.sidebar.title')}>
+          <button
+            type="button"
+            role="tab"
+            className={`${railStyles.item} ${
+              sidebarMode === 'pages' ? railStyles.itemActive : ''
+            }`}
+            data-browser-mode="pages"
+            aria-selected={sidebarMode === 'pages'}
+            aria-label={ts('browser.sidebar.pages')}
+            title={ts('browser.sidebar.pages')}
+            onClick={() => setSidebarMode('pages')}
+          >
+            <span className={railStyles.icon}>
+              <Globe size={18} strokeWidth={2} aria-hidden />
+            </span>
+            <span className={railStyles.label}>
+              <span className={railStyles.labelTitle}>{ts('browser.sidebar.pages')}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`${railStyles.item} ${
+              sidebarMode === 'docs' ? railStyles.itemActive : ''
+            }`}
+            data-browser-mode="docs"
+            aria-selected={sidebarMode === 'docs'}
+            aria-label={ts('browser.sidebar.docs')}
+            title={ts('browser.sidebar.docs')}
+            onClick={() => setSidebarMode('docs')}
+          >
+            <span className={railStyles.icon}>
+              <FileCode2 size={18} strokeWidth={2} aria-hidden />
+            </span>
+            <span className={railStyles.label}>
+              <span className={railStyles.labelTitle}>{ts('browser.sidebar.docs')}</span>
+            </span>
+          </button>
+        </div>
 
-      {sidebarMode === 'pages' ? (
-        <div className={styles.rail}>
-          <div className={styles.list} role="tablist" aria-label={ts('browser.sidebar.pagesList')}>
+        {sidebarMode === 'pages' ? (
+          <div
+            className={railStyles.list}
+            role="tablist"
+            aria-label={ts('browser.sidebar.pagesList')}
+          >
             {tabs.map((tab) => {
               const label = isBrowserHomeTab(tab)
                 ? ts('browser.homeTab')
                 : tab.title || ts('browser.untitledTab')
               const active = tab.id === activeTabId
               return (
-                <div
-                  key={tab.id}
-                  className={`${styles.row} ${active ? styles.rowActive : ''}`}
-                  role="tab"
-                  aria-selected={active}
-                  title={isBrowserHomeTab(tab) ? ts('browser.homeTab') : tab.url || label}
-                  onClick={() => switchTab(tab.id)}
-                >
-                  <Globe size={14} strokeWidth={1.75} className={styles.rowIcon} aria-hidden />
-                  <span className={styles.rowTitle}>{label}</span>
+                <div key={tab.id} className={railStyles.itemWrap}>
                   <button
                     type="button"
-                    className={styles.rowClose}
+                    role="tab"
+                    className={`${railStyles.item} ${active ? railStyles.itemActive : ''}`}
+                    data-browser-kind="page"
+                    aria-selected={active}
+                    aria-current={active ? 'true' : undefined}
+                    aria-label={label}
+                    title={isBrowserHomeTab(tab) ? ts('browser.homeTab') : tab.url || label}
+                    onClick={() => switchTab(tab.id)}
+                  >
+                    <span className={railStyles.icon}>
+                      <Globe size={18} strokeWidth={2} aria-hidden />
+                    </span>
+                    {expanded ? (
+                      <span className={railStyles.label}>
+                        <span className={railStyles.labelTitle}>{label}</span>
+                        {!isBrowserHomeTab(tab) && tab.url ? (
+                          <span className={railStyles.labelMeta}>{tab.url}</span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </button>
+                  <button
+                    type="button"
+                    className={railStyles.deleteButton}
                     aria-label={ts('browser.closeTab')}
+                    title={ts('browser.closeTab')}
+                    onPointerDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
                       event.stopPropagation()
                       closeTab(tab.id)
                     }}
                   >
-                    <X size={14} strokeWidth={2.25} aria-hidden />
+                    <X size={12} strokeWidth={2.25} aria-hidden />
                   </button>
                 </div>
               )
             })}
           </div>
-          <div className={styles.footer}>
-            <button
-              type="button"
-              className={styles.newBtn}
-              onClick={() => createTab()}
-              aria-label={ts('browser.newTab')}
-            >
-              <Plus size={14} strokeWidth={2} aria-hidden />
-              {ts('browser.newTab')}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className={styles.rail}>
-          {htmlDocs.length === 0 ? (
-            <div className={styles.empty} role="status">
-              {ts('browser.sidebar.docsEmpty')}
-            </div>
-          ) : (
-            <div className={styles.list} role="tablist" aria-label={ts('browser.sidebar.docsList')}>
-              {htmlDocs.map((doc) => {
+        ) : (
+          <div
+            className={railStyles.list}
+            role="tablist"
+            aria-label={ts('browser.sidebar.docsList')}
+          >
+            {htmlDocs.length === 0 ? (
+              expanded ? (
+                <div className={styles.empty} role="status">
+                  {ts('browser.sidebar.docsEmpty')}
+                </div>
+              ) : null
+            ) : (
+              htmlDocs.map((doc) => {
                 const active = doc.id === activeHtmlDocId
                 return (
-                  <div
-                    key={doc.id}
-                    className={`${styles.row} ${active ? styles.rowActive : ''}`}
-                    role="tab"
-                    aria-selected={active}
-                    title={doc.title}
-                    onClick={() => switchHtmlDoc(doc.id)}
-                  >
-                    <FileCode2 size={14} strokeWidth={1.75} className={styles.rowIcon} aria-hidden />
-                    <span className={styles.rowTitle}>{doc.title}</span>
+                  <div key={doc.id} className={railStyles.itemWrap}>
                     <button
                       type="button"
-                      className={styles.rowClose}
+                      role="tab"
+                      className={`${railStyles.item} ${active ? railStyles.itemActive : ''}`}
+                      data-browser-kind="doc"
+                      aria-selected={active}
+                      aria-current={active ? 'true' : undefined}
+                      aria-label={doc.title}
+                      title={doc.title}
+                      onClick={() => switchHtmlDoc(doc.id)}
+                    >
+                      <span className={railStyles.icon}>
+                        <FileCode2 size={18} strokeWidth={2} aria-hidden />
+                      </span>
+                      {expanded ? (
+                        <span className={railStyles.label}>
+                          <span className={railStyles.labelTitle}>{doc.title}</span>
+                        </span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      className={railStyles.deleteButton}
                       aria-label={ts('browser.sidebar.closeDoc')}
+                      title={ts('browser.sidebar.closeDoc')}
+                      onPointerDown={(event) => event.stopPropagation()}
                       onClick={(event) => {
                         event.stopPropagation()
                         closeHtmlDoc(doc.id)
                       }}
                     >
-                      <X size={14} strokeWidth={2.25} aria-hidden />
+                      <X size={12} strokeWidth={2.25} aria-hidden />
                     </button>
                   </div>
                 )
-              })}
-            </div>
-          )}
-          <div className={styles.footer}>
-            <button
-              type="button"
-              className={styles.newBtn}
-              onClick={() => createHtmlDoc()}
-              aria-label={ts('browser.sidebar.newDoc')}
-            >
-              <Plus size={14} strokeWidth={2} aria-hidden />
-              {ts('browser.sidebar.newDoc')}
-            </button>
+              })
+            )}
           </div>
+        )}
+
+        <div className={railStyles.footer}>
+          <button
+            type="button"
+            className={railStyles.create}
+            aria-label={createLabel}
+            title={createLabel}
+            onClick={createAction}
+          >
+            <span className={railStyles.createIcon}>
+              <Plus size={18} strokeWidth={2} aria-hidden />
+            </span>
+            <span className={railStyles.createLabel}>{createLabel}</span>
+          </button>
         </div>
-      )}
+      </nav>
     </div>
   )
 }

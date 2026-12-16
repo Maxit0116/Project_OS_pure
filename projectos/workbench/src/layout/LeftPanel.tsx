@@ -1,10 +1,12 @@
-import { type AnimationEvent, useEffect, useRef } from 'react'
+import { type AnimationEvent, useCallback, useEffect, useRef } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useI18n } from '../i18n'
 import SemanticFileTree from '../components/SemanticFileTree/SemanticFileTree'
 import DirectoryTree from '../components/SemanticFileTree/DirectoryTree'
 import CaptureMiscSidebar from '../components/SpatialCaptures/CaptureMiscSidebar'
 import FunctionMapNodeDetailSidebar from '../components/FunctionMap/FunctionMapNodeDetailSidebar'
+import { registerSessionsWorkingRailHost } from '../components/SessionGraph/sessionsWorkingRailHost'
+import { registerOrganizationLoopRailHost } from '../components/LoopGraph/organizationLoopRailHost'
 import TabBar from '../components/ui/TabBar'
 import Button from '../components/ui/Button'
 import { GlassPanelShell } from '../components/Glass'
@@ -54,12 +56,34 @@ export default function LeftPanel({
   const showCodeTree = centerTab === 'code'
   const showCaptureMisc = centerTab === 'spatial-captures'
   const showMapNodeDetail = centerTab === 'function-map'
+  const showSessionsRail = centerTab === 'sessions'
+  const showOrganizationRail = centerTab === 'organization'
+
+  const sessionsRailHostRef = useCallback((node: HTMLDivElement | null) => {
+    registerSessionsWorkingRailHost(node)
+  }, [])
+
+  const organizationRailHostRef = useCallback((node: HTMLDivElement | null) => {
+    registerOrganizationLoopRailHost(node)
+  }, [])
 
   useEffect(() => {
     if (motionPhase === 'enter') {
       panelRef.current?.style.removeProperty('visibility')
     }
   }, [motionPhase])
+
+  useEffect(() => {
+    if (!showSessionsRail) {
+      registerSessionsWorkingRailHost(null)
+    }
+  }, [showSessionsRail])
+
+  useEffect(() => {
+    if (!showOrganizationRail) {
+      registerOrganizationLoopRailHost(null)
+    }
+  }, [showOrganizationRail])
 
   const tabs = [
     { id: 'semantic', label: ts('tree.semantic') },
@@ -82,7 +106,11 @@ export default function LeftPanel({
     ? 'capture-misc'
     : showMapNodeDetail
       ? 'map-node-detail'
-      : 'file-tree'
+      : showSessionsRail
+        ? 'sessions-rail'
+        : showOrganizationRail
+          ? 'organization-rail'
+          : 'file-tree'
 
   const panel = (
     <aside
@@ -122,6 +150,46 @@ export default function LeftPanel({
             </div>
             <div className={styles.body}>
               <FunctionMapNodeDetailSidebar />
+            </div>
+          </>
+        ) : showSessionsRail ? (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('chat.sessionGraph.workingRail')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={styles.body}>
+              <div
+                ref={sessionsRailHostRef}
+                className={styles.graphRailHost}
+                data-sessions-working-rail-host=""
+              />
+            </div>
+          </>
+        ) : showOrganizationRail ? (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('chat.loopGraph.workingRail')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={styles.body}>
+              <div
+                ref={organizationRailHostRef}
+                className={styles.graphRailHost}
+                data-organization-loop-rail-host=""
+              />
             </div>
           </>
         ) : showCodeTree ? (

@@ -7,11 +7,12 @@
  * to suppress restore (tab policy then owns the sidebar).
  *
  * Center-tab policy:
- * - function-map / code → force open left panel
- * - spatial-captures / organization / sessions → leave left panel as-is
+ * - function-map / code / sessions / organization → force open left panel
+ * - spatial-captures → leave left panel as-is
  *
- * Organization and Sessions are center tabs, not overlays. Browser is an
- * overlay and follows the collapse/restore rule above.
+ * Sessions docks WorkingSessionRail into the left sidebar (not the canvas).
+ * Organization docks LoopGraphRail into the left sidebar the same way.
+ * Browser is an overlay and follows the collapse/restore rule above.
  */
 
 import type { CenterTab } from './workbenchStore'
@@ -65,7 +66,12 @@ export function markSuppressOverlaySidebarRestore(): void {
 }
 
 export function shouldForceOpenLeftPanelOnTab(tab: CenterTab): boolean {
-  return tab === 'function-map' || tab === 'code'
+  return (
+    tab === 'function-map' ||
+    tab === 'code' ||
+    tab === 'sessions' ||
+    tab === 'organization'
+  )
 }
 
 export function isOverlaySidebarFocusActive(): boolean {

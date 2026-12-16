@@ -50,10 +50,10 @@ import {
   Crown,
   LayoutTemplate,
   Link2,
+  Play,
   Plus,
   Share2,
   Sparkles,
-  X,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -89,6 +89,10 @@ import LoopWorkGroupFrame from './LoopWorkGroupFrame'
 import LoopLayerFrame from './LoopLayerFrame'
 import layerStyles from './LoopLayerFrame.module.css'
 import LoopGraphRail from './LoopGraphRail'
+import {
+  getOrganizationLoopRailHost,
+  subscribeOrganizationLoopRailHost,
+} from './organizationLoopRailHost'
 import LoopRunSidePanel from './LoopRunSidePanel'
 import LoopRecoverSettlePanel from './LoopRecoverSettlePanel'
 import LoopRunMaterialsPanel from './LoopRunMaterialsPanel'
@@ -181,7 +185,6 @@ import {
 } from './loopGraphDragDom'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
-import OrganizationLevel from './OrganizationLevel'
 import styles from './LoopGraphOverlay.module.css'
 
 const DEFAULT_VIEWPORT: LoopGraphViewport = { x: 32, y: 32, scale: 1 }
@@ -194,12 +197,6 @@ export default function LoopGraphOverlay() {
   const activeSessionId = useChatSessionStore((s) => s.activeSessionId)
   const project = useWorkbenchStore((s) => s.project)
   const { ts } = useI18n()
-  /**
-   * Organization tab shows the org-level overview first. Drill into a loop to
-   * reveal the existing Loops canvas; close / Escape returns here instead of
-   * leaving the Organization tab for Function Map.
-   */
-  const [loopCanvasOpen, setLoopCanvasOpen] = useState(false)
 
   const heads = useLoopGraphStore((s) => s.heads)
   const document = useLoopGraphStore((s) => s.document)
@@ -367,6 +364,9 @@ export default function LoopGraphOverlay() {
     emptyLoopGraphRailLayout(),
   )
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null)
+  const [organizationRailHost, setOrganizationRailHost] = useState<HTMLElement | null>(() =>
+    getOrganizationLoopRailHost(),
+  )
   const [selectedNodeId, setSelectedNodeIdState] = useState<string | null>(null)
   const setSelectedNodeId = (nodeId: string | null) => {
     setSelectedNodeIdState(nodeId)
@@ -689,6 +689,8 @@ export default function LoopGraphOverlay() {
     setRailLayout(loadLoopGraphRailLayout(project.projectId))
   }, [project?.projectId])
 
+  useEffect(() => subscribeOrganizationLoopRailHost(setOrganizationRailHost), [])
+
   const mergedRail = useMemo(
     () => syncRailLayoutWithLoops(railLayout, heads),
     [railLayout, heads],
@@ -698,6 +700,83 @@ export default function LoopGraphOverlay() {
     setRailLayout(next)
     if (project?.projectId) saveLoopGraphRailLayout(project.projectId, next)
   }
+
+  const loopGraphRail = (
+    <LoopGraphRail
+      variant="sidebar"
+      layout={mergedRail}
+      items={heads}
+      activeLoopId={document?.id ?? null}
+      forceExpanded={renamingFolderId != null}
+      renamingFolderId={renamingFolderId}
+      onOpen={(loopId) => {
+        void selectLoop(loopId)
+      }}
+      onCreate={() => {
+        void createLoop()
+      }}
+      onCreateFolder={() => {
+        const created = createLoopRailFolder(
+          railLayoutRef.current,
+          ts('chat.loopGraph.folderUntitled'),
+        )
+        persistRail(created.layout)
+        setRenamingFolderId(created.folderId)
+      }}
+      onRenameFolder={(folderId, title) => {
+        persistRail(renameLoopRailFolder(railLayoutRef.current, folderId, title))
+        setRenamingFolderId(null)
+      }}
+      onCancelRenameFolder={() => {
+        if (renamingFolderId) {
+          const folder = findLoopFolderEntry(
+            railLayoutRef.current.entries,
+            renamingFolderId,
+          )
+          if (
+            folder &&
+            folder.children.length === 0 &&
+            (!folder.title.trim() ||
+              folder.title.trim() === ts('chat.loopGraph.folderUntitled'))
+          ) {
+            persistRail(
+              removeLoopFolderFromLayout(railLayoutRef.current, renamingFolderId),
+            )
+          }
+        }
+        setRenamingFolderId(null)
+      }}
+      onRemoveLoop={(loopId) => {
+        void deleteLoop(loopId).then((ok) => {
+          if (ok) {
+            persistRail(removeLoopFromLayout(railLayoutRef.current, loopId))
+          }
+        })
+      }}
+      onRemoveFolder={(folderId) => {
+        if (renamingFolderId === folderId) setRenamingFolderId(null)
+        persistRail(removeLoopFolderFromLayout(mergedRail, folderId))
+      }}
+      onMoveIntoFolder={(loopId, folderId) => {
+        persistRail(moveLoopIntoFolder(railLayoutRef.current, loopId, folderId))
+      }}
+      onMoveFolderIntoFolder={(folderId, targetFolderId) => {
+        persistRail(
+          moveLoopFolderIntoFolder(railLayoutRef.current, folderId, targetFolderId),
+        )
+      }}
+      onMoveToRail={(loopId) => {
+        persistRail(insertLoopOnRail(railLayoutRef.current, loopId))
+      }}
+      onMoveFolderToRail={(folderId) => {
+        persistRail(insertLoopFolderOnRail(railLayoutRef.current, folderId))
+      }}
+    />
+  )
+
+  const loopGraphRailPortal = organizationRailHost
+    ? createPortal(loopGraphRail, organizationRailHost)
+    : null
 
   useEffect(() => {
     if (!open) return undefined
@@ -746,17 +825,14 @@ export default function LoopGraphOverlay() {
           setPendingDelete(null)
           return
         }
-        if (loopCanvasOpen) {
-          setLoopCanvasOpen(false)
-        }
-        // Organization tab: Escape never leaves for Function Map.
+        // Organization tab: Escape clears selection state only — never leaves
+        // for Function Map (tab switch is via Stage Rail / left panel).
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [
     open,
-    loopCanvasOpen,
     connectingFromId,
     selectedWorkGroupId,
     selectedLayerId,
@@ -830,42 +906,11 @@ export default function LoopGraphOverlay() {
       document!.approvedSpecs.find((spec) => spec.version === activeInstance?.specVersion)
         ?.graphRevision
 
-  // Always mount Organization or the loop canvas. CenterPanel keeps this tree in
-  // a hidden slot when another center tab is active (and overlays cover it via
-  // z-order) so `loopCanvasOpen` and canvas state survive tab / overlay switches.
-  // Do not `return null` when `!open` — that remounts the overview and drops the
-  // drilled-in loop. `open` still gates Escape and layout work above.
-  if (!loopCanvasOpen) {
-    return (
-      <OrganizationLevel
-        heads={heads}
-        rail={mergedRail}
-        activeDocument={
-          document
-            ? {
-                id: document.id,
-                title: document.title,
-                draft: document.draft,
-              }
-            : null
-        }
-        onOpenLoop={(loopId) => {
-          void (async () => {
-            await selectLoop(loopId)
-            if (useLoopGraphStore.getState().activeLoopId === loopId) {
-              setLoopCanvasOpen(true)
-            }
-          })()
-        }}
-        onCreateLoop={() => {
-          void createLoop().then((id) => {
-            if (id) setLoopCanvasOpen(true)
-          })
-        }}
-      />
-    )
-  }
-
+  // Always mount the loop canvas. CenterPanel keeps this tree in a hidden slot
+  // when another center tab is active (and overlays cover it via z-order) so
+  // canvas state survives tab / overlay switches. Do not `return null` when
+  // `!open` — that remounts and drops in-progress authoring. `open` still gates
+  // Escape and layout work above.
   const draft = document?.draft ?? {
     revision: 0,
     graphPrompt: '',
@@ -1322,8 +1367,6 @@ export default function LoopGraphOverlay() {
     : null
 
   const hideWiringSatellites = wiringViewMode === 'compact'
-  // Plain Set — must NOT use hooks here (this block runs after the
-  // `if (!loopCanvasOpen)` return above).
   const workGroupMemberIds = (() => {
     const ids = new Set<string>()
     for (const node of draft.nodes) {
@@ -1374,7 +1417,6 @@ export default function LoopGraphOverlay() {
     : []
 
   // Frustum for mount culling — based on committed viewport (refreshes after pan).
-  // Plain calc (not useMemo): this block sits after `if (!loopCanvasOpen)`.
   const viewRect = visibleWorldRect(viewport, canvasSize)
 
   const worldWidth = Math.max(
@@ -1557,70 +1599,7 @@ export default function LoopGraphOverlay() {
       aria-label={ts('centerTabs.organization')}
       data-organization-canvas=""
     >
-      <LoopGraphRail
-        layout={mergedRail}
-        items={heads}
-        activeLoopId={document?.id ?? null}
-        renamingFolderId={renamingFolderId}
-        onOpen={(id) => void selectLoop(id)}
-        onCreate={() => void createLoop()}
-        onCreateFolder={() => {
-          const created = createLoopRailFolder(
-            railLayoutRef.current,
-            ts('chat.loopGraph.folderUntitled'),
-          )
-          persistRail(created.layout)
-          setRenamingFolderId(created.folderId)
-        }}
-        onRenameFolder={(folderId, title) => {
-          persistRail(renameLoopRailFolder(railLayoutRef.current, folderId, title))
-          setRenamingFolderId(null)
-        }}
-        onCancelRenameFolder={() => {
-          if (renamingFolderId) {
-            const folder = findLoopFolderEntry(
-              railLayoutRef.current.entries,
-              renamingFolderId,
-            )
-            if (
-              folder &&
-              folder.children.length === 0 &&
-              (!folder.title.trim() ||
-                folder.title.trim() === ts('chat.loopGraph.folderUntitled'))
-            ) {
-              persistRail(
-                removeLoopFolderFromLayout(railLayoutRef.current, renamingFolderId),
-              )
-            }
-          }
-          setRenamingFolderId(null)
-        }}
-        onRemoveLoop={(loopId) => {
-          void deleteLoop(loopId).then((ok) => {
-            if (ok) {
-              persistRail(removeLoopFromLayout(railLayoutRef.current, loopId))
-            }
-          })
-        }}
-        onRemoveFolder={(folderId) => {
-          if (renamingFolderId === folderId) setRenamingFolderId(null)
-          persistRail(removeLoopFolderFromLayout(mergedRail, folderId))
-        }}
-        onMoveIntoFolder={(loopId, folderId) => {
-          persistRail(moveLoopIntoFolder(railLayoutRef.current, loopId, folderId))
-        }}
-        onMoveFolderIntoFolder={(folderId, targetFolderId) => {
-          persistRail(
-            moveLoopFolderIntoFolder(railLayoutRef.current, folderId, targetFolderId),
-          )
-        }}
-        onMoveToRail={(loopId) => {
-          persistRail(insertLoopOnRail(railLayoutRef.current, loopId))
-        }}
-        onMoveFolderToRail={(folderId) => {
-          persistRail(insertLoopFolderOnRail(railLayoutRef.current, folderId))
-        }}
-      />
+      {loopGraphRailPortal}
       <div className={styles.main}>
         <header
           className={headerStyles.chrome}
@@ -1699,133 +1678,93 @@ export default function LoopGraphOverlay() {
           ) : (
             <div className={headerStyles.title} aria-hidden />
           )}
-          <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
-            {phase === 'draw' ? (
-              <>
+          {phase === 'review' || phase === 'run' ? (
+            <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
+              {phase === 'review' ? (
                 <button
                   type="button"
-                  className={styles.iconButton}
-                  onClick={addNodeCentered}
-                  disabled={!document}
-                  title={ts('chat.loopGraph.addNode')}
-                  aria-label={ts('chat.loopGraph.addNode')}
-                >
-                  <Plus size={14} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className={styles.iconButton}
-                  onClick={() => layoutDraftSemantically({ diamondBoxes })}
-                  disabled={!document || (document.draft.nodes.length === 0)}
-                  title={ts('chat.loopGraph.layoutSemantically')}
-                  aria-label={ts('chat.loopGraph.layoutSemantically')}
-                >
-                  <LayoutTemplate size={14} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.iconButton} ${styles.iconButtonPrimary}`}
-                  onClick={() => void compile()}
-                  disabled={!document || !compileReady}
-                  title={ts('chat.loopGraph.compile')}
-                  aria-label={ts('chat.loopGraph.compile')}
-                >
-                  <Sparkles size={14} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className={styles.actionButton}
-                  onClick={() => openSavedFlowForRun()}
-                  disabled={!document}
-                  title={ts('chat.loopGraph.openSavedFlowForRun')}
-                  aria-label={ts('chat.loopGraph.openSavedFlowForRun')}
-                  data-loop-open-saved-flow-run=""
-                >
-                  {ts('chat.loopGraph.openSavedFlowForRun')}
-                </button>
-              </>
-            ) : null}
-            {phase === 'review' ? (
-              <button
-                type="button"
-                className={`${styles.actionButton} ${styles.actionButtonPrimary}`}
-                onClick={() => void approve()}
-                disabled={
-                  !reviewApproveEnabled({
-                    compileResult,
-                    draftRevision: document?.draft.revision ?? -1,
-                    acceptedAssumptions,
-                    confirmedCycles,
-                  })
-                }
-              >
-                {ts('chat.loopGraph.approve')}
-              </button>
-            ) : null}
-            {phase === 'run' ? (
-              <>
-                <button type="button" className={styles.actionButton} onClick={() => void pauseRun()}>
-                  {ts('chat.loopGraph.pause')}
-                </button>
-                <button type="button" className={styles.actionButton} onClick={() => void resumeRun()}>
-                  {ts('chat.loopGraph.resume')}
-                </button>
-                <button type="button" className={styles.actionButton} onClick={() => void advanceRun()}>
-                  {ts('chat.loopGraph.advance')}
-                </button>
-              </>
-            ) : null}
-            <button
-              type="button"
-              className={styles.iconButton}
-              aria-label={ts('chat.loopGraph.linkSession')}
-              title={ts('chat.loopGraph.linkSession')}
-              disabled={!document || !activeSessionId}
-              onClick={() => void linkActiveSession()}
-            >
-              <Link2 size={14} aria-hidden />
-            </button>
-            <button
-              type="button"
-              className={styles.iconButton}
-              aria-label={ts('chat.loopGraph.exportWorkflow')}
-              title={ts('chat.loopGraph.exportWorkflow')}
-              disabled={!document || document.draft.nodes.length === 0}
-              onClick={() => {
-                if (!document) return
-                void (async () => {
-                  const pack = await exportCapabilityPack({
-                    kind: 'workflow',
-                    loopId: document.id,
-                  })
-                  if (!pack || pack.kind !== 'workflow') return
-                  try {
-                    await navigator.clipboard.writeText(pack.packJson)
-                    pushToast({
-                      type: 'success',
-                      message: ts('chat.loopGraph.exportWorkflowCopied'),
-                    })
-                  } catch {
-                    pushToast({
-                      type: 'error',
-                      message: ts('chat.marketplace.loadFailed'),
+                  className={`${styles.actionButton} ${styles.actionButtonPrimary}`}
+                  onClick={() => void approve()}
+                  disabled={
+                    !reviewApproveEnabled({
+                      compileResult,
+                      draftRevision: document?.draft.revision ?? -1,
+                      acceptedAssumptions,
+                      confirmedCycles,
                     })
                   }
-                })()
-              }}
-            >
-              <Share2 size={14} aria-hidden />
-            </button>
-            <button
-              type="button"
-              className={styles.closeButton}
-              aria-label={ts('chat.loopGraph.organization.backToLevel')}
-              data-organization-back=""
-              onClick={() => setLoopCanvasOpen(false)}
-            >
-              <X size={16} aria-hidden />
-            </button>
-          </div>
+                >
+                  {ts('chat.loopGraph.approve')}
+                </button>
+              ) : null}
+              {phase === 'run' ? (
+                <>
+                  <button
+                    type="button"
+                    className={styles.actionButton}
+                    onClick={() => void pauseRun()}
+                  >
+                    {ts('chat.loopGraph.pause')}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.actionButton}
+                    onClick={() => void resumeRun()}
+                  >
+                    {ts('chat.loopGraph.resume')}
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.actionButton}
+                    onClick={() => void advanceRun()}
+                  >
+                    {ts('chat.loopGraph.advance')}
+                  </button>
+                </>
+              ) : null}
+              <button
+                type="button"
+                className={styles.iconButton}
+                aria-label={ts('chat.loopGraph.linkSession')}
+                title={ts('chat.loopGraph.linkSession')}
+                disabled={!document || !activeSessionId}
+                onClick={() => void linkActiveSession()}
+              >
+                <Link2 size={14} aria-hidden />
+              </button>
+              <button
+                type="button"
+                className={styles.iconButton}
+                aria-label={ts('chat.loopGraph.exportWorkflow')}
+                title={ts('chat.loopGraph.exportWorkflow')}
+                disabled={!document || document.draft.nodes.length === 0}
+                onClick={() => {
+                  if (!document) return
+                  void (async () => {
+                    const pack = await exportCapabilityPack({
+                      kind: 'workflow',
+                      loopId: document.id,
+                    })
+                    if (!pack || pack.kind !== 'workflow') return
+                    try {
+                      await navigator.clipboard.writeText(pack.packJson)
+                      pushToast({
+                        type: 'success',
+                        message: ts('chat.loopGraph.exportWorkflowCopied'),
+                      })
+                    } catch {
+                      pushToast({
+                        type: 'error',
+                        message: ts('chat.marketplace.loadFailed'),
+                      })
+                    }
+                  })()
+                }}
+              >
+                <Share2 size={14} aria-hidden />
+              </button>
+            </div>
+          ) : null}
         </header>
 
         {error ? <div className={styles.error}>{error}</div> : null}
@@ -4273,7 +4212,96 @@ export default function LoopGraphOverlay() {
               </div>
             )}
 
-            {phase === 'draw' && document ? <LoopGoalComposer /> : null}
+            {phase === 'draw' && document ? (
+              <LoopGoalComposer
+                dockActions={
+                  <>
+                    <button
+                      type="button"
+                      className={`${styles.iconButton} ${styles.composerDockIcon}`}
+                      onClick={addNodeCentered}
+                      disabled={!document}
+                      title={ts('chat.loopGraph.addNode')}
+                      aria-label={ts('chat.loopGraph.addNode')}
+                    >
+                      <Plus size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.iconButton} ${styles.composerDockIcon}`}
+                      onClick={() => layoutDraftSemantically({ diamondBoxes })}
+                      disabled={!document || document.draft.nodes.length === 0}
+                      title={ts('chat.loopGraph.layoutSemantically')}
+                      aria-label={ts('chat.loopGraph.layoutSemantically')}
+                    >
+                      <LayoutTemplate size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.iconButton} ${styles.composerDockIcon} ${styles.composerDockIconPrimary}`}
+                      onClick={() => void compile()}
+                      disabled={!document || !compileReady}
+                      title={ts('chat.loopGraph.compile')}
+                      aria-label={ts('chat.loopGraph.compile')}
+                    >
+                      <Sparkles size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.iconButton} ${styles.composerDockIcon}`}
+                      onClick={() => openSavedFlowForRun()}
+                      disabled={!document}
+                      title={ts('chat.loopGraph.openSavedFlowForRun')}
+                      aria-label={ts('chat.loopGraph.openSavedFlowForRun')}
+                      data-loop-open-saved-flow-run=""
+                    >
+                      <Play size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.iconButton} ${styles.composerDockIcon}`}
+                      aria-label={ts('chat.loopGraph.linkSession')}
+                      title={ts('chat.loopGraph.linkSession')}
+                      disabled={!document || !activeSessionId}
+                      onClick={() => void linkActiveSession()}
+                    >
+                      <Link2 size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={`${styles.iconButton} ${styles.composerDockIcon}`}
+                      aria-label={ts('chat.loopGraph.exportWorkflow')}
+                      title={ts('chat.loopGraph.exportWorkflow')}
+                      disabled={!document || document.draft.nodes.length === 0}
+                      onClick={() => {
+                        if (!document) return
+                        void (async () => {
+                          const pack = await exportCapabilityPack({
+                            kind: 'workflow',
+                            loopId: document.id,
+                          })
+                          if (!pack || pack.kind !== 'workflow') return
+                          try {
+                            await navigator.clipboard.writeText(pack.packJson)
+                            pushToast({
+                              type: 'success',
+                              message: ts('chat.loopGraph.exportWorkflowCopied'),
+                            })
+                          } catch {
+                            pushToast({
+                              type: 'error',
+                              message: ts('chat.marketplace.loadFailed'),
+                            })
+                          }
+                        })()
+                      }}
+                    >
+                      <Share2 size={14} aria-hidden />
+                    </button>
+                  </>
+                }
+              />
+            ) : null}
 
             {(() => {
               const dutyNode = dutyCardNodeId

@@ -1807,6 +1807,7 @@ const zh = {
       collapseReply: '收起模型回复',
       searchPlaceholder: '筛选会话…',
       searchAria: '筛选会话图卡片',
+      headerActions: '会话图操作',
       stripEmpty: '还没有摘要',
       stripKind: {
         intent: '意图',
@@ -2038,6 +2039,7 @@ const zh = {
           error: '错误',
         },
       },
+      workingRail: 'Loops',
       rail: 'Loops',
       railEmpty: '还没有 Loop。',
       create: '新建 Loop',
@@ -2419,6 +2421,7 @@ const zh = {
       composerInput: 'Loop 目标输入',
       composerModes: '输入模式',
       composerSheets: '抽拉面板',
+      composerDockActions: '组织图操作',
       composerSettings: '输入设置',
       composerPromptExpand: '拉出提示输入',
       composerPromptCollapse: '收起提示输入',

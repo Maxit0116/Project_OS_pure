@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import {
   Bot,
   Check,
@@ -37,7 +45,12 @@ const MODE_ICON = {
   create_agent: Bot,
 } as const
 
-export default function LoopGoalComposer() {
+interface Props {
+  /** Graph actions docked on the same row as Agent Flow / Goal Context (right). */
+  dockActions?: ReactNode
+}
+
+export default function LoopGoalComposer({ dockActions }: Props) {
   const { ts, locale } = useI18n()
   const loopDocument = useLoopGraphStore((s) => s.document)
   const composerDraft = useLoopGraphStore((s) => s.composerDraft)
@@ -317,80 +330,92 @@ export default function LoopGoalComposer() {
       data-loop-composer-prompt={composerPromptOpen ? 'open' : 'collapsed'}
     >
       <div className={styles.composerDock}>
-        <div
-          className={styles.bookmarkTabs}
-          role="tablist"
-          aria-label={ts('chat.loopGraph.composerSheets')}
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={flowOpen}
-            className={`${styles.bookmarkTab} ${flowOpen ? styles.bookmarkTabActive : ''} ${
-              authoringBusy || trace?.status === 'running' ? styles.bookmarkTabBusy : ''
-            }`}
-            onClick={() => toggleComposerSheet('flow')}
+        <div className={styles.bookmarkTabs} data-loop-composer-bookmark-row="">
+          <div
+            className={styles.bookmarkTabsLeading}
+            role="tablist"
+            aria-label={ts('chat.loopGraph.composerSheets')}
           >
-            <ChevronUp
-              size={11}
-              aria-hidden
-              className={flowOpen ? styles.bookmarkChevronOpen : undefined}
-            />
-            {ts('chat.loopGraph.agentFlowSheet')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={contextOpen}
-            className={`${styles.bookmarkTab} ${contextOpen ? styles.bookmarkTabActive : ''}`}
-            onClick={() => toggleComposerSheet('context')}
-          >
-            <ChevronUp
-              size={11}
-              aria-hidden
-              className={contextOpen ? styles.bookmarkChevronOpen : undefined}
-            />
-            {ts('chat.loopGraph.goalContextSheet')}
-          </button>
-          {needsClarification ? (
             <button
               type="button"
               role="tab"
-              aria-selected={clarifyOpen}
-              className={`${styles.bookmarkTab} ${clarifyOpen ? styles.bookmarkTabActive : ''} ${
-                styles.bookmarkTabAttention
+              aria-selected={flowOpen}
+              className={`${styles.bookmarkTab} ${flowOpen ? styles.bookmarkTabActive : ''} ${
+                authoringBusy || trace?.status === 'running' ? styles.bookmarkTabBusy : ''
               }`}
-              onClick={() => toggleComposerSheet('clarify')}
+              onClick={() => toggleComposerSheet('flow')}
             >
               <ChevronUp
                 size={11}
                 aria-hidden
-                className={clarifyOpen ? styles.bookmarkChevronOpen : undefined}
+                className={flowOpen ? styles.bookmarkChevronOpen : undefined}
               />
-              {ts('chat.loopGraph.clarifySheet')}
+              {ts('chat.loopGraph.agentFlowSheet')}
             </button>
-          ) : null}
-          {authoringFocus && focusLabel ? (
-            <div
-              className={styles.focusChip}
-              data-loop-authoring-focus={authoringFocus.type}
-              data-testid="loop-authoring-focus-chip"
+            <button
+              type="button"
+              role="tab"
+              aria-selected={contextOpen}
+              className={`${styles.bookmarkTab} ${contextOpen ? styles.bookmarkTabActive : ''}`}
+              onClick={() => toggleComposerSheet('context')}
             >
-              <span className={styles.focusChipLabel}>
-                {authoringFocus.type === 'node'
-                  ? ts('chat.loopGraph.focusEditingNode', { title: focusLabel })
-                  : ts('chat.loopGraph.focusEditingEdge', { title: focusLabel })}
-              </span>
+              <ChevronUp
+                size={11}
+                aria-hidden
+                className={contextOpen ? styles.bookmarkChevronOpen : undefined}
+              />
+              {ts('chat.loopGraph.goalContextSheet')}
+            </button>
+            {needsClarification ? (
               <button
                 type="button"
-                className={styles.focusChipClear}
-                aria-label={ts('chat.loopGraph.clearAuthoringFocus')}
-                title={ts('chat.loopGraph.clearAuthoringFocus')}
-                disabled={authoringBusy}
-                onClick={() => clearAuthoringFocus()}
+                role="tab"
+                aria-selected={clarifyOpen}
+                className={`${styles.bookmarkTab} ${clarifyOpen ? styles.bookmarkTabActive : ''} ${
+                  styles.bookmarkTabAttention
+                }`}
+                onClick={() => toggleComposerSheet('clarify')}
               >
-                <X size={12} aria-hidden />
+                <ChevronUp
+                  size={11}
+                  aria-hidden
+                  className={clarifyOpen ? styles.bookmarkChevronOpen : undefined}
+                />
+                {ts('chat.loopGraph.clarifySheet')}
               </button>
+            ) : null}
+            {authoringFocus && focusLabel ? (
+              <div
+                className={styles.focusChip}
+                data-loop-authoring-focus={authoringFocus.type}
+                data-testid="loop-authoring-focus-chip"
+              >
+                <span className={styles.focusChipLabel}>
+                  {authoringFocus.type === 'node'
+                    ? ts('chat.loopGraph.focusEditingNode', { title: focusLabel })
+                    : ts('chat.loopGraph.focusEditingEdge', { title: focusLabel })}
+                </span>
+                <button
+                  type="button"
+                  className={styles.focusChipClear}
+                  aria-label={ts('chat.loopGraph.clearAuthoringFocus')}
+                  title={ts('chat.loopGraph.clearAuthoringFocus')}
+                  disabled={authoringBusy}
+                  onClick={() => clearAuthoringFocus()}
+                >
+                  <X size={12} aria-hidden />
+                </button>
+              </div>
+            ) : null}
+          </div>
+          {dockActions ? (
+            <div
+              className={styles.bookmarkTabsTrailing}
+              role="toolbar"
+              aria-label={ts('chat.loopGraph.composerDockActions')}
+              data-loop-composer-dock-actions=""
+            >
+              {dockActions}
             </div>
           ) : null}
         </div>

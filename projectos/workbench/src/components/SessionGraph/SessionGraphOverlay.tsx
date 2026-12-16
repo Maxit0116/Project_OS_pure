@@ -48,12 +48,20 @@ import {
   Box,
   Bug,
   ChevronDown,
+  FolderInput,
+  FolderPlus,
+  FolderX,
   GitBranch,
   GitPullRequest,
+  Group,
   LayoutTemplate,
+  ListTodo,
   Map as MapIcon,
+  Pencil,
+  ScanSearch,
   Search,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
@@ -147,6 +155,10 @@ import {
   sessionMatchesGraphQuery,
 } from './sessionGraphCardMeta'
 import WorkingSessionRail from './WorkingSessionRail'
+import {
+  getSessionsWorkingRailHost,
+  subscribeSessionsWorkingRailHost,
+} from './sessionsWorkingRailHost'
 import SessionNodeContextMenu, {
   type SessionNodeContextMenuState,
 } from './SessionNodeContextMenu'
@@ -249,6 +261,9 @@ export default function SessionGraphOverlay() {
   const [preferredGraphId, setPreferredGraphId] = useState<string | null>(null)
   const [forceRailExpanded, setForceRailExpanded] = useState(false)
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null)
+  const [sessionsRailHost, setSessionsRailHost] = useState<HTMLElement | null>(() =>
+    getSessionsWorkingRailHost(),
+  )
   const [baseLayout, setBaseLayout] = useState<SessionGraphLayout | null>(null)
   const [viewport, setViewport] = useState({ x: 32, y: 32, scale: 1 })
   const [dragging, setDragging] = useState(false)
@@ -414,6 +429,8 @@ export default function SessionGraphOverlay() {
   }, [layout, liveNodeHeights, model.nodes, workspaceCanvas])
   const layoutRef = useRef(layout)
   layoutRef.current = layout
+
+  useEffect(() => subscribeSessionsWorkingRailHost(setSessionsRailHost), [])
 
   useEffect(() => {
     if (!projectId) {
@@ -1231,6 +1248,100 @@ export default function SessionGraphOverlay() {
     : null
   const GhostIcon = ghostTask ? TASK_ICON[ghostTask] : null
 
+  const workingSessionRail = (
+    <WorkingSessionRail
+      variant="sidebar"
+      layout={mergedRail}
+      heads={heads}
+      activeGraphId={activeGraphId}
+      forceExpanded={
+        forceRailExpanded || renamingFolderId != null || Boolean(focusWorkspaceId)
+      }
+      renamingFolderId={renamingFolderId}
+      dropHighlight={dropHighlight}
+      dropGraphId={activeDropTarget?.graphId ?? null}
+      dropFolderId={activeDropTarget?.folderId ?? null}
+      draggingGraphId={
+        sessionDrag?.source === 'rail' ? sessionDrag.graphId : null
+      }
+      draggingFolderId={
+        sessionDrag?.source === 'rail' ? sessionDrag.folderId : null
+      }
+      railDropIndex={
+        sessionDrag?.railDropIndex ??
+        (nodeCanvasDrag?.mode === 'semantic' ? nodeCanvasDrag.railDropIndex : null)
+      }
+      onOpenGraph={(graphId) => {
+        void openGraph(graphId)
+      }}
+      workspaceDoc={workspaceDoc}
+      workspaceDocsByGraphId={workspaceDocs}
+      focusWorkspaceId={focusWorkspaceId}
+      onOpenWorkspace={(graphId, workspaceId) => {
+        setPreferredGraphId(graphId)
+        setFocusWorkspace(graphId, workspaceId)
+        void loadWorkspaceGraph(graphId)
+      }}
+      onCreate={createWorkingSession}
+      onCreateFolder={() => {
+        const created = createRailFolder(
+          railLayout,
+          ts('chat.sessionGraph.folderUntitled'),
+        )
+        persistRail(created.layout)
+        setRenamingFolderId(created.folderId)
+      }}
+      onRenameFolder={(folderId, title) => {
+        persistRail(renameRailFolder(railLayoutRef.current, folderId, title))
+        setRenamingFolderId(null)
+      }}
+      onCancelRenameFolder={() => {
+        if (renamingFolderId) {
+          const folder = findFolderEntry(railLayoutRef.current.entries, renamingFolderId)
+          if (
+            folder &&
+            folder.children.length === 0 &&
+            (!folder.title.trim() ||
+              folder.title.trim() === ts('chat.sessionGraph.folderUntitled'))
+          ) {
+            persistRail(removeFolderFromLayout(railLayoutRef.current, renamingFolderId))
+          }
+        }
+        setRenamingFolderId(null)
+      }}
+      onRemoveGraph={(graphId) => {
+        void (async () => {
+          const members = sessionsInGraph(heads, graphId)
+          for (const member of members) {
+            await placeSessionOnGraph(member.id, { mode: 'misc' })
+          }
+          persistRail(removeGraphFromLayout(railLayoutRef.current, graphId))
+          if (preferredGraphId === graphId) setPreferredGraphId(null)
+        })()
+      }}
+      onRemoveFolder={(folderId) => {
+        if (renamingFolderId === folderId) setRenamingFolderId(null)
+        persistRail(removeFolderFromLayout(mergedRail, folderId))
+      }}
+      onGraphPointerDown={(event, graphId, title) => {
+        onSessionPointerDown(event, {
+          graphId,
+          title,
+          source: 'rail',
+        })
+      }}
+      onFolderPointerDown={(event, folderId, title) => {
+        onSessionPointerDown(event, {
+          folderId,
+          title,
+          source: 'rail',
+        })
+      }}
+      onPointerMove={onSessionPointerMove}
+      onPointerUp={onSessionPointerUp}
+    />
+  )
+
   return (
     <section
       className={styles.embeddedSurface}
@@ -1238,125 +1349,18 @@ export default function SessionGraphOverlay() {
       aria-label={ts('centerTabs.sessions')}
       data-sessions-canvas=""
     >
-      <WorkingSessionRail
-        layout={mergedRail}
-        heads={heads}
-        activeGraphId={activeGraphId}
-        forceExpanded={
-          forceRailExpanded || renamingFolderId != null || Boolean(focusWorkspaceId)
-        }
-        renamingFolderId={renamingFolderId}
-        dropHighlight={dropHighlight}
-        dropGraphId={activeDropTarget?.graphId ?? null}
-        dropFolderId={activeDropTarget?.folderId ?? null}
-        draggingGraphId={
-          sessionDrag?.source === 'rail' ? sessionDrag.graphId : null
-        }
-        draggingFolderId={
-          sessionDrag?.source === 'rail' ? sessionDrag.folderId : null
-        }
-        railDropIndex={
-          sessionDrag?.railDropIndex ??
-          (nodeCanvasDrag?.mode === 'semantic' ? nodeCanvasDrag.railDropIndex : null)
-        }
-        onOpenGraph={(graphId) => {
-          void openGraph(graphId)
-        }}
-        workspaceDoc={workspaceDoc}
-        workspaceDocsByGraphId={workspaceDocs}
-        focusWorkspaceId={focusWorkspaceId}
-        onOpenWorkspace={(graphId, workspaceId) => {
-          setPreferredGraphId(graphId)
-          setFocusWorkspace(graphId, workspaceId)
-          void loadWorkspaceGraph(graphId)
-        }}
-        onCreate={createWorkingSession}
-        onCreateFolder={() => {
-          const created = createRailFolder(
-            railLayout,
-            ts('chat.sessionGraph.folderUntitled'),
-          )
-          persistRail(created.layout)
-          setRenamingFolderId(created.folderId)
-        }}
-        onRenameFolder={(folderId, title) => {
-          persistRail(renameRailFolder(railLayoutRef.current, folderId, title))
-          setRenamingFolderId(null)
-        }}
-        onCancelRenameFolder={() => {
-          if (renamingFolderId) {
-            const folder = findFolderEntry(railLayoutRef.current.entries, renamingFolderId)
-            if (
-              folder &&
-              folder.children.length === 0 &&
-              (!folder.title.trim() ||
-                folder.title.trim() === ts('chat.sessionGraph.folderUntitled'))
-            ) {
-              persistRail(removeFolderFromLayout(railLayoutRef.current, renamingFolderId))
-            }
-          }
-          setRenamingFolderId(null)
-        }}
-        onRemoveGraph={(graphId) => {
-          void (async () => {
-            const members = sessionsInGraph(heads, graphId)
-            for (const member of members) {
-              await placeSessionOnGraph(member.id, { mode: 'misc' })
-            }
-            persistRail(removeGraphFromLayout(railLayoutRef.current, graphId))
-            if (preferredGraphId === graphId) setPreferredGraphId(null)
-          })()
-        }}
-        onRemoveFolder={(folderId) => {
-          if (renamingFolderId === folderId) setRenamingFolderId(null)
-          persistRail(removeFolderFromLayout(mergedRail, folderId))
-        }}
-        onGraphPointerDown={(event, graphId, title) => {
-          onSessionPointerDown(event, {
-            graphId,
-            title,
-            source: 'rail',
-          })
-        }}
-        onFolderPointerDown={(event, folderId, title) => {
-          onSessionPointerDown(event, {
-            folderId,
-            title,
-            source: 'rail',
-          })
-        }}
-        onPointerMove={onSessionPointerMove}
-        onPointerUp={onSessionPointerUp}
-      />
+      {sessionsRailHost ? createPortal(workingSessionRail, sessionsRailHost) : null}
       <div className={styles.main}>
         <header
-          className={headerStyles.chrome}
+          className={`${headerStyles.chrome} ${styles.headerChrome}`}
           data-graph-overlay-chrome=""
         >
-          <div className={`${styles.headerMain} ${headerStyles.leading}`}>
-            <input
-              className={styles.searchInput}
-              type="search"
-              value={filterQuery}
-              placeholder={ts('chat.sessionGraph.searchPlaceholder')}
-              aria-label={ts('chat.sessionGraph.searchAria')}
-              title={ts('chat.sessionGraph.focusHint')}
-              onChange={(event) => setFilterQuery(event.target.value)}
-              onPointerDown={(event) => event.stopPropagation()}
-            />
-            {pendingTidyPlan && pendingTidyPlan.clusters.length > 0 ? (
-              <button
-                type="button"
-                className={sheetStyles.pendingBadge}
-                onClick={() => openTidyReview()}
-              >
-                {ts('chat.sessionGraph.tidy.pendingBadge', {
-                  count: pendingTidyPlan.clusters.length,
-                })}
-              </button>
-            ) : null}
+          <div className={`${styles.headerLeading} ${headerStyles.leading}`}>
             {workspaceCanvas && workspaceCanvas.breadcrumb.length > 1 ? (
-              <nav className={styles.workspaceCrumbs} aria-label={ts('chat.sessionGraph.workspace.breadcrumbRoot')}>
+              <nav
+                className={styles.workspaceCrumbs}
+                aria-label={ts('chat.sessionGraph.workspace.breadcrumbRoot')}
+              >
                 {workspaceCanvas.breadcrumb.map((crumb, index) => (
                   <button
                     key={`${crumb.workspaceId ?? 'root'}-${index}`}
@@ -1371,106 +1375,6 @@ export default function SessionGraphOverlay() {
                   </button>
                 ))}
               </nav>
-            ) : null}
-            <button
-              type="button"
-              className={sheetStyles.pendingBadge}
-              onClick={() => {
-                if (!activeGraphId) return
-                const title = window.prompt(ts('chat.sessionGraph.workspace.createTitle'), '')
-                void mutateWorkspace(activeGraphId, {
-                  op: 'create',
-                  title: title?.trim() || undefined,
-                  sessionIds: selectedSessionIds,
-                  parentWorkspaceId: focusWorkspaceId,
-                }).then(() => setSelectedSessionIds([]))
-              }}
-            >
-              {selectedSessionIds.length > 0
-                ? ts('chat.sessionGraph.workspace.createFromSelection')
-                : ts('chat.sessionGraph.workspace.create')}
-            </button>
-            {focusWorkspaceId && selectedSessionIds.length > 0 ? (
-              <button
-                type="button"
-                className={sheetStyles.pendingBadge}
-                onClick={() => {
-                  if (!activeGraphId) return
-                  void mutateWorkspace(activeGraphId, {
-                    op: 'moveMembers',
-                    sessionIds: selectedSessionIds,
-                    toWorkspaceId: focusWorkspaceId,
-                  }).then(() => setSelectedSessionIds([]))
-                }}
-              >
-                {ts('chat.sessionGraph.workspace.assign')}
-              </button>
-            ) : null}
-            {focusWorkspaceId ? (
-              <>
-                <button
-                  type="button"
-                  className={sheetStyles.pendingBadge}
-                  onClick={() => {
-                    if (!activeGraphId || !focusWorkspaceId) return
-                    const current = workspaceDoc.workspaces.find(
-                      (item) => item.id === focusWorkspaceId,
-                    )
-                    const title = window.prompt(
-                      ts('chat.sessionGraph.workspace.rename'),
-                      current?.title ?? '',
-                    )
-                    if (!title?.trim()) return
-                    void mutateWorkspace(activeGraphId, {
-                      op: 'rename',
-                      workspaceId: focusWorkspaceId,
-                      title: title.trim(),
-                    })
-                  }}
-                >
-                  {ts('chat.sessionGraph.workspace.rename')}
-                </button>
-                <button
-                  type="button"
-                  className={sheetStyles.pendingBadge}
-                  onClick={() => {
-                    if (!activeGraphId || !focusWorkspaceId) return
-                    void mutateWorkspace(activeGraphId, {
-                      op: 'dissolve',
-                      workspaceId: focusWorkspaceId,
-                    }).then(() => setFocusWorkspace(activeGraphId, null))
-                  }}
-                >
-                  {ts('chat.sessionGraph.workspace.dissolve')}
-                </button>
-              </>
-            ) : null}
-            <button
-              type="button"
-              className={sheetStyles.pendingBadge}
-              onClick={() => {
-                if (activeGraphId) void suggestWorkspaces(activeGraphId)
-              }}
-            >
-              {ts('chat.sessionGraph.workspace.scan')}
-            </button>
-            {pendingWorkspacePlan && pendingWorkspacePlan.items.length > 0 ? (
-              <span className={sheetStyles.pendingBadge}>
-                {ts('chat.sessionGraph.workspace.pendingBadge', {
-                  count: pendingWorkspacePlan.items.length,
-                })}
-              </span>
-            ) : null}
-            {pendingSweepPlan && pendingSweepPlan.candidates.length > 0 ? (
-              <button
-                type="button"
-                className={sheetStyles.pendingBadge}
-                onClick={() => openSweepReview()}
-              >
-                {ts('chat.sessionGraph.sweep.pendingBadge', {
-                  count: pendingSweepPlan.candidates.length,
-                })}
-              </button>
             ) : null}
           </div>
           <GraphOverlayHeaderTitle label={ts('chat.sessionGraph.title')}>
@@ -1809,6 +1713,182 @@ export default function SessionGraphOverlay() {
           dropActive={activeDropTarget?.kind === 'misc'}
           dragActive={Boolean(sessionDrag) || nodeCanvasDrag?.mode === 'semantic'}
           dragFromMisc={sessionDrag?.source === 'misc'}
+          aboveBar={
+            <div
+              className={styles.sessionDockBar}
+              data-session-dock-bar=""
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <input
+                className={styles.sessionDockSearch}
+                type="search"
+                value={filterQuery}
+                placeholder={ts('chat.sessionGraph.searchPlaceholder')}
+                aria-label={ts('chat.sessionGraph.searchAria')}
+                title={ts('chat.sessionGraph.focusHint')}
+                onChange={(event) => setFilterQuery(event.target.value)}
+              />
+              <div
+                className={styles.sessionDockActions}
+                role="toolbar"
+                aria-label={ts('chat.sessionGraph.headerActions')}
+              >
+                {pendingTidyPlan && pendingTidyPlan.clusters.length > 0 ? (
+                  <button
+                    type="button"
+                    className={styles.sessionDockIconButton}
+                    onClick={() => openTidyReview()}
+                    title={ts('chat.sessionGraph.tidy.pendingBadge', {
+                      count: pendingTidyPlan.clusters.length,
+                    })}
+                    aria-label={ts('chat.sessionGraph.tidy.pendingBadge', {
+                      count: pendingTidyPlan.clusters.length,
+                    })}
+                  >
+                    <Group size={14} aria-hidden />
+                    <span className={styles.sessionDockIconCount}>
+                      {pendingTidyPlan.clusters.length}
+                    </span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className={styles.sessionDockIconButton}
+                  onClick={() => {
+                    if (!activeGraphId) return
+                    const title = window.prompt(
+                      ts('chat.sessionGraph.workspace.createTitle'),
+                      '',
+                    )
+                    void mutateWorkspace(activeGraphId, {
+                      op: 'create',
+                      title: title?.trim() || undefined,
+                      sessionIds: selectedSessionIds,
+                      parentWorkspaceId: focusWorkspaceId,
+                    }).then(() => setSelectedSessionIds([]))
+                  }}
+                  title={
+                    selectedSessionIds.length > 0
+                      ? ts('chat.sessionGraph.workspace.createFromSelection')
+                      : ts('chat.sessionGraph.workspace.create')
+                  }
+                  aria-label={
+                    selectedSessionIds.length > 0
+                      ? ts('chat.sessionGraph.workspace.createFromSelection')
+                      : ts('chat.sessionGraph.workspace.create')
+                  }
+                >
+                  <FolderPlus size={14} aria-hidden />
+                </button>
+                {focusWorkspaceId && selectedSessionIds.length > 0 ? (
+                  <button
+                    type="button"
+                    className={styles.sessionDockIconButton}
+                    onClick={() => {
+                      if (!activeGraphId) return
+                      void mutateWorkspace(activeGraphId, {
+                        op: 'moveMembers',
+                        sessionIds: selectedSessionIds,
+                        toWorkspaceId: focusWorkspaceId,
+                      }).then(() => setSelectedSessionIds([]))
+                    }}
+                    title={ts('chat.sessionGraph.workspace.assign')}
+                    aria-label={ts('chat.sessionGraph.workspace.assign')}
+                  >
+                    <FolderInput size={14} aria-hidden />
+                  </button>
+                ) : null}
+                {focusWorkspaceId ? (
+                  <>
+                    <button
+                      type="button"
+                      className={styles.sessionDockIconButton}
+                      onClick={() => {
+                        if (!activeGraphId || !focusWorkspaceId) return
+                        const current = workspaceDoc.workspaces.find(
+                          (item) => item.id === focusWorkspaceId,
+                        )
+                        const title = window.prompt(
+                          ts('chat.sessionGraph.workspace.rename'),
+                          current?.title ?? '',
+                        )
+                        if (!title?.trim()) return
+                        void mutateWorkspace(activeGraphId, {
+                          op: 'rename',
+                          workspaceId: focusWorkspaceId,
+                          title: title.trim(),
+                        })
+                      }}
+                      title={ts('chat.sessionGraph.workspace.rename')}
+                      aria-label={ts('chat.sessionGraph.workspace.rename')}
+                    >
+                      <Pencil size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.sessionDockIconButton}
+                      onClick={() => {
+                        if (!activeGraphId || !focusWorkspaceId) return
+                        void mutateWorkspace(activeGraphId, {
+                          op: 'dissolve',
+                          workspaceId: focusWorkspaceId,
+                        }).then(() => setFocusWorkspace(activeGraphId, null))
+                      }}
+                      title={ts('chat.sessionGraph.workspace.dissolve')}
+                      aria-label={ts('chat.sessionGraph.workspace.dissolve')}
+                    >
+                      <FolderX size={14} aria-hidden />
+                    </button>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  className={styles.sessionDockIconButton}
+                  onClick={() => {
+                    if (activeGraphId) void suggestWorkspaces(activeGraphId)
+                  }}
+                  title={ts('chat.sessionGraph.workspace.scan')}
+                  aria-label={ts('chat.sessionGraph.workspace.scan')}
+                >
+                  <ScanSearch size={14} aria-hidden />
+                </button>
+                {pendingWorkspacePlan && pendingWorkspacePlan.items.length > 0 ? (
+                  <span
+                    className={styles.sessionDockIconBadge}
+                    title={ts('chat.sessionGraph.workspace.pendingBadge', {
+                      count: pendingWorkspacePlan.items.length,
+                    })}
+                    aria-label={ts('chat.sessionGraph.workspace.pendingBadge', {
+                      count: pendingWorkspacePlan.items.length,
+                    })}
+                  >
+                    <ListTodo size={14} aria-hidden />
+                    <span className={styles.sessionDockIconCount}>
+                      {pendingWorkspacePlan.items.length}
+                    </span>
+                  </span>
+                ) : null}
+                {pendingSweepPlan && pendingSweepPlan.candidates.length > 0 ? (
+                  <button
+                    type="button"
+                    className={styles.sessionDockIconButton}
+                    onClick={() => openSweepReview()}
+                    title={ts('chat.sessionGraph.sweep.pendingBadge', {
+                      count: pendingSweepPlan.candidates.length,
+                    })}
+                    aria-label={ts('chat.sessionGraph.sweep.pendingBadge', {
+                      count: pendingSweepPlan.candidates.length,
+                    })}
+                  >
+                    <Trash2 size={14} aria-hidden />
+                    <span className={styles.sessionDockIconCount}>
+                      {pendingSweepPlan.candidates.length}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          }
           onOpen={(sessionId) => {
             if (suppressMiscClickRef.current) {
               suppressMiscClickRef.current = false
@@ -2790,6 +2870,7 @@ function MiscTray({
   dropActive,
   dragActive,
   dragFromMisc,
+  aboveBar,
   onOpen,
   onDelete,
   onPointerDown,
@@ -2801,6 +2882,8 @@ function MiscTray({
   dropActive: boolean
   dragActive: boolean
   dragFromMisc: boolean
+  /** Controls docked above Misc (search / actions) — not a Misc drop target. */
+  aboveBar?: ReactNode
   onOpen: (sessionId: string) => void
   onDelete: (sessionId: string) => void
   onPointerDown: (
@@ -2979,22 +3062,24 @@ function MiscTray({
     >
       <div className={styles.miscSpacer} aria-hidden />
 
-      <div
-        ref={panelRef}
-        className={`${styles.miscPanel} ${showFlyout ? styles.miscPanelExpanded : ''} ${
-          dropActive ? styles.miscDropTarget : ''
-        }`}
-        style={{ height: panelHeight }}
-        data-session-graph-drop="misc"
-        aria-expanded={showFlyout}
-        role="region"
-        aria-label={ts('chat.sessionGraph.misc')}
-        onTransitionEnd={(event) => {
-          if (event.propertyName !== 'height') return
-          if (event.target !== panelRef.current) return
-          if (!showFlyout) setClipOverflow(true)
-        }}
-      >
+      <div className={styles.miscDockStack}>
+        {aboveBar}
+        <div
+          ref={panelRef}
+          className={`${styles.miscPanel} ${showFlyout ? styles.miscPanelExpanded : ''} ${
+            dropActive ? styles.miscDropTarget : ''
+          }`}
+          style={{ height: panelHeight }}
+          data-session-graph-drop="misc"
+          aria-expanded={showFlyout}
+          role="region"
+          aria-label={ts('chat.sessionGraph.misc')}
+          onTransitionEnd={(event) => {
+            if (event.propertyName !== 'height') return
+            if (event.target !== panelRef.current) return
+            if (!showFlyout) setClipOverflow(true)
+          }}
+        >
         <span className={styles.miscLabel}>{ts('chat.sessionGraph.misc')}</span>
         <div className={styles.miscList} ref={listRef}>
           {items.length === 0 ? (
@@ -3082,6 +3167,7 @@ function MiscTray({
             </span>
           </div>
         ) : null}
+        </div>
       </div>
     </div>
   )

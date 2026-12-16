@@ -15,7 +15,7 @@ import BrowserSidebar from './BrowserSidebar'
 import styles from './BrowserOverlay.module.css'
 
 /**
- * Browser overlay chrome + inside-left sidebar + panel.
+ * Browser overlay chrome + Stage Manager left rail + panel.
  * Exported for markup tests without desktop / mount gates.
  */
 export function BrowserOverlayContent({ onClose }: { onClose: () => void }) {
@@ -41,9 +41,7 @@ export function BrowserOverlayContent({ onClose }: { onClose: () => void }) {
         </div>
       </header>
       <div className={styles.content}>
-        <aside className={styles.sidebarRail} aria-label={ts('browser.sidebar.title')}>
-          <BrowserSidebar />
-        </aside>
+        <BrowserSidebar />
         <div className={styles.main}>
           <BrowserPanel />
         </div>
@@ -56,7 +54,8 @@ export function BrowserOverlayContent({ onClose }: { onClose: () => void }) {
  * Browser is a center floating overlay, mutually exclusive with the other
  * canvas overlays. BrowserPanel (and its sidebar) stay mounted after the first
  * open so closing and reopening does not reload the page. The workbench left
- * panel keeps the center-tab sidebar — BrowserSidebar lives inside this overlay.
+ * panel keeps the center-tab sidebar — BrowserSidebar is a Stage Manager rail
+ * inside this overlay (hover to expand, leave to collapse).
  */
 export default function BrowserOverlay() {
   const open = useChatSessionStore((s) => s.canvasOverlay === 'browser')

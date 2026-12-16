@@ -7,12 +7,7 @@
   cursor: grab;
   border: 1px solid var(--tech-border);
   border-radius: 8px;
-  background:
-    linear-gradient(var(--tech-border) 1px, transparent 1px),
-    linear-gradient(90deg, var(--tech-border) 1px, transparent 1px),
-    var(--tech-bg-canvas);
-  background-size: 24px 24px, 24px 24px, auto;
-  background-position: center;
+  background: var(--tech-bg-map);
 }
 
 .canvasDragging {

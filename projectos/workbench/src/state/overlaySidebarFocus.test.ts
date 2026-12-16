@@ -37,12 +37,12 @@ afterEach(() => {
 })
 
 describe('overlaySidebarFocus pure helpers', () => {
-  it('force-opens left panel only for function-map and code', () => {
+  it('force-opens left panel for function-map, code, sessions, and organization', () => {
     expect(shouldForceOpenLeftPanelOnTab('function-map')).toBe(true)
     expect(shouldForceOpenLeftPanelOnTab('code')).toBe(true)
+    expect(shouldForceOpenLeftPanelOnTab('sessions')).toBe(true)
+    expect(shouldForceOpenLeftPanelOnTab('organization')).toBe(true)
     expect(shouldForceOpenLeftPanelOnTab('spatial-captures')).toBe(false)
-    expect(shouldForceOpenLeftPanelOnTab('organization')).toBe(false)
-    expect(shouldForceOpenLeftPanelOnTab('sessions')).toBe(false)
   })
 
   it('shows embedded graphs only on their center tab with no overlay', () => {
@@ -151,6 +151,12 @@ describe('overlaySidebarFocus pure helpers', () => {
     const patch = chromePatchForCenterTab('spatial-captures', dismiss, () => false)
     expect(patch).toEqual({})
     expect(dismiss).not.toHaveBeenCalled()
+  })
+
+  it('force-opens sidebar when switching to sessions', () => {
+    clearLeftPanelOverlaySnapshot()
+    const patch = chromePatchForCenterTab('sessions', vi.fn(), () => false)
+    expect(patch).toEqual({ leftPanelOpen: true })
   })
 })
 

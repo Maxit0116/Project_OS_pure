@@ -65,6 +65,12 @@ interface Props {
   layout: LoopGraphRailLayout
   items: LoopGraphHead[]
   activeLoopId: string | null
+  /**
+   * `overlay` — Stage Manager hover rail inside the organization canvas.
+   * `sidebar` — docked LeftPanel replacement (always expanded).
+   */
+  variant?: 'overlay' | 'sidebar'
+  forceExpanded?: boolean
   renamingFolderId?: string | null
   onOpen: (loopId: string) => void
   onCreate: () => void
@@ -83,6 +89,8 @@ export default function LoopGraphRail({
   layout,
   items,
   activeLoopId,
+  variant = 'overlay',
+  forceExpanded = false,
   renamingFolderId = null,
   onOpen,
   onCreate,
@@ -106,8 +114,9 @@ export default function LoopGraphRail({
   const revealTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const collapseTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
 
+  const docked = variant === 'sidebar'
   const renaming = renamingFolderId != null
-  const isExpanded = expanded || renaming
+  const isExpanded = docked || forceExpanded || expanded || renaming
   const byId = new Map(items.map((item) => [item.id, item]))
 
   useEffect(() => {
@@ -152,13 +161,13 @@ export default function LoopGraphRail({
   }
 
   const onEnter = () => {
-    if (renaming) return
+    if (docked || renaming) return
     clearExpandTimers()
     expandTimer.current = setTimeout(() => setExpanded(true), EXPAND_DELAY_MS)
   }
 
   const onLeave = () => {
-    if (renaming) return
+    if (docked || renaming) return
     clearExpandTimers()
     collapseTimer.current = setTimeout(() => {
       setExpanded(false)
@@ -455,24 +464,38 @@ export default function LoopGraphRail({
   }
 
   return (
-    <div className={styles.slot} data-loop-graph-rail-slot="">
+    <div
+      className={`${styles.slot} ${docked ? styles.slotSidebar : ''}`}
+      data-loop-graph-rail-slot=""
+      data-rail-variant={variant}
+    >
       <nav
-        className={`${styles.rail} ${isExpanded ? styles.railExpanded : ''}`}
+        className={`${styles.rail} ${isExpanded ? styles.railExpanded : ''} ${
+          docked ? styles.railSidebar : ''
+        }`}
         aria-label={ts('chat.loopGraph.rail')}
         data-loop-graph-rail=""
         data-expanded={isExpanded ? 'true' : 'false'}
-        onPointerEnter={onEnter}
-        onPointerLeave={onLeave}
-        onFocusCapture={() => {
-          clearExpandTimers()
-          setExpanded(true)
-        }}
-        onBlurCapture={(event) => {
-          if (renaming) return
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-            onLeave()
-          }
-        }}
+        onPointerEnter={docked ? undefined : onEnter}
+        onPointerLeave={docked ? undefined : onLeave}
+        onFocusCapture={
+          docked
+            ? undefined
+            : () => {
+                clearExpandTimers()
+                setExpanded(true)
+              }
+        }
+        onBlurCapture={
+          docked
+            ? undefined
+            : (event) => {
+                if (renaming) return
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  onLeave()
+                }
+              }
+        }
         onDragOver={(event) => {
           if (!dragPayload) return
           event.preventDefault()

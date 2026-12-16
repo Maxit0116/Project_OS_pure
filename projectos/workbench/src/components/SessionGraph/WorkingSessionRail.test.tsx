@@ -102,6 +102,31 @@ describe('WorkingSessionRail', () => {
     expect(html).toContain('data-folder-children')
   })
 
+  it('keeps the sidebar variant permanently expanded with folders revealed', () => {
+    const html = renderToStaticMarkup(
+      <WorkingSessionRail
+        variant="sidebar"
+        layout={{
+          version: 3,
+          entries: [
+            {
+              kind: 'folder',
+              id: 'folder_1',
+              title: 'Auth',
+              children: [{ kind: 'graph', graphId: 'graph_a' }],
+            },
+          ],
+        }}
+        heads={[head]}
+        activeGraphId="graph_a"
+        {...railProps}
+      />,
+    )
+    expect(html).toContain('data-rail-variant="sidebar"')
+    expect(html).toContain('data-expanded="true"')
+    expect(html).toContain('data-folder-revealed="true"')
+  })
+
   it('nests workspace items under a graph when expanded', () => {
     const html = renderToStaticMarkup(
       <WorkingSessionRail

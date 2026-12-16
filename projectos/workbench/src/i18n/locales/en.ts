@@ -1845,6 +1845,7 @@ const en = {
       collapseReply: 'Hide model reply',
       searchPlaceholder: 'Filter sessions…',
       searchAria: 'Filter session graph cards',
+      headerActions: 'Session graph actions',
       stripEmpty: 'No highlights yet',
       stripKind: {
         intent: 'Intent',
@@ -2078,6 +2079,7 @@ const en = {
           error: 'Error',
         },
       },
+      workingRail: 'Loops',
       rail: 'Loops',
       railEmpty: 'No loops yet.',
       create: 'Create loop',
@@ -2466,6 +2468,7 @@ const en = {
       composerInput: 'Loop goal composer',
       composerModes: 'Composer modes',
       composerSheets: 'Composer sheets',
+      composerDockActions: 'Organization graph actions',
       composerSettings: 'Composer settings',
       composerPromptExpand: 'Pull out prompt',
       composerPromptCollapse: 'Collapse prompt',

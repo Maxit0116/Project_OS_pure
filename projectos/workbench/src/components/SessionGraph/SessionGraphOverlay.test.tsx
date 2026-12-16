@@ -30,6 +30,8 @@ describe('SessionGraphOverlay', () => {
     useChatSessionStore.setState({ sessionGraphOpen: false })
     const html = renderToStaticMarkup(<SessionGraphOverlay />)
     expect(html).toContain('data-sessions-canvas')
+    // Working rail lives in LeftPanel via portal — not inside the canvas markup.
+    expect(html).not.toContain('data-working-session-rail')
     // Floating-window dismiss must not exist — closing left the Sessions tab.
     expect(html).not.toContain('aria-label="Close session graph"')
   })

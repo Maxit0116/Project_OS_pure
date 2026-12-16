@@ -127,6 +127,17 @@
   color: var(--tech-text-secondary);
 }
 
+.graphRailHost,
+.sessionsRailHost {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .panelBleed {
     background: var(--tech-bg-chrome);

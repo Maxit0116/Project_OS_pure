@@ -67,6 +67,11 @@ interface Props {
   layout: SessionGraphRailLayout
   heads: ChatSessionHead[]
   activeGraphId: string | null
+  /**
+   * `overlay` — Stage Manager hover rail inside the sessions canvas.
+   * `sidebar` — docked LeftPanel replacement (always expanded).
+   */
+  variant?: 'overlay' | 'sidebar'
   forceExpanded?: boolean
   renamingFolderId?: string | null
   dropHighlight?: 'rail' | 'graph' | 'folder' | null
@@ -104,6 +109,7 @@ export default function WorkingSessionRail({
   layout,
   heads,
   activeGraphId,
+  variant = 'overlay',
   forceExpanded = false,
   renamingFolderId = null,
   dropHighlight = null,
@@ -137,8 +143,9 @@ export default function WorkingSessionRail({
   const collapseTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const suppressClickRef = useRef(false)
 
+  const docked = variant === 'sidebar'
   const renaming = renamingFolderId != null
-  const isExpanded = forceExpanded || expanded || renaming
+  const isExpanded = docked || forceExpanded || expanded || renaming
   const dragging = draggingGraphId != null || draggingFolderId != null
   const entries = layout.entries
 
@@ -200,13 +207,13 @@ export default function WorkingSessionRail({
   }
 
   const onEnter = () => {
-    if (forceExpanded || renaming) return
+    if (docked || forceExpanded || renaming) return
     clearExpandTimers()
     expandTimer.current = setTimeout(() => setExpanded(true), EXPAND_DELAY_MS)
   }
 
   const onLeave = () => {
-    if (forceExpanded || renaming) return
+    if (docked || forceExpanded || renaming) return
     clearExpandTimers()
     collapseTimer.current = setTimeout(() => {
       setExpanded(false)
@@ -247,7 +254,7 @@ export default function WorkingSessionRail({
   }
 
   const isRevealed = (folderId: string) =>
-    Boolean(revealedIds[folderId] || renamingFolderId === folderId)
+    docked || Boolean(revealedIds[folderId] || renamingFolderId === folderId)
 
   const renderGraph = (
     graphId: string,
@@ -384,27 +391,41 @@ export default function WorkingSessionRail({
   }
 
   return (
-    <div className={styles.slot} data-working-session-rail-slot="">
+    <div
+      className={`${styles.slot} ${docked ? styles.slotSidebar : ''}`}
+      data-working-session-rail-slot=""
+      data-rail-variant={variant}
+    >
       <nav
         className={`${styles.rail} ${isExpanded ? styles.railExpanded : ''} ${
+          docked ? styles.railSidebar : ''
+        } ${
           dropHighlight === 'rail' || railDropIndex != null ? styles.railDropTarget : ''
         }`}
         aria-label={ts('chat.sessionGraph.workingRail')}
         data-working-session-rail=""
         data-expanded={isExpanded ? 'true' : 'false'}
         data-session-graph-drop="rail"
-        onPointerEnter={onEnter}
-        onPointerLeave={onLeave}
-        onFocusCapture={() => {
-          clearExpandTimers()
-          setExpanded(true)
-        }}
-        onBlurCapture={(event) => {
-          if (renaming) return
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-            onLeave()
-          }
-        }}
+        onPointerEnter={docked ? undefined : onEnter}
+        onPointerLeave={docked ? undefined : onLeave}
+        onFocusCapture={
+          docked
+            ? undefined
+            : () => {
+                clearExpandTimers()
+                setExpanded(true)
+              }
+        }
+        onBlurCapture={
+          docked
+            ? undefined
+            : (event) => {
+                if (renaming) return
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  onLeave()
+                }
+              }
+        }
       >
         <div className={styles.list} data-working-session-rail-list="">
           {rows}

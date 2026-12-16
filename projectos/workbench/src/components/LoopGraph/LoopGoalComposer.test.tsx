@@ -139,6 +139,16 @@ describe('LoopGoalComposer', () => {
     expect(html).not.toContain('data-testid="loop-authoring-engine"')
   })
 
+  it('parks dock actions on the right of the bookmark row', () => {
+    mockStore({})
+    const html = renderToStaticMarkup(
+      <LoopGoalComposer dockActions={<button type="button">Dock action</button>} />,
+    )
+    expect(html).toContain('data-loop-composer-dock-actions')
+    expect(html).toContain('Dock action')
+    expect(html).toContain('data-loop-composer-bookmark-row')
+  })
+
   it('keeps authoring engine controls inside settings, defaulting to provider', () => {
     mockStore({})
     const closed = renderToStaticMarkup(<LoopGoalComposer />)
