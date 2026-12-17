@@ -20,7 +20,8 @@ const STORAGE_KEY = 'projectos_notification_center_v1'
 type AutoDismissAction = 'remove' | 'archive'
 
 type AutoDismissTimer = {
-  timeoutId: ReturnType<typeof setTimeout>
+  /** Null while the linger is parked (Notification Center / swipe hold). */
+  timeoutId: ReturnType<typeof setTimeout> | null
   remainingMs: number
   fullMs: number
   startedAt: number
@@ -41,7 +42,7 @@ function notificationId(): string {
 function clearAutoDismiss(id: string) {
   const timer = autoDismissTimers.get(id)
   if (timer != null) {
-    clearTimeout(timer.timeoutId)
+    if (timer.timeoutId != null) clearTimeout(timer.timeoutId)
     autoDismissTimers.delete(id)
   }
 }
@@ -69,7 +70,7 @@ function armAutoDismiss(
   // While Notification Center / a swipe hold is active, park the linger — do not fire.
   if (storageHoldActive || swipeHoldActive) {
     autoDismissTimers.set(id, {
-      timeoutId: 0 as ReturnType<typeof setTimeout>,
+      timeoutId: null,
       remainingMs,
       fullMs,
       startedAt,
@@ -94,7 +95,8 @@ function armAutoDismiss(
 
 function pauseTimer(entry: AutoDismissTimer) {
   if (entry.paused) return
-  clearTimeout(entry.timeoutId)
+  if (entry.timeoutId != null) clearTimeout(entry.timeoutId)
+  entry.timeoutId = null
   const elapsed = Date.now() - entry.startedAt
   entry.remainingMs = Math.max(0, entry.remainingMs - elapsed)
   entry.paused = true
