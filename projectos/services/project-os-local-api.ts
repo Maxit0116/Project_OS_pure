@@ -5,6 +5,19 @@ import { ExecutorRegistry } from "./harness/executor-registry.js";
 import type { ExecutorOption, ExecutorSelection } from "../contracts/executor-selection.js";
 import { DurableRunStateStore } from "./harness/durable-run-state.js";
 import {
+  listRestoredPendingDecisions as queryRestoredPendingDecisions,
+  type RestoredPendingDecisions,
+} from "./harness/decision-lifecycle.js";
+import {
+  sharedDelegateLiveWaitRegistry,
+  type DelegateLiveWaitSnapshot,
+} from "./harness/delegate-live-wait.js";
+import {
+  askPlanDiscoveryMarkdown,
+  graphDiscoveryHostFromAssembler,
+  runAskPlanGraphDiscovery,
+} from "./harness/ask-plan-graph-discovery.js";
+import {
   interfaceContractsForHierarchyChild,
   mergeInterfaceContracts,
   normalizeHierarchyDelegationPlan,
@@ -3328,6 +3341,11 @@ export class ProjectOSLocalApi implements ProjectOSApi {
             maxReads: Math.max(5, explorationMaxRounds + 3),
           })
         : null;
+    const askGraphDiscovery = await this.runComposerGraphDiscovery(
+      workspace,
+      resolvedScope,
+      parsedRequest.question,
+    );
     const retrieval = retrieveForUtterance(
       workspace,
       parsedRequest.question,
@@ -3347,6 +3365,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       augmented.supplementalMarkdown,
       sessionContext,
       exploration?.supplementalMarkdown ?? "",
+      askGraphDiscovery,
       retrievalForAsk.fence,
     ]
       .filter((part) => part.trim().length > 0)
@@ -4216,6 +4235,11 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       maxRounds: 2,
       maxReads: 5,
     });
+    const planGraphDiscovery = await this.runComposerGraphDiscovery(
+      workspace,
+      resolvedScope,
+      parsedRequest.objective,
+    );
     const planRetrieval = retrieveForUtterance(
       workspace,
       parsedRequest.objective,
@@ -4294,6 +4318,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         augmented.supplementalMarkdown,
         planSession.markdown,
         planExploration.supplementalMarkdown,
+        planGraphDiscovery,
         planRetrieval.fence,
       ]
         .filter((part) => part.trim().length > 0)
@@ -5562,6 +5587,25 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return this.durableRunStateFor(workspace).listDecisions(rootRunId);
   }
 
+  /**
+   * Restart-recovery: pending/submitting decisions for a root, plus count for UI badges.
+   */
+  async listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<RestoredPendingDecisions> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    return queryRestoredPendingDecisions(this.durableRunStateFor(workspace), rootRunId);
+  }
+
+  /**
+   * In-run planner delegate live-wait snapshot (child name/status/elapsed).
+   * Null when the parent is not currently waiting on delegated children.
+   */
+  getDelegateLiveWaitSnapshot(parentRunId: string): DelegateLiveWaitSnapshot | null {
+    return sharedDelegateLiveWaitRegistry.snapshot(parentRunId);
+  }
+
   async resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -5584,7 +5628,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         `Run decision '${decisionId}' was not found in project '${projectId}'`,
       );
     }
-    if (current.status !== "pending") {
+    // pending/submitting continue; identical re-resolve of an answered decision is
+    // idempotent in the store. expired/superseded never authorize continuation.
+    if (current.status === "expired" || current.status === "superseded") {
       throw new ProjectOSError(
         "agent_orchestration_failed",
         `Run decision '${decisionId}' is '${current.status}' and cannot be answered again`,
@@ -13278,6 +13324,38 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     workspace: LoadedProjectOSWorkspace,
   ): DurableRunStateStore {
     return new DurableRunStateStore(workspace.projectOSRoot);
+  }
+
+  /**
+   * Reuse the bounded inspect/list/read/consult discovery path for Ask/Plan.
+   * File-scoped asks stay on symbol exploration only; global/node scopes walk the graph.
+   */
+  private async runComposerGraphDiscovery(
+    workspace: LoadedProjectOSWorkspace,
+    scope: { kind: string; nodeId?: string },
+    question: string,
+  ): Promise<string> {
+    if (scope.kind === "file") return "";
+    const seedNodeIds = scope.kind === "node" && scope.nodeId
+      ? [scope.nodeId]
+      : (await this.createGlobalPlanningContext(workspace, "en")).immediateNodes
+        ?.map((node) => node.id)
+        ?.slice(0, 8)
+      ?? workspace.graph.nodes.filter((node) => !node.parentId).map((node) => node.id).slice(0, 8);
+    if (seedNodeIds.length === 0) return "";
+    try {
+      const result = await runAskPlanGraphDiscovery({
+        graph: workspace.graph,
+        seedNodeIds,
+        question,
+        maxActions: 16,
+        host: graphDiscoveryHostFromAssembler((nodeId) =>
+          this.assembleNodeLocalContext(workspace, nodeId, "en")),
+      });
+      return askPlanDiscoveryMarkdown(result);
+    } catch {
+      return "";
+    }
   }
 
   private memoryStoreFor(
