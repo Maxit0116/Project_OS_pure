@@ -71,6 +71,35 @@ export {
   summarizeProjectedNodeConsultation,
 } from "./host-node-context.js";
 export {
+  beginDecisionSubmit,
+  completeDecisionAnswer,
+  expireDecision,
+  expirePendingDecisions,
+  listRestoredPendingDecisions,
+  resolveDecisionIdempotent,
+} from "./decision-lifecycle.js";
+export type { RestoredPendingDecisions } from "./decision-lifecycle.js";
+export {
+  DelegateLiveWaitRegistry,
+  sharedDelegateLiveWaitRegistry,
+} from "./delegate-live-wait.js";
+export type {
+  DelegateLiveWaitChild,
+  DelegateLiveWaitSnapshot,
+  DelegateLiveWaitStatus,
+} from "./delegate-live-wait.js";
+export {
+  DEFAULT_MAX_DISCOVERY_ACTIONS,
+  discoveryObservationsMarkdown,
+  runBoundedGraphDiscovery,
+  summarizeDiscoveryConsultation,
+} from "./bounded-graph-discovery.js";
+export {
+  askPlanDiscoveryMarkdown,
+  graphDiscoveryHostFromAssembler,
+  runAskPlanGraphDiscovery,
+} from "./ask-plan-graph-discovery.js";
+export {
   assertToolAllowed,
   evaluateToolCall,
   harnessToolNameFromAgentTool,

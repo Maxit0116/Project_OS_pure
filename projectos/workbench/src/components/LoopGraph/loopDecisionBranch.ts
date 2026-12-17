@@ -38,7 +38,7 @@ export type DecisionBranchLabelKey =
  */
 export function isDecisionBranchSourceNode(
   node: IntentGraphNode | undefined | null,
-): boolean {
+): node is IntentGraphNode {
   if (!node) return false
   if (node.logicKind === 'condition') return true
   if (node.type === 'logic' && !node.logicKind) return true

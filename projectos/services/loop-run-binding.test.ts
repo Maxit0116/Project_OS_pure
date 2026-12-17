@@ -58,7 +58,7 @@ function minimalDoc(spec: LoopSpec): LoopGraphDocument {
     },
     approvedSpecs: [spec],
     instances: [],
-  } as LoopGraphDocument;
+  } as unknown as LoopGraphDocument;
 }
 
 function minimalSpec(): LoopSpec {
@@ -80,7 +80,7 @@ function minimalSpec(): LoopSpec {
     edges: [],
     stopPolicy: { maxRounds: 2 },
     retryPolicy: { maxAutoRetries: 1, onFailure: "retry" },
-  } as LoopSpec;
+  } as unknown as LoopSpec;
 }
 
 function initGit(root: string): void {
@@ -395,7 +395,7 @@ describe("loop-run-binding identity + freeze", () => {
       spec,
       createdAt: "2026-11-10T00:00:00.000Z",
       launchKind: "manual",
-      materials: base.materials,
+      ...(base.materials ? { materials: base.materials } : {}),
     });
     expect(digestRunApprovalContext(codeChanged)).not.toBe(ctx1);
 

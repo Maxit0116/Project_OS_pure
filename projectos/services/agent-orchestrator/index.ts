@@ -72,6 +72,20 @@ import { computeLocalContextBundleHash } from "../local-context-assembler.js";
 import { editableCandidates, oversizeNote, type OversizeFile } from "./oversize-files.js";
 import { calleeDefinitions, type DefinitionExcerpt } from "./callee-signatures.js";
 import {
+  ExactEditError,
+  materializeExactEdits,
+} from "./exact-edits.js";
+import {
+  attachCalledDefinitionsToBatchEvidence,
+  batchValidationCalleePromptSuffix,
+} from "./batch-validation-callees.js";
+import {
+  authorizePlannerDelegate,
+  buildPlannerExecutorTask,
+} from "./planner-host-delegate.js";
+import { sharedDelegateLiveWaitRegistry } from "../harness/delegate-live-wait.js";
+import { normalizeHierarchyDelegationPlan } from "../harness/hierarchy-plan-adapter.js";
+import {
   diffForModel,
   editView,
   localContextForModel,
@@ -1574,6 +1588,14 @@ export class AgentOrchestrator {
         "operation_cancelled",
         `Decision '${decision.id}' was declined; no files were written`,
         { details: { decisionId: decision.id } },
+      ));
+      return true;
+    }
+    if (decision.status === "expired" || decision.status === "superseded") {
+      wait.reject(new ProjectOSError(
+        "operation_cancelled",
+        `Decision '${decision.id}' expired without authorizing continuation`,
+        { details: { decisionId: decision.id, status: decision.status } },
       ));
       return true;
     }
@@ -3677,10 +3699,28 @@ export class AgentOrchestrator {
     let children: DelegatedHierarchyRun[];
     try {
       const reservation = this.reserveHierarchyExpansion(state, plan);
-      children = await delegation.createChildRuns(workspace, state.run, plan);
-      this.assertRunActive(state);
-      children = this.validateAndBindHierarchyChildren(state, plan, children, reservation);
+      // Authorize through the harness host.delegate seam before dispatching children.
+      children = await this.authorizeHierarchyDelegateThroughHost(
+        workspace,
+        state,
+        plan,
+        reservation,
+        delegation,
+      );
       state.delegatedHierarchyChildren = children.map((child) => ({ ...child }));
+      sharedDelegateLiveWaitRegistry.begin(
+        state.run.runId,
+        state.run.rootRunId ?? state.run.runId,
+        children.map((child) => {
+          const task = plan.tasks.find((candidate) => candidate.taskId === child.taskId);
+          const name = task?.targetKind === "leaf-file"
+            ? task.filePath
+            : task && "nodeId" in task
+              ? task.nodeId
+              : child.taskId;
+          return { taskId: child.taskId, runId: child.runId, name };
+        }),
+      );
       this.emit(
         workspace,
         state,
@@ -3724,6 +3764,7 @@ export class AgentOrchestrator {
 
     const failureReasons = new Map<string, string>();
     const runHierarchyChild = async (child: DelegatedHierarchyRun) => {
+      sharedDelegateLiveWaitRegistry.update(state.run.runId, child.taskId, { status: "running" });
       this.emit(
         workspace,
         state,
@@ -3750,6 +3791,19 @@ export class AgentOrchestrator {
         ]);
         const startingChild = this.runs.get(child.runId);
         if (startingChild && upstream.length > 0) startingChild.upstreamProposals = upstream;
+        // Before common adapter dispatch: surface live waiting if the child already
+        // parks on a durable decision from a prior same-process step.
+        const openDecision = this.createDecisionStore?.(workspace)
+          ?.listDecisions(state.run.rootRunId ?? state.run.runId)
+          .find((decision) =>
+            decision.runId === child.runId &&
+            (decision.status === "pending" || decision.status === "submitting"));
+        if (openDecision) {
+          sharedDelegateLiveWaitRegistry.update(state.run.runId, child.taskId, {
+            status: "waiting",
+            decisionId: openDecision.id,
+          });
+        }
         await this.startRun(workspace, child.runId);
         this.assertRunActive(state);
         const childState = this.runs.get(child.runId);
@@ -3762,6 +3816,10 @@ export class AgentOrchestrator {
             `Delegated child run '${child.runId}' did not prepare its subtree`,
           );
         }
+        sharedDelegateLiveWaitRegistry.update(state.run.runId, child.taskId, {
+          status: "completed",
+          decisionId: null,
+        });
         this.emit(
           workspace,
           state,
@@ -3784,6 +3842,10 @@ export class AgentOrchestrator {
           error instanceof ProjectOSError && error.code === "operation_cancelled"
             ? "cancelled"
             : category;
+        sharedDelegateLiveWaitRegistry.update(state.run.runId, child.taskId, {
+          status: failureCategory === "cancelled" ? "cancelled" : "failed",
+          decisionId: null,
+        });
         this.emit(
           workspace,
           state,
@@ -3839,6 +3901,10 @@ export class AgentOrchestrator {
         const child = childrenByTaskId.get(taskId)!;
         const dependencyCancel = (plan.tasks.find((candidate) => candidate.taskId === taskId)?.dependencyTaskIds ?? [])
           .some((dependencyId) => resultsByTaskId.get(dependencyId)?.cancelled === true);
+        sharedDelegateLiveWaitRegistry.update(state.run.runId, taskId, {
+          status: dependencyCancel ? "cancelled" : "blocked",
+          decisionId: null,
+        });
         this.emit(
           workspace,
           state,
@@ -3876,6 +3942,7 @@ export class AgentOrchestrator {
       }
     }
     const results = children.map((child) => resultsByTaskId.get(child.taskId) ?? { ...child, ok: false as const });
+    sharedDelegateLiveWaitRegistry.clear(state.run.runId);
     const failed = results.filter((result) => !result.ok);
     if (failed.length > 0) {
       this.emit(
@@ -4394,6 +4461,129 @@ export class AgentOrchestrator {
     budget.leafCount += additionalLeaves;
     budget.effectiveCriterionCount += additionalEffectiveCriteria;
     return { budget, inheritedCriteriaByTaskId };
+  }
+
+  /**
+   * Planner host.delegate: materialize children through the existing hierarchy
+   * dependency, then validate the authorized ExecutorTask set via the scoped host.
+   * Leaf path behavior is unchanged — only planner parents use this seam.
+   */
+  private async authorizeHierarchyDelegateThroughHost(
+    workspace: LoadedProjectOSWorkspace,
+    state: OrchestratorRunState,
+    plan: HierarchyDelegationPlan,
+    reservation: HierarchyExpansionReservation,
+    delegation: HierarchyDelegationDependency,
+  ): Promise<DelegatedHierarchyRun[]> {
+    // Parent planner task identity for host.delegate — contracts belong on the
+    // plan/children, not on this parent task (schema requires participation).
+    const parentTask = buildPlannerExecutorTask({
+      runId: state.run.runId,
+      rootRunId: state.run.rootRunId ?? state.run.runId,
+      projectId: state.run.projectId,
+      executorBindingId: state.runtimeExecutor
+        ? `runtime:${state.runtimeExecutor.executorId}`
+        : `model:${state.modelProfile?.id ?? "default"}`,
+      scope: state.run.scope,
+      mode: state.run.kind === "debug_fix" ? "debug" : "change",
+      objective: plan.objective,
+      acceptanceCriteria: state.approvedIntent?.acceptance ?? [plan.objective],
+      contextBundleHash: hierarchyContextHash(state),
+      allowedReadPaths: [
+        ...(state.nodeContext?.allowedReadPaths ?? state.globalContext?.allowedReadPaths ?? []),
+      ],
+      interfaceContracts: [],
+    });
+
+    let boundChildren: DelegatedHierarchyRun[] = [];
+    const host = createScopedHarnessHost(parentTask, {
+      inspectNode: async (task, nodeId) => this.inspectNodeForTask(workspace, state, task, nodeId),
+      listChildren: async (_task, nodeId, cursor) => {
+        this.assertNodeWithinTask(workspace, state, nodeId);
+        const childIds = workspace.graph.nodes
+          .filter((node) => node.parentId === nodeId)
+          .map((node) => node.id);
+        const start = cursor === undefined ? 0 : Number(cursor);
+        const end = Math.min(childIds.length, start + HOST_CHILD_PAGE_SIZE);
+        return {
+          nodeIds: childIds.slice(start, end),
+          totalCount: childIds.length,
+          ...(end < childIds.length ? { nextCursor: String(end) } : {}),
+        };
+      },
+      readSource: async (_task, path) => {
+        const content = this.readWorkspaceFile(workspace, state, path, "delegate_tasks");
+        if (content === undefined) {
+          throw new ProjectOSError("agent_orchestration_failed", `Could not read '${path}'`);
+        }
+        return {
+          path,
+          sha256: `sha256:${createHash("sha256").update(content).digest("hex")}`,
+          content,
+        };
+      },
+      consultNode: async (task, input) => this.consultNodeForTask(workspace, state, task, input),
+      delegate: async (task, _executorPlan, options) => {
+        const created = await delegation.createChildRuns(workspace, state.run, plan);
+        this.assertRunActive(state);
+        boundChildren = this.validateAndBindHierarchyChildren(
+          state,
+          plan,
+          created,
+          reservation,
+        );
+        return authorizePlannerDelegate({
+          parentTask: task,
+          hierarchyPlan: plan,
+          options,
+          materializer: {
+            materialize: async () => boundChildren.map((child) => {
+              const planned = plan.tasks.find((candidate) => candidate.taskId === child.taskId)!;
+              const childState = this.runs.get(child.runId);
+              const readPaths = childState?.localContext?.allowedReadPaths
+                ?? childState?.nodeContext?.allowedReadPaths
+                ?? (planned.targetKind === "leaf-file" ? [planned.filePath] : []);
+              const writePaths = childState?.localContext?.allowedWritePaths
+                ?? (planned.targetKind === "leaf-file" ? [planned.filePath] : []);
+              return {
+                taskId: child.taskId,
+                runId: child.runId,
+                targetKind: child.targetKind,
+                allowedReadPaths: [...readPaths],
+                allowedWritePaths: [...writePaths],
+                contextBundleHash: childState?.localContext?.bundleHash
+                  ?? childState?.nodeContext?.bundleHash
+                  ?? hierarchyContextHash(state),
+              };
+            }),
+          },
+        });
+      },
+      submitProposal: async () => ({ accepted: false, reason: "Planner tasks do not stage leaf proposals" }),
+      requestDecision: async (_task, input, options) => {
+        const answered = await this.requestRunDecision(
+          workspace,
+          state,
+          "delegate_tasks",
+          input.question,
+          options?.signal,
+        );
+        return { decisionId: answered.decisionId };
+      },
+    });
+
+    const normalized = normalizeHierarchyDelegationPlan(plan);
+    const authorized = await host.delegate({
+      ...normalized,
+      taskId: parentTask.taskId,
+    });
+    if (authorized.length !== boundChildren.length) {
+      throw new ProjectOSError(
+        "agent_orchestration_failed",
+        "Host delegate authorization did not match materialized hierarchy children",
+      );
+    }
+    return boundChildren;
   }
 
   private validateAndBindHierarchyChildren(
@@ -6511,7 +6701,7 @@ export class AgentOrchestrator {
         "A model profile and zero-write node context are required for batch validation",
       );
     }
-    const evidence = children.map((child) => {
+    const evidenceBase = children.map((child) => {
       const task = plan.tasks.find((candidate) => candidate.taskId === child.taskId);
       const childState = this.runs.get(child.runId);
       const selectedFile = childState?.localContext?.fileManifest.find(
@@ -6561,6 +6751,7 @@ export class AgentOrchestrator {
       return {
         task,
         childRunId: child.runId,
+        diff: childState.diff,
         proposal: diffForModel(childState.diff),
         snapshot: createTask
           ? {
@@ -6574,6 +6765,11 @@ export class AgentOrchestrator {
             }, childState.diff),
       };
     });
+    const evidence = attachCalledDefinitionsToBatchEvidence(evidenceBase, {
+      workspaceRoot: workspace.workspaceRoot,
+      projectId: workspace.project.projectId,
+      diffFor: (entry) => entry.diff,
+    }).map(({ diff: _diff, ...rest }) => rest);
 
     // Single-file batches already passed independent proposal validation; cross-file
     // consistency is vacuous and a redundant model call often fails with provider
@@ -6626,7 +6822,7 @@ export class AgentOrchestrator {
             children,
             hierarchyResponseLanguage(state),
             retrying ? firstFailure : undefined,
-          ),
+          ) + batchValidationCalleePromptSuffix(evidence),
           input: {
             mode: "validate_delegated_batch",
             writeCapability: false,
@@ -9192,6 +9388,20 @@ export class AgentOrchestrator {
     }
     if (parsed.kind === "search_replace") {
       this.assertModelPathWithinScope(state.run.runId, parsed.value.path, selectedPath);
+      let after: string;
+      try {
+        after = materializeExactEdits(
+          selectedSnapshot,
+          parsed.value.edits,
+          resultByteLimit,
+          CREATE_FILE_MAX_BYTES,
+        );
+      } catch (error) {
+        if (error instanceof ExactEditError) {
+          throw new ModelGeneratedDiffError(error.category);
+        }
+        throw error;
+      }
       proposedDiff = GeneratedDiffSchema.parse({
         runId: state.run.runId,
         summary: parsed.value.summary,
@@ -9199,7 +9409,7 @@ export class AgentOrchestrator {
           path: selectedPath,
           changeType: "modify",
           before: selectedSnapshot,
-          after: materializeExactEdits(selectedSnapshot, parsed.value.edits, resultByteLimit),
+          after,
         }],
       });
     } else {
@@ -11514,46 +11724,6 @@ function scanBalancedJsonObjects(input: string): string[] {
     }
   }
   return objects;
-}
-
-function materializeExactEdits(
-  original: string,
-  edits: Array<{ search: string; replace: string }>,
-  resultByteLimit = CREATE_FILE_MAX_BYTES,
-): string {
-  const replacementBytes = edits.reduce(
-    (total, edit) => total + new TextEncoder().encode(edit.replace).byteLength,
-    0,
-  );
-  if (replacementBytes > CREATE_FILE_MAX_BYTES) {
-    throw new ModelGeneratedDiffError("output_too_large");
-  }
-  const spans = edits.map((edit) => {
-    const start = original.indexOf(edit.search);
-    if (start < 0) {
-      throw new ModelGeneratedDiffError("search_absent");
-    }
-    if (original.indexOf(edit.search, start + 1) >= 0) {
-      throw new ModelGeneratedDiffError("search_ambiguous");
-    }
-    return { ...edit, start, end: start + edit.search.length };
-  }).sort((left, right) => left.start - right.start);
-
-  for (let index = 1; index < spans.length; index += 1) {
-    if (spans[index]!.start < spans[index - 1]!.end) {
-      throw new ModelGeneratedDiffError("overlapping_edits");
-    }
-  }
-
-  let result = original;
-  for (const span of [...spans].sort((left, right) => right.start - left.start)) {
-    result = `${result.slice(0, span.start)}${span.replace}${result.slice(span.end)}`;
-  }
-  if (result === original) {
-    throw new ModelGeneratedDiffError("no_effect");
-  }
-  assertBoundedModifyOutput(result, resultByteLimit);
-  return result;
 }
 
 function assertBoundedModifyOutput(value: string, byteLimit = CREATE_FILE_MAX_BYTES): void {

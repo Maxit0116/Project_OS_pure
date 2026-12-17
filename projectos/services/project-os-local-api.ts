@@ -5,6 +5,19 @@ import { ExecutorRegistry } from "./harness/executor-registry.js";
 import type { ExecutorOption, ExecutorSelection } from "../contracts/executor-selection.js";
 import { DurableRunStateStore } from "./harness/durable-run-state.js";
 import {
+  listRestoredPendingDecisions as queryRestoredPendingDecisions,
+  type RestoredPendingDecisions,
+} from "./harness/decision-lifecycle.js";
+import {
+  sharedDelegateLiveWaitRegistry,
+  type DelegateLiveWaitSnapshot,
+} from "./harness/delegate-live-wait.js";
+import {
+  askPlanDiscoveryMarkdown,
+  graphDiscoveryHostFromAssembler,
+  runAskPlanGraphDiscovery,
+} from "./harness/ask-plan-graph-discovery.js";
+import {
   interfaceContractsForHierarchyChild,
   mergeInterfaceContracts,
   normalizeHierarchyDelegationPlan,
@@ -1065,6 +1078,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     string,
     LoadedProjectOSWorkspace
   >();
+  /**
+   * Deferred S-1 interrupt reconcile per `.projectos` root. openWorkspace schedules
+   * it so large agent-runs dirs do not block welcome→ready; disk event/status reads
+   * await the same promise so status and events stay consistent.
+   */
+  private readonly interruptedRecoveryByRoot = new Map<string, Promise<void>>();
   private readonly registriesByProjectId = new Map<string, ScenarioRegistry>();
   private readonly registeredRunsByRunId = new Map<string, RegisteredScenarioRun>();
   private readonly refinementsById = new Map<string, StoredRefinement>();
@@ -1384,64 +1403,84 @@ export class ProjectOSLocalApi implements ProjectOSApi {
    * Startup reconcile of unfinished agent-runs. Scheduled after open returns so
    * large `.projectos/agent-runs` directories do not block the welcome → ready
    * transition. Safe to run after the workspace is registered.
+   * Callers that read disk run events/status must await
+   * {@link ensureInterruptedAgentRunsReconciled} so they do not observe
+   * `interrupted` status without a durable `run_interrupted` event yet.
    */
   private scheduleInterruptedAgentRunRecovery(projectOSRoot: string): void {
-    const run = () => {
-      try {
-        const recoveredRuns = reconcileInterruptedAgentRuns(projectOSRoot);
-        let legacyTerminalCount = 0;
-        for (const note of recoveredRuns) {
-          if (
-            !note.corruptLines?.length &&
-            !note.legacyNormalizedLines?.length &&
-            !note.snapshotUpdateFailed
-          ) {
-            continue;
+    if (this.interruptedRecoveryByRoot.has(projectOSRoot)) return;
+    const promise = new Promise<void>((resolve) => {
+      const run = () => {
+        try {
+          const recoveredRuns = reconcileInterruptedAgentRuns(projectOSRoot);
+          let legacyTerminalCount = 0;
+          for (const note of recoveredRuns) {
+            if (
+              !note.corruptLines?.length &&
+              !note.legacyNormalizedLines?.length &&
+              !note.snapshotUpdateFailed
+            ) {
+              continue;
+            }
+            if (note.corruptLines?.length || note.snapshotUpdateFailed) {
+              console.warn(
+                "[projectos] agent run recovery skipped unreadable log lines",
+                {
+                  runId: note.runId,
+                  lines: note.corruptLines ?? [],
+                  snapshotUpdateFailed: note.snapshotUpdateFailed === true,
+                  alreadyTerminal: note.alreadyTerminal === true,
+                },
+              );
+            }
+            if (
+              note.legacyNormalizedLines?.length &&
+              note.alreadyTerminal &&
+              !note.corruptLines?.length
+            ) {
+              legacyTerminalCount += 1;
+              continue;
+            }
+            if (note.legacyNormalizedLines?.length) {
+              console.info(
+                "[projectos] agent run recovery kept legacy model_request lines",
+                {
+                  runId: note.runId,
+                  lines: note.legacyNormalizedLines,
+                  alreadyTerminal: note.alreadyTerminal === true,
+                },
+              );
+            }
           }
-          if (note.corruptLines?.length || note.snapshotUpdateFailed) {
-            console.warn(
-              "[projectos] agent run recovery skipped unreadable log lines",
-              {
-                runId: note.runId,
-                lines: note.corruptLines ?? [],
-                snapshotUpdateFailed: note.snapshotUpdateFailed === true,
-                alreadyTerminal: note.alreadyTerminal === true,
-              },
-            );
-          }
-          if (
-            note.legacyNormalizedLines?.length &&
-            note.alreadyTerminal &&
-            !note.corruptLines?.length
-          ) {
-            legacyTerminalCount += 1;
-            continue;
-          }
-          if (note.legacyNormalizedLines?.length) {
+          if (legacyTerminalCount > 0) {
             console.info(
-              "[projectos] agent run recovery kept legacy model_request lines",
-              {
-                runId: note.runId,
-                lines: note.legacyNormalizedLines,
-                alreadyTerminal: note.alreadyTerminal === true,
-              },
+              `[projectos] agent run recovery: ${legacyTerminalCount} terminal log(s) kept legacy model_request lines`,
             );
           }
+        } catch (error) {
+          console.warn("[projectos] deferred agent run recovery failed", error);
+        } finally {
+          resolve();
         }
-        if (legacyTerminalCount > 0) {
-          console.info(
-            `[projectos] agent run recovery: ${legacyTerminalCount} terminal log(s) kept legacy model_request lines`,
-          );
-        }
-      } catch (error) {
-        console.warn("[projectos] deferred agent run recovery failed", error);
+      };
+      if (typeof setImmediate === "function") {
+        setImmediate(run);
+        return;
       }
-    };
-    if (typeof setImmediate === "function") {
-      setImmediate(run);
+      void Promise.resolve().then(run);
+    });
+    this.interruptedRecoveryByRoot.set(projectOSRoot, promise);
+  }
+
+  /** Wait for deferred S-1 interrupt reconcile (no-op when none is pending). */
+  private async ensureInterruptedAgentRunsReconciled(
+    projectOSRoot?: string,
+  ): Promise<void> {
+    if (projectOSRoot) {
+      await this.interruptedRecoveryByRoot.get(projectOSRoot);
       return;
     }
-    void Promise.resolve().then(run);
+    await Promise.all(this.interruptedRecoveryByRoot.values());
   }
 
   async openWorkspace(path: string): Promise<ProjectOSProject> {
@@ -1482,8 +1521,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       // large history dirs were keeping the welcome screen stuck on loading.
       this.scheduleInterruptedAgentRunRecovery(workspace.projectOSRoot);
     }
+    const reopen = this.workspacesByProjectId.has(projectId);
     if (this.workspacesByProjectId.size > 0) {
-      if (this.workspacesByProjectId.has(projectId)) {
+      if (reopen) {
         this.clearProjectExecutionState(projectId);
       }
     }
@@ -1492,6 +1532,16 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       projectId,
       new ScenarioRegistry(workspace),
     );
+
+    // Loops offline queue + pending connector auto-recover/settle (bounded,
+    // idempotent). Deferred so openWorkspace stays fast; manual Recover/Settle
+    // LocalApi methods remain available. Summary is queryable for UI banners.
+    if (!workspace.workspaceRoot.startsWith("mock://")) {
+      this.scheduleLoopOfflineQueueAutoSettle(
+        projectId,
+        reopen ? "reopen" : "startup",
+      );
+    }
 
     // TTFT: return heuristic/bootstrap graph immediately; AI scan upgrades in background.
     if (
@@ -3328,6 +3378,11 @@ export class ProjectOSLocalApi implements ProjectOSApi {
             maxReads: Math.max(5, explorationMaxRounds + 3),
           })
         : null;
+    const askGraphDiscovery = await this.runComposerGraphDiscovery(
+      workspace,
+      resolvedScope,
+      parsedRequest.question,
+    );
     const retrieval = retrieveForUtterance(
       workspace,
       parsedRequest.question,
@@ -3347,6 +3402,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       augmented.supplementalMarkdown,
       sessionContext,
       exploration?.supplementalMarkdown ?? "",
+      askGraphDiscovery,
       retrievalForAsk.fence,
     ]
       .filter((part) => part.trim().length > 0)
@@ -4216,6 +4272,11 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       maxRounds: 2,
       maxReads: 5,
     });
+    const planGraphDiscovery = await this.runComposerGraphDiscovery(
+      workspace,
+      resolvedScope,
+      parsedRequest.objective,
+    );
     const planRetrieval = retrieveForUtterance(
       workspace,
       parsedRequest.objective,
@@ -4294,6 +4355,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         augmented.supplementalMarkdown,
         planSession.markdown,
         planExploration.supplementalMarkdown,
+        planGraphDiscovery,
         planRetrieval.fence,
       ]
         .filter((part) => part.trim().length > 0)
@@ -5530,6 +5592,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       return cloneJson(registeredRun.run);
     }
 
+    await this.ensureInterruptedAgentRunsReconciled();
     const disk = this.loadDiskRun(runId);
     if (disk?.run) return cloneJson(disk.run);
     if (disk?.snapshotCorrupt) {
@@ -5562,6 +5625,25 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return this.durableRunStateFor(workspace).listDecisions(rootRunId);
   }
 
+  /**
+   * Restart-recovery: pending/submitting decisions for a root, plus count for UI badges.
+   */
+  async listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<RestoredPendingDecisions> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    return queryRestoredPendingDecisions(this.durableRunStateFor(workspace), rootRunId);
+  }
+
+  /**
+   * In-run planner delegate live-wait snapshot (child name/status/elapsed).
+   * Null when the parent is not currently waiting on delegated children.
+   */
+  getDelegateLiveWaitSnapshot(parentRunId: string): DelegateLiveWaitSnapshot | null {
+    return sharedDelegateLiveWaitRegistry.snapshot(parentRunId);
+  }
+
   async resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -5584,7 +5666,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         `Run decision '${decisionId}' was not found in project '${projectId}'`,
       );
     }
-    if (current.status !== "pending") {
+    // pending/submitting continue; identical re-resolve of an answered decision is
+    // idempotent in the store. expired/superseded never authorize continuation.
+    if (current.status === "expired" || current.status === "superseded") {
       throw new ProjectOSError(
         "agent_orchestration_failed",
         `Run decision '${decisionId}' is '${current.status}' and cannot be answered again`,
@@ -5661,6 +5745,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       return cloneJson(registeredRun.events);
     }
 
+    await this.ensureInterruptedAgentRunsReconciled();
     const disk = this.loadDiskRun(runId);
     if (disk) return cloneJson(disk.log.events);
     throw new ProjectOSError(
@@ -8918,6 +9003,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     | ((credentialRefId: string) => string | null)
     | undefined;
 
+  /** Last startup/reopen/manual offline auto-settle summary per project (UI poll). */
+  private readonly loopOfflineAutoSettleByProjectId = new Map<
+    string,
+    import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+  >();
+
   /** Test/loopback: inject SaaS connector HTTP transport (no live OAuth). */
   replaceLoopConnectorTransportForTests(
     transport:
@@ -10280,6 +10371,178 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       failed: result.failed.length,
       queuedRemaining: listQueuedOfflineLoopEvents(workspace.workspaceRoot).length,
     };
+  }
+
+  /**
+   * Startup/reopen/manual: recover + drain offline events and optionally settle
+   * pending connector ops (loopback only). Returns a summary payload so the UI
+   * can stay silent on full success and surface "X settled, Y pending" with
+   * per-item retry/skip details otherwise. Manual drain/settle methods remain.
+   */
+  async recoverAndSettleLoopOfflineQueue(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      /** Override trigger label (default manual). */
+      trigger?: "startup" | "reopen" | "manual";
+      /**
+       * Force connector settle attempts even without DI transport/secret.
+       * Default: only when transport override or secret resolver is present.
+       */
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<
+    import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const {
+      recoverAndSettleLoopOfflineQueue,
+      formatLoopOfflineAutoSettleBanner,
+    } = await import("./loop-offline-queue-auto-settle.js");
+    const { listLoopGraphHeads } = await import("./loop-graph-service.js");
+    const { startLoopInstanceFromEvent } = await import(
+      "./loop-runtime-service.js"
+    );
+    const attemptConnectorSettle =
+      options?.forceConnectorSettle === true ||
+      Boolean(
+        this.loopConnectorTransportOverride || this.loopConnectorSecretResolver,
+      );
+    const summary = await recoverAndSettleLoopOfflineQueue({
+      workspaceRoot: workspace.workspaceRoot,
+      trigger: options?.trigger ?? "manual",
+      ...(options?.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
+      ...(options?.maxConnectorSettles !== undefined
+        ? { maxConnectorSettles: options.maxConnectorSettles }
+        : {}),
+      ...(options?.maxEventDrainPasses !== undefined
+        ? { maxEventDrainPasses: options.maxEventDrainPasses }
+        : {}),
+      attemptConnectorSettle,
+      startFromEvent: (ev) => {
+        const started = startLoopInstanceFromEvent(
+          workspace.workspaceRoot,
+          ev.loopId,
+          {
+            eventId: ev.eventId,
+            eventType: ev.eventType,
+            ...(ev.payload ? { payload: ev.payload } : {}),
+          },
+          {
+            execution: this.loopHooksFor(workspace, ev.loopId),
+            projectId,
+            requirePreflight: true,
+          },
+        );
+        const instance = started.instances[started.instances.length - 1];
+        return instance?.id ? { instanceId: instance.id } : {};
+      },
+      listLoopIds: () => listLoopGraphHeads(workspace.workspaceRoot).map((h) => h.id),
+      listPendingConnectorOps: async (loopId) => {
+        const ops = await this.listPendingLoopConnectorOps(projectId, loopId);
+        return ops.map((op) => ({
+          instanceId: op.instanceId,
+          nodeId: op.nodeId,
+          vendorId: op.vendorId,
+          capabilityId: op.capabilityId,
+          queuedAt: op.queuedAt,
+        }));
+      },
+      settleConnectorOp: async (loopId, instanceId) => {
+        try {
+          const settled = await this.settleLoopConnectorOp(
+            projectId,
+            loopId,
+            instanceId,
+          );
+          if (settled.ok) {
+            return { ok: true, message: settled.message, retryable: false };
+          }
+          const code = settled.code ?? "";
+          const retryable =
+            code === "auth_missing" ||
+            code === "unconfigured" ||
+            code === "timeout" ||
+            code === "transport_error" ||
+            code === "rate_limited";
+          const conflict =
+            code === "approval_drift" || code === "replay_detected";
+          return {
+            ok: false,
+            message: settled.message,
+            ...(settled.code ? { code: settled.code } : {}),
+            retryable,
+            conflict,
+          };
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          // Missing secret / no pending op → leave pending for manual retry.
+          return {
+            ok: false,
+            message,
+            retryable: true,
+          };
+        }
+      },
+    });
+    this.loopOfflineAutoSettleByProjectId.set(projectId, summary);
+    const banner = formatLoopOfflineAutoSettleBanner(summary);
+    if (banner) {
+      console.info(
+        `[projectos] loop offline auto-settle (${summary.trigger}): ${banner}`,
+      );
+    }
+    return summary;
+  }
+
+  /** Last auto-settle summary for the project (startup/reopen/manual); null if none. */
+  async getLastLoopOfflineAutoSettleSummary(
+    projectId: string,
+  ): Promise<
+    | import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+    | null
+  > {
+    this.requireLoadedWorkspace(projectId);
+    return this.loopOfflineAutoSettleByProjectId.get(projectId) ?? null;
+  }
+
+  /**
+   * Deferred startup/reopen recover+settle — mirrors interrupted agent-run
+   * recovery so workspace open is not blocked on drain/settle work.
+   *
+   * Under Vitest, deferred scheduling is off by default so enqueue→drain
+   * product-path tests are not raced; set PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE=1
+   * to exercise the openWorkspace hook in-process. Desktop / non-vitest always
+   * schedules. Manual recoverAndSettleLoopOfflineQueue remains available.
+   */
+  private scheduleLoopOfflineQueueAutoSettle(
+    projectId: string,
+    trigger: "startup" | "reopen",
+  ): void {
+    const vitest = Boolean(process.env.VITEST);
+    const forced = process.env.PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE === "1";
+    const disabled = process.env.PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE === "0";
+    if (disabled || (vitest && !forced)) {
+      return;
+    }
+    const run = () => {
+      void this.recoverAndSettleLoopOfflineQueue(projectId, { trigger }).catch(
+        (error) => {
+          console.warn(
+            "[projectos] deferred loop offline auto-settle failed",
+            error,
+          );
+        },
+      );
+    };
+    if (typeof setImmediate === "function") {
+      setImmediate(run);
+      return;
+    }
+    void Promise.resolve().then(run);
   }
 
   async restoreLoopInstanceFromCheckpoint(
@@ -13278,6 +13541,38 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     workspace: LoadedProjectOSWorkspace,
   ): DurableRunStateStore {
     return new DurableRunStateStore(workspace.projectOSRoot);
+  }
+
+  /**
+   * Reuse the bounded inspect/list/read/consult discovery path for Ask/Plan.
+   * File-scoped asks stay on symbol exploration only; global/node scopes walk the graph.
+   */
+  private async runComposerGraphDiscovery(
+    workspace: LoadedProjectOSWorkspace,
+    scope: { kind: string; nodeId?: string },
+    question: string,
+  ): Promise<string> {
+    if (scope.kind === "file") return "";
+    const seedNodeIds = scope.kind === "node" && scope.nodeId
+      ? [scope.nodeId]
+      : (await this.createGlobalPlanningContext(workspace, "en")).immediateNodes
+        ?.map((node) => node.id)
+        ?.slice(0, 8)
+      ?? workspace.graph.nodes.filter((node) => !node.parentId).map((node) => node.id).slice(0, 8);
+    if (seedNodeIds.length === 0) return "";
+    try {
+      const result = await runAskPlanGraphDiscovery({
+        graph: workspace.graph,
+        seedNodeIds,
+        question,
+        maxActions: 16,
+        host: graphDiscoveryHostFromAssembler((nodeId) =>
+          this.assembleNodeLocalContext(workspace, nodeId, "en")),
+      });
+      return askPlanDiscoveryMarkdown(result);
+    } catch {
+      return "";
+    }
   }
 
   private memoryStoreFor(

@@ -279,6 +279,8 @@ const PROJECTOS_IPC_SIGNATURES = {
   enqueueOfflineLoopEvent: ['string', 'string', 'record'],
   listOfflineLoopEventQueue: ['string'],
   drainOfflineLoopEventQueue: ['string', 'record'],
+  recoverAndSettleLoopOfflineQueue: ['string', 'record'],
+  getLastLoopOfflineAutoSettleSummary: ['string'],
   listPendingLoopConnectorOps: ['string', 'string'],
   settleLoopConnectorOp: ['string', 'string', 'string'],
   restoreLoopInstanceFromCheckpoint: ['string', 'string', 'string'],

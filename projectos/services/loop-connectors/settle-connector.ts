@@ -10,7 +10,7 @@ import {
   supabaseReadRows,
   supabaseWriteRows,
 } from "./adapters/batch3.js";
-import { assertCredentialAllowedByFreeze } from "../loop-run-binding.js";
+import { assertNodeCredentialAllowed } from "../loop-node-acl.js";
 import { feishuLarkSendMessage } from "./adapters/feishu-lark.js";
 import {
   gmailAttachmentsGet,
@@ -105,11 +105,12 @@ export async function settleConnectorOperation(
   const instance = doc.instances.find((item) => item.id === deps.instanceId);
   if (!instance) throw new Error(`Instance ${deps.instanceId} missing`);
 
-  // Consumption freeze: credential must be in RunBinding.permissionSet when present.
-  const freezeCred = assertCredentialAllowedByFreeze(
-    instance.runBinding,
-    pending.credentialRefId,
-  );
+  // Node-level ACL: credential must be in frozen RunBinding.permissionSet.
+  const freezeCred = assertNodeCredentialAllowed({
+    binding: instance.runBinding,
+    nodeId: pending.nodeId,
+    credentialRefId: pending.credentialRefId,
+  });
   if (!freezeCred.ok) {
     const blocked: LoopConnectorResult = {
       ok: false,

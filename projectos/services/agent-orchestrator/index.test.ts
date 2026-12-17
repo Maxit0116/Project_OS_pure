@@ -3373,7 +3373,7 @@ describe("AgentOrchestrator runtime executor dispatch", () => {
     await started;
     expect(state.diff).toBeUndefined();
     expect(state.run.status).toBe("cancelled");
-    expect(store.loadDecision(pending!.id)?.status).toBe("superseded");
+    expect(store.loadDecision(pending!.id)?.status).toBe("expired");
     expect(store.loadCheckpoint(`checkpoint_decision_wait_${runId}`)?.pendingDecisionIds).toEqual([]);
     expect(orchestrator.hasActiveDecisionWait(pending!.id)).toBe(false);
   });
@@ -5035,6 +5035,74 @@ describe("editing a file too large to send whole", () => {
     });
     expect(requests[2]?.systemPrompt).toContain("search_ambiguous");
     expect(state.run.status).toBe("awaiting_review");
+  });
+
+  it("applies multiple distant search/replace edits without shifting later offsets", async () => {
+    const lines: string[] = [];
+    for (let index = 0; index < 40; index += 1) {
+      lines.push(`import { helper${index} } from "./helpers/helper${index}";`);
+    }
+    lines.push("", "export class App extends React.Component<AppProps, AppState> {");
+    for (let index = 0; index < 2_400; index += 1) {
+      if (index === 200) {
+        lines.push(
+          "  private handleNearTop = () => {",
+          '    return "NEAR_TOP";',
+          "  };",
+          "",
+        );
+      }
+      if (index === 2_000) {
+        lines.push(
+          "  private handleNearBottom = () => {",
+          '    return "NEAR_BOTTOM";',
+          "  };",
+          "",
+        );
+      }
+      lines.push(
+        `  private handleThing${index} = (event: Event) => {`,
+        `    const value = helper${index % 40}(event, ${index});`,
+        `    this.setState({ counter${index}: value });`,
+        "  };",
+        "",
+      );
+    }
+    lines.push("}", "");
+    const content = lines.join("\n");
+    const multiEdit = JSON.stringify({
+      summary: "Update distant handlers",
+      path: "app/login/page.tsx",
+      edits: [
+        { search: '    return "NEAR_BOTTOM";', replace: '    return "NEAR_BOTTOM_EDITED";' },
+        { search: '    return "NEAR_TOP";', replace: '    return "NEAR_TOP_EDITED";' },
+      ],
+    });
+    const multiPlan = validFileEditPlanOutput({
+      objective: "Update near-top and near-bottom handlers",
+      targetDescription: "Two distant App handlers",
+      anchors: ["App.handleNearTop", "App.handleNearBottom"],
+    });
+    const { orchestrator, workspace, requests } = createModelOrchestrator(
+      multiEdit,
+      [],
+      sampleWorkspaceRoot,
+      [{ output: multiPlan }],
+    );
+    const state = orchestrator.createRun(workspace, refinement(), "feature_change", {
+      localContext: largeContext(workspace, content),
+    });
+
+    await orchestrator.startRun(workspace, state.run.runId, toolContext());
+
+    expect(state.run.status).toBe("awaiting_review");
+    expect(state.diff?.files[0]?.after).toContain('return "NEAR_TOP_EDITED";');
+    expect(state.diff?.files[0]?.after).toContain('return "NEAR_BOTTOM_EDITED";');
+    expect(state.diff?.files[0]?.after).not.toContain('return "NEAR_TOP";');
+    expect(state.diff?.files[0]?.after).not.toContain('return "NEAR_BOTTOM";');
+    const generate = requests[1];
+    expect(JSON.stringify(generate?.input)).toContain("NEAR_TOP");
+    expect(JSON.stringify(generate?.input)).toContain("NEAR_BOTTOM");
   });
 
   it("still sends a file that fits whole, and asks for the complete file as before", async () => {

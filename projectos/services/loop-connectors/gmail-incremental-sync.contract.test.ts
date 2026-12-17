@@ -6,7 +6,8 @@ import { createScriptedTransport } from "./http-transport.js";
 const oauthCred = {
   credentialId: "cred_gmail_1",
   vendorId: "gmail" as const,
-  kind: "oauth" as const,
+  scheme: "oauth_token_ref" as const,
+  label: "Gmail incremental sync (test)",
 };
 
 describe("gmailIncrementalSync (product sync ≠ helper-only)", () => {
