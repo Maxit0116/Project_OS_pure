@@ -3,7 +3,20 @@ import { z } from "zod";
 import { ExecutorSelectionSchema } from "./executor-selection.js";
 
 export const RunDecisionKindSchema = z.enum(["intent", "clarification", "scope_change", "budget"]);
-export const RunDecisionStatusSchema = z.enum(["pending", "resolved", "declined", "superseded"]);
+/**
+ * Product lifecycle by decisionId:
+ *   pending → submitting → resolved | expired
+ * `declined` remains an answered terminal (Stop) for API compatibility.
+ * `superseded` is accepted on read for older on-disk records; new invalidations write `expired`.
+ */
+export const RunDecisionStatusSchema = z.enum([
+  "pending",
+  "submitting",
+  "resolved",
+  "declined",
+  "expired",
+  "superseded",
+]);
 
 export const RunDecisionSchema = z.object({
   version: z.literal("0.1.0"),

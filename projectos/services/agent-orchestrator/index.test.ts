@@ -3373,7 +3373,7 @@ describe("AgentOrchestrator runtime executor dispatch", () => {
     await started;
     expect(state.diff).toBeUndefined();
     expect(state.run.status).toBe("cancelled");
-    expect(store.loadDecision(pending!.id)?.status).toBe("superseded");
+    expect(store.loadDecision(pending!.id)?.status).toBe("expired");
     expect(store.loadCheckpoint(`checkpoint_decision_wait_${runId}`)?.pendingDecisionIds).toEqual([]);
     expect(orchestrator.hasActiveDecisionWait(pending!.id)).toBe(false);
   });

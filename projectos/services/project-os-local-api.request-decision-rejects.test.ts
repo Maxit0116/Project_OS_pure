@@ -215,7 +215,7 @@ describe("ProjectOSLocalApi requestDecision rejection boundaries", () => {
       /timed out within the run budget|did not finish within the run's time budget|pipeline_budget|no files were written/i,
     );
     expect(state.diff).toBeUndefined();
-    expect(store.loadDecision(pending.id)?.status).toBe("superseded");
+    expect(store.loadDecision(pending.id)?.status).toBe("expired");
     expect(orchestrator.hasActiveDecisionWait(pending.id)).toBe(false);
     expect(store.loadCheckpoint(`checkpoint_decision_wait_${pending.rootRunId}`)?.pendingDecisionIds)
       .toEqual([]);
@@ -318,7 +318,7 @@ describe("ProjectOSLocalApi requestDecision rejection boundaries", () => {
     });
     await api.cancelAgentRun(pending.runId);
     await started;
-    expect(store.loadDecision(pending.id)?.status).toBe("superseded");
+    expect(store.loadDecision(pending.id)?.status).toBe("expired");
     expect(state.diff).toBeUndefined();
     expect(orchestrator.hasActiveDecisionWait(pending.id)).toBe(false);
     await expect(api.applyDiff(pending.runId)).rejects.toThrow();

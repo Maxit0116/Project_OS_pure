@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunDecision } from "../contracts/run-state.js";
 import { copySampleTree } from "../test-support/copy-sample.js";
 import { ProjectOSLocalApi } from "./project-os-local-api.js";
-import { copySampleTree } from "../test-support/copy-sample.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -100,8 +99,8 @@ describe("a question the agent put to the person", () => {
 
     internals.orchestrator.decisionPort!.supersede(decision.id);
 
-    expect((await api.listRunDecisions(project.projectId, "run_q"))[0]).toMatchObject({ status: "superseded" });
-    // A superseded question cannot be answered later.
+    expect((await api.listRunDecisions(project.projectId, "run_q"))[0]).toMatchObject({ status: "expired" });
+    // An expired question cannot be answered later.
     await expect(api.resolveRunDecision(project.projectId, decision.id, 2, { optionId: "option_1" })).rejects.toThrow(/cannot be answered again|no longer pending/iu);
   });
 });

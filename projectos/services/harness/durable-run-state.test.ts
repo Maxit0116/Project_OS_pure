@@ -52,20 +52,21 @@ function checkpoint(): RunCheckpoint {
 }
 
 describe("durable run state", () => {
-  it("persists decisions and rejects stale or repeated resolutions", () => {
+  it("persists decisions, allows identical re-resolve, and rejects conflicting answers", () => {
     const root = mkdtempSync(join(tmpdir(), "run-state-")); roots.push(root);
     const store = new DurableRunStateStore(join(root, ".projectos"));
     store.saveDecision(decision());
     expect(store.loadDecision("decision_1")?.status).toBe("pending");
     expect(store.resolveDecision("decision_1", 1, { optionId: "approve" }).status).toBe("resolved");
-    expect(() => store.resolveDecision("decision_1", 1, { optionId: "approve" })).toThrow(/stale|no longer/);
+    expect(store.resolveDecision("decision_1", 1, { optionId: "approve" }).status).toBe("resolved");
+    expect(() => store.resolveDecision("decision_1", 1, { optionId: "decline" })).toThrow(/no longer/);
   });
 
-  it("supersedes a pending decision without treating it as an authorizing answer", () => {
+  it("expires a pending decision without treating it as an authorizing answer", () => {
     const root = mkdtempSync(join(tmpdir(), "run-state-")); roots.push(root);
     const store = new DurableRunStateStore(join(root, ".projectos"));
     store.saveDecision(decision());
-    expect(store.supersedeDecision("decision_1")?.status).toBe("superseded");
+    expect(store.supersedeDecision("decision_1")?.status).toBe("expired");
     expect(() => store.resolveDecision("decision_1", 2, { optionId: "approve" }))
       .toThrow(/no longer pending/);
   });
