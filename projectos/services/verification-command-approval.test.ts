@@ -88,4 +88,45 @@ describe("VerificationCommandApprovalService", () => {
     });
     expect(new InMemoryVerificationCommandApprovalStore().durable).toBe(false);
   });
+
+  it("treats the subdirectory cwd as part of the approved command set", async () => {
+    const service = new VerificationCommandApprovalService(
+      new InMemoryVerificationCommandApprovalStore(),
+    );
+    const withBackend = {
+      projectId: "project-a",
+      canonicalWorkspaceRoot: "/workspaces/project-a",
+      commands: [{
+        command: "python3",
+        args: ["-m", "pytest"],
+        timeoutMs: 300_000,
+        cwd: "backend",
+      }],
+    };
+    const pending = await service.inspect(withBackend);
+    expect(pending.status).toBe("approval_required");
+    if (pending.status !== "approval_required") {
+      throw new Error("Expected verification approval to be required");
+    }
+    await service.approve({
+      ...withBackend,
+      commandSetHash: pending.commandSetHash,
+    });
+    await expect(service.inspect(withBackend)).resolves.toMatchObject({
+      status: "approved",
+    });
+    await expect(service.inspect({
+      ...withBackend,
+      commands: [{ command: "python3", args: ["-m", "pytest"], timeoutMs: 300_000 }],
+    })).resolves.toMatchObject({ status: "approval_required" });
+    await expect(service.inspect({
+      ...withBackend,
+      commands: [{
+        command: "python3",
+        args: ["-m", "pytest"],
+        timeoutMs: 300_000,
+        cwd: "frontend",
+      }],
+    })).resolves.toMatchObject({ status: "approval_required" });
+  });
 });

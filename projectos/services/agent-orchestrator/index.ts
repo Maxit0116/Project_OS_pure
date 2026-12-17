@@ -72,6 +72,10 @@ import { computeLocalContextBundleHash } from "../local-context-assembler.js";
 import { editableCandidates, oversizeNote, type OversizeFile } from "./oversize-files.js";
 import { calleeDefinitions, type DefinitionExcerpt } from "./callee-signatures.js";
 import {
+  ExactEditError,
+  materializeExactEdits,
+} from "./exact-edits.js";
+import {
   diffForModel,
   editView,
   localContextForModel,
@@ -9192,6 +9196,20 @@ export class AgentOrchestrator {
     }
     if (parsed.kind === "search_replace") {
       this.assertModelPathWithinScope(state.run.runId, parsed.value.path, selectedPath);
+      let after: string;
+      try {
+        after = materializeExactEdits(
+          selectedSnapshot,
+          parsed.value.edits,
+          resultByteLimit,
+          CREATE_FILE_MAX_BYTES,
+        );
+      } catch (error) {
+        if (error instanceof ExactEditError) {
+          throw new ModelGeneratedDiffError(error.category);
+        }
+        throw error;
+      }
       proposedDiff = GeneratedDiffSchema.parse({
         runId: state.run.runId,
         summary: parsed.value.summary,
@@ -9199,7 +9217,7 @@ export class AgentOrchestrator {
           path: selectedPath,
           changeType: "modify",
           before: selectedSnapshot,
-          after: materializeExactEdits(selectedSnapshot, parsed.value.edits, resultByteLimit),
+          after,
         }],
       });
     } else {
@@ -11514,46 +11532,6 @@ function scanBalancedJsonObjects(input: string): string[] {
     }
   }
   return objects;
-}
-
-function materializeExactEdits(
-  original: string,
-  edits: Array<{ search: string; replace: string }>,
-  resultByteLimit = CREATE_FILE_MAX_BYTES,
-): string {
-  const replacementBytes = edits.reduce(
-    (total, edit) => total + new TextEncoder().encode(edit.replace).byteLength,
-    0,
-  );
-  if (replacementBytes > CREATE_FILE_MAX_BYTES) {
-    throw new ModelGeneratedDiffError("output_too_large");
-  }
-  const spans = edits.map((edit) => {
-    const start = original.indexOf(edit.search);
-    if (start < 0) {
-      throw new ModelGeneratedDiffError("search_absent");
-    }
-    if (original.indexOf(edit.search, start + 1) >= 0) {
-      throw new ModelGeneratedDiffError("search_ambiguous");
-    }
-    return { ...edit, start, end: start + edit.search.length };
-  }).sort((left, right) => left.start - right.start);
-
-  for (let index = 1; index < spans.length; index += 1) {
-    if (spans[index]!.start < spans[index - 1]!.end) {
-      throw new ModelGeneratedDiffError("overlapping_edits");
-    }
-  }
-
-  let result = original;
-  for (const span of [...spans].sort((left, right) => right.start - left.start)) {
-    result = `${result.slice(0, span.start)}${span.replace}${result.slice(span.end)}`;
-  }
-  if (result === original) {
-    throw new ModelGeneratedDiffError("no_effect");
-  }
-  assertBoundedModifyOutput(result, resultByteLimit);
-  return result;
 }
 
 function assertBoundedModifyOutput(value: string, byteLimit = CREATE_FILE_MAX_BYTES): void {
