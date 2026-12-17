@@ -70,11 +70,16 @@ import {
   invokeOfflineConnector,
 } from "./loop-connector-offline.js";
 import {
+  assertNodeCredentialAllowed,
+  assertNodeHighRiskHitl,
+} from "./loop-node-acl.js";
+import {
   assertCodeDigestComplete,
-  assertCredentialAllowedByFreeze,
   assertLaunchContextForBinding,
   buildRunBindingSnapshot,
 } from "./loop-run-binding.js";
+import { getConnectorVendor } from "./loop-connectors/catalog.js";
+import type { LoopConnectorVendorId } from "./loop-connectors/types.js";
 import { preflightLoopRunStart } from "./loop-run-preflight.js";
 import {
   architectureOf,
@@ -1517,12 +1522,47 @@ function stepActionNode(
           ? (node as { credentialRefId?: string }).credentialRefId
           : undefined;
 
-    const freezeCred = assertCredentialAllowedByFreeze(
-      next.runBinding,
+    const freezeCred = assertNodeCredentialAllowed({
+      binding: next.runBinding,
+      nodeId: node.id,
       credentialRefId,
-    );
+    });
     if (!freezeCred.ok) {
       return failNode(doc, next, node.id, freezeCred.reason, { spec });
+    }
+
+    const vendorMeta = getConnectorVendor(
+      arch.actionIntegration as LoopConnectorVendorId,
+    );
+    const capabilityMeta = vendorMeta?.capabilities.find(
+      (item) => item.id === capabilityId,
+    );
+    if (capabilityMeta) {
+      const hitlGate = assertNodeHighRiskHitl({
+        binding: next.runBinding,
+        nodeId: node.id,
+        risk: capabilityMeta.risk,
+        ...(vendorMeta?.highRiskDefaultOff !== undefined
+          ? { vendorHighRiskDefaultOff: vendorMeta.highRiskDefaultOff }
+          : {}),
+        hasLiveHitlApproval: hasApproval,
+      });
+      if (!hitlGate.ok) {
+        next = pushEvent(
+          {
+            ...next,
+            status: "awaiting_hitl",
+            hitlQuestionIds: [`human_approval_${node.id}`],
+            pendingActionPayload: approvedPayload ?? defaultPayload,
+          },
+          {
+            type: "awaiting_hitl",
+            nodeId: node.id,
+            message: hitlGate.reason,
+          },
+        );
+        return replaceInstance(doc, next);
+      }
     }
 
     if (execution?.executeConnectorOperation) {

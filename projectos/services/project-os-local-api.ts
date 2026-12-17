@@ -1508,8 +1508,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       // large history dirs were keeping the welcome screen stuck on loading.
       this.scheduleInterruptedAgentRunRecovery(workspace.projectOSRoot);
     }
+    const reopen = this.workspacesByProjectId.has(projectId);
     if (this.workspacesByProjectId.size > 0) {
-      if (this.workspacesByProjectId.has(projectId)) {
+      if (reopen) {
         this.clearProjectExecutionState(projectId);
       }
     }
@@ -1518,6 +1519,16 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       projectId,
       new ScenarioRegistry(workspace),
     );
+
+    // Loops offline queue + pending connector auto-recover/settle (bounded,
+    // idempotent). Deferred so openWorkspace stays fast; manual Recover/Settle
+    // LocalApi methods remain available. Summary is queryable for UI banners.
+    if (!workspace.workspaceRoot.startsWith("mock://")) {
+      this.scheduleLoopOfflineQueueAutoSettle(
+        projectId,
+        reopen ? "reopen" : "startup",
+      );
+    }
 
     // TTFT: return heuristic/bootstrap graph immediately; AI scan upgrades in background.
     if (
@@ -8946,6 +8957,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     | ((credentialRefId: string) => string | null)
     | undefined;
 
+  /** Last startup/reopen/manual offline auto-settle summary per project (UI poll). */
+  private readonly loopOfflineAutoSettleByProjectId = new Map<
+    string,
+    import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+  >();
+
   /** Test/loopback: inject SaaS connector HTTP transport (no live OAuth). */
   replaceLoopConnectorTransportForTests(
     transport:
@@ -10308,6 +10325,178 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       failed: result.failed.length,
       queuedRemaining: listQueuedOfflineLoopEvents(workspace.workspaceRoot).length,
     };
+  }
+
+  /**
+   * Startup/reopen/manual: recover + drain offline events and optionally settle
+   * pending connector ops (loopback only). Returns a summary payload so the UI
+   * can stay silent on full success and surface "X settled, Y pending" with
+   * per-item retry/skip details otherwise. Manual drain/settle methods remain.
+   */
+  async recoverAndSettleLoopOfflineQueue(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      /** Override trigger label (default manual). */
+      trigger?: "startup" | "reopen" | "manual";
+      /**
+       * Force connector settle attempts even without DI transport/secret.
+       * Default: only when transport override or secret resolver is present.
+       */
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<
+    import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const {
+      recoverAndSettleLoopOfflineQueue,
+      formatLoopOfflineAutoSettleBanner,
+    } = await import("./loop-offline-queue-auto-settle.js");
+    const { listLoopGraphHeads } = await import("./loop-graph-service.js");
+    const { startLoopInstanceFromEvent } = await import(
+      "./loop-runtime-service.js"
+    );
+    const attemptConnectorSettle =
+      options?.forceConnectorSettle === true ||
+      Boolean(
+        this.loopConnectorTransportOverride || this.loopConnectorSecretResolver,
+      );
+    const summary = await recoverAndSettleLoopOfflineQueue({
+      workspaceRoot: workspace.workspaceRoot,
+      trigger: options?.trigger ?? "manual",
+      ...(options?.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
+      ...(options?.maxConnectorSettles !== undefined
+        ? { maxConnectorSettles: options.maxConnectorSettles }
+        : {}),
+      ...(options?.maxEventDrainPasses !== undefined
+        ? { maxEventDrainPasses: options.maxEventDrainPasses }
+        : {}),
+      attemptConnectorSettle,
+      startFromEvent: (ev) => {
+        const started = startLoopInstanceFromEvent(
+          workspace.workspaceRoot,
+          ev.loopId,
+          {
+            eventId: ev.eventId,
+            eventType: ev.eventType,
+            ...(ev.payload ? { payload: ev.payload } : {}),
+          },
+          {
+            execution: this.loopHooksFor(workspace, ev.loopId),
+            projectId,
+            requirePreflight: true,
+          },
+        );
+        const instance = started.instances[started.instances.length - 1];
+        return instance?.id ? { instanceId: instance.id } : {};
+      },
+      listLoopIds: () => listLoopGraphHeads(workspace.workspaceRoot).map((h) => h.id),
+      listPendingConnectorOps: async (loopId) => {
+        const ops = await this.listPendingLoopConnectorOps(projectId, loopId);
+        return ops.map((op) => ({
+          instanceId: op.instanceId,
+          nodeId: op.nodeId,
+          vendorId: op.vendorId,
+          capabilityId: op.capabilityId,
+          queuedAt: op.queuedAt,
+        }));
+      },
+      settleConnectorOp: async (loopId, instanceId) => {
+        try {
+          const settled = await this.settleLoopConnectorOp(
+            projectId,
+            loopId,
+            instanceId,
+          );
+          if (settled.ok) {
+            return { ok: true, message: settled.message, retryable: false };
+          }
+          const code = settled.code ?? "";
+          const retryable =
+            code === "auth_missing" ||
+            code === "unconfigured" ||
+            code === "timeout" ||
+            code === "transport_error" ||
+            code === "rate_limited";
+          const conflict =
+            code === "approval_drift" || code === "replay_detected";
+          return {
+            ok: false,
+            message: settled.message,
+            ...(settled.code ? { code: settled.code } : {}),
+            retryable,
+            conflict,
+          };
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          // Missing secret / no pending op → leave pending for manual retry.
+          return {
+            ok: false,
+            message,
+            retryable: true,
+          };
+        }
+      },
+    });
+    this.loopOfflineAutoSettleByProjectId.set(projectId, summary);
+    const banner = formatLoopOfflineAutoSettleBanner(summary);
+    if (banner) {
+      console.info(
+        `[projectos] loop offline auto-settle (${summary.trigger}): ${banner}`,
+      );
+    }
+    return summary;
+  }
+
+  /** Last auto-settle summary for the project (startup/reopen/manual); null if none. */
+  async getLastLoopOfflineAutoSettleSummary(
+    projectId: string,
+  ): Promise<
+    | import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+    | null
+  > {
+    this.requireLoadedWorkspace(projectId);
+    return this.loopOfflineAutoSettleByProjectId.get(projectId) ?? null;
+  }
+
+  /**
+   * Deferred startup/reopen recover+settle — mirrors interrupted agent-run
+   * recovery so workspace open is not blocked on drain/settle work.
+   *
+   * Under Vitest, deferred scheduling is off by default so enqueue→drain
+   * product-path tests are not raced; set PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE=1
+   * to exercise the openWorkspace hook in-process. Desktop / non-vitest always
+   * schedules. Manual recoverAndSettleLoopOfflineQueue remains available.
+   */
+  private scheduleLoopOfflineQueueAutoSettle(
+    projectId: string,
+    trigger: "startup" | "reopen",
+  ): void {
+    const vitest = Boolean(process.env.VITEST);
+    const forced = process.env.PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE === "1";
+    const disabled = process.env.PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE === "0";
+    if (disabled || (vitest && !forced)) {
+      return;
+    }
+    const run = () => {
+      void this.recoverAndSettleLoopOfflineQueue(projectId, { trigger }).catch(
+        (error) => {
+          console.warn(
+            "[projectos] deferred loop offline auto-settle failed",
+            error,
+          );
+        },
+      );
+    };
+    if (typeof setImmediate === "function") {
+      setImmediate(run);
+      return;
+    }
+    void Promise.resolve().then(run);
   }
 
   async restoreLoopInstanceFromCheckpoint(
