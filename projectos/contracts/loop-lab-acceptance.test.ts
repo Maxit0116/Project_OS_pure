@@ -4,6 +4,10 @@ import { collectUpstreamAgentAcceptance } from "./loop-lab-acceptance.js";
 import type { LoopSpec } from "./loop-graph.js";
 
 function spec(partial: Partial<LoopSpec> & Pick<LoopSpec, "nodes" | "edges">): LoopSpec {
+  const {
+    createdAt = "2026-01-01T00:00:00.000Z",
+    ...rest
+  } = partial;
   return {
     version: "1",
     graphRevision: 1,
@@ -15,7 +19,8 @@ function spec(partial: Partial<LoopSpec> & Pick<LoopSpec, "nodes" | "edges">): L
     openQuestions: [],
     assumptions: [],
     cycleGates: [],
-    ...partial,
+    createdAt,
+    ...rest,
   };
 }
 

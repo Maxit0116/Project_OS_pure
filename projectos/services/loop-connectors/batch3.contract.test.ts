@@ -135,7 +135,7 @@ describe("Batch3 adapters loopback", () => {
         },
       },
     ]);
-    let doc: LoopGraphDocument = {
+    let doc = {
       id: "loop_b3",
       title: "Batch3",
       createdAt: new Date().toISOString(),
@@ -147,6 +147,7 @@ describe("Batch3 adapters loopback", () => {
           id: "inst_1",
           specVersion: "v1",
           status: "running",
+          cursorNodeId: null,
           startedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
           round: 0,
@@ -166,7 +167,7 @@ describe("Batch3 adapters loopback", () => {
           },
         },
       ],
-    };
+    } as unknown as LoopGraphDocument;
     const settled = await settleConnectorOperation(
       {
         nodeId: "n_sb",

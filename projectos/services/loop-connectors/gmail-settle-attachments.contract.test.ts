@@ -35,6 +35,7 @@ function baseDoc(): LoopGraphDocument {
         id: "inst_gm",
         specVersion: "v1",
         status: "running",
+        cursorNodeId: null,
         startedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
         round: 0,
@@ -43,7 +44,7 @@ function baseDoc(): LoopGraphDocument {
         runBinding: freezeBinding(["cred_gmail"]),
       },
     ],
-  };
+  } as unknown as LoopGraphDocument;
 }
 
 describe("gmail attachments_get settle product path", () => {

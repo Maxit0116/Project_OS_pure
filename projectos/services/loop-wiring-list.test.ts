@@ -20,24 +20,38 @@ function nextId(prefix: string): string {
 
 function agentDraft(skillCount: number) {
   seq = 0;
-  const nodes = [
+  const nodes: Array<{
+    id: string;
+    title: string;
+    prompt: string;
+    type: "agent" | "config";
+    position: { x: number; y: number };
+    satelliteKind?: "skill";
+    configRef?: { skillId: string };
+  }> = [
     {
       id: "agent_1",
       title: "Coder",
       prompt: "Ship",
-      type: "agent" as const,
+      type: "agent",
       position: { x: 100, y: 80 },
     },
   ];
-  const edges = [];
+  const edges: Array<{
+    id: string;
+    source: string;
+    target: string;
+    kind: "provides";
+    configPort: "skill";
+  }> = [];
   for (let i = 0; i < skillCount; i += 1) {
     const id = `sat_skill_${i}`;
     nodes.push({
       id,
       title: `Skill · s${i}`,
       prompt: "",
-      type: "config" as const,
-      satelliteKind: "skill" as const,
+      type: "config",
+      satelliteKind: "skill",
       configRef: { skillId: `skill_${i}` },
       position: { x: 120 + i * 40, y: 220 },
     });
@@ -45,8 +59,8 @@ function agentDraft(skillCount: number) {
       id: `e_skill_${i}`,
       source: id,
       target: "agent_1",
-      kind: "provides" as const,
-      configPort: "skill" as const,
+      kind: "provides",
+      configPort: "skill",
     });
   }
   return IntentGraphSchema.parse({

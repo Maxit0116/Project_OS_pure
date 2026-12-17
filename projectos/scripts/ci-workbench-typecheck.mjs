@@ -2,17 +2,8 @@
 /**
  * Workbench typecheck gate for Graph CI.
  *
- * On clean `graph` (tip verified 2026-11-30), `npm run typecheck` in
- * projectos/workbench fails with exactly 11 errors, all in:
- *   - src/components/LoopGraph/LoopGraphOverlay.tsx (7)
- *   - src/state/loopGraphStore.ts (4 duplicate-identifier)
- *
- * This script runs that typecheck and fails the job only when:
- *   - tsc exits 0 unexpectedly (baseline cleared — update the allowlist), or
- *   - any error appears outside the allowlisted files, or
- *   - an allowlisted file reports a different TS error code than recorded.
- *
- * It does NOT silently swallow new product type errors.
+ * Expects a clean `npx tsc --noEmit` in projectos/workbench (no allowlisted
+ * LoopGraph / loopGraphStore baseline). Fails on any reported error.
  */
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -20,13 +11,6 @@ import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const workbenchRoot = join(here, '..', 'workbench')
-
-/** @type {ReadonlyArray<{ file: string; code: string }>} */
-const ALLOWED = [
-  { file: 'src/components/LoopGraph/LoopGraphOverlay.tsx', code: 'TS2345' },
-  { file: 'src/components/LoopGraph/LoopGraphOverlay.tsx', code: 'TS18048' },
-  { file: 'src/state/loopGraphStore.ts', code: 'TS2300' },
-]
 
 const result = spawnSync('npx', ['tsc', '--noEmit'], {
   cwd: workbenchRoot,
@@ -45,13 +29,9 @@ for (const line of lines) {
   errors.push({ file: match[1].replace(/\\/g, '/'), code: match[2], line })
 }
 
-if (result.status === 0) {
-  if (errors.length === 0) {
-    console.log(
-      'Workbench typecheck is clean. Remove the LoopGraph / loopGraphStore allowlist from scripts/ci-workbench-typecheck.mjs.',
-    )
-    process.exit(0)
-  }
+if (result.status === 0 && errors.length === 0) {
+  console.log('Workbench typecheck is clean (zero errors).')
+  process.exit(0)
 }
 
 if (errors.length === 0) {
@@ -60,32 +40,8 @@ if (errors.length === 0) {
   process.exit(1)
 }
 
-const unexpected = []
+console.error(`Workbench typecheck: ${errors.length} error(s) reported.`)
 for (const error of errors) {
-  const allowed = ALLOWED.some(
-    (entry) => entry.file === error.file && entry.code === error.code,
-  )
-  if (!allowed) unexpected.push(error)
+  console.error(`  ${error.line}`)
 }
-
-console.log(`Workbench typecheck: ${errors.length} error(s) reported.`)
-for (const error of errors) {
-  const tag = ALLOWED.some(
-    (entry) => entry.file === error.file && entry.code === error.code,
-  )
-    ? 'allowed'
-    : 'NEW'
-  console.log(`  [${tag}] ${error.line}`)
-}
-
-if (unexpected.length > 0) {
-  console.error(
-    `\nFailing: ${unexpected.length} error(s) outside the LoopGraph / loopGraphStore allowlist.`,
-  )
-  process.exit(1)
-}
-
-console.log(
-  'Only allowlisted LoopGraph / loopGraphStore errors remain (pre-existing on graph).',
-)
-process.exit(0)
+process.exit(1)

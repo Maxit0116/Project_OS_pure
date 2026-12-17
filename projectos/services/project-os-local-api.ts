@@ -1065,6 +1065,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     string,
     LoadedProjectOSWorkspace
   >();
+  /**
+   * Deferred S-1 interrupt reconcile per `.projectos` root. openWorkspace schedules
+   * it so large agent-runs dirs do not block welcome→ready; disk event/status reads
+   * await the same promise so status and events stay consistent.
+   */
+  private readonly interruptedRecoveryByRoot = new Map<string, Promise<void>>();
   private readonly registriesByProjectId = new Map<string, ScenarioRegistry>();
   private readonly registeredRunsByRunId = new Map<string, RegisteredScenarioRun>();
   private readonly refinementsById = new Map<string, StoredRefinement>();
@@ -1384,64 +1390,84 @@ export class ProjectOSLocalApi implements ProjectOSApi {
    * Startup reconcile of unfinished agent-runs. Scheduled after open returns so
    * large `.projectos/agent-runs` directories do not block the welcome → ready
    * transition. Safe to run after the workspace is registered.
+   * Callers that read disk run events/status must await
+   * {@link ensureInterruptedAgentRunsReconciled} so they do not observe
+   * `interrupted` status without a durable `run_interrupted` event yet.
    */
   private scheduleInterruptedAgentRunRecovery(projectOSRoot: string): void {
-    const run = () => {
-      try {
-        const recoveredRuns = reconcileInterruptedAgentRuns(projectOSRoot);
-        let legacyTerminalCount = 0;
-        for (const note of recoveredRuns) {
-          if (
-            !note.corruptLines?.length &&
-            !note.legacyNormalizedLines?.length &&
-            !note.snapshotUpdateFailed
-          ) {
-            continue;
+    if (this.interruptedRecoveryByRoot.has(projectOSRoot)) return;
+    const promise = new Promise<void>((resolve) => {
+      const run = () => {
+        try {
+          const recoveredRuns = reconcileInterruptedAgentRuns(projectOSRoot);
+          let legacyTerminalCount = 0;
+          for (const note of recoveredRuns) {
+            if (
+              !note.corruptLines?.length &&
+              !note.legacyNormalizedLines?.length &&
+              !note.snapshotUpdateFailed
+            ) {
+              continue;
+            }
+            if (note.corruptLines?.length || note.snapshotUpdateFailed) {
+              console.warn(
+                "[projectos] agent run recovery skipped unreadable log lines",
+                {
+                  runId: note.runId,
+                  lines: note.corruptLines ?? [],
+                  snapshotUpdateFailed: note.snapshotUpdateFailed === true,
+                  alreadyTerminal: note.alreadyTerminal === true,
+                },
+              );
+            }
+            if (
+              note.legacyNormalizedLines?.length &&
+              note.alreadyTerminal &&
+              !note.corruptLines?.length
+            ) {
+              legacyTerminalCount += 1;
+              continue;
+            }
+            if (note.legacyNormalizedLines?.length) {
+              console.info(
+                "[projectos] agent run recovery kept legacy model_request lines",
+                {
+                  runId: note.runId,
+                  lines: note.legacyNormalizedLines,
+                  alreadyTerminal: note.alreadyTerminal === true,
+                },
+              );
+            }
           }
-          if (note.corruptLines?.length || note.snapshotUpdateFailed) {
-            console.warn(
-              "[projectos] agent run recovery skipped unreadable log lines",
-              {
-                runId: note.runId,
-                lines: note.corruptLines ?? [],
-                snapshotUpdateFailed: note.snapshotUpdateFailed === true,
-                alreadyTerminal: note.alreadyTerminal === true,
-              },
-            );
-          }
-          if (
-            note.legacyNormalizedLines?.length &&
-            note.alreadyTerminal &&
-            !note.corruptLines?.length
-          ) {
-            legacyTerminalCount += 1;
-            continue;
-          }
-          if (note.legacyNormalizedLines?.length) {
+          if (legacyTerminalCount > 0) {
             console.info(
-              "[projectos] agent run recovery kept legacy model_request lines",
-              {
-                runId: note.runId,
-                lines: note.legacyNormalizedLines,
-                alreadyTerminal: note.alreadyTerminal === true,
-              },
+              `[projectos] agent run recovery: ${legacyTerminalCount} terminal log(s) kept legacy model_request lines`,
             );
           }
+        } catch (error) {
+          console.warn("[projectos] deferred agent run recovery failed", error);
+        } finally {
+          resolve();
         }
-        if (legacyTerminalCount > 0) {
-          console.info(
-            `[projectos] agent run recovery: ${legacyTerminalCount} terminal log(s) kept legacy model_request lines`,
-          );
-        }
-      } catch (error) {
-        console.warn("[projectos] deferred agent run recovery failed", error);
+      };
+      if (typeof setImmediate === "function") {
+        setImmediate(run);
+        return;
       }
-    };
-    if (typeof setImmediate === "function") {
-      setImmediate(run);
+      void Promise.resolve().then(run);
+    });
+    this.interruptedRecoveryByRoot.set(projectOSRoot, promise);
+  }
+
+  /** Wait for deferred S-1 interrupt reconcile (no-op when none is pending). */
+  private async ensureInterruptedAgentRunsReconciled(
+    projectOSRoot?: string,
+  ): Promise<void> {
+    if (projectOSRoot) {
+      await this.interruptedRecoveryByRoot.get(projectOSRoot);
       return;
     }
-    void Promise.resolve().then(run);
+    await Promise.all(this.interruptedRecoveryByRoot.values());
   }
 
   async openWorkspace(path: string): Promise<ProjectOSProject> {
@@ -5530,6 +5556,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       return cloneJson(registeredRun.run);
     }
 
+    await this.ensureInterruptedAgentRunsReconciled();
     const disk = this.loadDiskRun(runId);
     if (disk?.run) return cloneJson(disk.run);
     if (disk?.snapshotCorrupt) {
@@ -5661,6 +5688,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       return cloneJson(registeredRun.events);
     }
 
+    await this.ensureInterruptedAgentRunsReconciled();
     const disk = this.loadDiskRun(runId);
     if (disk) return cloneJson(disk.log.events);
     throw new ProjectOSError(
