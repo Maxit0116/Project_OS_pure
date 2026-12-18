@@ -72,6 +72,8 @@ interface DiagramGraphStore {
   previewCache: Record<string, DiagramPreviewEntry>
   composerDraft: string
   typeHint: DiagramVisualTypeHint
+  /** When true and a diagram is selected, submit refines the current diagram incrementally. */
+  refineMode: boolean
   /** diagram = architecture HTML; wireframe = Screen Pack hosted in this overlay */
   surfaceMode: DiagramSurfaceMode
   composerSheet: DiagramComposerSheet
@@ -84,13 +86,16 @@ interface DiagramGraphStore {
   notesSaving: boolean
   error: string | null
   skillStatus: DiagramSkillPackStatus | null
-  /** Always true after ensure — unified Project OS style is auto-applied. */
+  /** True when DEV sample mode is currently driving this store. */
+  sampleMode: boolean
   styleChosen: boolean
   pendingSummary: DiagramPendingSummary | null
   regenerateConfirm: DiagramRegenerateConfirm | null
 
   setComposerDraft: (value: string) => void
   setTypeHint: (hint: DiagramVisualTypeHint) => void
+  setRefineMode: (enabled: boolean) => void
+  toggleRefineMode: () => void
   setSurfaceMode: (mode: DiagramSurfaceMode) => void
   enterWireframeMode: () => void
   toggleComposerSheet: (sheet: Exclude<DiagramComposerSheet, 'none'>) => void
@@ -98,7 +103,10 @@ interface DiagramGraphStore {
   clearPendingSummary: () => void
   beginNewDiagram: () => void
   presentArtifact: (artifact: DiagramArtifact, source?: 'overlay' | 'chat') => void
-  selectArtifact: (id: string) => Promise<void>
+  selectArtifact: (
+    id: string,
+    opts?: { preserveComposerSheet?: boolean },
+  ) => Promise<void>
   /** Prefetch HTML+notes into previewCache without changing the current selection. */
   warmupArtifact: (id: string) => Promise<void>
   deleteArtifact: (id: string) => Promise<boolean>
@@ -141,6 +149,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   previewCache: {},
   composerDraft: '',
   typeHint: 'auto',
+  refineMode: false,
   surfaceMode: 'diagram',
   composerSheet: 'none',
   busy: false,
@@ -149,11 +158,14 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   notesSaving: false,
   error: null,
   skillStatus: null,
+  sampleMode: false,
   styleChosen: false,
   pendingSummary: null,
   regenerateConfirm: null,
 
   setComposerDraft: (value) => set({ composerDraft: value }),
+  setRefineMode: (enabled) => set({ refineMode: enabled }),
+  toggleRefineMode: () => set((state) => ({ refineMode: !state.refineMode })),
   setTypeHint: (hint) =>
     set((state) => {
       const surfaceMode = hint === 'ui-wireframe' ? 'wireframe' : 'diagram'
@@ -196,6 +208,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       currentHtml: null,
       currentNotes: null,
       composerDraft: '',
+      refineMode: false,
       error: null,
       composerSheet: 'none',
       regenerateConfirm: null,
@@ -227,23 +240,24 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
     useChatSessionStore.getState().setDiagramGraphOpen(true)
   },
 
-  selectArtifact: async (id) => {
-    const { useDiagramGraphSampleStore } = await import(
-      '../components/DiagramGraph/sample/diagramGraphSampleStore'
-    )
-    const sampleOn = useDiagramGraphSampleStore.getState().enabled
+  selectArtifact: async (id, opts) => {
     const cached = get().previewCache[id]
+    const nextSheet = opts?.preserveComposerSheet ? get().composerSheet : 'details'
     if (cached) {
       set({
         currentArtifactId: id,
         currentHtml: cached.html,
         currentNotes: cached.notes,
         error: null,
-        composerSheet: 'details',
+        composerSheet: nextSheet,
       })
-      if (sampleOn) return
+      if (get().sampleMode) return
     }
-    if (sampleOn) return
+    if (get().sampleMode) return
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    if (useDiagramGraphSampleStore.getState().enabled) return
     const { client, project } = useWorkbenchStore.getState()
     if (!client || !project) return
     try {
@@ -262,7 +276,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
           item.id === artifact.id ? metaFromArtifact({ ...artifact, notes }) : item,
         ),
         error: null,
-        composerSheet: 'details',
+        composerSheet: opts?.preserveComposerSheet ? get().composerSheet : 'details',
       })
     } catch (error) {
       set({ error: error instanceof Error ? error.message : String(error) })
@@ -483,14 +497,31 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       await get().ensureSkill()
       if (get().generateEpoch !== epoch) return null
       const sessionId = useChatSessionStore.getState().activeSessionId
+      const recentMessages = useWorkbenchStore
+        .getState()
+        .messages.filter((m) => (m.role === 'user' || m.role === 'assistant') && m.content.trim())
+        .slice(-6)
+        .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content.trim().slice(0, 400)}`)
+      const recentConversation =
+        recentMessages.length > 0
+          ? `Recent chat context:\n${recentMessages.join('\n')}`.slice(0, 2_400)
+          : ''
+      const baseDiagramId =
+        source === 'overlay' && get().refineMode && get().currentArtifactId
+          ? get().currentArtifactId
+          : null
       const artifact = await client.generateDiagram(project.projectId, {
         prompt: draft,
         diagramTypeHint: get().typeHint === 'ui-wireframe' ? 'auto' : get().typeHint,
         sourceSessionId: sessionId,
+        ...(baseDiagramId ? { baseDiagramId } : {}),
         contextNotes: [
           `Project: ${project.displayName || project.projectId}`,
           `Root: ${project.workspaceRoot}`,
-        ].join('\n'),
+          recentConversation,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
       })
       if (get().generateEpoch !== epoch) return null
       set({ composerDraft: '', busy: false, composerSheet: 'details', styleChosen: true })
@@ -648,6 +679,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       previewCache: {},
       composerDraft: '',
       typeHint: 'auto',
+      refineMode: false,
       surfaceMode: 'diagram',
       composerSheet: 'none',
       busy: false,
@@ -656,6 +688,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       notesSaving: false,
       error: null,
       skillStatus: null,
+      sampleMode: false,
       styleChosen: false,
       pendingSummary: null,
       regenerateConfirm: null,

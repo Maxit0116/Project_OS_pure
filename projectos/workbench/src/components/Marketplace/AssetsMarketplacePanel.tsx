@@ -548,8 +548,6 @@ export default function AssetsMarketplacePanel() {
 
   return (
     <div className={styles.root}>
-      <p className={styles.notice}>{ts('chat.marketplace.assetsIntro')}</p>
-
       <div className={styles.sectionHeader}>
         <h3 className={styles.sectionTitle}>
           {ts('chat.marketplace.assetsKitsSection')}

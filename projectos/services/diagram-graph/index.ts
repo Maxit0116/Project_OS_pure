@@ -1,6 +1,7 @@
 export {
   ensureDiagramDesignSkillPack,
   getDiagramSkillPackStatus,
+  UPSTREAM_DIAGRAM_DESIGN_PINNED_REF,
   writeMinimalDiagramSkillPack,
 } from "./ensure-skill-pack.js";
 export {
@@ -19,15 +20,22 @@ export {
   writeDiagramNotes,
 } from "./diagram-store.js";
 export {
+  reskinUpstreamDiagramHtml,
   UNIFIED_DIAGRAM_STYLE_GUIDE,
   UNIFIED_DIAGRAM_STYLE_PROFILE,
 } from "./unified-style-guide.js";
+export {
+  verifyDiagramHtml,
+  type DiagramVerificationResult,
+} from "./verify-diagram.js";
 export { diagramNotesPath } from "./paths.js";
 export {
   generateDiagramArtifact,
   looksLikeDiagramRequest,
   looksLikeFunctionMapRequest,
+  UPSTREAM_VISUAL_TYPES,
 } from "./generate-diagram.js";
+export { collectWorkspaceDiagramContext } from "./project-context.js";
 export {
   diagramHtmlPath,
   diagramSkillDir,

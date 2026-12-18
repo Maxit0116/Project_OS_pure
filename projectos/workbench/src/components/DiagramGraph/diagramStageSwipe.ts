@@ -39,8 +39,14 @@ export function clampPagerOffset(
   return offsetPx
 }
 
+/** Distance threshold (px) required on release to magnetically snap to the adjacent diagram. */
+export function pagerSnapThresholdPx(widthPx: number): number {
+  if (widthPx <= 0) return 0
+  return Math.min(180, Math.max(84, widthPx * 0.22))
+}
+
 /**
- * Decide whether to commit a swipe.
+ * Decide whether to commit a swipe on release.
  * @returns `1` previous, `-1` next, `0` snap back
  */
 export function shouldCommitPagerSwipe(
@@ -49,7 +55,7 @@ export function shouldCommitPagerSwipe(
   velocityPxPerMs: number,
 ): -1 | 0 | 1 {
   if (widthPx <= 0) return 0
-  const distanceThreshold = Math.min(140, Math.max(64, widthPx * 0.2))
+  const distanceThreshold = pagerSnapThresholdPx(widthPx)
   const velocityThreshold = 0.55
   if (offsetPx <= -distanceThreshold || velocityPxPerMs <= -velocityThreshold) return -1
   if (offsetPx >= distanceThreshold || velocityPxPerMs >= velocityThreshold) return 1
@@ -59,4 +65,56 @@ export function shouldCommitPagerSwipe(
 /** Target translate for the 3-slot track (prev | current | next). */
 export function pagerTrackTranslatePx(viewportWidth: number, dragOffsetPx: number): number {
   return -viewportWidth + dragOffsetPx
+}
+
+/**
+ * Clamp live drag offset to a single page width, with soft rubber-band damping
+ * when dragging past the first or last diagram.
+ */
+export function applyEdgeRubberBand(
+  rawOffsetPx: number,
+  viewportWidth: number,
+  hasPrev: boolean,
+  hasNext: boolean,
+): number {
+  if (viewportWidth <= 0) return 0
+  const maxRubber = Math.min(72, Math.max(24, viewportWidth * 0.12))
+  if (rawOffsetPx > 0) {
+    if (!hasPrev) return Math.min(maxRubber, rawOffsetPx * 0.2)
+    return Math.min(viewportWidth, rawOffsetPx)
+  }
+  if (rawOffsetPx < 0) {
+    if (!hasNext) return -Math.min(maxRubber, Math.abs(rawOffsetPx) * 0.2)
+    return -Math.min(viewportWidth, Math.abs(rawOffsetPx))
+  }
+  return 0
+}
+
+/** Target translate for a continuous logical-index track. */
+export function continuousTrackTranslatePx(
+  activeIndex: number,
+  viewportWidth: number,
+  dragOffsetPx: number,
+): number {
+  return -Math.max(0, activeIndex) * viewportWidth + dragOffsetPx
+}
+
+/**
+ * Return the contiguous window of diagram IDs around `activeIndex` along with
+ * their true logical index so each mounted iframe stays pinned at a stable key.
+ */
+export function collectMountedWindowIds(
+  orderedIds: string[],
+  activeIndex: number,
+  radius = 1,
+): Array<{ id: string; index: number }> {
+  if (orderedIds.length === 0 || activeIndex < 0) return []
+  const start = Math.max(0, activeIndex - radius)
+  const end = Math.min(orderedIds.length - 1, activeIndex + radius)
+  const out: Array<{ id: string; index: number }> = []
+  for (let index = start; index <= end; index += 1) {
+    const id = orderedIds[index]
+    if (id) out.push({ id, index })
+  }
+  return out
 }

@@ -1856,21 +1856,16 @@ export default function MarketplaceOverlay() {
             renderDetail()
           ) : viewMode === 'installed' ? (
             <>
-              <p className={styles.help}>{ts('chat.marketplace.installedIntro')}</p>
               {loading && installedEntries.length === 0 ? (
                 <div className={styles.loadingState} role="status" aria-live="polite">
                   <Loader2 size={18} strokeWidth={2} className={styles.loadingSpin} aria-hidden />
                   <div className={styles.loadingCopy}>
                     <p className={styles.loadingTitle}>{ts('chat.marketplace.loadingTitle')}</p>
-                    <p className={styles.loadingHint}>{ts('chat.marketplace.loadingHint')}</p>
                   </div>
                 </div>
               ) : null}
               {installedEntries.length === 0 && !loading ? (
-                <p className={styles.empty}>
-                  {ts('chat.marketplace.installedEmpty')}{' '}
-                  {ts('chat.marketplace.composeEmptyLibrary')}
-                </p>
+                <p className={styles.empty}>{ts('chat.marketplace.installedEmpty')}</p>
               ) : null}
               {installedEntries.length > 0 && installedForTab.length === 0 && !loading ? (
                 <p className={styles.empty}>{ts('chat.marketplace.installedEmptyKind')}</p>
@@ -1972,7 +1967,6 @@ export default function MarketplaceOverlay() {
                   <Loader2 size={18} strokeWidth={2} className={styles.loadingSpin} aria-hidden />
                   <div className={styles.loadingCopy}>
                     <p className={styles.loadingTitle}>{ts('chat.marketplace.loadingTitle')}</p>
-                    <p className={styles.loadingHint}>{ts('chat.marketplace.loadingHint')}</p>
                   </div>
                 </div>
               ) : null}
@@ -2047,7 +2041,6 @@ export default function MarketplaceOverlay() {
               ) : null}
               {tab === 'agents' ? (
                 <>
-                  <p className={styles.help}>{ts('chat.marketplace.agentsNotRequiredHint')}</p>
                   <TextInput
                     label={ts('chat.marketplace.agentsFilterPlaceholder')}
                     value={agentFilterQuery}

@@ -66,9 +66,6 @@ export function WireframeGapsSheet() {
         </select>
       </div>
 
-      <p className={styles.hint}>{ts('chat.wireframePack.gapsHint')}</p>
-      <p className={styles.hint}>{ts('chat.wireframePack.gapsAgentHint')}</p>
-
       <div className={styles.addRow}>
         <TextInput
           fieldClassName={styles.addField}

@@ -96,11 +96,7 @@ export default function LoopNodeDutyEditor({
       </div>
 
       {items.length === 0 ? (
-        <p className={styles.empty}>
-          {node.prompt.trim()
-            ? ts('chat.loopGraph.dutyCapabilityHint')
-            : ts('chat.loopGraph.dutyEmpty')}
-        </p>
+        <p className={styles.empty}>{ts('chat.loopGraph.dutyEmpty')}</p>
       ) : (
         <ul className={styles.list}>
           {items.map((item, index) => (

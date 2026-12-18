@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { DiagramVisualTypeHint } from '@contracts/index'
-import { ChevronUp, Layers } from 'lucide-react'
+import { ChevronUp, Layers, Pencil } from 'lucide-react'
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
 import { useI18n } from '../../i18n'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
@@ -35,6 +35,7 @@ export default function DiagramGoalComposer() {
   const { ts, locale } = useI18n()
   const composerDraft = useDiagramGraphStore((s) => s.composerDraft)
   const typeHint = useDiagramGraphStore((s) => s.typeHint)
+  const refineMode = useDiagramGraphStore((s) => s.refineMode)
   const surfaceMode = useDiagramGraphStore((s) => s.surfaceMode)
   const composerSheet = useDiagramGraphStore((s) => s.composerSheet)
   const busy = useDiagramGraphStore((s) => s.busy)
@@ -44,6 +45,7 @@ export default function DiagramGoalComposer() {
   const currentArtifactId = useDiagramGraphStore((s) => s.currentArtifactId)
   const setComposerDraft = useDiagramGraphStore((s) => s.setComposerDraft)
   const setTypeHint = useDiagramGraphStore((s) => s.setTypeHint)
+  const toggleRefineMode = useDiagramGraphStore((s) => s.toggleRefineMode)
   const toggleComposerSheet = useDiagramGraphStore((s) => s.toggleComposerSheet)
   const generate = useDiagramGraphStore((s) => s.generate)
   const cancelGenerate = useDiagramGraphStore((s) => s.cancelGenerate)
@@ -314,7 +316,9 @@ export default function DiagramGoalComposer() {
                   placeholder={
                     wireframeMode
                       ? ts('chat.wireframePack.composerPlaceholder')
-                      : ts('chat.diagramGraph.composerPlaceholder')
+                      : refineMode && currentArtifactId
+                        ? ts('chat.diagramGraph.composerRefinePlaceholder')
+                        : ts('chat.diagramGraph.composerPlaceholder')
                   }
                   aria-label={
                     wireframeMode
@@ -369,6 +373,18 @@ export default function DiagramGoalComposer() {
                       </div>
                     ) : null}
                   </div>
+                  {!wireframeMode && currentArtifactId ? (
+                    <Chip
+                      active={refineMode}
+                      className={styles.modeChip}
+                      aria-pressed={refineMode}
+                      disabled={working}
+                      onClick={() => toggleRefineMode()}
+                    >
+                      <Pencil size={12} strokeWidth={2} aria-hidden />
+                      <span>{ts('chat.diagramGraph.refineCurrent')}</span>
+                    </Chip>
+                  ) : null}
                 </div>
                 <div className={styles.rightCluster}>
                   <VoiceInputDock {...composeVoice.dockProps} inline />

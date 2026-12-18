@@ -131,6 +131,8 @@ export const GenerateDiagramInputSchema = z
     styleProfile: DiagramStyleProfileKindSchema.optional(),
     sourceSessionId: z.string().min(1).max(120).nullable().optional(),
     contextNotes: z.string().max(16_000).optional(),
+    /** Optional existing diagram ID to refine incrementally instead of starting from scratch. */
+    baseDiagramId: z.string().min(1).max(120).nullable().optional(),
   })
   .strict();
 export type GenerateDiagramInput = z.infer<typeof GenerateDiagramInputSchema>;

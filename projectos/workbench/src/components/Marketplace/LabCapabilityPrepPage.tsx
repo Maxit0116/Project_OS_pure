@@ -92,7 +92,6 @@ export default function LabCapabilityPrepPage() {
       </div>
 
       <header className={styles.hero}>
-        <p className={styles.heroHint}>{ts('productLab.prep.hint')}</p>
         <p className={styles.summary}>
           {ts('productLab.prep.readySummary', {
             ready: readyCount,

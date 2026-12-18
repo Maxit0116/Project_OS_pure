@@ -98,6 +98,7 @@ function applySnapshot(snapshot: DiagramGraphSampleSnapshot) {
     currentNotes: notes,
     previewCache: previewCacheFromSnapshot(snapshot),
     skillStatus: snapshot.skillStatus,
+    sampleMode: true,
     styleChosen: true,
     surfaceMode: 'diagram',
     typeHint: typeHintForScenario(snapshot.scenario),

@@ -226,9 +226,6 @@ export default function ReminderGoalComposer() {
                   {selected.summary ? (
                     <p className={styles.contextSection}>{selected.summary}</p>
                   ) : null}
-                  <p className={styles.contextSection}>
-                    {ts('chat.reminderGraph.contextInlineHint')}
-                  </p>
                 </div>
               )}
             </div>

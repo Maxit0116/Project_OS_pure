@@ -83,15 +83,17 @@ export default function ProductLabPanelBody({
         onRemoveItem={onRemoveAcceptanceItem}
       />
 
-      <p className={styles.muted}>
-        {phase === 'bootstrapping'
-          ? ts('productLab.card.bootstrapHint')
-          : phase === 'experiencing'
-            ? ts('productLab.card.experienceHint')
-            : phase === 'reviewing'
-              ? ts('productLab.card.reviewHint')
-              : ts('productLab.card.fixHint')}
-      </p>
+      {!compact ? (
+        <p className={styles.muted}>
+          {phase === 'bootstrapping'
+            ? ts('productLab.card.bootstrapHint')
+            : phase === 'experiencing'
+              ? ts('productLab.card.experienceHint')
+              : phase === 'reviewing'
+                ? ts('productLab.card.reviewHint')
+                : ts('productLab.card.fixHint')}
+        </p>
+      ) : null}
 
       {(phase === 'experiencing' || phase === 'reviewing' || phase === 'fixing') && (
         <div className={styles.section}>

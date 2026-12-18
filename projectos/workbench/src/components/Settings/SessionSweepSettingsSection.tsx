@@ -94,7 +94,6 @@ export default function SessionSweepSettingsSection() {
         <PresentationModeToggle
           checked={preferences.notifyEnabled}
           label={ts('settings.sessionSweep.notify')}
-          description={ts('settings.sessionSweep.notifyDesc')}
           onChange={(notifyEnabled) => setPreferences({ notifyEnabled })}
         />
         <SettingsRow
@@ -137,7 +136,6 @@ export default function SessionSweepSettingsSection() {
         <PresentationModeToggle
           checked={preferences.tidyNotifyEnabled}
           label={ts('settings.sessionTidy.notify')}
-          description={ts('settings.sessionTidy.notifyDesc')}
           onChange={(tidyNotifyEnabled) => setPreferences({ tidyNotifyEnabled })}
         />
         <PresentationModeToggle

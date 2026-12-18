@@ -65,7 +65,6 @@ export default function PlanClarificationQuestionItem({
           onClick={() => onChange({ kind: 'custom', text: draft?.kind === 'custom' ? draft.text : '' })}
         >
           <span className={styles.optionLabel}>{ts('plan.customAnswer')}</span>
-          <span className={styles.optionDescription}>{ts('plan.customAnswerHint')}</span>
         </button>
       </div>
 

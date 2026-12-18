@@ -96,10 +96,7 @@ export default function GeneralSettingsSection() {
             <option value="model">model</option>
           </select>
         </SettingsRow>
-        <SettingsRow
-          title={ts('settings.changeExecutionPolicy')}
-          description={ts('settings.changeExecutionPolicyDesc')}
-        >
+        <SettingsRow title={ts('settings.changeExecutionPolicy')}>
           <select
             className={styles.inlineSelect}
             value={settings.execution.changeExecutionPolicy}
@@ -117,10 +114,7 @@ export default function GeneralSettingsSection() {
             <option value="review_first">{ts('settings.changePolicyReviewFirst')}</option>
           </select>
         </SettingsRow>
-        <SettingsRow
-          title={ts('settings.chatModeSwitch')}
-          description={ts('settings.chatModeSwitchDesc')}
-        >
+        <SettingsRow title={ts('settings.chatModeSwitch')}>
           <select
             className={styles.inlineSelect}
             value={chatModeSwitch}

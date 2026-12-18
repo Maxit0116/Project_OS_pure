@@ -578,21 +578,6 @@ export default function LoopNodeInspector({
             }
           />
         ) : null}
-        {arch.type === 'agent' && arch.agentRole === 'planner' ? (
-          <p className={styles.hint}>{ts('chat.loopGraph.inspectorPlannerHint')}</p>
-        ) : null}
-        {arch.type === 'agent' && arch.agentRole === 'coder' ? (
-          <p className={styles.hint}>{ts('chat.loopGraph.inspectorCoderHint')}</p>
-        ) : null}
-        {arch.type === 'agent' && arch.agentRole === 'reviewer' ? (
-          <p className={styles.hint}>{ts('chat.loopGraph.inspectorReviewerHint')}</p>
-        ) : null}
-        {arch.type === 'action' && arch.actionIntegration === 'test' ? (
-          <p className={styles.hint}>{ts('chat.loopGraph.inspectorTestHint')}</p>
-        ) : null}
-        {arch.type === 'action' && arch.actionIntegration === 'github' ? (
-          <p className={styles.hint}>{ts('chat.loopGraph.inspectorGithubHint')}</p>
-        ) : null}
         {specNode ? (
           <div className={styles.kv}>
             <div>

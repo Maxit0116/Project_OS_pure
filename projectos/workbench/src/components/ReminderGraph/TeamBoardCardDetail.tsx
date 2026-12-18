@@ -275,12 +275,12 @@ export default function TeamBoardCardDetail() {
               type="button"
               size="sm"
               variant="primary"
+              title={ts('teamBoard.ai.hint')}
               onClick={() => void askAiAboutCard(card.id)}
             >
               {ts('teamBoard.ai.openButton')}
             </Button>
           </div>
-          <p className={styles.aiHint}>{ts('teamBoard.ai.hint')}</p>
           <div className={styles.aiChips}>
             {AI_QUICK_PROMPTS.map((key) => (
               <button

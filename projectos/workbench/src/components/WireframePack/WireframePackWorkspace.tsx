@@ -468,9 +468,6 @@ export default function WireframePackWorkspace() {
                         : ts('chat.wireframePack.flowEmpty')}
                     </p>
                   )}
-                  {currentScreenId ? (
-                    <p className={styles.hint}>{ts('chat.wireframePack.flowFilteredHint')}</p>
-                  ) : null}
                 </div>
 
                 <CollapsibleSection
@@ -510,11 +507,6 @@ export default function WireframePackWorkspace() {
                     ts('chat.wireframePack.nonGoalsEmpty')
                   )}
                 </CollapsibleSection>
-
-                <div className={styles.sideSection}>
-                  <p className={styles.hint}>{ts('chat.wireframePack.stencilHint')}</p>
-                  <p className={styles.hint}>{ts('chat.wireframePack.gapsMovedHint')}</p>
-                </div>
 
                 {implementBrief ? (
                   <div className={styles.sideSection}>

@@ -14,34 +14,137 @@
 }
 
 .track {
-  display: flex;
+  position: relative;
   height: 100%;
-  width: 300%;
+  width: 100%;
   will-change: transform;
 }
 
-.trackAnimated {
-  transition: transform var(--duration-slow) var(--ease-out);
-}
-
 .page {
-  position: relative;
-  flex: 0 0 33.333333%;
-  width: 33.333333%;
+  position: absolute;
+  inset: 0;
+  width: 100%;
   height: 100%;
   min-width: 0;
   overflow: auto;
   background: var(--tech-bg-canvas);
+  contain: layout style paint;
 }
 
 .iframe {
   display: block;
   width: 100%;
   min-height: 100%;
-  min-width: 960px;
   border: 0;
   background: #181818;
+  /* Static diagrams pass pointer & wheel events through so stage swipe paging works natively. */
   pointer-events: none;
+  transition: opacity 120ms ease-out;
+}
+
+.iframeLoading {
+  opacity: 0;
+}
+
+.iframeLoaded {
+  opacity: 1;
+}
+
+.iframeInteractive {
+  pointer-events: auto;
+}
+
+.viewportPaging .iframe,
+.viewportPaging .iframeInteractive {
+  pointer-events: none;
+}
+
+.pagerBar {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  border: 1px solid var(--tech-border-strong);
+  box-shadow: var(--tech-shadow-sm);
+}
+
+.pagerReadout {
+  min-width: 38px;
+  padding: 0 6px;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--tech-text-primary);
+}
+
+.zoomBar {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  border: 1px solid var(--tech-border-strong);
+  box-shadow: var(--tech-shadow-sm);
+}
+
+.zoomBtn,
+.zoomReadout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoomBtn {
+  width: 24px;
+}
+
+.zoomReadout {
+  min-width: 40px;
+  padding: 0 6px;
+  color: var(--tech-text-primary);
+}
+
+.zoomBtn:hover:not(:disabled),
+.zoomReadout:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.zoomBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.zoomBtn:focus-visible,
+.zoomReadout:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.zoomDivider {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--tech-border);
 }
 
 .placeholder,
@@ -69,7 +172,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .trackAnimated {
+  .iframe {
     transition: none;
   }
 }

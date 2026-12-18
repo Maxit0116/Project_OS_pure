@@ -907,9 +907,7 @@ export default function LoopRunMaterialsPanel() {
           <p className={styles.fileError} data-loop-material-file-error="" role="alert">
             {fileError}
           </p>
-        ) : (
-          <p className={styles.hint}>{ts('chat.loopGraph.materialsFileHint')}</p>
-        )}
+        ) : null}
       </section>
 
       <section className={styles.section} data-loop-url-material="">
@@ -981,7 +979,6 @@ export default function LoopRunMaterialsPanel() {
 
       <section className={styles.section} data-loop-pw7-context="">
         <h4 className={styles.heading}>{ts('chat.loopGraph.materialsPw7Title')}</h4>
-        <p className={styles.hint}>{ts('chat.loopGraph.materialsPw7Hint')}</p>
         <button
           type="button"
           className={styles.secondary}
@@ -1132,9 +1129,7 @@ export default function LoopRunMaterialsPanel() {
             ))}
           </ul>
         </section>
-      ) : (
-        <p className={styles.empty}>{ts('chat.loopGraph.materialsPreflightHint')}</p>
-      )}
+      ) : null}
     </div>
   )
 }

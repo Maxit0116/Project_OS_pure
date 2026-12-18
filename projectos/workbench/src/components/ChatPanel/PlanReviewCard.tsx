@@ -155,11 +155,9 @@ export default function PlanReviewCard({
         <span className={styles.title}>{ts('plan.title')}</span>
         <span className={styles.badge}>{ts(`plan.status.${displayPlan.status}`)}</span>
       </div>
-      <p className={styles.explanation}>
-        {displayPlan.status === 'needs_clarification'
-          ? ts('plan.clarificationPanelIntro')
-          : ts('plan.explanation')}
-      </p>
+      {displayPlan.status !== 'needs_clarification' ? (
+        <p className={styles.explanation}>{ts('plan.explanation')}</p>
+      ) : null}
 
       {displayPlan.status === 'needs_clarification' && unansweredQuestions.length > 0 && (
         <section className={styles.section} data-plan-section="clarification">

@@ -74,7 +74,18 @@ export default function ProductLabCard() {
           <FlaskConical size={16} strokeWidth={1.75} aria-hidden />
           <span className={refinementStyles.title}>{ts('productLab.title')}</span>
         </div>
-        <span className={refinementStyles.badge}>
+        <span
+          className={refinementStyles.badge}
+          title={
+            phase === 'bootstrapping'
+              ? ts('productLab.card.bootstrapHint')
+              : phase === 'experiencing'
+                ? ts('productLab.card.experienceHint')
+                : phase === 'reviewing'
+                  ? ts('productLab.card.reviewHint')
+                  : ts('productLab.card.fixHint')
+          }
+        >
           {ts(`productLab.cardPhase.${phase}` as 'productLab.cardPhase.experiencing')}
         </span>
       </div>
@@ -113,16 +124,6 @@ export default function ProductLabCard() {
         onRemoveItem={(itemId) => void removeAcceptanceItem(itemId)}
       />
 
-      <p className={refinementStyles.explanation}>
-        {phase === 'bootstrapping'
-          ? ts('productLab.card.bootstrapHint')
-          : phase === 'experiencing'
-            ? ts('productLab.card.experienceHint')
-            : phase === 'reviewing'
-              ? ts('productLab.card.reviewHint')
-              : ts('productLab.card.fixHint')}
-      </p>
-
       {phase === 'bootstrapping' ? (
         <div className={styles.section}>
           <h4 className={styles.sectionTitle}>{ts('productLab.card.capabilities')}</h4>
@@ -133,14 +134,11 @@ export default function ProductLabCard() {
               ))}
             </ul>
           ) : null}
-          <p className={styles.muted}>
-            {ts('productLab.card.bootstrapInMarketplace', {
-              pending: pendingProposals.length,
-            })}
-          </p>
           <div className={styles.rowActions}>
             <Button size="sm" variant="secondary" onClick={() => openMarketplace()}>
-              {ts('productLab.card.openCapabilityPrep')}
+              {pendingProposals.length > 0
+                ? `${ts('productLab.card.openCapabilityPrep')} (${pendingProposals.length})`
+                : ts('productLab.card.openCapabilityPrep')}
             </Button>
             <Button size="sm" onClick={() => void continueAfterBootstrap()}>
               {ts('productLab.card.continueExperience')}

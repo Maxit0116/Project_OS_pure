@@ -11466,7 +11466,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       useSample: isMock || !profile,
       vendorRoot: isMock
         ? undefined
-        : undefined,
+        : process.env.PROJECTOS_DIAGRAM_DESIGN_VENDOR?.trim() || undefined,
     });
   }
 

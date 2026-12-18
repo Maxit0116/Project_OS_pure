@@ -536,7 +536,6 @@ export default function LoopGoalComposer({ dockActions }: Props) {
               <span className={styles.sheetCardTitle}>{openSheetTitle}</span>
             </div>
             <div className={`${styles.sheetCardBody} ${styles.clarifySheetBody}`}>
-              <p className={styles.clarifyHint}>{ts('chat.loopGraph.clarifyHint')}</p>
               {openQuestions.filter((q) => !q.answer?.trim()).map(renderQuestion)}
               <div className={styles.clarifyActions}>
                 <button

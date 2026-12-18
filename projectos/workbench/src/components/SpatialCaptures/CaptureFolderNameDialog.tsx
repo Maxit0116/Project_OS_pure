@@ -62,11 +62,9 @@ export default function CaptureFolderNameDialog({
   const hint =
     prompt.kind === 'merge_folders'
       ? ts('spatialCaptures.dragMergeFoldersHint')
-      : prompt.kind === 'rename_folder'
-        ? ts('spatialCaptures.renameFolderHint')
-        : prompt.kind === 'new_folder'
-          ? ts('spatialCaptures.newFolderHint')
-          : ts('spatialCaptures.dragMergeMiscHint')
+      : prompt.kind === 'merge_misc'
+        ? ts('spatialCaptures.dragMergeMiscHint')
+        : null
 
   const submit = () => {
     const trimmed = name.trim()
@@ -89,7 +87,7 @@ export default function CaptureFolderNameDialog({
         <h3 id={titleId} className={styles.title}>
           {title}
         </h3>
-        <p className={styles.hint}>{hint}</p>
+        {hint ? <p className={styles.hint}>{hint}</p> : null}
         <TextInput
           fieldClassName={styles.field}
           label={ts('spatialCaptures.folderNamePlaceholder')}

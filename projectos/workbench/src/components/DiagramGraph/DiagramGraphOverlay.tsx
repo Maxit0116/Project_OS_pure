@@ -15,7 +15,7 @@ import DiagramGraphRail from './DiagramGraphRail'
 import DiagramNotebookRail from './DiagramNotebookRail'
 import DiagramStagePager from './DiagramStagePager'
 import {
-  collectDiagramIds,
+  collectSiblingDiagramIds,
   createDiagramRailFolder,
   emptyDiagramGraphRailLayout,
   findDiagramFolderEntry,
@@ -87,8 +87,8 @@ export default function DiagramGraphOverlay() {
     [railLayout, artifacts],
   )
   const orderedDiagramIds = useMemo(
-    () => collectDiagramIds(mergedRail.entries),
-    [mergedRail.entries],
+    () => collectSiblingDiagramIds(mergedRail.entries, currentArtifactId),
+    [mergedRail.entries, currentArtifactId],
   )
 
   const persistRail = (next: DiagramGraphRailLayout) => {

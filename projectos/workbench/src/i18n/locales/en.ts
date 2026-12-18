@@ -91,7 +91,7 @@ const en = {
     signInMenu: 'Sign in',
     accountMenu: 'Account menu',
     signInTitle: 'Sign in to Project OS',
-    signInHint: 'Local identity is optional — workspaces open without an account.',
+    signInHint: 'Optional — workspaces work offline without an account.',
     continueGoogle: 'Continue with Google',
     continueGithub: 'Continue with GitHub',
     profile: 'Profile',
@@ -171,9 +171,7 @@ const en = {
     navFolders: 'Folders',
     navFoldersEmpty: 'No folders yet',
     newFolder: 'New Folder',
-    newFolderHint: 'Name your folder. Empty folders appear right away.',
     renameFolderTitle: 'Rename folder',
-    renameFolderHint: 'Renaming a folder keeps every capture title intact.',
     sectionFolders: 'Folders',
     sectionUngrouped: 'Ungrouped',
     moveToFolder: 'Move to folder',
@@ -199,13 +197,11 @@ const en = {
     folderNameRequired: 'Enter a folder name first',
     folderUntitled: 'New Folder',
     dragMergeMiscTitle: 'Combine into new folder',
-    dragMergeMiscHint:
-      'Both captures will be placed in a new folder. Original titles are kept by default.',
+    dragMergeMiscHint: 'Both captures will move into a new folder.',
     dragNewFolderTitle: 'New folder',
     dragNewFolderHint: 'Enter a folder name. It will appear immediately.',
     dragMergeFoldersTitle: 'Merge folders',
-    dragMergeFoldersHint:
-      'All captures move into one folder. Pick a name to keep or type a new one.',
+    dragMergeFoldersHint: 'All captures will move into one folder.',
     dragKeepName: 'Keep “{name}”',
     dragUseName: 'Use “{name}”',
     dragKeepTitles: 'Keep original capture titles',
@@ -410,8 +406,7 @@ const en = {
       pagesList: 'Browser pages',
       docsList: 'HTML documents',
       docsEmptyTitle: 'HTML documents',
-      docsEmpty:
-        'Agent-generated HTML docs appear here. Create one to preview rich documents instead of Markdown.',
+      docsEmpty: 'Agent-generated HTML docs appear here.',
       newDoc: 'New HTML doc',
       closeDoc: 'Close document',
     },
@@ -451,23 +446,15 @@ const en = {
       fixing: 'Debug list',
     },
     card: {
-      bootstrapHint:
-        'This project needs Xcode / Android Studio / simulator tools. Capability prep runs in the Marketplace overlay — open it to review installed and pending MCP/skills.',
-      bootstrapInMarketplace:
-        'Install permission and the full capability inventory live in Marketplace ({pending} pending candidate(s)).',
-      experienceHint:
-        'Use the product first. Issues appear here automatically when possible — add anything the agent missed.',
-      reviewHint:
-        'Check the recorded bugs, uncheck noise, add missing ones, then confirm your Debug List.',
-      fixHint: 'Confirmed Debug List — hand off fixes, then verify each item.',
+      bootstrapHint: 'Prepare required IDE or simulator capabilities in Marketplace first.',
+      experienceHint: 'Use the product and add any issues not captured automatically.',
+      reviewHint: 'Review recorded issues, then confirm the Debug List.',
+      fixHint: 'Hand off fixes and verify each item.',
       acceptanceTitle: 'Acceptance checklist',
-      acceptanceHint:
-        'Verify upstream Agent work. Required items must be checked before the Loop continues.',
+      acceptanceHint: 'Check required items to continue.',
       acceptanceCheck: 'Mark done: {text}',
       checklistTitle: 'Checklist',
-      checklistHint:
-        'Add, fill in, and delete items here. Checkboxes appear only when acceptance or review is needed.',
-      checklistEmpty: 'No items yet — add one to track notes or acceptance.',
+      checklistEmpty: 'No items yet',
       itemPlaceholder: 'Fill in this item…',
       addItem: 'Add item',
       deleteItem: 'Delete item',
@@ -488,12 +475,11 @@ const en = {
     prep: {
       title: 'Lab capability prep',
       subtitle: 'Temporary Marketplace page for this Lab session',
-      hint: 'Review and approve missing MCPs or Skills to install.',
       readySummary: '{ready} of {total} capabilities ready',
       inventoryTitle: 'Capabilities for this Lab',
       pendingTitle: 'Needs your permission to install',
       emptyNeeds: 'No capability needs detected for this project.',
-      noPending: 'Nothing left to install. Continue when you are ready to experience the product.',
+      noPending: 'Nothing left to install.',
       browseCatalog: 'Browse catalog',
       status: {
         ready: 'Installed',
@@ -506,7 +492,7 @@ const en = {
         missing: 'Missing',
       },
     },
-    emptyFindings: 'Use the product, then record issues here. Open findings can be handed to Agent.',
+    emptyFindings: 'No findings yet',
     findingsToggle: 'Findings ({count})',
     findingsCount: '{count} open',
     fix: 'Fix',
@@ -523,8 +509,7 @@ const en = {
       'Agent walk needs a web preview. This project has no browser surface.',
     journeyPassed: 'Synthetic journey reported pass.',
     journeyFailed: 'Synthetic journey failed — a finding was recorded.',
-    autoCaptureHint:
-      'Auto-capture is on: console errors, unhandled rejections, and failed network requests become findings while Lab is active.',
+    autoCaptureHint: 'Auto-capture on (console & network errors)',
     importExternal: 'As ELU',
     importExternalHint:
       'Store this note as an external/ELU-style finding. Install ELU MCP from Marketplace for live investigation tools.',
@@ -1183,12 +1168,11 @@ const en = {
     noModelsFound: 'No matching models',
     manageModels: 'Manage models',
     modelPickerLabel: 'Choose model',
-    modelChoiceHelp: 'Applies to your next request. Running work keeps its model.',
     savingModel: 'Selecting…',
     empty: 'No matching context',
     modelSection: 'Model',
     runtimeSection: 'Agent runtime',
-    runtimeHelp: 'Used for Agent-mode changes to one selected file. Not available for Ask, Plan or Debug.',
+    runtimeHelp: 'Agent mode only',
     noRuntime: 'Use a model',
     untitledChat: 'Untitled chat',
     nodeDescription: 'Functional node context',
@@ -1326,7 +1310,7 @@ const en = {
     modeCanEdit: 'Can edit',
     stop: 'Stop',
     agentStopped: 'Agent stopped',
-    agentStoppedMessage: 'Stopped. No more model calls or tasks will start, and nothing that was not applied yet is written to your files. Tasks that were running show as stopped.',
+    agentStoppedMessage: 'Stopped. Unapplied changes were not written to your files.',
     exploredFiles: 'Consulted {count} file(s)',
     exploredFilesEmpty: 'No extra files consulted',
     retrievalHits: 'Referenced {count} place(s) in the project',
@@ -1648,7 +1632,6 @@ const en = {
       tabWorkflows: 'Workflows',
       tabStencils: 'Stencils',
       tabAssets: 'Assets',
-      assetsIntro: 'Search and equip verified icons, fonts, components, forms, and code templates on demand (lazy-fetched per item, never bulk-downloaded).',
       assetsKitsSection: 'Curated Kits',
       assetsEquip: 'Equip',
       assetsEquipped: 'Equipped',
@@ -1707,8 +1690,6 @@ const en = {
       agentsIntro:
         'Talent library of specialist Templates. Install creates a workforce Instance and downloads its recommended Skills / MCP / Rules. It does not become the active chat agent until you select it. You do not need every role on every project.',
       agentsFilterPlaceholder: 'Filter by role, capability, or task…',
-      agentsNotRequiredHint:
-        'Specialist Pool roles are optional — install only when the project needs them.',
       agentDeptProductArchitecture: 'Product & Architecture',
       agentDeptSoftwareDevelopment: 'Software Development',
       agentDeptQualityInfrastructure: 'Quality & Infrastructure',
@@ -1769,16 +1750,13 @@ const en = {
         'Community workflows replace the current loop draft when applied. Review the graph structure before installing.',
       stencilsCommunityRisk:
         'Community stencils add templates whose Compose briefs are sent to the agent. Review titles, codegen hints, and license notes before installing.',
-      detailRulesStepPath:
-        'Install writes markdown under .projectos/rules/<packId>/ with a provenance manifest.',
+      detailRulesStepPath: 'Writes to .projectos/rules/<packId>/',
       detailRulesStepInvoke:
         'Harness loads these rules on the next turn. Uninstall removes only catalog-installed packs.',
-      detailAgentStepPath:
-        'Install writes a workforce definition with marketplace provenance (stable agent_mkt_* id).',
+      detailAgentStepPath: 'Installs a specialist agent definition into this project.',
       detailAgentStepInvoke:
         'Open the Agent picker and select the agent when you want to use it. Missing Skill/MCP deps are listed below.',
-      detailWorkflowStepPath:
-        'Install writes a JSON preset under .projectos/loop-presets/<id>.json with marketplace provenance.',
+      detailWorkflowStepPath: 'Writes to .projectos/loop-presets/<id>.json',
       detailWorkflowStepInvoke:
         'Open Loops Graph → Presets and select the installed workflow. Uninstall removes only marketplace presets.',
       detailWorkflowNodeCount: 'Nodes',
@@ -1787,15 +1765,11 @@ const en = {
       workflowPagePlan: 'Plan',
       workflowPageDetails: 'Details',
       workflowPreviewGraph: 'Workflow graph',
-      workflowPreviewGraphHint:
-        'Read-only preview of the Loop canvas. Drag to pan, scroll to zoom. Install to edit in Loops Graph.',
+      workflowPreviewGraphHint: 'Read-only preview · install to edit',
       workflowPreviewPlan: 'Execution plan',
-      workflowPreviewPlanHint:
-        'Structured view of the process nodes derived from this workflow draft (same intent as Loops Review, without compile or approval).',
       workflowPreviewGoal: 'Goal',
       workflowPreviewEmpty: 'This workflow has no process nodes yet.',
-      detailStencilStepPath:
-        'Install writes a JSON pack under .projectos/stencils/<id>.json with marketplace provenance.',
+      detailStencilStepPath: 'Writes to .projectos/stencils/<id>.json',
       detailStencilStepInvoke:
         'Open Spatial Captures → Stencils to place templates. Compose briefs flow into agent input when you generate.',
       detailStencilCount: 'Stencils in pack',
@@ -1811,8 +1785,6 @@ const en = {
       viewMode: 'Marketplace view',
       viewCatalog: 'Catalog',
       viewInstalled: 'Installed',
-      installedIntro:
-        'Capabilities installed in this workspace. Uninstall removes marketplace installs only — built-in presets and stencils stay.',
       installedEmpty: 'Nothing installed from the marketplace yet.',
       installedEmptyKind: 'Nothing installed in this category yet.',
       gitUrlRulesUnsupported:
@@ -1837,8 +1809,6 @@ const en = {
       source: 'Source: {source}',
       empty: 'No catalog listings available.',
       loadingTitle: 'Loading marketplace…',
-      loadingHint:
-        'Capabilities are still loading in the background. This is not an empty catalog.',
       loadFailed: 'Failed to load catalog',
       install: 'Install',
       update: 'Update',
@@ -1925,8 +1895,6 @@ const en = {
       composePlaceholder:
         'Describe the specialized agent you want, using your installed capabilities…',
       composeInput: 'Compose specialized agent',
-      composeDockHint:
-        'Compose a specialized agent from your installed library. Marketplace search is optional and consent-gated.',
       composeModeChip: 'Agent compose',
       composeSubmit: 'Compose',
       composeMatching: 'Matching capabilities…',
@@ -1936,8 +1904,6 @@ const en = {
       composeConsentLocal: 'Local library only',
       composeConsentExpand: 'Allow Marketplace search',
       composeConsentCancel: 'Cancel',
-      composeEmptyLibrary:
-        'Your capability library is empty. Install skills or MCP from Catalog, or allow Marketplace search.',
       composeFailed: 'Could not assemble an agent proposal.',
       composeAgentCreated: 'Specialized agent created.',
     },
@@ -2170,7 +2136,7 @@ const en = {
       stayHere: 'Stay here',
       forceBranch: 'Branch instead',
       confirm: 'Apply route',
-      sendHint: 'Routing does not send. Press Send when you are ready.',
+      sendHint: 'Routes only — does not send.',
       appliedStay: 'Staying on “{title}”. Press Send when ready.',
       appliedSwitch: 'Switched to “{title}”. Press Send when ready.',
       appliedBranch: 'Branched from “{title}”. Press Send when ready.',
@@ -2262,8 +2228,6 @@ const en = {
       descriptionEmpty: 'No description yet. Define this node in chat, then Apply.',
       dutyChecklist: 'Duty checklist',
       dutyEmpty: 'Add the tasks this node must complete in the workflow.',
-      dutyCapabilityHint:
-        'Capability hint is shown on the canvas until you convert or add checklist tasks.',
       dutyConvertPrompt: 'Convert notes → checklist',
       dutyAdd: 'Add task',
       dutyAddPrompt: 'New duty checklist task',
@@ -2356,8 +2320,7 @@ const en = {
         rename: 'Rename task',
         interiorLabel: 'Work group collaboration graph',
         interiorBreadcrumb: 'Work group · {title}',
-        interiorHint:
-          'Author Agent collaboration here. Action / Logic / Human nodes stay in this graph and stay hidden on the main loop canvas.',
+        interiorHint: 'Author collaboration here (Action / Logic / Human stay inside this subgraph).',
       },
       inspector: 'Node inspector',
       inspectorEmpty: 'Right-click a node and choose Open Duty to edit duty, config, runtime, and artifacts.',
@@ -2377,11 +2340,6 @@ const en = {
       inspectorTitle: 'Title',
       inspectorPrompt: 'Description',
       inspectorMaxIterations: 'Max iterations',
-      inspectorPlannerHint: 'Planner emits a structured DevPlan artifact for downstream Coders.',
-      inspectorCoderHint: 'Coder binds the next DevPlan task and writes a ChangeSet from the Agent Run.',
-      inspectorReviewerHint: 'Reviewer emits pass / needs_changes / blocked from ChangeSet + TestReport.',
-      inspectorTestHint: 'Test Action writes a TestReport for Condition branches.',
-      inspectorGithubHint: 'GitHub Action requires Human Approval; edited payload wins.',
       inspectorConfigDraft: 'Compile to materialize execution config.',
       inspectorRuntimeIdle: 'No active run yet.',
       inspectorArtifactsEmpty: 'No artifacts from this node yet.',
@@ -2440,8 +2398,6 @@ const en = {
       materialsTextBody: 'Task description…',
       materialsAddRef: 'Add project reference',
       materialsAddFile: 'Attach file',
-      materialsFileHint:
-        'Attach text, tables, images, PDF, or project refs. Tables support column/row selection; images attach when the model supports vision; PDF needs a local parser.',
       materialsList: 'Staged materials',
       materialsEmpty: 'No materials staged yet.',
       materialsRemove: 'Remove material',
@@ -2494,12 +2450,9 @@ const en = {
       materialsUrlAdd: 'Add URL material',
       materialsUrlFetching: 'Fetching…',
       materialsPw7Title: 'PW-7 context → same run',
-      materialsPw7Hint:
-        'Issue / PR / code selection / error context as task materials (not authoring).',
       materialsPw7FromEditor: 'From editor selection',
       materialsPw7Add: 'Add PW-7 material',
-      materialsPw7NoSelection:
-        'PW-7: no editor selection — select code in the editor first',
+      materialsPw7NoSelection: 'Select code in the editor first.',
       materialsPw7Kind_issue: 'Issue',
       materialsPw7Kind_pull_request: 'Pull Request',
       materialsPw7Kind_code_selection: 'Code selection',
@@ -2510,7 +2463,6 @@ const en = {
       materialsPreflight: 'Run preflight',
       materialsPreflightBusy: 'Preflight…',
       materialsPreflightResult: 'Preflight checklist',
-      materialsPreflightHint: 'Run preflight before Start — blockers must clear.',
       materialsCanStart: 'Preflight clear — Start is enabled.',
       materialsCannotStart: '{count} blocker(s) — Start stays disabled.',
       materialsStartBlocked: 'Clear preflight blockers before starting',
@@ -2540,7 +2492,7 @@ const en = {
       reviewIntentCollapse: 'Collapse',
       reviewIntentFallback:
         'No Goal Context yet — you can refine intent in Discuss, then Interpret again.',
-      reviewPathMapCaption: 'Compiled execution path (read-only)',
+      reviewPathMapCaption: 'Execution path (read-only)',
       reviewGates: 'Review gates',
       reviewPolicy: 'Stop / retry / permissions',
       reviewStopRounds: 'Stop after {count} rounds',
@@ -2548,7 +2500,7 @@ const en = {
       reviewChipNodes: '{count} nodes',
       reviewChipFeedback: '{count} feedback',
       reviewChipPendingGates: '{count} gates left',
-      reviewSelectNodeHint: 'Select a node on the path map to inspect details.',
+      reviewSelectNodeHint: 'Select a node to inspect',
       reviewStale:
         'The draft graph changed after this compile. Return to Draw and Interpret again before approving.',
       reviewStaleAction: 'Back to Draw',
@@ -2611,7 +2563,7 @@ const en = {
       engineProvider: 'Model provider',
       engineRules: 'Rules (non-AI)',
       engineProviderHint: 'Uses the configured model via LocalApi. Fails if no model is configured.',
-      engineRulesHint: 'Deterministic heuristics only — explicitly not AI.',
+      engineRulesHint: 'Rules only (no AI)',
       send: 'Send',
       undoDraft: 'Undo',
       redoDraft: 'Redo',
@@ -2630,7 +2582,6 @@ const en = {
       goalDoneWhen: 'Done when',
       goalOutOfScope: 'Out of scope',
       confirmGoalContext: 'Confirm goal context',
-      clarifyHint: 'Answer these questions to refine the goal context.',
       clarifyCustom: 'Or type your own answer…',
       submitClarifications: 'Submit answers',
       cancelClarifications: 'Cancel',
@@ -2710,6 +2661,14 @@ const en = {
       statusReady: 'Ready',
       open: 'Open diagram',
       regenerate: 'Regenerate',
+      refineCurrent: 'Refine current',
+      composerRefinePlaceholder: 'Describe what to adjust in the current diagram (notes are included)…',
+      zoomIn: 'Zoom in',
+      zoomOut: 'Zoom out',
+      zoomFit: 'Fit to stage',
+      zoomReset: 'Reset zoom to 100%',
+      prevDiagram: 'Previous diagram in folder',
+      nextDiagram: 'Next diagram in folder',
       dismissSummary: 'Dismiss',
       summaryNotice: 'Opened in Diagram Graph.',
       functionMapRedirect: 'That looks like a structure ask — opening Function Map.',
@@ -2718,7 +2677,7 @@ const en = {
         pin: 'Pin notes',
         unpin: 'Unpin notes',
         disabled: 'Generate a diagram first to take notes.',
-        empty: 'No notes yet. Add a block for annotations bound to this diagram.',
+        empty: 'No notes yet',
         addBlock: 'Add note block',
         removeBlock: 'Remove note block',
         blockTitle: 'Note title',
@@ -2833,14 +2792,9 @@ const en = {
       flow: 'Screen flow',
       flowEmpty: 'No flow edges yet.',
       flowEmptyForScreen: 'No flow edges touch this screen.',
-      flowFilteredHint: 'Showing edges related to the selected screen.',
       regions: 'Regions',
       regionsEmpty: 'Select a screen to see regions.',
       gaps: 'Gaps',
-      gapsHint: 'Mark layout/struct gaps while comparing Split view.',
-      gapsAgentHint:
-        'You can also ask the prompt below to add or scan gaps; open Gaps to review.',
-      gapsMovedHint: 'Gaps and pack actions live in the composer tabs above the prompt.',
       gapsFilter: 'Filter',
       gapsFilterAll: 'Entire pack',
       gapsEmpty: 'No open gaps.',
@@ -2851,7 +2805,6 @@ const en = {
       intentionalPrompt: 'Why is this deviation intentional?',
       nonGoals: 'Non-goals',
       nonGoalsEmpty: 'No non-goals listed.',
-      stencilHint: 'After Accept, polish existing screens with Capture + Stencil — do not regenerate the pack.',
       brief: 'Implement brief',
       briefCopied: 'Implement brief copied to clipboard',
       briefReady: 'Implement brief ready in the notebook',
@@ -2895,10 +2848,9 @@ const en = {
       composerSheets: 'Reminder composer panels',
       activitySheet: 'Activity',
       contextSheet: 'Selection',
-      authoringIdle: 'Idle — ask about timing or edit the day plan below.',
+      authoringIdle: 'Idle',
       authoringReplyReady: 'Reply ready',
       contextEmpty: 'Select a task to show context in the composer.',
-      contextInlineHint: 'Expand the row summary, or open detail to read the doc excerpt.',
       askPlaceholder: 'e.g. Can these two morning tasks run in parallel?',
       editPlaceholder: 'e.g. Add a 14:00–18:00 work session…',
       composerInput: 'Reminder Graph prompt',
@@ -3034,7 +2986,7 @@ const en = {
   },
   alignment: {
     title: 'Align requirements',
-    explanation: 'No files change until you confirm.',
+    explanation: 'No files change until confirmed.',
     stated: 'What you asked for',
     guesses: 'AI guesses (off by default)',
     guessesHelp: 'Only checked guesses become part of this run.',
@@ -3056,7 +3008,6 @@ const en = {
     suggestDismiss: 'Dismiss',
     layerTitle: 'First Principles',
     progress: 'Layer {current}/5 · {layer}',
-    progressHint: 'One layer at a time',
     submitAnswer: 'Continue',
     meta: {
       unsure: 'Not sure',
@@ -3107,7 +3058,7 @@ const en = {
   },
   plan: {
     title: 'Implementation plan',
-    explanation: 'Build opens a change proposal for confirmation; no files change until confirmed.',
+    explanation: 'No files change until confirmed.',
     objective: 'Objective',
     steps: 'Steps',
     todos: 'Todos',
@@ -3135,11 +3086,9 @@ const en = {
     editsSaved: 'Plan edits saved',
     buildNeedsSteps: 'Add at least one step before building.',
     clarificationIntro: 'I need a bit more detail before finalizing the plan:',
-    clarificationPanelIntro: 'Answer the questions below so I can finalize the implementation plan.',
     clarificationTitle: 'Clarifying questions',
     clarificationHelp: 'Pick the option that best matches your intent, or specify your own decision.',
     customAnswer: 'Custom decision',
-    customAnswerHint: 'Describe your preferred approach if none of the options fit.',
     customAnswerPlaceholder: 'Describe how you want this decided…',
     questionNumber: 'Q{number}.',
     answerPlaceholder: 'Your answer…',
@@ -3177,8 +3126,7 @@ const en = {
       'The suggested fix has not been applied. If you clean up now, it can no longer be applied because the file will have changed, and you will have to ask for the fix again. Clean up anyway?',
     markBugFixed: 'Mark this bug fixed',
     alignTitle: 'Confirm bugs before debugging',
-    alignHelp:
-      'Check each bug that is real. Add a note to correct the shape. Unchecked items are treated as not in scope.',
+    alignHelp: 'Check the issues to fix this round.',
     alignConfirm: 'Start debugging selected bugs',
     alignReject: 'Not a bug',
     commentPlaceholder: 'Clarify repro, expected behavior, or environment…',
@@ -3241,8 +3189,7 @@ const en = {
     },
     emptyDesc: 'Ask about a node or file to see its context trace, or confirm a change to follow the agent run.',
     runMissingTitle: 'Associated run not found',
-    runMissingDesc:
-      'This DutyCard points at an Agent Run that is not on disk. The jump stayed bound to that run id and did not treat the idle empty page as success.',
+    runMissingDesc: 'No local record was found for this Agent Run.',
     streaming: 'Streaming events…',
     waitingFirstStep: 'Running first step — waiting for model…',
     reviewDiff: 'Review proposed change',
@@ -3312,7 +3259,6 @@ const en = {
       liveExecution: 'Live execution',
       elapsed: 'Elapsed {time}',
       elapsedLabel: 'Elapsed',
-      hint: 'Agents share one Pool timeline. Default bars are Major Actions; expand a lane to drill into spans. Done opens acceptance in Chat — complete ≠ accepted.',
       emptyTitle: 'No agents in the pool',
       emptyDesc:
         'Running agents, delegated tasks, and compose subagents appear here so you can monitor, jump, and accept work.',
@@ -4338,7 +4284,7 @@ const en = {
     killTerminal: 'Kill Terminal',
   },
   terminal: {
-    empty: 'Terminal output will appear here. Use Simulate Auth Error to inject a demo failure.',
+    empty: 'Terminal output appears here.',
     spawnFailed: 'Failed to start terminal. Run "npm run rebuild:native" in projectos/desktop.',
     noWorkspace: 'Open a workspace to use the terminal.',
     newTab: 'New terminal',
@@ -4378,7 +4324,6 @@ const en = {
     },
   },
   services: {
-    hint: 'Local services detected in your workspace.',
     empty: 'No services detected yet. Start a dev server to see it here.',
     openInBrowser: 'Open in Browser',
   },
@@ -4470,11 +4415,9 @@ const en = {
     presentationModeDesc: 'Force deterministic demo fixtures for reliable presentations',
     executionMode: 'Execution mode',
     changeExecutionPolicy: 'Change workflow',
-    changeExecutionPolicyDesc: 'Automatic applies validated changes immediately; review-first waits for your approval.',
     changePolicyAutomatic: 'Automatic (recommended)',
     changePolicyReviewFirst: 'Review before applying',
-    verificationHelp:
-      'Project verification commands run after an applied change. Diff review still asks you to approve the exact command set before execution.',
+    verificationHelp: 'Runs after changes are applied; requires approval before execution.',
     verificationEmpty: 'No verification commands configured yet.',
     verificationCommand: 'Command',
     verificationArgs: 'Arguments',
@@ -4484,7 +4427,6 @@ const en = {
     verificationCommandRequired: 'Each verification command needs a non-empty executable name.',
     verificationTimeoutInvalid: 'Timeout must be between 100 and 300000 ms.',
     chatModeSwitch: 'Mode switch behavior',
-    chatModeSwitchDesc: 'Cursor-like default: Ask / Plan / Agent / Debug can share one chat so turn history stays continuous.',
     chatModeSwitchNewSession: 'New chat on mode switch',
     chatModeSwitchSameSession: 'Keep the same chat when switching modes (recommended)',
     keepAwake: 'Keep Mac awake for agents',
@@ -4580,8 +4522,7 @@ const en = {
       'Spatial Pin’s main path is desktop screen capture bound to an open Project OS workspace (and terminal cwd). Box-select any on-screen content, keep vector annotations, and create Ask / Agent / Plan / Debug sessions.',
     spatialPinDesktopOnly: 'Spatial Pin requires the Project OS desktop app.',
     spatialPinPrimaryPath: 'Primary path',
-    spatialPinPrimaryPathDesc:
-      'Use the crosshair in the title bar (or Cmd/Ctrl+Shift+P) → select a region → pick project if needed → submit. No Chrome required.',
+    spatialPinPrimaryPathDesc: 'Press Cmd/Ctrl+Shift+P to capture the desktop. No Chrome required.',
     spatialPinExternalIde: 'External IDEs & simulators',
     spatialPinExternalIdeDesc: 'Works with Xcode, Android Studio, and iOS/Android simulators; binds to the open workspace and records the frontmost window title.',
     spatialPinPermissions: 'macOS permissions',
@@ -4612,8 +4553,7 @@ const en = {
     },
     notificationsTitle: 'Notifications',
     notifyOnDiffReady: 'Notify when agent completes',
-    notifyOnDiffReadyDesc:
-      'When you are away from Project OS, macOS shows a system notification. When you stay on the map or another view, Project OS shows an in-app banner. Covers Ask/Change runs and Reminder Graph due/ready events.',
+    notifyOnDiffReadyDesc: 'System notification when away; in-app banner otherwise (runs and reminders).',
     notifyOnPendingDecision: 'Notify when a run needs a decision',
     notifyOnPendingDecisionDesc:
       'Alert when a run pauses for your input. Opening the alert shows the recorded decision; it never approves it.',
@@ -4639,8 +4579,7 @@ const en = {
     sessionWorkspace: {
       group: 'Session workspaces',
       maxNestDepth: 'Maximum nest depth',
-      maxNestDepthDesc:
-        'How many workspace levels a Session Graph may nest. Default 5. Invalid values fall back to 5. Range 1–8.',
+      maxNestDepthDesc: 'Max workspace nesting depth, 1–8 (default 5).',
       autoOrganize: 'Suggest workspace organization',
       autoOrganizeDesc:
         'Scan can nominate create / attach / nest / link actions. Nothing changes until you confirm.',
@@ -4649,37 +4588,32 @@ const en = {
     sessionSweep: {
       group: 'Session cleanup',
       enabled: 'Daily low-value session review',
-      enabledDesc: 'Scan for low-value sessions at the daily review time; nothing is deleted until confirmed.',
+      enabledDesc: 'Scan low-value sessions daily; nothing is deleted without confirmation.',
       notify: 'Notify when a cleanup list is ready',
-      notifyDesc: 'Show a toast when low-value sessions are found.',
       dailyTime: 'Review time',
-      dailyTimeDesc: 'Local time for both tidy and cleanup each day (tidy runs first).',
+      dailyTimeDesc: 'Local time (tidy runs before cleanup).',
       snoozeDays: 'Keep / skip cooldown (days)',
-      snoozeDaysDesc:
-        'After you keep a session or skip a tidy cluster, wait this many days before nominating again. Default 3.',
+      snoozeDaysDesc: 'Days before nominating a kept or skipped item again (default 3).',
       openPending: 'Open cleanup ({count})',
     },
     sessionTidy: {
       group: 'Session continuity tidy',
       enabled: 'Daily same-feature session tidy',
-      enabledDesc: 'Before cleanup, find scattered sessions for the same feature and suggest attach, rehome, or absorb.',
+      enabledDesc: 'Group scattered sessions for the same feature before cleanup.',
       notify: 'Notify when a tidy list is ready',
-      notifyDesc: 'Show a toast when continuity clusters are found.',
       allowAbsorb: 'Allow absorb suggestions',
-      allowAbsorbDesc:
-        'Absorb merges a short satellite transcript into the anchor and deletes the satellite after confirm.',
+      allowAbsorbDesc: 'Merge short satellite sessions into the anchor and delete after confirm.',
       runNow: 'Scan hygiene now',
-      runNowDesc: 'Run tidy then cleanup; opens tidy first when clusters exist.',
+      runNowDesc: 'Runs tidy before cleanup.',
       scanNow: 'Scan now',
       openPending: 'Open tidy ({count})',
     },
     sessionRoute: {
       group: 'Smart session route',
       enabled: 'Enable Route (on by default)',
-      enabledDesc: 'Keep the Route chip in the composer bar to match drafts to existing sessions; Send stays manual.',
+      enabledDesc: 'Match drafts to existing sessions; sending stays manual.',
       autoApply: 'Auto-apply high-confidence routes',
-      autoApplyDesc:
-        'When confidence is high, apply stay/switch/branch immediately without a preview card. You still press Send yourself.',
+      autoApplyDesc: 'Apply high-confidence routes without a preview card.',
     },
     gesture: {
       showCursor: 'Show hand pointer',
@@ -4837,8 +4771,7 @@ const en = {
         'Already signed in with `gh auth login` on this Mac? Import that session — no OAuth App Client ID needed.',
       saveClientId: 'Save Client ID',
       signingIn: 'Waiting for GitHub…',
-      signingInHint:
-        'A browser window should open. Enter the code above on GitHub (or confirm if already filled), then approve. This screen updates automatically.',
+      signingInHint: 'Updates automatically once approved.',
       deviceCodeHint: 'Enter this code on the GitHub device page:',
       copyDeviceCode: 'Copy code',
       deviceCodeCopied: 'Device code copied',
@@ -5262,8 +5195,7 @@ const en = {
       'Voice dictation unavailable — grant Microphone, or on-device speech models failed to load.',
     imDone: 'I’m done',
     organizeBeforeConfirm: 'Organize into confirm card',
-    organizeBeforeConfirmDesc:
-      'After you finish speaking, Pure organizes your request into a short checklist card. Work runs only after you confirm. Off by default — with it off, speech stays in the input until you tap Send.',
+    organizeBeforeConfirmDesc: 'Organize speech into a checklist card before running (off by default).',
     organizeGenerating: 'Organizing your request…',
     organizeNoModel:
       'No in-app model is configured, so Pure cannot organize a card. Type or speak your request and use Send, or configure a model in Settings.',
@@ -5279,11 +5211,9 @@ const en = {
     wakeWord: 'Wake word',
     wakeWordDesc:
       'Product default is “{defaultWake}”. Use your own phrase — not a trademarked assistant name. Changes apply only after Confirm.',
-    wakeWordFixedDesc:
-      'Fixed phrase “{wakeWord}”. On-device keyword spotting listens only for this wake word — it is not customizable.',
+    wakeWordFixedDesc: 'Fixed wake word “{wakeWord}” (not customizable).',
     shortcut: 'Keyboard shortcut',
-    shortcutDesc:
-      'Default is {defaultShortcut}. Use modifiers like Control, Meta, Shift, Alt. Changes apply only after Confirm.',
+    shortcutDesc: 'Default {defaultShortcut}. Click Confirm to apply.',
     confirmInvokeDraft: 'Confirm',
     cancelInvokeDraft: 'Cancel',
     invokeDraftActions: 'Apply shortcut',

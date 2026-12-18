@@ -26,9 +26,6 @@ export default function ServicesView() {
 
   return (
     <div className={styles.servicesView}>
-      <div className={styles.toolbar}>
-        <p className={styles.hint}>{ts('services.hint')}</p>
-      </div>
       <div className={styles.list}>
         {ports.length === 0 ? (
           <p className={styles.empty}>{ts('services.empty')}</p>

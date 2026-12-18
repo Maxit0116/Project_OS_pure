@@ -97,7 +97,6 @@ export default function MarketplaceComposeDock({
   return (
     <div className={styles.composer} data-marketplace-compose-dock="">
       <div className={styles.promptDock}>
-        <p className={styles.hint}>{ts('chat.marketplace.composeDockHint')}</p>
         {composeVoice.voice.state.error ? (
           <VoiceInputErrorBanner
             errorKey={composeVoice.voice.state.error}

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DiagramArtifactMeta } from '@contracts/index'
 import {
+  collectSiblingDiagramIds,
   createDiagramRailFolder,
   moveDiagramFolderIntoFolder,
   moveDiagramIntoFolder,
@@ -77,5 +78,35 @@ describe('diagramGraphRailLayout', () => {
     expect(removeDiagramFromLayout(nested, 'd1').entries).toEqual([
       { kind: 'folder', id: created.folderId, title: 'Auth', children: [] },
     ])
+  })
+
+  it('collects only sibling diagram IDs within the same folder or root level', () => {
+    const entries = [
+      { kind: 'diagram' as const, diagramId: 'root-1' },
+      {
+        kind: 'folder' as const,
+        id: 'f-a',
+        title: 'A',
+        children: [
+          { kind: 'diagram' as const, diagramId: 'a-1' },
+          {
+            kind: 'folder' as const,
+            id: 'f-nested',
+            title: 'Nested',
+            children: [
+              { kind: 'diagram' as const, diagramId: 'n-1' },
+              { kind: 'diagram' as const, diagramId: 'n-2' },
+            ],
+          },
+          { kind: 'diagram' as const, diagramId: 'a-2' },
+        ],
+      },
+      { kind: 'diagram' as const, diagramId: 'root-2' },
+    ]
+    expect(collectSiblingDiagramIds(entries, 'root-1')).toEqual(['root-1', 'root-2'])
+    expect(collectSiblingDiagramIds(entries, 'a-1')).toEqual(['a-1', 'a-2'])
+    expect(collectSiblingDiagramIds(entries, 'n-2')).toEqual(['n-1', 'n-2'])
+    expect(collectSiblingDiagramIds(entries, 'missing')).toEqual([])
+    expect(collectSiblingDiagramIds(entries, null)).toEqual([])
   })
 })

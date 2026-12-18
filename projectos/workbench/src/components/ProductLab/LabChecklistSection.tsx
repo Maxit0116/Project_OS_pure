@@ -58,11 +58,9 @@ export default function LabChecklistSection({
           ? ts('productLab.card.acceptanceTitle')
           : ts('productLab.card.checklistTitle')}
       </h4>
-      <p className={styles.muted}>
-        {showChecks
-          ? ts('productLab.card.acceptanceHint')
-          : ts('productLab.card.checklistHint')}
-      </p>
+      {showChecks ? (
+        <p className={styles.muted}>{ts('productLab.card.acceptanceHint')}</p>
+      ) : null}
 
       {acceptance.length === 0 ? (
         <p className={styles.muted} data-testid="product-lab-checklist-empty">

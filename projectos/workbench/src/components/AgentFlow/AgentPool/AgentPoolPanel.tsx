@@ -238,7 +238,6 @@ export default function AgentPoolPanel() {
           ) : null}
         </div>
       </div>
-      <p className={styles.hint}>{ts('agentFlow.pool.hint')}</p>
       <div
         className={styles.summary}
         aria-label={ts('agentFlow.pool.summaryAria')}

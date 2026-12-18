@@ -33,16 +33,18 @@ and SKILL.md say \`accent\`, not a raw color.
 | \`ink\` | Primary text, primary stroke | \`#ebebeb\` | \`#111113\` |
 | \`ink-strong\` | High-contrast text on accent fills | \`#111111\` | \`#111111\` |
 | \`muted\` | Secondary text, default arrow stroke | \`#a0a0a0\` | \`#6e6e73\` |
-| \`soft\` | Sublabels, boundary labels | \`#6e6e6e\` | \`#8e8e93\` |
+| \`soft\` | Sublabels, boundary labels | \`#8a8a8a\` | \`#636366\` |
 | \`rule\` | Hairline borders | \`rgba(255,255,255,0.08)\` | \`rgba(0,0,0,0.08)\` |
 | \`rule-solid\` | Stronger borders, baselines | \`#3a3a3a\` | \`rgba(0,0,0,0.16)\` |
-| \`accent\` | Focal / 1–2 max per diagram | \`#ececec\` | \`#111113\` |
-| \`accent-tint\` | Fill for accent-bordered boxes | \`#2a2a2a\` | \`rgba(17,17,19,0.06)\` |
+| \`accent\` | Focal / 1–2 max per diagram | \`#d3a76a\` | \`#9a6b2f\` |
+| \`accent-tint\` | Fill for accent-bordered boxes | \`rgba(211,167,106,0.12)\` | \`rgba(154,107,47,0.08)\` |
 | \`link\` | HTTP/API calls, external arrows | \`#8cb4ff\` | \`#2e5aa8\` |
 
 > **Brand source:** Project OS tech theme (Cursor-like IDE neutrals). Dark is the primary skin
 > for diagrams hosted in the workbench. Light exists only for export / print when explicitly
-> requested. There is no tangerine accent, no white-smoke paper, and no upstream brand palette.
+> requested. \`accent\` is a restrained muted amber-sand (\`#d3a76a\` dark / \`#9a6b2f\` light) so
+> focal nodes and primary paths stand out clearly from \`ink\` (\`#ebebeb\`) without neon or glow.
+> There is no tangerine accent, no white-smoke paper, and no upstream brand palette.
 
 ### Contrast contract
 
@@ -52,8 +54,9 @@ after compositing over \`paper\`.
 
 ### Inversion rule (dark ↔ light)
 
-Flip RGB of ink/paper families; keep opacities. Accent stays near-white on dark paper and
-near-black on light paper (selection-style, not a saturated brand hue).
+Flip RGB of ink/paper families; keep opacities. Accent shifts from muted amber-sand (\`#d3a76a\`)
+on dark paper to deep bronze-amber (\`#9a6b2f\`) on light paper to preserve focal separation and
+4.5:1 contrast.
 
 ### Series palette (multi-series chart types only)
 
@@ -110,6 +113,12 @@ Font source: \`web\` by default. Use \`system\` when the user asks for offline /
 **Non-Latin:** extend stacks with Noto Sans SC / TC / KR as in diagram-design references.
 Floor 12px for CJK names; sublabels stay Latin mono; arrow/eyebrow CJK switch to 12px sans.
 
+### Text-width & padding budget (prevents clipping in SVG boxes)
+
+- Estimate Latin sans (\`12px\`) at \`~7.2px/char\`, Latin mono (\`9px\`) at \`~5.6px/char\`, uppercase tracked eyebrow (\`8px\`) at \`~6.8px/char\`, and CJK full-width glyphs (\`12px\`) at \`~12.5px/char\`.
+- Always leave at least \`16px\` horizontal padding on **each** side inside a node box (\`boxWidth >= maxLineWidth + 32\`), rounded up to the 4px grid.
+- For arrow-label mask rects, size \`maskWidth >= labelWidth + 12\` and keep at least \`6px\` clear of any connector line and any node painted later.
+
 **Load-bearing:** Mono is for technical content only. Names → Geist sans. Never JetBrains Mono
 as a blanket “dev” font. Never cyan/purple glow dark-mode slop.
 
@@ -135,8 +144,8 @@ as a blanket “dev” font. Never cyan/purple glow dark-mode slop.
 
 | Type | Fill | Stroke |
 |---|---|---|
-| \`focal\` (1–2 max) | \`accent-tint\` | \`accent\` |
-| \`backend\` | \`paper-2\` | \`ink\` |
+| \`focal\` (1–2 max) | \`accent-tint\` | \`accent\` (\`stroke-width="1.4"\`) |
+| \`backend\` | \`paper-2\` | \`ink @ 0.62\` |
 | \`store\` | \`ink @ 0.05\` | \`muted\` |
 | \`external\` | \`ink @ 0.03\` | \`ink @ 0.30\` |
 | \`input\` | \`muted @ 0.10\` | \`soft\` |
@@ -174,3 +183,42 @@ The style guide in this pack is the **Project OS unified tech skin**. It is alre
   or decorative numerals that function as brand marks.
 - Prefer dark \`paper\` \`#181818\` unless the user explicitly requests a light export.
 `;
+
+const UPSTREAM_TO_PROJECT_OS_HEX: Array<[RegExp, string]> = [
+  [/#2d3142\b/gi, "#181818"],
+  [/#393e53\b/gi, "#1c1c1c"],
+  [/#f5f5f5\b/gi, "#ebebeb"],
+  [/#bfc0c0\b/gi, "#a0a0a0"],
+  [/#949eb2\b/gi, "#8a8a8a"],
+  [/#f08a59\b/gi, "#d3a76a"],
+  [/#bf4520\b/gi, "#9a6b2f"],
+  [/#739fdf\b/gi, "#8cb4ff"],
+];
+
+const UPSTREAM_TO_PROJECT_OS_RGB: Array<[RegExp, string]> = [
+  [/rgba\(\s*245\s*,\s*245\s*,\s*245\s*,/gi, "rgba(235,235,235,"],
+  [/rgba\(\s*240\s*,\s*138\s*,\s*89\s*,/gi, "rgba(211,167,106,"],
+  [/rgba\(\s*191\s*,\s*192\s*,\s*192\s*,/gi, "rgba(160,160,160,"],
+  [/rgba\(\s*45\s*,\s*49\s*,\s*66\s*,/gi, "rgba(24,24,24,"],
+  [/rgba\(\s*142\s*,\s*140\s*,\s*131\s*,/gi, "rgba(138,138,138,"],
+];
+
+/**
+ * Deterministically remap upstream diagram-design dark/default palette & brand
+ * labels to the unified Project OS tech skin. Used when feeding an upstream
+ * reference example into the model prompt so no upstream palette leaks in.
+ */
+export function reskinUpstreamDiagramHtml(html: string): string {
+  let out = html;
+  for (const [pattern, replacement] of UPSTREAM_TO_PROJECT_OS_HEX) {
+    out = out.replace(pattern, replacement);
+  }
+  for (const [pattern, replacement] of UPSTREAM_TO_PROJECT_OS_RGB) {
+    out = out.replace(pattern, replacement);
+  }
+  out = out
+    .replace(/\s*·\s*Diagram Design/gi, "")
+    .replace(/Diagram Design\s*·\s*/gi, "")
+    .replace(/\bDiagram Design\b/gi, "Diagram");
+  return out;
+}

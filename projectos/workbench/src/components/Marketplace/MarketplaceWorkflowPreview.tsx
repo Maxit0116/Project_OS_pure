@@ -59,8 +59,6 @@ export default function MarketplaceWorkflowPreview({ draft, details }: Props) {
           className={styles.planPage}
           aria-label={ts('chat.marketplace.workflowPreviewPlan')}
         >
-          <p className={styles.hint}>{ts('chat.marketplace.workflowPreviewPlanHint')}</p>
-
           {goal ? (
             <div className={styles.goalCard}>
               <div className={styles.goalLabel}>
