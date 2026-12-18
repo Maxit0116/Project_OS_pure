@@ -4,12 +4,14 @@ import { useWorkbenchStore } from '../../state/workbenchStore'
 import { codeNodeDisplayTitle, codeNodeFilePath, isCodeElementNode } from './codeNodeInteraction'
 import { nodePreviewBody } from './nodeCopy'
 import { useFunctionMap } from './FunctionMapContext'
+import { useLiveQuickCardStore } from './liveQuickCardStore'
 import styles from './FunctionMap.module.css'
 
 export default function FunctionMapNodePreview() {
   const { hoverPreview, canDrillIntoNode, architecture, reportPreviewMetrics } = useFunctionMap()
   const previewRef = useRef<HTMLElement>(null)
   const locale = useWorkbenchStore((s) => s.locale)
+  const quickCardOpen = useLiveQuickCardStore((s) => s.openNodeId !== null)
   const { ts } = useI18n()
 
   const layerLabelById = useMemo(
@@ -34,7 +36,7 @@ export default function FunctionMapNodePreview() {
     return () => observer.disconnect()
   }, [hoverPreview, reportPreviewMetrics])
 
-  if (!hoverPreview) return null
+  if (!hoverPreview || quickCardOpen) return null
 
   if (hoverPreview.kind === 'cluster') {
     const { cluster } = hoverPreview

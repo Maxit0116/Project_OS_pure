@@ -36,6 +36,19 @@
   max-width: calc(100% - 44px);
 }
 
+.interactive {
+  pointer-events: auto;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.interactive:hover,
+.expanded {
+  opacity: 1;
+  filter: brightness(1.08);
+  box-shadow: var(--tech-shadow-md);
+}
+
 .settled {
   opacity: 0.78;
 }

@@ -21,6 +21,9 @@ interface Props {
   compact?: boolean
   /** Leave room on the top-right edge for the node's OpenGraphButton. */
   reserveTopRight?: boolean
+  /** When set, clicking the badge toggles the adjacent live activity quick card. */
+  onToggle?: () => void
+  expanded?: boolean
 }
 
 const KIND_CLASS: Record<LiveNodeActivityKind, string> = {
@@ -81,6 +84,8 @@ export default function LiveNodeBadge({
   summary,
   compact = false,
   reserveTopRight = false,
+  onToggle,
+  expanded = false,
 }: Props) {
   const { ts } = useI18n()
   const prevStatusRef = useRef(summary.primaryStatus)
@@ -170,60 +175,91 @@ export default function LiveNodeBadge({
   const showProgressBar =
     totalScope > 0 && !isSettledComplete && (summary.primaryStatus === 'running' || doneScope < totalScope)
 
-  return (
+  const badgeClassName = [
+    styles.badge,
+    KIND_CLASS[effectiveKind],
+    compact ? styles.compact : '',
+    reserveTopRight ? styles.reserveTopRight : '',
+    isSettledRead ? styles.settled : '',
+    isSettledComplete ? styles.settledComplete : '',
+    summary.hasConflict ? styles.conflict : '',
+    justCompleted ? styles.justCompleted : '',
+    onToggle ? `${styles.interactive} tech-focus nodrag nopan` : '',
+    expanded ? styles.expanded : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const badgeContent = (
     <>
-      <div
+      <span
         className={[
-          styles.badge,
-          KIND_CLASS[effectiveKind],
-          compact ? styles.compact : '',
-          reserveTopRight ? styles.reserveTopRight : '',
-          isSettledRead ? styles.settled : '',
-          isSettledComplete ? styles.settledComplete : '',
-          summary.hasConflict ? styles.conflict : '',
-          justCompleted ? styles.justCompleted : '',
+          styles.icon,
+          summary.primaryStatus === 'running' ? styles.iconRunning : '',
         ]
           .filter(Boolean)
           .join(' ')}
-        data-live-kind={summary.primaryKind}
-        data-live-status={summary.primaryStatus}
-        data-live-agents={agentsAttr}
-        data-live-conflict={summary.hasConflict ? 'true' : undefined}
-        title={tooltip}
-        aria-label={tooltip}
       >
-        <span
-          className={[
-            styles.icon,
-            summary.primaryStatus === 'running' ? styles.iconRunning : '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
+        <KindIcon kind={effectiveKind} hasConflict={summary.hasConflict} />
+      </span>
+      <span className={styles.text}>
+        {kindLabel}
+        {progress ? ` · ${progress}` : ''}
+      </span>
+      {agentLabels.length > 0 ? (
+        <span className={styles.agentDots} aria-hidden>
+          {agentLabels.slice(0, 3).map((label) => (
+            <span
+              key={label}
+              className={styles.agentDot}
+              style={{ backgroundColor: agentColorVar(label) }}
+              title={label}
+            />
+          ))}
+          {agentLabels.length === 1 ? (
+            <span className={styles.agentName}>{agentLabels[0]}</span>
+          ) : (
+            <span className={styles.agentName}>{agentLabels.length}</span>
+          )}
+        </span>
+      ) : null}
+    </>
+  )
+
+  return (
+    <>
+      {onToggle ? (
+        <button
+          type="button"
+          className={badgeClassName}
+          data-live-badge=""
+          data-live-kind={summary.primaryKind}
+          data-live-status={summary.primaryStatus}
+          data-live-agents={agentsAttr}
+          data-live-conflict={summary.hasConflict ? 'true' : undefined}
+          aria-expanded={expanded}
+          title={tooltip}
+          aria-label={tooltip}
+          onClick={(event) => {
+            event.stopPropagation()
+            onToggle()
+          }}
         >
-          <KindIcon kind={effectiveKind} hasConflict={summary.hasConflict} />
-        </span>
-        <span className={styles.text}>
-          {kindLabel}
-          {progress ? ` · ${progress}` : ''}
-        </span>
-        {agentLabels.length > 0 ? (
-          <span className={styles.agentDots} aria-hidden>
-            {agentLabels.slice(0, 3).map((label) => (
-              <span
-                key={label}
-                className={styles.agentDot}
-                style={{ backgroundColor: agentColorVar(label) }}
-                title={label}
-              />
-            ))}
-            {agentLabels.length === 1 ? (
-              <span className={styles.agentName}>{agentLabels[0]}</span>
-            ) : (
-              <span className={styles.agentName}>{agentLabels.length}</span>
-            )}
-          </span>
-        ) : null}
-      </div>
+          {badgeContent}
+        </button>
+      ) : (
+        <div
+          className={badgeClassName}
+          data-live-kind={summary.primaryKind}
+          data-live-status={summary.primaryStatus}
+          data-live-agents={agentsAttr}
+          data-live-conflict={summary.hasConflict ? 'true' : undefined}
+          title={tooltip}
+          aria-label={tooltip}
+        >
+          {badgeContent}
+        </div>
+      )}
 
       {showProgressBar ? (
         <div
