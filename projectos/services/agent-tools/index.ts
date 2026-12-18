@@ -6,6 +6,11 @@ import type { LoadedProjectOSWorkspace } from "../../persistence/workspace-store
 import { resolveContainedPath } from "../../utils/path-containment.js";
 import type { ToolResult } from "../../contracts/tool-result.js";
 import { queryGitReadOnlyStatus } from "../git-context-service.js";
+import type { AssetLibraryService } from "../asset-library/index.js";
+import {
+  executeAssetHarnessTool,
+  type AssetHarnessToolName,
+} from "../harness/asset-tools.js";
 import {
   assertToolAllowed,
   harnessToolNameFromAgentTool,
@@ -15,6 +20,7 @@ export interface AgentToolContext {
   workspace: LoadedProjectOSWorkspace;
   getNodeContext: (nodeId: string) => Promise<ContextPayload>;
   getFileContext: (path: string) => Promise<ContextPayload>;
+  assetLibrary?: AssetLibraryService;
 }
 
 export interface AgentToolResult {
@@ -29,26 +35,30 @@ export interface AgentToolResult {
  */
 export async function runAgentTool(
   toolName: string,
-  args: Record<string, string>,
+  args: Record<string, unknown>,
   context: AgentToolContext,
   policy: CapabilityContext,
 ): Promise<AgentToolResult> {
+  const stringArg = (key: string): string =>
+    typeof args[key] === "string" ? args[key] : "";
   switch (toolName) {
     case "readFile": {
+      const targetPath = stringArg("path");
       assertToolAllowed(
-        { tool: "read_file", path: args.path ?? "" },
+        { tool: "read_file", path: targetPath },
         policy,
       );
       return {
         tool: toolName,
-        output: readWorkspaceFile(context.workspace, args.path ?? ""),
+        output: readWorkspaceFile(context.workspace, targetPath),
       };
     }
     case "listFiles": {
       assertToolAllowed({ tool: "list_files" }, policy);
+      const nodeId = stringArg("nodeId") || undefined;
       return {
         tool: toolName,
-        output: listSemanticFiles(context.workspace, args.nodeId),
+        output: listSemanticFiles(context.workspace, nodeId),
       };
     }
     case "git_status": {
@@ -59,21 +69,47 @@ export async function runAgentTool(
       return { tool: toolName, output: toolResult.summary, toolResult };
     }
     case "getContext": {
-      if (args.filePath?.trim()) {
+      const filePath = stringArg("filePath").trim();
+      if (filePath) {
         assertToolAllowed(
-          { tool: "get_context", path: args.filePath },
+          { tool: "get_context", path: filePath },
           policy,
         );
-        const fileContext = await context.getFileContext(args.filePath);
+        const fileContext = await context.getFileContext(filePath);
         return { tool: toolName, output: fileContext.rawContextMarkdown };
       }
-      if (args.nodeId?.trim()) {
+      const nodeId = stringArg("nodeId").trim();
+      if (nodeId) {
         // Node-scoped context has no single path; treat as read-only index access.
         assertToolAllowed({ tool: "list_files" }, policy);
-        const nodeContext = await context.getNodeContext(args.nodeId);
+        const nodeContext = await context.getNodeContext(nodeId);
         return { tool: toolName, output: nodeContext.rawContextMarkdown };
       }
       return { tool: toolName, output: "No nodeId or filePath provided." };
+    }
+    case "asset_search":
+    case "asset_get":
+    case "asset_install":
+    case "asset_capture": {
+      const targetPath = stringArg("targetPath").trim();
+      assertToolAllowed(
+        {
+          tool: toolName,
+          ...(targetPath ? { path: targetPath } : {}),
+        },
+        policy,
+      );
+      const service = context.assetLibrary ?? (await getDefaultAssetLibraryService());
+      const res = await executeAssetHarnessTool(
+        service,
+        context.workspace.workspaceRoot,
+        toolName as AssetHarnessToolName,
+        args,
+      );
+      return {
+        tool: toolName,
+        output: JSON.stringify(res.data, null, 2),
+      };
     }
     default: {
       // Unknown legacy names fail closed through Policy.
@@ -84,6 +120,16 @@ export async function runAgentTool(
       return { tool: toolName, output: `Unknown tool: ${toolName}` };
     }
   }
+}
+
+let defaultAssetLibraryPromise: Promise<AssetLibraryService> | undefined;
+async function getDefaultAssetLibraryService(): Promise<AssetLibraryService> {
+  if (!defaultAssetLibraryPromise) {
+    defaultAssetLibraryPromise = import("../asset-library/index.js").then(
+      ({ AssetLibraryService: Svc }) => new Svc(),
+    );
+  }
+  return defaultAssetLibraryPromise;
 }
 
 function readWorkspaceFile(workspace: LoadedProjectOSWorkspace, relativePath: string): string {

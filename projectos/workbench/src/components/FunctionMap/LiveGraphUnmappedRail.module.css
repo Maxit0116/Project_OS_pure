@@ -1,8 +1,8 @@
-/* Anchored inside canvas safe area above React Flow MiniMap so controls never collide. */
+/* Anchored inside bottom-right canvas safe area so controls never collide. */
 .rail {
   position: absolute;
   right: calc(var(--map-inset-right, 0px) + 12px);
-  bottom: calc(var(--map-inset-bottom, 0px) + 172px);
+  bottom: calc(var(--map-inset-bottom, 0px) + 12px);
   z-index: 10;
   width: min(296px, calc(100% - var(--map-inset-left, 0px) - var(--map-inset-right, 0px) - 24px));
   max-height: 200px;

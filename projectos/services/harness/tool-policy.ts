@@ -182,16 +182,22 @@ export function evaluateToolCall(
     );
   }
 
-  if (tool === "list_files" || tool === "git_status") {
+  if (
+    tool === "list_files" ||
+    tool === "git_status" ||
+    tool === "asset_search" ||
+    tool === "asset_get"
+  ) {
     if (ruleEffect === "ask") {
       return ask(tool, `Project permissions require approval for ${tool}`);
     }
-    return allow(
-      tool,
+    const reason =
       tool === "git_status"
         ? "Git status is read-only repository metadata"
-        : "Listing semantic file index is read-only metadata",
-    );
+        : tool === "list_files"
+          ? "Listing semantic file index is read-only metadata"
+          : "Asset library catalog lookup is read-only metadata";
+    return allow(tool, reason);
   }
 
   if (READ_PATH_TOOLS.has(tool)) {

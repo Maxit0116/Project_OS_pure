@@ -29,6 +29,8 @@ export interface BuildHarnessInstructionsInput {
   reminderCommitmentsMarkdown?: string;
   /** On-demand skills (invoked or Custom Mode). */
   skillBodies?: readonly HarnessSkillBody[];
+  /** Equipped asset pack IDs (including `pack:repo-local` when attached). */
+  equippedAssetPacks?: readonly string[];
   /** Optional per-model delta (H4); empty today. */
   modelDelta?: string;
 }
@@ -73,12 +75,56 @@ export function buildHarnessInstructions(
     }
   }
 
+  const assetSection = renderAssetLibrarySection(input.equippedAssetPacks);
+  if (assetSection) parts.push(assetSection);
+
   const delta = input.modelDelta?.trim();
   if (delta) {
     parts.push(`## Model-specific guidance\n\n${delta}`);
   }
 
   return parts.join("\n\n");
+}
+
+/**
+ * Extracts unique `hub.assetPacks=...` IDs emitted by `formatPinComposerHubLines`
+ * from prompt text or frozen pin markdown.
+ */
+export function extractEquippedAssetPacksFromTexts(
+  ...texts: ReadonlyArray<string | undefined | null>
+): string[] {
+  const seen = new Set<string>();
+  const re = /^hub\.assetPacks=(.+)$/gmu;
+  for (const text of texts) {
+    if (!text) continue;
+    re.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(text)) !== null) {
+      const raw = match[1] ?? "";
+      for (const part of raw.split(",")) {
+        const id = part.trim();
+        if (id) seen.add(id);
+      }
+    }
+  }
+  return Array.from(seen);
+}
+
+function renderAssetLibrarySection(
+  equippedAssetPacks?: readonly string[],
+): string {
+  if (!equippedAssetPacks || equippedAssetPacks.length === 0) return "";
+  const list = equippedAssetPacks.map((p) => p.trim()).filter(Boolean);
+  if (list.length === 0) return "";
+  return [
+    "## Asset Library",
+    "",
+    `Equipped packs: ${list.join(", ")}.`,
+    "- Before writing reusable UI components, icons, hooks, schemas, tokens, or media from scratch, call `asset_search` (prefer repo-local hits first via `scope: \"repo\"` or default ranking).",
+    "- When a hit has `recipeType: \"workspace_ref\"`, reuse the existing repository file directly via `import` instead of copying or rewriting it.",
+    "- Only install from external libraries via `asset_install` when no repo asset fits; installations are automatically recorded in the repository asset library.",
+    "- After creating or significantly adapting a reusable asset, capture it with `asset_capture` (default live `workspace_ref`).",
+  ].join("\n");
 }
 
 function renderCommitmentsSection(raw: string): string {

@@ -7,6 +7,7 @@ import {
   shiftMonth,
   useReminderGraphStore,
 } from '../../state/reminderGraphStore'
+import Checkbox from '../ui/Checkbox'
 import styles from './ReminderSidebar.module.css'
 
 const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
@@ -159,14 +160,13 @@ export default function ReminderCalendarSidebar() {
                 key={memo.id}
                 className={`${styles.memoItem} ${memo.done ? styles.memoItemDone : ''}`}
               >
-                <input
-                  type="checkbox"
+                <Checkbox
                   className={styles.memoCheck}
                   checked={memo.done}
                   disabled={busy}
                   aria-label={ts('chat.reminderGraph.memoToggleDone')}
-                  onChange={() =>
-                    void upsertMemo({ id: memo.id, text: memo.text, done: !memo.done })
+                  onCheckedChange={(done) =>
+                    void upsertMemo({ id: memo.id, text: memo.text, done })
                   }
                 />
                 <p className={styles.memoText}>{memo.text}</p>

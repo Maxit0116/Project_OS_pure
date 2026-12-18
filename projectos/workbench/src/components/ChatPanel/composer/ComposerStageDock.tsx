@@ -22,6 +22,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { PinComposerHub } from '@contracts/spatial-pin'
+import { REPO_ASSET_PACK_ID } from '@contracts/index'
 import { useI18n } from '../../../i18n'
 import { useWorkbenchStore } from '../../../state/workbenchStore'
 import { createWorkbenchComposeHubDataSource } from '../../SpatialComposeHub/createWorkbenchComposeHubDataSource'
@@ -100,6 +101,9 @@ export default function ComposerStageDock({
   const project = useWorkbenchStore((s) => s.project)
   const hub = useWorkbenchStore((s) => s.composerHub)
   const setComposerHub = useWorkbenchStore((s) => s.setComposerHub)
+  const ensureDefaultRepoAssetPack = useWorkbenchStore(
+    (s) => s.ensureDefaultRepoAssetPack,
+  )
   const composerDraft = useWorkbenchStore((s) => s.composerDraft)
   const [researchLines, setResearchLines] = useState<string[]>([])
   const [hovering, setHovering] = useState(false)
@@ -116,6 +120,26 @@ export default function ComposerStageDock({
     () => createWorkbenchComposeHubDataSource({ client, project }),
     [client, project],
   )
+
+  useEffect(() => {
+    const projectId = project?.projectId
+    if (!projectId || !client?.listAssetPacks) return
+    let cancelled = false
+    void client
+      .listAssetPacks(projectId)
+      .then((packs) => {
+        if (cancelled) return
+        if (packs.some((p) => p.id === REPO_ASSET_PACK_ID)) {
+          ensureDefaultRepoAssetPack(projectId)
+        }
+      })
+      .catch(() => {
+        // Ignore when transport is unavailable
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [client, project?.projectId, ensureDefaultRepoAssetPack])
 
   const onHubChange = useCallback(
     (next: PinComposerHub) => {

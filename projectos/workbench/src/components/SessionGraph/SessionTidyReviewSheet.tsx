@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import type { SessionTidyActionKind, SessionTidyPlanWithLlm } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useSessionSweepStore } from '../../state/sessionSweepStore'
+import Checkbox from '../ui/Checkbox'
 import SessionTranscriptAccordion from './SessionTranscriptAccordion'
 import styles from './SessionGraphCenterSheet.module.css'
 
@@ -116,15 +117,14 @@ export default function SessionTidyReviewSheet({ plan, onLocate }: Props) {
                   className={styles.row}
                   style={{ gridTemplateColumns: '20px 1fr' }}
                 >
-                  <input
+                  <Checkbox
                     className={styles.rowCheckbox}
-                    type="checkbox"
                     checked={accepted}
-                    onChange={(event) =>
+                    onCheckedChange={(next) =>
                       setDrafts((current) => ({
                         ...current,
                         [cluster.id]: {
-                          accepted: event.target.checked,
+                          accepted: next,
                           actions: current[cluster.id]?.actions ?? {},
                         },
                       }))

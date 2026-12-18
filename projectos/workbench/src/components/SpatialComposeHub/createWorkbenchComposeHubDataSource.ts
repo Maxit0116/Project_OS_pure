@@ -1,4 +1,6 @@
 import {
+  PERSONAL_ASSET_PACK_ID,
+  REPO_ASSET_PACK_ID,
   STARTER_ASSET_PACK_SUMMARIES,
   type ProjectOSApi,
   type ProjectOSProject,
@@ -36,12 +38,22 @@ export function createWorkbenchComposeHubDataSource(
         try {
           const packs = await client.listAssetPacks(project.projectId)
           if (packs.length > 0) {
-            return packs.map((pack) => ({
-              id: pack.id,
-              name: pack.nameZh || pack.name,
-              description: pack.descriptionZh || pack.description,
-              itemCount: pack.pinnedItemIds.length,
-            }))
+            return packs.map((pack) => {
+              const isRepo = pack.id === REPO_ASSET_PACK_ID
+              const isPersonal = pack.id === PERSONAL_ASSET_PACK_ID
+              const baseName = pack.nameZh || pack.name
+              const count = pack.pinnedItemIds.length
+              return {
+                id: pack.id,
+                name:
+                  (isRepo || isPersonal) && count > 0
+                    ? `${baseName} (${count})`
+                    : baseName,
+                description: pack.descriptionZh || pack.description,
+                itemCount: count,
+                isRepo,
+              }
+            })
           }
         } catch {
           // Fall back to curated starter pack summaries

@@ -26,12 +26,23 @@ export const ASSET_HARNESS_TOOL_SPECS: readonly AssetHarnessToolSpec[] = [
   {
     name: "asset_search",
     description:
-      "Search equipped Project OS asset libraries (icons, fonts, components, forms, tokens, illustrations, photos, hooks, etc.). Returns compact metadata without heavy payloads.",
+      "Search repository-scoped and equipped external Project OS asset libraries (icons, fonts, components, forms, tokens, illustrations, photos, hooks, etc.). Results rank repo-local assets first. Returns compact metadata without heavy payloads.",
     readOnly: true,
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Keywords in English or Chinese" },
+        scope: {
+          type: "string",
+          enum: ["all", "repo", "personal", "external"],
+          default: "all",
+          description: "Filter to repo-local accumulated assets, personal global library, external libraries, or all (default: all).",
+        },
+        origin: {
+          type: "string",
+          enum: ["self_authored", "external_installed", "external_adapted"],
+          description: "Filter repo-local assets by origin.",
+        },
         category: {
           type: "string",
           enum: ["visual", "motion_media", "ui_system", "code_logic"],
@@ -46,7 +57,7 @@ export const ASSET_HARNESS_TOOL_SPECS: readonly AssetHarnessToolSpec[] = [
   {
     name: "asset_get",
     description:
-      "Fetch full details, adaptation brief, and install recipe for a single asset ID (lazy-loaded on demand).",
+      "Fetch full details, adaptation brief, and install recipe (or live workspace_ref paths/importHint) for a single asset ID.",
     readOnly: true,
     inputSchema: {
       type: "object",
@@ -59,7 +70,7 @@ export const ASSET_HARNESS_TOOL_SPECS: readonly AssetHarnessToolSpec[] = [
   {
     name: "asset_install",
     description:
-      "Install a single verified asset into the current workspace (with SVG sanitization, SHA-256 check, lockfile, and attribution tracking). Never auto-runs npm install; returns pendingCommands for approval.",
+      "Install a single verified external asset into the workspace (automatically recorded in the repo asset library). For a repo-local workspace_ref asset, returns its reuse paths/importHint without copying or overwriting files. Never auto-runs npm install.",
     readOnly: false,
     inputSchema: {
       type: "object",
@@ -75,7 +86,7 @@ export const ASSET_HARNESS_TOOL_SPECS: readonly AssetHarnessToolSpec[] = [
   {
     name: "asset_capture",
     description:
-      "Save verified files from the current workspace into .projectos/assets/ as a reusable private asset.",
+      "Record verified files from the current workspace into .projectos/assets/ as a reusable repo asset. Defaults to live workspace_ref (no duplicated source copy; supports text and binary files).",
     readOnly: false,
     inputSchema: {
       type: "object",
@@ -90,6 +101,13 @@ export const ASSET_HARNESS_TOOL_SPECS: readonly AssetHarnessToolSpec[] = [
         kind: { type: "string" },
         relativePaths: { type: "array", items: { type: "string" } },
         tags: { type: "array", items: { type: "string" } },
+        mode: {
+          type: "string",
+          enum: ["workspace_ref", "snapshot"],
+          default: "workspace_ref",
+        },
+        importHint: { type: "string" },
+        adaptationBrief: { type: "string" },
       },
     },
   },
@@ -116,6 +134,7 @@ export async function executeAssetHarnessTool(
           total: res.total,
           items: res.items.map((item) => ({
             id: item.id,
+            providerId: item.providerId,
             name: item.nameZh || item.name,
             kind: item.kind,
             category: item.category,
@@ -125,6 +144,18 @@ export async function executeAssetHarnessTool(
             recipeType: item.recipeSummary.type,
             ...(item.recipeSummary.primaryPackage
               ? { package: item.recipeSummary.primaryPackage }
+              : {}),
+            ...(item.recipeSummary.primaryPath
+              ? { path: item.recipeSummary.primaryPath }
+              : {}),
+            ...(item.recipeSummary.importHint
+              ? { importHint: item.recipeSummary.importHint }
+              : {}),
+            ...(item.provenance.origin
+              ? { origin: item.provenance.origin }
+              : {}),
+            ...(item.provenance.health
+              ? { health: item.provenance.health }
               : {}),
           })),
           ...(res.warnings.length > 0 ? { warnings: res.warnings } : {}),

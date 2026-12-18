@@ -706,6 +706,26 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async updatePrivateAsset(_projectId: string, _request: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async deletePrivateAsset(_projectId: string, _itemId: string) {
+    return transportNotConnected();
+  }
+
+  async scanRepoAssets(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async promoteAssetToPersonal(_projectId: string, _request: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async deletePersonalAsset(_projectId: string, _itemId: string) {
+    return transportNotConnected();
+  }
+
   async listAssetProviders(_projectId: string) {
     return transportNotConnected();
   }

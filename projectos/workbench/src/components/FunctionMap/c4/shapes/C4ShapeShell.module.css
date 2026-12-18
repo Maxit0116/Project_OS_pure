@@ -1,8 +1,8 @@
 /* Shared C4 node chrome — tech theme, solid surfaces, hairline borders */
 
 .root {
-  --shape-border: var(--tech-border-strong, var(--color-border));
-  --shape-bg: var(--tech-bg-elevated, var(--color-bg-elevated));
+  --shape-border: var(--live-node-border, var(--tech-border-strong, var(--color-border)));
+  --shape-bg: var(--live-node-bg, var(--tech-bg-elevated, var(--color-bg-elevated)));
   --shape-fg: var(--tech-text-primary, var(--color-text-primary));
   box-sizing: border-box;
   width: 100%;

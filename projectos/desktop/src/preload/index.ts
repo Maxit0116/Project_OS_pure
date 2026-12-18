@@ -257,6 +257,9 @@ const api = {
     setTitle(title: string): Promise<void> {
       return ipcRenderer.invoke('window:setTitle', title).then(() => undefined)
     },
+    handleTitleBarDoubleClick(): Promise<void> {
+      return ipcRenderer.invoke('window:titleBarDoubleClick').then(() => undefined)
+    },
     initialWorkspace(): Promise<string | null> {
       return ipcRenderer.invoke('window:initialWorkspace')
     },

@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import type { SessionSweepPlanWithLlm } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useSessionSweepStore } from '../../state/sessionSweepStore'
+import Checkbox from '../ui/Checkbox'
 import SessionTranscriptAccordion from './SessionTranscriptAccordion'
 import styles from './SessionGraphCenterSheet.module.css'
 
@@ -115,14 +116,13 @@ export default function SessionSweepReviewSheet({ plan, onLocate }: Props) {
                   className={styles.row}
                   style={{ gridTemplateColumns: '20px 1fr' }}
                 >
-                  <input
+                  <Checkbox
                     className={styles.rowCheckbox}
-                    type="checkbox"
                     checked={Boolean(checked[candidate.sessionId])}
-                    onChange={(event) =>
+                    onCheckedChange={(next) =>
                       setChecked((current) => ({
                         ...current,
-                        [candidate.sessionId]: event.target.checked,
+                        [candidate.sessionId]: next,
                       }))
                     }
                     aria-label={candidate.title}

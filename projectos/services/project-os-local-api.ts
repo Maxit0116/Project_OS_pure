@@ -173,6 +173,7 @@ import {
 import { HarnessRecordSchema, type HarnessRecord } from "../contracts/harness.js";
 import type { ContextAssembly } from "../contracts/context-assembly.js";
 import { assembleRunContext } from "./context-assembly.js";
+import { extractEquippedAssetPacksFromTexts } from "./harness/instructions.js";
 import {
   AgentMemoryDocumentSchema,
   MemoryAdmissionStateSchema,
@@ -3423,6 +3424,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const reminderCommitments = await this.loadReminderCommitmentsMarkdown(
       workspace.workspaceRoot,
     );
+    const askEquippedAssetPacks = extractEquippedAssetPacksFromTexts(
+      parsedRequest.question,
+      augmented.supplementalMarkdown,
+    );
     const assembled = assembleRunContext({
       harness: {
         baseSystemPrompt: "",
@@ -3431,6 +3436,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         ...(materials.walk.markdown ? { walkMarkdown: materials.walk.markdown } : {}),
         ...(memoryTurn.index ? { memoryIndexMarkdown: memoryTurn.index } : {}),
         ...(reminderCommitments ? { reminderCommitmentsMarkdown: reminderCommitments } : {}),
+        ...(askEquippedAssetPacks.length > 0
+          ? { equippedAssetPacks: askEquippedAssetPacks }
+          : {}),
         ...(modelDelta ? { modelDelta } : {}),
       },
       bundle: augmented.bundle,
@@ -3931,9 +3939,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return this.assetLibraryServicePromise;
   }
 
-  async listAssetPacks(_projectId: string) {
+  async listAssetPacks(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
     const svc = await this.getAssetLibraryService();
-    return svc.listPacks();
+    return svc.listPacksForWorkspace(workspace.workspaceRoot);
   }
 
   async searchAssets(
@@ -3967,6 +3976,47 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const workspace = this.requireLoadedWorkspace(projectId);
     const svc = await this.getAssetLibraryService();
     return svc.capturePrivateAsset(workspace.workspaceRoot, request);
+  }
+
+  async updatePrivateAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").UpdatePrivateAssetRequest,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.updatePrivateAsset(workspace.workspaceRoot, request);
+  }
+
+  async deletePrivateAsset(projectId: string, itemId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.deletePrivateAsset(workspace.workspaceRoot, itemId);
+  }
+
+  async scanRepoAssets(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.scanRepoAssets(workspace.workspaceRoot);
+  }
+
+  async promoteAssetToPersonal(
+    projectId: string,
+    request: import("../contracts/asset-library.js").PromoteAssetRequest,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.promoteToPersonalLibrary(workspace.workspaceRoot, {
+      ...request,
+      sourceRepoName:
+        request.sourceRepoName ??
+        workspace.project.displayName ??
+        workspace.project.projectId,
+    });
+  }
+
+  async deletePersonalAsset(_projectId: string, itemId: string) {
+    const svc = await this.getAssetLibraryService();
+    return svc.deletePersonalAsset(itemId);
   }
 
   async listAssetProviders(_projectId: string) {
@@ -4394,6 +4444,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const planReminderCommitments = await this.loadReminderCommitmentsMarkdown(
       workspace.workspaceRoot,
     );
+    const planEquippedAssetPacks = extractEquippedAssetPacksFromTexts(
+      parsedRequest.objective,
+      augmented.supplementalMarkdown,
+    );
     const planAssembly = assembleRunContext({
       harness: {
         baseSystemPrompt: "",
@@ -4402,6 +4456,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         ...(planMaterials.walk.markdown ? { walkMarkdown: planMaterials.walk.markdown } : {}),
         ...(planReminderCommitments
           ? { reminderCommitmentsMarkdown: planReminderCommitments }
+          : {}),
+        ...(planEquippedAssetPacks.length > 0
+          ? { equippedAssetPacks: planEquippedAssetPacks }
           : {}),
       },
       bundle: augmented.bundle,

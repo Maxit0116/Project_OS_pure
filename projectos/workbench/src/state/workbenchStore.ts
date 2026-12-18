@@ -102,6 +102,7 @@ import {
   buildPromptComposerFields,
   emptyComposerDraft,
   emptyPinComposerHub,
+  REPO_ASSET_PACK_ID,
   type PinComposerHub,
 } from '@contracts/index'
 import { appendComposerHubToPrompt } from '../components/SpatialComposeHub/composerHubPrompt'
@@ -672,6 +673,7 @@ export interface WorkbenchState {
   composerDraft: ComposerDraft
   /** Chat sidebar Compose Hub (Stage Dock) — same shape as spatial pin hub. */
   composerHub: PinComposerHub
+  composerHubRepoPackInitializedProjectId: string | null
   chatMode: ChatMode
   /**
    * @deprecated Consolidation: DeepTalk is a primary stance (`deeptalk`).
@@ -965,6 +967,7 @@ export interface WorkbenchState {
   setChatInput: (value: string) => void
   setComposerDraft: (draft: ComposerDraft) => void
   setComposerHub: (hub: PinComposerHub) => void
+  ensureDefaultRepoAssetPack: (projectId: string) => void
   /**
    * Switch chat mode. Default preference (`chatModeSwitch: 'same_session'`) flips
    * mode in the current chat (Cursor-like multi-mode thread). Opt into
@@ -1851,6 +1854,7 @@ const initialTransientState = {
   debugSession: null as import('@contracts/index').DebugSession | null,
   composerDraft: emptyComposerDraft(),
   composerHub: emptyPinComposerHub(),
+  composerHubRepoPackInitializedProjectId: null as string | null,
   chatMode: 'change' as ChatMode,
   askSubMode: 'chat' as AskSubMode,
   composerPin: 'auto' as import('@contracts/index').ComposerPin,
@@ -3435,7 +3439,32 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     scheduleChatSessionPersist()
   },
   setComposerHub: (hub) => {
-    set({ composerHub: hub })
+    set((state) => ({
+      composerHub: hub,
+      ...(state.project?.projectId &&
+      hub.assetPackIds !== state.composerHub.assetPackIds
+        ? { composerHubRepoPackInitializedProjectId: state.project.projectId }
+        : {}),
+    }))
+  },
+  ensureDefaultRepoAssetPack: (projectId) => {
+    set((state) => {
+      if (state.composerHubRepoPackInitializedProjectId === projectId) {
+        return state
+      }
+      const existing = state.composerHub.assetPackIds ?? []
+      return {
+        composerHubRepoPackInitializedProjectId: projectId,
+        ...(existing.length === 0
+          ? {
+              composerHub: {
+                ...state.composerHub,
+                assetPackIds: [REPO_ASSET_PACK_ID],
+              },
+            }
+          : {}),
+      }
+    })
   },
   setAskSubMode: (mode) => {
     set({

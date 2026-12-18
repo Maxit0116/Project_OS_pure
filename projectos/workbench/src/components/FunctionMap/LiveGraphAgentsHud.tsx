@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
-  ChevronUp,
+  ChevronRight,
   Crosshair,
   ExternalLink,
   Pause,
   Play,
   RefreshCw,
+  Trash2,
   X,
 } from 'lucide-react'
 import {
@@ -22,7 +24,7 @@ import { agentColorVar } from './liveAgentColor'
 import { useMergedLiveOverlay } from './useMergedLiveOverlay'
 import styles from './LiveGraphAgentsHud.module.css'
 
-/** Compact bottom-left HUD listing all concurrent/recent agents working in this workspace. */
+/** Embedded sidebar section listing all concurrent/recent agents working in this workspace. */
 export default function LiveGraphAgentsHud() {
   const { ts } = useI18n()
   const overlay = useMergedLiveOverlay(true)
@@ -36,9 +38,26 @@ export default function LiveGraphAgentsHud() {
   const dismissRun = useWorkbenchStore((s) => s.dismissLiveGraphRun)
   const clearCompleted = useWorkbenchStore((s) => s.clearCompletedLiveGraphRuns)
   const triggerSync = useWorkbenchStore((s) => s.triggerLiveGraphSync)
-  const [collapsed, setCollapsed] = useState(false)
+
+  const runs = useMemo(() => listActiveRunSummaries(overlay), [overlay])
+  const runningCount = runs.filter(
+    (r) => r.status === 'running' || r.status === 'needs_approval',
+  ).length
+  const hasCompleted = runs.some(
+    (r) => r.status === 'complete' || r.status === 'error',
+  )
+
+  const [collapsed, setCollapsed] = useState(() => runningCount === 0)
   const [spinning, setSpinning] = useState(false)
   const hoverTimerRef = useRef<number | null>(null)
+  const prevRunningCountRef = useRef(runningCount)
+
+  useEffect(() => {
+    if (prevRunningCountRef.current === 0 && runningCount > 0) {
+      setCollapsed(false)
+    }
+    prevRunningCountRef.current = runningCount
+  }, [runningCount])
 
   useEffect(() => {
     return () => {
@@ -47,15 +66,7 @@ export default function LiveGraphAgentsHud() {
     }
   }, [setHoverRun])
 
-  const runs = useMemo(() => listActiveRunSummaries(overlay), [overlay])
   if (runs.length === 0) return null
-
-  const runningCount = runs.filter(
-    (r) => r.status === 'running' || r.status === 'needs_approval',
-  ).length
-  const hasCompleted = runs.some(
-    (r) => r.status === 'complete' || r.status === 'error',
-  )
 
   const scheduleHover = (runId: string | null) => {
     if (hoverTimerRef.current !== null) {
@@ -79,7 +90,7 @@ export default function LiveGraphAgentsHud() {
   }
 
   return (
-    <aside
+    <section
       className={styles.hud}
       aria-label={ts('map.liveGraph.hudTitle')}
       data-testid="live-graph-agents-hud"
@@ -91,16 +102,27 @@ export default function LiveGraphAgentsHud() {
           onClick={() => setCollapsed((c) => !c)}
           aria-expanded={!collapsed}
         >
-          {collapsed ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
-          <LiveStatusPulse active={runningCount > 0} className={styles.headerPulse} />
+          {collapsed ? (
+            <ChevronRight size={13} strokeWidth={1.75} className={styles.chevron} aria-hidden />
+          ) : (
+            <ChevronDown size={13} strokeWidth={1.75} className={styles.chevron} aria-hidden />
+          )}
           <span className={styles.title}>{ts('map.liveGraph.hudTitle')}</span>
-          <span className={styles.count}>
-            {runningCount > 0
-              ? ts('map.liveGraph.hudRunningCount', { count: runningCount })
-              : ts('map.liveGraph.hudIdle')}
-          </span>
+          {runningCount > 0 ? (
+            <span
+              className={styles.runningBadge}
+              title={ts('map.liveGraph.hudRunningCount', { count: runningCount })}
+            >
+              <LiveStatusPulse active className={styles.headerPulse} />
+              <span>{runningCount}</span>
+            </span>
+          ) : (
+            <span className={styles.count} title={ts('map.liveGraph.hudIdle')}>
+              {runs.length}
+            </span>
+          )}
         </button>
-        <div className={styles.actions}>
+        <div className={`${styles.headerActions} ${spinning ? styles.headerActionsVisible : ''}`}>
           <button
             type="button"
             className={`${styles.iconBtn} tech-focus`}
@@ -109,7 +131,8 @@ export default function LiveGraphAgentsHud() {
             title={ts('map.liveGraph.hudRefresh')}
           >
             <RefreshCw
-              size={11}
+              size={12}
+              strokeWidth={1.75}
               className={spinning ? styles.spin : undefined}
               aria-hidden
             />
@@ -117,10 +140,12 @@ export default function LiveGraphAgentsHud() {
           {hasCompleted && !collapsed ? (
             <button
               type="button"
-              className={`${styles.clearBtn} tech-focus`}
+              className={`${styles.iconBtn} tech-focus`}
               onClick={() => clearCompleted()}
+              aria-label={ts('map.liveGraph.hudClearCompleted')}
+              title={ts('map.liveGraph.hudClearCompleted')}
             >
-              {ts('map.liveGraph.hudClearCompleted')}
+              <Trash2 size={12} strokeWidth={1.75} aria-hidden />
             </button>
           ) : null}
         </div>
@@ -156,7 +181,7 @@ export default function LiveGraphAgentsHud() {
           ))}
         </ul>
       ) : null}
-    </aside>
+    </section>
   )
 }
 
@@ -196,11 +221,17 @@ function AgentRunRow({
         })
       : run.plannedCount > 0
         ? ts('map.liveGraph.hudPlannedCount', { count: run.plannedCount })
-        : ts('map.liveGraph.hudNodesCount', { count: run.nodeIds.length })
+        : run.nodeIds.length === 1
+          ? ts('map.liveGraph.hudNodesCountOne')
+          : ts('map.liveGraph.hudNodesCount', { count: run.nodeIds.length })
 
   const isRunning = run.status === 'running' || run.status === 'needs_approval'
+  const isComplete = run.status === 'complete'
+  const isError = run.status === 'error'
   const isChild = Boolean(run.parentRunId)
   const identityColor = agentColorVar(run.label)
+  const hasActions =
+    run.nodeIds.length > 0 || Boolean(onOpenSession) || isRunning || paused || !isChild
 
   return (
     <li
@@ -208,10 +239,12 @@ function AgentRunRow({
         styles.row,
         focused ? styles.rowFocused : '',
         isChild ? styles.rowChild : '',
+        isComplete ? styles.rowComplete : '',
+        hasActions ? styles.rowHasActions : '',
       ]
         .filter(Boolean)
         .join(' ')}
-      style={{ borderLeftColor: identityColor }}
+      style={{ '--agent-accent': identityColor } as CSSProperties}
       data-run-status={run.status}
       onMouseEnter={onHoverStart}
       onMouseLeave={onHoverEnd}
@@ -226,21 +259,34 @@ function AgentRunRow({
           .filter(Boolean)
           .join(' · ')}
       >
-        <LiveStatusPulse
-          active={isRunning}
-          className={`${styles.dot} ${styles[`dot_${run.status}`] ?? ''}`}
-        />
+        <span className={styles.statusSlot} aria-hidden>
+          {isComplete ? (
+            <Check size={11} strokeWidth={2} className={styles.completeIcon} />
+          ) : isError ? (
+            <AlertTriangle size={11} strokeWidth={1.75} className={styles.errorIcon} />
+          ) : (
+            <LiveStatusPulse
+              active={isRunning}
+              className={`${styles.dot} ${styles[`dot_${run.status}`] ?? ''}`}
+            />
+          )}
+        </span>
         <span className={styles.rowText}>
           <span className={styles.rowTop}>
             <span className={styles.label}>{run.label}</span>
             {run.hasConflict ? (
               <AlertTriangle
                 size={11}
+                strokeWidth={1.75}
                 className={styles.conflictIcon}
                 aria-hidden
               />
             ) : null}
-            <span className={styles.phase}>{phaseLabel}</span>
+            <span
+              className={`${styles.phase} ${styles[`phase_${run.status}`] ?? ''}`}
+            >
+              {phaseLabel}
+            </span>
           </span>
           <span className={styles.meta}>
             {run.title ? `${run.title} · ` : ''}
@@ -249,61 +295,63 @@ function AgentRunRow({
         </span>
       </button>
 
-      <div className={styles.actions}>
-        {run.nodeIds.length > 0 ? (
-          <button
-            type="button"
-            className={`${styles.iconBtn} tech-focus`}
-            onClick={onLocate}
-            aria-label={ts('map.liveGraph.hudLocateRun', { agent: run.label })}
-            title={ts('map.liveGraph.hudLocateRun', { agent: run.label })}
-          >
-            <Crosshair size={11} aria-hidden />
-          </button>
-        ) : null}
-        {onOpenSession ? (
-          <button
-            type="button"
-            className={`${styles.iconBtn} tech-focus`}
-            onClick={onOpenSession}
-            aria-label={ts('map.liveGraph.hudOpenSession', { agent: run.label })}
-            title={ts('map.liveGraph.hudOpenSession', { agent: run.label })}
-          >
-            <ExternalLink size={11} aria-hidden />
-          </button>
-        ) : null}
-        {isRunning ? (
-          <button
-            type="button"
-            className={`${styles.iconBtn} tech-focus`}
-            onClick={onPause}
-            aria-label={ts('map.liveGraph.hudPauseRun', { agent: run.label })}
-            title={ts('map.liveGraph.hudPauseRun', { agent: run.label })}
-          >
-            <Pause size={11} aria-hidden />
-          </button>
-        ) : paused ? (
-          <button
-            type="button"
-            className={`${styles.iconBtn} tech-focus`}
-            onClick={onResume}
-            aria-label={ts('map.liveGraph.hudResumeRun', { agent: run.label })}
-            title={ts('map.liveGraph.hudResumeRun', { agent: run.label })}
-          >
-            <Play size={11} aria-hidden />
-          </button>
-        ) : !isChild ? (
-          <button
-            type="button"
-            className={`${styles.iconBtn} tech-focus`}
-            onClick={onDismiss}
-            aria-label={ts('map.liveGraph.hudDismissRun', { agent: run.label })}
-            title={ts('map.liveGraph.hudDismissRun', { agent: run.label })}
-          >
-            <X size={11} aria-hidden />
-          </button>
-        ) : null}
-      </div>
+      {hasActions ? (
+        <div className={styles.actions}>
+          {run.nodeIds.length > 0 ? (
+            <button
+              type="button"
+              className={`${styles.iconBtn} tech-focus`}
+              onClick={onLocate}
+              aria-label={ts('map.liveGraph.hudLocateRun', { agent: run.label })}
+              title={ts('map.liveGraph.hudLocateRun', { agent: run.label })}
+            >
+              <Crosshair size={12} strokeWidth={1.75} aria-hidden />
+            </button>
+          ) : null}
+          {onOpenSession ? (
+            <button
+              type="button"
+              className={`${styles.iconBtn} tech-focus`}
+              onClick={onOpenSession}
+              aria-label={ts('map.liveGraph.hudOpenSession', { agent: run.label })}
+              title={ts('map.liveGraph.hudOpenSession', { agent: run.label })}
+            >
+              <ExternalLink size={12} strokeWidth={1.75} aria-hidden />
+            </button>
+          ) : null}
+          {isRunning ? (
+            <button
+              type="button"
+              className={`${styles.iconBtn} tech-focus`}
+              onClick={onPause}
+              aria-label={ts('map.liveGraph.hudPauseRun', { agent: run.label })}
+              title={ts('map.liveGraph.hudPauseRun', { agent: run.label })}
+            >
+              <Pause size={12} strokeWidth={1.75} aria-hidden />
+            </button>
+          ) : paused ? (
+            <button
+              type="button"
+              className={`${styles.iconBtn} tech-focus`}
+              onClick={onResume}
+              aria-label={ts('map.liveGraph.hudResumeRun', { agent: run.label })}
+              title={ts('map.liveGraph.hudResumeRun', { agent: run.label })}
+            >
+              <Play size={12} strokeWidth={1.75} aria-hidden />
+            </button>
+          ) : !isChild ? (
+            <button
+              type="button"
+              className={`${styles.iconBtn} tech-focus`}
+              onClick={onDismiss}
+              aria-label={ts('map.liveGraph.hudDismissRun', { agent: run.label })}
+              title={ts('map.liveGraph.hudDismissRun', { agent: run.label })}
+            >
+              <X size={12} strokeWidth={1.75} aria-hidden />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   )
 }

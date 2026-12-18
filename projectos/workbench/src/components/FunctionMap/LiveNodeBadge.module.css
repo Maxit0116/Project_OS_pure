@@ -1,20 +1,20 @@
 /* Straddle-top badge so it never covers card eyebrow or C4 stereotype text. */
 .badge {
   position: absolute;
-  top: -11px;
-  left: 8px;
+  top: -12px;
+  left: 10px;
   z-index: 4;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  max-width: calc(100% - 16px);
-  padding: 2px 6px;
-  border-radius: 4px;
+  gap: 5px;
+  max-width: calc(100% - 20px);
+  padding: 2px 7px;
+  border-radius: 5px;
   border: 1px solid var(--tech-border-strong);
   background: var(--tech-bg-elevated);
   color: var(--tech-text-primary);
-  font-size: 10px;
-  font-weight: 600;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
   line-height: 1.25;
   letter-spacing: 0.01em;
   pointer-events: none;
@@ -28,12 +28,25 @@
 }
 
 .compact {
-  padding: 1px 5px;
-  font-size: 9px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+}
+
+.reserveTopRight {
+  max-width: calc(100% - 44px);
 }
 
 .settled {
   opacity: 0.78;
+}
+
+.settledComplete {
+  opacity: 0.94;
+}
+
+.settled .agentDots,
+.settledComplete .agentDots {
+  opacity: 0.72;
 }
 
 .icon {
@@ -57,8 +70,9 @@
   align-items: center;
   gap: 3px;
   flex-shrink: 0;
-  padding-left: 4px;
+  padding-left: 5px;
   border-left: 1px solid var(--tech-border);
+  transition: opacity 180ms var(--ease-out, ease-out);
 }
 
 .agentDot {
@@ -69,13 +83,14 @@
 }
 
 .agentName {
-  font-size: 8px;
-  font-weight: 700;
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
   color: var(--tech-text-secondary);
-  max-width: 56px;
+  max-width: 60px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Semantic token colors — WCAG readable on both dark & light elevated surfaces. */
@@ -86,27 +101,28 @@
 }
 
 .reading {
-  border-color: color-mix(in srgb, var(--tech-accent) 65%, var(--tech-border));
+  border-color: color-mix(in srgb, var(--tech-accent) 72%, var(--tech-border));
   color: var(--tech-text-primary);
+  background: color-mix(in srgb, var(--tech-accent) 12%, var(--tech-bg-elevated));
 }
 
 .editing {
   border-color: var(--tech-warning);
   color: color-mix(in srgb, var(--tech-warning) 85%, var(--tech-text-primary));
-  background: color-mix(in srgb, var(--tech-warning) 10%, var(--tech-bg-elevated));
+  background: color-mix(in srgb, var(--tech-warning) 18%, var(--tech-bg-elevated));
 }
 
 .creating {
   border-color: var(--live-creating);
   border-style: dashed;
   color: color-mix(in srgb, var(--live-creating) 85%, var(--tech-text-primary));
-  background: color-mix(in srgb, var(--live-creating) 10%, var(--tech-bg-elevated));
+  background: color-mix(in srgb, var(--live-creating) 18%, var(--tech-bg-elevated));
 }
 
 .runningTests {
   border-color: var(--tech-success);
   color: color-mix(in srgb, var(--tech-success) 85%, var(--tech-text-primary));
-  background: color-mix(in srgb, var(--tech-success) 10%, var(--tech-bg-elevated));
+  background: color-mix(in srgb, var(--tech-success) 18%, var(--tech-bg-elevated));
 }
 
 .waiting {
@@ -117,39 +133,40 @@
 .needsApproval {
   border-color: var(--live-approval);
   color: color-mix(in srgb, var(--live-approval) 85%, var(--tech-text-primary));
-  background: color-mix(in srgb, var(--live-approval) 12%, var(--tech-bg-elevated));
+  background: color-mix(in srgb, var(--live-approval) 20%, var(--tech-bg-elevated));
 }
 
 .completed {
-  border-color: color-mix(in srgb, var(--tech-success) 55%, var(--tech-border));
-  color: var(--tech-text-secondary);
+  border-color: color-mix(in srgb, var(--tech-success) 68%, var(--tech-border-strong));
+  color: color-mix(in srgb, var(--tech-success) 40%, var(--tech-text-primary));
+  background: color-mix(in srgb, var(--tech-success) 14%, var(--tech-bg-elevated));
 }
 
 .failed {
   border-color: var(--tech-error);
   color: color-mix(in srgb, var(--tech-error) 88%, var(--tech-text-primary));
-  background: color-mix(in srgb, var(--tech-error) 12%, var(--tech-bg-elevated));
+  background: color-mix(in srgb, var(--tech-error) 20%, var(--tech-bg-elevated));
 }
 
 .conflict {
   border-color: var(--tech-error);
   color: color-mix(in srgb, var(--tech-error) 90%, var(--tech-text-primary));
-  background: color-mix(in srgb, var(--tech-error) 16%, var(--tech-bg-elevated));
+  background: color-mix(in srgb, var(--tech-error) 24%, var(--tech-bg-elevated));
 }
 
 .justCompleted {
   animation: completeFlash 640ms var(--ease-out, ease-out);
 }
 
-/* Bottom 2px hairline progress bar inside the node host. */
+/* Centered bottom hairline progress bar — rendered only while actively running. */
 .progressTrack {
   position: absolute;
-  left: 3px;
-  right: 3px;
-  bottom: 2px;
+  left: 16%;
+  right: 16%;
+  bottom: 4px;
   height: 2px;
   border-radius: 1px;
-  background: color-mix(in srgb, var(--tech-border-strong) 70%, transparent);
+  background: color-mix(in srgb, var(--tech-border-strong) 75%, transparent);
   overflow: hidden;
   pointer-events: none;
   z-index: 3;
@@ -174,51 +191,93 @@
     width 240ms var(--ease-out, ease-out);
 }
 
-/* Host ring — applied on flowHost / feature card wrapper. */
+/*
+ * Shape-conforming live ring tokens consumed by:
+ * - C4ShapeShell.module.css (.root reads --live-node-border / --live-node-bg)
+ * - FeatureNode.module.css (.node reads --live-node-border / --live-node-bg)
+ * Avoids rectangular inset box-shadows floating around rounded/non-rectangular C4 shapes.
+ */
 .hostPlanned {
-  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
-  outline: 1px dashed color-mix(in srgb, var(--tech-text-muted) 55%, transparent);
-  outline-offset: -2px;
+  --live-node-border: color-mix(in srgb, var(--tech-text-muted) 65%, var(--tech-border-strong));
+  --live-node-bg: color-mix(in srgb, var(--tech-text-muted) 8%, var(--tech-bg-elevated));
 }
 
 .hostReading {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tech-accent) 75%, transparent);
+  --live-node-border: color-mix(in srgb, var(--tech-accent) 82%, var(--tech-border-strong));
+  --live-node-bg: color-mix(in srgb, var(--tech-accent) 14%, var(--tech-bg-elevated));
+  --live-node-glow: color-mix(in srgb, var(--tech-accent) 28%, transparent);
 }
 
 .hostReadingSettled {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-accent) 32%, transparent);
+  --live-node-border: color-mix(in srgb, var(--tech-accent) 46%, var(--tech-border-strong));
+  --live-node-bg: color-mix(in srgb, var(--tech-accent) 8%, var(--tech-bg-elevated));
 }
 
 .hostEditing {
-  box-shadow: inset 0 0 0 2px var(--tech-warning);
+  --live-node-border: var(--tech-warning);
+  --live-node-bg: color-mix(in srgb, var(--tech-warning) 22%, var(--tech-bg-elevated));
+  --live-node-glow: color-mix(in srgb, var(--tech-warning) 40%, transparent);
+  --live-node-glow-low: color-mix(in srgb, var(--tech-warning) 22%, transparent);
+  --live-node-glow-high: color-mix(in srgb, var(--tech-warning) 52%, transparent);
 }
 
 .hostCreating {
-  box-shadow: inset 0 0 0 2px var(--live-creating);
+  --live-node-border: var(--live-creating);
+  --live-node-bg: color-mix(in srgb, var(--live-creating) 22%, var(--tech-bg-elevated));
+  --live-node-glow: color-mix(in srgb, var(--live-creating) 40%, transparent);
+  --live-node-glow-low: color-mix(in srgb, var(--live-creating) 22%, transparent);
+  --live-node-glow-high: color-mix(in srgb, var(--live-creating) 52%, transparent);
 }
 
 .hostRunningTests {
-  box-shadow: inset 0 0 0 2px var(--tech-success);
+  --live-node-border: var(--tech-success);
+  --live-node-bg: color-mix(in srgb, var(--tech-success) 22%, var(--tech-bg-elevated));
+  --live-node-glow: color-mix(in srgb, var(--tech-success) 40%, transparent);
+  --live-node-glow-low: color-mix(in srgb, var(--tech-success) 22%, transparent);
+  --live-node-glow-high: color-mix(in srgb, var(--tech-success) 52%, transparent);
 }
 
 .hostWaiting {
-  box-shadow: inset 0 0 0 2px var(--tech-border-strong);
+  --live-node-border: var(--tech-border-strong);
+  --live-node-bg: color-mix(in srgb, var(--tech-text-muted) 8%, var(--tech-bg-elevated));
 }
 
 .hostNeedsApproval {
-  box-shadow: inset 0 0 0 2px var(--live-approval);
+  --live-node-border: var(--live-approval);
+  --live-node-bg: color-mix(in srgb, var(--live-approval) 24%, var(--tech-bg-elevated));
+  --live-node-glow: color-mix(in srgb, var(--live-approval) 44%, transparent);
+  --live-node-glow-low: color-mix(in srgb, var(--live-approval) 24%, transparent);
+  --live-node-glow-high: color-mix(in srgb, var(--live-approval) 56%, transparent);
 }
 
 .hostCompleted {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-success) 52%, transparent);
+  --live-node-border: color-mix(in srgb, var(--tech-success) 68%, var(--tech-border-strong));
+  --live-node-bg: color-mix(in srgb, var(--tech-success) 15%, var(--tech-bg-elevated));
 }
 
-.hostFailed {
-  box-shadow: inset 0 0 0 2px var(--tech-error);
-}
-
+.hostFailed,
 .hostConflict {
-  box-shadow: inset 0 0 0 2px var(--tech-error);
+  --live-node-border: var(--tech-error);
+  --live-node-bg: color-mix(in srgb, var(--tech-error) 24%, var(--tech-bg-elevated));
+  --live-node-glow: color-mix(in srgb, var(--tech-error) 46%, transparent);
+  --live-node-glow-low: color-mix(in srgb, var(--tech-error) 24%, transparent);
+  --live-node-glow-high: color-mix(in srgb, var(--tech-error) 58%, transparent);
+}
+
+/* Contour-hugging halo for active/alert C4 shapes (excluding badge & buttons). */
+.hostActive > :global([data-c4-shape]) {
+  filter:
+    drop-shadow(0 0 1px var(--live-node-border))
+    drop-shadow(0 0 8px var(--live-node-glow));
+  transition: filter 220ms var(--ease-out, ease-out);
+}
+
+/* Equivalent crisp outer ring + soft halo for rectangular FeatureNodeCard. */
+.hostActive:global([data-element-type]) {
+  box-shadow:
+    0 0 0 1px var(--live-node-border),
+    0 0 10px var(--live-node-glow);
+  transition: box-shadow 220ms var(--ease-out, ease-out);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -231,9 +290,12 @@
     animation: iconBreath 1.6s ease-in-out infinite;
   }
 
-  .hostBreathing {
-    transition: box-shadow 220ms var(--ease-out, ease-out);
-    animation: ringBreath 2.2s ease-in-out infinite;
+  .hostBreathing > :global([data-c4-shape]) {
+    animation: shapeHaloBreath 2.4s ease-in-out infinite;
+  }
+
+  .hostBreathing:global([data-element-type]) {
+    animation: cardHaloBreath 2.4s ease-in-out infinite;
   }
 
   .needsApproval[data-live-status='running'],
@@ -263,13 +325,31 @@
   }
 }
 
-@keyframes ringBreath {
+@keyframes shapeHaloBreath {
   0%,
   100% {
-    filter: brightness(1);
+    filter:
+      drop-shadow(0 0 1px var(--live-node-border))
+      drop-shadow(0 0 4px var(--live-node-glow-low, var(--live-node-glow)));
   }
   50% {
-    filter: brightness(1.06);
+    filter:
+      drop-shadow(0 0 1px var(--live-node-border))
+      drop-shadow(0 0 11px var(--live-node-glow-high, var(--live-node-glow)));
+  }
+}
+
+@keyframes cardHaloBreath {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px var(--live-node-border),
+      0 0 5px var(--live-node-glow-low, var(--live-node-glow));
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px var(--live-node-border),
+      0 0 12px var(--live-node-glow-high, var(--live-node-glow));
   }
 }
 
@@ -299,7 +379,8 @@
   .badge,
   .iconRunning,
   .progressActive,
-  .hostBreathing,
+  .hostBreathing > :global([data-c4-shape]),
+  .hostBreathing:global([data-element-type]),
   .justCompleted,
   .needsApproval,
   .conflict {

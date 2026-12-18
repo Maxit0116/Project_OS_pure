@@ -7,6 +7,7 @@ import {
 import type { LabFinding, LabSession } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
+import Checkbox from '../ui/Checkbox'
 import TextInput from '../ui/TextInput'
 import LabChecklistSection from './LabChecklistSection'
 import styles from './ProductLabCard.module.css'
@@ -140,13 +141,13 @@ export default function ProductLabPanelBody({
                     data-status={finding.status}
                   >
                     {phase === 'reviewing' && onToggleDebugListItem ? (
-                      <label className={styles.check}>
-                        <input
-                          type="checkbox"
+                      <span className={styles.check}>
+                        <Checkbox
                           checked={inDraft}
-                          onChange={() => onToggleDebugListItem(finding.id)}
+                          aria-label={finding.title}
+                          onCheckedChange={() => onToggleDebugListItem(finding.id)}
                         />
-                      </label>
+                      </span>
                     ) : null}
                     <div className={styles.findingMain}>
                       <strong>{finding.title}</strong>

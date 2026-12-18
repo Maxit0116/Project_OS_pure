@@ -5,6 +5,7 @@ import SemanticFileTree from '../components/SemanticFileTree/SemanticFileTree'
 import DirectoryTree from '../components/SemanticFileTree/DirectoryTree'
 import CaptureMiscSidebar from '../components/SpatialCaptures/CaptureMiscSidebar'
 import FunctionMapNodeDetailSidebar from '../components/FunctionMap/FunctionMapNodeDetailSidebar'
+import LiveGraphAgentsHud from '../components/FunctionMap/LiveGraphAgentsHud'
 import { registerSessionsWorkingRailHost } from '../components/SessionGraph/sessionsWorkingRailHost'
 import { registerOrganizationLoopRailHost } from '../components/LoopGraph/organizationLoopRailHost'
 import TabBar from '../components/ui/TabBar'
@@ -150,6 +151,9 @@ export default function LeftPanel({
             </div>
             <div className={styles.body}>
               <FunctionMapNodeDetailSidebar />
+              <div className={styles.codeSections}>
+                <LiveGraphAgentsHud />
+              </div>
             </div>
           </>
         ) : showSessionsRail ? (

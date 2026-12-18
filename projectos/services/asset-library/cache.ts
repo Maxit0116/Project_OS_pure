@@ -21,6 +21,10 @@ export function defaultAssetCacheDir(): string {
   return path.join(os.homedir(), ".projectos", "cache", "assets");
 }
 
+export function defaultPersonalAssetsDir(): string {
+  return path.join(os.homedir(), ".projectos", "assets");
+}
+
 /** L1 in-memory LRU cache for fast search results & parsed catalog lookups. */
 export class MemoryLruCache<V> {
   private readonly map = new Map<string, { value: V; expiresAt: number }>();

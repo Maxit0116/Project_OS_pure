@@ -5,6 +5,12 @@ import { z } from "zod";
  * Shared by Workbench UI, Local Services, IPC, Agent Harness, and Cloud CI.
  */
 
+/** Well-known provider & pack IDs for the repository-scoped asset library. */
+export const LOCAL_WORKSPACE_PROVIDER_ID = "local-workspace" as const;
+export const REPO_ASSET_PACK_ID = "pack:repo-local" as const;
+export const PERSONAL_GLOBAL_PROVIDER_ID = "personal-global" as const;
+export const PERSONAL_ASSET_PACK_ID = "pack:personal-global" as const;
+
 export const AssetCategorySchema = z.enum([
   "visual",
   "motion_media",
@@ -72,6 +78,7 @@ export const AssetProviderModeSchema = z.enum([
   "upstream-api",
   "cloud-cdn",
   "local-workspace",
+  "personal-global",
   "git-registry",
 ]);
 export type AssetProviderMode = z.infer<typeof AssetProviderModeSchema>;
@@ -87,6 +94,24 @@ export type AssetRegistryRuntimeMode = z.infer<
 
 export const AssetTrustTierSchema = z.enum(["curated", "community", "private"]);
 export type AssetTrustTier = z.infer<typeof AssetTrustTierSchema>;
+
+export const AssetOriginSchema = z.enum([
+  "self_authored",
+  "external_installed",
+  "external_adapted",
+]);
+export type AssetOrigin = z.infer<typeof AssetOriginSchema>;
+
+export const AssetHealthStatusSchema = z.enum(["live", "modified", "missing"]);
+export type AssetHealthStatus = z.infer<typeof AssetHealthStatusSchema>;
+
+export const AssetSearchScopeSchema = z.enum([
+  "all",
+  "repo",
+  "personal",
+  "external",
+]);
+export type AssetSearchScope = z.infer<typeof AssetSearchScopeSchema>;
 
 export const AssetLicenseSchema = z
   .object({
@@ -198,6 +223,18 @@ export const InstallRecipeSchema = z.discriminatedUnion("type", [
       argsTemplate: z.record(z.unknown()).default({}),
     })
     .strict(),
+  /** Live reference to files already inside the repository (no duplicated copy). */
+  z
+    .object({
+      type: z.literal("workspace_ref"),
+      paths: z.array(z.string().min(1).max(512)).min(1).max(64),
+      importHint: z.string().max(2048).optional(),
+      exports: z.array(z.string().min(1).max(160)).max(64).default([]),
+      fileHashes: z.record(z.string().regex(/^[a-f0-9]{64}$/i)).default({}),
+      mediaType: z.enum(["code", "style", "binary", "mixed"]).default("code"),
+      pendingCommands: z.array(z.string().min(1).max(512)).max(16).default([]),
+    })
+    .strict(),
 ]);
 export type InstallRecipe = z.infer<typeof InstallRecipeSchema>;
 
@@ -206,6 +243,11 @@ export const AssetProvenanceSchema = z
     upstreamUrl: z.string().url().max(2048).optional(),
     adaptedByProjectOs: z.boolean().default(false),
     trustTier: AssetTrustTierSchema.default("curated"),
+    origin: AssetOriginSchema.optional(),
+    upstreamId: z.string().min(1).max(200).optional(),
+    installedVersion: z.string().min(1).max(64).optional(),
+    health: AssetHealthStatusSchema.optional(),
+    sourceRepoName: z.string().max(160).optional(),
   })
   .strict();
 export type AssetProvenance = z.infer<typeof AssetProvenanceSchema>;
@@ -234,6 +276,8 @@ export const AssetIndexEntrySchema = z
       .object({
         type: z.string().min(1).max(40),
         primaryPackage: z.string().max(160).optional(),
+        importHint: z.string().max(512).optional(),
+        primaryPath: z.string().max(512).optional(),
       })
       .strict(),
     provenance: AssetProvenanceSchema.default({
@@ -382,6 +426,8 @@ export const AssetSearchQuerySchema = z
     query: z.string().max(256).default(""),
     category: AssetCategorySchema.optional(),
     kind: AssetKindSchema.optional(),
+    scope: AssetSearchScopeSchema.optional(),
+    origin: AssetOriginSchema.optional(),
     packIds: z.array(z.string().min(1).max(120)).max(20).optional(),
     providerIds: z.array(z.string().min(1).max(80)).max(32).optional(),
     stack: z.string().max(60).optional(),
@@ -439,11 +485,105 @@ export const CapturePrivateAssetRequestSchema = z
     tags: z.array(z.string().min(1).max(60)).max(24).default([]),
     targetStacks: z.array(z.string().min(1).max(60)).max(12).default([]),
     adaptationBrief: z.string().max(2048).optional(),
+    mode: z.enum(["workspace_ref", "snapshot"]).optional(),
+    importHint: z.string().max(2048).optional(),
+    exports: z.array(z.string().min(1).max(160)).max(64).optional(),
+    origin: AssetOriginSchema.optional(),
+    upstreamId: z.string().min(1).max(200).optional(),
   })
   .strict();
 export type CapturePrivateAssetRequest = z.infer<
   typeof CapturePrivateAssetRequestSchema
 >;
+export type CapturePrivateAssetInput = z.input<
+  typeof CapturePrivateAssetRequestSchema
+>;
+
+export const UpdatePrivateAssetRequestSchema = z
+  .object({
+    id: z.string().min(1).max(200),
+    name: z.string().trim().min(1).max(160).optional(),
+    nameZh: z.string().trim().max(160).optional(),
+    summary: z.string().trim().min(1).max(512).optional(),
+    category: AssetCategorySchema.optional(),
+    kind: AssetKindSchema.optional(),
+    tags: z.array(z.string().min(1).max(60)).max(24).optional(),
+    relativePaths: z.array(z.string().min(1).max(512)).min(1).max(32).optional(),
+    importHint: z.string().max(2048).optional(),
+    adaptationBrief: z.string().max(2048).optional(),
+    refreshHashes: z.boolean().optional(),
+  })
+  .strict();
+export type UpdatePrivateAssetRequest = z.infer<
+  typeof UpdatePrivateAssetRequestSchema
+>;
+
+export const PromoteAssetRequestSchema = z
+  .object({
+    id: z.string().min(1).max(200),
+    name: z.string().trim().min(1).max(160).optional(),
+    summary: z.string().trim().min(1).max(512).optional(),
+    tags: z.array(z.string().min(1).max(60)).max(24).optional(),
+    sourceRepoName: z.string().trim().max(160).optional(),
+  })
+  .strict();
+export type PromoteAssetRequest = z.infer<typeof PromoteAssetRequestSchema>;
+
+export const RepoAssetScanCandidateSchema = z
+  .object({
+    relativePath: z.string().min(1).max(512),
+    suggestedName: z.string().min(1).max(160),
+    category: AssetCategorySchema,
+    kind: AssetKindSchema,
+    summary: z.string().max(512),
+    tags: z.array(z.string().min(1).max(60)).default([]),
+    mediaType: z.enum(["code", "style", "binary"]),
+    importHint: z.string().max(2048).optional(),
+    alreadyTracked: z.boolean().default(false),
+  })
+  .strict();
+export type RepoAssetScanCandidate = z.infer<
+  typeof RepoAssetScanCandidateSchema
+>;
+
+const VISUAL_KINDS: ReadonlySet<AssetKind> = new Set([
+  "icon",
+  "brand_icon",
+  "font",
+  "illustration",
+  "photo",
+  "avatar",
+  "emoji",
+  "pattern_texture",
+  "map_geo",
+]);
+
+const MOTION_MEDIA_KINDS: ReadonlySet<AssetKind> = new Set([
+  "gif",
+  "lottie_rive",
+  "motion_preset",
+  "audio_sfx",
+  "model_3d",
+  "stock_video",
+]);
+
+const UI_SYSTEM_KINDS: ReadonlySet<AssetKind> = new Set([
+  "headless_component",
+  "ui_component",
+  "marketing_block",
+  "chart_viz",
+  "design_tokens",
+  "page_template",
+  "email_template",
+]);
+
+/** Derives the canonical AssetCategory for any AssetKind. */
+export function categoryForAssetKind(kind: AssetKind): AssetCategory {
+  if (VISUAL_KINDS.has(kind)) return "visual";
+  if (MOTION_MEDIA_KINDS.has(kind)) return "motion_media";
+  if (UI_SYSTEM_KINDS.has(kind)) return "ui_system";
+  return "code_logic";
+}
 
 export const AssetCacheStatsSchema = z
   .object({

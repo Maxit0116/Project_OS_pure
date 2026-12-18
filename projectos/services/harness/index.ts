@@ -20,7 +20,10 @@ export {
   loadAgentHarnessConfig,
   saveAgentHarnessConfig,
 } from "./harness-config.js";
-export { buildHarnessInstructions } from "./instructions.js";
+export {
+  buildHarnessInstructions,
+  extractEquippedAssetPacksFromTexts,
+} from "./instructions.js";
 export {
   ASSET_HARNESS_TOOL_SPECS,
   executeAssetHarnessTool,

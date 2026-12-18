@@ -72,6 +72,7 @@ export interface ProjectOSBridge {
     isFullScreen(): Promise<boolean>;
     isFocused(): Promise<boolean>;
     setTitle(title: string): Promise<void>;
+    handleTitleBarDoubleClick?(): Promise<void>;
     initialWorkspace(): Promise<string | null>;
     openWorkspaceInNewWindow(path: string): Promise<void>;
     onFullScreenChange(listener: (isFullScreen: boolean) => void): Disposable;

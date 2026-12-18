@@ -6,6 +6,7 @@ import type {
 } from '@contracts/index'
 import { useI18n } from '../../../i18n'
 import Button from '../../ui/Button'
+import Checkbox from '../../ui/Checkbox'
 import TextArea from '../../ui/TextArea'
 import TextInput from '../../ui/TextInput'
 import refinementStyles from '../PromptRefinementCard.module.css'
@@ -158,25 +159,25 @@ export default function ThesisReviewCard({
       </div>
 
       {needsLowAck && !concluded ? (
-        <label className={styles.reflect}>
-          <input
-            type="checkbox"
+        <div className={styles.reflect}>
+          <Checkbox
+            size="md"
             checked={ackLow}
-            onChange={(event) => setAckLow(event.target.checked)}
-          />{' '}
-          {ts('firstPrinciples.lowConfidenceConfirm')}
-        </label>
+            onCheckedChange={setAckLow}
+            label={ts('firstPrinciples.lowConfidenceConfirm')}
+          />
+        </div>
       ) : null}
 
       {!concluded && thesis.verdict === 'go' ? (
-        <label className={styles.reflect}>
-          <input
-            type="checkbox"
+        <div className={styles.reflect}>
+          <Checkbox
+            size="md"
             checked={writeFeature}
-            onChange={(event) => setWriteFeature(event.target.checked)}
-          />{' '}
-          {ts('firstPrinciples.thesis.writeFeature')}
-        </label>
+            onCheckedChange={setWriteFeature}
+            label={ts('firstPrinciples.thesis.writeFeature')}
+          />
+        </div>
       ) : null}
 
       {concluded && session.featuresFeatureId ? (

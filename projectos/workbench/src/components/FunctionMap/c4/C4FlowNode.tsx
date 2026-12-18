@@ -65,7 +65,13 @@ function C4FlowNode({ data }: NodeProps & { data: C4FlowNodeData }) {
         dimmed={data.dimmed}
         className={data.canOpenGraph ? 'has-drill' : undefined}
       />
-      {data.liveSummary ? <LiveNodeBadge summary={data.liveSummary} compact /> : null}
+      {data.liveSummary ? (
+        <LiveNodeBadge
+          summary={data.liveSummary}
+          compact
+          reserveTopRight={Boolean(data.canOpenGraph && data.onOpenGraph)}
+        />
+      ) : null}
       {data.canOpenGraph && data.onOpenGraph ? (
         <OpenGraphButton
           label={data.openGraphLabel ?? 'Open'}

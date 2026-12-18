@@ -878,6 +878,43 @@ export class IpcTransport implements ApiTransport {
     );
   }
 
+  updatePrivateAsset(
+    projectId: string,
+    request: import("../../contracts/asset-library.js").UpdatePrivateAssetRequest,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetItemDetail | null>(
+      "updatePrivateAsset",
+      projectId,
+      request,
+    );
+  }
+
+  deletePrivateAsset(projectId: string, itemId: string) {
+    return this.invoke<boolean>("deletePrivateAsset", projectId, itemId);
+  }
+
+  scanRepoAssets(projectId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").RepoAssetScanCandidate[]>(
+      "scanRepoAssets",
+      projectId,
+    );
+  }
+
+  promoteAssetToPersonal(
+    projectId: string,
+    request: import("../../contracts/asset-library.js").PromoteAssetRequest,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetItemDetail>(
+      "promoteAssetToPersonal",
+      projectId,
+      request,
+    );
+  }
+
+  deletePersonalAsset(projectId: string, itemId: string) {
+    return this.invoke<boolean>("deletePersonalAsset", projectId, itemId);
+  }
+
   listAssetProviders(projectId: string) {
     return this.invoke<import("../../contracts/asset-library.js").AssetProviderDescriptor[]>(
       "listAssetProviders",

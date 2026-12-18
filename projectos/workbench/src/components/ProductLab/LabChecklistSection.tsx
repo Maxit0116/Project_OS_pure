@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import type { LabSession } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
+import Checkbox from '../ui/Checkbox'
 import TextInput from '../ui/TextInput'
 import {
   labAcceptanceChecksVisible,
@@ -75,18 +76,15 @@ export default function LabChecklistSection({
             return (
               <li key={item.id} className={styles.checklistRow}>
                 {showCheckbox ? (
-                  <label className={styles.check}>
-                    <input
-                      type="checkbox"
+                  <span className={styles.check}>
+                    <Checkbox
                       checked={Boolean(item.done)}
                       aria-label={ts('productLab.card.acceptanceCheck', {
                         text: item.text,
                       })}
-                      onChange={(event) =>
-                        onToggleItem(item.id, event.target.checked)
-                      }
+                      onCheckedChange={(done) => onToggleItem(item.id, done)}
                     />
-                  </label>
+                  </span>
                 ) : null}
                 <TextInput
                   fieldClassName={styles.checklistField}

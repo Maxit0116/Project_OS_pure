@@ -6,6 +6,7 @@ const electron = vi.hoisted(() => ({
   app: {
     isPackaged: false,
   },
+  workArea: { x: 0, y: 38, width: 1512, height: 860 },
   lastWindow: undefined as FakeBrowserWindow | undefined,
 }))
 
@@ -21,8 +22,18 @@ vi.mock('electron', () => ({
     electron.lastWindow = win
     return win
   }),
+  screen: {
+    getCursorScreenPoint: vi.fn(() => ({ x: 100, y: 100 })),
+    getDisplayNearestPoint: vi.fn(() => ({ workArea: electron.workArea })),
+    getDisplayMatching: vi.fn(() => ({ workArea: electron.workArea })),
+    on: vi.fn(),
+    removeListener: vi.fn(),
+  },
   shell: {
     openExternal: vi.fn(),
+  },
+  systemPreferences: {
+    getUserDefault: vi.fn(() => 'Maximize'),
   },
 }))
 
@@ -61,6 +72,7 @@ describe('createMainWindow', () => {
     vi.clearAllMocks()
     vi.useFakeTimers()
     electron.app.isPackaged = false
+    electron.workArea = { x: 0, y: 38, width: 1512, height: 860 }
     electron.lastWindow = undefined
     process.env['ELECTRON_RENDERER_URL'] = 'http://127.0.0.1:5173/'
   })
@@ -92,6 +104,17 @@ describe('createMainWindow', () => {
 
     expect(trafficLights.applyMacTrafficLightPosition).toHaveBeenCalledOnce()
     expect(win.show).toHaveBeenCalledOnce()
+  })
+
+  it('sizes and centers the main window strictly inside the active display workArea', () => {
+    electron.workArea = { x: 0, y: 38, width: 1440, height: 800 }
+    const win = createMainWindow() as unknown as FakeBrowserWindow
+
+    const { x = 0, y = 0, width = 0, height = 0 } = win.options
+    expect(x).toBeGreaterThanOrEqual(0)
+    expect(y).toBeGreaterThanOrEqual(38)
+    expect(x + width).toBeLessThanOrEqual(1440)
+    expect(y + height).toBeLessThanOrEqual(838)
   })
 })
 
@@ -135,4 +158,25 @@ class FakeBrowserWindow extends EventEmitter {
   setIcon(): void {
     // Brand icon wiring is covered by appBrandIcon tests.
   }
+
+  getBounds(): Electron.Rectangle {
+    return {
+      x: this.options.x ?? 0,
+      y: this.options.y ?? 0,
+      width: this.options.width ?? 1400,
+      height: this.options.height ?? 820,
+    }
+  }
+
+  setBounds(next: Electron.Rectangle): void {
+    Object.assign(this.options, next)
+  }
+
+  isMaximized(): boolean {
+    return false
+  }
+
+  minimize(): void {}
+  maximize(): void {}
+  unmaximize(): void {}
 }

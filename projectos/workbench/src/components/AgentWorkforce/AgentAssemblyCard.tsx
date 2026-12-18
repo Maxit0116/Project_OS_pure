@@ -4,6 +4,7 @@ import type {
   WorkforceAgentDraft,
 } from '@contracts/index'
 import { useI18n } from '../../i18n'
+import Checkbox from '../ui/Checkbox'
 import TextArea from '../ui/TextArea'
 import TextInput from '../ui/TextInput'
 import styles from './AgentAssemblyCard.module.css'
@@ -155,11 +156,11 @@ export default function AgentAssemblyCard({
             const errored = installErrorIds.includes(`${binding.kind}:${binding.id}`)
             return (
               <label key={`${binding.kind}:${binding.id}`} className={styles.bindingRow}>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={binding.selected}
                   disabled={busy}
-                  onChange={() =>
+                  aria-label={binding.name}
+                  onCheckedChange={() =>
                     onChangeBindings(toggleBinding(bindings, binding.id, binding.kind))
                   }
                 />
@@ -206,11 +207,11 @@ export default function AgentAssemblyCard({
           <div className={styles.bindingList} style={{ marginTop: 8 }}>
             {suggestRows.map((binding) => (
               <label key={`${binding.kind}:${binding.id}`} className={styles.bindingRow}>
-                <input
-                  type="checkbox"
+                <Checkbox
                   checked={binding.selected}
                   disabled={busy}
-                  onChange={() =>
+                  aria-label={binding.name}
+                  onCheckedChange={() =>
                     onChangeBindings(toggleBinding(bindings, binding.id, binding.kind))
                   }
                 />

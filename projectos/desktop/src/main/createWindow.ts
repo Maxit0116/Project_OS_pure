@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, screen, shell, systemPreferences } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { applyWindowBrandIcon, loadAppBrandIcon } from './appBrandIcon.js'
@@ -7,6 +7,12 @@ import {
 } from './registerProjectOsIpc.js'
 import { disposeTerminalForWebContents } from './terminal/registerTerminalIpc.js'
 import { macTrafficLightPosition, applyMacTrafficLightPosition } from './macTitleBarChrome.js'
+import {
+  DEFAULT_MAIN_WINDOW_HEIGHT,
+  DEFAULT_MAIN_WINDOW_WIDTH,
+  installMainWindowBoundsBehavior,
+  resolveInitialMainWindowBounds,
+} from './mainWindowBounds.js'
 import { installBrowserWebviewPolicy } from './browser/browserWebviewPolicy.js'
 import { openAllowedExternalUrlInBackground } from './externalUrlPolicy.js'
 import {
@@ -36,14 +42,31 @@ export function createMainWindow(initialWorkspacePath?: string): BrowserWindow {
     : pathToFileURL(rendererPath).toString()
   const requestedWidth = Number(process.env.PROJECTOS_WINDOW_WIDTH)
   const requestedHeight = Number(process.env.PROJECTOS_WINDOW_HEIGHT)
+  const fallbackWorkArea = {
+    x: 0,
+    y: 0,
+    width: DEFAULT_MAIN_WINDOW_WIDTH,
+    height: DEFAULT_MAIN_WINDOW_HEIGHT,
+  }
+  const initialWorkArea =
+    typeof screen?.getCursorScreenPoint === 'function' &&
+    typeof screen?.getDisplayNearestPoint === 'function'
+      ? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      : fallbackWorkArea
+  const initialBounds = resolveInitialMainWindowBounds(initialWorkArea, {
+    width: requestedWidth,
+    height: requestedHeight,
+  })
   // macOS Stage Manager / Dock read Electron.app's bundle icon only. Passing
   // BrowserWindow.icon / setIcon here can leave a stale non-Electron badge.
   const brandIcon = isMac ? null : loadAppBrandIcon()
   const win = new BrowserWindow({
-    width: Number.isFinite(requestedWidth) && requestedWidth >= 1280 ? requestedWidth : 1400,
-    height: Number.isFinite(requestedHeight) && requestedHeight >= 720 ? requestedHeight : 900,
-    minWidth: 1280,
-    minHeight: 720,
+    x: initialBounds.x,
+    y: initialBounds.y,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    minWidth: initialBounds.minWidth,
+    minHeight: initialBounds.minHeight,
     show: false,
     ...(brandIcon ? { icon: brandIcon } : {}),
     ...(isMac
@@ -143,10 +166,44 @@ export function createMainWindow(initialWorkspacePath?: string): BrowserWindow {
     return { action: 'deny' }
   })
 
+  const boundsController = installMainWindowBoundsBehavior(
+    win,
+    {
+      x: initialBounds.x,
+      y: initialBounds.y,
+      width: initialBounds.width,
+      height: initialBounds.height,
+    },
+    {
+      isMac,
+      getWorkAreaForBounds: (bounds) =>
+        typeof screen?.getDisplayMatching === 'function'
+          ? screen.getDisplayMatching(bounds).workArea
+          : initialWorkArea,
+      getMacDoubleClickAction: () =>
+        isMac && typeof systemPreferences?.getUserDefault === 'function'
+          ? systemPreferences.getUserDefault('AppleActionOnDoubleClick', 'string')
+          : 'Maximize',
+      subscribeDisplayMetricsChanged: (listener) => {
+        if (
+          typeof screen?.on !== 'function' ||
+          typeof screen?.removeListener !== 'function'
+        ) {
+          return () => {}
+        }
+        screen.on('display-metrics-changed', listener)
+        return () => {
+          screen.removeListener('display-metrics-changed', listener)
+        }
+      },
+    },
+  )
+
   win.on('close', () => {
     disposeRendererResources()
   })
   win.on('closed', () => {
+    boundsController.dispose()
     forgetWorkspaceWindow(webContentsId)
     if (revealFallback) {
       clearTimeout(revealFallback)

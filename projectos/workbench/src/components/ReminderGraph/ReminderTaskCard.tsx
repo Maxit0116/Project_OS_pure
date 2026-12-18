@@ -5,6 +5,7 @@ import {
   type ReminderTimelineItem,
 } from '@contracts/index'
 import { useReminderGraphStore } from '../../state/reminderGraphStore'
+import Checkbox from '../ui/Checkbox'
 import { statusLabel } from './ReminderTimelineRow'
 import styles from './ReminderDayView.module.css'
 
@@ -135,17 +136,14 @@ export default function ReminderTaskCard({ item, ts, onAssignAway }: Props) {
                   entry.done ? styles.checklistItemDone : ''
                 }`}
               >
-                <label className={styles.checklistLabel}>
-                  <input
-                    type="checkbox"
-                    className={styles.checklistCheck}
-                    checked={entry.done}
-                    disabled={busy}
-                    aria-label={entry.text}
-                    onChange={() => persistToggle(entry.id)}
-                  />
-                  <span className={styles.checklistText}>{entry.text}</span>
-                </label>
+                <Checkbox
+                  className={styles.checklistLabel}
+                  checked={entry.done}
+                  disabled={busy}
+                  aria-label={entry.text}
+                  onCheckedChange={() => persistToggle(entry.id)}
+                  label={<span className={styles.checklistText}>{entry.text}</span>}
+                />
               </li>
             ))}
           </ul>

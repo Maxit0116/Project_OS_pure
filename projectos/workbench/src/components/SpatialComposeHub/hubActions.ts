@@ -11,6 +11,7 @@ export interface HubAssetPackOption {
   name: string
   description?: string
   itemCount?: number
+  isRepo?: boolean
 }
 
 export interface HubDirectoryOption {

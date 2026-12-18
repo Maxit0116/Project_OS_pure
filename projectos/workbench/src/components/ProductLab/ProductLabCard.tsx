@@ -11,6 +11,7 @@ import { useI18n } from '../../i18n'
 import { getActiveLabSession } from '../../../../services/product-lab/index'
 import { useProductLabStore } from '../../state/productLabStore'
 import Button from '../ui/Button'
+import Checkbox from '../ui/Checkbox'
 import TextInput from '../ui/TextInput'
 import refinementStyles from '../ChatPanel/PromptRefinementCard.module.css'
 import LabChecklistSection from './LabChecklistSection'
@@ -191,13 +192,13 @@ export default function ProductLabCard() {
                 return (
                   <li key={finding.id} className={styles.finding} data-status={finding.status}>
                     {phase === 'reviewing' ? (
-                      <label className={styles.check}>
-                        <input
-                          type="checkbox"
+                      <span className={styles.check}>
+                        <Checkbox
                           checked={inDraft}
-                          onChange={() => toggleDebugListItem(finding.id)}
+                          aria-label={finding.title}
+                          onCheckedChange={() => toggleDebugListItem(finding.id)}
                         />
-                      </label>
+                      </span>
                     ) : null}
                     <div className={styles.findingMain}>
                       <strong>{finding.title}</strong>

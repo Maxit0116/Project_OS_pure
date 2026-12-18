@@ -6,8 +6,8 @@
 
 .node {
   --node-accent: var(--color-text-secondary);
-  background: var(--color-bg-elevated);
-  border: 1px solid var(--tech-border);
+  background: var(--live-node-bg, var(--color-bg-elevated));
+  border: 1px solid var(--live-node-border, var(--tech-border));
   border-radius: var(--radius-sm);
   padding: 10px 12px;
   box-sizing: border-box;
@@ -20,7 +20,7 @@
   box-shadow: none;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: visible;
   cursor: grab;
   transition:
     border-color var(--duration-fast) var(--ease-out),
@@ -34,8 +34,8 @@
 }
 
 .node:hover {
-  background: var(--tech-bg-muted);
-  border-color: var(--tech-border);
+  background: var(--live-node-bg, var(--tech-bg-muted));
+  border-color: var(--live-node-border, var(--tech-border));
   box-shadow: none;
 }
 

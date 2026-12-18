@@ -11,6 +11,7 @@ import {
 import type { DirectoryLens } from '../../notifications/collaborationChatTypes'
 import { useCollaborationChatStore } from '../../state/collaborationChatStore'
 import Button from '../ui/Button'
+import Checkbox from '../ui/Checkbox'
 import TextArea from '../ui/TextArea'
 import TextInput from '../ui/TextInput'
 import ChatContextRail from './ChatContextRail'
@@ -344,10 +345,10 @@ export default function CollaborationChatPanel() {
             <div className={styles.memberPicker}>
               {installedAgents().map((agent) => (
                 <label key={agent.id} className={styles.memberPick}>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={squadMembers.includes(agent.id)}
-                    onChange={() => toggleMember(agent.id)}
+                    aria-label={agent.displayName}
+                    onCheckedChange={() => toggleMember(agent.id)}
                   />
                   <span>
                     {agent.displayName}
@@ -362,10 +363,10 @@ export default function CollaborationChatPanel() {
             <div className={styles.memberPicker}>
               {MOCK_PEOPLE.filter((person) => !person.isSelf && !person.isAgent).map((person) => (
                 <label key={person.id} className={styles.memberPick}>
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={squadMembers.includes(person.id)}
-                    onChange={() => toggleMember(person.id)}
+                    aria-label={person.displayName}
+                    onCheckedChange={() => toggleMember(person.id)}
                   />
                   <span>{person.displayName}</span>
                 </label>

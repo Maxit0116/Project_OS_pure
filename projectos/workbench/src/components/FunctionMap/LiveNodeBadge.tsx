@@ -19,6 +19,8 @@ import styles from './LiveNodeBadge.module.css'
 interface Props {
   summary: LiveNodeSummary
   compact?: boolean
+  /** Leave room on the top-right edge for the node's OpenGraphButton. */
+  reserveTopRight?: boolean
 }
 
 const KIND_CLASS: Record<LiveNodeActivityKind, string> = {
@@ -46,36 +48,40 @@ const HOST_RING_CLASS: Record<LiveNodeActivityKind, string> = {
 }
 
 function KindIcon({ kind, hasConflict }: { kind: LiveNodeActivityKind; hasConflict?: boolean }) {
-  if (hasConflict) return <AlertTriangle size={10} strokeWidth={2.2} aria-hidden />
+  if (hasConflict) return <AlertTriangle size={11} strokeWidth={2.1} aria-hidden />
   switch (kind) {
     case 'planned':
-      return <CircleDashed size={10} strokeWidth={2} aria-hidden />
+      return <CircleDashed size={11} strokeWidth={1.9} aria-hidden />
     case 'reading':
-      return <Eye size={10} strokeWidth={2} aria-hidden />
+      return <Eye size={11} strokeWidth={1.9} aria-hidden />
     case 'editing':
-      return <Pencil size={10} strokeWidth={2} aria-hidden />
+      return <Pencil size={11} strokeWidth={1.9} aria-hidden />
     case 'creating':
-      return <FilePlus2 size={10} strokeWidth={2} aria-hidden />
+      return <FilePlus2 size={11} strokeWidth={1.9} aria-hidden />
     case 'running_tests':
-      return <FlaskConical size={10} strokeWidth={2} aria-hidden />
+      return <FlaskConical size={11} strokeWidth={1.9} aria-hidden />
     case 'waiting':
-      return <Clock size={10} strokeWidth={2} aria-hidden />
+      return <Clock size={11} strokeWidth={1.9} aria-hidden />
     case 'needs_approval':
-      return <ShieldAlert size={10} strokeWidth={2.1} aria-hidden />
+      return <ShieldAlert size={11} strokeWidth={2} aria-hidden />
     case 'completed':
-      return <Check size={10} strokeWidth={2.4} aria-hidden />
+      return <Check size={11} strokeWidth={2.2} aria-hidden />
     case 'failed':
-      return <XCircle size={10} strokeWidth={2.1} aria-hidden />
+      return <XCircle size={11} strokeWidth={2} aria-hidden />
     default:
       return null
   }
 }
 
 /**
- * Straddle-top live status badge + bottom hairline progress bar.
+ * Straddle-top live status badge + in-progress bottom hairline bar.
  * Uses semantic theme tokens (dual light/dark contrast) and lucide-react icons.
  */
-export default function LiveNodeBadge({ summary, compact = false }: Props) {
+export default function LiveNodeBadge({
+  summary,
+  compact = false,
+  reserveTopRight = false,
+}: Props) {
   const { ts } = useI18n()
   const prevStatusRef = useRef(summary.primaryStatus)
   const [justCompleted, setJustCompleted] = useState(false)
@@ -154,12 +160,15 @@ export default function LiveNodeBadge({ summary, compact = false }: Props) {
     .filter(Boolean)
     .join(' · ')
 
-  // Compute bottom hairline progress bar percentages when edits/plans exist.
+  // Show bottom hairline progress bar only while work is actively in progress.
   const totalScope = (summary.totalEditCount ?? 0) + (summary.plannedCount ?? 0)
   const doneScope = summary.completedEditCount ?? 0
   const activeScope = Math.max(0, (summary.totalEditCount ?? 0) - doneScope)
   const donePct = totalScope > 0 ? Math.round((doneScope / totalScope) * 100) : 0
   const activePct = totalScope > 0 ? Math.round((activeScope / totalScope) * 100) : 0
+  const isSettledComplete = effectiveKind === 'completed' && !summary.hasConflict
+  const showProgressBar =
+    totalScope > 0 && !isSettledComplete && (summary.primaryStatus === 'running' || doneScope < totalScope)
 
   return (
     <>
@@ -168,7 +177,9 @@ export default function LiveNodeBadge({ summary, compact = false }: Props) {
           styles.badge,
           KIND_CLASS[effectiveKind],
           compact ? styles.compact : '',
+          reserveTopRight ? styles.reserveTopRight : '',
           isSettledRead ? styles.settled : '',
+          isSettledComplete ? styles.settledComplete : '',
           summary.hasConflict ? styles.conflict : '',
           justCompleted ? styles.justCompleted : '',
         ]
@@ -214,7 +225,7 @@ export default function LiveNodeBadge({ summary, compact = false }: Props) {
         ) : null}
       </div>
 
-      {totalScope > 0 ? (
+      {showProgressBar ? (
         <div
           className={styles.progressTrack}
           aria-hidden
@@ -237,7 +248,9 @@ export default function LiveNodeBadge({ summary, compact = false }: Props) {
 
 export function liveRingClass(summary: LiveNodeSummary | null | undefined): string {
   if (!summary) return ''
-  if (summary.hasConflict) return styles.hostConflict
+  if (summary.hasConflict) {
+    return `${styles.hostConflict} ${styles.hostActive} ${styles.hostBreathing}`
+  }
   if (
     (summary.primaryKind === 'editing' || summary.primaryKind === 'creating') &&
     summary.primaryStatus === 'complete'
@@ -253,7 +266,13 @@ export function liveRingClass(summary: LiveNodeSummary | null | undefined): stri
       summary.primaryKind === 'creating' ||
       summary.primaryKind === 'running_tests')
   ) {
-    return `${HOST_RING_CLASS[summary.primaryKind]} ${styles.hostBreathing}`
+    return `${HOST_RING_CLASS[summary.primaryKind]} ${styles.hostActive} ${styles.hostBreathing}`
+  }
+  if (summary.primaryKind === 'reading') {
+    return `${styles.hostReading} ${styles.hostActive}`
+  }
+  if (summary.primaryKind === 'needs_approval' || summary.primaryKind === 'failed') {
+    return `${HOST_RING_CLASS[summary.primaryKind]} ${styles.hostActive} ${styles.hostBreathing}`
   }
   return HOST_RING_CLASS[summary.primaryKind] ?? ''
 }

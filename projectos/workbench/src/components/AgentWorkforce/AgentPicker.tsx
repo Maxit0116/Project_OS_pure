@@ -1,6 +1,7 @@
 import { Bot, Library, Plus, Share2, Sparkles, Users } from 'lucide-react'
 import type { AgentDefinition } from '@contracts/index'
 import { useI18n } from '../../i18n'
+import Checkbox from '../ui/Checkbox'
 import styles from './AgentPicker.module.css'
 
 export interface AgentPickerProps {
@@ -85,14 +86,13 @@ export default function AgentPicker({
               className={`${styles.itemRow} ${active ? styles.itemActive : ''}`}
             >
               {squadMode ? (
-                <label className={styles.squadCheck}>
-                  <input
-                    type="checkbox"
+                <span className={styles.squadCheck}>
+                  <Checkbox
                     checked={squadChecked}
-                    onChange={() => onToggleSquadMember?.(agent.definitionId)}
+                    onCheckedChange={() => onToggleSquadMember?.(agent.definitionId)}
                     aria-label={`${ts('chat.loopGraph.workGroup.composeFromTalent')}: ${agent.config.displayName}`}
                   />
-                </label>
+                </span>
               ) : null}
               <button
                 type="button"

@@ -4,7 +4,6 @@ import { useFunctionMap } from './FunctionMapContext'
 import FunctionMapCanvas from './FunctionMapCanvas'
 import FunctionMapNodePreview from './FunctionMapNodePreview'
 import FunctionMapToolbar from './FunctionMapToolbar'
-import LiveGraphAgentsHud from './LiveGraphAgentsHud'
 import LiveGraphFocusChip from './LiveGraphFocusChip'
 import LiveGraphUnmappedRail from './LiveGraphUnmappedRail'
 import StructureScanProgressCard from './StructureScanProgressCard'
@@ -37,7 +36,6 @@ export default function FunctionMapView({ bleed = false }: Props) {
       {bleed ? <FunctionMapToolbar variant="corner" /> : null}
       <FunctionMapNodePreview />
       <LiveGraphFocusChip />
-      <LiveGraphAgentsHud />
       <LiveGraphUnmappedRail />
       {showScanCard && structureScanProgress ? (
         <StructureScanProgressCard progress={structureScanProgress} />

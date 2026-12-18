@@ -262,13 +262,6 @@
   cursor: pointer;
 }
 
-.checklistCheck {
-  flex-shrink: 0;
-  margin-top: 2px;
-  accent-color: var(--tech-success, var(--tech-accent));
-  cursor: pointer;
-}
-
 .checklistText {
   flex: 1;
   min-width: 0;

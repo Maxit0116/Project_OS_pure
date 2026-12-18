@@ -696,6 +696,47 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.capturePrivateAsset(projectId, request);
   }
 
+  updatePrivateAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").UpdatePrivateAssetRequest,
+  ) {
+    if (!this.transport.updatePrivateAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.updatePrivateAsset(projectId, request);
+  }
+
+  deletePrivateAsset(projectId: string, itemId: string) {
+    if (!this.transport.deletePrivateAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.deletePrivateAsset(projectId, itemId);
+  }
+
+  scanRepoAssets(projectId: string) {
+    if (!this.transport.scanRepoAssets) {
+      return Promise.resolve([]);
+    }
+    return this.transport.scanRepoAssets(projectId);
+  }
+
+  promoteAssetToPersonal(
+    projectId: string,
+    request: import("../contracts/asset-library.js").PromoteAssetRequest,
+  ) {
+    if (!this.transport.promoteAssetToPersonal) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.promoteAssetToPersonal(projectId, request);
+  }
+
+  deletePersonalAsset(projectId: string, itemId: string) {
+    if (!this.transport.deletePersonalAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.deletePersonalAsset(projectId, itemId);
+  }
+
   listAssetProviders(projectId: string) {
     if (!this.transport.listAssetProviders) {
       return Promise.resolve([]);

@@ -193,6 +193,7 @@ import {
 } from "../create-file-content.js";
 import { childRunFailureCategory } from "./child-failure-category.js";
 import { assembleRunContext } from "../context-assembly.js";
+import { extractEquippedAssetPacksFromTexts } from "../harness/instructions.js";
 import { loadReminderCommitmentsMarkdown } from "../reminder-graph/index.js";
 import type { ContextAssembly } from "../../contracts/context-assembly.js";
 import {
@@ -389,6 +390,8 @@ export interface CreateOrchestratorRunOptions {
   workforceInstructions?: string;
   /** Skill bodies bound to a workforce AgentDefinition. */
   workforceSkillBodies?: Array<{ name: string; body: string }>;
+  /** Equipped asset pack IDs (including `pack:repo-local` when attached). */
+  equippedAssetPacks?: string[];
 }
 
 export type GlobalPlanningContext = GlobalContextBundle;
@@ -1286,6 +1289,16 @@ export class AgentOrchestrator {
       .filter((part) => typeof part === "string" && part.trim().length > 0)
       .join("\n\n");
     const reminderCommitments = loadReminderCommitmentsMarkdown(workspace.workspaceRoot);
+    const equippedAssetPacks = Array.from(
+      new Set([
+        ...(options.equippedAssetPacks ?? []),
+        ...extractEquippedAssetPacksFromTexts(
+          options.userPrompt,
+          refinement.understood,
+          frozen?.pinsMarkdown,
+        ),
+      ]),
+    );
     const assembled = assembleRunContext({
       harness: {
         baseSystemPrompt,
@@ -1299,6 +1312,7 @@ export class AgentOrchestrator {
         ...(options.workforceSkillBodies?.length
           ? { skillBodies: options.workforceSkillBodies }
           : {}),
+        ...(equippedAssetPacks.length > 0 ? { equippedAssetPacks } : {}),
         ...(modelDelta ? { modelDelta } : {}),
       },
       bundle: scopeBundle,

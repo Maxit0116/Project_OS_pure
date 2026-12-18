@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useCallback, useRef, useState, typ
 import {
   ReactFlow,
   Controls,
-  MiniMap,
   useReactFlow,
   useNodesState,
   type Node,
@@ -59,7 +58,7 @@ import { useMergedLiveOverlay } from './useMergedLiveOverlay'
 import { agentColorVar } from './liveAgentColor'
 import LiveExecutionEdgePopover from './LiveExecutionEdgePopover'
 import { impactStructureGraph } from '../../../../services/structure-graph-impact.js'
-import type { LiveExecutionEdge, LiveNodeSummary } from '@contracts/index'
+import type { LiveExecutionEdge } from '@contracts/index'
 import type { BoundsRect } from '@contracts/index'
 import {
   getActiveStackMember,
@@ -290,13 +289,6 @@ function toLiveExecutionFlowEdge(
   }
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  active: 'var(--color-success)',
-  in_progress: 'var(--color-warning)',
-  error: 'var(--color-error)',
-  suggested: 'var(--color-text-muted)',
-}
-
 /** Feature cards (legacy) and classic C4 shapes share selection/drill handlers. */
 function isArchitectureFlowNodeType(type: string | undefined): boolean {
   return type === 'feature' || type === 'c4Shape'
@@ -339,7 +331,7 @@ function parallelEdgeIndex(
 // panels are not capped before the grid actually fills the available area.
 const FIT_MAX_ZOOM = 2.2
 const DEFAULT_FIT_OPTIONS: FitViewOptions = { padding: 0.24, maxZoom: FIT_MAX_ZOOM }
-/** Breathing room kept between a node box and the zoom controls / minimap. */
+/** Breathing room kept between a node box and the zoom controls. */
 const CHROME_EXCLUSION_GAP = 12
 
 interface Props {
@@ -353,9 +345,8 @@ interface SafeRect {
   sw: number
   sh: number
   /**
-   * Rectangles (canvas-relative px) of overlay chrome — zoom controls and the
-   * minimap — that nodes must not sit under. The full viewport is usable except
-   * these corners.
+   * Rectangles (canvas-relative px) of overlay chrome (zoom controls) that
+   * nodes must not sit under. The full viewport is usable except those corners.
    */
   chromeRects: { x: number; y: number; w: number; h: number }[]
   /**
@@ -479,13 +470,11 @@ function measureSafeRect(
   }
 
   // We intentionally do NOT reserve the whole bottom band above the zoom
-  // controls (bottom-left) and minimap (bottom-right). Those widgets only sit in
-  // the two corners, so reserving a full-width strip wasted the bottom-center of
-  // the viewport. Instead we keep the full rect usable and export the exact
-  // widget rectangles as exclusion zones — the layout fills the space between
-  // the controls and minimap while leaving those corners empty.
+  // controls (bottom-left). That widget only sits in the corner, so reserving a
+  // full-width strip wasted the bottom of the viewport. Instead we keep the
+  // full rect usable and export the exact widget rectangle as an exclusion zone.
   const chromeRects: { x: number; y: number; w: number; h: number }[] = []
-  flowEl.querySelectorAll('.react-flow__controls, .react-flow__minimap').forEach((el) => {
+  flowEl.querySelectorAll('.react-flow__controls').forEach((el) => {
     const r = (el as HTMLElement).getBoundingClientRect()
     if (r.width < 1 || r.height < 1) return
     chromeRects.push({
@@ -4527,32 +4516,6 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         style={{ background: 'transparent' }}
       >
         <Controls showInteractive={false} fitViewOptions={fitOptions} />
-        <MiniMap
-          className={styles.miniMap}
-          nodeColor={(node) => {
-            const live = (node.data as { liveSummary?: LiveNodeSummary | null }).liveSummary
-            if (live) {
-              if (live.hasConflict || live.primaryStatus === 'error') return 'var(--tech-error)'
-              if (live.primaryKind === 'needs_approval') return 'var(--live-approval)'
-              if (live.activeCount > 0) {
-                if (live.primaryKind === 'running_tests') return 'var(--tech-success)'
-                if (live.primaryKind === 'creating') return 'var(--live-creating)'
-                return 'var(--tech-warning)'
-              }
-            }
-            const status = (node.data as { status?: string }).status
-            return STATUS_COLORS[status ?? ''] ?? 'var(--color-text-muted)'
-          }}
-          nodeStrokeColor={(node) => (node.id === selectedNodeId ? 'var(--color-accent)' : 'transparent')}
-          nodeStrokeWidth={3}
-          nodeBorderRadius={3}
-          maskColor="var(--minimap-mask)"
-          maskStrokeColor="var(--color-accent)"
-          maskStrokeWidth={1.5}
-          bgColor="transparent"
-          pannable
-          zoomable
-        />
         <MapSnapGuides guides={snapGuides} />
       </ReactFlow>
       <FunctionMapContextMenu

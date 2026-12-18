@@ -8,6 +8,7 @@ import { assertAllowedExternalUrl } from './externalUrlPolicy.js'
 import { assertTrustedHostRenderer } from './ipcSenderTrust.js'
 import { parseCloneUrl, repositoryDirectoryName, runGitClone } from './cloneRepository.js'
 import { parseWindowTitle } from './ipcArgumentValidation.js'
+import { handleMainWindowTitleBarDoubleClick } from './mainWindowBounds.js'
 
 export function registerShellIpc(): void {
   ipcMain.handle('shell:pickWorkspaceFolder', async (event) => {
@@ -166,6 +167,12 @@ export function registerShellIpc(): void {
     assertTrustedHostRenderer(event)
     const win = BrowserWindow.fromWebContents(event.sender)
     win?.setTitle(parseWindowTitle(title))
+  })
+
+  ipcMain.handle('window:titleBarDoubleClick', (event) => {
+    assertTrustedHostRenderer(event)
+    const win = BrowserWindow.fromWebContents(event.sender)
+    handleMainWindowTitleBarDoubleClick(win)
   })
 }
 

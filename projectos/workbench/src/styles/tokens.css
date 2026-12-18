@@ -58,7 +58,6 @@
 
   --scrim: rgba(0, 0, 0, 0.35);
   --scrim-heavy: rgba(0, 0, 0, 0.6);
-  --minimap-mask: rgba(255, 255, 255, 0.08);
   --color-error-subtle: rgba(201, 79, 71, 0.14);
   --color-error-border: rgba(201, 79, 71, 0.28);
   --color-warning-subtle: rgba(201, 146, 20, 0.1);
@@ -213,7 +212,6 @@
 
   --scrim: rgba(0, 0, 0, 0.2);
   --scrim-heavy: rgba(0, 0, 0, 0.45);
-  --minimap-mask: rgba(17, 17, 19, 0.06);
   --color-error-subtle: rgba(255, 59, 48, 0.1);
   --color-error-border: rgba(255, 59, 48, 0.2);
   --color-warning-subtle: rgba(255, 159, 10, 0.08);

@@ -581,6 +581,25 @@ export interface ProjectOSApi {
     projectId: string,
     request: import("./asset-library.js").CapturePrivateAssetRequest,
   ) => Promise<import("./asset-library.js").AssetItemDetail>;
+  updatePrivateAsset?: (
+    projectId: string,
+    request: import("./asset-library.js").UpdatePrivateAssetRequest,
+  ) => Promise<import("./asset-library.js").AssetItemDetail | null>;
+  deletePrivateAsset?: (
+    projectId: string,
+    itemId: string,
+  ) => Promise<boolean>;
+  scanRepoAssets?: (
+    projectId: string,
+  ) => Promise<import("./asset-library.js").RepoAssetScanCandidate[]>;
+  promoteAssetToPersonal?: (
+    projectId: string,
+    request: import("./asset-library.js").PromoteAssetRequest,
+  ) => Promise<import("./asset-library.js").AssetItemDetail>;
+  deletePersonalAsset?: (
+    projectId: string,
+    itemId: string,
+  ) => Promise<boolean>;
   listAssetProviders?: (
     projectId: string,
   ) => Promise<import("./asset-library.js").AssetProviderDescriptor[]>;

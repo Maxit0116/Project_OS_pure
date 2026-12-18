@@ -431,3 +431,312 @@ describe("asset-library cache & service", () => {
     expect(hits[0]?.license.tier).toBe("oss_permissive");
   });
 });
+
+describe("repo-scoped asset library (live workspace_ref & auto-accumulation)", () => {
+  it("captures text and binary files as live workspace_ref without copying source", async () => {
+    const cacheDir = await makeTempDir("pos-cache-");
+    const repoDir = await makeTempDir("pos-repo-");
+    await fs.mkdir(path.join(repoDir, "src/components"), { recursive: true });
+    await fs.mkdir(path.join(repoDir, "src/assets"), { recursive: true });
+    await fs.writeFile(
+      path.join(repoDir, "src/components/Pill.tsx"),
+      "export function Pill() { return <span />; }\n",
+      "utf8",
+    );
+    // Minimal PNG header bytes (binary)
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]);
+    await fs.writeFile(path.join(repoDir, "src/assets/logo.png"), pngBytes);
+    await fs.writeFile(
+      path.join(repoDir, "src/assets/star.svg"),
+      '<svg xmlns="http://www.w3.org/2000/svg" onload="evil()"><path d="M0 0h5"/></svg>',
+      "utf8",
+    );
+
+    const service = new AssetLibraryService({
+      mode: "offline",
+      cacheDir,
+      includeSiteProviders: false,
+    });
+
+    const pill = await service.capturePrivateAsset(repoDir, {
+      name: "Pill",
+      summary: "Reusable pill tag",
+      category: "ui_system",
+      kind: "ui_component",
+      relativePaths: ["src/components/Pill.tsx"],
+      tags: ["pill"],
+      targetStacks: ["react"],
+    });
+    expect(pill.recipe.type).toBe("workspace_ref");
+    if (pill.recipe.type === "workspace_ref") {
+      expect(pill.recipe.paths).toEqual(["src/components/Pill.tsx"]);
+      expect(pill.recipe.exports).toContain("Pill");
+      expect(pill.recipe.importHint).toContain("Pill");
+      expect(pill.recipe.mediaType).toBe("code");
+    }
+    expect(pill.provenance.origin).toBe("self_authored");
+    expect(pill.provenance.health).toBe("live");
+
+    // Re-installing a workspace_ref must not overwrite the file
+    const reuse = await service.install(repoDir, { id: pill.id });
+    expect(reuse.ok).toBe(true);
+    expect(reuse.writtenFiles).toEqual([]);
+    expect(reuse.adaptationBrief).toContain("workspace_ref");
+
+    const logo = await service.capturePrivateAsset(repoDir, {
+      name: "Brand Logo",
+      summary: "PNG logo",
+      category: "visual",
+      kind: "photo",
+      relativePaths: ["src/assets/logo.png"],
+      tags: ["logo"],
+      targetStacks: [],
+    });
+    expect(logo.recipe.type).toBe("workspace_ref");
+    if (logo.recipe.type === "workspace_ref") {
+      expect(logo.recipe.mediaType).toBe("binary");
+    }
+
+    const star = await service.capturePrivateAsset(repoDir, {
+      name: "Star Icon",
+      summary: "Sanitized SVG",
+      category: "visual",
+      kind: "icon",
+      relativePaths: ["src/assets/star.svg"],
+      tags: ["star"],
+      targetStacks: [],
+    });
+    expect(star.preview?.type).toBe("svg_inline");
+    expect(star.preview?.inline).not.toContain("onload");
+  });
+
+  it("auto-records external installs, tracks drift to external_adapted, and handles missing/update/delete", async () => {
+    const cacheDir = await makeTempDir("pos-cache-");
+    const repoDir = await makeTempDir("pos-repo-");
+    const service = new AssetLibraryService({
+      mode: "offline",
+      cacheDir,
+      includeSiteProviders: false,
+    });
+
+    const installed = await service.install(repoDir, {
+      id: "bundled:form/login-zod",
+    });
+    expect(installed.ok).toBe(true);
+
+    // Dynamic repo pack should now be first with 1 item
+    const packs = await service.listPacksForWorkspace(repoDir);
+    expect(packs[0]?.id).toBe("pack:repo-local");
+    expect(packs[0]?.pinnedItemIds).toHaveLength(1);
+
+    const repoOnly = await service.search({ scope: "repo" }, repoDir);
+    expect(repoOnly.items).toHaveLength(1);
+    const repoItem = repoOnly.items[0]!;
+    expect(repoItem.provenance.origin).toBe("external_installed");
+    expect(repoItem.provenance.upstreamId).toBe("bundled:form/login-zod");
+    expect(repoItem.provenance.health).toBe("live");
+    expect(repoItem.recipeSummary.type).toBe("workspace_ref");
+
+    // Modify the installed file -> modified + external_adapted
+    const targetFile = path.join(repoDir, "src/schemas/loginSchema.ts");
+    await fs.appendFile(targetFile, "\n// adapted for project\n", "utf8");
+    const modifiedDetail = await service.getItem(repoItem.id, repoDir);
+    expect(modifiedDetail?.provenance.health).toBe("modified");
+    expect(modifiedDetail?.provenance.origin).toBe("external_adapted");
+
+    // Sync hashes -> live + persisted external_adapted
+    const synced = await service.updatePrivateAsset(repoDir, {
+      id: repoItem.id,
+      refreshHashes: true,
+      name: "Project Login Schema",
+    });
+    expect(synced?.provenance.health).toBe("live");
+    expect(synced?.provenance.origin).toBe("external_adapted");
+    expect(synced?.name).toBe("Project Login Schema");
+
+    // Delete source file -> missing
+    await fs.rm(targetFile);
+    const missingDetail = await service.getItem(repoItem.id, repoDir);
+    expect(missingDetail?.provenance.health).toBe("missing");
+
+    // Recreate and remove metadata only -> source file stays intact
+    await fs.writeFile(targetFile, "export const x = 1;\n", "utf8");
+    expect(await service.deletePrivateAsset(repoDir, repoItem.id)).toBe(true);
+    expect(await fs.readFile(targetFile, "utf8")).toContain("export const x = 1;");
+    expect((await service.search({ scope: "repo" }, repoDir)).items).toHaveLength(0);
+  });
+
+  it("respects scope, providerIds, limit, and repo-first ranking in search()", async () => {
+    const cacheDir = await makeTempDir("pos-cache-");
+    const repoDir = await makeTempDir("pos-repo-");
+    await fs.mkdir(path.join(repoDir, "src/components"), { recursive: true });
+    await fs.writeFile(path.join(repoDir, "src/components/A.tsx"), "export const A = 1;\n");
+    await fs.writeFile(path.join(repoDir, "src/components/B.tsx"), "export const B = 2;\n");
+
+    const service = new AssetLibraryService({
+      mode: "offline",
+      cacheDir,
+      includeSiteProviders: false,
+    });
+    await service.capturePrivateAsset(repoDir, {
+      name: "Login Button A",
+      summary: "Custom login",
+      category: "ui_system",
+      kind: "ui_component",
+      relativePaths: ["src/components/A.tsx"],
+      tags: ["login"],
+      targetStacks: [],
+    });
+    await service.install(repoDir, { id: "bundled:form/login-zod" });
+
+    // Limit is strictly respected
+    const limited = await service.search({ query: "login", limit: 1 }, repoDir);
+    expect(limited.items).toHaveLength(1);
+    expect(limited.items[0]?.provenance.origin).toBe("self_authored");
+
+    // Ranking: self_authored (0) < external_installed (1) < external (2)
+    const all = await service.search({ query: "login", limit: 10 }, repoDir);
+    const firstIdx = all.items.findIndex((i) => i.provenance.origin === "self_authored");
+    const secondIdx = all.items.findIndex((i) => i.provenance.origin === "external_installed");
+    const extIdx = all.items.findIndex((i) => i.providerId !== "local-workspace");
+    expect(firstIdx).toBe(0);
+    expect(secondIdx).toBeGreaterThan(firstIdx);
+    expect(extIdx).toBeGreaterThan(secondIdx);
+
+    // Explicit providerIds excludes local-workspace when not listed
+    const bundledOnly = await service.search(
+      { query: "login", providerIds: ["bundled"] },
+      repoDir,
+    );
+    expect(bundledOnly.items.every((i) => i.providerId === "bundled")).toBe(true);
+
+    // Scope external excludes local-workspace
+    const extOnly = await service.search({ query: "login", scope: "external" }, repoDir);
+    expect(extOnly.items.every((i) => i.providerId !== "local-workspace")).toBe(true);
+
+    // pack:repo-local returns only repo items
+    const packOnly = await service.search({ packIds: ["pack:repo-local"] }, repoDir);
+    expect(packOnly.items.every((i) => i.providerId === "local-workspace")).toBe(true);
+  });
+
+  it("scans standard repo directories and marks already-tracked assets", async () => {
+    const cacheDir = await makeTempDir("pos-cache-");
+    const repoDir = await makeTempDir("pos-repo-");
+    await fs.mkdir(path.join(repoDir, "src/components/ui"), { recursive: true });
+    await fs.mkdir(path.join(repoDir, "src/hooks"), { recursive: true });
+    await fs.mkdir(path.join(repoDir, "src/styles"), { recursive: true });
+    await fs.mkdir(path.join(repoDir, "src/assets"), { recursive: true });
+    await fs.writeFile(path.join(repoDir, "src/components/ui/Card.tsx"), "export const Card = () => null;\n");
+    await fs.writeFile(path.join(repoDir, "src/components/ui/Card.test.tsx"), "// ignored\n");
+    await fs.writeFile(path.join(repoDir, "src/hooks/useToggle.ts"), "export const useToggle = () => false;\n");
+    await fs.writeFile(path.join(repoDir, "src/styles/tokens.css"), ":root { --a: 1; }\n");
+    await fs.writeFile(path.join(repoDir, "src/assets/icon.svg"), "<svg/>");
+
+    const service = new AssetLibraryService({
+      mode: "offline",
+      cacheDir,
+      includeSiteProviders: false,
+    });
+    await service.capturePrivateAsset(repoDir, {
+      name: "Card",
+      summary: "Card",
+      category: "ui_system",
+      kind: "ui_component",
+      relativePaths: ["src/components/ui/Card.tsx"],
+      tags: [],
+      targetStacks: [],
+    });
+
+    const candidates = await service.scanRepoAssets(repoDir);
+    const paths = candidates.map((c) => c.relativePath);
+    expect(paths).toContain("src/components/ui/Card.tsx");
+    expect(paths).toContain("src/hooks/useToggle.ts");
+    expect(paths).toContain("src/styles/tokens.css");
+    expect(paths).toContain("src/assets/icon.svg");
+    expect(paths).not.toContain("src/components/ui/Card.test.tsx");
+    expect(candidates.find((c) => c.relativePath === "src/components/ui/Card.tsx")?.alreadyTracked).toBe(true);
+    expect(candidates.find((c) => c.relativePath === "src/hooks/useToggle.ts")?.alreadyTracked).toBe(false);
+  });
+
+  it("promotes text & binary repo assets to personal global library and installs into another repo", async () => {
+    const cacheDir = await makeTempDir("pos-cache-");
+    const personalAssetsDir = await makeTempDir("pos-personal-");
+    const repoA = await makeTempDir("pos-repo-a-");
+    const repoB = await makeTempDir("pos-repo-b-");
+
+    await fs.mkdir(path.join(repoA, "src/components"), { recursive: true });
+    await fs.mkdir(path.join(repoA, "src/assets"), { recursive: true });
+    await fs.writeFile(
+      path.join(repoA, "src/components/Banner.tsx"),
+      "export function Banner() { return <div>Hi</div>; }\n",
+      "utf8",
+    );
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xde, 0xad, 0xbe, 0xef]);
+    await fs.writeFile(path.join(repoA, "src/assets/mark.png"), pngBytes);
+
+    const service = new AssetLibraryService({
+      mode: "offline",
+      cacheDir,
+      personalAssetsDir,
+      includeSiteProviders: false,
+    });
+
+    // Empty personal library should not clutter packs list
+    const initialPacks = await service.listPacksForWorkspace(repoA);
+    expect(initialPacks.some((p) => p.id === "pack:personal-global")).toBe(false);
+
+    const captured = await service.capturePrivateAsset(repoA, {
+      name: "Banner Kit",
+      summary: "Reusable banner with PNG mark",
+      category: "ui_system",
+      kind: "ui_component",
+      relativePaths: ["src/components/Banner.tsx", "src/assets/mark.png"],
+      tags: ["banner"],
+      targetStacks: ["react"],
+    });
+
+    const promoted = await service.promoteToPersonalLibrary(repoA, {
+      id: captured.id,
+      sourceRepoName: "alpha-app",
+    });
+    expect(promoted.providerId).toBe("personal-global");
+    expect(promoted.provenance.sourceRepoName).toBe("alpha-app");
+    expect(promoted.recipe.type).toBe("file_copy");
+    if (promoted.recipe.type === "file_copy") {
+      expect(promoted.recipe.files).toHaveLength(2);
+      expect(promoted.recipe.files[0]?.encoding).toBe("utf8");
+      expect(promoted.recipe.files[1]?.encoding).toBe("base64");
+    }
+
+    // Now pack:personal-global appears right after pack:repo-local
+    const packsAfter = await service.listPacksForWorkspace(repoB);
+    expect(packsAfter[0]?.id).toBe("pack:repo-local");
+    expect(packsAfter[1]?.id).toBe("pack:personal-global");
+
+    // Scope personal returns the promoted asset
+    const personalHits = await service.search({ scope: "personal" }, repoB);
+    expect(personalHits.items.map((i) => i.id)).toEqual([promoted.id]);
+
+    // Install into repoB and verify exact text + binary bytes
+    const installed = await service.install(repoB, { id: promoted.id });
+    expect(installed.ok).toBe(true);
+    expect(installed.writtenFiles).toEqual([
+      "src/components/Banner.tsx",
+      "src/assets/mark.png",
+    ]);
+    const writtenText = await fs.readFile(path.join(repoB, "src/components/Banner.tsx"), "utf8");
+    const writtenPng = await fs.readFile(path.join(repoB, "src/assets/mark.png"));
+    expect(writtenText).toContain("Banner");
+    expect(writtenPng.equals(pngBytes)).toBe(true);
+
+    // repoB automatically records it as a live workspace_ref in its own repo library
+    const repoBHits = await service.search({ scope: "repo" }, repoB);
+    expect(repoBHits.items).toHaveLength(1);
+    expect(repoBHits.items[0]?.recipeSummary.type).toBe("workspace_ref");
+
+    // Delete from personal library
+    expect(await service.deletePersonalAsset(promoted.id)).toBe(true);
+    const packsFinal = await service.listPacksForWorkspace(repoB);
+    expect(packsFinal.some((p) => p.id === "pack:personal-global")).toBe(false);
+  });
+});

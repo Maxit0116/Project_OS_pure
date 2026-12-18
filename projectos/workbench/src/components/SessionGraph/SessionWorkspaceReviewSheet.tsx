@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import type { SessionWorkspacePlan } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useSessionWorkspaceStore } from '../../state/sessionWorkspaceStore'
+import Checkbox from '../ui/Checkbox'
 import styles from './SessionGraphCenterSheet.module.css'
 
 interface Props {
@@ -69,16 +70,16 @@ export default function SessionWorkspaceReviewSheet({ plan }: Props) {
           <ul className={styles.list}>
             {plan.items.map((item) => (
               <li key={item.id} className={styles.row} style={{ gridTemplateColumns: '20px 1fr' }}>
-                <input
+                <Checkbox
                   className={styles.rowCheckbox}
-                  type="checkbox"
                   checked={Boolean(accepted[item.id])}
-                  onChange={(event) =>
+                  onCheckedChange={(next) =>
                     setAccepted((current) => ({
                       ...current,
-                      [item.id]: event.target.checked,
+                      [item.id]: next,
                     }))
                   }
+                  aria-label={item.title}
                 />
                 <div className={styles.rowBody}>
                   <div className={styles.rowTitle}>
