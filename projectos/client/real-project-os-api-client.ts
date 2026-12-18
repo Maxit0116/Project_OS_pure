@@ -2200,6 +2200,24 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.getReminderSourceExcerpt(projectId, request);
   }
 
+  getTeamBoard(projectId: string) {
+    return this.transport.getTeamBoard(projectId);
+  }
+
+  saveTeamBoard(
+    projectId: string,
+    document: import("../contracts/team-board.js").TeamBoardDocument,
+  ) {
+    return this.transport.saveTeamBoard(projectId, document);
+  }
+
+  runChatBoardDigest(
+    projectId: string,
+    request: import("../contracts/team-board.js").RunChatBoardDigestRequest,
+  ) {
+    return this.transport.runChatBoardDigest(projectId, request);
+  }
+
   initMapArtifactStack(
     projectId: string,
     artifactId: string,

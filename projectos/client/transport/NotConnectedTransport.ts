@@ -2378,6 +2378,26 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async getTeamBoard(
+    _projectId: string,
+  ): Promise<import("../../contracts/team-board.js").TeamBoardDocument> {
+    return transportNotConnected();
+  }
+
+  async saveTeamBoard(
+    _projectId: string,
+    _document: import("../../contracts/team-board.js").TeamBoardDocument,
+  ): Promise<import("../../contracts/team-board.js").TeamBoardDocument> {
+    return transportNotConnected();
+  }
+
+  async runChatBoardDigest(
+    _projectId: string,
+    _request: import("../../contracts/team-board.js").RunChatBoardDigestRequest,
+  ): Promise<import("../../contracts/team-board.js").RunChatBoardDigestResult> {
+    return transportNotConnected();
+  }
+
   async initMapArtifactStack(
     _projectId: string,
     _artifactId: string,

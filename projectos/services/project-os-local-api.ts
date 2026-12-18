@@ -12113,6 +12113,57 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     );
   }
 
+  async getTeamBoard(
+    projectId: string,
+  ): Promise<import("../contracts/team-board.js").TeamBoardDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { readTeamBoard } = await import("./reminder-graph/index.js");
+    return readTeamBoard(
+      this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
+    );
+  }
+
+  async saveTeamBoard(
+    projectId: string,
+    document: import("../contracts/team-board.js").TeamBoardDocument,
+  ): Promise<import("../contracts/team-board.js").TeamBoardDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { writeTeamBoard } = await import("./reminder-graph/index.js");
+    const { TeamBoardDocumentSchema } = await import("../contracts/team-board.js");
+    return writeTeamBoard(
+      this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
+      TeamBoardDocumentSchema.parse(document),
+    );
+  }
+
+  async runChatBoardDigest(
+    projectId: string,
+    request: import("../contracts/team-board.js").RunChatBoardDigestRequest,
+  ): Promise<import("../contracts/team-board.js").RunChatBoardDigestResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const root = this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId);
+    const { readTeamBoard, writeTeamBoard, runChatBoardDigest } = await import(
+      "./reminder-graph/index.js"
+    );
+    const { RunChatBoardDigestRequestSchema } = await import(
+      "../contracts/team-board.js"
+    );
+    const parsed = RunChatBoardDigestRequestSchema.parse(request);
+    const baseDoc = parsed.document ?? readTeamBoard(root);
+    const isMock = workspace.workspaceRoot.startsWith("mock://");
+    const profile = isMock
+      ? null
+      : this.settingsService.resolveModelProfile(workspace.settings);
+    const result = await runChatBoardDigest({
+      document: baseDoc,
+      request: parsed,
+      gateway: isMock || !profile ? null : this.modelGateway,
+      profile,
+    });
+    const saved = writeTeamBoard(root, result.document);
+    return { ...result, document: saved };
+  }
+
   async applyMapWorkGroupMutation(
     projectId: string,
     input: MapWorkGroupMutationInput,

@@ -17,6 +17,7 @@ import { useBottomDockStore } from '../state/bottomDockStore'
 import { useTerminalShortcuts } from '../components/Terminal/useTerminalShortcuts'
 import { useEditorShortcuts } from '../components/CodeEditor/useEditorShortcuts'
 import { useKeepAwakeSync } from '../hooks/useKeepAwakeSync'
+import { useChatBoardDigestScheduler } from '../hooks/useChatBoardDigestScheduler'
 import { useReminderDigestScheduler } from '../hooks/useReminderDigestScheduler'
 import WorkbenchSidePanels from './WorkbenchSidePanels'
 import BrowserOverlay from '../components/Browser/BrowserOverlay'
@@ -70,6 +71,7 @@ export default function AppShell() {
   useEditorShortcuts()
   useKeepAwakeSync()
   useReminderDigestScheduler()
+  useChatBoardDigestScheduler()
 
   useEffect(() => {
     if (phase === 'ready') {

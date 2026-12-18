@@ -588,6 +588,39 @@
   color: var(--tech-text-muted);
 }
 
+.digestToggle {
+  margin-left: auto;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-muted);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.digestToggle:hover {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
+.digestToggleOn {
+  background: var(--tech-bg-muted);
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
+.proposalWrap {
+  display: flex;
+  justify-content: flex-start;
+  margin: 4px 0;
+}
+
 @media (max-width: 980px) {
   .mailbox {
     grid-template-columns: 200px minmax(0, 1fr);

@@ -183,6 +183,11 @@ import type {
   ReminderSourceExcerptResult,
   ReminderTimelineDocument,
 } from "./reminder-graph.js";
+import type {
+  RunChatBoardDigestRequest,
+  RunChatBoardDigestResult,
+  TeamBoardDocument,
+} from "./team-board.js";
 import type { LabLaunchProfile, LabStateDocument } from "./product-lab.js";
 import type {
   AnswerFirstPrinciplesRequest,
@@ -1500,5 +1505,14 @@ export interface ProjectOSApi {
     projectId: string,
     request: ReminderSourceExcerptRequest,
   ): Promise<ReminderSourceExcerptResult>;
+  getTeamBoard(projectId: string): Promise<TeamBoardDocument>;
+  saveTeamBoard(
+    projectId: string,
+    document: TeamBoardDocument,
+  ): Promise<TeamBoardDocument>;
+  runChatBoardDigest(
+    projectId: string,
+    request: RunChatBoardDigestRequest,
+  ): Promise<RunChatBoardDigestResult>;
   transcribeAudio(request: TranscribeAudioRequest): Promise<TranscribeAudioResult>;
 }

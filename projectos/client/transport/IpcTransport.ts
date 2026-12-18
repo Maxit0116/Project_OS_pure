@@ -2683,6 +2683,26 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("getReminderSourceExcerpt", projectId, request);
   }
 
+  getTeamBoard(
+    projectId: string,
+  ): Promise<import("../../contracts/team-board.js").TeamBoardDocument> {
+    return this.invoke("getTeamBoard", projectId);
+  }
+
+  saveTeamBoard(
+    projectId: string,
+    document: import("../../contracts/team-board.js").TeamBoardDocument,
+  ): Promise<import("../../contracts/team-board.js").TeamBoardDocument> {
+    return this.invoke("saveTeamBoard", projectId, document);
+  }
+
+  runChatBoardDigest(
+    projectId: string,
+    request: import("../../contracts/team-board.js").RunChatBoardDigestRequest,
+  ): Promise<import("../../contracts/team-board.js").RunChatBoardDigestResult> {
+    return this.invoke("runChatBoardDigest", projectId, request);
+  }
+
   initMapArtifactStack(
     projectId: string,
     artifactId: string,

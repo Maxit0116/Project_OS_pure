@@ -176,6 +176,12 @@ interface CollaborationChatState extends PersistedChat {
   setLens: (lens: DirectoryLens) => void
   openThread: (threadId: string) => void
   sendMessage: (threadId: string, body: string) => void
+  appendProposalMessage: (input: {
+    threadId: string
+    proposalId: string
+    title: string
+    body: string
+  }) => void
   openWorkThread: (input: { notificationId: string; title: string; body: string }) => void
   createSquad: (input: {
     title: string
@@ -591,6 +597,44 @@ export const useCollaborationChatStore = create<CollaborationChatState>((set, ge
           subjectKey,
           current.sections.filter((section) => section.id !== targetId),
         ),
+      }
+    })
+    persist(get())
+  },
+
+  appendProposalMessage: ({ threadId, proposalId, title, body }) => {
+    const now = Date.now()
+    set((state) => {
+      if (state.messages.some((msg) => msg.proposalId === proposalId)) {
+        return state
+      }
+      if (!state.threads.some((thread) => thread.id === threadId)) {
+        return state
+      }
+      const nextMsg: ChatMessage = {
+        id: messageId(),
+        threadId,
+        authorId: 'person_agent',
+        kind: 'board_digest_proposal',
+        proposalId,
+        cardTitle: title,
+        body,
+        createdAt: now,
+      }
+      const threads = state.threads
+        .map((thread) =>
+          thread.id === threadId
+            ? {
+                ...thread,
+                unread: state.activeThreadId === threadId ? 0 : thread.unread + 1,
+                updatedAt: now,
+              }
+            : thread,
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+      return {
+        threads,
+        messages: [...state.messages, nextMsg],
       }
     })
     persist(get())

@@ -110,6 +110,7 @@ export * from "./loop-departments.js";
 export * from "./diagram-graph.js";
 export * from "./ui-wireframe-pack.js";
 export * from "./reminder-graph.js";
+export * from "./team-board.js";
 export * from "./product-lab.js";
 export * from "./first-principles.js";
 export * from "./features.js";

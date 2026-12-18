@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
-import { Bot, Hash, Send, Users, UserRound } from 'lucide-react'
+import { Bot, Hash, Send, Sparkles, Users, UserRound } from 'lucide-react'
+import { isThreadCaptureEnabled } from '../../../../services/reminder-graph/chat-digest.js'
 import { useI18n } from '../../i18n'
 import {
   buildChatDirectory,
@@ -10,10 +11,12 @@ import {
 } from '../../notifications/collaborationDirectory'
 import type { DirectoryLens } from '../../notifications/collaborationChatTypes'
 import { useCollaborationChatStore } from '../../state/collaborationChatStore'
+import { useTeamBoardStore } from '../../state/teamBoardStore'
 import Button from '../ui/Button'
 import Checkbox from '../ui/Checkbox'
 import TextArea from '../ui/TextArea'
 import TextInput from '../ui/TextInput'
+import BoardDigestProposalCard from './BoardDigestProposalCard'
 import ChatContextRail from './ChatContextRail'
 import styles from './CollaborationChatPanel.module.css'
 
@@ -43,6 +46,9 @@ export default function CollaborationChatPanel() {
   const createSquad = useCollaborationChatStore((s) => s.createSquad)
   const assignTask = useCollaborationChatStore((s) => s.assignTask)
   const advanceTask = useCollaborationChatStore((s) => s.advanceTask)
+  const threadPolicies = useTeamBoardStore((s) => s.document.threadPolicies)
+  const digestSchedule = useTeamBoardStore((s) => s.document.schedule)
+  const setThreadCaptureEnabled = useTeamBoardStore((s) => s.setThreadCaptureEnabled)
 
   const [draft, setDraft] = useState('')
   const [squadOpen, setSquadOpen] = useState(false)
@@ -196,12 +202,44 @@ export default function CollaborationChatPanel() {
               {activeThread.repoKey ? (
                 <span className={styles.threadMeta}>{activeThread.repoKey}</span>
               ) : null}
+              {!activeThread.agentId ? (() => {
+                const enabled = isThreadCaptureEnabled(
+                  {
+                    id: activeThread.id,
+                    kind: activeThread.kind,
+                    isAgentThread: Boolean(activeThread.agentId),
+                  },
+                  threadPolicies,
+                  digestSchedule,
+                )
+                return (
+                  <button
+                    type="button"
+                    className={`${styles.digestToggle} ${enabled ? styles.digestToggleOn : ''}`}
+                    aria-pressed={enabled}
+                    title={ts('teamBoard.threadToggle.tooltip')}
+                    onClick={() => void setThreadCaptureEnabled(activeThread.id, !enabled)}
+                  >
+                    <Sparkles size={11} strokeWidth={1.75} aria-hidden />
+                    {enabled
+                      ? ts('teamBoard.threadToggle.on')
+                      : ts('teamBoard.threadToggle.off')}
+                  </button>
+                )
+              })() : null}
             </header>
             <div className={styles.transcript}>
               {transcript.length === 0 ? (
                 <p className={styles.empty}>{ts('notificationCenter.chat.emptyThread')}</p>
               ) : (
                 transcript.map((message) => {
+                  if (message.kind === 'board_digest_proposal' && message.proposalId) {
+                    return (
+                      <div key={message.id} className={styles.proposalWrap}>
+                        <BoardDigestProposalCard proposalId={message.proposalId} />
+                      </div>
+                    )
+                  }
                   const mine = message.authorId === SELF_PERSON_ID
                   const author =
                     message.authorId === 'system'

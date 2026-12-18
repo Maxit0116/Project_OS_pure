@@ -88,7 +88,12 @@ export type ChatThread = {
   updatedAt: number
 }
 
-export type ChatMessageKind = 'text' | 'system' | 'task_card' | 'agent_event'
+export type ChatMessageKind =
+  | 'text'
+  | 'system'
+  | 'task_card'
+  | 'agent_event'
+  | 'board_digest_proposal'
 
 export type ChatMessage = {
   id: string
@@ -100,6 +105,7 @@ export type ChatMessage = {
   /** System / work card title. */
   cardTitle?: string
   taskId?: string
+  proposalId?: string
 }
 
 export type DirectoryNodeKind =

@@ -33,7 +33,7 @@ export type ReminderFilter =
 
 export type ReminderComposerSheet = 'none' | 'activity' | 'context'
 
-export type ReminderGraphPage = 'timeline' | 'notifications'
+export type ReminderGraphPage = 'timeline' | 'notifications' | 'board'
 
 function localDateKey(date = new Date()): string {
   const y = date.getFullYear()

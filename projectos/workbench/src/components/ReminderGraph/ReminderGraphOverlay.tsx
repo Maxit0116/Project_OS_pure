@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Bell, CalendarClock, RefreshCw, X } from 'lucide-react'
+import { Bell, CalendarClock, KanbanSquare, RefreshCw, X } from 'lucide-react'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
@@ -12,6 +12,10 @@ import {
   useReminderGraphStore,
   type ReminderFilter,
 } from '../../state/reminderGraphStore'
+import {
+  selectPendingProposals,
+  useTeamBoardStore,
+} from '../../state/teamBoardStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
@@ -22,6 +26,7 @@ import ReminderDayView from './ReminderDayView'
 import ReminderGoalComposer from './ReminderGoalComposer'
 import ReminderItemDetail from './ReminderItemDetail'
 import ReminderNotificationCenter from './ReminderNotificationCenter'
+import ReminderTeamBoard from './ReminderTeamBoard'
 import styles from './ReminderGraphOverlay.module.css'
 
 const FILTERS: ReminderFilter[] = [
@@ -61,15 +66,21 @@ export default function ReminderGraphOverlay() {
   const confirmReorder = useReminderGraphStore((s) => s.confirmReorder)
   const notificationItems = useNotificationCenterStore((s) => s.items)
   const unreadNotifications = selectActiveNotifications(notificationItems).length
+  const teamBoardDoc = useTeamBoardStore((s) => s.document)
+  const loadTeamBoard = useTeamBoardStore((s) => s.loadForWorkspace)
+  const clearTeamBoard = useTeamBoardStore((s) => s.clear)
+  const pendingBoardCount = selectPendingProposals(teamBoardDoc).length
 
   useEffect(() => {
     if (!open || !project) return
     void loadForWorkspace()
-  }, [open, project, loadForWorkspace])
+    void loadTeamBoard()
+  }, [open, project, loadForWorkspace, loadTeamBoard])
 
   useEffect(() => {
     clear()
-  }, [project?.projectId, clear])
+    clearTeamBoard()
+  }, [project?.projectId, clear, clearTeamBoard])
 
   useEffect(() => {
     if (!open) return undefined
@@ -141,6 +152,19 @@ export default function ReminderGraphOverlay() {
                   <span className={styles.pageTabBadge}>{unreadNotifications}</span>
                 ) : null}
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={page === 'board'}
+                className={`${styles.pageTab} ${page === 'board' ? styles.pageTabActive : ''}`}
+                onClick={() => setPage('board')}
+              >
+                <KanbanSquare size={12} strokeWidth={1.75} aria-hidden />
+                {ts('chat.reminderGraph.page.board')}
+                {pendingBoardCount > 0 ? (
+                  <span className={styles.pageTabBadge}>{pendingBoardCount}</span>
+                ) : null}
+              </button>
             </div>
           </div>
           <GraphOverlayHeaderTitle label={ts('chat.reminderGraph.title')}>
@@ -210,6 +234,10 @@ export default function ReminderGraphOverlay() {
               </div>
             </div>
           </>
+        ) : page === 'board' ? (
+          <div className={styles.body}>
+            <ReminderTeamBoard />
+          </div>
         ) : (
           <div className={styles.body}>
             <ReminderNotificationCenter />
