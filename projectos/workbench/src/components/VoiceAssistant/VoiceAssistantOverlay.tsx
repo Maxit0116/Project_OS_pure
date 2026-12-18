@@ -151,9 +151,6 @@ export default function VoiceAssistantOverlay() {
             />
             <div className={styles.brandText}>
               <h2 className={styles.title}>{ts('voiceAssistant.title')}</h2>
-              <p className={styles.subtitle}>
-                {ts('voiceAssistant.wakeHint', { wakeWord: prefs.wakeWord })}
-              </p>
             </div>
           </div>
           <div className={styles.headerActions}>

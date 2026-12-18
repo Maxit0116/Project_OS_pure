@@ -830,6 +830,76 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("listSkills", projectId);
   }
 
+  listAssetPacks(projectId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetPackManifest[]>(
+      "listAssetPacks",
+      projectId,
+    );
+  }
+
+  searchAssets(
+    projectId: string,
+    query: Partial<import("../../contracts/asset-library.js").AssetSearchQuery>,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetSearchResult>(
+      "searchAssets",
+      projectId,
+      query,
+    );
+  }
+
+  getAssetItem(projectId: string, itemId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetItemDetail | null>(
+      "getAssetItem",
+      projectId,
+      itemId,
+    );
+  }
+
+  installAsset(
+    projectId: string,
+    request: import("../../contracts/asset-library.js").InstallAssetRequest,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").InstallAssetResult>(
+      "installAsset",
+      projectId,
+      request,
+    );
+  }
+
+  capturePrivateAsset(
+    projectId: string,
+    request: import("../../contracts/asset-library.js").CapturePrivateAssetRequest,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetItemDetail>(
+      "capturePrivateAsset",
+      projectId,
+      request,
+    );
+  }
+
+  listAssetProviders(projectId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetProviderDescriptor[]>(
+      "listAssetProviders",
+      projectId,
+    );
+  }
+
+  getAssetCacheStats(projectId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetCacheStats>(
+      "getAssetCacheStats",
+      projectId,
+    );
+  }
+
+  clearAssetCache(projectId: string) {
+    return this.invoke<void>("clearAssetCache", projectId);
+  }
+
+  generateAssetCredits(projectId: string) {
+    return this.invoke<string>("generateAssetCredits", projectId);
+  }
+
   listExecutors(projectId: string): Promise<ExecutorOption[]> {
     return this.invoke("listExecutors", projectId);
   }
@@ -1753,6 +1823,15 @@ export class IpcTransport implements ApiTransport {
       sessionId,
       placement,
     );
+  }
+
+  createSpatialCaptureFolder(
+    projectId: string,
+    name: string,
+  ): Promise<
+    import("../../contracts/spatial-capture-session.js").SpatialCaptureFolder
+  > {
+    return this.invoke("createSpatialCaptureFolder", projectId, name);
   }
 
   renameSpatialCaptureFolder(

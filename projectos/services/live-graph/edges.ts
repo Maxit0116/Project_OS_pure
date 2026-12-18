@@ -41,12 +41,20 @@ const MAX_IMPACT_EDGES = 16;
 export type DeriveExecutionEdgesOptions = {
   /** When set, only edges for this task (phaseId) are returned. */
   focusTaskId?: string | null;
+  /** When set, only edges for this agent runId are returned. */
+  focusRunId?: string | null;
   /**
    * Default view without focus: prefer the "current" task
    * (running activities' task, else latest task by startedAt).
    * Pass false to include the whole run.
    */
   currentTaskOnly?: boolean;
+  /** Whether to emit read_context edges (default true; canvas can hide unless focused). */
+  includeReadContext?: boolean;
+  /** Whether to emit delegation edges (default true). */
+  includeDelegation?: boolean;
+  /** Whether to emit inferred impact edges (default true). */
+  includeImpact?: boolean;
   /**
    * Optional impact resolver: edited/created nodeId → dependent node ids.
    * Results are marked `inferred: true`.
@@ -65,13 +73,18 @@ export function deriveExecutionEdges(
   if (!overlay) return [];
 
   const currentTaskOnly = options.currentTaskOnly !== false;
+  const focusRunId = options.focusRunId ?? null;
   const focusTaskId =
     options.focusTaskId ??
-    (currentTaskOnly ? resolveCurrentTaskId(overlay) : null);
+    (!focusRunId && currentTaskOnly ? resolveCurrentTaskId(overlay) : null);
+  const includeReadContext = options.includeReadContext !== false;
+  const includeDelegation = options.includeDelegation !== false;
+  const includeImpact = options.includeImpact !== false;
 
   const activities = Object.values(overlay.activitiesById).filter((activity) => {
-    if (!focusTaskId) return true;
-    return activity.taskId === focusTaskId;
+    if (focusRunId && activity.runId !== focusRunId) return false;
+    if (focusTaskId && activity.taskId !== focusTaskId) return false;
+    return true;
   });
 
   const reads = activities.filter(
@@ -91,47 +104,49 @@ export function deriveExecutionEdges(
   const edges: LiveExecutionEdge[] = [];
   const seen = new Set<string>();
 
-  for (const edit of edits) {
-    for (const targetId of edit.nodeIds) {
-      for (const read of reads) {
-        for (const sourceId of read.nodeIds) {
-          if (sourceId === targetId) continue;
-          if (edges.length >= MAX_READ_EDIT_EDGES) break;
-          const id = `exec:${overlay.runId}:read_context:${sourceId}->${targetId}:${edit.id}`;
-          if (seen.has(id)) continue;
-          seen.add(id);
-          edges.push({
-            id,
-            runId: overlay.runId,
-            ...(edit.taskId || read.taskId
-              ? { taskId: edit.taskId ?? read.taskId }
-              : {}),
-            kind: "read_context",
-            sourceNodeId: sourceId,
-            targetNodeId: targetId,
-            sourceActivityIds: [read.id, edit.id],
-            label: "read → edit",
-            inferred: false,
-          });
+  if (includeReadContext) {
+    for (const edit of edits) {
+      for (const targetId of edit.nodeIds) {
+        for (const read of reads) {
+          for (const sourceId of read.nodeIds) {
+            if (sourceId === targetId) continue;
+            if (edges.length >= MAX_READ_EDIT_EDGES) break;
+            const id = `exec:${overlay.runId}:read_context:${sourceId}->${targetId}:${edit.id}`;
+            if (seen.has(id)) continue;
+            seen.add(id);
+            edges.push({
+              id,
+              runId: overlay.runId,
+              ...(edit.taskId || read.taskId
+                ? { taskId: edit.taskId ?? read.taskId }
+                : {}),
+              kind: "read_context",
+              sourceNodeId: sourceId,
+              targetNodeId: targetId,
+              sourceActivityIds: [read.id, edit.id],
+              label: "read → edit",
+              inferred: false,
+            });
+          }
         }
-      }
 
-      // Self-edit marker when nothing was read into a different node.
-      if (reads.every((read) => !read.nodeIds.some((id) => id !== targetId))) {
-        const id = `exec:${overlay.runId}:edit_create:${targetId}:${edit.id}`;
-        if (!seen.has(id)) {
-          seen.add(id);
-          edges.push({
-            id,
-            runId: overlay.runId,
-            ...(edit.taskId ? { taskId: edit.taskId } : {}),
-            kind: "edit_create",
-            sourceNodeId: targetId,
-            targetNodeId: targetId,
-            sourceActivityIds: [edit.id],
-            label: edit.kind === "creating" ? "create" : "edit",
-            inferred: false,
-          });
+        // Self-edit marker when nothing was read into a different node.
+        if (reads.every((read) => !read.nodeIds.some((id) => id !== targetId))) {
+          const id = `exec:${overlay.runId}:edit_create:${targetId}:${edit.id}`;
+          if (!seen.has(id)) {
+            seen.add(id);
+            edges.push({
+              id,
+              runId: overlay.runId,
+              ...(edit.taskId ? { taskId: edit.taskId } : {}),
+              kind: "edit_create",
+              sourceNodeId: targetId,
+              targetNodeId: targetId,
+              sourceActivityIds: [edit.id],
+              label: edit.kind === "creating" ? "create" : "edit",
+              inferred: false,
+            });
+          }
         }
       }
     }
@@ -143,27 +158,36 @@ export function deriveExecutionEdges(
       !(edge.kind === "edit_create" && edge.sourceNodeId === edge.targetNodeId),
   );
 
-  for (const link of overlay.delegationLinks) {
-    if (!link.sourceNodeId || !link.targetNodeId) continue;
-    if (link.sourceNodeId === link.targetNodeId) continue;
-    if (focusTaskId && link.taskId && link.taskId !== focusTaskId) continue;
-    const id = `exec:${overlay.runId}:delegation:${link.sourceNodeId}->${link.targetNodeId}:${link.childRunId}`;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    canvasEdges.push({
-      id,
-      runId: link.parentRunId,
-      ...(link.taskId ? { taskId: link.taskId } : {}),
-      kind: "delegation",
-      sourceNodeId: link.sourceNodeId,
-      targetNodeId: link.targetNodeId,
-      sourceActivityIds: link.sourceActivityIds,
-      label: "delegates",
-      inferred: false,
-    });
+  if (includeDelegation) {
+    for (const link of overlay.delegationLinks) {
+      if (!link.sourceNodeId || !link.targetNodeId) continue;
+      if (link.sourceNodeId === link.targetNodeId) continue;
+      if (
+        focusRunId &&
+        link.parentRunId !== focusRunId &&
+        link.childRunId !== focusRunId
+      ) {
+        continue;
+      }
+      if (focusTaskId && link.taskId && link.taskId !== focusTaskId) continue;
+      const id = `exec:${overlay.runId}:delegation:${link.sourceNodeId}->${link.targetNodeId}:${link.childRunId}`;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      canvasEdges.push({
+        id,
+        runId: link.parentRunId,
+        ...(link.taskId ? { taskId: link.taskId } : {}),
+        kind: "delegation",
+        sourceNodeId: link.sourceNodeId,
+        targetNodeId: link.targetNodeId,
+        sourceActivityIds: link.sourceActivityIds,
+        label: "delegates",
+        inferred: false,
+      });
+    }
   }
 
-  if (options.resolveImpactDependents) {
+  if (includeImpact && options.resolveImpactDependents) {
     let impactCount = 0;
     const editedNodeIds = new Set(
       edits.flatMap((activity) => activity.nodeIds),
@@ -235,14 +259,16 @@ export function listTaskActivities(
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-/** Node ids touched by a task (or whole run when taskId is null). */
+/** Node ids touched by a task and/or runId (or whole overlay when both are null). */
 export function focusNodeIdSet(
   overlay: ExecutionOverlay | null | undefined,
   taskId: string | null,
+  runId: string | null = null,
 ): Set<string> {
   const ids = new Set<string>();
   if (!overlay) return ids;
   for (const activity of Object.values(overlay.activitiesById)) {
+    if (runId && activity.runId !== runId) continue;
     if (taskId && activity.taskId !== taskId) continue;
     for (const nodeId of activity.nodeIds) ids.add(nodeId);
   }
@@ -290,8 +316,15 @@ export function listNodeChangeEntries(
   overlay: ExecutionOverlay | null | undefined,
   nodeId: string,
 ): LiveNodeChangeEntry[] {
+  return listChangeEntriesFromActivities(listNodeActivities(overlay, nodeId));
+}
+
+/** Path-level change rows computed from an arbitrary activity list (e.g. rolled-up subtree). */
+export function listChangeEntriesFromActivities(
+  activities: readonly LiveNodeActivity[],
+): LiveNodeChangeEntry[] {
   const byPath = new Map<string, LiveNodeActivity[]>();
-  for (const activity of listNodeActivities(overlay, nodeId)) {
+  for (const activity of activities) {
     if (!isEditChangeActivity(activity)) continue;
     const group = byPath.get(activity.path) ?? [];
     group.push(activity);

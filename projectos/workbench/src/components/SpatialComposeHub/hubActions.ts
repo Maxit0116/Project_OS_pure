@@ -6,6 +6,13 @@ export interface HubSkillOption {
   description?: string
 }
 
+export interface HubAssetPackOption {
+  id: string
+  name: string
+  description?: string
+  itemCount?: number
+}
+
 export interface HubDirectoryOption {
   name: string
   path: string
@@ -75,6 +82,7 @@ export type HubProjectGraphSlice = {
 
 export interface ComposeHubDataSource {
   listSkills?: () => Promise<HubSkillOption[]>
+  listAssetPacks?: () => Promise<HubAssetPackOption[]>
   listDirectories?: (relativePath: string) => Promise<HubDirectoryOption[]>
   listMentionFiles?: (query: string) => Promise<string[]>
   /** Open native Finder / file dialog for reference library imports. */
@@ -89,8 +97,8 @@ export interface ComposeHubDataSource {
   ) => Promise<HubMcpServerOption | null>
   /** Open Settings → MCP (Capture/Workbench). Overlay may omit. */
   openMcpSettings?: () => void
-  /** Open Marketplace overlay to install into the project skill/MCP library. */
-  openMarketplace?: (tab?: 'mcp' | 'skills') => void
+  /** Open Marketplace overlay to install into the project skill/MCP/asset library. */
+  openMarketplace?: (tab?: 'mcp' | 'skills' | 'assets') => void
   /** Project function graph for Scope → Map picker. */
   getProjectGraph?: () => Promise<HubProjectGraphSlice | null>
   getGitStatus?: () => Promise<HubGitStatus>

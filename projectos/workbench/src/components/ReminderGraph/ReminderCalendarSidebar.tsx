@@ -126,7 +126,6 @@ export default function ReminderCalendarSidebar() {
         <div className={styles.memoHeader}>
           <h3 className={styles.memoTitle}>{ts('chat.reminderGraph.memoTitle')}</h3>
         </div>
-        <p className={styles.memoHint}>{ts('chat.reminderGraph.memoHint')}</p>
         <div className={styles.memoForm}>
           <input
             className={styles.memoInput}

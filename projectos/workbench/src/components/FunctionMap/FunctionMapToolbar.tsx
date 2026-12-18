@@ -66,6 +66,12 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
   const structureRescanLoading = useWorkbenchStore((s) => s.structureRescanLoading)
   const selectedNodeId = useWorkbenchStore((s) => s.selectedNodeId)
   const graph = useWorkbenchStore((s) => s.graph)
+  const liveGraphShowOverlay = useWorkbenchStore((s) => s.liveGraphShowOverlay)
+  const liveGraphShowExecutionEdges = useWorkbenchStore((s) => s.liveGraphShowExecutionEdges)
+  const liveGraphShowReadEdges = useWorkbenchStore((s) => s.liveGraphShowReadEdges)
+  const liveGraphShowImpactEdges = useWorkbenchStore((s) => s.liveGraphShowImpactEdges)
+  const liveGraphFollowAgent = useWorkbenchStore((s) => s.liveGraphFollowAgent)
+  const setLiveGraphOption = useWorkbenchStore((s) => s.setLiveGraphOption)
   const { ts } = useI18n()
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false)
   const [displayMenuPosition, setDisplayMenuPosition] = useState<{
@@ -517,6 +523,41 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
                   </button>
                 </>
               ) : null}
+              <div className={contextMenuStyles.separator} aria-hidden />
+              <div className={contextMenuStyles.groupLabel} aria-hidden>
+                {ts('map.liveGraph.menuGroup')}
+              </div>
+              {(
+                [
+                  ['showOverlay', liveGraphShowOverlay, 'map.liveGraph.menuShowOverlay'],
+                  [
+                    'showExecutionEdges',
+                    liveGraphShowExecutionEdges,
+                    'map.liveGraph.menuShowExecEdges',
+                  ],
+                  ['showReadEdges', liveGraphShowReadEdges, 'map.liveGraph.menuShowReadEdges'],
+                  [
+                    'showImpactEdges',
+                    liveGraphShowImpactEdges,
+                    'map.liveGraph.menuShowImpactEdges',
+                  ],
+                  ['followAgent', liveGraphFollowAgent, 'map.liveGraph.menuFollowAgent'],
+                ] as const
+              ).map(([key, checked, labelKey]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={checked}
+                  className={contextMenuStyles.menuItem}
+                  onClick={() => setLiveGraphOption({ [key]: !checked })}
+                >
+                  <span className={contextMenuStyles.menuItemCheck} aria-hidden>
+                    {checked ? <Check size={14} strokeWidth={2} /> : null}
+                  </span>
+                  {ts(labelKey)}
+                </button>
+              ))}
             </div>,
             document.body,
           )}

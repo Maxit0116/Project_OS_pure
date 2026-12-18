@@ -561,6 +561,34 @@ export interface ProjectOSApi {
     projectId: string,
   ): Promise<import("./desktop-computer-use.js").DesktopComputerUseProgress>;
   listSkills(projectId: string): Promise<ListSkillsResult>;
+  /** Asset Library (docs/features/Asset-Library-Dev-Plan.md) — optional until IPC wiring lands. */
+  listAssetPacks?: (
+    projectId: string,
+  ) => Promise<import("./asset-library.js").AssetPackManifest[]>;
+  searchAssets?: (
+    projectId: string,
+    query: Partial<import("./asset-library.js").AssetSearchQuery>,
+  ) => Promise<import("./asset-library.js").AssetSearchResult>;
+  getAssetItem?: (
+    projectId: string,
+    itemId: string,
+  ) => Promise<import("./asset-library.js").AssetItemDetail | null>;
+  installAsset?: (
+    projectId: string,
+    request: import("./asset-library.js").InstallAssetRequest,
+  ) => Promise<import("./asset-library.js").InstallAssetResult>;
+  capturePrivateAsset?: (
+    projectId: string,
+    request: import("./asset-library.js").CapturePrivateAssetRequest,
+  ) => Promise<import("./asset-library.js").AssetItemDetail>;
+  listAssetProviders?: (
+    projectId: string,
+  ) => Promise<import("./asset-library.js").AssetProviderDescriptor[]>;
+  getAssetCacheStats?: (
+    projectId: string,
+  ) => Promise<import("./asset-library.js").AssetCacheStats>;
+  clearAssetCache?: (projectId: string) => Promise<void>;
+  generateAssetCredits?: (projectId: string) => Promise<string>;
   /** Agent runtimes registered in this build that a request may choose instead of a model profile. */
   listExecutors(projectId: string): Promise<ExecutorOption[]>;
   getComposerMentions(
@@ -699,6 +727,16 @@ export interface ProjectOSApi {
     projectId: string,
     commandSetHash: string,
   ): Promise<VerificationCommandApprovalStatus>;
+  /** Persist an explicit allow/deny decision for a tool_policy_decision(ask) prompt to the audit log. */
+  resolveToolPolicyApproval?(
+    projectId: string,
+    input: {
+      runId: string;
+      tool: string;
+      decision: "allow" | "deny";
+      match?: string;
+    },
+  ): Promise<{ approvalId?: string; recorded: boolean }>;
   restoreApplyBackup(projectId: string, backupId: string): Promise<RestoreApplyResult>;
   undoGreenfieldInitialization(projectId: string, runId: string): Promise<RestoreApplyResult>;
   reportError(projectId: string, rawError: string): Promise<HarnessRecord>;
@@ -997,6 +1035,10 @@ export interface ProjectOSApi {
     sessionId: string,
     placement: import("./spatial-capture-session.js").SpatialCapturePlacement,
   ): Promise<SpatialCaptureSession>;
+  createSpatialCaptureFolder(
+    projectId: string,
+    name: string,
+  ): Promise<import("./spatial-capture-session.js").SpatialCaptureFolder>;
   renameSpatialCaptureFolder(
     projectId: string,
     folderId: string,

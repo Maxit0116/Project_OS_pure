@@ -1,4 +1,7 @@
-import type { WorkforceAgentDraft } from '@contracts/index'
+import {
+  STARTER_ASSET_PACK_SUMMARIES,
+  type WorkforceAgentDraft,
+} from '@contracts/index'
 import { useI18n } from '../../i18n'
 import TextArea from '../ui/TextArea'
 import TextInput from '../ui/TextInput'
@@ -84,6 +87,42 @@ export default function AgentDraftCard({
               </span>
             ))
           )}
+        </div>
+      </div>
+
+      <div className={styles.field}>
+        <span className={styles.label}>{ts('workforce.draftAssets')}</span>
+        <div className={styles.chips}>
+          {STARTER_ASSET_PACK_SUMMARIES.map((pack) => {
+            const active = (draft.defaultAssetPackIds ?? []).includes(pack.id)
+            return (
+              <button
+                key={pack.id}
+                type="button"
+                className={styles.chip}
+                aria-pressed={active}
+                disabled={busy}
+                onClick={() => {
+                  const current = draft.defaultAssetPackIds ?? []
+                  const next = active
+                    ? current.filter((id) => id !== pack.id)
+                    : [...current, pack.id]
+                  patch({
+                    defaultAssetPackIds: next.length > 0 ? next : undefined,
+                  })
+                }}
+                style={
+                  active
+                    ? { borderColor: 'var(--tech-border-strong)', opacity: 1 }
+                    : { opacity: 0.65 }
+                }
+                title={pack.descriptionZh}
+              >
+                {active ? '✓ ' : '+ '}
+                {pack.nameZh}
+              </button>
+            )
+          })}
         </div>
       </div>
 

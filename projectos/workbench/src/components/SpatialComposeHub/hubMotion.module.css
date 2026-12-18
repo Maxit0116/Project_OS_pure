@@ -101,6 +101,10 @@
   --sat-accent: #b794f6;
 }
 
+.toneAsset {
+  --sat-accent: #60a5fa;
+}
+
 .toneReference {
   --sat-accent: #5ecfc0;
 }

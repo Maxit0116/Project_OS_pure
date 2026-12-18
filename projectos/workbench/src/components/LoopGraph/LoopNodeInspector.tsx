@@ -1,5 +1,6 @@
 import { useRef, type KeyboardEvent } from 'react'
 import {
+  STARTER_ASSET_PACK_SUMMARIES,
   isConfigNode,
   withArchitectureDefaults,
   type IntentGraphNode,
@@ -462,10 +463,53 @@ export default function LoopNodeInspector({
                   : '—'}
               </strong>
             </div>
+            <div className={styles.wiringRow}>
+              <span className={styles.wiringLabel}>
+                {ts('chat.loopGraph.inspectorWiringAssets')}
+              </span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {STARTER_ASSET_PACK_SUMMARIES.map((pack) => {
+                  const activeIds = wiring.assetPackIds ?? []
+                  const active = activeIds.includes(pack.id)
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      disabled={readOnly}
+                      onClick={() => {
+                        const next = active
+                          ? activeIds.filter((id) => id !== pack.id)
+                          : [...activeIds, pack.id]
+                        setAgentWiringOverride(node.id, {
+                          ...(node.agentWiringOverride ?? {}),
+                          assetPackIds: next,
+                        })
+                      }}
+                      style={{
+                        fontSize: 10,
+                        padding: '2px 7px',
+                        borderRadius: 999,
+                        border: active
+                          ? '1px solid var(--tech-accent)'
+                          : '1px solid var(--tech-border-subtle)',
+                        background: active
+                          ? 'color-mix(in srgb, var(--tech-accent) 14%, transparent)'
+                          : 'transparent',
+                        color: active ? 'var(--tech-accent)' : 'var(--tech-text-secondary)',
+                        cursor: readOnly ? 'default' : 'pointer',
+                      }}
+                    >
+                      {locale === 'zh' ? pack.nameZh : pack.name}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
           </div>
           {!wiring.modelProfileId &&
           wiring.skillIds.length === 0 &&
           wiring.mcpServerIds.length === 0 &&
+          (wiring.assetPackIds?.length ?? 0) === 0 &&
           !wiring.memoryMode ? (
             <p className={styles.hint}>{ts('chat.loopGraph.inspectorWiringEmpty')}</p>
           ) : null}

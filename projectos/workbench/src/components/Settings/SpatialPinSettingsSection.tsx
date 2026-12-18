@@ -79,9 +79,7 @@ export default function SpatialPinSettingsSection() {
 
   return (
     <section className={styles.section}>
-      <p className={styles.hubIntro}>{ts('settings.spatialPinIntro')}</p>
-
-      <SettingsGroup label={ts('settings.spatialPinPrimaryPath')}>
+      <SettingsGroup>
         <SettingsRow
           title={ts('settings.spatialPinPrimaryPath')}
           description={ts('settings.spatialPinPrimaryPathDesc')}
@@ -123,7 +121,7 @@ export default function SpatialPinSettingsSection() {
         )}
       </SettingsGroup>
 
-      <SettingsGroup label={ts('settings.spatialPinOptionalChrome')}>
+      <SettingsGroup>
         <SettingsRow
           title={ts('settings.spatialPinStatus')}
           description={ts('settings.spatialPinExtensionHint')}

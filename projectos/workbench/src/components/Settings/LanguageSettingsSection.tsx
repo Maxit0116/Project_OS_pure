@@ -15,7 +15,7 @@ export default function LanguageSettingsSection() {
   return (
     <section className={styles.section}>
       <SettingsGroup>
-        <SettingsRow title={ts('settings.language')} description={ts('settings.languageDesc')}>
+        <SettingsRow title={ts('settings.language')}>
           <div className={styles.optionGroup} role="radiogroup" aria-label={ts('settings.language')}>
             {LOCALES.map((value) => (
               <button

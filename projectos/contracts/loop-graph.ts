@@ -216,6 +216,7 @@ export const AgentWiringOverrideSchema = z
     modelProfileId: z.string().min(1).max(120).nullable().optional(),
     skillIds: z.array(z.string().min(1).max(120)).max(64).optional(),
     mcpServerIds: z.array(z.string().min(1).max(80)).max(64).optional(),
+    assetPackIds: z.array(z.string().min(1).max(120)).max(20).optional(),
     memoryMode: LoopMemoryModeSchema.optional(),
   })
   .strict();

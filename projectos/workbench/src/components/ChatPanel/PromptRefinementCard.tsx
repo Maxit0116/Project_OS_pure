@@ -138,7 +138,6 @@ export default function PromptRefinementCard({
       {guesses.length > 0 && (
         <section className={`${styles.section} ${styles.guessSection}`} data-alignment-section="guess">
           <h4>{ts('alignment.guesses')}</h4>
-          <p className={styles.sectionHelp}>{ts('alignment.guessesHelp')}</p>
           <ul className={styles.itemList}>
             {guesses.map((item) => {
               const itemDraft = draft.items[item.id]

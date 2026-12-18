@@ -1231,7 +1231,7 @@ export default function LoopGraphOverlay() {
       asset.kind === 'model' ? 'model' : asset.kind === 'mcp' ? 'mcp' : 'skill'
     // When a list already owns this port, append into it instead of spawning
     // another satellite (normalize would fold it anyway).
-    if (port === 'mcp' || port === 'skill') {
+    if ((port === 'mcp' || port === 'skill') && asset.kind !== 'pack') {
       const existingList = findWiringListForAgent(agentNodeId, port, draft)
       if (existingList) {
         appendWiringListMember(existingList.id, {
@@ -1300,6 +1300,16 @@ export default function LoopGraphOverlay() {
         satelliteKind: 'skill',
         title: `Skill · ${asset.name}`,
         configRef: { skillId: asset.id },
+        position,
+        wireToAgentId: agentNodeId,
+      })
+      return
+    }
+    if (asset.kind === 'pack') {
+      await beginAuthorConfigSatellite({
+        satelliteKind: 'pack',
+        title: `Assets · ${asset.name}`,
+        configRef: { packId: asset.id },
         position,
         wireToAgentId: agentNodeId,
       })
@@ -5068,6 +5078,13 @@ export default function LoopGraphOverlay() {
                   updateConfigSatellite(nodeId, {
                     title: `Skill · ${asset.name}`,
                     configRef: { skillId: asset.id },
+                  })
+                  return
+                }
+                if (asset.kind === 'pack') {
+                  updateConfigSatellite(nodeId, {
+                    title: `Assets · ${asset.name}`,
+                    configRef: { packId: asset.id },
                   })
                   return
                 }

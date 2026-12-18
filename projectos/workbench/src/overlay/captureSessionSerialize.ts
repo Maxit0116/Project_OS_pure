@@ -112,6 +112,7 @@ export function buildCaptureSessionFromOverlay(input: {
   backdropAssetPath?: string
   createdAt?: string
   title?: string
+  folderId?: string
 }): SpatialCaptureSession {
   const now = new Date().toISOString()
   const regions = input.regions
@@ -134,6 +135,7 @@ export function buildCaptureSessionFromOverlay(input: {
     ...(input.backdropAssetPath
       ? { backdropAssetPath: input.backdropAssetPath }
       : {}),
+    ...(input.folderId ? { folderId: input.folderId } : {}),
     title:
       input.title?.trim() ||
       firstPrompt?.slice(0, 60) ||

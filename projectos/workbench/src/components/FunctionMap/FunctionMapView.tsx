@@ -4,9 +4,11 @@ import { useFunctionMap } from './FunctionMapContext'
 import FunctionMapCanvas from './FunctionMapCanvas'
 import FunctionMapNodePreview from './FunctionMapNodePreview'
 import FunctionMapToolbar from './FunctionMapToolbar'
+import LiveGraphAgentsHud from './LiveGraphAgentsHud'
 import LiveGraphFocusChip from './LiveGraphFocusChip'
 import LiveGraphUnmappedRail from './LiveGraphUnmappedRail'
 import StructureScanProgressCard from './StructureScanProgressCard'
+import { useWorkspaceLiveSync } from './useWorkspaceLiveSync'
 import styles from './FunctionMap.module.css'
 
 interface Props {
@@ -14,6 +16,7 @@ interface Props {
 }
 
 export default function FunctionMapView({ bleed = false }: Props) {
+  useWorkspaceLiveSync()
   const { mapSurfaceRef, syncChromeInsetCssVars, chromeInsets } = useFunctionMap()
   const structureScanProgress = useWorkbenchStore((s) => s.structureScanProgress)
 
@@ -34,6 +37,7 @@ export default function FunctionMapView({ bleed = false }: Props) {
       {bleed ? <FunctionMapToolbar variant="corner" /> : null}
       <FunctionMapNodePreview />
       <LiveGraphFocusChip />
+      <LiveGraphAgentsHud />
       <LiveGraphUnmappedRail />
       {showScanCard && structureScanProgress ? (
         <StructureScanProgressCard progress={structureScanProgress} />

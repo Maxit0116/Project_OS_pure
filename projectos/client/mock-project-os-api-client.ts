@@ -85,6 +85,7 @@ import {
   mockUpsertSpatialPin,
 } from "./mock-spatial-pin-store.js";
 import {
+  mockCreateSpatialCaptureFolder,
   mockDeleteSpatialCaptureFolder,
   mockDeleteSpatialCaptureSession,
   mockGetSpatialCaptureSession,
@@ -349,6 +350,10 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     return Promise.resolve(
       mockPlaceSpatialCaptureSession(projectId, sessionId, placement),
     );
+  }
+
+  override createSpatialCaptureFolder(projectId: string, name: string) {
+    return Promise.resolve(mockCreateSpatialCaptureFolder(projectId, name));
   }
 
   override renameSpatialCaptureFolder(

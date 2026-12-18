@@ -4,7 +4,6 @@ import PresentationModeToggle from './PresentationModeToggle'
 import SettingsGroup from './SettingsGroup'
 import SettingsRow from './SettingsRow'
 import TextInput from '../ui/TextInput'
-import styles from './SettingsPanel.module.css'
 
 export default function SessionWorkspaceSettingsSection() {
   const { ts } = useI18n()
@@ -37,7 +36,6 @@ export default function SessionWorkspaceSettingsSection() {
           void setPreferences({ autoOrganizeEnabled })
         }}
       />
-      <p className={styles.affinityBudget}>{ts('settings.sessionWorkspace.depthHint')}</p>
     </SettingsGroup>
   )
 }

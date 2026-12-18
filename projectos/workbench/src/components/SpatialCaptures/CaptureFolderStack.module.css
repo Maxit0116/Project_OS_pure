@@ -1,0 +1,460 @@
+.slot {
+  --stack-step: 8px;
+  position: relative;
+  min-width: 0;
+  border-radius: 8px;
+  touch-action: none;
+  user-select: none;
+}
+
+.slot[data-peek='1'] {
+  margin-bottom: 10px;
+}
+
+.slot[data-peek='2'] {
+  margin-bottom: 18px;
+}
+
+.slot:hover {
+  --stack-step: 10px;
+}
+
+.lifting {
+  opacity: 0.45;
+}
+
+.stack {
+  position: relative;
+  isolation: isolate;
+}
+
+.stackInteractive {
+  cursor: pointer;
+}
+
+.motionActive {
+  overflow: visible;
+}
+
+.plate {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border: 1px solid var(--tech-border);
+  border-radius: 8px;
+  background: var(--tech-bg-elevated);
+  overflow: hidden;
+  box-shadow: var(--tech-shadow-sm);
+  transform-origin: top center;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms var(--ease-out);
+}
+
+.plateFront {
+  position: relative;
+}
+
+.slot:hover .plateFront {
+  border-color: var(--tech-border-strong);
+}
+
+.plateBehind {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--tech-bg-elevated);
+}
+
+.plateExtra {
+  pointer-events: none;
+}
+
+.motionActive .plate {
+  transition: none;
+}
+
+.motionActive .trayItem {
+  pointer-events: none;
+}
+
+.thumbWrap {
+  position: relative;
+}
+
+.coverBtn {
+  position: relative;
+  display: block;
+  width: 100%;
+  border: none;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.coverBtn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--tech-accent);
+}
+
+.coverThumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background:
+    linear-gradient(135deg, var(--tech-accent-subtle), transparent 60%),
+    var(--tech-bg-muted);
+  background-size: cover;
+  background-position: center;
+}
+
+.emptyCover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  opacity: 0.7;
+}
+
+.stackBadge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border-strong);
+  background: color-mix(in srgb, var(--tech-bg-canvas) 90%, transparent);
+  color: var(--tech-text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.workingBadge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  max-width: calc(100% - 56px);
+  padding: 0 7px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border-strong);
+  background: color-mix(in srgb, var(--tech-bg-canvas) 90%, transparent);
+  color: var(--tech-text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  pointer-events: none;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-success);
+}
+
+.workingCount {
+  font-variant-numeric: tabular-nums;
+}
+
+.cardMoreBtn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--tech-bg-canvas) 86%, transparent);
+  color: var(--tech-text-primary);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 150ms var(--ease-out),
+    background 150ms var(--ease-out);
+}
+
+.plateFront:hover .cardMoreBtn,
+.plateFront:focus-within .cardMoreBtn {
+  opacity: 1;
+}
+
+.cardMoreBtn:hover {
+  background: var(--tech-bg-muted);
+}
+
+.cardMoreBtn:focus-visible {
+  outline: none;
+  opacity: 1;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px 10px;
+}
+
+.metaPlaceholder {
+  flex: 1;
+  min-height: 50px;
+  background: var(--tech-bg-elevated);
+}
+
+.cardTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tech-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardSub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11px;
+  color: var(--tech-text-secondary);
+}
+
+/* ——— Expanded inline full-width tray ——— */
+
+.tray {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--tech-border);
+  border-radius: 8px;
+  background: var(--tech-bg-side-panel);
+}
+
+.trayHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 26px;
+}
+
+.trayHeaderLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.trayIcon {
+  flex: none;
+  color: var(--tech-text-secondary);
+}
+
+.trayTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--tech-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trayCount {
+  font-size: 11px;
+  color: var(--tech-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.trayWorking {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px 0 6px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.trayActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.trayBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.trayBtn:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.trayBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.collapseBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.collapseBtn:hover {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.collapseBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.collapseBtn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.iconBtn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.iconBtn:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.iconBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.trayGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+
+.trayGridOpen {
+  padding-bottom: 300px;
+}
+
+.trayItem {
+  min-width: 0;
+}
+
+.overflowCard {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 150px;
+  padding: 16px;
+  border: 1px dashed var(--tech-border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    border-color 150ms var(--ease-out);
+}
+
+.overflowCard:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.overflowCard:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.overflowLabel {
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slot:hover {
+    --stack-step: 8px;
+  }
+
+  .plate,
+  .cardMoreBtn,
+  .overflowCard {
+    transition: none;
+  }
+}

@@ -348,11 +348,6 @@ export default function ReminderNotificationCenter() {
       <div className={styles.pageToolbar}>
         <div className={styles.pageTitleBlock}>
           <h2 className={styles.pageTitle}>{ts('notificationCenter.title')}</h2>
-          <p className={styles.pageHint}>
-            {mode === 'chat'
-              ? ts('notificationCenter.chat.pageHint')
-              : ts('notificationCenter.pageHint')}
-          </p>
         </div>
         <div className={styles.modeSwitch} role="tablist" aria-label={ts('notificationCenter.modeLabel')}>
           <button

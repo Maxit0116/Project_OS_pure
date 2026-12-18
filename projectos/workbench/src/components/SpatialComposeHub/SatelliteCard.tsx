@@ -9,6 +9,7 @@ export type SatelliteTone =
   | 'folder'
   | 'mcp'
   | 'skill'
+  | 'asset'
   | 'reference'
   | 'agent'
   | 'research'
@@ -41,6 +42,7 @@ const TONE: Record<SatelliteTone, string> = {
   folder: styles.toneFolder,
   mcp: styles.toneMcp,
   skill: styles.toneSkill,
+  asset: styles.toneAsset,
   reference: styles.toneReference,
   agent: styles.toneAgent,
   research: styles.toneResearch,

@@ -152,9 +152,6 @@ export default function OrganizationLevel({
           <h2 className={styles.title}>
             {ts('chat.loopGraph.organization.levelTitle')}
           </h2>
-          <p className={styles.subtitle}>
-            {ts('chat.loopGraph.organization.levelSubtitle')}
-          </p>
         </div>
         <div className={styles.headerActions}>
           <button

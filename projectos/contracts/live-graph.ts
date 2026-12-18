@@ -6,6 +6,7 @@ import { z } from "zod";
  */
 
 export const LiveNodeActivityKindSchema = z.enum([
+  "planned",
   "reading",
   "editing",
   "creating",
@@ -15,6 +16,27 @@ export const LiveNodeActivityKindSchema = z.enum([
   "completed",
   "failed",
 ]);
+
+export const LiveNodeConflictKindSchema = z.enum(["write_write", "read_write"]);
+
+export const LiveNodePhaseSchema = z.enum([
+  "plan",
+  "read",
+  "edit",
+  "verify",
+  "done",
+  "failed",
+]);
+
+export const LiveAgentMetaSchema = z
+  .object({
+    label: z.string().min(1),
+    role: z.string().min(1).optional(),
+    scopeKind: z.string().min(1).optional(),
+    title: z.string().min(1).max(200).optional(),
+    sessionId: z.string().min(1).optional(),
+  })
+  .strict();
 
 export const LiveNodeActivityStatusSchema = z.enum([
   "running",
@@ -54,6 +76,22 @@ export const LiveNodeSummarySchema = z
     label: z.string().min(1),
     /** Distinct agent labels on this node (e.g. A1, A2) — text, not color-only. */
     agentLabels: z.array(z.string().min(1)).default([]),
+    /** True when two distinct runs have concurrent conflicting access on this node/subtree. */
+    hasConflict: z.boolean().optional(),
+    conflictKind: LiveNodeConflictKindSchema.optional(),
+    /** True when this summary aggregates descendant C4 nodes. */
+    isRolledUp: z.boolean().optional(),
+    /** Distinct touched file paths in this node/subtree when rolled up. */
+    rolledUpFileCount: z.number().int().nonnegative().optional(),
+    /** Planned but not yet edited file count. */
+    plannedCount: z.number().int().nonnegative().optional(),
+    /** Completed vs total edit/create file count on this node/subtree. */
+    completedEditCount: z.number().int().nonnegative().optional(),
+    totalEditCount: z.number().int().nonnegative().optional(),
+    /** Latest verification outcome linked to edits on this node/subtree. */
+    verificationStatus: z.enum(["passed", "failed", "not_run"]).optional(),
+    /** High-level execution stage for this node/subtree. */
+    phase: LiveNodePhaseSchema.optional(),
   })
   .strict();
 
@@ -134,6 +172,14 @@ export const ExecutionOverlaySchema = z
     childRunParentById: z.record(z.string().min(1), z.string().min(1)),
     /** runId → stable badge label (A1, A2, …) */
     agentLabelByRunId: z.record(z.string().min(1), z.string().min(1)),
+    /** Optional richer metadata per runId (display role, scope, objective). */
+    agentMetaByRunId: z
+      .record(z.string().min(1), LiveAgentMetaSchema)
+      .optional(),
+    /** Optional planned file paths per runId from plan_created / edit_plan_created. */
+    plannedPathsByRunId: z
+      .record(z.string().min(1), z.array(z.string().min(1)))
+      .optional(),
     /** Recorded parent→child delegation links for execution edges. */
     delegationLinks: z.array(LiveDelegationLinkSchema),
     /** Latest verification_result projection (not model reasoning). */
@@ -149,6 +195,9 @@ export const ExecutionOverlaySchema = z
   .strict();
 
 export type LiveNodeActivityKind = z.infer<typeof LiveNodeActivityKindSchema>;
+export type LiveNodeConflictKind = z.infer<typeof LiveNodeConflictKindSchema>;
+export type LiveNodePhase = z.infer<typeof LiveNodePhaseSchema>;
+export type LiveAgentMeta = z.infer<typeof LiveAgentMetaSchema>;
 export type LiveNodeActivityStatus = z.infer<typeof LiveNodeActivityStatusSchema>;
 export type LiveNodeActivity = z.infer<typeof LiveNodeActivitySchema>;
 export type LiveNodeSummary = z.infer<typeof LiveNodeSummarySchema>;

@@ -107,5 +107,11 @@
 .primary {
   border-color: transparent;
   background: var(--tech-accent);
-  color: #fff;
+  color: var(--tech-accent-foreground);
+}
+
+.danger {
+  border-color: transparent;
+  background: var(--color-error, var(--color-danger, #c44));
+  color: #ffffff;
 }

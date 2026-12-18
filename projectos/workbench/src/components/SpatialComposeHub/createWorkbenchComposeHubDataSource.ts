@@ -1,4 +1,8 @@
-import type { ProjectOSApi, ProjectOSProject } from '@contracts/index'
+import {
+  STARTER_ASSET_PACK_SUMMARIES,
+  type ProjectOSApi,
+  type ProjectOSProject,
+} from '@contracts/index'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import type { ComposeHubDataSource } from './hubActions'
@@ -25,6 +29,28 @@ export function createWorkbenchComposeHubDataSource(
         id: skill.id,
         name: skill.name,
         description: skill.description,
+      }))
+    },
+    listAssetPacks: async () => {
+      if (client?.listAssetPacks && project) {
+        try {
+          const packs = await client.listAssetPacks(project.projectId)
+          if (packs.length > 0) {
+            return packs.map((pack) => ({
+              id: pack.id,
+              name: pack.nameZh || pack.name,
+              description: pack.descriptionZh || pack.description,
+              itemCount: pack.pinnedItemIds.length,
+            }))
+          }
+        } catch {
+          // Fall back to curated starter pack summaries
+        }
+      }
+      return STARTER_ASSET_PACK_SUMMARIES.map((pack) => ({
+        id: pack.id,
+        name: pack.nameZh || pack.name,
+        description: pack.descriptionZh || pack.description,
       }))
     },
     listDirectories: async (relativePath) => {
@@ -75,7 +101,14 @@ export function createWorkbenchComposeHubDataSource(
     openMcpSettings: () => {
       useWorkbenchStore.getState().setSettingsOpen(true)
     },
-    openMarketplace: () => {
+    openMarketplace: (tab) => {
+      if (tab) {
+        try {
+          sessionStorage.setItem('projectos.marketplace.activeTab', tab)
+        } catch {
+          /* ignore */
+        }
+      }
       useChatSessionStore.getState().setMarketplaceOpen(true)
     },
     getGitStatus: async () => {

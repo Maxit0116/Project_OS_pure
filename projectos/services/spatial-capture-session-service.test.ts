@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createDraftSpatialPin } from "../contracts/spatial-pin.js";
 import {
+  createSpatialCaptureFolder,
   deleteSpatialCaptureFolder,
   deleteSpatialCaptureSession,
   getSpatialCaptureFolder,
@@ -178,8 +179,16 @@ describe("spatial-capture-session-service", () => {
     expect(listSpatialCaptureSessions(root)).toEqual([]);
   });
 
-  it("keeps a single-member new folder in misc until a second capture joins", () => {
+  it("creates empty and single-member folders immediately visible and keeps existing titles on join", () => {
     const root = tempRoot();
+    const empty = createSpatialCaptureFolder(root, "EmptyBox");
+    expect(empty.memberSessionIds).toEqual([]);
+    expect(
+      partitionSpatialCaptures([], listSpatialCaptureFolders(root)).folders.map(
+        (f) => f.id,
+      ),
+    ).toEqual([empty.id]);
+
     upsertSpatialCaptureSession(root, sampleSession({ id: "cap_1" }));
     placeSpatialCaptureSession(root, "cap_1", {
       mode: "new_folder",
@@ -187,29 +196,50 @@ describe("spatial-capture-session-service", () => {
       title: "LoginUX-1",
     });
     const folders = listSpatialCaptureFolders(root);
-    expect(folders).toHaveLength(1);
-    expect(folders[0]?.memberSessionIds).toEqual(["cap_1"]);
+    const login = folders.find((f) => f.name === "LoginUX")!;
+    expect(login.memberSessionIds).toEqual(["cap_1"]);
     const partitioned = partitionSpatialCaptures(
       listSpatialCaptureSessions(root),
       folders,
     );
-    expect(partitioned.folders).toHaveLength(0);
-    expect(partitioned.misc.map((h) => h.id)).toEqual(["cap_1"]);
+    expect(partitioned.folders.map((f) => f.name).sort()).toEqual([
+      "EmptyBox",
+      "LoginUX",
+    ]);
+    expect(partitioned.misc).toEqual([]);
 
-    upsertSpatialCaptureSession(root, sampleSession({ id: "cap_2" }));
+    // Untitled capture gets versioned title; titled capture keeps its title.
+    upsertSpatialCaptureSession(
+      root,
+      sampleSession({ id: "cap_2", title: "" }),
+    );
     placeSpatialCaptureSession(root, "cap_2", {
       mode: "join_folder",
-      folderId: folders[0]!.id,
+      folderId: login.id,
       title: "",
     });
-    const after = partitionSpatialCaptures(
-      listSpatialCaptureSessions(root),
-      listSpatialCaptureFolders(root),
-    );
-    expect(after.folders).toHaveLength(1);
-    expect(after.folders[0]?.name).toBe("LoginUX");
-    expect(after.misc).toHaveLength(0);
     expect(getSpatialCaptureSession(root, "cap_2")?.title).toBe("LoginUX-2");
+
+    upsertSpatialCaptureSession(
+      root,
+      sampleSession({ id: "cap_3", title: "Header Polish" }),
+    );
+    placeSpatialCaptureSession(root, "cap_3", {
+      mode: "join_folder",
+      folderId: login.id,
+      title: "",
+    });
+    expect(getSpatialCaptureSession(root, "cap_3")?.title).toBe(
+      "Header Polish",
+    );
+
+    // Moving all captures out does not auto-dissolve the folder.
+    for (const id of ["cap_1", "cap_2", "cap_3"]) {
+      placeSpatialCaptureSession(root, id, { mode: "misc", title: "" });
+    }
+    expect(getSpatialCaptureFolder(root, login.id)?.memberSessionIds).toEqual(
+      [],
+    );
   });
 
   it("merges two misc captures into a visible folder", () => {

@@ -502,6 +502,115 @@
   color: var(--tech-warning, #eab308);
 }
 
+.conflictBanner {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--color-error, #ef4444) 45%, var(--tech-border));
+  background: color-mix(in srgb, var(--color-error, #ef4444) 10%, transparent);
+  color: var(--tech-text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.scopeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.scopeHint {
+  font-size: 10px;
+  color: var(--tech-text-muted);
+}
+
+.impactHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.depthToggle {
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  padding: 1px 6px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.depthToggle:hover {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
+.impactLink {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--tech-text-primary);
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.impactLink:hover {
+  text-decoration: underline;
+}
+
+.impactDist {
+  font-size: 9px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  color: var(--tech-text-muted);
+  flex-shrink: 0;
+}
+
+.phaseStepper {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.phaseStep {
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.5;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-muted);
+}
+
+.phaseStep[data-step-state='done'] {
+  color: var(--tech-success);
+  border-color: color-mix(in srgb, var(--tech-success) 38%, transparent);
+}
+
+.phaseStep[data-step-state='active'] {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-warning);
+  background: color-mix(in srgb, var(--tech-warning) 16%, var(--tech-bg-muted));
+}
+
+.phaseStep[data-step-state='failed'] {
+  color: var(--tech-error);
+  border-color: var(--tech-error);
+  background: color-mix(in srgb, var(--tech-error) 14%, var(--tech-bg-muted));
+}
+
 @media (prefers-reduced-motion: reduce) {
   .close {
     transition: none;

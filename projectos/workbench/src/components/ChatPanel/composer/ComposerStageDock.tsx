@@ -1,5 +1,6 @@
 import {
   Bookmark,
+  Boxes,
   Folder,
   GitBranch,
   Layers,
@@ -62,6 +63,7 @@ const SLOT_META: Record<
   scope: { icon: Layers, labelKey: 'scope' },
   mcp: { icon: Plug, labelKey: 'mcp' },
   skills: { icon: Sparkles, labelKey: 'skills' },
+  assets: { icon: Boxes, labelKey: 'assets' },
   references: { icon: Link2, labelKey: 'references' },
   research: { icon: Bookmark, labelKey: 'research' },
 }
@@ -266,6 +268,8 @@ export default function ComposerStageDock({
         return strings.mcp
       case 'skills':
         return strings.skills
+      case 'assets':
+        return strings.assets
       case 'references':
         return strings.references
       case 'research':
@@ -365,6 +369,21 @@ export default function ComposerStageDock({
             onClick={() => {
               measureAnchor()
               void ctrl.openSkillsPicker()
+            }}
+          >
+            <Plus size={13} strokeWidth={2} aria-hidden />
+          </button>
+        )
+      case 'assets':
+        return (
+          <button
+            type="button"
+            className={styles.headerIconBtn}
+            aria-label={strings.assetsAdd}
+            title={strings.assetsAdd}
+            onClick={() => {
+              measureAnchor()
+              void ctrl.openAssetsPicker()
             }}
           >
             <Plus size={13} strokeWidth={2} aria-hidden />
@@ -576,6 +595,77 @@ export default function ComposerStageDock({
             })}
           </div>
         )
+      case 'assets': {
+        const equippedPacks = ctrl.hub.assetPackIds ?? []
+        const equippedItems = ctrl.hub.assetItemRefs ?? []
+        if (equippedPacks.length === 0 && equippedItems.length === 0) {
+          return (
+            <button
+              type="button"
+              className={styles.emptyHint}
+              onClick={() => {
+                if (
+                  ctrl.assetPackLibrary.length === 0 &&
+                  dataSource.openMarketplace
+                ) {
+                  dataSource.openMarketplace('assets')
+                  return
+                }
+                void ctrl.openAssetsPicker()
+              }}
+            >
+              {ctrl.assetPackLibrary.length === 0
+                ? strings.assetsLibraryEmpty
+                : strings.assetsEmpty}
+            </button>
+          )
+        }
+        return (
+          <div className={styles.rowList}>
+            {equippedPacks.map((packId) => {
+              const pack = ctrl.assetPackLibrary.find((item) => item.id === packId)
+              return (
+                <button
+                  key={packId}
+                  type="button"
+                  className={styles.rowItem}
+                  title={`Remove ${pack?.name ?? packId}`}
+                  onClick={() =>
+                    ctrl.patch({
+                      assetPackIds: equippedPacks.filter((id) => id !== packId),
+                    })
+                  }
+                >
+                  <span className={styles.rowIcon}>
+                    <Boxes size={12} strokeWidth={2} aria-hidden />
+                  </span>
+                  <span className={styles.rowLabel}>
+                    {pack?.name ?? packId}
+                  </span>
+                </button>
+              )
+            })}
+            {equippedItems.map((itemRef) => (
+              <button
+                key={itemRef}
+                type="button"
+                className={styles.rowItem}
+                title={`Remove ${itemRef}`}
+                onClick={() =>
+                  ctrl.patch({
+                    assetItemRefs: equippedItems.filter((id) => id !== itemRef),
+                  })
+                }
+              >
+                <span className={styles.rowIcon}>
+                  <Boxes size={12} strokeWidth={2} aria-hidden />
+                </span>
+                <span className={styles.rowLabel}>{itemRef}</span>
+              </button>
+            ))}
+          </div>
+        )
+      }
       case 'references':
         return ctrl.hub.references.length === 0 ? (
           <button
@@ -666,11 +756,13 @@ export default function ComposerStageDock({
   const pickerTitle =
     ctrl.picker === 'skills'
       ? strings.skills
-      : ctrl.picker === 'mcp'
-        ? strings.mcp
-        : ctrl.picker === 'folders'
-          ? strings.scopeModeFolders
-          : strings.repo
+      : ctrl.picker === 'assets'
+        ? strings.assets
+        : ctrl.picker === 'mcp'
+          ? strings.mcp
+          : ctrl.picker === 'folders'
+            ? strings.scopeModeFolders
+            : strings.repo
 
   const floatPortal =
     typeof document !== 'undefined' &&
@@ -689,9 +781,11 @@ export default function ComposerStageDock({
                 emptyLabel={
                   ctrl.picker === 'skills'
                     ? strings.skillsLibraryEmpty
-                    : ctrl.picker === 'mcp'
-                      ? strings.mcpLibraryEmpty
-                      : undefined
+                    : ctrl.picker === 'assets'
+                      ? strings.assetsLibraryEmpty
+                      : ctrl.picker === 'mcp'
+                        ? strings.mcpLibraryEmpty
+                        : undefined
                 }
                 anchorRect={anchorRect}
                 preferredSide="left"

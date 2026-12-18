@@ -1,6 +1,7 @@
 import {
   Bookmark,
   Bot,
+  Boxes,
   Folder,
   GitBranch,
   Layers,
@@ -47,6 +48,7 @@ import {
 import type { FunctionalEdge, FunctionalNode } from '@contracts/index'
 import type {
   ComposeHubDataSource,
+  HubAssetPackOption,
   HubMcpServerOption,
   HubSkillOption,
 } from './hubActions'
@@ -96,7 +98,7 @@ export interface SpatialComposeHubProps {
   panelProps?: HTMLAttributes<HTMLDivElement>
 }
 
-type PickerKind = 'repo' | 'folders' | 'skills' | 'mcp' | null
+type PickerKind = 'repo' | 'folders' | 'skills' | 'assets' | 'mcp' | null
 type ScopeEntryMode = 'folders' | 'map'
 
 function createSubagentId(): string {
@@ -240,6 +242,7 @@ export default function SpatialComposeHub({
   const [mcpServers, setMcpServers] = useState<HubMcpServerOption[]>([])
   const [mcpLoading, setMcpLoading] = useState(false)
   const [skillLibrary, setSkillLibrary] = useState<HubSkillOption[]>([])
+  const [assetPackLibrary, setAssetPackLibrary] = useState<HubAssetPackOption[]>([])
 
   const hubScopes = useMemo(
     () => normalizeHubScopes(hub).scopes,
@@ -277,10 +280,11 @@ export default function SpatialComposeHub({
   const layoutSlots = useMemo((): SatelliteLayoutSlot[] => {
     if (!expanded) return []
     const slots: SatelliteLayoutSlot[] = [
-      { id: 'repo', side: 'left', index: 0, count: 4 },
-      { id: 'scope', side: 'left', index: 1, count: 4 },
-      { id: 'mcp', side: 'left', index: 2, count: 4 },
-      { id: 'skills', side: 'left', index: 3, count: 4 },
+      { id: 'repo', side: 'left', index: 0, count: 5 },
+      { id: 'scope', side: 'left', index: 1, count: 5 },
+      { id: 'mcp', side: 'left', index: 2, count: 5 },
+      { id: 'skills', side: 'left', index: 3, count: 5 },
+      { id: 'assets', side: 'left', index: 4, count: 5 },
     ]
     hub.subagents.forEach((slot, index) => {
       slots.push({
@@ -390,6 +394,40 @@ export default function SpatialComposeHub({
       setSkillLibrary(await dataSource.listSkills())
     } catch {
       setSkillLibrary([])
+    }
+  }
+
+  async function refreshAssetPackLibrary() {
+    if (!dataSource?.listAssetPacks) {
+      setAssetPackLibrary([])
+      return
+    }
+    try {
+      setAssetPackLibrary(await dataSource.listAssetPacks())
+    } catch {
+      setAssetPackLibrary([])
+    }
+  }
+
+  async function openAssetsPicker() {
+    if (!dataSource?.listAssetPacks) return
+    setPicker('assets')
+    setPickerLoading(true)
+    try {
+      const packs = await dataSource.listAssetPacks()
+      setAssetPackLibrary(packs)
+      setPickerItems(
+        packs.map((pack) => ({
+          id: pack.id,
+          label: pack.name || pack.id,
+          description: pack.description,
+          selected: (hub.assetPackIds ?? []).includes(pack.id),
+        })),
+      )
+    } catch {
+      setPickerItems([])
+    } finally {
+      setPickerLoading(false)
     }
   }
 
@@ -688,8 +726,9 @@ export default function SpatialComposeHub({
     if (!expanded) return
     void refreshMcpServers()
     void refreshSkillLibrary()
+    void refreshAssetPackLibrary()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expanded, dataSource?.listMcpServers, dataSource?.listSkills])
+  }, [expanded, dataSource?.listMcpServers, dataSource?.listSkills, dataSource?.listAssetPacks])
 
   useEffect(() => {
     const normalized = normalizeHubScopes(hub)
@@ -836,6 +875,19 @@ export default function SpatialComposeHub({
         ? hub.skillIds.filter((item) => item !== id)
         : [...hub.skillIds, id]
       patch({ skillIds: next })
+      setPickerItems((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, selected: !item.selected } : item,
+        ),
+      )
+      return
+    }
+    if (picker === 'assets') {
+      const current = hub.assetPackIds ?? []
+      const next = current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id]
+      patch({ assetPackIds: next })
       setPickerItems((prev) =>
         prev.map((item) =>
           item.id === id ? { ...item, selected: !item.selected } : item,
@@ -1261,6 +1313,82 @@ export default function SpatialComposeHub({
             </SatelliteCard>
           ) : null}
 
+          {rectById.get('assets') ? (
+            <SatelliteCard
+              side={rectById.get('assets')!.side}
+              title={strings.assets}
+              tone="asset"
+              icon={Boxes}
+              delayMs={200}
+              reducedMotion={reducedMotion}
+              rect={rectById.get('assets')!}
+              dragging={draggingId === 'assets'}
+              onDragHandlePointerDown={(event) =>
+                beginDrag(event, rectById.get('assets')!)
+              }
+              actions={
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  aria-label={strings.assetsAdd}
+                  title={strings.assetsAdd}
+                  onClick={() => void openAssetsPicker()}
+                >
+                  <Plus size={13} strokeWidth={2} aria-hidden />
+                </button>
+              }
+            >
+              {(hub.assetPackIds ?? []).length === 0 ? (
+                <button
+                  type="button"
+                  className={styles.emptyHint}
+                  onClick={() => {
+                    if (
+                      assetPackLibrary.length === 0 &&
+                      dataSource?.openMarketplace
+                    ) {
+                      dataSource.openMarketplace('assets')
+                      return
+                    }
+                    void openAssetsPicker()
+                  }}
+                >
+                  {assetPackLibrary.length === 0
+                    ? strings.assetsLibraryEmpty
+                    : strings.assetsEmpty}
+                </button>
+              ) : (
+                <div className={styles.rowList}>
+                  {(hub.assetPackIds ?? []).slice(0, 3).map((packId) => {
+                    const pack = assetPackLibrary.find((item) => item.id === packId)
+                    return (
+                      <button
+                        key={packId}
+                        type="button"
+                        className={styles.rowItem}
+                        title={`Remove ${pack?.name ?? packId}`}
+                        onClick={() =>
+                          patch({
+                            assetPackIds: (hub.assetPackIds ?? []).filter(
+                              (id) => id !== packId,
+                            ),
+                          })
+                        }
+                      >
+                        <span className={styles.rowIcon}>
+                          <Boxes size={12} strokeWidth={2} aria-hidden />
+                        </span>
+                        <span className={styles.rowLabel}>
+                          {pack?.name ?? packId}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </SatelliteCard>
+          ) : null}
+
           {rectById.get('references') ? (
             <SatelliteCard
               side={rectById.get('references')!.side}
@@ -1566,20 +1694,24 @@ export default function SpatialComposeHub({
               title={
                 picker === 'skills'
                   ? strings.skills
-                  : picker === 'mcp'
-                    ? strings.mcp
-                    : picker === 'folders'
-                      ? strings.scopeModeFolders
-                      : strings.repo
+                  : picker === 'assets'
+                    ? strings.assets
+                    : picker === 'mcp'
+                      ? strings.mcp
+                      : picker === 'folders'
+                        ? strings.scopeModeFolders
+                        : strings.repo
               }
               items={pickerItems}
               loading={pickerLoading}
               emptyLabel={
                 picker === 'skills'
                   ? strings.skillsLibraryEmpty
-                  : picker === 'mcp'
-                    ? strings.mcpLibraryEmpty
-                    : undefined
+                  : picker === 'assets'
+                    ? strings.assetsLibraryEmpty
+                    : picker === 'mcp'
+                      ? strings.mcpLibraryEmpty
+                      : undefined
               }
               anchorRect={pickerAnchor}
               obstacleRects={pickerObstacles}
@@ -1653,6 +1785,8 @@ export function ensureHub(value: PinComposerHub | undefined): PinComposerHub {
     scopes: value.scopes ?? defaults.scopes,
     skillIds: value.skillIds ?? defaults.skillIds,
     mcpServerIds: value.mcpServerIds ?? defaults.mcpServerIds,
+    assetPackIds: value.assetPackIds ?? defaults.assetPackIds,
+    assetItemRefs: value.assetItemRefs ?? defaults.assetItemRefs,
     references: value.references ?? defaults.references,
     referenceFolders: value.referenceFolders ?? defaults.referenceFolders,
     subagents: value.subagents ?? defaults.subagents,

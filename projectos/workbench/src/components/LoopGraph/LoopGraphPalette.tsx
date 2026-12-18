@@ -140,7 +140,7 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
       agentDefinitionId?: string | null
       title?: string
       agentRole?: import('@contracts/index').LoopAgentRole
-      configRef?: { modelProfileId?: string; skillId?: string; mcpServerId?: string }
+      configRef?: { modelProfileId?: string; skillId?: string; mcpServerId?: string; packId?: string }
       wiringBase?: {
         modelProfileId?: string
         skillIds?: string[]
@@ -201,6 +201,13 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
       void placeItem(paletteItemId, undefined, {
         title: `Skill · ${asset.name}`,
         configRef: { skillId: asset.id },
+      })
+      return
+    }
+    if (asset.kind === 'pack') {
+      void placeItem(paletteItemId, undefined, {
+        title: `Assets · ${asset.name}`,
+        configRef: { packId: asset.id },
       })
       return
     }

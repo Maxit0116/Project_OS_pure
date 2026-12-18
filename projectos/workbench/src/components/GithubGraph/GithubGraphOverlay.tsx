@@ -2254,7 +2254,7 @@ export default function GithubGraphOverlay() {
               <h2 className={styles.title}>{ts('chat.githubGraph.title')}</h2>
               <div className={styles.subtitle}>
                 {model
-                  ? `${model.repoLabel}${model.currentBranch ? ` · ${model.currentBranch}` : ''}`
+                  ? model.repoLabel
                   : project?.displayName || project?.projectId || '—'}
               </div>
             </div>

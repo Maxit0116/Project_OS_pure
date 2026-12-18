@@ -76,23 +76,11 @@ function detachFromFolders(
   for (const folder of [...store.folders.values()]) {
     if (!folder.memberSessionIds.includes(sessionId)) continue;
     const members = folder.memberSessionIds.filter((id) => id !== sessionId);
-    if (members.length >= 2) {
-      store.folders.set(folder.id, {
-        ...folder,
-        memberSessionIds: members,
-        updatedAt: now,
-      });
-      continue;
-    }
-    store.folders.delete(folder.id);
-    for (const remainingId of members) {
-      const remaining = store.sessions.get(remainingId);
-      if (!remaining) continue;
-      store.sessions.set(remainingId, {
-        ...omitFolderId(remaining),
-        updatedAt: now,
-      });
-    }
+    store.folders.set(folder.id, {
+      ...folder,
+      memberSessionIds: members,
+      updatedAt: now,
+    });
   }
 }
 
@@ -207,7 +195,9 @@ export function mockPlaceSpatialCaptureSession(
     return mockUpsertSpatialCaptureSession(projectId, {
       ...session,
       title:
-        title || nextCaptureVersionTitle(folderName, folderTitles(store, folder)),
+        title ||
+        session.title?.trim() ||
+        nextCaptureVersionTitle(folderName, folderTitles(store, folder)),
       folderId: folder.id,
       updatedAt: now,
     });
@@ -222,6 +212,7 @@ export function mockPlaceSpatialCaptureSession(
       ...session,
       title:
         title ||
+        session.title?.trim() ||
         nextCaptureVersionTitle(folder.name, folderTitles(store, folder)),
       folderId: folder.id,
       updatedAt: now,
@@ -261,6 +252,24 @@ export function mockPlaceSpatialCaptureSession(
     folderId: folder.id,
     updatedAt: now,
   });
+}
+
+export function mockCreateSpatialCaptureFolder(
+  projectId: string,
+  name: string,
+): SpatialCaptureFolder {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error("Folder name is required");
+  const now = new Date().toISOString();
+  const folder = SpatialCaptureFolderSchema.parse({
+    id: newId(),
+    name: trimmed.slice(0, 120),
+    memberSessionIds: [],
+    createdAt: now,
+    updatedAt: now,
+  });
+  getStore(projectId).folders.set(folder.id, folder);
+  return cloneJson(folder);
 }
 
 export function mockRenameSpatialCaptureFolder(

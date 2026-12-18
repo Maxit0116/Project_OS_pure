@@ -1,27 +1,32 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Camera, FolderInput, Layers } from 'lucide-react'
+import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import {
-  nextCaptureVersionTitle,
-  partitionSpatialCaptures,
-} from '@contracts/spatial-capture-session'
+  Folder,
+  FolderOpen,
+  Inbox,
+  LayoutGrid,
+  MoreHorizontal,
+  Plus,
+} from 'lucide-react'
+import { partitionSpatialCaptures } from '@contracts/spatial-capture-session'
 import { useI18n } from '../../i18n'
 import { useSpatialCaptureStore } from '../../state/spatialCaptureStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import CaptureCardContextMenu, {
+  type CaptureCardContextMenuState,
+} from './CaptureCardContextMenu'
 import { useCaptureFolderDnD } from './CaptureFolderDnDContext'
 import dndStyles from './CaptureFolderDnD.module.css'
-import TextInput from '../ui/TextInput'
 import styles from './CaptureMiscSidebar.module.css'
 
 export default function CaptureMiscSidebar() {
   const { ts } = useI18n()
   const projectId = useWorkbenchStore((s) => s.project?.projectId)
-  const client = useWorkbenchStore((s) => s.client)
   const heads = useSpatialCaptureStore((s) => s.heads)
   const folders = useSpatialCaptureStore((s) => s.folders)
+  const activities = useSpatialCaptureStore((s) => s.activities)
+  const activeView = useSpatialCaptureStore((s) => s.activeView)
   const loadHeads = useSpatialCaptureStore((s) => s.loadHeads)
-  const openSession = useSpatialCaptureStore((s) => s.openSession)
-  const deleteSession = useSpatialCaptureStore((s) => s.deleteSession)
-  const placeSession = useSpatialCaptureStore((s) => s.placeSession)
+  const setActiveView = useSpatialCaptureStore((s) => s.setActiveView)
   const {
     drag,
     onPointerDown,
@@ -29,255 +34,205 @@ export default function CaptureMiscSidebar() {
     onPointerUp,
     consumeClickSuppression,
     isDropActive,
+    openNewFolderDialog,
+    openRenameFolderDialog,
+    openMergeFoldersDialog,
+    dissolveFolder,
+    confirmDeleteFolder,
   } = useCaptureFolderDnD()
-  const [thumbs, setThumbs] = useState<Record<string, string>>({})
-  const [mergeFromId, setMergeFromId] = useState<string | null>(null)
-  const [mergeFolderName, setMergeFolderName] = useState('')
-  const [actionError, setActionError] = useState<string | null>(null)
 
-  const misc = useMemo(
-    () => partitionSpatialCaptures(heads, folders).misc,
-    [heads, folders],
-  )
-
-  const joinableFolders = folders
-  const miscDropActive =
-    isDropActive('misc') ||
-    (drag?.source === 'folder' && drag.target?.kind === 'session')
+  const [menu, setMenu] = useState<CaptureCardContextMenuState | null>(null)
 
   useEffect(() => {
     void loadHeads()
   }, [loadHeads, projectId])
 
-  useEffect(() => {
-    if (!client || !projectId) return
-    let cancelled = false
-    void (async () => {
-      const next: Record<string, string> = {}
-      for (const head of misc) {
-        if (!head.thumbnailAssetPath) continue
-        try {
-          const asset = await client.readProjectAssetBase64(
-            projectId,
-            head.thumbnailAssetPath,
-          )
-          if (asset && !cancelled) {
-            next[head.id] = `data:${asset.mimeType};base64,${asset.base64}`
-          }
-        } catch {
-          /* skip */
-        }
+  const partitioned = useMemo(
+    () => partitionSpatialCaptures(heads, folders),
+    [heads, folders],
+  )
+
+  const workingCount = useMemo(
+    () => heads.filter((head) => (activities[head.id]?.workingCount ?? 0) > 0).length,
+    [activities, heads],
+  )
+
+  const folderWorkingMap = useMemo(() => {
+    const map: Record<string, number> = {}
+    for (const folder of folders) {
+      let count = 0
+      for (const id of folder.memberSessionIds) {
+        count += activities[id]?.workingCount ?? 0
       }
-      if (!cancelled) setThumbs(next)
-    })()
-    return () => {
-      cancelled = true
+      if (count > 0) map[folder.id] = count
     }
-  }, [client, projectId, misc])
+    return map
+  }, [activities, folders])
 
-  async function mergeInto(otherId: string) {
-    if (!mergeFromId || mergeFromId === otherId) return
-    const name = mergeFolderName.trim()
-    if (!name) {
-      setActionError(ts('spatialCaptures.folderNameRequired'))
-      return
-    }
-    const from = heads.find((h) => h.id === mergeFromId)
-    // Prefer joining a latent singleton folder when the target already has one.
-    if (from?.folderId) {
-      const result = await placeSession(otherId, {
-        mode: 'join_folder',
-        folderId: from.folderId,
-        title: '',
-      })
-      setActionError(result.ok ? null : (result.error ?? ts('spatialCaptures.loadError')))
-      setMergeFromId(null)
-      setMergeFolderName('')
-      return
-    }
-    const other = heads.find((h) => h.id === otherId)
-    if (other?.folderId) {
-      const result = await placeSession(mergeFromId, {
-        mode: 'join_folder',
-        folderId: other.folderId,
-        title: '',
-      })
-      setActionError(result.ok ? null : (result.error ?? ts('spatialCaptures.loadError')))
-      setMergeFromId(null)
-      setMergeFolderName('')
-      return
-    }
-    const result = await placeSession(mergeFromId, {
-      mode: 'merge_misc',
-      otherSessionId: otherId,
-      folderName: name,
-      title: nextCaptureVersionTitle(name, [nextCaptureVersionTitle(name, [])]),
-      otherTitle: nextCaptureVersionTitle(name, []),
-    })
-    setActionError(result.ok ? null : (result.error ?? ts('spatialCaptures.loadError')))
-    setMergeFromId(null)
-    setMergeFolderName('')
-  }
+  const ungroupedDropActive = isDropActive('ungrouped')
+  const showWorkingNav = workingCount > 0 || activeView.kind === 'working'
 
-  async function addToFolder(sessionId: string, folderId: string) {
-    const result = await placeSession(sessionId, {
-      mode: 'join_folder',
+  function openFolderMenu(event: ReactMouseEvent, folderId: string) {
+    event.preventDefault()
+    event.stopPropagation()
+    setMenu({
+      kind: 'folder',
       folderId,
-      title: '',
+      x: event.clientX,
+      y: event.clientY,
     })
-    setActionError(result.ok ? null : (result.error ?? ts('spatialCaptures.loadError')))
   }
 
   return (
-    <div
-      className={`${styles.panel} ${miscDropActive ? dndStyles.dropActiveStrong : ''}`}
+    <nav
+      className={styles.nav}
       data-tour="capture-misc-body"
-      data-capture-drop="misc"
+      aria-label={ts('spatialCaptures.title')}
     >
-      <div className={styles.header}>
-        <span className={styles.countLabel}>{ts('spatialCaptures.miscCount')}</span>
-        <span className={styles.count}>{misc.length}</span>
+      <div className={styles.group}>
+        <button
+          type="button"
+          className={`${styles.item} ${activeView.kind === 'all' ? styles.itemActive : ''}`}
+          aria-current={activeView.kind === 'all' ? 'page' : undefined}
+          onClick={() => setActiveView({ kind: 'all' })}
+        >
+          <LayoutGrid size={14} className={styles.icon} aria-hidden />
+          <span className={styles.label}>{ts('spatialCaptures.navAll')}</span>
+          <span className={styles.count}>{heads.length}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`${styles.item} ${activeView.kind === 'ungrouped' ? styles.itemActive : ''} ${ungroupedDropActive ? dndStyles.dropActiveStrong : ''}`}
+          aria-current={activeView.kind === 'ungrouped' ? 'page' : undefined}
+          data-capture-drop="ungrouped"
+          onClick={() => setActiveView({ kind: 'ungrouped' })}
+        >
+          <Inbox size={14} className={styles.icon} aria-hidden />
+          <span className={styles.label}>{ts('spatialCaptures.navUngrouped')}</span>
+          <span className={styles.count}>{partitioned.misc.length}</span>
+        </button>
+
+        {showWorkingNav ? (
+          <button
+            type="button"
+            className={`${styles.item} ${activeView.kind === 'working' ? styles.itemActive : ''}`}
+            aria-current={activeView.kind === 'working' ? 'page' : undefined}
+            onClick={() => setActiveView({ kind: 'working' })}
+          >
+            <span className={styles.workingDotWrap} aria-hidden>
+              <span className={styles.workingDot} />
+            </span>
+            <span className={styles.label}>{ts('spatialCaptures.navWorking')}</span>
+            <span className={styles.count}>{workingCount}</span>
+          </button>
+        ) : null}
       </div>
-      <p className={styles.hint}>{ts('spatialCaptures.miscHint')}</p>
-      {actionError ? <p className={styles.error}>{actionError}</p> : null}
-      {misc.length === 0 ? (
-        <div className={styles.empty}>
-          <Camera size={14} aria-hidden />
-          <span>{ts('spatialCaptures.miscEmpty')}</span>
-        </div>
+
+      <div className={styles.divider} role="separator" />
+
+      <div className={styles.sectionHeader}>
+        <span className={styles.sectionTitle}>
+          {ts('spatialCaptures.navFolders')}
+        </span>
+        <button
+          type="button"
+          className={styles.addBtn}
+          aria-label={ts('spatialCaptures.newFolder')}
+          title={ts('spatialCaptures.newFolder')}
+          onClick={() => openNewFolderDialog()}
+        >
+          <Plus size={14} aria-hidden />
+        </button>
+      </div>
+
+      {partitioned.folders.length === 0 ? (
+        <p className={styles.empty}>{ts('spatialCaptures.navFoldersEmpty')}</p>
       ) : (
         <ul className={styles.list}>
-          {misc.map((head) => {
-            const sessionDropActive =
-              drag?.source === 'misc' && isDropActive('session', head.id)
-            const lifting = drag?.sessionId === head.id
+          {partitioned.folders.map((folder) => {
+            const active =
+              activeView.kind === 'folder' && activeView.folderId === folder.id
+            const dropActive = isDropActive('folder', folder.id)
+            const lifting =
+              drag?.source === 'folder' && drag.folderId === folder.id
+            const isWorking = (folderWorkingMap[folder.id] ?? 0) > 0
             return (
               <li
-                key={head.id}
-                className={`${styles.item} ${sessionDropActive ? dndStyles.dropActiveStrong : ''} ${lifting ? styles.lifting : ''}`}
-                data-capture-drop="session"
-                data-session-id={head.id}
+                key={folder.id}
+                className={`${styles.folderRow} ${dropActive ? dndStyles.dropActiveStrong : ''} ${lifting ? styles.lifting : ''}`}
+                data-capture-drop="folder"
+                data-folder-id={folder.id}
                 onPointerDown={(event) =>
                   onPointerDown(event, {
-                    sessionId: head.id,
-                    title: head.title?.trim() || ts('spatialCaptures.sessionUntitled'),
-                    source: 'misc',
+                    folderId: folder.id,
+                    title: folder.name,
+                    source: 'folder',
                   })
                 }
                 onPointerMove={onPointerMove}
                 onPointerUp={onPointerUp}
+                onContextMenu={(event) => openFolderMenu(event, folder.id)}
               >
                 <button
                   type="button"
-                  className={styles.thumb}
-                  style={
-                    thumbs[head.id]
-                      ? { backgroundImage: `url(${thumbs[head.id]})` }
-                      : undefined
-                  }
-                  aria-label={head.title}
+                  className={`${styles.item} ${active ? styles.itemActive : ''}`}
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => {
                     if (consumeClickSuppression()) return
-                    void openSession(head.id)
+                    setActiveView({ kind: 'folder', folderId: folder.id })
                   }}
-                />
-                <div className={styles.meta}>
-                  <div className={styles.itemTitle}>{head.title}</div>
-                  <div className={styles.actions} data-capture-drag-ignore="">
-                    <button
-                      type="button"
-                      className={styles.action}
-                      onClick={() => void openSession(head.id)}
-                    >
-                      {ts('spatialCaptures.open')}
-                    </button>
-                    <button
-                      type="button"
-                      className={styles.action}
-                      onClick={() => {
-                        setMergeFromId((current) =>
-                          current === head.id ? null : head.id,
-                        )
-                        setMergeFolderName('')
-                      }}
-                    >
-                      <Layers size={12} aria-hidden />
-                      {ts('spatialCaptures.merge')}
-                    </button>
-                    <button
-                      type="button"
-                      className={`${styles.action} ${styles.danger}`}
-                      onClick={() => {
-                        void deleteSession(head.id).then((result) => {
-                          setActionError(
-                            result.ok
-                              ? null
-                              : (result.error ?? ts('spatialCaptures.deleteBlocked')),
-                          )
-                        })
-                      }}
-                    >
-                      {ts('spatialCaptures.delete')}
-                    </button>
-                  </div>
-                  {mergeFromId === head.id ? (
-                    <div className={styles.mergeBox} data-capture-drag-ignore="">
-                      <TextInput
-                        className={styles.mergeInput}
-                        value={mergeFolderName}
-                        onChange={(event) => setMergeFolderName(event.target.value)}
-                        placeholder={ts('spatialCaptures.folderNamePlaceholder')}
-                        aria-label={ts('spatialCaptures.folderNamePlaceholder')}
-                      />
-                      <p className={styles.mergeHint}>
-                        {ts('spatialCaptures.mergePickHint')}
-                      </p>
-                      <div className={styles.mergeTargets}>
-                        {misc
-                          .filter((other) => other.id !== head.id)
-                          .map((other) => (
-                            <button
-                              key={other.id}
-                              type="button"
-                              className={styles.mergeTarget}
-                              onClick={() => void mergeInto(other.id)}
-                            >
-                              {other.title}
-                            </button>
-                          ))}
-                      </div>
-                      {joinableFolders.length > 0 ? (
-                        <div className={styles.joinRow}>
-                          <FolderInput size={12} aria-hidden />
-                          <select
-                            className={styles.joinSelect}
-                            defaultValue=""
-                            onChange={(event) => {
-                              const folderId = event.target.value
-                              if (!folderId) return
-                              void addToFolder(head.id, folderId)
-                              event.target.value = ''
-                            }}
-                          >
-                            <option value="">
-                              {ts('spatialCaptures.addToFolder')}
-                            </option>
-                            {joinableFolders.map((folder) => (
-                              <option key={folder.id} value={folder.id}>
-                                {folder.name} ({folder.memberSessionIds.length})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      ) : null}
-                    </div>
+                  onDoubleClick={() => openRenameFolderDialog(folder.id)}
+                >
+                  {active ? (
+                    <FolderOpen size={14} className={styles.icon} aria-hidden />
+                  ) : (
+                    <Folder size={14} className={styles.icon} aria-hidden />
+                  )}
+                  <span className={styles.label}>{folder.name}</span>
+                  {isWorking ? (
+                    <span
+                      className={styles.workingDotInline}
+                      aria-label={ts('spatialCaptures.activityWorking')}
+                    />
                   ) : null}
-                </div>
+                  <span className={styles.count}>
+                    {folder.memberSessionIds.length}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={styles.moreBtn}
+                  data-capture-drag-ignore=""
+                  aria-label={ts('spatialCaptures.moreActions')}
+                  onClick={(event) => openFolderMenu(event, folder.id)}
+                >
+                  <MoreHorizontal size={13} aria-hidden />
+                </button>
               </li>
             )
           })}
         </ul>
       )}
-    </div>
+
+      <CaptureCardContextMenu
+        menu={menu}
+        folders={folders}
+        onClose={() => setMenu(null)}
+        onOpen={() => {
+          if (menu?.kind === 'folder') {
+            setActiveView({ kind: 'folder', folderId: menu.folderId })
+          }
+        }}
+        onRenameFolder={openRenameFolderDialog}
+        onMergeFolderInto={openMergeFoldersDialog}
+        onDissolve={dissolveFolder}
+        onDelete={() => {
+          if (menu?.kind === 'folder') {
+            confirmDeleteFolder(menu.folderId)
+          }
+        }}
+      />
+    </nav>
   )
 }

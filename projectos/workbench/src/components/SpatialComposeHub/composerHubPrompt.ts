@@ -14,6 +14,8 @@ function normalizeHub(value: PinComposerHub): PinComposerHub {
     scopes: value.scopes ?? defaults.scopes,
     skillIds: value.skillIds ?? defaults.skillIds,
     mcpServerIds: value.mcpServerIds ?? defaults.mcpServerIds,
+    assetPackIds: value.assetPackIds ?? defaults.assetPackIds,
+    assetItemRefs: value.assetItemRefs ?? defaults.assetItemRefs,
     references: value.references ?? defaults.references,
     referenceFolders: value.referenceFolders ?? defaults.referenceFolders,
     subagents: value.subagents ?? defaults.subagents,
@@ -37,6 +39,7 @@ export type ComposerStageSlot =
   | 'scope'
   | 'mcp'
   | 'skills'
+  | 'assets'
   | 'references'
   | 'research'
 
@@ -45,6 +48,7 @@ export const COMPOSER_STAGE_SLOTS: readonly ComposerStageSlot[] = [
   'scope',
   'mcp',
   'skills',
+  'assets',
   'references',
   'research',
 ] as const
@@ -63,6 +67,10 @@ export function stageSlotBadgeCount(
       return normalized.mcpServerIds.length
     case 'skills':
       return normalized.skillIds.length
+    case 'assets':
+      return (
+        normalized.assetPackIds.length + normalized.assetItemRefs.length
+      )
     case 'references':
       return normalized.references.length
     case 'research':

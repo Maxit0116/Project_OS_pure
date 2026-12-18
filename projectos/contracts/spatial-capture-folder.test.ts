@@ -38,18 +38,21 @@ function folder(
 }
 
 describe("capture folder helpers", () => {
-  it("requires at least two members to be visible", () => {
+  it("treats empty, single-member, and multi-member folders as visible", () => {
+    expect(
+      isVisibleCaptureFolder(folder({ id: "f0", memberSessionIds: [] })),
+    ).toBe(true);
     expect(
       isVisibleCaptureFolder(folder({ id: "f1", memberSessionIds: ["a"] })),
-    ).toBe(false);
+    ).toBe(true);
     expect(
       isVisibleCaptureFolder(
-        folder({ id: "f1", memberSessionIds: ["a", "b"] }),
+        folder({ id: "f2", memberSessionIds: ["a", "b"] }),
       ),
     ).toBe(true);
   });
 
-  it("partitions singleton folder members into misc", () => {
+  it("partitions only truly ungrouped captures into misc", () => {
     const heads = [
       head({ id: "a", folderId: "solo" }),
       head({ id: "b", folderId: "pair" }),
@@ -57,12 +60,17 @@ describe("capture folder helpers", () => {
       head({ id: "d" }),
     ];
     const folders = [
+      folder({ id: "empty", memberSessionIds: [] }),
       folder({ id: "solo", memberSessionIds: ["a"] }),
       folder({ id: "pair", name: "Login", memberSessionIds: ["b", "c"] }),
     ];
     const partitioned = partitionSpatialCaptures(heads, folders);
-    expect(partitioned.folders.map((f) => f.id)).toEqual(["pair"]);
-    expect(partitioned.misc.map((h) => h.id).sort()).toEqual(["a", "d"]);
+    expect(partitioned.folders.map((f) => f.id).sort()).toEqual([
+      "empty",
+      "pair",
+      "solo",
+    ]);
+    expect(partitioned.misc.map((h) => h.id)).toEqual(["d"]);
   });
 
   it("suggests next {folder}-{n} title", () => {

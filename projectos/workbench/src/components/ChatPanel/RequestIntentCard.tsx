@@ -45,7 +45,6 @@ export default function RequestIntentCard({ intent, busy, executorLabel, validat
         <span className={styles.title}>{ts('intent.title')}</span>
         <span className={styles.badge}>{executorLabel}</span>
       </div>
-      <p className={styles.explanation}>{ts('intent.explanation')}</p>
       <section className={styles.section}>
         <h4>{ts('intent.goal')}</h4>
         <p>{intent.goal}</p>

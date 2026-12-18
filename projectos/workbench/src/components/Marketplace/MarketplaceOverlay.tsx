@@ -23,6 +23,7 @@ import Button from '../ui/Button'
 import TextArea from '../ui/TextArea'
 import TextInput from '../ui/TextInput'
 import MarketplaceCard, { type MarketplaceCardAction } from './MarketplaceCard'
+import AssetsMarketplacePanel from './AssetsMarketplacePanel'
 import MarketplaceComposeDock from './MarketplaceComposeDock'
 import MarketplaceDetail from './MarketplaceDetail'
 import MarketplaceAgentDetailBody from './MarketplaceAgentDetailBody'
@@ -216,6 +217,13 @@ export default function MarketplaceOverlay() {
 
   const tabs = useMemo(() => visibleMarketplaceTabs(), [])
   const [tab, setTab] = useState<MarketplaceTabId>(() => loadStoredTab('mcp'))
+  const [assetsTabActive, setAssetsTabActive] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(TAB_STORAGE_KEY) === 'assets'
+    } catch {
+      return false
+    }
+  })
   const [viewMode, setViewMode] = useState<MarketplaceViewMode>(() => loadStoredViewMode())
   const [detail, setDetail] = useState<DetailSelection | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -1678,11 +1686,6 @@ export default function MarketplaceOverlay() {
                   ? ts('productLab.prep.title')
                   : ts('chat.marketplace.title')}
               </h2>
-              <div className={styles.subtitle}>
-                {labPrepOpen
-                  ? ts('productLab.prep.subtitle')
-                  : ts('chat.marketplace.subtitle')}
-              </div>
             </div>
           </GraphOverlayHeaderTitle>
           <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
@@ -1814,20 +1817,42 @@ export default function MarketplaceOverlay() {
                     key={entry.id}
                     type="button"
                     role="tab"
-                    aria-selected={tab === entry.id}
-                    className={`${styles.tab} ${tab === entry.id ? styles.tabActive : ''}`}
-                    onClick={() => setTab(entry.id)}
+                    aria-selected={!assetsTabActive && tab === entry.id}
+                    className={`${styles.tab} ${!assetsTabActive && tab === entry.id ? styles.tabActive : ''}`}
+                    onClick={() => {
+                      setAssetsTabActive(false)
+                      setTab(entry.id)
+                    }}
                   >
                     {ts(`chat.marketplace.${entry.labelKey}`)}
                     {showCount ? ` (${count})` : ''}
                   </button>
                 )
               })}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={assetsTabActive}
+                className={`${styles.tab} ${assetsTabActive ? styles.tabActive : ''}`}
+                onClick={() => {
+                  setDetail(null)
+                  setAssetsTabActive(true)
+                  try {
+                    sessionStorage.setItem(TAB_STORAGE_KEY, 'assets')
+                  } catch {
+                    /* ignore */
+                  }
+                }}
+              >
+                {ts('chat.marketplace.tabAssets')}
+              </button>
             </div>
           </>
         ) : null}
         <div className={styles.body}>
-          {detail ? (
+          {assetsTabActive ? (
+            <AssetsMarketplacePanel />
+          ) : detail ? (
             renderDetail()
           ) : viewMode === 'installed' ? (
             <>

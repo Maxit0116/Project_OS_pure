@@ -172,9 +172,8 @@ export default function OverlaySavePlacementDialog({
       <div className="overlay-save-prompt-card overlay-save-prompt-card-wide">
         <h2 id="overlay-save-prompt-title">Save to Spatial Captures</h2>
         <p>
-          Finished regions (selection, arrow, and compose card) can be kept. A
-          selection by itself is discarded. Folders appear in the gallery once
-          they have two or more captures.
+          Only completed regions (selection, arrow, and compose card) are saved.
+          Folders appear once they contain two or more captures.
         </p>
 
         <label className="overlay-save-field">

@@ -22,6 +22,7 @@ export * from "./rules-marketplace.js";
 export * from "./agent-marketplace.js";
 export * from "./workflow-marketplace.js";
 export * from "./stencil-marketplace.js";
+export * from "./asset-library.js";
 export * from "./marketplace-git-install.js";
 export * from "./keep-awake.js";
 export * from "./context.js";

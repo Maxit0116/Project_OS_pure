@@ -298,7 +298,6 @@ export default function WireframePackWorkspace() {
                   />
                 ) : (
                   <div className={styles.introCard}>
-                    <p className={styles.introEyebrow}>{ts('chat.wireframePack.introEyebrow')}</p>
                     <h2 className={styles.introTitle}>{currentPack.title}</h2>
                     <p className={styles.introBody}>{currentPack.prompt}</p>
                     <div className={styles.introMeta}>

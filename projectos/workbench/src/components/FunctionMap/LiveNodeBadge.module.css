@@ -1,12 +1,13 @@
+/* Straddle-top badge so it never covers card eyebrow or C4 stereotype text. */
 .badge {
   position: absolute;
-  top: 4px;
-  left: 4px;
-  z-index: 2;
+  top: -11px;
+  left: 8px;
+  z-index: 4;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: calc(100% - 8px);
+  max-width: calc(100% - 16px);
   padding: 2px 6px;
   border-radius: 4px;
   border: 1px solid var(--tech-border-strong);
@@ -14,10 +15,16 @@
   color: var(--tech-text-primary);
   font-size: 10px;
   font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: 0.02em;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
   pointer-events: none;
   box-shadow: var(--tech-shadow-sm);
+  transition:
+    border-color 180ms var(--ease-out, ease-out),
+    background-color 180ms var(--ease-out, ease-out),
+    color 180ms var(--ease-out, ease-out),
+    opacity 180ms var(--ease-out, ease-out);
+  animation: badgeEnter 160ms var(--ease-out, ease-out);
 }
 
 .compact {
@@ -25,15 +32,15 @@
   font-size: 9px;
 }
 
-.kind {
+.settled {
+  opacity: 0.78;
+}
+
+.icon {
   display: inline-grid;
   place-items: center;
   width: 12px;
   height: 12px;
-  border-radius: 2px;
-  border: 1px solid currentColor;
-  font-size: 8px;
-  font-weight: 700;
   flex-shrink: 0;
 }
 
@@ -42,38 +49,64 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-.agents {
+.agentDots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex-shrink: 0;
-  padding: 0 3px;
-  border-radius: 2px;
-  border: 1px solid currentColor;
+  padding-left: 4px;
+  border-left: 1px solid var(--tech-border);
+}
+
+.agentDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.agentName {
   font-size: 8px;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  opacity: 0.92;
+  color: var(--tech-text-secondary);
+  max-width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Semantic token colors — WCAG readable on both dark & light elevated surfaces. */
+.planned {
+  border-color: var(--tech-border-strong);
+  border-style: dashed;
+  color: var(--tech-text-secondary);
 }
 
 .reading {
-  border-color: var(--tech-accent);
-  color: var(--tech-accent);
+  border-color: color-mix(in srgb, var(--tech-accent) 65%, var(--tech-border));
+  color: var(--tech-text-primary);
 }
 
 .editing {
-  border-color: #f59e0b;
-  color: #fcd34d;
+  border-color: var(--tech-warning);
+  color: color-mix(in srgb, var(--tech-warning) 85%, var(--tech-text-primary));
+  background: color-mix(in srgb, var(--tech-warning) 10%, var(--tech-bg-elevated));
 }
 
 .creating {
-  border-color: #a78bfa;
-  color: #ddd6fe;
+  border-color: var(--live-creating);
   border-style: dashed;
+  color: color-mix(in srgb, var(--live-creating) 85%, var(--tech-text-primary));
+  background: color-mix(in srgb, var(--live-creating) 10%, var(--tech-bg-elevated));
 }
 
 .runningTests {
-  border-color: #22c55e;
-  color: #86efac;
+  border-color: var(--tech-success);
+  color: color-mix(in srgb, var(--tech-success) 85%, var(--tech-text-primary));
+  background: color-mix(in srgb, var(--tech-success) 10%, var(--tech-bg-elevated));
 }
 
 .waiting {
@@ -82,35 +115,90 @@
 }
 
 .needsApproval {
-  border-color: #f97316;
-  color: #fdba74;
+  border-color: var(--live-approval);
+  color: color-mix(in srgb, var(--live-approval) 85%, var(--tech-text-primary));
+  background: color-mix(in srgb, var(--live-approval) 12%, var(--tech-bg-elevated));
 }
 
 .completed {
-  border-color: var(--tech-accent, #22c55e);
+  border-color: color-mix(in srgb, var(--tech-success) 55%, var(--tech-border));
   color: var(--tech-text-secondary);
 }
 
 .failed {
-  border-color: var(--color-error, #ef4444);
-  color: #fca5a5;
+  border-color: var(--tech-error);
+  color: color-mix(in srgb, var(--tech-error) 88%, var(--tech-text-primary));
+  background: color-mix(in srgb, var(--tech-error) 12%, var(--tech-bg-elevated));
 }
 
-/* Host ring — applied on flowHost / feature card wrapper */
+.conflict {
+  border-color: var(--tech-error);
+  color: color-mix(in srgb, var(--tech-error) 90%, var(--tech-text-primary));
+  background: color-mix(in srgb, var(--tech-error) 16%, var(--tech-bg-elevated));
+}
+
+.justCompleted {
+  animation: completeFlash 640ms var(--ease-out, ease-out);
+}
+
+/* Bottom 2px hairline progress bar inside the node host. */
+.progressTrack {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 2px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--tech-border-strong) 70%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.progressDone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  background: var(--tech-success);
+  transition: width 240ms var(--ease-out, ease-out);
+}
+
+.progressActive {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--tech-warning);
+  transition:
+    left 240ms var(--ease-out, ease-out),
+    width 240ms var(--ease-out, ease-out);
+}
+
+/* Host ring — applied on flowHost / feature card wrapper. */
+.hostPlanned {
+  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
+  outline: 1px dashed color-mix(in srgb, var(--tech-text-muted) 55%, transparent);
+  outline-offset: -2px;
+}
+
 .hostReading {
-  box-shadow: inset 0 0 0 2px var(--tech-accent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--tech-accent) 75%, transparent);
+}
+
+.hostReadingSettled {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-accent) 32%, transparent);
 }
 
 .hostEditing {
-  box-shadow: inset 0 0 0 2px #f59e0b;
+  box-shadow: inset 0 0 0 2px var(--tech-warning);
 }
 
 .hostCreating {
-  box-shadow: inset 0 0 0 2px #a78bfa;
+  box-shadow: inset 0 0 0 2px var(--live-creating);
 }
 
 .hostRunningTests {
-  box-shadow: inset 0 0 0 2px #22c55e;
+  box-shadow: inset 0 0 0 2px var(--tech-success);
 }
 
 .hostWaiting {
@@ -118,39 +206,104 @@
 }
 
 .hostNeedsApproval {
-  box-shadow: inset 0 0 0 2px #f97316;
+  box-shadow: inset 0 0 0 2px var(--live-approval);
 }
 
 .hostCompleted {
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-accent, #22c55e) 70%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-success) 52%, transparent);
 }
 
 .hostFailed {
-  box-shadow: inset 0 0 0 2px var(--color-error, #ef4444);
+  box-shadow: inset 0 0 0 2px var(--tech-error);
+}
+
+.hostConflict {
+  box-shadow: inset 0 0 0 2px var(--tech-error);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .editing[data-live-status='running'],
-  .creating[data-live-status='running'],
-  .reading[data-live-status='running'] {
-    animation: livePulse 1.6s var(--ease-out, ease-out) infinite;
+  /* Pulse only the icon — keeps badge text crisp and legible at all times. */
+  .iconRunning {
+    animation: iconBreath 1.8s ease-in-out infinite;
+  }
+
+  .progressActive {
+    animation: iconBreath 1.6s ease-in-out infinite;
+  }
+
+  .hostBreathing {
+    transition: box-shadow 220ms var(--ease-out, ease-out);
+    animation: ringBreath 2.2s ease-in-out infinite;
+  }
+
+  .needsApproval[data-live-status='running'],
+  .conflict {
+    animation: alertPulse 1.1s ease-out 2;
   }
 }
 
-@keyframes livePulse {
+@keyframes badgeEnter {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes iconBreath {
   0%,
   100% {
     opacity: 1;
   }
   50% {
-    opacity: 0.72;
+    opacity: 0.48;
+  }
+}
+
+@keyframes ringBreath {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.06);
+  }
+}
+
+@keyframes completeFlash {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--tech-success) 55%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--tech-success) 0%, transparent);
+  }
+  100% {
+    box-shadow: var(--tech-shadow-sm);
+  }
+}
+
+@keyframes alertPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--tech-error) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--tech-error) 0%, transparent);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .editing,
-  .creating,
-  .reading {
-    animation: none;
+  .badge,
+  .iconRunning,
+  .progressActive,
+  .hostBreathing,
+  .justCompleted,
+  .needsApproval,
+  .conflict {
+    animation: none !important;
+    transition: none !important;
   }
 }

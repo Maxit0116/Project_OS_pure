@@ -16,8 +16,8 @@ import {
 
 export const SpatialCaptureSessionVersionSchema = z.literal("0.1.0");
 
-/** Folders only appear in the Spatial Captures main grid when they have ≥ this many members. */
-export const MIN_VISIBLE_CAPTURE_FOLDER_MEMBERS = 2;
+/** All created folders are visible in Spatial Captures (including empty/single-member folders). */
+export const MIN_VISIBLE_CAPTURE_FOLDER_MEMBERS = 0;
 
 export const SpatialCaptureSessionStatusSchema = z.enum(["open", "archived"]);
 
@@ -216,8 +216,8 @@ export function isVisibleCaptureFolder(
 }
 
 /**
- * Main grid shows only folders with ≥2 members.
- * Misc = every head not currently inside a visible folder.
+ * Main grid shows all folders (0+ members).
+ * Misc (ungrouped) = every head not currently inside any folder.
  */
 export function partitionSpatialCaptures(
   heads: SpatialCaptureSessionHead[],

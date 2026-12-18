@@ -19,11 +19,12 @@ import {
 } from './deriveHubFolders'
 import type {
   ComposeHubDataSource,
+  HubAssetPackOption,
   HubMcpServerOption,
   HubSkillOption,
 } from './hubActions'
 
-export type PickerKind = 'repo' | 'folders' | 'skills' | 'mcp' | null
+export type PickerKind = 'repo' | 'folders' | 'skills' | 'mcp' | 'assets' | null
 export type ScopeEntryMode = 'folders' | 'map'
 
 export interface ComposeHubPickerItem {
@@ -43,6 +44,8 @@ export function ensureHub(value: PinComposerHub | undefined): PinComposerHub {
     scopes: value.scopes ?? defaults.scopes,
     skillIds: value.skillIds ?? defaults.skillIds,
     mcpServerIds: value.mcpServerIds ?? defaults.mcpServerIds,
+    assetPackIds: value.assetPackIds ?? defaults.assetPackIds,
+    assetItemRefs: value.assetItemRefs ?? defaults.assetItemRefs,
     references: value.references ?? defaults.references,
     referenceFolders: value.referenceFolders ?? defaults.referenceFolders,
     subagents: value.subagents ?? defaults.subagents,
@@ -136,6 +139,7 @@ export function useComposeHubController({
   const [mcpServers, setMcpServers] = useState<HubMcpServerOption[]>([])
   const [mcpLoading, setMcpLoading] = useState(false)
   const [skillLibrary, setSkillLibrary] = useState<HubSkillOption[]>([])
+  const [assetPackLibrary, setAssetPackLibrary] = useState<HubAssetPackOption[]>([])
 
   const hubScopes = useMemo(() => normalizeHubScopes(hub).scopes, [hub])
 
@@ -188,6 +192,40 @@ export function useComposeHubController({
       setSkillLibrary(await dataSource.listSkills())
     } catch {
       setSkillLibrary([])
+    }
+  }
+
+  async function refreshAssetPackLibrary() {
+    if (!dataSource?.listAssetPacks) {
+      setAssetPackLibrary([])
+      return
+    }
+    try {
+      setAssetPackLibrary(await dataSource.listAssetPacks())
+    } catch {
+      setAssetPackLibrary([])
+    }
+  }
+
+  async function openAssetsPicker() {
+    if (!dataSource?.listAssetPacks) return
+    setPicker('assets')
+    setPickerLoading(true)
+    try {
+      const packs = await dataSource.listAssetPacks()
+      setAssetPackLibrary(packs)
+      setPickerItems(
+        packs.map((pack) => ({
+          id: pack.id,
+          label: pack.name || pack.id,
+          description: pack.description,
+          selected: (hub.assetPackIds ?? []).includes(pack.id),
+        })),
+      )
+    } catch {
+      setPickerItems([])
+    } finally {
+      setPickerLoading(false)
     }
   }
 
@@ -459,6 +497,19 @@ export function useComposeHubController({
       )
       return
     }
+    if (picker === 'assets') {
+      const current = hub.assetPackIds ?? []
+      const next = current.includes(id)
+        ? current.filter((item) => item !== id)
+        : [...current, id]
+      patch({ assetPackIds: next })
+      setPickerItems((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, selected: !item.selected } : item,
+        ),
+      )
+      return
+    }
     if (picker === 'mcp') {
       const selecting = !hub.mcpServerIds.includes(id)
       const next = selecting
@@ -546,8 +597,9 @@ export function useComposeHubController({
     if (!active) return
     void refreshMcpServers()
     void refreshSkillLibrary()
+    void refreshAssetPackLibrary()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, dataSource?.listMcpServers, dataSource?.listSkills])
+  }, [active, dataSource?.listMcpServers, dataSource?.listSkills, dataSource?.listAssetPacks])
 
   useEffect(() => {
     const normalized = normalizeHubScopes(hub)
@@ -630,6 +682,7 @@ export function useComposeHubController({
     folderPath,
     closePicker,
     openSkillsPicker,
+    openAssetsPicker,
     openMcpPicker,
     openFoldersPicker,
     openRepoPicker,
@@ -653,6 +706,7 @@ export function useComposeHubController({
     mcpServers,
     mcpLoading,
     skillLibrary,
+    assetPackLibrary,
     removeReference,
     researchBusy,
     researchLines,

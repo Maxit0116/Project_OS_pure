@@ -65,6 +65,10 @@ export interface RunEventStoreSlice {
   highlightedFilePaths: string[]
   /** Live Graph execution overlay; rebuilt from run events, not Chat text. */
   executionOverlay: ExecutionOverlay | null
+  /** Workspace-level registry of Live Graph overlays keyed by root runId (survives session switch). */
+  liveOverlaysByRootRunId?: Record<string, ExecutionOverlay>
+  /** When true, step_started automatically moves selectedNodeId to relatedNodeIds[0]. */
+  liveGraphFollowAgent?: boolean
   diffReady: boolean
   diffReviewOnlyReason?: string | null
   /** Run ids whose Apply authorization was revoked (cancel / interrupt). */
@@ -125,6 +129,18 @@ export function settleOpenFlowSteps(flowSteps: AgentFlowStep[]): AgentFlowStep[]
   )
 }
 
+/**
+ * Diff proposal / verification must not yank the user off Sessions, Organization,
+ * Captures, or Function Map. Stage-rail live-dot + diff-ready notifications own
+ * discovery; `navigateToDiffReview*` is the intentional open path.
+ *
+ * When the user is already on Code, still switch the sub-tab to Diff so an
+ * in-progress review stays on the proposal.
+ */
+export function shouldRevealDiffPanel(centerTab: CenterTab): boolean {
+  return centerTab === 'code'
+}
+
 export function reduceRunEventState(
   state: RunEventStoreSlice,
   event: AgentRunEvent,
@@ -149,7 +165,14 @@ export function reduceRunEventState(
   // Brand-new user runs clear executionOverlay in the store before streaming.
   const overlayBase =
     state.executionOverlay ?? emptyExecutionOverlay(event.runId, event.timestamp)
-  patch.executionOverlay = applyAgentRunEventToOverlay(overlayBase, event, fileIndex)
+  const nextOverlay = applyAgentRunEventToOverlay(overlayBase, event, fileIndex)
+  patch.executionOverlay = nextOverlay
+  if (state.liveOverlaysByRootRunId) {
+    patch.liveOverlaysByRootRunId = {
+      ...state.liveOverlaysByRootRunId,
+      [nextOverlay.runId]: nextOverlay,
+    }
+  }
 
   if (event.type === 'run_started') {
     patch.flowStatus = 'running'
@@ -166,7 +189,7 @@ export function reduceRunEventState(
       patch.highlightedFilePaths = relatedFiles
     }
     const relatedNodeIds = event.step.relatedNodeIds ?? []
-    if (relatedNodeIds.length > 0) {
+    if (relatedNodeIds.length > 0 && state.liveGraphFollowAgent === true) {
       patch.selectedNodeId = relatedNodeIds[0] ?? null
       patch.flashKey = state.flashKey + 1
     }
@@ -224,14 +247,16 @@ export function reduceRunEventState(
   }
 
   if (event.type === 'diff_proposed') {
-    // Surface the proposal in the Diff panel while independent validation runs.
-    // Apply stays blocked via review-only until `diff_ready` clears the gate.
+    // Mark the proposal review-only while validation runs. Do not force a center-tab
+    // jump — session restore and Sessions-canvas clicks replay these events and must
+    // stay put. Apply stays blocked until `diff_ready` clears the gate.
     patch.diffReviewOnlyReason = getStoreMessage(
       state.locale,
       'diff.validatingProposal',
     )
-    patch.centerTab = 'code'
-    patch.codeSubTab = 'diff'
+    if (shouldRevealDiffPanel(state.centerTab)) {
+      patch.codeSubTab = 'diff'
+    }
   }
 
   if (event.type === 'diff_ready') {
@@ -299,8 +324,9 @@ export function reduceRunEventState(
         state.applyResult.runId === event.runId
       ) {
         const messageId = `automatic_apply_${event.runId}`
-        patch.centerTab = 'code'
-        patch.codeSubTab = 'diff'
+        if (shouldRevealDiffPanel(state.centerTab)) {
+          patch.codeSubTab = 'diff'
+        }
         // Rewrite an earlier not_run / stale summary when verification later finishes.
         const content = getStoreMessage(
           state.locale,

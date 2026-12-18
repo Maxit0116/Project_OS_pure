@@ -324,7 +324,6 @@ export default function CollaborationChatPanel() {
             onClick={(event) => event.stopPropagation()}
           >
             <h3 className={styles.modalTitle}>{ts('notificationCenter.chat.newSquad')}</h3>
-            <p className={styles.modalHint}>{ts('notificationCenter.chat.newSquadHint')}</p>
             <TextInput
               size="sm"
               label={ts('notificationCenter.chat.squadName')}

@@ -91,7 +91,6 @@ export default function TeamGithubSection() {
   return (
     <section className={styles.section}>
       <p className={styles.hint}>{ts('settings.teamGithub.help')}</p>
-      <p className={styles.hint}>{ts('settings.teamGithub.scopesHelp')}</p>
 
       {presentationMode && (
         <p className={teamStyles.banner}>{ts('settings.teamGithub.mockMode')}</p>

@@ -20,6 +20,8 @@ const SIDE_EFFECT_TOOLS: ReadonlySet<HarnessToolName> = new Set([
 const WRITE_TOOLS: ReadonlySet<HarnessToolName> = new Set([
   "generate_diff",
   "apply_diff",
+  "asset_install",
+  "asset_capture",
 ]);
 
 const READ_PATH_TOOLS: ReadonlySet<HarnessToolName> = new Set([

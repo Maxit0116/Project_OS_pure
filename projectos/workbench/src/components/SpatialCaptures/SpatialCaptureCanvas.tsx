@@ -614,6 +614,12 @@ export default function SpatialCaptureCanvas({
   }, [activeArrowId])
 
   useEffect(() => {
+    if (persistTimer.current) {
+      clearTimeout(persistTimer.current)
+      persistTimer.current = null
+    }
+    skipNextPersistRef.current = true
+    dirtyRef.current = false
     setRegions(
       session.regions.map(captureRegionToOverlay).filter(isCompleteCaptureRegion),
     )
@@ -855,9 +861,16 @@ export default function SpatialCaptureCanvas({
 
   const sessionRef = useRef(session)
   sessionRef.current = session
+  const skipNextPersistRef = useRef(true)
+  const dirtyRef = useRef(false)
 
-  function persistRegions(nextRegions: OverlayRegion[]) {
+  function persistRegions(
+    nextRegions: OverlayRegion[],
+    expectedSessionId = sessionRef.current.id,
+  ) {
     const current = sessionRef.current
+    if (current.id !== expectedSessionId) return
+    dirtyRef.current = false
     const next = buildCaptureSessionFromOverlay({
       id: current.id,
       projectId: current.projectId,
@@ -867,6 +880,7 @@ export default function SpatialCaptureCanvas({
       ...(current.backdropAssetPath
         ? { backdropAssetPath: current.backdropAssetPath }
         : {}),
+      ...(current.folderId ? { folderId: current.folderId } : {}),
       createdAt: current.createdAt,
       title: current.title,
     })
@@ -875,12 +889,19 @@ export default function SpatialCaptureCanvas({
 
   function schedulePersist(nextRegions: OverlayRegion[]) {
     if (persistTimer.current) clearTimeout(persistTimer.current)
+    const targetSessionId = sessionRef.current.id
     persistTimer.current = setTimeout(() => {
-      persistRegions(nextRegions)
+      persistTimer.current = null
+      persistRegions(nextRegions, targetSessionId)
     }, 400)
   }
 
   useEffect(() => {
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false
+      return
+    }
+    dirtyRef.current = true
     schedulePersist(regions)
     return () => {
       if (persistTimer.current) clearTimeout(persistTimer.current)
@@ -890,7 +911,9 @@ export default function SpatialCaptureCanvas({
   useEffect(() => {
     return () => {
       if (persistTimer.current) clearTimeout(persistTimer.current)
-      persistRegions(regionsRef.current)
+      if (dirtyRef.current) {
+        persistRegions(regionsRef.current)
+      }
     }
   }, [])
 

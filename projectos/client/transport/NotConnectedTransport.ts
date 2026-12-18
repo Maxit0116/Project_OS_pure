@@ -686,6 +686,42 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listAssetPacks(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async searchAssets(_projectId: string, _query: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async getAssetItem(_projectId: string, _itemId: string) {
+    return transportNotConnected();
+  }
+
+  async installAsset(_projectId: string, _request: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async capturePrivateAsset(_projectId: string, _request: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async listAssetProviders(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async getAssetCacheStats(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async clearAssetCache(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async generateAssetCredits(_projectId: string) {
+    return transportNotConnected();
+  }
+
   async listExecutors(_projectId: string) {
     return transportNotConnected();
   }
@@ -1552,6 +1588,15 @@ export class NotConnectedTransport implements ProjectOSApi {
     _placement: import("../../contracts/spatial-capture-session.js").SpatialCapturePlacement,
   ): Promise<
     import("../../contracts/spatial-capture-session.js").SpatialCaptureSession
+  > {
+    return transportNotConnected();
+  }
+
+  async createSpatialCaptureFolder(
+    _projectId: string,
+    _name: string,
+  ): Promise<
+    import("../../contracts/spatial-capture-session.js").SpatialCaptureFolder
   > {
     return transportNotConnected();
   }

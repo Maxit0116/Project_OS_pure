@@ -799,6 +799,32 @@ export function OverlayApp() {
           description: skill.description,
         }))
       },
+      listAssetPacks: async () => {
+        if (projectId && window.projectOS) {
+          try {
+            const packs = (await window.projectOS.invoke(
+              'listAssetPacks',
+              projectId,
+            )) as Array<{
+              id: string
+              name: string
+              nameZh?: string
+              description?: string
+              descriptionZh?: string
+            }>
+            if (Array.isArray(packs) && packs.length > 0) {
+              return packs.map((pack) => ({
+                id: pack.id,
+                name: pack.nameZh || pack.name,
+                description: pack.descriptionZh || pack.description,
+              }))
+            }
+          } catch {
+            // Fall back to empty if IPC method unavailable
+          }
+        }
+        return []
+      },
       listDirectories: async (relativePath) => {
         if (!projectId || !window.projectOS) return []
         const entries = (await window.projectOS.invoke(

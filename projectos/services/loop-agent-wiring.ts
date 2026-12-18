@@ -21,6 +21,7 @@ export interface AgentWiringBase {
   modelProfileId?: string | null;
   skillIds?: string[];
   mcpServerIds?: string[];
+  assetPackIds?: string[];
   memoryMode?: LoopMemoryMode;
 }
 
@@ -28,6 +29,7 @@ export interface ResolvedAgentWiring {
   modelProfileId?: string | null;
   skillIds: string[];
   mcpServerIds: string[];
+  assetPackIds?: string[];
   memoryMode?: LoopMemoryMode;
   /** True when Model* has neither edge, override, nor base profile. */
   missingModel: boolean;
@@ -312,12 +314,26 @@ export function resolveAgentWiring(
           ...(fromEdges.mcpServerIds ?? []),
         ]);
 
+  const edgePackIds: string[] = [];
+  for (const edge of draft.edges) {
+    if (edge.kind !== "provides" || edge.target !== agentNode.id) continue;
+    const src = draft.nodes.find((n) => n.id === edge.source);
+    if (src?.satelliteKind === "pack" && src.configRef?.packId) {
+      edgePackIds.push(src.configRef.packId);
+    }
+  }
+  const resolvedPacks =
+    override.assetPackIds !== undefined
+      ? uniqueIds(override.assetPackIds)
+      : uniqueIds([...(base?.assetPackIds ?? []), ...edgePackIds]);
+
   void skillIds;
 
   return {
     modelProfileId,
     skillIds: resolvedSkills,
     mcpServerIds: resolvedMcps,
+    ...(resolvedPacks.length > 0 ? { assetPackIds: resolvedPacks } : {}),
     ...(memoryMode ? { memoryMode } : {}),
     missingModel: modelSource === "none" || !modelProfileId,
     sources: { model: modelSource, memory: memorySource },

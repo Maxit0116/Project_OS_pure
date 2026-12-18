@@ -2,7 +2,7 @@
   position: absolute;
   top: calc(var(--map-inset-top, 0px) + 12px);
   left: 50%;
-  z-index: 6;
+  z-index: 15;
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -13,6 +13,18 @@
   border-radius: 6px;
   background: var(--tech-bg-elevated);
   box-shadow: var(--tech-shadow-sm);
+  animation: chipEnter 160ms var(--ease-out, ease-out);
+}
+
+@keyframes chipEnter {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 .label {

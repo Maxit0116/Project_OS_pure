@@ -22,6 +22,12 @@ export {
 } from "./harness-config.js";
 export { buildHarnessInstructions } from "./instructions.js";
 export {
+  ASSET_HARNESS_TOOL_SPECS,
+  executeAssetHarnessTool,
+  type AssetHarnessToolName,
+  type AssetHarnessToolSpec,
+} from "./asset-tools.js";
+export {
   UNTRUSTED_CONTENT_CATALOG,
   UNTRUSTED_CONTEXT_SOURCES,
   projectRulesSection,

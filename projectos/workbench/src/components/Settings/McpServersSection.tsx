@@ -106,7 +106,6 @@ export default function McpServersSection() {
   return (
     <section className={styles.section}>
       <p className={styles.help}>{ts('settings.mcp.intro')}</p>
-      <p className={styles.help}>{ts('settings.mcp.policyHint')}</p>
 
       <SettingsGroup label={ts('settings.mcpTitle')}>
         <div className={styles.list}>

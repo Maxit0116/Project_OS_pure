@@ -67,6 +67,11 @@ export interface ComposeHubStrings {
   skillsLibraryEmpty: string
   skillsAdd: string
   skillsOpenMarketplace: string
+  assets: string
+  assetsEmpty: string
+  assetsLibraryEmpty: string
+  assetsAdd: string
+  assetsOpenMarketplace: string
   references: string
   referencesEmpty: string
   referencesAdd: string
@@ -179,6 +184,11 @@ export const COMPOSE_HUB_STRINGS_EN: ComposeHubStrings = {
   skillsLibraryEmpty: 'Library empty — install from Marketplace',
   skillsAdd: 'Load skill from library',
   skillsOpenMarketplace: 'Open Marketplace',
+  assets: 'Assets',
+  assetsEmpty: 'No asset kits equipped',
+  assetsLibraryEmpty: 'Library empty — install from Marketplace',
+  assetsAdd: 'Equip asset kit',
+  assetsOpenMarketplace: 'Open Marketplace',
   references: 'References',
   referencesEmpty: 'No references',
   referencesAdd: 'Add',
@@ -186,7 +196,7 @@ export const COMPOSE_HUB_STRINGS_EN: ComposeHubStrings = {
   referencesAddUrlPlaceholder: 'https://… or owner/repo',
   referencesAddFile: 'Workspace files',
   referencesAddFiles: 'Add Files',
-  referencesAddPanel: 'Reference library',
+  referencesAddPanel: 'References',
   referencesClosePanel: 'Close',
   referencesPicking: 'Opening Finder…',
   referencesTabFiles: 'Files',

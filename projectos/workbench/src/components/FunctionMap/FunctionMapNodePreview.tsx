@@ -77,7 +77,7 @@ export default function FunctionMapNodePreview() {
           {filePath}
         </div>
       )}
-      {!isCodeElement && locale === 'en' && node.nameEn && (
+      {!isCodeElement && locale === 'en' && node.nameEn && node.nameEn !== displayTitle && (
         <div className={styles.nodePreviewSubtitle}>{node.nameEn}</div>
       )}
       {previewText ? <p className={styles.nodePreviewSummary}>{previewText}</p> : null}

@@ -252,7 +252,6 @@ export default function MapWorkGroupCreateDialog({ onCancel, onConfirm }: Props)
             <h2 id="map-workgroup-create-dialog-heading" className={styles.title}>
               {ts('map.workGroup.createDialog.title')}
             </h2>
-            <p className={styles.prompt}>{ts('map.workGroup.createDialog.description')}</p>
           </div>
 
           <div className={styles.chips}>

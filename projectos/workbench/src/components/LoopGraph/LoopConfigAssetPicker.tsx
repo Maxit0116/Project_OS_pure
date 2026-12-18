@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check } from 'lucide-react'
-import type { LoopSatelliteKind, McpServerConfig, SkillDescriptor } from '@contracts/index'
+import {
+  STARTER_ASSET_PACK_SUMMARIES,
+  type LoopSatelliteKind,
+  type McpServerConfig,
+  type SkillDescriptor,
+} from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -9,6 +14,7 @@ import styles from './LoopConfigAssetPicker.module.css'
 export type ConfigAssetPick =
   | { kind: 'model'; id: string; name: string }
   | { kind: 'skill'; id: string; name: string }
+  | { kind: 'pack'; id: string; name: string }
   | {
       kind: 'mcp'
       id: string
@@ -18,7 +24,7 @@ export type ConfigAssetPick =
     }
 
 interface Props {
-  kind: Extract<LoopSatelliteKind, 'model' | 'skill' | 'mcp'>
+  kind: Extract<LoopSatelliteKind, 'model' | 'skill' | 'mcp' | 'pack'>
   /** Screen anchor for the popover. */
   anchor: { x: number; y: number }
   /**
@@ -112,6 +118,21 @@ export default function LoopConfigAssetPicker({
           enabled: true,
         }))
     }
+    if (kind === 'pack') {
+      return STARTER_ASSET_PACK_SUMMARIES.filter((pack) =>
+        !q
+          ? true
+          : pack.name.toLowerCase().includes(q) ||
+            pack.nameZh.toLowerCase().includes(q) ||
+            pack.id.toLowerCase().includes(q),
+      ).map((pack) => ({
+        id: pack.id,
+        name: pack.nameZh || pack.name,
+        meta: pack.descriptionZh,
+        community: false,
+        enabled: true,
+      }))
+    }
     return mcpServers
       .filter((server) =>
         !q
@@ -189,6 +210,8 @@ export default function LoopConfigAssetPicker({
                     onPick({ kind: 'model', id: row.id, name: row.name })
                   } else if (kind === 'skill') {
                     onPick({ kind: 'skill', id: row.id, name: row.name })
+                  } else if (kind === 'pack') {
+                    onPick({ kind: 'pack', id: row.id, name: row.name })
                   } else {
                     onPick({
                       kind: 'mcp',

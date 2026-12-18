@@ -49,12 +49,17 @@ import type {
   MapArtifactType,
 } from '@contracts/index'
 import {
+  buildNodeHierarchy,
   deriveExecutionEdges,
   focusNodeIdSet,
-  summarizeNodeLiveActivityWithDecisions,
+  rollupExecutionEdgesToVisible,
+  summarizeNodeLiveActivityRolledUp,
 } from '../../../../services/live-graph/index.js'
+import { useMergedLiveOverlay } from './useMergedLiveOverlay'
+import { agentColorVar } from './liveAgentColor'
+import LiveExecutionEdgePopover from './LiveExecutionEdgePopover'
 import { impactStructureGraph } from '../../../../services/structure-graph-impact.js'
-import type { LiveExecutionEdge } from '@contracts/index'
+import type { LiveExecutionEdge, LiveNodeSummary } from '@contracts/index'
 import type { BoundsRect } from '@contracts/index'
 import {
   getActiveStackMember,
@@ -212,27 +217,48 @@ interface ActiveLayerFocusTransition extends LayerFocusTransition {
 const ARTIFACT_LINK_EDGE_COLOR = 'var(--color-violet)'
 
 const LIVE_EXEC_EDGE_COLORS: Record<LiveExecutionEdge['kind'], string> = {
-  read_context: '#a1a1aa',
-  edit_create: '#f59e0b',
-  impact: '#a78bfa',
-  delegation: '#14b8a6',
+  read_context: 'var(--tech-text-muted)',
+  edit_create: 'var(--tech-warning)',
+  impact: 'var(--live-approval)',
+  delegation: 'var(--live-delegation)',
 }
 
 function toLiveExecutionFlowEdge(
   edge: LiveExecutionEdge,
-  resolveOpacity: (edgeId: string, sourceId: string, targetId: string) => number,
+  opts: {
+    resolveOpacity: (edgeId: string, sourceId: string, targetId: string) => number
+    hoveredEdgeId: string | null
+    agentLabel?: string
+  },
 ): Edge {
-  const color = LIVE_EXEC_EDGE_COLORS[edge.kind]
+  const useAgentTint =
+    Boolean(opts.agentLabel) && (edge.kind === 'read_context' || edge.kind === 'delegation')
+  const color = useAgentTint ? agentColorVar(opts.agentLabel!) : LIVE_EXEC_EDGE_COLORS[edge.kind]
+  const isHovered = opts.hoveredEdgeId === edge.id
+  const anotherHovered = opts.hoveredEdgeId !== null && !isHovered
+  const baseOpacity = opts.resolveOpacity(edge.id, edge.sourceNodeId, edge.targetNodeId)
+  const kindOpacity = edge.kind === 'impact' ? 0.55 : 1
+  const opacity = isHovered ? 1 : anotherHovered ? Math.min(baseOpacity, 0.25) : baseOpacity * kindOpacity
+  const strokeDasharray =
+    edge.kind === 'impact' || edge.inferred
+      ? '2 4'
+      : edge.kind === 'read_context'
+        ? '6 4'
+        : edge.kind === 'delegation'
+          ? undefined
+          : '8 4'
   return {
     id: edge.id,
     source: edge.sourceNodeId,
     target: edge.targetNodeId,
     type: 'floatingStraight' as const,
     animated: edge.kind !== 'impact',
-    selectable: false,
-    focusable: false,
+    selectable: true,
+    focusable: true,
+    zIndex: isHovered ? 4 : 2,
     data: {
       liveExecution: true,
+      liveEdge: edge,
       liveKind: edge.kind,
       inferred: edge.inferred,
       detailVisibility: 'always',
@@ -246,9 +272,9 @@ function toLiveExecutionFlowEdge(
     },
     style: {
       stroke: color,
-      strokeWidth: edge.kind === 'impact' ? 1.4 : 2,
-      strokeDasharray: edge.inferred ? '2 4' : '8 4',
-      opacity: resolveOpacity(edge.id, edge.sourceNodeId, edge.targetNodeId),
+      strokeWidth: isHovered ? 2.8 : edge.kind === 'impact' ? 1.4 : 2,
+      strokeDasharray,
+      opacity,
     },
     label: edge.label,
     labelStyle: { fill: 'var(--color-text-primary)', fontSize: 10, fontWeight: 600 },
@@ -260,7 +286,6 @@ function toLiveExecutionFlowEdge(
     },
     labelBgPadding: [6, 3] as [number, number],
     labelBgBorderRadius: 6,
-    zIndex: 2,
     interactionWidth: 16,
   }
 }
@@ -795,10 +820,44 @@ function joinFlowNodeVisualKey(parts: readonly unknown[]): string {
     .join('')
 }
 
+function liveSummaryVisualParts(raw: unknown): unknown[] {
+  const live = raw as
+    | {
+        primaryKind?: string
+        primaryStatus?: string
+        activeCount?: number
+        totalCount?: number
+        label?: string
+        agentLabels?: string[]
+        hasConflict?: boolean
+        conflictKind?: string
+        rolledUpFileCount?: number
+        completedEditCount?: number
+        totalEditCount?: number
+        verificationStatus?: string
+      }
+    | null
+    | undefined
+  if (!live) return ['none']
+  return [
+    live.primaryKind,
+    live.primaryStatus,
+    live.activeCount,
+    live.totalCount,
+    live.label,
+    live.agentLabels?.join(','),
+    live.hasConflict,
+    live.conflictKind,
+    live.rolledUpFileCount,
+    live.completedEditCount,
+    live.totalEditCount,
+    live.verificationStatus,
+  ]
+}
+
 function flowNodeDataVisualKey(node: Node): string {
   const data = (node.data ?? {}) as Record<string, unknown>
   if (node.type === 'feature') {
-    const live = data.liveSummary as { primaryKind?: string; primaryStatus?: string; activeCount?: number } | null | undefined
     return joinFlowNodeVisualKey([
       data.label,
       data.nameEn,
@@ -812,14 +871,11 @@ function flowNodeDataVisualKey(node: Node): string {
       data.dimmed,
       data.focusOpacity,
       data.flash,
-      live?.primaryKind,
-      live?.primaryStatus,
-      live?.activeCount,
+      ...liveSummaryVisualParts(data.liveSummary),
     ])
   }
   if (node.type === 'c4Shape') {
     const members = Array.isArray(data.members) ? data.members.join(',') : ''
-    const live = data.liveSummary as { primaryKind?: string; primaryStatus?: string; activeCount?: number } | null | undefined
     return joinFlowNodeVisualKey([
       data.shape,
       data.label,
@@ -831,9 +887,7 @@ function flowNodeDataVisualKey(node: Node): string {
       data.dimmed,
       data.canOpenGraph,
       data.openGraphLabel,
-      live?.primaryKind,
-      live?.primaryStatus,
-      live?.activeCount,
+      ...liveSummaryVisualParts(data.liveSummary),
     ])
   }
   if (node.type === 'c4Boundary') {
@@ -992,18 +1046,41 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   isLayerFocusActiveRef.current = isLayerFocusActive
   const bouncingNodeIds = useWorkbenchStore((s) => s.bouncingNodeIds)
   const flashKey = useWorkbenchStore((s) => s.flashKey)
-  const executionOverlay = useWorkbenchStore((s) => s.executionOverlay)
+  const executionOverlay = useMergedLiveOverlay(true)
   const runDecisions = useWorkbenchStore((s) => s.runDecisions)
   const liveGraphFocusTaskId = useWorkbenchStore((s) => s.liveGraphFocusTaskId)
+  const liveGraphFocusRunId = useWorkbenchStore((s) => s.liveGraphFocusRunId)
+  const liveGraphHoverRunId = useWorkbenchStore((s) => s.liveGraphHoverRunId)
+  const liveGraphLocateRequest = useWorkbenchStore((s) => s.liveGraphLocateRequest)
+  const setLiveGraphFocusTask = useWorkbenchStore((s) => s.setLiveGraphFocusTask)
+  const setLiveGraphFocusRun = useWorkbenchStore((s) => s.setLiveGraphFocusRun)
+  const liveGraphShowExecutionEdges = useWorkbenchStore((s) => s.liveGraphShowExecutionEdges)
+  const liveGraphShowReadEdges = useWorkbenchStore((s) => s.liveGraphShowReadEdges)
+  const liveGraphShowImpactEdges = useWorkbenchStore((s) => s.liveGraphShowImpactEdges)
   const labNodeFindingCounts = useProductLabStore((s) => s.nodeFindingCounts)
   const durableGraph = useWorkbenchStore((s) => s.graph)
-  const liveFocusNodeIds = useMemo(
-    () =>
-      liveGraphFocusTaskId
-        ? focusNodeIdSet(executionOverlay, liveGraphFocusTaskId)
-        : null,
-    [executionOverlay, liveGraphFocusTaskId],
+  const nodeHierarchy = useMemo(
+    () => buildNodeHierarchy(durableGraph?.nodes ?? []),
+    [durableGraph?.nodes],
   )
+  const effectiveLiveRunId = liveGraphFocusRunId ?? liveGraphHoverRunId
+  const isHoverOnlyLiveFocus =
+    !liveGraphFocusTaskId && !liveGraphFocusRunId && Boolean(liveGraphHoverRunId)
+  const liveFocusNodeIds = useMemo(() => {
+    if (!liveGraphFocusTaskId && !effectiveLiveRunId) return null
+    const base = focusNodeIdSet(
+      executionOverlay,
+      liveGraphFocusTaskId,
+      effectiveLiveRunId,
+    )
+    const expanded = new Set<string>(base)
+    for (const id of base) {
+      for (const ancestorId of nodeHierarchy.getAncestorIds(id)) {
+        expanded.add(ancestorId)
+      }
+    }
+    return expanded
+  }, [executionOverlay, liveGraphFocusTaskId, effectiveLiveRunId, nodeHierarchy])
   const mapContent = useWorkbenchStore((s) => s.mapContent)
   const selectedArtifactId = useWorkbenchStore((s) => s.selectedArtifactId)
   const mapArtifactCreateFlow = useWorkbenchStore((s) => s.mapArtifactCreateFlow)
@@ -1039,6 +1116,33 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   const [headerContextMenu, setHeaderContextMenu] =
     useState<MapArtifactHeaderContextMenuState | null>(null)
   const [selectedWorkGroupId, setSelectedWorkGroupId] = useState<string | null>(null)
+  const [selectedLiveEdge, setSelectedLiveEdge] = useState<{
+    edge: LiveExecutionEdge
+    x: number
+    y: number
+  } | null>(null)
+  const [hoveredLiveEdgeId, setHoveredLiveEdgeId] = useState<string | null>(null)
+  const handleEdgeMouseEnter = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    if ((edge.data as { liveExecution?: boolean } | undefined)?.liveExecution) {
+      setHoveredLiveEdgeId(edge.id)
+    }
+  }, [])
+  const handleEdgeMouseLeave = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    setHoveredLiveEdgeId((prev) => (prev === edge.id ? null : prev))
+  }, [])
+  const nodeNameById = useMemo(
+    () => new Map((durableGraph?.nodes ?? []).map((n) => [n.id, n.name])),
+    [durableGraph?.nodes],
+  )
+  const handleEdgeClick = useCallback((event: React.MouseEvent, edge: Edge) => {
+    const liveEdge = (edge.data as { liveEdge?: LiveExecutionEdge } | undefined)?.liveEdge
+    if (!liveEdge) {
+      setSelectedLiveEdge(null)
+      return
+    }
+    event.stopPropagation()
+    setSelectedLiveEdge({ edge: liveEdge, x: event.clientX, y: event.clientY })
+  }, [])
   const [snapGuides, setSnapGuides] = useState<SnapGuideLine[]>([])
   const lastPointerClientRef = useRef<{ x: number; y: number } | null>(null)
   const dragStartPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
@@ -1904,7 +2008,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
               files: c4Node.files,
               selected: n.id === selectedNodeId,
               dimmed: nodeDimmed,
-              liveSummary: summarizeNodeLiveActivityWithDecisions(executionOverlay, n.id, runDecisions),
+              liveSummary: summarizeNodeLiveActivityRolledUp(executionOverlay, n.id, nodeHierarchy, runDecisions),
               canOpenGraph: canDrillIntoNode(n.id),
               onOpenGraph: () => drillIntoNode(n.id),
               openGraphLabel,
@@ -1973,7 +2077,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
           dimmed: nodeDimmed,
           focusOpacity,
           flash: n.id === selectedNodeId ? flashKey : 0,
-          liveSummary: summarizeNodeLiveActivityWithDecisions(executionOverlay, n.id, runDecisions),
+          liveSummary: summarizeNodeLiveActivityRolledUp(executionOverlay, n.id, nodeHierarchy, runDecisions),
           labFindingCount: labNodeFindingCounts[n.id] ?? 0,
         },
       }}),
@@ -1994,6 +2098,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
       liveFocusNodeIds,
       flashKey,
       executionOverlay,
+      nodeHierarchy,
       runDecisions,
       layoutVersion,
       layerFocusTransitionSample,
@@ -3007,28 +3112,45 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         liveFocusNodeIds && liveFocusNodeIds.size > 0
           ? liveFocusNodeIds.has(sourceId) && liveFocusNodeIds.has(targetId)
             ? 1
-            : 0.18
+            : isHoverOnlyLiveFocus
+              ? 0.35
+              : 0.18
           : 1
       return focusOpacity * searchOpacity * liveFocusOpacity
     }
 
-    const liveExecEdges = deriveExecutionEdges(executionOverlay, {
-      focusTaskId: liveGraphFocusTaskId,
-      currentTaskOnly: !liveGraphFocusTaskId,
-      resolveImpactDependents: durableGraph
-        ? (nodeId) =>
-            impactStructureGraph(durableGraph, nodeId, { depth: 1 }).dependents.map(
-              (item) => item.id,
-            )
-        : undefined,
-    })
+    const liveExecEdges =
+      liveGraphShowExecutionEdges || liveGraphShowImpactEdges
+        ? deriveExecutionEdges(executionOverlay, {
+            focusTaskId: liveGraphFocusTaskId,
+            focusRunId: liveGraphFocusRunId,
+            currentTaskOnly: !liveGraphFocusTaskId && !liveGraphFocusRunId,
+            includeReadContext:
+              liveGraphShowExecutionEdges &&
+              (liveGraphShowReadEdges ||
+                Boolean(liveGraphFocusTaskId || liveGraphFocusRunId)),
+            includeDelegation: liveGraphShowExecutionEdges,
+            includeImpact: liveGraphShowImpactEdges,
+            resolveImpactDependents: durableGraph
+              ? (nodeId) =>
+                  impactStructureGraph(durableGraph, nodeId, { depth: 1 }).dependents.map(
+                    (item) => item.id,
+                  )
+              : undefined,
+          })
+        : []
     const visibleNodeIds = new Set(displayFeatureNodes.map((node) => node.id))
-    const liveExecFlowEdges: Edge[] = liveExecEdges
-      .filter(
-        (edge) =>
-          visibleNodeIds.has(edge.sourceNodeId) && visibleNodeIds.has(edge.targetNodeId),
-      )
-      .map((edge) => toLiveExecutionFlowEdge(edge, resolveEdgeOpacity))
+    const liveExecFlowEdges: Edge[] = rollupExecutionEdgesToVisible(
+      liveExecEdges,
+      visibleNodeIds,
+      nodeHierarchy,
+    ).map((edge) =>
+      toLiveExecutionFlowEdge(edge, {
+        resolveOpacity: resolveEdgeOpacity,
+        hoveredEdgeId: hoveredLiveEdgeId,
+        agentLabel: executionOverlay?.agentLabelByRunId[edge.runId],
+      }),
+    )
     const livePositions = c4LiveFrame?.positions
     const c4Obstacles = useC4Visuals
       ? displayFeatureNodes.map((node) => {
@@ -3293,11 +3415,61 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     positionsById,
     c4LiveFrame,
     executionOverlay,
+    nodeHierarchy,
     liveGraphFocusTaskId,
+    liveGraphFocusRunId,
+    liveGraphShowExecutionEdges,
+    liveGraphShowReadEdges,
+    liveGraphShowImpactEdges,
     liveFocusNodeIds,
+    isHoverOnlyLiveFocus,
+    hoveredLiveEdgeId,
     durableGraph,
     simpleMap,
   ])
+
+  useEffect(() => {
+    if (!liveGraphLocateRequest) return
+    const touched = focusNodeIdSet(executionOverlay, null, liveGraphLocateRequest.runId)
+    if (touched.size === 0) return
+    const visibleSet = new Set(displayFeatureNodes.map((n) => n.id))
+    const targetIds = new Set<string>()
+    for (const id of touched) {
+      if (visibleSet.has(id)) {
+        targetIds.add(id)
+        continue
+      }
+      const ancestor = nodeHierarchy.getAncestorIds(id).find((anc) => visibleSet.has(anc))
+      if (ancestor) targetIds.add(ancestor)
+    }
+    if (targetIds.size === 0) return
+    void fitView({
+      nodes: [...targetIds].map((id) => ({ id })),
+      padding: 0.28,
+      duration: reducedMotion ? 0 : 320,
+    })
+  }, [liveGraphLocateRequest, executionOverlay, displayFeatureNodes, nodeHierarchy, fitView, reducedMotion])
+
+  useEffect(() => {
+    if (!liveGraphFocusTaskId && !liveGraphFocusRunId) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      setLiveGraphFocusTask(null)
+      setLiveGraphFocusRun(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [liveGraphFocusTaskId, liveGraphFocusRunId, setLiveGraphFocusTask, setLiveGraphFocusRun])
 
   useEffect(() => {
     return () => {
@@ -4076,6 +4248,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
   const handleNodeClick = useCallback(
     (_event: React.MouseEvent, node: Node) => {
+      setSelectedLiveEdge(null)
       if (node.type === 'map_workgroup') {
         if (pendingClickRef.current) clearTimeout(pendingClickRef.current)
         setSelectedWorkGroupId(node.id)
@@ -4330,7 +4503,13 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         onNodeDoubleClick={handleNodeDoubleClick}
         onNodeMouseEnter={handleNodeMouseEnter}
         onNodeMouseLeave={handleNodeMouseLeave}
-        onPaneClick={handlePaneClick}
+        onEdgeClick={handleEdgeClick}
+        onEdgeMouseEnter={handleEdgeMouseEnter}
+        onEdgeMouseLeave={handleEdgeMouseLeave}
+        onPaneClick={(event) => {
+          setSelectedLiveEdge(null)
+          handlePaneClick(event)
+        }}
         onPaneContextMenu={handlePaneContextMenu}
         zoomOnDoubleClick={false}
         onNodeContextMenu={handleNodeContextMenu}
@@ -4339,7 +4518,9 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         // WorkGroup frames share space with members; never auto-bump selected
         // nodes (+1000) or they paint over every card/window inside the frame.
         elevateNodesOnSelect={false}
-        edgesFocusable={false}
+        edgesFocusable={flowEdges.some((e) =>
+          Boolean((e.data as { liveExecution?: boolean } | undefined)?.liveExecution),
+        )}
         zIndexMode="manual"
         colorMode={resolvedTheme}
         proOptions={{ hideAttribution: true }}
@@ -4349,6 +4530,16 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         <MiniMap
           className={styles.miniMap}
           nodeColor={(node) => {
+            const live = (node.data as { liveSummary?: LiveNodeSummary | null }).liveSummary
+            if (live) {
+              if (live.hasConflict || live.primaryStatus === 'error') return 'var(--tech-error)'
+              if (live.primaryKind === 'needs_approval') return 'var(--live-approval)'
+              if (live.activeCount > 0) {
+                if (live.primaryKind === 'running_tests') return 'var(--tech-success)'
+                if (live.primaryKind === 'creating') return 'var(--live-creating)'
+                return 'var(--tech-warning)'
+              }
+            }
             const status = (node.data as { status?: string }).status
             return STATUS_COLORS[status ?? ''] ?? 'var(--color-text-muted)'
           }}
@@ -4406,6 +4597,16 @@ function FunctionMapCanvasInner({ bleed }: Props) {
           initialTitle={mapArtifactRenameFlow.initialTitle}
           onConfirm={handleRenameDialogConfirm}
           onCancel={cancelMapArtifactRename}
+        />
+      )}
+      {selectedLiveEdge && (
+        <LiveExecutionEdgePopover
+          edge={selectedLiveEdge.edge}
+          x={selectedLiveEdge.x}
+          y={selectedLiveEdge.y}
+          overlay={executionOverlay}
+          nodeNames={nodeNameById}
+          onClose={() => setSelectedLiveEdge(null)}
         />
       )}
     </div>

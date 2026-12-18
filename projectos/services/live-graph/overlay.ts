@@ -1,10 +1,13 @@
 import type { AgentRunEvent } from "../../contracts/events.js";
 import type {
   ExecutionOverlay,
+  LiveAgentMeta,
   LiveDelegationLink,
   LiveNodeActivity,
   LiveNodeActivityKind,
   LiveNodeActivityStatus,
+  LiveNodeConflictKind,
+  LiveNodePhase,
   LiveNodeSummary,
   LiveVerificationNarrative,
 } from "../../contracts/live-graph.js";
@@ -22,6 +25,7 @@ const RUNNING_PRIORITY: Record<LiveNodeActivityKind, number> = {
   running_tests: 70,
   reading: 60,
   waiting: 50,
+  planned: 30,
   completed: 10,
 };
 
@@ -180,8 +184,37 @@ export function applyAgentRunEventToOverlay(
     return settleRunningActivities(next, event.timestamp, terminal, onlyRunId);
   }
 
+  if (event.type === "plan_created") {
+    return applyPlanCreated(next, event, fileIndex);
+  }
+
   if (event.type === "task_delegated") {
     return applyTaskDelegated(next, event, fileIndex);
+  }
+
+  if (event.type === "child_run_started") {
+    const childRunId = event.payload.childRunId;
+    const withChild = registerRunOnOverlay(next, childRunId, event.timestamp);
+    const activitiesById = { ...withChild.activitiesById };
+    let updated = false;
+    for (const [id, activity] of Object.entries(activitiesById)) {
+      if (
+        activity.runId === childRunId &&
+        activity.kind === "waiting" &&
+        activity.status === "running"
+      ) {
+        activitiesById[id] = {
+          ...activity,
+          kind: "reading",
+          sourceEventIds: uniqueStrings([
+            ...activity.sourceEventIds,
+            event.eventId,
+          ]),
+        };
+        updated = true;
+      }
+    }
+    return updated ? { ...withChild, activitiesById } : withChild;
   }
 
   if (event.type === "child_run_completed") {
@@ -301,6 +334,34 @@ export function applyAgentRunEventToOverlay(
     return current;
   }
 
+  if (
+    event.type === "step_started" &&
+    event.step &&
+    isVerifyStepKind(event.step.kind)
+  ) {
+    const editedNodeIds = collectEditedNodeIdsForRunTree(next, event.runId);
+    return upsertPathActivity(next, {
+      runId: event.runId,
+      path: undefined,
+      kind: "running_tests",
+      status: "running",
+      eventId: event.eventId,
+      timestamp: event.timestamp,
+      fileIndex,
+      phaseId: event.step.id,
+      labelOverride: event.step.label.slice(0, 80) || "verification",
+      ...(editedNodeIds.length > 0 ? { forceNodeIds: editedNodeIds } : {}),
+    });
+  }
+
+  if (
+    event.type === "step_completed" &&
+    event.step &&
+    isVerifyStepKind(event.step.kind)
+  ) {
+    return settleRunningVerificationActivities(next, event.runId, event.timestamp);
+  }
+
   if (event.type === "verification_result") {
     const status: LiveNodeActivityStatus =
       event.payload.status === "passed"
@@ -323,9 +384,12 @@ export function applyAgentRunEventToOverlay(
       ...(event.payload.command ? { command: event.payload.command } : {}),
     };
     const withNarrative: ExecutionOverlay = {
-      ...next,
+      ...settleRunningVerificationActivities(next, event.runId, event.timestamp),
       verificationNarrative: narrative,
     };
+    // Attach verification result to nodes edited/created by this run (or its children)
+    // so verification status shows directly on affected nodes instead of only unmapped.
+    const editedNodeIds = collectEditedNodeIdsForRunTree(withNarrative, event.runId);
     return upsertPathActivity(withNarrative, {
       runId: event.runId,
       path: undefined,
@@ -336,15 +400,72 @@ export function applyAgentRunEventToOverlay(
       fileIndex,
       phaseId: event.phaseId,
       labelOverride: label.slice(0, 80),
+      ...(editedNodeIds.length > 0 ? { forceNodeIds: editedNodeIds } : {}),
+    });
+  }
+
+  if (event.type === "proposal_validation_result") {
+    if (event.payload.verdict === "invalid") {
+      return upsertPathActivity(next, {
+        runId: event.runId,
+        path: event.payload.path,
+        kind: "failed",
+        status: "error",
+        eventId: event.eventId,
+        timestamp: event.timestamp,
+        fileIndex,
+        phaseId: event.phaseId,
+        labelOverride: `${fileLabel(event.payload.path)}: ${event.payload.summary}`.slice(0, 80),
+      });
+    }
+    return next;
+  }
+
+  if (event.type === "batch_validation_result") {
+    if (event.payload.verdict === "invalid") {
+      let current = next;
+      for (const task of event.payload.tasks) {
+        if (task.status === "inconsistent") {
+          current = upsertPathActivity(current, {
+            runId: task.childRunId,
+            path: task.path,
+            kind: "failed",
+            status: "error",
+            eventId: event.eventId,
+            timestamp: event.timestamp,
+            fileIndex,
+            phaseId: task.taskId,
+            labelOverride: `${fileLabel(task.path)}: batch invalid`.slice(0, 80),
+          });
+        }
+      }
+      return current;
+    }
+    return next;
+  }
+
+  if (event.type === "mcp_tool_call") {
+    const isError = event.payload.status !== "completed";
+    return upsertPathActivity(next, {
+      runId: event.runId,
+      path: undefined,
+      kind: isError ? "failed" : "reading",
+      status: isError ? "error" : "complete",
+      eventId: event.eventId,
+      timestamp: event.timestamp,
+      fileIndex,
+      phaseId: event.phaseId,
+      labelOverride: `${event.payload.serverId}:${event.payload.toolName}`.slice(0, 80),
     });
   }
 
   if (event.type === "edit_plan_created") {
-    return upsertPathActivity(next, {
+    const withPlan = recordPlannedPaths(next, event.runId, [event.payload.path]);
+    return upsertPathActivity(withPlan, {
       runId: event.runId,
       path: event.payload.path,
-      kind: "waiting",
-      status: "running",
+      kind: "planned",
+      status: "complete",
       eventId: event.eventId,
       timestamp: event.timestamp,
       fileIndex,
@@ -381,6 +502,16 @@ export function summarizeNodeLiveActivity(
   const activities = ids
     .map((id) => overlay.activitiesById[id])
     .filter((item): item is LiveNodeActivity => Boolean(item));
+  return summarizeActivitiesForNode(overlay, nodeId, activities);
+}
+
+/** Shared summary computation used by both single-node and rolled-up subtree views. */
+export function summarizeActivitiesForNode(
+  overlay: ExecutionOverlay,
+  nodeId: string,
+  activities: readonly LiveNodeActivity[],
+  options?: { isRolledUp?: boolean },
+): LiveNodeSummary | null {
   if (activities.length === 0) return null;
 
   const running = activities.filter((item) => item.status === "running");
@@ -395,6 +526,7 @@ export function summarizeNodeLiveActivity(
     activities
       .map(
         (item) =>
+          overlay.agentMetaByRunId?.[item.runId]?.label ??
           item.agentId ??
           overlay.agentLabelByRunId[item.runId] ??
           undefined,
@@ -402,7 +534,55 @@ export function summarizeNodeLiveActivity(
       .filter((label): label is string => Boolean(label)),
   );
 
-  return {
+  // Compute edit/create progress by distinct path.
+  const editedPaths = new Set<string>();
+  const completedEditPaths = new Set<string>();
+  const plannedPaths = new Set<string>();
+  const touchedPaths = new Set<string>();
+  for (const item of activities) {
+    if (item.path) touchedPaths.add(item.path);
+    if (item.kind === "planned" && item.path) {
+      plannedPaths.add(item.path);
+    }
+    if (
+      (item.kind === "editing" || item.kind === "creating") &&
+      item.path
+    ) {
+      editedPaths.add(item.path);
+      if (item.status === "complete") {
+        completedEditPaths.add(item.path);
+      }
+    }
+  }
+  let unstartedPlannedCount = 0;
+  for (const p of plannedPaths) {
+    if (!editedPaths.has(p)) unstartedPlannedCount += 1;
+  }
+
+  // Concurrent multi-run conflict detection.
+  const conflictKind = detectConflictKind(activities);
+
+  // Verification status from node activities or matching overlay narrative.
+  let verificationStatus: "passed" | "failed" | "not_run" | undefined;
+  const narrative = overlay.verificationNarrative;
+  const runIdsOnNode = new Set(activities.map((a) => a.runId));
+  if (narrative && (editedPaths.size > 0 || runIdsOnNode.has(narrative.runId))) {
+    if (editedPaths.size > 0) {
+      verificationStatus = narrative.status;
+    }
+  }
+  const hasTestError = activities.some(
+    (a) => a.kind === "failed" && !a.path && a.status === "error",
+  );
+  const hasTestPass = activities.some(
+    (a) => a.kind === "running_tests" && a.status === "complete",
+  );
+  if (hasTestError) verificationStatus = "failed";
+  else if (hasTestPass && !verificationStatus) verificationStatus = "passed";
+
+  const phase = deriveNodePhase(activities, primary, verificationStatus, editedPaths.size);
+
+  const summary: LiveNodeSummary = {
     nodeId,
     primaryKind: primary.kind,
     primaryStatus: primary.status,
@@ -410,7 +590,123 @@ export function summarizeNodeLiveActivity(
     totalCount: activities.length,
     label: primary.label,
     agentLabels,
+    ...(conflictKind ? { hasConflict: true, conflictKind } : {}),
+    ...(options?.isRolledUp ? { isRolledUp: true } : {}),
+    ...(touchedPaths.size > 0 ? { rolledUpFileCount: touchedPaths.size } : {}),
+    ...(unstartedPlannedCount > 0 ? { plannedCount: unstartedPlannedCount } : {}),
+    ...(editedPaths.size > 0
+      ? {
+          completedEditCount: completedEditPaths.size,
+          totalEditCount: editedPaths.size,
+        }
+      : {}),
+    ...(verificationStatus ? { verificationStatus } : {}),
+    phase,
   };
+  return summary;
+}
+
+export function detectConflictKind(
+  activities: readonly LiveNodeActivity[],
+): LiveNodeConflictKind | undefined {
+  const activeWriters = new Set<string>();
+  const activeReaders = new Set<string>();
+  for (const item of activities) {
+    if (item.status !== "running") continue;
+    if (item.kind === "editing" || item.kind === "creating") {
+      activeWriters.add(item.runId);
+    } else if (item.kind === "reading") {
+      activeReaders.add(item.runId);
+    }
+  }
+  if (activeWriters.size >= 2) return "write_write";
+  if (activeWriters.size === 1) {
+    const [writer] = activeWriters;
+    for (const reader of activeReaders) {
+      if (reader !== writer) return "read_write";
+    }
+  }
+  return undefined;
+}
+
+function deriveNodePhase(
+  activities: readonly LiveNodeActivity[],
+  primary: LiveNodeActivity,
+  verificationStatus: "passed" | "failed" | "not_run" | undefined,
+  editedCount: number,
+): LiveNodePhase {
+  if (primary.kind === "failed" || primary.status === "error") return "failed";
+  if (primary.kind === "running_tests" && primary.status === "running") return "verify";
+  if (
+    (primary.kind === "editing" || primary.kind === "creating") &&
+    primary.status === "running"
+  ) {
+    return "edit";
+  }
+  if (primary.kind === "reading" && primary.status === "running") return "read";
+  if (primary.kind === "planned" && editedCount === 0) return "plan";
+  if (verificationStatus === "passed" && activities.every((a) => a.status !== "running")) {
+    return "done";
+  }
+  if (verificationStatus === "failed") return "failed";
+  if (activities.every((a) => a.status !== "running")) {
+    return editedCount > 0 ? "done" : "read";
+  }
+  return "edit";
+}
+
+/** Attach richer display metadata (role, scope, title) for a runId on the overlay. */
+export function setAgentMetaOnOverlay(
+  overlay: ExecutionOverlay,
+  runId: string,
+  meta: Partial<LiveAgentMeta>,
+): ExecutionOverlay {
+  const withRun = registerRunOnOverlay(overlay, runId, overlay.updatedAt);
+  const existing = withRun.agentMetaByRunId?.[runId];
+  const fallbackLabel = withRun.agentLabelByRunId[runId] ?? "A1";
+  const nextLabel = meta.label?.trim() || existing?.label || fallbackLabel;
+  const nextMeta: LiveAgentMeta = {
+    label: nextLabel,
+    ...(meta.role ?? existing?.role ? { role: meta.role ?? existing?.role } : {}),
+    ...(meta.scopeKind ?? existing?.scopeKind
+      ? { scopeKind: meta.scopeKind ?? existing?.scopeKind }
+      : {}),
+    ...(meta.title ?? existing?.title
+      ? { title: (meta.title ?? existing?.title)!.slice(0, 200) }
+      : {}),
+    ...(meta.sessionId ?? existing?.sessionId
+      ? { sessionId: meta.sessionId ?? existing?.sessionId }
+      : {}),
+  };
+  return {
+    ...withRun,
+    agentMetaByRunId: {
+      ...(withRun.agentMetaByRunId ?? {}),
+      [runId]: nextMeta,
+    },
+  };
+}
+
+/** Settle running tool-policy needs_approval activities when dismissed/resolved from Graph UI. */
+export function settlePendingToolPolicyApprovals(
+  overlay: ExecutionOverlay,
+  outcome: "complete" | "error",
+  timestamp = new Date().toISOString(),
+): ExecutionOverlay {
+  let changed = false;
+  const activitiesById = { ...overlay.activitiesById };
+  for (const [id, activity] of Object.entries(activitiesById)) {
+    if (activity.kind === "needs_approval" && activity.status === "running") {
+      activitiesById[id] = {
+        ...activity,
+        status: outcome,
+        kind: outcome === "error" ? "failed" : "completed",
+        completedAt: timestamp,
+      };
+      changed = true;
+    }
+  }
+  return changed ? { ...overlay, activitiesById, updatedAt: timestamp } : overlay;
 }
 
 export function listUnmappedActivities(
@@ -719,6 +1015,127 @@ function stripUndefinedNodes(link: LiveDelegationLink): LiveDelegationLink {
   if (link.sourceNodeId) next.sourceNodeId = link.sourceNodeId;
   if (link.targetNodeId) next.targetNodeId = link.targetNodeId;
   return next;
+}
+
+function applyPlanCreated(
+  overlay: ExecutionOverlay,
+  event: Extract<AgentRunEvent, { type: "plan_created" }>,
+  fileIndex: readonly LiveGraphFileIndexEntry[],
+): ExecutionOverlay {
+  const plan = event.payload.plan as {
+    objective?: string;
+    tasks?: Array<{ taskId?: string; filePath?: string; nodeId?: string }>;
+  };
+  let next = overlay;
+  if (typeof plan.objective === "string" && plan.objective.trim()) {
+    next = setAgentMetaOnOverlay(next, event.runId, {
+      title: plan.objective.trim(),
+    });
+  }
+  const tasks = Array.isArray(plan.tasks) ? plan.tasks : [];
+  const plannedPaths: string[] = [];
+  for (const task of tasks) {
+    if (typeof task.filePath === "string" && task.filePath.trim()) {
+      plannedPaths.push(task.filePath);
+      next = upsertPathActivity(next, {
+        runId: event.runId,
+        path: task.filePath,
+        kind: "planned",
+        status: "complete",
+        eventId: event.eventId,
+        timestamp: event.timestamp,
+        fileIndex,
+        phaseId: task.taskId,
+        ...(typeof task.nodeId === "string" &&
+        resolvePathToNodeIds(task.filePath, fileIndex).length === 0
+          ? { forceNodeIds: [task.nodeId] }
+          : {}),
+      });
+    } else if (typeof task.nodeId === "string" && task.nodeId.trim()) {
+      next = upsertPathActivity(next, {
+        runId: event.runId,
+        path: undefined,
+        kind: "planned",
+        status: "complete",
+        eventId: event.eventId,
+        timestamp: event.timestamp,
+        fileIndex,
+        phaseId: task.taskId,
+        labelOverride: `plan:${task.nodeId}`.slice(0, 80),
+        forceNodeIds: [task.nodeId],
+      });
+    }
+  }
+  return recordPlannedPaths(next, event.runId, plannedPaths);
+}
+
+function recordPlannedPaths(
+  overlay: ExecutionOverlay,
+  runId: string,
+  paths: readonly string[],
+): ExecutionOverlay {
+  if (paths.length === 0) return overlay;
+  const existing = overlay.plannedPathsByRunId?.[runId] ?? [];
+  return {
+    ...overlay,
+    plannedPathsByRunId: {
+      ...(overlay.plannedPathsByRunId ?? {}),
+      [runId]: uniqueStrings([...existing, ...paths]),
+    },
+  };
+}
+
+function collectEditedNodeIdsForRunTree(
+  overlay: ExecutionOverlay,
+  runId: string,
+): string[] {
+  const relatedRuns = new Set<string>([runId]);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const [childId, parentId] of Object.entries(overlay.childRunParentById)) {
+      if (relatedRuns.has(parentId) && !relatedRuns.has(childId)) {
+        relatedRuns.add(childId);
+        expanded = true;
+      }
+    }
+  }
+  const nodeIds = new Set<string>();
+  for (const activity of Object.values(overlay.activitiesById)) {
+    if (!relatedRuns.has(activity.runId)) continue;
+    if (activity.kind === "editing" || activity.kind === "creating") {
+      for (const id of activity.nodeIds) nodeIds.add(id);
+    }
+  }
+  return [...nodeIds];
+}
+
+function isVerifyStepKind(kind: string): boolean {
+  return kind === "verify" || kind === "verify_change" || kind === "verify_group";
+}
+
+function settleRunningVerificationActivities(
+  overlay: ExecutionOverlay,
+  runId: string,
+  timestamp: string,
+): ExecutionOverlay {
+  let changed = false;
+  const activitiesById = { ...overlay.activitiesById };
+  for (const [id, activity] of Object.entries(activitiesById)) {
+    if (
+      activity.runId === runId &&
+      activity.kind === "running_tests" &&
+      activity.status === "running"
+    ) {
+      activitiesById[id] = {
+        ...activity,
+        status: "complete",
+        completedAt: timestamp,
+      };
+      changed = true;
+    }
+  }
+  return changed ? { ...overlay, activitiesById, updatedAt: timestamp } : overlay;
 }
 
 function uniqueStrings(values: string[]): string[] {

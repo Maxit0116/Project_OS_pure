@@ -3902,6 +3902,94 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return { skills: listProjectSkills(workspace.workspaceRoot) };
   }
 
+  private assetLibraryServicePromise:
+    | Promise<import("./asset-library/index.js").AssetLibraryService>
+    | undefined;
+
+  private getAssetLibraryService() {
+    if (!this.assetLibraryServicePromise) {
+      this.assetLibraryServicePromise = import("./asset-library/index.js").then(
+        ({ AssetLibraryService }) => {
+          const rawMode = process.env.PROJECTOS_ASSET_REGISTRY_MODE;
+          const mode =
+            rawMode === "prod" || rawMode === "offline" || rawMode === "dev"
+              ? rawMode
+              : "dev";
+          const cloudCdnUrl = process.env.PROJECTOS_ASSET_CLOUD_URL;
+          const cloudPublicKeySpkiBase64 =
+            process.env.PROJECTOS_ASSET_CLOUD_PUBKEY;
+          const proxyBaseUrl = process.env.PROJECTOS_ASSET_PROXY_URL;
+          return new AssetLibraryService({
+            mode,
+            ...(cloudCdnUrl ? { cloudCdnUrl } : {}),
+            ...(cloudPublicKeySpkiBase64 ? { cloudPublicKeySpkiBase64 } : {}),
+            ...(proxyBaseUrl ? { proxyBaseUrl } : {}),
+          });
+        },
+      );
+    }
+    return this.assetLibraryServicePromise;
+  }
+
+  async listAssetPacks(_projectId: string) {
+    const svc = await this.getAssetLibraryService();
+    return svc.listPacks();
+  }
+
+  async searchAssets(
+    projectId: string,
+    query: Partial<import("../contracts/asset-library.js").AssetSearchQuery>,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.search(query, workspace.workspaceRoot);
+  }
+
+  async getAssetItem(projectId: string, itemId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.getItem(itemId, workspace.workspaceRoot);
+  }
+
+  async installAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").InstallAssetRequest,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.install(workspace.workspaceRoot, request);
+  }
+
+  async capturePrivateAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").CapturePrivateAssetRequest,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.capturePrivateAsset(workspace.workspaceRoot, request);
+  }
+
+  async listAssetProviders(_projectId: string) {
+    const svc = await this.getAssetLibraryService();
+    return svc.listProviders();
+  }
+
+  async getAssetCacheStats(_projectId: string) {
+    const svc = await this.getAssetLibraryService();
+    return svc.getCacheStats();
+  }
+
+  async clearAssetCache(_projectId: string) {
+    const svc = await this.getAssetLibraryService();
+    await svc.clearCache();
+  }
+
+  async generateAssetCredits(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.generateCreditsMarkdown(workspace.workspaceRoot);
+  }
+
   async getComposerMentions(
     projectId: string,
     query: string,
@@ -6762,6 +6850,28 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return approved;
   }
 
+  async resolveToolPolicyApproval(
+    projectId: string,
+    input: {
+      runId: string;
+      tool: string;
+      decision: "allow" | "deny";
+      match?: string;
+    },
+  ): Promise<{ approvalId?: string; recorded: boolean }> {
+    this.requireLoadedWorkspace(projectId);
+    if (!this.auditDirectory) {
+      return { recorded: false };
+    }
+    const recorded = recordAuditApproval(this.auditDirectory, {
+      runId: input.runId,
+      tool: input.tool,
+      decision: input.decision,
+      ...(input.match ? { match: input.match } : {}),
+    });
+    return { approvalId: recorded.approvalId, recorded: true };
+  }
+
   /**
    * Verification that follows an apply. The files are already written, so a verification that could
    * not run (it needs the person's approval, there is no runner, or policy denied it) must not turn
@@ -8121,6 +8231,27 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         sessionId,
         placement,
       );
+    } catch (error) {
+      if (error instanceof SpatialCaptureSessionError) {
+        throw new ProjectOSError("spatial_pin_invalid", error.message);
+      }
+      throw error;
+    }
+  }
+
+  async createSpatialCaptureFolder(
+    projectId: string,
+    name: string,
+  ): Promise<
+    import("../contracts/spatial-capture-session.js").SpatialCaptureFolder
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const {
+      createSpatialCaptureFolder,
+      SpatialCaptureSessionError,
+    } = await import("./spatial-capture-session-service.js");
+    try {
+      return createSpatialCaptureFolder(workspace.workspaceRoot, name);
     } catch (error) {
       if (error instanceof SpatialCaptureSessionError) {
         throw new ProjectOSError("spatial_pin_invalid", error.message);

@@ -77,7 +77,6 @@ export default function ReminderDayView({ ts }: Props) {
       <div className={styles.dayHeader}>
         <div>
           <h3 className={styles.dayTitle}>{dayLabel}</h3>
-          <p className={styles.dayMeta}>{ts('chat.reminderGraph.dayParallelHint')}</p>
         </div>
         <Button
           type="button"
@@ -150,7 +149,6 @@ export default function ReminderDayView({ ts }: Props) {
                 <p className={styles.sessionTime}>
                   {session.startTime} – {session.endTime}
                 </p>
-                <p className={styles.sessionHint}>{ts('chat.reminderGraph.sessionParallelHint')}</p>
               </div>
               <Button
                 type="button"

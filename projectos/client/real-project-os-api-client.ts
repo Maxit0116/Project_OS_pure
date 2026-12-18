@@ -646,6 +646,84 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.listSkills(projectId);
   }
 
+  listAssetPacks(projectId: string) {
+    if (!this.transport.listAssetPacks) {
+      return Promise.resolve([]);
+    }
+    return this.transport.listAssetPacks(projectId);
+  }
+
+  searchAssets(
+    projectId: string,
+    query: Partial<import("../contracts/asset-library.js").AssetSearchQuery>,
+  ) {
+    if (!this.transport.searchAssets) {
+      return Promise.resolve({
+        items: [],
+        total: 0,
+        mode: "offline" as const,
+        sourcesQueried: [],
+        warnings: ["Asset library transport is not connected."],
+      });
+    }
+    return this.transport.searchAssets(projectId, query);
+  }
+
+  getAssetItem(projectId: string, itemId: string) {
+    if (!this.transport.getAssetItem) {
+      return Promise.resolve(null);
+    }
+    return this.transport.getAssetItem(projectId, itemId);
+  }
+
+  installAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").InstallAssetRequest,
+  ) {
+    if (!this.transport.installAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.installAsset(projectId, request);
+  }
+
+  capturePrivateAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").CapturePrivateAssetRequest,
+  ) {
+    if (!this.transport.capturePrivateAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.capturePrivateAsset(projectId, request);
+  }
+
+  listAssetProviders(projectId: string) {
+    if (!this.transport.listAssetProviders) {
+      return Promise.resolve([]);
+    }
+    return this.transport.listAssetProviders(projectId);
+  }
+
+  getAssetCacheStats(projectId: string) {
+    if (!this.transport.getAssetCacheStats) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.getAssetCacheStats(projectId);
+  }
+
+  clearAssetCache(projectId: string) {
+    if (!this.transport.clearAssetCache) {
+      return Promise.resolve();
+    }
+    return this.transport.clearAssetCache(projectId);
+  }
+
+  generateAssetCredits(projectId: string) {
+    if (!this.transport.generateAssetCredits) {
+      return Promise.resolve("");
+    }
+    return this.transport.generateAssetCredits(projectId);
+  }
+
   listExecutors(projectId: string): Promise<ExecutorOption[]> {
     return this.transport.listExecutors(projectId);
   }
@@ -1486,6 +1564,10 @@ export class RealProjectOSApiClient implements ProjectOSApi {
       sessionId,
       placement,
     );
+  }
+
+  createSpatialCaptureFolder(projectId: string, name: string) {
+    return this.transport.createSpatialCaptureFolder(projectId, name);
   }
 
   renameSpatialCaptureFolder(

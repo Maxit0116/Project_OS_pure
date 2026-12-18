@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react'
 import {
   ArrowLeft,
   CheckCircle2,
-  FlaskConical,
   Loader2,
   PackagePlus,
   Search,
@@ -93,10 +92,6 @@ export default function LabCapabilityPrepPage() {
       </div>
 
       <header className={styles.hero}>
-        <div className={styles.heroTitle}>
-          <FlaskConical size={16} strokeWidth={1.75} aria-hidden />
-          <h3>{ts('productLab.prep.title')}</h3>
-        </div>
         <p className={styles.heroHint}>{ts('productLab.prep.hint')}</p>
         <p className={styles.summary}>
           {ts('productLab.prep.readySummary', {

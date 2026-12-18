@@ -164,7 +164,6 @@ export default function PlanReviewCard({
       {displayPlan.status === 'needs_clarification' && unansweredQuestions.length > 0 && (
         <section className={styles.section} data-plan-section="clarification">
           <h4>{ts('plan.clarificationTitle')}</h4>
-          <p className={styles.sectionHelp}>{ts('plan.clarificationHelp')}</p>
           <div className={styles.questionList}>
             {unansweredQuestions.map((question, index) => (
               <PlanClarificationQuestionItem

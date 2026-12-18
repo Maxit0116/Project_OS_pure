@@ -314,9 +314,6 @@ export default function LabDesktopPanel({
                 )}
               </span>
             </div>
-            <p className={styles.subtitle}>
-              {ts('productLab.desktop.panelHint')}
-            </p>
           </div>
           <div className={styles.headerActions}>
             <button

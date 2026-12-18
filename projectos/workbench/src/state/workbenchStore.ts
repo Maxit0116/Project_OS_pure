@@ -188,6 +188,8 @@ import {
   applyAgentRunEventToOverlay,
   emptyExecutionOverlay,
   remapExecutionOverlay,
+  setAgentMetaOnOverlay,
+  settlePendingToolPolicyApprovals,
 } from '../../../services/live-graph/index.js'
 import { canSkipAlignment } from '../../../services/alignment-contract.js'
 import {
@@ -726,10 +728,28 @@ export interface WorkbenchState {
   flowStatus: 'idle' | 'running' | 'complete' | 'awaiting_review' | 'error' | 'cancelled' | 'interrupted'
   /** Live Graph overlay driven by run events (see Live-Graph Dev Plan Phase 1). */
   executionOverlay: import('@contracts/index').ExecutionOverlay | null
+  /** Workspace-level registry of overlays keyed by root runId (survives session switch). */
+  liveOverlaysByRootRunId: Record<string, import('@contracts/index').ExecutionOverlay>
   /** Phase 2: focus a task/phase so only its nodes and execution edges stay emphasized. */
   liveGraphFocusTaskId: string | null
+  /** Focus a specific agent runId on the Function Map canvas. */
+  liveGraphFocusRunId: string | null
+  /** Transient hover preview of an agent runId from the HUD (does not lock focus). */
+  liveGraphHoverRunId: string | null
+  /** One-shot request to smoothly fly the Function Map camera to an agent's nodes. */
+  liveGraphLocateRequest: { runId: string; nonce: number } | null
   /** Phase 3: run id paused from the graph (interrupted); Resume calls continueAgentRun. */
   liveGraphPausedRunId: string | null
+  /** Per-run paused tracking for multi-agent control. */
+  liveGraphPausedRunIds: Record<string, true>
+  /** Live Graph display & behavior toggles. */
+  liveGraphShowOverlay: boolean
+  liveGraphShowExecutionEdges: boolean
+  liveGraphShowReadEdges: boolean
+  liveGraphShowImpactEdges: boolean
+  liveGraphFollowAgent: boolean
+  /** Incremented to trigger a manual re-sync of background sessions and git worktrees. */
+  liveGraphSyncNonce: number
   diffReady: boolean
   /** Set when the run's proposal can be reviewed but not applied (no independent validation). */
   diffReviewOnlyReason: string | null
@@ -883,14 +903,30 @@ export interface WorkbenchState {
   setSelectedActivityId: (id: string | null) => void
   setFlowInspectorFollowLive: (follow: boolean) => void
   setLiveGraphFocusTask: (taskId: string | null) => void
+  setLiveGraphFocusRun: (runId: string | null) => void
+  setLiveGraphHoverRun: (runId: string | null) => void
+  locateLiveGraphRun: (runId: string) => void
+  setLiveGraphOption: (patch: Partial<{
+    showOverlay: boolean
+    showExecutionEdges: boolean
+    showReadEdges: boolean
+    showImpactEdges: boolean
+    followAgent: boolean
+  }>) => void
+  dismissLiveGraphRun: (rootRunId: string) => void
+  clearCompletedLiveGraphRuns: () => void
+  upsertLiveGraphOverlay: (overlay: import('@contracts/index').ExecutionOverlay) => void
+  applyBackgroundRunEventToLiveGraph: (rootRunId: string, event: AgentRunEvent) => void
+  assignLiveGraphFileOwner: (filePath: string, nodeId: string) => Promise<void>
+  triggerLiveGraphSync: () => void
   /** Attach file/node as composer context (read-only; does not expand write scope). */
   addGraphContextFromNode: (nodeId: string) => void
   /** Prefill composer with an instruction scoped to the node; opens chat. */
   sendGraphInstructionFromNode: (nodeId: string, instruction: string) => void
-  /** Pause via harness interrupt (not cancel). */
-  pauseAgentFromGraph: () => Promise<void>
-  /** Resume a graph-paused (interrupted) run. */
-  resumeAgentFromGraph: () => Promise<void>
+  /** Pause via harness interrupt (not cancel). Optional targetRunId for multi-agent control. */
+  pauseAgentFromGraph: (targetRunId?: string) => Promise<void>
+  /** Resume a graph-paused (interrupted) run. Optional targetRunId for multi-agent control. */
+  resumeAgentFromGraph: (targetRunId?: string) => Promise<void>
   /** Approve pending verification commands — same path as Diff panel. */
   approveFromGraph: () => Promise<void>
   /** Reject / dismiss pending verification approval without approving. */
@@ -1854,8 +1890,19 @@ const initialTransientState = {
   flowCorrections: [] as FlowCorrection[],
   flowStatus: 'idle' as const,
   executionOverlay: null as import('@contracts/index').ExecutionOverlay | null,
+  liveOverlaysByRootRunId: {} as Record<string, import('@contracts/index').ExecutionOverlay>,
   liveGraphFocusTaskId: null as string | null,
+  liveGraphFocusRunId: null as string | null,
+  liveGraphHoverRunId: null as string | null,
+  liveGraphLocateRequest: null as { runId: string; nonce: number } | null,
   liveGraphPausedRunId: null as string | null,
+  liveGraphPausedRunIds: {} as Record<string, true>,
+  liveGraphShowOverlay: true,
+  liveGraphShowExecutionEdges: true,
+  liveGraphShowReadEdges: false,
+  liveGraphShowImpactEdges: true,
+  liveGraphFollowAgent: false,
+  liveGraphSyncNonce: 0,
   diffReady: false,
   diffReviewOnlyReason: null,
   revokedApplyRunIds: [] as string[],
@@ -2554,6 +2601,151 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
   setLiveGraphFocusTask: (taskId) => set({ liveGraphFocusTaskId: taskId }),
 
+  setLiveGraphFocusRun: (runId) => set({ liveGraphFocusRunId: runId }),
+
+  setLiveGraphHoverRun: (runId) => set({ liveGraphHoverRunId: runId }),
+
+  locateLiveGraphRun: (runId) =>
+    set((current) => ({
+      liveGraphLocateRequest: {
+        runId,
+        nonce: (current.liveGraphLocateRequest?.nonce ?? 0) + 1,
+      },
+    })),
+
+  setLiveGraphOption: (patch) =>
+    set((current) => ({
+      liveGraphShowOverlay: patch.showOverlay ?? current.liveGraphShowOverlay,
+      liveGraphShowExecutionEdges:
+        patch.showExecutionEdges ?? current.liveGraphShowExecutionEdges,
+      liveGraphShowReadEdges: patch.showReadEdges ?? current.liveGraphShowReadEdges,
+      liveGraphShowImpactEdges:
+        patch.showImpactEdges ?? current.liveGraphShowImpactEdges,
+      liveGraphFollowAgent: patch.followAgent ?? current.liveGraphFollowAgent,
+    })),
+
+  dismissLiveGraphRun: (rootRunId) =>
+    set((current) => {
+      const nextRegistry = { ...current.liveOverlaysByRootRunId }
+      delete nextRegistry[rootRunId]
+      const clearActive = current.executionOverlay?.runId === rootRunId
+      const nextPaused = { ...current.liveGraphPausedRunIds }
+      delete nextPaused[rootRunId]
+      const clearedRuns = new Set(
+        current.liveOverlaysByRootRunId[rootRunId]?.runIds ?? [rootRunId],
+      )
+      return {
+        liveOverlaysByRootRunId: nextRegistry,
+        ...(clearActive ? { executionOverlay: null } : {}),
+        ...(current.liveGraphFocusRunId && clearedRuns.has(current.liveGraphFocusRunId)
+          ? { liveGraphFocusRunId: null }
+          : {}),
+        ...(current.liveGraphPausedRunId && clearedRuns.has(current.liveGraphPausedRunId)
+          ? { liveGraphPausedRunId: null }
+          : {}),
+        liveGraphPausedRunIds: nextPaused,
+      }
+    }),
+
+  clearCompletedLiveGraphRuns: () =>
+    set((current) => {
+      const nextRegistry: Record<string, import('@contracts/index').ExecutionOverlay> = {}
+      for (const [rootId, overlay] of Object.entries(current.liveOverlaysByRootRunId)) {
+        const hasRunning = Object.values(overlay.activitiesById).some(
+          (a) => a.status === 'running',
+        )
+        if (hasRunning) nextRegistry[rootId] = overlay
+      }
+      const activeStillRunning =
+        current.executionOverlay &&
+        Object.values(current.executionOverlay.activitiesById).some(
+          (a) => a.status === 'running',
+        )
+      return {
+        liveOverlaysByRootRunId: nextRegistry,
+        ...(activeStillRunning ? {} : { executionOverlay: null }),
+        liveGraphFocusRunId: null,
+        liveGraphFocusTaskId: null,
+      }
+    }),
+
+  upsertLiveGraphOverlay: (overlay) =>
+    set((current) => {
+      const existing = current.liveOverlaysByRootRunId[overlay.runId]
+      if (existing && existing.updatedAt > overlay.updatedAt) {
+        return current
+      }
+      return {
+        liveOverlaysByRootRunId: {
+          ...current.liveOverlaysByRootRunId,
+          [overlay.runId]: overlay,
+        },
+      }
+    }),
+
+  applyBackgroundRunEventToLiveGraph: (rootRunId, event) =>
+    set((current) => {
+      // If this run is currently the active foreground run, handleRunEvent already owns it.
+      if (current.executionOverlay?.runId === rootRunId) return current
+      const fileIndex = current.graph?.fileIndex ?? []
+      const base =
+        current.liveOverlaysByRootRunId[rootRunId] ??
+        emptyExecutionOverlay(rootRunId, event.timestamp)
+      const next = applyAgentRunEventToOverlay(base, event, fileIndex)
+      if (next === base) return current
+      return {
+        liveOverlaysByRootRunId: {
+          ...current.liveOverlaysByRootRunId,
+          [rootRunId]: next,
+        },
+      }
+    }),
+
+  assignLiveGraphFileOwner: async (filePath, nodeId) => {
+    const { client, project, locale, pushToast } = get()
+    if (!project || !filePath || !nodeId) return
+    if (typeof client.assignFileOwner !== 'function') return
+    try {
+      await client.assignFileOwner(project.projectId, filePath, nodeId)
+      const [graph, tree] = await Promise.all([
+        client.getProjectGraph(project.projectId),
+        client.getSemanticTree(project.projectId),
+      ])
+      if (get().project?.projectId !== project.projectId) return
+      const fileIndex = graph.fileIndex ?? []
+      set((current) => ({
+        graph,
+        tree,
+        executionOverlay: current.executionOverlay
+          ? remapExecutionOverlay(current.executionOverlay, fileIndex)
+          : current.executionOverlay,
+        liveOverlaysByRootRunId: Object.fromEntries(
+          Object.entries(current.liveOverlaysByRootRunId).map(([rootId, ov]) => [
+            rootId,
+            remapExecutionOverlay(ov, fileIndex),
+          ]),
+        ),
+      }))
+      pushToast({
+        type: 'success',
+        message: getStoreMessage(locale, 'context.fileAssigned', {
+          file: filePath,
+          name: graph.nodes.find((node) => node.id === nodeId)?.name ?? nodeId,
+        }),
+        autoDismiss: 2500,
+      })
+    } catch (error) {
+      console.error('[workbench] assignLiveGraphFileOwner failed', error)
+      pushToast({
+        type: 'error',
+        message: errorMessage(error, 'Failed to assign file to node'),
+      })
+    }
+  },
+
+  triggerLiveGraphSync: () =>
+    set((current) => ({ liveGraphSyncNonce: current.liveGraphSyncNonce + 1 })),
+
   addGraphContextFromNode: (nodeId) => {
     const { graph, composerDraft, setComposerDraft, pushToast, locale } = get()
     const node = graph?.nodes.find((item) => item.id === nodeId)
@@ -2613,31 +2805,55 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     })
   },
 
-  pauseAgentFromGraph: async () => {
-    const { client, activeRunId, flowStatus, pushToast, locale, executionOverlay, graph } = get()
-    if (!activeRunId || flowStatus !== 'running') return
-    const runId = activeRunId
-    disposeActiveRunSubscriptions(get, set)
+  pauseAgentFromGraph: async (targetRunId) => {
+    const {
+      client,
+      activeRunId,
+      flowStatus,
+      pushToast,
+      locale,
+      executionOverlay,
+      liveOverlaysByRootRunId,
+      liveGraphPausedRunIds,
+      graph,
+    } = get()
+    const runId = targetRunId ?? (flowStatus === 'running' ? activeRunId : null)
+    if (!runId) return
+    const isActiveRoot = runId === activeRunId
+    if (isActiveRoot) {
+      disposeActiveRunSubscriptions(get, set)
+    }
+    const interruptEvent = {
+      eventId: `local_pause_${runId}_${Date.now()}`,
+      runId,
+      timestamp: new Date().toISOString(),
+      type: 'run_interrupted' as const,
+    }
+    const fileIndex = graph?.fileIndex ?? []
     const settledOverlay =
-      executionOverlay?.runId === runId
-        ? applyAgentRunEventToOverlay(
-            executionOverlay,
-            {
-              eventId: `local_pause_${runId}_${Date.now()}`,
-              runId,
-              timestamp: new Date().toISOString(),
-              type: 'run_interrupted',
-            },
-            graph?.fileIndex ?? [],
-          )
+      executionOverlay && executionOverlay.runIds.includes(runId)
+        ? applyAgentRunEventToOverlay(executionOverlay, interruptEvent, fileIndex)
         : executionOverlay
+    const nextRegistry = { ...liveOverlaysByRootRunId }
+    for (const [rootId, ov] of Object.entries(nextRegistry)) {
+      if (ov.runIds.includes(runId)) {
+        nextRegistry[rootId] = applyAgentRunEventToOverlay(ov, interruptEvent, fileIndex)
+      }
+    }
+    if (settledOverlay) nextRegistry[settledOverlay.runId] = settledOverlay
     set({
-      flowStatus: 'interrupted',
-      refineLoading: false,
-      activeRunId: null,
-      liveGraphPausedRunId: runId,
-      flowSteps: settleOpenFlowSteps(get().flowSteps),
+      ...(isActiveRoot
+        ? {
+            flowStatus: 'interrupted',
+            refineLoading: false,
+            activeRunId: null,
+            liveGraphPausedRunId: runId,
+            flowSteps: settleOpenFlowSteps(get().flowSteps),
+          }
+        : {}),
+      liveGraphPausedRunIds: { ...liveGraphPausedRunIds, [runId]: true },
       executionOverlay: settledOverlay,
+      liveOverlaysByRootRunId: nextRegistry,
     })
     if (client && typeof client.pauseAgentRun === 'function') {
       try {
@@ -2659,22 +2875,32 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     scheduleChatSessionPersist()
   },
 
-  resumeAgentFromGraph: async () => {
-    const { client, liveGraphPausedRunId, project, pushToast, locale } = get()
-    const runId = liveGraphPausedRunId
+  resumeAgentFromGraph: async (targetRunId) => {
+    const {
+      client,
+      liveGraphPausedRunId,
+      liveGraphPausedRunIds,
+      project,
+      pushToast,
+      locale,
+    } = get()
+    const runId = targetRunId ?? liveGraphPausedRunId
     if (!client || !runId || !project) return
     if (typeof client.continueAgentRun !== 'function') return
     disposeActiveRunSubscriptions(get, set)
     try {
       const run = await client.continueAgentRun(runId)
       useChatSessionStore.getState().presentAgentFlow()
+      const nextPaused = { ...liveGraphPausedRunIds }
+      delete nextPaused[runId]
       set({
         activeRunId: run.runId,
         decisionRootRunId: run.rootRunId ?? run.runId,
         runDecisions: [],
+        liveGraphPausedRunId: runId === liveGraphPausedRunId ? null : liveGraphPausedRunId,
+        liveGraphPausedRunIds: nextPaused,
         focusedDecisionId: null,
         decisionResolvingIds: [],
-        liveGraphPausedRunId: null,
         flowStatus: 'running',
         agentFlowSubject: 'run',
         refineLoading: false,
@@ -2706,18 +2932,102 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   approveFromGraph: async () => {
-    await get().approveAndRunCurrentVerification()
+    const {
+      client,
+      project,
+      verificationCommandApproval,
+      executionOverlay,
+      liveOverlaysByRootRunId,
+      pushToast,
+      locale,
+    } = get()
+    if (verificationCommandApproval?.status === 'approval_required') {
+      await get().approveAndRunCurrentVerification()
+      return
+    }
+    if (executionOverlay) {
+      const pending = Object.values(executionOverlay.activitiesById).filter(
+        (a) => a.kind === 'needs_approval' && a.status === 'running',
+      )
+      if (project && typeof client?.resolveToolPolicyApproval === 'function') {
+        for (const item of pending) {
+          try {
+            await client.resolveToolPolicyApproval(project.projectId, {
+              runId: item.runId,
+              tool: item.label,
+              decision: 'allow',
+            })
+          } catch (error) {
+            console.error('[workbench] resolveToolPolicyApproval failed', error)
+          }
+        }
+      }
+      const settled = settlePendingToolPolicyApprovals(executionOverlay, 'complete')
+      set({
+        executionOverlay: settled,
+        liveOverlaysByRootRunId: {
+          ...liveOverlaysByRootRunId,
+          [settled.runId]: settled,
+        },
+      })
+      pushToast({
+        type: 'info',
+        message: getStoreMessage(locale, 'map.liveGraph.approvalAccepted'),
+        autoDismiss: 2500,
+      })
+    }
   },
 
   rejectFromGraph: () => {
-    const { verificationCommandApproval, pushToast, locale } = get()
-    if (verificationCommandApproval?.status !== 'approval_required') return
-    set({ verificationCommandApproval: null, verificationLoading: false })
-    pushToast({
-      type: 'info',
-      message: getStoreMessage(locale, 'map.liveGraph.approvalRejected'),
-      autoDismiss: 2500,
-    })
+    const {
+      client,
+      project,
+      verificationCommandApproval,
+      executionOverlay,
+      liveOverlaysByRootRunId,
+      pushToast,
+      locale,
+    } = get()
+    if (verificationCommandApproval?.status === 'approval_required') {
+      set({ verificationCommandApproval: null, verificationLoading: false })
+      pushToast({
+        type: 'info',
+        message: getStoreMessage(locale, 'map.liveGraph.approvalRejected'),
+        autoDismiss: 2500,
+      })
+      return
+    }
+    if (executionOverlay) {
+      const pending = Object.values(executionOverlay.activitiesById).filter(
+        (a) => a.kind === 'needs_approval' && a.status === 'running',
+      )
+      if (project && typeof client?.resolveToolPolicyApproval === 'function') {
+        for (const item of pending) {
+          void client
+            .resolveToolPolicyApproval(project.projectId, {
+              runId: item.runId,
+              tool: item.label,
+              decision: 'deny',
+            })
+            .catch((error) => {
+              console.error('[workbench] resolveToolPolicyApproval failed', error)
+            })
+        }
+      }
+      const settled = settlePendingToolPolicyApprovals(executionOverlay, 'error')
+      set({
+        executionOverlay: settled,
+        liveOverlaysByRootRunId: {
+          ...liveOverlaysByRootRunId,
+          [settled.runId]: settled,
+        },
+      })
+      pushToast({
+        type: 'info',
+        message: getStoreMessage(locale, 'map.liveGraph.approvalRejected'),
+        autoDismiss: 2500,
+      })
+    }
   },
 
   setLeftPanelOpen: (open) => {
@@ -2762,6 +3072,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({
       phase: 'loading',
       error: null,
+      liveOverlaysByRootRunId: {},
+      liveGraphFocusRunId: null,
+      liveGraphFocusTaskId: null,
+      liveGraphPausedRunId: null,
+      liveGraphPausedRunIds: {},
       loadingMessage: getStoreMessage(locale, 'welcome.opening'),
     })
     try {
@@ -2787,6 +3102,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({
       phase: 'loading',
       error: null,
+      liveOverlaysByRootRunId: {},
+      liveGraphFocusRunId: null,
+      liveGraphFocusTaskId: null,
+      liveGraphPausedRunId: null,
+      liveGraphPausedRunIds: {},
       loadingMessage: getStoreMessage(locale, 'welcome.opening'),
     })
     try {
@@ -2847,6 +3167,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         executionOverlay: current.executionOverlay
           ? remapExecutionOverlay(current.executionOverlay, graph.fileIndex ?? [])
           : current.executionOverlay,
+        liveOverlaysByRootRunId: Object.fromEntries(
+          Object.entries(current.liveOverlaysByRootRunId).map(([rootId, ov]) => [
+            rootId,
+            remapExecutionOverlay(ov, graph.fileIndex ?? []),
+          ]),
+        ),
       }))
       // Progress stream already toasts success on scan_completed; avoid duplicate
       // when the stream delivered first. Still toast if progress UI was idle.
@@ -3472,6 +3798,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       activeRunId: null,
       flowSteps: settleOpenFlowSteps(get().flowSteps),
       executionOverlay: settledOverlay,
+      ...(settledOverlay
+        ? {
+            liveOverlaysByRootRunId: {
+              ...get().liveOverlaysByRootRunId,
+              [settledOverlay.runId]: settledOverlay,
+            },
+          }
+        : {}),
       ...(askWasRunning && askScope
         ? { latestAskTrace: { status: 'cancelled' as const, scope: askScope } }
         : {}),
@@ -4725,6 +5059,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               if (!trace || trace.parentRunId !== parentRunId || trace.rootRunId !== rootRunId) {
                 return current
               }
+              const roleLabel =
+                childRun.role?.trim() || childRun.scope?.kind?.trim() || undefined
+              const updatedOverlay =
+                current.executionOverlay && roleLabel
+                  ? setAgentMetaOnOverlay(current.executionOverlay, childRunId, {
+                      label: roleLabel.slice(0, 20),
+                      ...(childRun.role ? { role: childRun.role } : {}),
+                      ...(childRun.scope?.kind
+                        ? { scopeKind: childRun.scope.kind }
+                        : {}),
+                    })
+                  : current.executionOverlay
               return {
                 delegatedRunTraces: {
                   ...current.delegatedRunTraces,
@@ -4736,6 +5082,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                     role: childRun.role,
                   },
                 },
+                ...(updatedOverlay && updatedOverlay !== current.executionOverlay
+                  ? {
+                      executionOverlay: updatedOverlay,
+                      liveOverlaysByRootRunId: {
+                        ...current.liveOverlaysByRootRunId,
+                        [updatedOverlay.runId]: updatedOverlay,
+                      },
+                    }
+                  : {}),
               }
             })
           }).catch((error) => {
@@ -4755,6 +5110,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               const overlayBase =
                 current.executionOverlay ??
                 emptyExecutionOverlay(rootRunId, childEvent.timestamp)
+              const nextChildOverlay = applyAgentRunEventToOverlay(
+                overlayBase,
+                childEvent,
+                fileIndex,
+              )
               const next: Partial<WorkbenchState> = {
                 delegatedRunTraces: {
                   ...current.delegatedRunTraces,
@@ -4764,11 +5124,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                   },
                 },
                 // Feed child honesty into Live Graph without replacing parent apply/verify state.
-                executionOverlay: applyAgentRunEventToOverlay(
-                  overlayBase,
-                  childEvent,
-                  fileIndex,
-                ),
+                executionOverlay: nextChildOverlay,
+                liveOverlaysByRootRunId: {
+                  ...current.liveOverlaysByRootRunId,
+                  [nextChildOverlay.runId]: nextChildOverlay,
+                },
               }
               // Child preview must not re-block Apply after the parent batch already
               // unlocked (late/replayed child events race past batch_validation_result).
@@ -4788,8 +5148,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                     'diff.validatingProposal',
                   )
                 }
-                next.centerTab = 'code'
-                next.codeSubTab = 'diff'
+                // Stay on Sessions / other surfaces; only flip Diff sub-tab when
+                // already reviewing Code (same policy as reduceRunEventState).
+                if (current.centerTab === 'code') {
+                  next.codeSubTab = 'diff'
+                }
               }
               if (childEvent.type === 'diff_ready') {
                 // Preview OK; Apply stays blocked until parent batch_validation_result
@@ -4800,8 +5163,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                     'diff.awaitingParentBatchValidation',
                   )
                 }
-                next.centerTab = 'code'
-                next.codeSubTab = 'diff'
+                if (current.centerTab === 'code') {
+                  next.codeSubTab = 'diff'
+                }
               }
               return next
             })

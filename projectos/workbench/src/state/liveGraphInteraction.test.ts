@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProjectOSApi } from '@contracts/index'
 import { emptyComposerDraft } from '@contracts/index'
+import { applyAgentRunEventToOverlay, emptyExecutionOverlay } from '../../../services/live-graph/index.js'
 import { useWorkbenchStore } from './workbenchStore'
 
 describe('Live Graph Phase 3 interaction', () => {
@@ -81,5 +82,108 @@ describe('Live Graph Phase 3 interaction', () => {
     })
     useWorkbenchStore.getState().rejectFromGraph()
     expect(useWorkbenchStore.getState().verificationCommandApproval).toBeNull()
+  })
+
+  it('manages multi-run focus, display toggles, dismiss, and tool-policy approval', async () => {
+    const ov = applyAgentRunEventToOverlay(
+      emptyExecutionOverlay('run_tp', '2026-10-20T01:00:00.000Z'),
+      {
+        eventId: 'e1',
+        runId: 'run_tp',
+        timestamp: '2026-10-20T01:00:01.000Z',
+        type: 'tool_policy_decision',
+        payload: { tool: 'shell:rm', decision: 'ask', reason: 'check' },
+      } as never,
+      [],
+    )
+    useWorkbenchStore.setState({
+      executionOverlay: ov,
+      liveOverlaysByRootRunId: { run_tp: ov },
+      liveGraphFocusRunId: null,
+      liveGraphShowReadEdges: false,
+      verificationCommandApproval: null,
+    })
+
+    useWorkbenchStore.getState().setLiveGraphFocusRun('run_tp')
+    useWorkbenchStore.getState().setLiveGraphOption({ showReadEdges: true, followAgent: true })
+    expect(useWorkbenchStore.getState().liveGraphFocusRunId).toBe('run_tp')
+    expect(useWorkbenchStore.getState().liveGraphShowReadEdges).toBe(true)
+    expect(useWorkbenchStore.getState().liveGraphFollowAgent).toBe(true)
+
+    await useWorkbenchStore.getState().approveFromGraph()
+    const afterApprove = useWorkbenchStore.getState().executionOverlay!
+    expect(
+      Object.values(afterApprove.activitiesById).every((a) => a.status !== 'running'),
+    ).toBe(true)
+
+    useWorkbenchStore.getState().dismissLiveGraphRun('run_tp')
+    expect(useWorkbenchStore.getState().liveOverlaysByRootRunId).toEqual({})
+    expect(useWorkbenchStore.getState().liveGraphFocusRunId).toBeNull()
+  })
+
+  it('persists tool-policy approval via client and remaps overlays on assignLiveGraphFileOwner', async () => {
+    const resolveToolPolicyApproval = vi.fn(async () => ({
+      approvalId: 'audit_1',
+      recorded: true,
+    }))
+    const assignFileOwner = vi.fn(async () => ({}))
+    const updatedGraph = {
+      nodes: [
+        { id: 'cmp_utils', name: 'Utils', level: 'component', elementType: 'component', linkedFiles: [] },
+      ],
+      edges: [],
+      fileIndex: [{ path: 'lib/unmapped.ts', nodeIds: ['cmp_utils'] }],
+    }
+    const getProjectGraph = vi.fn(async () => updatedGraph)
+    const getSemanticTree = vi.fn(async () => ({ nodes: [] }))
+
+    const bgOverlay = applyAgentRunEventToOverlay(
+      emptyExecutionOverlay('run_bg', '2026-10-20T01:00:00.000Z'),
+      {
+        eventId: 'e_u',
+        runId: 'run_bg',
+        timestamp: '2026-10-20T01:00:01.000Z',
+        type: 'file_read',
+        payload: { path: 'lib/unmapped.ts', byteLength: 5, status: 'ok' },
+      } as never,
+      [],
+    )
+    const tpOverlay = applyAgentRunEventToOverlay(
+      emptyExecutionOverlay('run_fg', '2026-10-20T01:00:00.000Z'),
+      {
+        eventId: 'e_tp',
+        runId: 'run_fg',
+        timestamp: '2026-10-20T01:00:02.000Z',
+        type: 'tool_policy_decision',
+        payload: { tool: 'shell:npm', decision: 'ask', reason: 'check' },
+      } as never,
+      [],
+    )
+
+    useWorkbenchStore.setState({
+      project: { projectId: 'proj_1' } as never,
+      client: {
+        resolveToolPolicyApproval,
+        assignFileOwner,
+        getProjectGraph,
+        getSemanticTree,
+      } as unknown as ProjectOSApi,
+      executionOverlay: tpOverlay,
+      liveOverlaysByRootRunId: { run_bg: bgOverlay, run_fg: tpOverlay },
+      verificationCommandApproval: null,
+    })
+
+    await useWorkbenchStore.getState().approveFromGraph()
+    expect(resolveToolPolicyApproval).toHaveBeenCalledWith('proj_1', {
+      runId: 'run_fg',
+      tool: 'shell:npm',
+      decision: 'allow',
+    })
+
+    await useWorkbenchStore.getState().assignLiveGraphFileOwner('lib/unmapped.ts', 'cmp_utils')
+    expect(assignFileOwner).toHaveBeenCalledWith('proj_1', 'lib/unmapped.ts', 'cmp_utils')
+    const remappedBg = useWorkbenchStore.getState().liveOverlaysByRootRunId.run_bg!
+    expect(remappedBg.unmappedActivityIds).toEqual([])
+    expect(remappedBg.activityIdsByNodeId.cmp_utils?.length).toBe(1)
   })
 })
