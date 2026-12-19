@@ -17,7 +17,7 @@ export const SESSION_ROUTE_REASONS = [
 
 export type SessionRouteReason = (typeof SESSION_ROUTE_REASONS)[number];
 
-export type SessionRouteAction = "stay" | "switch" | "branch";
+export type SessionRouteAction = "stay" | "switch" | "branch" | "new";
 
 export type SessionRouteConfidence = "high" | "medium" | "low";
 
@@ -64,8 +64,12 @@ function scorePromptAgainstSession(
   prompt: string,
   record: ChatSessionRecord,
   activeSessionId: string | null,
+  extraRefs?: readonly string[],
 ): SessionRouteCandidate {
-  const scored = scorePromptAgainstSessionCore(prompt, record, { activeSessionId });
+  const scored = scorePromptAgainstSessionCore(prompt, record, {
+    activeSessionId,
+    ...(extraRefs && extraRefs.length > 0 ? { extraRefs } : {}),
+  });
   const forkMessageId = resolveForkMessageId(record);
   return {
     sessionId: record.head.id,
@@ -114,15 +118,19 @@ function pickAction(
  * Rank sessions for a composer prompt and decide stay / switch / branch.
  * Match failure → stay. High confidence → autoApply true (caller skips preview).
  */
+const MAX_ROUTE_ALTERNATIVES = 5;
+
 export function buildSessionRouteSuggestion(
   prompt: string,
   records: readonly ChatSessionRecord[],
   options: {
     activeSessionId?: string | null;
     autoApplyHighConfidence?: boolean;
+    extraRefs?: readonly string[];
   } = {},
 ): SessionRouteSuggestion {
   const trimmed = prompt.trim();
+  const extraRefs = (options.extraRefs ?? []).filter((ref) => ref.trim().length > 0);
   const activeSessionId = options.activeSessionId ?? null;
   const autoApplyHighConfidence = options.autoApplyHighConfidence !== false;
 
@@ -132,7 +140,7 @@ export function buildSessionRouteSuggestion(
   const fallbackId = activeRecord?.head.id ?? activeSessionId ?? "unknown";
   const fallbackTitle = activeRecord?.head.title?.trim() || fallbackId;
 
-  if (!trimmed) {
+  if (!trimmed && extraRefs.length === 0) {
     return {
       action: "stay",
       targetSessionId: fallbackId,
@@ -149,7 +157,9 @@ export function buildSessionRouteSuggestion(
 
   const candidates = records
     .filter((record) => !record.head.isArchived)
-    .map((record) => scorePromptAgainstSession(trimmed, record, activeSessionId))
+    .map((record) =>
+      scorePromptAgainstSession(trimmed, record, activeSessionId, extraRefs),
+    )
     .sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
 
   const best = candidates[0];
@@ -161,7 +171,7 @@ export function buildSessionRouteSuggestion(
       score: best?.score ?? 0,
       confidence: "low",
       reasons: best?.reasons?.length ? best.reasons : ["active_session"],
-      alternatives: candidates.slice(0, 3),
+      alternatives: candidates.slice(0, MAX_ROUTE_ALTERNATIVES),
       autoApply: false,
     };
   }
@@ -187,7 +197,7 @@ export function buildSessionRouteSuggestion(
     confidence,
     reasons: best.reasons,
     ...(best.forkMessageId ? { forkMessageId: best.forkMessageId } : {}),
-    alternatives: candidates.slice(0, 3),
+    alternatives: candidates.slice(0, MAX_ROUTE_ALTERNATIVES),
     autoApply,
   };
 }

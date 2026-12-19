@@ -34,8 +34,8 @@ Keep rationale under 120 characters. No markdown fences.`;
 
 const ROUTE_SYSTEM = `You review which existing chat session a developer prompt should go to.
 Return JSON only:
-{"decision":"confirm"|"reject"|"uncertain","confidence":"high"|"medium"|"low","rationale":"","routeAction":"stay"|"switch"|"branch","targetSessionId":"","forkMessageId":""}
-confirm applies your routeAction/targetSessionId.
+{"decision":"confirm"|"reject"|"uncertain","confidence":"high"|"medium"|"low","rationale":"","routeAction":"stay"|"switch"|"branch"|"new","targetSessionId":"","forkMessageId":""}
+confirm applies your routeAction/targetSessionId (use "new" only when clearly unrelated to all candidates and active session).
 reject means stay without switching.
 Keep rationale under 120 characters. No markdown fences.`;
 
@@ -53,23 +53,30 @@ async function completeJudge(
   systemPrompt: string,
   card: Record<string, unknown>,
   maxTokens: number,
+  options?: { signal?: AbortSignal; maxTotalDurationMs?: number },
 ): Promise<AffinityJudgeResult | null> {
   if (!deps.profile || deps.mode === "off") return null;
   if (deps.callsUsedToday >= AFFINITY_LLM_DAILY_BUDGET[deps.mode]) return null;
   try {
-    const response = await deps.gateway.complete(deps.profile, {
-      projectId: deps.projectId,
-      requestKind: "chat_title",
-      modelPreference: deps.profile.id,
-      systemPrompt,
-      input: { affinityCard: card },
-      redactionPolicy: "secrets_and_paths",
-      maxOutputTokens: maxTokens,
-      thinkingDepth: "off",
-    });
+    const response = await deps.gateway.complete(
+      deps.profile,
+      {
+        projectId: deps.projectId,
+        requestKind: "chat_title",
+        modelPreference: deps.profile.id,
+        systemPrompt,
+        input: { affinityCard: card },
+        redactionPolicy: "secrets_and_paths",
+        maxOutputTokens: maxTokens,
+        thinkingDepth: "off",
+      },
+      options,
+    );
     return parseAffinityJudgeOutput(response.output);
   } catch (error) {
-    console.error("[projectos] session affinity judge failed", error);
+    if (!options?.signal?.aborted) {
+      console.error("[projectos] session affinity judge failed", error);
+    }
     return null;
   }
 }
@@ -170,6 +177,7 @@ export async function judgeRouteSuggestion(
       suggestion.confidence,
       suggestion.score,
       secondScore,
+      suggestion.alternatives.length,
     )
   ) {
     return { judgment: null, calls: 0 };
@@ -189,29 +197,40 @@ export async function judgeRouteSuggestion(
     });
 
   const timeoutMs = AFFINITY_ROUTE_TIMEOUT_MS;
-  const work = completeJudge(
-    deps,
-    ROUTE_SYSTEM,
-    {
-      kind: "route",
-      prompt: prompt.trim().slice(0, 500),
-      l0: {
-        action: suggestion.action,
-        targetSessionId: suggestion.targetSessionId,
-        confidence: suggestion.confidence,
-        score: suggestion.score,
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const work = completeJudge(
+      deps,
+      ROUTE_SYSTEM,
+      {
+        kind: "route",
+        prompt: prompt.trim().slice(0, 500),
+        l0: {
+          action: suggestion.action,
+          targetSessionId: suggestion.targetSessionId,
+          confidence: suggestion.confidence,
+          score: suggestion.score,
+        },
+        alternatives,
       },
-      alternatives,
-    },
-    deps.mode === "accurate" ? 500 : 350,
-  );
+      deps.mode === "accurate" ? 500 : 350,
+      { signal: controller.signal, maxTotalDurationMs: timeoutMs },
+    );
 
-  const judgment = await Promise.race([
-    work,
-    new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), timeoutMs);
-    }),
-  ]);
+    const judgment = await Promise.race([
+      work,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          resolve(null);
+        }, timeoutMs);
+      }),
+    ]);
 
-  return { judgment, calls: 1 };
+    // Only charge daily budget when the judge actually completed and returned a parsed decision.
+    return { judgment, calls: judgment ? 1 : 0 };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
 }

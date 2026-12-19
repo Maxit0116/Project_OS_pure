@@ -107,6 +107,28 @@
   color: var(--tech-text-primary);
 }
 
+.action {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.action:hover {
+  background: var(--tech-bg-muted);
+}
+
+.action:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
 .dismiss {
   flex-shrink: 0;
   display: inline-flex;

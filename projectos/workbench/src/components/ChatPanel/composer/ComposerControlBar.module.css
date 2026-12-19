@@ -455,9 +455,23 @@
   max-width: 140px;
 }
 
+.routeChip:not(:disabled) {
+  border-color: color-mix(in srgb, var(--tech-accent) 45%, var(--tech-border-strong));
+  background: color-mix(in srgb, var(--tech-accent) 14%, var(--tech-bg-muted));
+  color: var(--tech-text-primary);
+}
+
+.routeChip:not(:disabled):hover {
+  border-color: var(--tech-accent);
+  background: color-mix(in srgb, var(--tech-accent) 22%, var(--tech-bg-muted));
+}
+
 .routeChip:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
+  border-color: var(--tech-border);
+  background: transparent;
+  color: var(--tech-text-muted);
 }
 
 .routeChipIcon {

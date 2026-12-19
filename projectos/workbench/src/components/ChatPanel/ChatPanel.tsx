@@ -37,7 +37,7 @@ import { mergeBaseWithSpoken } from './voice/mergeTranscript'
 import { useChatVoiceBackend } from './voice/useChatVoiceBackend'
 import { useLocalWhisperStatus } from './voice/useLocalWhisperStatus'
 import { useVoiceInput } from './voice/useVoiceInput'
-import PromptComposer from './composer/PromptComposer'
+import PromptComposer, { draftHasContent } from './composer/PromptComposer'
 import { setComposerText } from './composer/composerTokens'
 import AttachmentChips from './composer/AttachmentChips'
 import {
@@ -90,7 +90,7 @@ export default function ChatPanel() {
   const routeEnabled = useSessionRouteStore((s) => s.preferences.enabled)
   const routeMatching = useSessionRouteStore((s) => s.matching)
   const routePreview = useSessionRouteStore((s) => s.preview)
-  const routeFromPrompt = useSessionRouteStore((s) => s.routeFromPrompt)
+  const routeFromDraft = useSessionRouteStore((s) => s.routeFromDraft)
   const composerDraft = useWorkbenchStore((s) => s.composerDraft)
   const setComposerDraft = useWorkbenchStore((s) => s.setComposerDraft)
   const setChatInput = useWorkbenchStore((s) => s.setChatInput)
@@ -1010,7 +1010,16 @@ export default function ChatPanel() {
               }}
             />
           ) : null}
-          {routePreview ? <SessionRoutePreview suggestion={routePreview} /> : null}
+          {routePreview ? (
+            <SessionRoutePreview
+              suggestion={routePreview}
+              canSend={Boolean(composerDraft.text.trim()) && canSubmit}
+              onConfirmAndSend={() => {
+                const latestDraft = useWorkbenchStore.getState().composerDraft
+                if (latestDraft.text.trim()) void sendPrompt(latestDraft)
+              }}
+            />
+          ) : null}
           <PromptComposer
             draft={composerDraft}
             onDraftChange={setComposerDraft}
@@ -1039,13 +1048,22 @@ export default function ChatPanel() {
             }}
             routeVisible={routeEnabled}
             routeDisabled={
-              !composerDraft.text.trim() ||
+              !draftHasContent(composerDraft) ||
               refineLoading ||
               createAgentComposerActive
             }
             routeBusy={routeMatching}
+            routeTitle={
+              !draftHasContent(composerDraft)
+                ? ts('chat.sessionRoute.disabledEmpty')
+                : refineLoading
+                  ? ts('chat.sessionRoute.disabledRefining')
+                  : createAgentComposerActive
+                    ? ts('chat.sessionRoute.disabledCreateAgent')
+                    : ts('chat.sessionRoute.buttonTitle')
+            }
             onRoute={() => {
-              void routeFromPrompt(composerDraft.text)
+              void routeFromDraft(composerDraft)
             }}
             voice={{
               isRecording,

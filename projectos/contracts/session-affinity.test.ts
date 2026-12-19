@@ -115,6 +115,9 @@ describe("session affinity L1 gates + refine", () => {
     expect(shouldJudgeRouteSuggestion("balanced", "medium", 0.45, 0.4)).toBe(true);
     expect(shouldJudgeRouteSuggestion("balanced", "high", 0.7, 0.5)).toBe(false);
     expect(shouldJudgeRouteSuggestion("accurate", "high", 0.7, 0.5)).toBe(true);
+    expect(shouldJudgeRouteSuggestion("balanced", "low", 0.2, 0.1, 2)).toBe(false);
+    expect(shouldJudgeRouteSuggestion("accurate", "low", 0.2, 0.1, 2)).toBe(true);
+    expect(shouldJudgeRouteSuggestion("accurate", "low", 0.05, 0.0, 2)).toBe(false);
   });
 
   it("parses judge JSON and rejects bad payloads", () => {

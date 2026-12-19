@@ -30,7 +30,7 @@ export const AFFINITY_LLM_SWEEP_BUDGET: Record<AffinityMode, number> = {
   accurate: 40,
 };
 
-export const AFFINITY_ROUTE_TIMEOUT_MS = 600;
+export const AFFINITY_ROUTE_TIMEOUT_MS = 3500;
 
 /** Tidy fuzzy band around MIN_PAIR_SCORE (0.42) for balanced judging. */
 export const TIDY_BALANCED_SCORE_MIN = 0.42;
@@ -56,7 +56,7 @@ export const AffinityJudgeResultSchema = z.object({
     )
     .optional(),
   sweepAction: z.enum(["delete", "reorganize", "keep"]).optional(),
-  routeAction: z.enum(["stay", "switch", "branch"]).optional(),
+  routeAction: z.enum(["stay", "switch", "branch", "new"]).optional(),
   targetSessionId: z.string().min(1).optional(),
   forkMessageId: z.string().min(1).optional(),
 });
@@ -130,14 +130,20 @@ export function shouldJudgeSweepCandidate(
   return false;
 }
 
+const ROUTE_LOW_ACCURATE_FLOOR = 0.12;
+
 export function shouldJudgeRouteSuggestion(
   mode: AffinityMode,
   confidence: AffinityConfidence,
   bestScore: number,
   secondScore: number,
+  candidateCount = 1,
 ): boolean {
   if (mode === "off") return false;
-  if (confidence === "low") return false;
+  if (confidence === "low") {
+    // Allow accurate mode to review borderline low-confidence hits when candidates exist.
+    return mode === "accurate" && candidateCount > 0 && bestScore >= ROUTE_LOW_ACCURATE_FLOOR;
+  }
   const gap = bestScore - secondScore;
   if (mode === "accurate") {
     return confidence === "medium" || confidence === "high";

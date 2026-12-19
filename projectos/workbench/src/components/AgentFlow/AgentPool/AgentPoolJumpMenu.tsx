@@ -46,11 +46,11 @@ export default function AgentPoolJumpMenu({ task, open, onClose }: Props) {
         className={styles.jumpItem}
         onClick={() => {
           useChatSessionStore.getState().presentAgentFlow()
-          useWorkbenchStore.getState().setAgentFlowViewMode('graph')
+          useWorkbenchStore.getState().setAgentFlowViewMode('timeline')
           onClose()
         }}
       >
-        {ts('agentFlow.pool.jumpGraph')}
+        {ts('agentFlow.pool.jumpTimeline')}
       </button>
       <button
         type="button"

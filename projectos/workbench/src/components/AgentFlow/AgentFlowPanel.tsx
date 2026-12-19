@@ -16,7 +16,6 @@ import { useWorkbenchStore } from '../../state/workbenchStore'
 import { useI18n } from '../../i18n'
 import AgentFlowStepRow from './AgentFlowStepRow'
 import AgentFlowCorrectionRow from './AgentFlowCorrectionRow'
-import AgentFlowGraph from './AgentFlowGraph'
 import AgentFlowInspector from './AgentFlowInspector'
 import AgentActionRow from './AgentActionRow'
 import AskTraceView from './AskTraceView'
@@ -151,7 +150,6 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
 
   const viewTabs = [
     { id: 'timeline', label: ts('agentFlow.timeline') },
-    { id: 'graph', label: ts('agentFlow.graph') },
     { id: 'pool', label: ts('agentFlow.pool.tab') },
   ]
 
@@ -170,7 +168,7 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
       <TabBar
         tabs={viewTabs}
         activeId={agentFlowViewMode}
-        onChange={(id) => setAgentFlowViewMode(id as 'timeline' | 'graph' | 'pool')}
+        onChange={(id) => setAgentFlowViewMode(id as 'timeline' | 'pool')}
         size="sm"
       />
       <div className={styles.panelBody}>{body}</div>
@@ -363,7 +361,7 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
     />
   ) : null
 
-  const primaryColumn = agentFlowViewMode === 'timeline' ? (
+  const primaryColumn = (
     <div className={styles.timeline} ref={timelineRef}>
       {activityDetails}
       {timelineItems}
@@ -404,8 +402,6 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
         />
       )}
     </div>
-  ) : (
-    <AgentFlowGraph steps={steps} status={status} onSelectStep={setSelectedFlowStepId} />
   )
 
   const inspector = (

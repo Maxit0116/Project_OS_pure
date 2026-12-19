@@ -29,6 +29,8 @@ import ProductLabPanelBody from './ProductLabPanelBody'
 import styles from './LabDesktopPanel.module.css'
 
 interface Props {
+  /** True while Spatial Pin capture owns the overlay (never click-through). */
+  captureActive?: boolean
   /** StencilLibrary currently visually revealed — Lab must not expand at once. */
   stencilRevealed?: boolean
   /** Fired when Lab reveal changes (for Overlay mutual exclusion). */
@@ -45,6 +47,7 @@ function isLabDesktopSnapshot(value: unknown): value is LabDesktopSnapshot {
 }
 
 export default function LabDesktopPanel({
+  captureActive = false,
   stencilRevealed = false,
   onRevealChange,
 }: Props) {
@@ -55,6 +58,7 @@ export default function LabDesktopPanel({
   )
   const collapseTimerRef = useRef<number | null>(null)
   const panelRef = useRef(snapshot.panel)
+  const captureActiveRef = useRef(captureActive)
   const stencilRevealedRef = useRef(stencilRevealed)
   const capturePointerRef = useRef(false)
   const missStreakRef = useRef(0)
@@ -64,10 +68,16 @@ export default function LabDesktopPanel({
   }, [snapshot.panel])
 
   useEffect(() => {
+    captureActiveRef.current = captureActive
+    resetCaptureTracking()
+  }, [captureActive])
+
+  useEffect(() => {
     stencilRevealedRef.current = stencilRevealed
   }, [stencilRevealed])
 
   function setOverlayPointerCapture(capture: boolean) {
+    if (!capture && captureActiveRef.current) return
     if (capturePointerRef.current === capture) return
     capturePointerRef.current = capture
     if (capture) {
@@ -151,6 +161,9 @@ export default function LabDesktopPanel({
     if (!bridge) return
 
     const railDisp = bridge.onRailPresent?.((payload) => {
+      if (typeof payload.captureActive === 'boolean') {
+        captureActiveRef.current = payload.captureActive
+      }
       setRailActive(payload.active)
       resetCaptureTracking()
       if (payload.active) {
@@ -180,6 +193,7 @@ export default function LabDesktopPanel({
     })
 
     const endedDisp = bridge.onCaptureEnded?.(() => {
+      captureActiveRef.current = false
       resetCaptureTracking()
       setOverlayPointerCapture(false)
     })
@@ -202,8 +216,9 @@ export default function LabDesktopPanel({
 
   // Forwarded mousemove hit-testing: panel consumes events only when the
   // cursor is over the edge/drawer; otherwise desktop apps stay clickable.
+  // Paused during Spatial Pin capture, which owns the full overlay surface.
   useEffect(() => {
-    if (!railActive) return
+    if (!railActive || captureActive) return
 
     const onMove = (event: MouseEvent) => {
       syncPointerCaptureFromPoint(event.clientX, event.clientY)
@@ -213,7 +228,7 @@ export default function LabDesktopPanel({
     return () => {
       window.removeEventListener('mousemove', onMove)
     }
-  }, [railActive])
+  }, [railActive, captureActive])
 
   useEffect(() => {
     if (!railActive) return
@@ -223,7 +238,9 @@ export default function LabDesktopPanel({
         publishPanel(next)
         sendCommand({ type: 'noteStencilExpanded' })
       }
-      setOverlayPointerCapture(false)
+      if (!captureActive) {
+        setOverlayPointerCapture(false)
+      }
       return
     }
     const next = noteStencilCollapsed(panelRef.current)
@@ -231,7 +248,7 @@ export default function LabDesktopPanel({
       publishPanel(next)
       sendCommand({ type: 'noteStencilCollapsed' })
     }
-  }, [stencilRevealed, railActive])
+  }, [stencilRevealed, railActive, captureActive])
 
   const revealed = isLabDesktopRevealed(snapshot.panel)
 

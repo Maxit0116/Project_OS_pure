@@ -306,7 +306,7 @@ export type MapLayerMode = 'architecture' | 'story'
 export type StoryViewLevel = 'overview' | 'features' | 'steps'
 export type RightPanelTab = 'chat' | 'harness'
 export type CodeSubTab = 'editor' | 'diff'
-export type AgentFlowViewMode = 'timeline' | 'graph' | 'pool'
+export type AgentFlowViewMode = 'timeline' | 'pool'
 export type TreeViewMode = 'semantic' | 'directory'
 
 export interface DirectoryListing {
@@ -891,6 +891,7 @@ export interface WorkbenchState {
     autoDismiss?: number
     /** When true, do not mirror into Notification Center history (dev samples). */
     skipNotificationCenter?: boolean
+    action?: { label: string; onClick: () => void }
   }) => void
   dismissToast: (id: string) => void
   /** Pause toast auto-dismiss while hovered (Mac banner behavior). */
@@ -2506,9 +2507,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({ resolvedTheme })
   },
 
-  pushToast: ({ type, message, autoDismiss = 5000, skipNotificationCenter = false }) => {
+  pushToast: ({ type, message, autoDismiss = 5000, skipNotificationCenter = false, action }) => {
     const id = toastId()
-    set((s) => ({ toasts: [...s.toasts, { id, type, message }] }))
+    set((s) => ({ toasts: [...s.toasts, { id, type, message, ...(action ? { action } : {}) }] }))
     // Keep toast ephemeral in the corner; durable copy goes straight to Notification Center.
     if (
       !skipNotificationCenter &&

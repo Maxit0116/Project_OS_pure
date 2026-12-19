@@ -222,6 +222,10 @@ export default function StencilLibrary({
     ? stencilMapsToRepoBadge(previewItem.id, repoDesignSystem)
     : undefined
 
+  function stopSurfaceEvent(event: { stopPropagation: () => void }) {
+    event.stopPropagation()
+  }
+
   return (
     <div
       ref={rootRef}
@@ -234,7 +238,12 @@ export default function StencilLibrary({
         title={strings.edgeHint}
         onPointerEnter={openFromEdge}
         onPointerLeave={scheduleCollapse}
-        onPointerDown={(event) => event.stopPropagation()}
+        onPointerDown={stopSurfaceEvent}
+        onMouseDown={stopSurfaceEvent}
+        onClick={stopSurfaceEvent}
+        onDoubleClick={stopSurfaceEvent}
+        onWheel={stopSurfaceEvent}
+        onContextMenu={stopSurfaceEvent}
       >
         <span className={styles.edgeGrip} />
       </div>
@@ -245,7 +254,12 @@ export default function StencilLibrary({
         aria-hidden={!revealed}
         onPointerEnter={openFromEdge}
         onPointerLeave={scheduleCollapse}
-        onPointerDown={(event) => event.stopPropagation()}
+        onPointerDown={stopSurfaceEvent}
+        onMouseDown={stopSurfaceEvent}
+        onClick={stopSurfaceEvent}
+        onDoubleClick={stopSurfaceEvent}
+        onWheel={stopSurfaceEvent}
+        onContextMenu={stopSurfaceEvent}
       >
         <header className={styles.header}>
           <div className={styles.titleBlock}>
@@ -327,7 +341,12 @@ export default function StencilLibrary({
           style={{ top: previewTop }}
           onPointerEnter={handlePreviewEnter}
           onPointerLeave={handlePreviewLeave}
-          onPointerDown={(event) => event.stopPropagation()}
+          onPointerDown={stopSurfaceEvent}
+          onMouseDown={stopSurfaceEvent}
+          onClick={stopSurfaceEvent}
+          onDoubleClick={stopSurfaceEvent}
+          onWheel={stopSurfaceEvent}
+          onContextMenu={stopSurfaceEvent}
         >
           <StencilPreviewVisual
             stencilId={previewItem.id}

@@ -1,14 +1,21 @@
 import { useEffect, useState } from 'react'
-import type { SessionRouteAction, SessionRouteSuggestion } from '@contracts/index'
+import { Sparkles } from 'lucide-react'
+import type { SessionRouteAction, SessionRouteSuggestionWithLlm } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useSessionRouteStore } from '../../state/sessionRouteStore'
 import styles from './SessionRoutePreview.module.css'
 
 interface Props {
-  suggestion: SessionRouteSuggestion
+  suggestion: SessionRouteSuggestionWithLlm
+  canSend?: boolean
+  onConfirmAndSend?: () => void
 }
 
-export default function SessionRoutePreview({ suggestion }: Props) {
+export default function SessionRoutePreview({
+  suggestion,
+  canSend = false,
+  onConfirmAndSend,
+}: Props) {
   const { ts } = useI18n()
   const clearPreview = useSessionRouteStore((s) => s.clearPreview)
   const applyActionOverride = useSessionRouteStore((s) => s.applyActionOverride)
@@ -24,6 +31,16 @@ export default function SessionRoutePreview({ suggestion }: Props) {
     suggestion.alternatives.find((item) => item.sessionId === targetId) ??
     suggestion.alternatives[0]
 
+  const isLlmReviewed = suggestion.llmSource === 'llm'
+  const showSessionPicker = action !== 'new' && suggestion.alternatives.length > 0
+
+  const handleConfirm = async (andSend: boolean) => {
+    const ok = await applyActionOverride(suggestion, action, targetId)
+    if (ok && andSend) {
+      onConfirmAndSend?.()
+    }
+  }
+
   return (
     <div className={styles.card} role="status" aria-live="polite">
       <div className={styles.header}>
@@ -31,9 +48,22 @@ export default function SessionRoutePreview({ suggestion }: Props) {
         <span className={styles.confidence}>
           {ts(`chat.sessionRoute.confidence.${suggestion.confidence}`)}
         </span>
+        {isLlmReviewed ? (
+          <span className={styles.llmBadge}>
+            <Sparkles size={10} strokeWidth={2} aria-hidden />
+            {ts('chat.sessionGraph.affinity.llmConfirmed')}
+          </span>
+        ) : null}
       </div>
-      <div className={styles.title}>{selected?.title ?? suggestion.title}</div>
-      {suggestion.workspaceTitle ? (
+      <div className={styles.title}>
+        {action === 'new'
+          ? ts('chat.sessionRoute.action.new')
+          : (selected?.title ?? suggestion.title)}
+      </div>
+      {suggestion.llmRationale ? (
+        <p className={styles.rationale}>{suggestion.llmRationale}</p>
+      ) : null}
+      {action !== 'new' && suggestion.workspaceTitle ? (
         <div className={styles.reasons}>
           <span className={styles.chip}>
             {ts('chat.sessionRoute.workspace', { title: suggestion.workspaceTitle })}
@@ -47,7 +77,7 @@ export default function SessionRoutePreview({ suggestion }: Props) {
           </span>
         ))}
       </div>
-      {suggestion.alternatives.length > 0 ? (
+      {showSessionPicker ? (
         <label className={styles.altLabel}>
           <span>{ts('chat.sessionRoute.pickAlternative')}</span>
           <select
@@ -73,6 +103,7 @@ export default function SessionRoutePreview({ suggestion }: Props) {
           <option value="stay">{ts('chat.sessionRoute.action.stay')}</option>
           <option value="switch">{ts('chat.sessionRoute.action.switch')}</option>
           <option value="branch">{ts('chat.sessionRoute.action.branch')}</option>
+          <option value="new">{ts('chat.sessionRoute.action.new')}</option>
         </select>
       </label>
       <div className={styles.actions}>
@@ -81,11 +112,20 @@ export default function SessionRoutePreview({ suggestion }: Props) {
         </button>
         <button
           type="button"
-          className={styles.primary}
-          onClick={() => void applyActionOverride(suggestion, action, targetId)}
+          className={canSend && onConfirmAndSend ? styles.secondary : styles.primary}
+          onClick={() => void handleConfirm(false)}
         >
           {ts('chat.sessionRoute.confirm')}
         </button>
+        {canSend && onConfirmAndSend ? (
+          <button
+            type="button"
+            className={styles.primary}
+            onClick={() => void handleConfirm(true)}
+          >
+            {ts('chat.sessionRoute.confirmAndSend')}
+          </button>
+        ) : null}
       </div>
       <p className={styles.hint}>{ts('chat.sessionRoute.sendHint')}</p>
     </div>

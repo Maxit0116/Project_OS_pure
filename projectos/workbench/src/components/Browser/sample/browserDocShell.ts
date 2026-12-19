@@ -67,9 +67,20 @@ export const BROWSER_DOC_SHELL_CSS = `
     border-radius: 4px;
     color: var(--muted);
     font-size: 12px;
+    transition: background 150ms ease-out, color 150ms ease-out;
   }
   .toc a:hover { background: var(--paper-3); color: var(--ink); text-decoration: none; }
+  .toc a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .toc a.active,
+  .toc a[aria-current="location"] {
+    background: var(--paper-3);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: inset 2px 0 0 var(--accent);
+  }
   .toc a.sub { padding-left: 16px; font-size: 11px; color: var(--soft); }
+  .toc a.sub.active,
+  .toc a.sub[aria-current="location"] { color: var(--ink); }
   .main { padding: 28px 36px 64px; max-width: 880px; }
   .hero {
     display: flex;
@@ -267,12 +278,19 @@ export const BROWSER_DOC_SHELL_CSS = `
     line-height: 1.45;
     overflow: auto;
   }
+  section[id], h2[id], h3[id], h4[id] {
+    scroll-margin-top: 24px;
+  }
   .footer-note {
     margin-top: 40px;
     padding-top: 16px;
     border-top: 1px solid var(--rule);
     font-size: 12px;
     color: var(--soft);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    .toc a { transition: none; }
   }
 `
 

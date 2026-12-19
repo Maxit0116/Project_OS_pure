@@ -7,10 +7,16 @@ import styles from './Toast.module.css'
 
 export type ToastType = 'success' | 'info' | 'warning' | 'error'
 
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
 export interface ToastItem {
   id: string
   type: ToastType
   message: string
+  action?: ToastAction
 }
 
 interface Props {
@@ -105,6 +111,19 @@ export default function Toast({ toast, onDismiss }: Props) {
     >
       <IconComponent className={styles.icon} size={14} strokeWidth={1.75} aria-hidden />
       <span className={styles.message}>{toast.message}</span>
+      {toast.action ? (
+        <button
+          type="button"
+          className={styles.action}
+          data-no-swipe
+          onClick={() => {
+            toast.action?.onClick()
+            animateDismiss()
+          }}
+        >
+          {toast.action.label}
+        </button>
+      ) : null}
       <div className={styles.pressureHint} aria-hidden style={{ opacity: pressureHintOpacity }}>
         <ChevronRight size={12} strokeWidth={2} />
       </div>

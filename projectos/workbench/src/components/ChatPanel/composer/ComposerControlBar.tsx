@@ -45,6 +45,7 @@ interface ComposerControlBarProps {
   routeVisible?: boolean
   routeDisabled?: boolean
   routeBusy?: boolean
+  routeTitle?: string
   onRoute?: () => void
 }
 
@@ -61,6 +62,7 @@ export default function ComposerControlBar({
   routeVisible = false,
   routeDisabled = true,
   routeBusy = false,
+  routeTitle,
   onRoute,
 }: ComposerControlBarProps) {
   const settings = useWorkbenchStore((s) => s.settings)
@@ -191,11 +193,17 @@ export default function ComposerControlBar({
 
         {routeVisible ? (
           <Chip
-            active
+            active={!routeDisabled && !routeBusy && !modelSelectionPending && Boolean(onRoute)}
             className={styles.routeChip}
             disabled={routeDisabled || routeBusy || modelSelectionPending || !onRoute}
             aria-label={ts('chat.sessionRoute.button')}
-            title={ts('chat.sessionRoute.buttonTitle')}
+            title={
+              routeBusy
+                ? ts('chat.sessionRoute.matching')
+                : modelSelectionPending
+                  ? ts('chat.sessionRoute.disabledModelPending')
+                  : (routeTitle ?? ts('chat.sessionRoute.buttonTitle'))
+            }
             onClick={() => onRoute?.()}
           >
             <span className={styles.chipMode}>

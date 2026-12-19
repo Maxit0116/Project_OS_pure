@@ -11,10 +11,16 @@ import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
 import {
+  DIAGRAM_MAX_ZOOM,
+  DIAGRAM_MIN_ZOOM,
   applyEdgeRubberBand,
+  clampDiagramZoom,
   collectMountedWindowIds,
+  computeAnchoredScroll,
+  computeWheelZoom,
   continuousTrackTranslatePx,
   isHorizontalGesture,
+  isPinchZoomWheel,
   resolveDiagramNeighbors,
   shouldCommitPagerSwipe,
 } from './diagramStageSwipe'
@@ -34,8 +40,29 @@ type DragSession = {
   axis: 'undecided' | 'horizontal' | 'vertical'
 }
 
-const MIN_ZOOM = 0.5
-const MAX_ZOOM = 2
+interface GestureEventLike extends Event {
+  scale: number
+  clientX?: number
+  clientY?: number
+}
+
+interface ZoomAnchor {
+  x: number
+  y: number
+}
+
+interface PendingZoomAnchor {
+  pageId: string
+  prevZoom: number
+  nextZoom: number
+  anchorX: number
+  anchorY: number
+  prevScrollLeft: number
+  prevScrollTop: number
+}
+
+const MIN_ZOOM = DIAGRAM_MIN_ZOOM
+const MAX_ZOOM = DIAGRAM_MAX_ZOOM
 const ZOOM_STEP = 0.25
 /** Crisp magnetic pull curve (fast attraction, subtle tactile settle, no cartoon bounce). */
 const TRACK_COMMIT_EASING = 'cubic-bezier(0.2, 0.94, 0.24, 1)'
@@ -51,7 +78,7 @@ function prefersReducedMotion(): boolean {
 }
 
 function clampZoom(value: number): number {
-  return Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value)) * 100) / 100
+  return Math.round(clampDiagramZoom(value, MIN_ZOOM, MAX_ZOOM) * 100) / 100
 }
 
 function isInteractiveDiagramHtml(html: string | null | undefined): boolean {
@@ -169,14 +196,16 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
 
   const [zoom, setZoom] = useState(1)
   const [animating, setAnimating] = useState(false)
+  const zoomRef = useRef(1)
+  const pendingZoomAnchorRef = useRef<PendingZoomAnchor | null>(null)
+  const gestureStartZoomRef = useRef<number | null>(null)
 
   const neighbors = resolveDiagramNeighbors(orderedDiagramIds, currentArtifactId)
   const activeIndex = neighbors.index >= 0 ? neighbors.index : 0
   const hasPrev = neighbors.prevId != null
   const hasNext = neighbors.nextId != null
-  const canPage = Boolean(
-    currentArtifactId && currentHtml && (hasPrev || hasNext) && !busy && !ensuring,
-  )
+  const canZoom = Boolean(currentArtifactId && currentHtml && !busy && !ensuring)
+  const canPage = Boolean(canZoom && (hasPrev || hasNext))
 
   const mountedPages = useMemo(() => {
     const windowPages = collectMountedWindowIds(orderedDiagramIds, neighbors.index, 1)
@@ -309,6 +338,9 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
 
   // Keep track aligned when selection changes externally (rail click, folder switch).
   useLayoutEffect(() => {
+    zoomRef.current = 1
+    pendingZoomAnchorRef.current = null
+    gestureStartZoomRef.current = null
     setZoom(1)
     if (committedTargetIdRef.current && committedTargetIdRef.current === currentArtifactId) {
       // Track is already smoothly animating to this target index; do not interrupt it.
@@ -332,7 +364,31 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
     }
   }, [activeIndex, applyTrackTransform, cancelPendingTransition, currentArtifactId, setPagingDom])
 
+  useLayoutEffect(() => {
+    const pending = pendingZoomAnchorRef.current
+    pendingZoomAnchorRef.current = null
+    if (!pending) return
+    const page = pageNodesRef.current.get(pending.pageId)
+    if (!page) return
+    page.scrollLeft = computeAnchoredScroll(
+      pending.prevScrollLeft,
+      pending.anchorX,
+      pending.prevZoom,
+      pending.nextZoom,
+    )
+    page.scrollTop = computeAnchoredScroll(
+      pending.prevScrollTop,
+      pending.anchorY,
+      pending.prevZoom,
+      pending.nextZoom,
+    )
+  }, [zoom])
+
   // Prefetch adjacent sibling diagrams so they stay mounted and warm offscreen.
+  useEffect(() => {
+    if (!canZoom) gestureStartZoomRef.current = null
+  }, [canZoom])
+
   useEffect(() => {
     if (!canPage) return
     if (neighbors.prevId) void warmupArtifact(neighbors.prevId)
@@ -530,17 +586,157 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
     ],
   )
 
-  const handleHorizontalWheelRef = useRef(handleHorizontalWheel)
-  handleHorizontalWheelRef.current = handleHorizontalWheel
+  const commitZoom = useCallback(
+    (nextRaw: number, anchor?: ZoomAnchor) => {
+      const prevZoom = zoomRef.current
+      const nextZoom = clampDiagramZoom(nextRaw, MIN_ZOOM, MAX_ZOOM)
+      if (Math.abs(nextZoom - prevZoom) < 0.0001) return
+      if (currentArtifactId) {
+        const page = pageNodesRef.current.get(currentArtifactId)
+        if (page) {
+          const ax = anchor?.x ?? page.clientWidth / 2
+          const ay = anchor?.y ?? page.clientHeight / 2
+          const existing = pendingZoomAnchorRef.current
+          if (existing && existing.pageId === currentArtifactId) {
+            if (Math.abs(nextZoom - existing.prevZoom) < 0.0001) {
+              pendingZoomAnchorRef.current = null
+            } else {
+              existing.nextZoom = nextZoom
+              existing.anchorX = ax
+              existing.anchorY = ay
+            }
+          } else {
+            pendingZoomAnchorRef.current = {
+              pageId: currentArtifactId,
+              prevZoom,
+              nextZoom,
+              anchorX: ax,
+              anchorY: ay,
+              prevScrollLeft: page.scrollLeft,
+              prevScrollTop: page.scrollTop,
+            }
+          }
+        }
+      }
+      zoomRef.current = nextZoom
+      setZoom(nextZoom)
+    },
+    [currentArtifactId],
+  )
+
+  const resolveZoomAnchor = useCallback(
+    (
+      clientX: number | undefined,
+      clientY: number | undefined,
+      sourceIframe?: HTMLIFrameElement | null,
+    ): ZoomAnchor | undefined => {
+      if (clientX == null || clientY == null || !currentArtifactId) return undefined
+      const page = pageNodesRef.current.get(currentArtifactId)
+      if (!page) return undefined
+      const pageRect = page.getBoundingClientRect()
+      if (sourceIframe) {
+        const iframeRect = sourceIframe.getBoundingClientRect()
+        return {
+          x: iframeRect.left - pageRect.left + clientX * zoomRef.current,
+          y: iframeRect.top - pageRect.top + clientY * zoomRef.current,
+        }
+      }
+      return {
+        x: clientX - pageRect.left,
+        y: clientY - pageRect.top,
+      }
+    },
+    [currentArtifactId],
+  )
+
+  const handleWheel = useCallback(
+    (
+      event: WheelEvent,
+      scrollContainer?: HTMLElement | null,
+      sourceIframe?: HTMLIFrameElement | null,
+    ) => {
+      if (isPinchZoomWheel(event)) {
+        if (!canZoom) return
+        event.preventDefault()
+        if (animatingRef.current || gestureStartZoomRef.current != null) return
+        const nextZoom = computeWheelZoom(
+          zoomRef.current,
+          event.deltaY,
+          event.deltaMode,
+          MIN_ZOOM,
+          MAX_ZOOM,
+        )
+        commitZoom(nextZoom, resolveZoomAnchor(event.clientX, event.clientY, sourceIframe))
+        return
+      }
+      handleHorizontalWheel(event, scrollContainer)
+    },
+    [canZoom, commitZoom, handleHorizontalWheel, resolveZoomAnchor],
+  )
+
+  const handleGestureStart = useCallback(
+    (event: Event) => {
+      if (!canZoom) return
+      event.preventDefault()
+      gestureStartZoomRef.current = zoomRef.current
+    },
+    [canZoom],
+  )
+
+  const handleGestureChange = useCallback(
+    (event: Event, sourceIframe?: HTMLIFrameElement | null) => {
+      if (!canZoom) return
+      event.preventDefault()
+      const gesture = event as GestureEventLike
+      const startZoom = gestureStartZoomRef.current ?? zoomRef.current
+      gestureStartZoomRef.current = startZoom
+      if (animatingRef.current || !Number.isFinite(gesture.scale)) return
+      commitZoom(
+        startZoom * gesture.scale,
+        resolveZoomAnchor(gesture.clientX, gesture.clientY, sourceIframe),
+      )
+    },
+    [canZoom, commitZoom, resolveZoomAnchor],
+  )
+
+  const handleGestureEnd = useCallback(() => {
+    gestureStartZoomRef.current = null
+  }, [])
+
+  const handleWheelRef = useRef(handleWheel)
+  handleWheelRef.current = handleWheel
+  const handleGestureStartRef = useRef(handleGestureStart)
+  handleGestureStartRef.current = handleGestureStart
+  const handleGestureChangeRef = useRef(handleGestureChange)
+  handleGestureChangeRef.current = handleGestureChange
+  const handleGestureEndRef = useRef(handleGestureEnd)
+  handleGestureEndRef.current = handleGestureEnd
 
   useEffect(() => {
     const node = viewportRef.current
     if (!node) return undefined
     const onWheelNative = (event: WheelEvent) => {
-      handleHorizontalWheelRef.current(event)
+      handleWheelRef.current(event)
+    }
+    const onGestureStart = (event: Event) => {
+      handleGestureStartRef.current(event)
+    }
+    const onGestureChange = (event: Event) => {
+      handleGestureChangeRef.current(event)
+    }
+    const onGestureEnd = () => {
+      handleGestureEndRef.current()
     }
     node.addEventListener('wheel', onWheelNative, { passive: false })
-    return () => node.removeEventListener('wheel', onWheelNative)
+    node.addEventListener('gesturestart', onGestureStart, { passive: false })
+    node.addEventListener('gesturechange', onGestureChange, { passive: false })
+    node.addEventListener('gestureend', onGestureEnd)
+    return () => {
+      node.removeEventListener('wheel', onWheelNative)
+      node.removeEventListener('gesturestart', onGestureStart)
+      node.removeEventListener('gesturechange', onGestureChange)
+      node.removeEventListener('gestureend', onGestureEnd)
+    }
   }, [])
 
   const registerIframe = useCallback((id: string, node: HTMLIFrameElement | null) => {
@@ -564,12 +760,27 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
     try {
       const onIframeWheel = (event: WheelEvent) => {
         const docEl = win.document.scrollingElement as HTMLElement | null
-        handleHorizontalWheelRef.current(event, docEl)
+        handleWheelRef.current(event, docEl, iframe)
+      }
+      const onIframeGestureStart = (event: Event) => {
+        handleGestureStartRef.current(event)
+      }
+      const onIframeGestureChange = (event: Event) => {
+        handleGestureChangeRef.current(event, iframe)
+      }
+      const onIframeGestureEnd = () => {
+        handleGestureEndRef.current()
       }
       win.addEventListener('wheel', onIframeWheel, { passive: false })
+      win.addEventListener('gesturestart', onIframeGestureStart, { passive: false })
+      win.addEventListener('gesturechange', onIframeGestureChange, { passive: false })
+      win.addEventListener('gestureend', onIframeGestureEnd)
       iframeWheelCleanupsRef.current.set(id, () => {
         try {
           win.removeEventListener('wheel', onIframeWheel)
+          win.removeEventListener('gesturestart', onIframeGestureStart)
+          win.removeEventListener('gesturechange', onIframeGestureChange)
+          win.removeEventListener('gestureend', onIframeGestureEnd)
         } catch {
           // ignore
         }
@@ -582,7 +793,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
   const fitZoom = useCallback(() => {
     const width = viewportWidthRef.current
     if (!width || !currentArtifactId) {
-      setZoom(1)
+      commitZoom(1)
       return
     }
     const iframe = iframeNodesRef.current.get(currentArtifactId)
@@ -592,14 +803,14 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
       const parts = vb?.trim().split(/[\s,]+/).map(Number)
       const intrinsicWidth = parts && parts.length === 4 && parts[2]! > 0 ? parts[2]! + 64 : 0
       if (intrinsicWidth > 0) {
-        setZoom(clampZoom(Math.min(1, (width - 32) / intrinsicWidth)))
+        commitZoom(clampZoom(Math.min(1, (width - 32) / intrinsicWidth)))
         return
       }
     } catch {
       // ignore
     }
-    setZoom(1)
-  }, [currentArtifactId])
+    commitZoom(1)
+  }, [commitZoom, currentArtifactId])
 
   useEffect(() => {
     if (!canPage) return undefined
@@ -767,7 +978,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
             className={styles.zoomBtn}
             aria-label={ts('chat.diagramGraph.zoomOut')}
             disabled={zoom <= MIN_ZOOM}
-            onClick={() => setZoom((z) => clampZoom(z - ZOOM_STEP))}
+            onClick={() => commitZoom(clampZoom(zoomRef.current - ZOOM_STEP))}
           >
             <Minus size={13} strokeWidth={2} aria-hidden />
           </button>
@@ -775,7 +986,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
             type="button"
             className={styles.zoomReadout}
             aria-label={ts('chat.diagramGraph.zoomReset')}
-            onClick={() => setZoom(1)}
+            onClick={() => commitZoom(1)}
           >
             {Math.round(zoom * 100)}%
           </button>
@@ -784,7 +995,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
             className={styles.zoomBtn}
             aria-label={ts('chat.diagramGraph.zoomIn')}
             disabled={zoom >= MAX_ZOOM}
-            onClick={() => setZoom((z) => clampZoom(z + ZOOM_STEP))}
+            onClick={() => commitZoom(clampZoom(zoomRef.current + ZOOM_STEP))}
           >
             <Plus size={13} strokeWidth={2} aria-hidden />
           </button>

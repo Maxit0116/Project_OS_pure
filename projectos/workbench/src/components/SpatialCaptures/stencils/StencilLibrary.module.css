@@ -20,6 +20,7 @@
   justify-content: center;
   cursor: pointer;
   pointer-events: auto;
+  -webkit-app-region: no-drag;
 }
 
 .edgeGrip {
@@ -60,6 +61,8 @@
   box-shadow: var(--tech-shadow-md);
   transform: translate3d(calc(100% + var(--stencil-edge, 18px)), 0, 0);
   pointer-events: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
   will-change: transform;
   backface-visibility: hidden;
   transition: transform 320ms var(--stencil-drawer-ease);
@@ -84,6 +87,7 @@
   background: var(--tech-bg-elevated);
   box-shadow: var(--tech-shadow-md);
   pointer-events: auto;
+  -webkit-app-region: no-drag;
   transform: translate3d(0, 0, 0);
   will-change: transform, opacity;
   animation: stencilPreviewIn 180ms var(--stencil-drawer-ease);
@@ -328,7 +332,7 @@
   background: transparent;
   color: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: grab;
 }
 
 .row:hover {
@@ -338,6 +342,7 @@
 .rowArmed {
   border-color: var(--tech-accent);
   background: color-mix(in srgb, var(--tech-accent) 12%, transparent);
+  cursor: grabbing;
 }
 
 .row:focus-visible {

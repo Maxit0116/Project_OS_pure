@@ -70,4 +70,19 @@ describe('lab rail must not resurrect soft-hidden Spatial Pin chrome', () => {
     expect(presentBody).toContain('sendRailPresent')
     expect(source).toContain('captureActive: active ? spatialPinCaptureActive')
   })
+
+  it('setOverlayIgnoreMouseEvents never enables click-through while capture is active', () => {
+    const source = readFileSync(
+      join(__dirname, 'createOverlayWindow.ts'),
+      'utf8',
+    )
+    const fn = source.slice(
+      source.indexOf('export function setOverlayIgnoreMouseEvents'),
+    )
+    const body = fn.slice(0, fn.indexOf('function emitBeginCapture'))
+    const guardIdx = body.indexOf('if (spatialPinCaptureActive)')
+    const ignoreTrueIdx = body.indexOf('win.setIgnoreMouseEvents(true')
+    expect(guardIdx).toBeGreaterThanOrEqual(0)
+    expect(ignoreTrueIdx).toBeGreaterThan(guardIdx)
+  })
 })

@@ -58,6 +58,7 @@ interface PromptComposerProps {
   routeVisible?: boolean
   routeDisabled?: boolean
   routeBusy?: boolean
+  routeTitle?: string
   onRoute?: () => void
 }
 
@@ -79,6 +80,7 @@ export default function PromptComposer({
   routeVisible = false,
   routeDisabled = true,
   routeBusy = false,
+  routeTitle,
   onRoute,
 }: PromptComposerProps) {
   const { ts } = useI18n()
@@ -285,6 +287,7 @@ export default function PromptComposer({
           routeVisible={routeVisible}
           routeDisabled={routeDisabled}
           routeBusy={routeBusy}
+          routeTitle={routeTitle}
           onRoute={onRoute}
         />
       </div>

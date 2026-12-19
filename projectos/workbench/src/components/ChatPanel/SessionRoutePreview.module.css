@@ -34,10 +34,32 @@
   color: var(--tech-text-secondary);
 }
 
+.llmBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: auto;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+}
+
 .title {
   font-size: var(--font-size-sm);
   font-weight: 600;
   color: var(--tech-text-primary);
+}
+
+.rationale {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--tech-text-secondary);
 }
 
 .reasons {

@@ -13,14 +13,26 @@ export const AFFINITY_CORE_REASONS = [
 ] as const;
 export type AffinityCoreReason = (typeof AFFINITY_CORE_REASONS)[number];
 
-export const TOKEN_RE = /[a-zA-Z0-9_\u4e00-\u9fff./-]{2,}/gu;
+export const TOKEN_RE = /[a-zA-Z0-9_./-]{2,}|[\u4e00-\u9fff]{2,}/gu;
 export const PATH_RE = /\b[\w./-]+\.(?:ts|tsx|js|jsx|py|go|rs|css|json|md)\b/gu;
+const CJK_ONLY_RE = /^[\u4e00-\u9fff]+$/u;
 
 export function tokenizeAffinityText(text: string): Set<string> {
   const out = new Set<string>();
   for (const match of text.toLowerCase().matchAll(TOKEN_RE)) {
     const token = match[0]?.replace(/^\/+|\/+$/gu, "") ?? "";
-    if (token.length >= 2) out.add(token);
+    if (token.length < 2) continue;
+    if (CJK_ONLY_RE.test(token)) {
+      if (token.length === 2) {
+        out.add(token);
+      } else {
+        for (let i = 0; i < token.length - 1; i += 1) {
+          out.add(token.slice(i, i + 2));
+        }
+      }
+    } else {
+      out.add(token);
+    }
   }
   return out;
 }
@@ -69,10 +81,36 @@ export function buildSessionRefSet(record: ChatSessionRecord): Set<string> {
   return refs;
 }
 
-export function buildPromptRefSet(prompt: string): Set<string> {
+/**
+ * Asymmetric similarity blending Jaccard and smoothed containment so long
+ * prompts with conversational phrasing do not dilute short session titles.
+ */
+function promptTargetSimilarity(promptTokens: Set<string>, targetTokens: Set<string>): number {
+  if (promptTokens.size === 0 || targetTokens.size === 0) return 0;
+  let inter = 0;
+  for (const token of promptTokens) if (targetTokens.has(token)) inter += 1;
+  if (inter === 0) return 0;
+  const union = promptTokens.size + targetTokens.size - inter;
+  const jaccard = union === 0 ? 0 : inter / union;
+  const containment = inter / (Math.min(promptTokens.size, targetTokens.size) + 0.5);
+  return 0.45 * jaccard + 0.55 * containment;
+}
+
+export function buildPromptRefSet(
+  prompt: string,
+  extraRefs: readonly string[] = [],
+): Set<string> {
   const refs = new Set<string>();
   for (const match of prompt.matchAll(PATH_RE)) {
     refs.add(match[0]!.toLowerCase());
+  }
+  for (const raw of extraRefs) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    for (const token of tokenizeAffinityText(trimmed)) refs.add(token);
+    for (const match of trimmed.matchAll(PATH_RE)) {
+      refs.add(match[0]!.toLowerCase());
+    }
   }
   return refs;
 }
@@ -160,12 +198,12 @@ const CONTINUATION_CUE =
 export function scorePromptAgainstSessionCore(
   prompt: string,
   record: ChatSessionRecord,
-  options: { activeSessionId?: string | null } = {},
+  options: { activeSessionId?: string | null; extraRefs?: readonly string[] } = {},
 ): AffinityPromptScore {
   const reasons: AffinityPromptScore["reasons"] = [];
   let score = 0;
   const promptTokens = tokenizeAffinityText(prompt);
-  const promptRefs = buildPromptRefSet(prompt);
+  const promptRefs = buildPromptRefSet(prompt, options.extraRefs);
 
   const responsibility = (
     record.head.responsibility ??
@@ -173,7 +211,7 @@ export function scorePromptAgainstSessionCore(
     ""
   ).trim();
   if (responsibility) {
-    const sim = jaccardAffinity(promptTokens, tokenizeAffinityText(responsibility));
+    const sim = promptTargetSimilarity(promptTokens, tokenizeAffinityText(responsibility));
     if (sim >= 0.25) {
       score += 0.34 * sim;
       reasons.push("same_responsibility");
@@ -182,7 +220,7 @@ export function scorePromptAgainstSessionCore(
 
   const sharedRefs = intersectionSizeAffinity(promptRefs, buildSessionRefSet(record));
   if (sharedRefs > 0) {
-    score += Math.min(0.36, 0.14 * sharedRefs);
+    score += Math.min(0.4, 0.16 * sharedRefs);
     reasons.push("shared_refs");
   }
 
@@ -191,13 +229,13 @@ export function scorePromptAgainstSessionCore(
       " ",
     ),
   );
-  const intentSim = jaccardAffinity(promptTokens, intentTokens);
+  const intentSim = promptTargetSimilarity(promptTokens, intentTokens);
   if (intentSim >= 0.28) {
     score += 0.28 * intentSim;
     reasons.push("similar_intent");
   }
 
-  const titleSim = jaccardAffinity(promptTokens, tokenizeAffinityText(record.head.title));
+  const titleSim = promptTargetSimilarity(promptTokens, tokenizeAffinityText(record.head.title));
   if (titleSim >= 0.35) {
     score += 0.2 * titleSim;
     reasons.push("title_overlap");

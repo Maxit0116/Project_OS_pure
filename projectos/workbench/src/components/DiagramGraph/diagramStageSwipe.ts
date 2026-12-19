@@ -1,4 +1,9 @@
-/** Pure helpers for Diagram Graph stage left/right paging. */
+/** Pure helpers for Diagram Graph stage left/right paging and trackpad zoom. */
+
+export const DIAGRAM_MIN_ZOOM = 0.5
+export const DIAGRAM_MAX_ZOOM = 2
+const WHEEL_ZOOM_SENSITIVITY = 0.01
+const WHEEL_ZOOM_MAX_FACTOR = 1.25
 
 export interface DiagramNeighbors {
   prevId: string | null
@@ -117,4 +122,54 @@ export function collectMountedWindowIds(
     if (id) out.push({ id, index })
   }
   return out
+}
+
+/** Clamp a continuous diagram zoom value without rounding away small pinch ticks. */
+export function clampDiagramZoom(
+  value: number,
+  min = DIAGRAM_MIN_ZOOM,
+  max = DIAGRAM_MAX_ZOOM,
+): number {
+  if (!Number.isFinite(value)) return 1
+  return Math.min(max, Math.max(min, value))
+}
+
+/** True when a wheel event represents trackpad pinch-to-zoom or Ctrl/Cmd+wheel zoom. */
+export function isPinchZoomWheel(event: { ctrlKey: boolean; metaKey: boolean }): boolean {
+  return event.ctrlKey || event.metaKey
+}
+
+/**
+ * Compute the next diagram zoom factor for a single pinch / Ctrl+wheel tick.
+ * Negative `deltaY` zooms in; positive `deltaY` zooms out. Per-event factor is
+ * capped so stepped mouse-wheel notches feel controlled while fine trackpad
+ * pinch deltas remain 1:1.
+ */
+export function computeWheelZoom(
+  currentZoom: number,
+  deltaY: number,
+  deltaMode = 0,
+  min = DIAGRAM_MIN_ZOOM,
+  max = DIAGRAM_MAX_ZOOM,
+): number {
+  const base = clampDiagramZoom(currentZoom, min, max)
+  if (!Number.isFinite(deltaY) || deltaY === 0) return base
+  const normalizedDeltaY =
+    deltaMode === 1 ? deltaY * 16 : deltaMode === 2 ? deltaY * 120 : deltaY
+  const factor = Math.min(
+    WHEEL_ZOOM_MAX_FACTOR,
+    Math.max(1 / WHEEL_ZOOM_MAX_FACTOR, Math.exp(-normalizedDeltaY * WHEEL_ZOOM_SENSITIVITY)),
+  )
+  return clampDiagramZoom(base * factor, min, max)
+}
+
+/** Compute the new scroll offset that keeps `anchor` pinned to the same content point. */
+export function computeAnchoredScroll(
+  scroll: number,
+  anchor: number,
+  prevZoom: number,
+  nextZoom: number,
+): number {
+  if (prevZoom <= 0 || nextZoom <= 0) return Math.max(0, scroll)
+  return Math.max(0, (scroll + anchor) * (nextZoom / prevZoom) - anchor)
 }

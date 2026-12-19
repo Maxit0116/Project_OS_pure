@@ -2659,6 +2659,7 @@ export function OverlayApp() {
       ) : null}
 
       <LabDesktopPanel
+        captureActive={!labRailOnly}
         stencilRevealed={
           !labRailOnly && (libraryRevealed || Boolean(placeDrag))
         }

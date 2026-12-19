@@ -3012,21 +3012,24 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const workspace = this.requireLoadedWorkspace(projectId);
     const mode = request.mode ?? "off";
     if (mode === "off") return { judgment: null, calls: 0 };
-    const { getChatSession, listChatSessionHeads } = await import(
-      "./chat-session-service.js"
-    );
+    const { getChatSession } = await import("./chat-session-service.js");
     const { judgeRouteSuggestion } = await import(
       "./session-affinity/session-affinity-judge.js"
     );
     const profile = this.settingsService.resolveModelProfile(workspace.settings);
-    const heads = listChatSessionHeads(workspace.workspaceRoot);
+    const candidateIds = new Set<string>(
+      request.suggestion.alternatives.slice(0, mode === "accurate" ? 5 : 3).map((item) => item.sessionId),
+    );
+    if (request.suggestion.targetSessionId) {
+      candidateIds.add(request.suggestion.targetSessionId);
+    }
     const recordsById = new Map<
       string,
       import("../contracts/chat-session.js").ChatSessionRecord
     >();
-    for (const head of heads) {
-      const record = getChatSession(workspace.workspaceRoot, head.id);
-      if (record) recordsById.set(head.id, record);
+    for (const id of candidateIds) {
+      const record = getChatSession(workspace.workspaceRoot, id);
+      if (record) recordsById.set(id, record);
     }
     return judgeRouteSuggestion(request.prompt, request.suggestion, recordsById, {
       gateway: this.modelGateway,

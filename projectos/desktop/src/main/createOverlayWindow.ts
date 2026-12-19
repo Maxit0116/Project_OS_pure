@@ -264,6 +264,12 @@ export function setOverlayIgnoreMouseEvents(
   if (!win || win.isDestroyed()) return
   if (typeof win.setIgnoreMouseEvents !== 'function') return
   if (ignore) {
+    // Spatial Pin capture owns the full overlay surface; never allow Lab rail
+    // hit-testing to turn it click-through while capture is active.
+    if (spatialPinCaptureActive) {
+      win.setIgnoreMouseEvents(false)
+      return
+    }
     win.setIgnoreMouseEvents(true, {
       forward: options?.forward !== false,
     })
@@ -408,6 +414,9 @@ export function createOrShowOverlayWindow(_opts?: {
       return
     }
     spatialPinCaptureActive = true
+    if (typeof win.setIgnoreMouseEvents === 'function') {
+      win.setIgnoreMouseEvents(false)
+    }
     // Stay hidden until React mounts, applies beginCapture, and paints — then
     // present at opacity 1 so the first visible frame is a clean capture UI.
     const painted = waitForOverlayPainted(win)

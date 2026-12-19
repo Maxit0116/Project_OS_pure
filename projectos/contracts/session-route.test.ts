@@ -126,4 +126,49 @@ describe("buildSessionRouteSuggestion", () => {
     expect(suggestion.confidence).toBe("low");
     expect(suggestion.autoApply).toBe(false);
   });
+
+  it("matches Chinese prompts via CJK bigrams and asymmetric containment", () => {
+    const login = record(
+      {
+        id: "login",
+        title: "登录页报错",
+        responsibility: "修复登录页报错与跳转异常",
+      },
+      [
+        {
+          id: "l1",
+          role: "user",
+          content: "用户点击登录页按钮时直接白屏报错",
+          timestamp: "2026-11-08T10:00:00.000Z",
+        },
+      ],
+    );
+    const suggestion = buildSessionRouteSuggestion(
+      "请帮我继续排查一下登录页报错的问题，刚才还有跳转异常",
+      [login, auth],
+      { activeSessionId: "auth" },
+    );
+    expect(suggestion.targetSessionId).toBe("login");
+    expect(suggestion.action).toBe("switch");
+    expect(suggestion.confidence).not.toBe("low");
+  });
+
+  it("matches using extraRefs even when prompt text is empty", () => {
+    const suggestion = buildSessionRouteSuggestion("", [payment, auth], {
+      activeSessionId: "auth",
+      extraRefs: ["billing.ts"],
+    });
+    expect(suggestion.alternatives[0]?.sessionId).toBe("pay");
+    expect(suggestion.alternatives[0]?.reasons).toContain("shared_refs");
+  });
+
+  it("returns up to 5 alternatives to align with accurate L1 judging", () => {
+    const many = Array.from({ length: 7 }, (_, i) =>
+      record({ id: `s${i}`, title: `Payment task ${i}`, responsibility: `Payment task ${i}` }),
+    );
+    const suggestion = buildSessionRouteSuggestion("payment task", many, {
+      activeSessionId: "s0",
+    });
+    expect(suggestion.alternatives.length).toBe(5);
+  });
 });

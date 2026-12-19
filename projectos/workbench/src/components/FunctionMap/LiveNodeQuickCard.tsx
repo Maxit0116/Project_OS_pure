@@ -1,16 +1,10 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FormEvent,
-  type KeyboardEvent,
-} from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { NodeToolbar, Position, useReactFlow } from '@xyflow/react'
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronRight,
   CircleDashed,
   Clock,
   Eye,
@@ -18,10 +12,10 @@ import {
   FilePlus2,
   FlaskConical,
   MessageSquare,
+  PanelLeftOpen,
   Pause,
   Pencil,
   Play,
-  SendHorizontal,
   ShieldAlert,
   X,
   XCircle,
@@ -29,7 +23,6 @@ import {
 import type { LiveNodeActivityKind, LiveNodeSummary } from '@contracts/index'
 import {
   buildNodeHierarchy,
-  listChangeEntriesFromActivities,
   listSubtreeActivities,
 } from '../../../../services/live-graph/index.js'
 import { useI18n } from '../../i18n'
@@ -38,22 +31,26 @@ import { useWorkbenchStore } from '../../state/workbenchStore'
 import Button from '../ui/Button'
 import LiveStatusPulse from '../ui/LiveStatusPulse'
 import { agentColorVar } from './liveAgentColor'
+import {
+  MAX_VISIBLE_AGENTS,
+  buildAgentEntries,
+  buildBlockerDetail,
+  fileBaseName,
+  formatQuickCardTime,
+  partitionQuickFiles,
+  resolveCardTimestamp,
+  selectFocusIntent,
+  type QuickCardTimeToken,
+} from './liveQuickCardModel'
 import { useLiveQuickCardStore } from './liveQuickCardStore'
 import { useMergedLiveOverlay } from './useMergedLiveOverlay'
 import styles from './LiveNodeQuickCard.module.css'
 
-const CARD_WIDTH_WITH_MARGIN_PX = 288
-const MAX_VISIBLE_FILES = 3
+const CARD_WIDTH_WITH_MARGIN_PX = 296
 
 interface Props {
   flowNodeId: string
   summary: LiveNodeSummary
-}
-
-function fileBaseName(filePath: string): string {
-  const normalized = filePath.replace(/\\/g, '/')
-  const idx = normalized.lastIndexOf('/')
-  return idx >= 0 ? normalized.slice(idx + 1) : normalized
 }
 
 function StatusGlyph({
@@ -93,15 +90,10 @@ function StatusGlyph({
   }
 }
 
-interface QuickFileRow {
-  path: string
-  status: 'running' | 'complete' | 'error'
-  kind: LiveNodeActivityKind
-  isEdit: boolean
-}
-
 function accentClassFor(summary: LiveNodeSummary): string {
-  if (summary.hasConflict || summary.primaryKind === 'failed') return styles.accentError
+  if (summary.hasConflict || summary.primaryKind === 'failed' || summary.verificationStatus === 'failed') {
+    return styles.accentError
+  }
   if (summary.primaryKind === 'needs_approval') return styles.accentApproval
   if (
     (summary.primaryKind === 'editing' || summary.primaryKind === 'creating') &&
@@ -124,6 +116,31 @@ function accentClassFor(summary: LiveNodeSummary): string {
   }
 }
 
+function effectiveKindFor(kind: LiveNodeActivityKind, status: string): LiveNodeActivityKind {
+  if ((kind === 'editing' || kind === 'creating') && status === 'complete') {
+    return 'completed'
+  }
+  return kind
+}
+
+function renderTimeToken(
+  token: QuickCardTimeToken | null,
+  ts: (key: string, params?: Record<string, string | number>) => string,
+): string | null {
+  if (!token) return null
+  if (token.kind === 'duration') return token.text
+  switch (token.key) {
+    case 'justNow':
+      return ts('map.liveGraph.quickCardJustNow')
+    case 'secondsAgo':
+      return ts('map.liveGraph.quickCardSecondsAgo', { count: token.count ?? 0 })
+    case 'minutesAgo':
+      return ts('map.liveGraph.quickCardMinutesAgo', { count: token.count ?? 0 })
+    case 'hoursAgo':
+      return ts('map.liveGraph.quickCardHoursAgo', { count: token.count ?? 0 })
+  }
+}
+
 function LiveNodeQuickCardBody({
   flowNodeId,
   summary,
@@ -137,17 +154,18 @@ function LiveNodeQuickCardBody({
   const pauseAgent = useWorkbenchStore((s) => s.pauseAgentFromGraph)
   const resumeAgent = useWorkbenchStore((s) => s.resumeAgentFromGraph)
   const navigateToDiffReviewFile = useWorkbenchStore((s) => s.navigateToDiffReviewFile)
-  const sendInstruction = useWorkbenchStore((s) => s.sendGraphInstructionFromNode)
+  const selectNode = useWorkbenchStore((s) => s.selectNode)
+  const setLeftPanelOpen = useWorkbenchStore((s) => s.setLeftPanelOpen)
 
-  const [instructOpen, setInstructOpen] = useState(false)
-  const [instruction, setInstruction] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
+  const isRunning = summary.primaryStatus === 'running'
+  const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
-    if (instructOpen) {
-      inputRef.current?.focus()
-    }
-  }, [instructOpen])
+    setNowMs(Date.now())
+    const intervalMs = isRunning ? 1000 : 30_000
+    const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs)
+    return () => window.clearInterval(timer)
+  }, [isRunning])
 
   useEffect(() => {
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -177,187 +195,315 @@ function LiveNodeQuickCardBody({
     return listSubtreeActivities(overlay, summary.nodeId, hierarchy)
   }, [overlay, summary.nodeId, durableGraph?.nodes])
 
-  const { fileRows, totalFileCount, primaryRunId, sessionId } = useMemo(() => {
-    const changes = listChangeEntriesFromActivities(activities)
-    const rows: QuickFileRow[] = changes.map((entry) => ({
-      path: entry.path,
-      status: entry.status,
-      kind: entry.kind,
-      isEdit: true,
-    }))
-
-    if (rows.length === 0) {
-      const seen = new Set<string>()
-      const ordered = [...activities].sort((a, b) =>
-        (b.completedAt ?? b.startedAt).localeCompare(a.completedAt ?? a.startedAt),
-      )
-      for (const act of ordered) {
-        if (!act.path || seen.has(act.path)) continue
-        seen.add(act.path)
-        rows.push({
-          path: act.path,
-          status: act.status,
-          kind: act.kind,
-          isEdit: false,
-        })
-      }
-    }
-
-    const sortedActs = [...activities].sort((a, b) => {
-      const aRunning = a.status === 'running' ? 1 : 0
-      const bRunning = b.status === 'running' ? 1 : 0
-      if (aRunning !== bRunning) return bRunning - aRunning
-      return (b.completedAt ?? b.startedAt).localeCompare(a.completedAt ?? a.startedAt)
-    })
-    const runId = sortedActs[0]?.runId ?? overlay?.runId
-    let resolvedSessionId: string | undefined
-    if (runId && overlay?.agentMetaByRunId) {
-      let cursor: string | undefined = runId
-      const visited = new Set<string>()
-      while (cursor && !visited.has(cursor)) {
-        visited.add(cursor)
-        const meta = overlay.agentMetaByRunId[cursor]
-        if (meta?.sessionId) {
-          resolvedSessionId = meta.sessionId
-          break
-        }
-        cursor = overlay.childRunParentById[cursor]
-      }
-    }
-
-    return {
-      fileRows: rows.slice(0, MAX_VISIBLE_FILES),
-      totalFileCount: Math.max(rows.length, summary.rolledUpFileCount ?? 0),
-      primaryRunId: runId,
-      sessionId: resolvedSessionId,
-    }
-  }, [activities, overlay, summary.rolledUpFileCount])
-
-  const isSettledEdit =
-    (summary.primaryKind === 'editing' || summary.primaryKind === 'creating') &&
-    summary.primaryStatus === 'complete'
-  const effectiveKind: LiveNodeActivityKind = isSettledEdit ? 'completed' : summary.primaryKind
-  const isRunning = summary.primaryStatus === 'running'
-  const isNeedsApproval = summary.primaryKind === 'needs_approval'
-  const isPaused = Boolean(primaryRunId && pausedRunIds[primaryRunId])
+  const effectiveKind = effectiveKindFor(summary.primaryKind, summary.primaryStatus)
   const kindLabel = ts(`map.liveGraph.kind.${effectiveKind}`)
+
+  const agents = useMemo(
+    () => buildAgentEntries(activities, overlay, summary),
+    [activities, overlay, summary],
+  )
+  const { editRows, totalEditCount, hiddenEditCount, readOnlyCount } = useMemo(
+    () => partitionQuickFiles(activities, summary),
+    [activities, summary],
+  )
+
+  const primaryAgent = agents[0]
+  const isMultiAgent = agents.length > 1
+  const singleAgent = agents.length === 1 ? agents[0] : undefined
+  const sessionId = agents.find((a) => a.sessionId)?.sessionId
+
+  const intent = useMemo(
+    () =>
+      selectFocusIntent({
+        summary,
+        primaryAgent,
+        editRows,
+        activities,
+        kindLabel,
+      }),
+    [summary, primaryAgent, editRows, activities, kindLabel],
+  )
+
+  const verificationReasonText = overlay?.verificationNarrative?.reason
+    ? ts('map.liveGraph.verificationReason', { reason: overlay.verificationNarrative.reason })
+    : undefined
+
+  const blocker = useMemo(
+    () =>
+      buildBlockerDetail({
+        summary,
+        activities,
+        overlay,
+        verificationReasonText,
+      }),
+    [summary, activities, overlay, verificationReasonText],
+  )
+
+  const timestampIso = useMemo(
+    () => resolveCardTimestamp(activities, isRunning),
+    [activities, isRunning],
+  )
+  const timeText = renderTimeToken(formatQuickCardTime(timestampIso, nowMs, isRunning), ts)
+
+  const isNeedsApproval = summary.primaryKind === 'needs_approval'
+  const isBlocked = Boolean(
+    summary.hasConflict ||
+      isNeedsApproval ||
+      effectiveKind === 'failed' ||
+      summary.verificationStatus === 'failed',
+  )
+  const isSinglePaused = Boolean(singleAgent?.runId && pausedRunIds[singleAgent.runId])
   const progress =
-    summary.totalEditCount && summary.totalEditCount > 0
-      ? `${summary.completedEditCount ?? 0}/${summary.totalEditCount}`
-      : null
-  const firstEditPath = fileRows.find((r) => r.isEdit)?.path
-  const hasEdits = Boolean(firstEditPath) || (summary.totalEditCount ?? 0) > 0
-  const agentLabels = summary.agentLabels ?? []
-  const hiddenFileCount = Math.max(0, totalFileCount - fileRows.length)
+    totalEditCount > 0 ? `${summary.completedEditCount ?? 0}/${totalEditCount}` : null
+  const isVerifiedPassed = summary.verificationStatus === 'passed' && !isBlocked
+  const firstEditPath = editRows[0]?.path
+  const hasEdits = Boolean(firstEditPath) || totalEditCount > 0
+  const visibleAgents = agents.slice(0, MAX_VISIBLE_AGENTS)
+  const hiddenAgentCount = Math.max(0, agents.length - visibleAgents.length)
   const slideClass = placement === Position.Left ? styles.enterLeft : styles.enterRight
 
-  const handleSubmitInstruction = (event?: FormEvent) => {
-    event?.preventDefault()
-    const trimmed = instruction.trim()
-    if (!trimmed) return
-    sendInstruction(summary.nodeId, trimmed)
-    setInstruction('')
-    setInstructOpen(false)
+  const handleOpenDetails = () => {
+    setLeftPanelOpen(true)
+    void selectNode(summary.nodeId)
+    onClose()
   }
 
-  const handleInputKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation()
-      setInstructOpen(false)
-    }
+  const handleOpenChat = () => {
+    if (!sessionId) return
+    void useChatSessionStore.getState().switchSession(sessionId)
+    onClose()
   }
+
+  const handleOpenDiff = (path?: string) => {
+    void navigateToDiffReviewFile(path)
+    onClose()
+  }
+
+  const blockerText = (() => {
+    if (!blocker) return null
+    if (blocker.kind === 'conflict') {
+      const agentsStr = blocker.agents.join(', ')
+      if (blocker.file) {
+        return blocker.conflictKind === 'read_write'
+          ? ts('map.liveGraph.quickCardConflictReadFile', {
+              agents: agentsStr,
+              file: blocker.file,
+            })
+          : ts('map.liveGraph.quickCardConflictWriteFile', {
+              agents: agentsStr,
+              file: blocker.file,
+            })
+      }
+      if (agentsStr) {
+        return blocker.conflictKind === 'read_write'
+          ? ts('map.liveGraph.quickCardConflictRead', { agents: agentsStr })
+          : ts('map.liveGraph.quickCardConflictWrite', { agents: agentsStr })
+      }
+      return blocker.conflictKind === 'read_write'
+        ? ts('map.liveGraph.conflictReadWrite')
+        : ts('map.liveGraph.conflictWriteWrite')
+    }
+    if (blocker.kind === 'approval') {
+      return blocker.detail ?? ts('map.liveGraph.quickCardNeedsApprovalHint')
+    }
+    return blocker.detail ?? ts('map.liveGraph.verifiedFailed')
+  })()
+
+  const readOnlySummaryText =
+    readOnlyCount > 0
+      ? isRunning
+        ? readOnlyCount === 1
+          ? ts('map.liveGraph.quickCardReadingFileOne')
+          : ts('map.liveGraph.quickCardReadingFiles', { count: readOnlyCount })
+        : readOnlyCount === 1
+          ? ts('map.liveGraph.quickCardReadFileOne')
+          : ts('map.liveGraph.quickCardReadFiles', { count: readOnlyCount })
+      : null
+
+  const headerAriaLabel = [
+    singleAgent?.label,
+    isMultiAgent ? ts('map.liveGraph.quickCardAgentsCount', { count: agents.length }) : kindLabel,
+    timeText,
+    progress,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <div
       className={`${styles.card} ${accentClassFor(summary)} ${slideClass} nodrag nopan`}
       role="dialog"
-      aria-label={`${kindLabel}${progress ? ` · ${progress}` : ''}`}
+      aria-label={headerAriaLabel}
       data-live-quick-card={flowNodeId}
     >
       <div className={styles.header}>
-        <div className={styles.headerStatus}>
-          <span className={styles.statusIcon}>
-            <StatusGlyph
-              kind={effectiveKind}
-              hasConflict={summary.hasConflict}
-              isRunning={isRunning}
-            />
-          </span>
-          <span className={styles.statusText}>
-            {kindLabel}
-            {progress ? <span className={styles.progress}> · {progress}</span> : null}
-          </span>
-        </div>
-        <button
-          type="button"
-          className={`${styles.closeBtn} tech-focus`}
-          onClick={onClose}
-          aria-label={ts('map.liveGraph.quickCardClose')}
-          title={ts('map.liveGraph.quickCardClose')}
-        >
-          <X size={12} strokeWidth={1.75} aria-hidden />
-        </button>
-      </div>
-
-      {agentLabels.length > 0 ? (
-        <div className={styles.agents}>
-          {agentLabels.slice(0, 4).map((label) => (
-            <span key={label} className={styles.agentPill}>
+        <div className={styles.headerMain}>
+          {singleAgent ? (
+            <>
               <span
                 className={styles.agentDot}
-                style={{ backgroundColor: agentColorVar(label) }}
+                style={{ backgroundColor: agentColorVar(singleAgent.label) }}
                 aria-hidden
               />
-              <span>{label}</span>
-            </span>
-          ))}
-          {agentLabels.length > 4 ? (
-            <span className={styles.agentMore}>+{agentLabels.length - 4}</span>
+              <span className={styles.agentPrimaryLabel}>{singleAgent.label}</span>
+              <span className={styles.sep} aria-hidden>
+                ·
+              </span>
+              <span className={styles.headerKind}>{kindLabel}</span>
+            </>
+          ) : isMultiAgent ? (
+            <>
+              <span className={styles.statusIcon}>
+                <StatusGlyph
+                  kind={effectiveKind}
+                  hasConflict={summary.hasConflict}
+                  isRunning={isRunning}
+                />
+              </span>
+              <span className={styles.agentPrimaryLabel}>
+                {ts('map.liveGraph.quickCardAgentsCount', { count: agents.length })}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className={styles.statusIcon}>
+                <StatusGlyph
+                  kind={effectiveKind}
+                  hasConflict={summary.hasConflict}
+                  isRunning={isRunning}
+                />
+              </span>
+              <span className={styles.agentPrimaryLabel}>{kindLabel}</span>
+            </>
+          )}
+          {timeText ? (
+            <>
+              <span className={styles.sep} aria-hidden>
+                ·
+              </span>
+              <span className={styles.time}>{timeText}</span>
+            </>
           ) : null}
         </div>
+        <div className={styles.headerMeta}>
+          {progress ? <span className={styles.progress}>{progress}</span> : null}
+          {isVerifiedPassed ? (
+            <span
+              className={styles.verifiedIcon}
+              title={ts('map.liveGraph.verifiedPassed')}
+              aria-label={ts('map.liveGraph.verifiedPassed')}
+            >
+              <CheckCircle2 size={12} strokeWidth={2} aria-hidden />
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className={`${styles.closeBtn} tech-focus`}
+            onClick={onClose}
+            aria-label={ts('map.liveGraph.quickCardClose')}
+            title={ts('map.liveGraph.quickCardClose')}
+          >
+            <X size={11} strokeWidth={1.75} aria-hidden />
+          </button>
+        </div>
+      </div>
+
+      {isMultiAgent ? (
+        <ul className={styles.agentList}>
+          {visibleAgents.map((agent) => {
+            const rowKind = effectiveKindFor(agent.kind, agent.status)
+            const rowKindLabel = ts(`map.liveGraph.kind.${rowKind}`)
+            const rowHint = agent.path ? fileBaseName(agent.path) : rowKindLabel
+            const rowPaused = Boolean(agent.runId && pausedRunIds[agent.runId])
+            return (
+              <li key={agent.runId || agent.label} className={styles.agentRow}>
+                <span
+                  className={styles.agentDot}
+                  style={{ backgroundColor: agentColorVar(agent.label) }}
+                  aria-hidden
+                />
+                <span className={styles.agentRowName}>{agent.label}</span>
+                <span className={styles.agentRowStatus} title={`${rowKindLabel}${agent.path ? ` · ${agent.path}` : ''}`}>
+                  {agent.path ? `${rowKindLabel} · ${rowHint}` : rowKindLabel}
+                </span>
+                {agent.runId && agent.isRunning ? (
+                  <button
+                    type="button"
+                    className={`${styles.rowActionBtn} tech-focus`}
+                    onClick={() => void pauseAgent(agent.runId)}
+                    aria-label={ts('map.liveGraph.hudPauseRun', { agent: agent.label })}
+                    title={ts('map.liveGraph.hudPauseRun', { agent: agent.label })}
+                  >
+                    <Pause size={10} strokeWidth={2} aria-hidden />
+                  </button>
+                ) : agent.runId && rowPaused ? (
+                  <button
+                    type="button"
+                    className={`${styles.rowActionBtn} tech-focus`}
+                    onClick={() => void resumeAgent(agent.runId)}
+                    aria-label={ts('map.liveGraph.hudResumeRun', { agent: agent.label })}
+                    title={ts('map.liveGraph.hudResumeRun', { agent: agent.label })}
+                  >
+                    <Play size={10} strokeWidth={2} aria-hidden />
+                  </button>
+                ) : null}
+              </li>
+            )
+          })}
+          {hiddenAgentCount > 0 ? (
+            <li>
+              <button
+                type="button"
+                className={`${styles.moreLink} tech-focus`}
+                onClick={handleOpenDetails}
+              >
+                <span>{ts('map.liveGraph.quickCardMoreAgents', { count: hiddenAgentCount })}</span>
+                <ChevronRight size={11} strokeWidth={1.75} aria-hidden />
+              </button>
+            </li>
+          ) : null}
+        </ul>
       ) : null}
 
-      {summary.label ? (
-        <p className={styles.summary} title={summary.label}>
-          {summary.label}
+      {intent ? (
+        <p
+          className={`${styles.intent} ${intent.isCode ? styles.intentCode : ''}`}
+          title={intent.role ? `${intent.role} · ${intent.text}` : intent.text}
+        >
+          {intent.role ? <span className={styles.intentRole}>{intent.role}</span> : null}
+          {intent.text}
         </p>
       ) : null}
 
-      {summary.hasConflict ? (
-        <div className={`${styles.notice} ${styles.noticeError}`}>
-          <AlertTriangle size={12} strokeWidth={1.75} aria-hidden />
-          <span>
-            {summary.conflictKind === 'read_write'
-              ? ts('map.liveGraph.conflictReadWrite')
-              : ts('map.liveGraph.conflictWriteWrite')}
+      {blocker && blockerText ? (
+        <div
+          className={`${styles.notice} ${
+            blocker.tone === 'approval' ? styles.noticeApproval : styles.noticeError
+          }`}
+          role={blocker.tone === 'error' ? 'alert' : 'status'}
+        >
+          {blocker.kind === 'conflict' ? (
+            <AlertTriangle size={12} strokeWidth={1.9} className={styles.noticeIcon} aria-hidden />
+          ) : blocker.kind === 'approval' ? (
+            <ShieldAlert size={12} strokeWidth={1.9} className={styles.noticeIcon} aria-hidden />
+          ) : (
+            <XCircle size={12} strokeWidth={1.9} className={styles.noticeIcon} aria-hidden />
+          )}
+          <span className={styles.noticeText} title={blockerText}>
+            {blockerText}
           </span>
-        </div>
-      ) : isNeedsApproval ? (
-        <div className={`${styles.notice} ${styles.noticeApproval}`}>
-          <ShieldAlert size={12} strokeWidth={1.75} aria-hidden />
-          <span>{ts('map.liveGraph.quickCardNeedsApprovalHint')}</span>
-        </div>
-      ) : summary.verificationStatus === 'passed' ? (
-        <div className={`${styles.notice} ${styles.noticeSuccess}`}>
-          <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden />
-          <span>{ts('map.liveGraph.verifiedPassed')}</span>
-        </div>
-      ) : summary.verificationStatus === 'failed' ? (
-        <div className={`${styles.notice} ${styles.noticeError}`}>
-          <XCircle size={12} strokeWidth={1.75} aria-hidden />
-          <span>{ts('map.liveGraph.verifiedFailed')}</span>
         </div>
       ) : null}
 
-      {fileRows.length > 0 ? (
+      {editRows.length > 0 ? (
         <ul className={styles.files}>
-          {fileRows.map((row) => (
+          {editRows.map((row) => (
             <li key={row.path}>
               <button
                 type="button"
                 className={`${styles.fileBtn} tech-focus`}
                 title={row.path}
-                onClick={() => void navigateToDiffReviewFile(row.path)}
+                onClick={() => handleOpenDiff(row.path)}
               >
                 <span
                   className={`${styles.fileMarker} ${styles[`file_${row.status}`] ?? ''}`}
@@ -365,118 +511,134 @@ function LiveNodeQuickCardBody({
                 >
                   {row.status === 'error'
                     ? '!'
-                    : !row.isEdit
-                      ? '·'
-                      : row.kind === 'creating'
-                        ? '+'
-                        : row.status === 'complete'
-                          ? '✓'
-                          : '~'}
+                    : row.kind === 'creating'
+                      ? '+'
+                      : row.status === 'complete'
+                        ? '✓'
+                        : '~'}
                 </span>
-                <span className={styles.fileName}>{fileBaseName(row.path)}</span>
+                <span className={styles.fileName}>{row.displayPath}</span>
               </button>
             </li>
           ))}
-          {hiddenFileCount > 0 ? (
-            <li className={styles.moreFiles}>
-              {ts('map.liveGraph.quickCardMoreFiles', { count: hiddenFileCount })}
+          {hiddenEditCount > 0 ? (
+            <li>
+              <button
+                type="button"
+                className={`${styles.moreLink} ${styles.moreFilesLink} tech-focus`}
+                onClick={handleOpenDetails}
+                aria-label={ts('map.liveGraph.quickCardOpenDetailsAria')}
+              >
+                <span>{ts('map.liveGraph.quickCardMoreFiles', { count: hiddenEditCount })}</span>
+                <ChevronRight size={11} strokeWidth={1.75} aria-hidden />
+              </button>
             </li>
           ) : null}
         </ul>
-      ) : null}
-
-      {instructOpen ? (
-        <form className={styles.instructForm} onSubmit={handleSubmitInstruction}>
-          <input
-            ref={inputRef}
-            type="text"
-            className={`${styles.instructInput} tech-focus`}
-            value={instruction}
-            onChange={(event) => setInstruction(event.target.value)}
-            onKeyDown={handleInputKeyDown}
-            placeholder={ts('map.liveGraph.instructionPlaceholder')}
-            aria-label={ts('map.liveGraph.controlsInstruction')}
-          />
-          <button
-            type="submit"
-            className={`${styles.sendBtn} tech-focus`}
-            disabled={!instruction.trim()}
-            aria-label={ts('map.liveGraph.sendInstruction')}
-            title={ts('map.liveGraph.sendInstruction')}
-          >
-            <SendHorizontal size={12} strokeWidth={1.75} aria-hidden />
-          </button>
-        </form>
+      ) : readOnlySummaryText ? (
+        <div className={styles.readOnlyRow}>
+          <Eye size={11} strokeWidth={1.75} aria-hidden />
+          <span>{readOnlySummaryText}</span>
+        </div>
       ) : null}
 
       <div className={styles.footer}>
-        {isNeedsApproval && sessionId ? (
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              void useChatSessionStore.getState().switchSession(sessionId)
-              onClose()
-            }}
-          >
-            <MessageSquare size={12} strokeWidth={1.75} aria-hidden />
-            {ts('map.liveGraph.quickCardReviewInChat')}
-          </Button>
-        ) : null}
-        {isRunning && !isNeedsApproval ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => void pauseAgent(primaryRunId)}
-          >
-            <Pause size={12} strokeWidth={1.75} aria-hidden />
-            {ts('map.liveGraph.quickCardPause')}
-          </Button>
-        ) : isPaused ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => void resumeAgent(primaryRunId)}
-          >
-            <Play size={12} strokeWidth={1.75} aria-hidden />
-            {ts('map.liveGraph.quickCardResume')}
-          </Button>
-        ) : null}
-        {hasEdits ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => void navigateToDiffReviewFile(firstEditPath)}
-          >
-            <FileDiff size={12} strokeWidth={1.75} aria-hidden />
-            {isRunning
-              ? ts('map.liveGraph.quickCardDiff')
-              : ts('map.liveGraph.quickCardViewDiff')}
-          </Button>
-        ) : null}
-        {sessionId && !isNeedsApproval ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              void useChatSessionStore.getState().switchSession(sessionId)
-              onClose()
-            }}
-          >
-            <MessageSquare size={12} strokeWidth={1.75} aria-hidden />
-            {ts('map.liveGraph.quickCardChat')}
-          </Button>
-        ) : null}
-        <Button
-          size="sm"
-          variant={instructOpen ? 'secondary' : 'ghost'}
-          className={styles.instructToggle}
-          onClick={() => setInstructOpen((open) => !open)}
-          aria-expanded={instructOpen}
-          title={ts('map.liveGraph.controlsInstruction')}
-        >
-          <SendHorizontal size={12} strokeWidth={1.75} aria-hidden />
-        </Button>
+        {isBlocked ? (
+          sessionId ? (
+            <>
+              <Button size="sm" variant="primary" onClick={handleOpenChat}>
+                <MessageSquare size={12} strokeWidth={1.75} aria-hidden />
+                {isNeedsApproval
+                  ? ts('map.liveGraph.quickCardReviewInChat')
+                  : ts('map.liveGraph.quickCardHandleInChat')}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={handleOpenDetails}>
+                <PanelLeftOpen size={12} strokeWidth={1.75} aria-hidden />
+                {ts('map.liveGraph.quickCardDetails')}
+              </Button>
+            </>
+          ) : (
+            <Button size="sm" variant="primary" onClick={handleOpenDetails}>
+              <PanelLeftOpen size={12} strokeWidth={1.75} aria-hidden />
+              {ts('map.liveGraph.quickCardDetails')}
+            </Button>
+          )
+        ) : isSinglePaused && singleAgent?.runId ? (
+          <>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => void resumeAgent(singleAgent.runId)}
+            >
+              <Play size={12} strokeWidth={1.75} aria-hidden />
+              {ts('map.liveGraph.quickCardResume')}
+            </Button>
+            {sessionId ? (
+              <Button size="sm" variant="ghost" onClick={handleOpenChat}>
+                <MessageSquare size={12} strokeWidth={1.75} aria-hidden />
+                {ts('map.liveGraph.quickCardOpenChat')}
+              </Button>
+            ) : (
+              <Button size="sm" variant="ghost" onClick={handleOpenDetails}>
+                <PanelLeftOpen size={12} strokeWidth={1.75} aria-hidden />
+                {ts('map.liveGraph.quickCardDetails')}
+              </Button>
+            )}
+          </>
+        ) : isRunning ? (
+          <>
+            {sessionId ? (
+              <Button size="sm" variant="primary" onClick={handleOpenChat}>
+                <MessageSquare size={12} strokeWidth={1.75} aria-hidden />
+                {ts('map.liveGraph.quickCardOpenChat')}
+              </Button>
+            ) : (
+              <Button size="sm" variant="primary" onClick={handleOpenDetails}>
+                <PanelLeftOpen size={12} strokeWidth={1.75} aria-hidden />
+                {ts('map.liveGraph.quickCardDetails')}
+              </Button>
+            )}
+            {singleAgent?.runId && singleAgent.isRunning ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void pauseAgent(singleAgent.runId)}
+              >
+                <Pause size={12} strokeWidth={1.75} aria-hidden />
+                {ts('map.liveGraph.quickCardPause')}
+              </Button>
+            ) : sessionId ? (
+              <Button size="sm" variant="ghost" onClick={handleOpenDetails}>
+                <PanelLeftOpen size={12} strokeWidth={1.75} aria-hidden />
+                {ts('map.liveGraph.quickCardDetails')}
+              </Button>
+            ) : null}
+          </>
+        ) : hasEdits ? (
+          <>
+            <Button size="sm" variant="primary" onClick={() => handleOpenDiff(firstEditPath)}>
+              <FileDiff size={12} strokeWidth={1.75} aria-hidden />
+              {ts('map.liveGraph.quickCardViewDiff')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={handleOpenDetails}>
+              <PanelLeftOpen size={12} strokeWidth={1.75} aria-hidden />
+              {ts('map.liveGraph.quickCardDetails')}
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button size="sm" variant="primary" onClick={handleOpenDetails}>
+              <PanelLeftOpen size={12} strokeWidth={1.75} aria-hidden />
+              {ts('map.liveGraph.quickCardDetails')}
+            </Button>
+            {sessionId ? (
+              <Button size="sm" variant="ghost" onClick={handleOpenChat}>
+                <MessageSquare size={12} strokeWidth={1.75} aria-hidden />
+                {ts('map.liveGraph.quickCardChat')}
+              </Button>
+            ) : null}
+          </>
+        )}
       </div>
     </div>
   )
