@@ -53,10 +53,14 @@ function metaFromArtifact(artifact: DiagramArtifact): DiagramArtifactMeta {
     sourceSessionId: artifact.sourceSessionId ?? null,
     htmlRelPath: artifact.htmlRelPath,
     styleProfile: artifact.styleProfile,
+    ...(artifact.origin ? { origin: artifact.origin } : {}),
     hasNotes: artifact.hasNotes,
     notesUpdatedAt: artifact.notesUpdatedAt,
   }
 }
+
+/** Where the Diagram overlay's "back" breadcrumb should return to. */
+export type DiagramReturnTarget = 'agent-flow' | null
 
 export type DiagramPreviewEntry = {
   html: string
@@ -91,7 +95,15 @@ interface DiagramGraphStore {
   styleChosen: boolean
   pendingSummary: DiagramPendingSummary | null
   regenerateConfirm: DiagramRegenerateConfirm | null
+  /** Set when the overlay was opened from another surface so the header can offer "back". */
+  returnTo: DiagramReturnTarget
 
+  setReturnTo: (target: DiagramReturnTarget) => void
+  /**
+   * Add a diagram that was generated in the background (agent-initiated) to the list and
+   * preview cache. Never opens the overlay or steals focus, unlike `presentArtifact`.
+   */
+  registerArtifact: (artifact: DiagramArtifact) => void
   setComposerDraft: (value: string) => void
   setTypeHint: (hint: DiagramVisualTypeHint) => void
   setRefineMode: (enabled: boolean) => void
@@ -162,7 +174,19 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   styleChosen: false,
   pendingSummary: null,
   regenerateConfirm: null,
+  returnTo: null,
 
+  setReturnTo: (target) => set({ returnTo: target }),
+  registerArtifact: (artifact) => {
+    const notes = artifact.notes ?? emptyDiagramNotes(artifact.id)
+    set({
+      previewCache: rememberPreview(get().previewCache, artifact.id, artifact.html, notes),
+      artifacts: [
+        metaFromArtifact({ ...artifact, notes }),
+        ...get().artifacts.filter((item) => item.id !== artifact.id),
+      ],
+    })
+  },
   setComposerDraft: (value) => set({ composerDraft: value }),
   setRefineMode: (enabled) => set({ refineMode: enabled }),
   toggleRefineMode: () => set((state) => ({ refineMode: !state.refineMode })),
@@ -692,6 +716,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       styleChosen: false,
       pendingSummary: null,
       regenerateConfirm: null,
+      returnTo: null,
     })
   },
 }))

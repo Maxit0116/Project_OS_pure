@@ -1,0 +1,11 @@
+.layer {
+  position: fixed;
+  z-index: 60;
+  min-width: 200px;
+  max-width: 320px;
+  padding: 6px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 12px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+}

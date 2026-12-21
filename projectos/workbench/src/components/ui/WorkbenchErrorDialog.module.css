@@ -30,7 +30,6 @@
   border-radius: 8px;
   background: var(--tech-bg-elevated);
   border: 1px solid var(--tech-border);
-  border-left: 3px solid var(--tech-error);
   box-shadow: var(--tech-shadow-lg);
   pointer-events: auto;
 }

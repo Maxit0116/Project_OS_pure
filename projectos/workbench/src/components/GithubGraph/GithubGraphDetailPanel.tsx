@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
   GitBranch,
-  GitCommitHorizontal,
   GitPullRequest,
   Sparkles,
   Trash2,
@@ -10,14 +9,10 @@ import {
 import type {
   GithubFeature,
   GithubFeatureStatus,
-  WorkspaceGitCheckRun,
-  WorkspaceGitCommitDetail,
 } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import type { FeatureAssociation, FeatureAssociations } from './featureDetailModel'
 import styles from './GithubGraphDetailPanel.module.css'
-
-type DetailTab = 'information' | 'changes' | 'files'
 
 const FEATURE_STATUSES: GithubFeatureStatus[] = [
   'planned',
@@ -28,18 +23,15 @@ const FEATURE_STATUSES: GithubFeatureStatus[] = [
 ]
 
 type Props = {
-  kind: 'commit' | 'feature'
-  commitDetail?: WorkspaceGitCommitDetail | null
+  kind: 'feature'
   feature?: GithubFeature | null
   branchCount?: number
   prCount?: number
-  checkRuns?: WorkspaceGitCheckRun[]
   /** Feature associations (branches / PRs / issues) for the editor. */
   associations?: FeatureAssociations
   /** Features eligible to become the parent (cycle-safe). */
   reparentOptions?: { id: string; title: string }[]
   onOpenHistory?: () => void
-  onSafeRevert?: () => void
   onRenameFeature?: (title: string) => void
   onChangeFeatureStatus?: (status: GithubFeatureStatus) => void
   onReparentFeature?: (parentId: string | null) => void
@@ -49,21 +41,16 @@ type Props = {
   loading?: boolean
   mutating?: boolean
   style?: React.CSSProperties
-  /** Fixed right pane in swimlane mode (not floating popover). */
-  docked?: boolean
 }
 
 export default function GithubGraphDetailPanel({
   kind,
-  commitDetail,
   feature,
   branchCount = 0,
   prCount = 0,
-  checkRuns = [],
   associations,
   reparentOptions = [],
   onOpenHistory,
-  onSafeRevert,
   onRenameFeature,
   onChangeFeatureStatus,
   onReparentFeature,
@@ -73,10 +60,8 @@ export default function GithubGraphDetailPanel({
   loading = false,
   mutating = false,
   style,
-  docked = false,
 }: Props) {
   const { ts } = useI18n()
-  const [tab, setTab] = useState<DetailTab>('information')
   const [titleDraft, setTitleDraft] = useState(feature?.title ?? '')
   const [confirmDelete, setConfirmDelete] = useState(false)
 
@@ -94,28 +79,18 @@ export default function GithubGraphDetailPanel({
 
   return (
     <aside
-      className={`${styles.popover}${docked ? ` ${styles.docked}` : ''}`}
+      className={styles.popover}
       style={style}
       data-node-popup=""
       data-detail-popover=""
       role="dialog"
-      aria-label={
-        kind === 'commit'
-          ? ts('chat.githubGraph.kindCommit')
-          : ts('chat.githubGraph.kindFeature')
-      }
+      aria-label={ts('chat.githubGraph.kindFeature')}
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className={styles.header}>
         <div className={styles.kind}>
-          {kind === 'commit' ? (
-            <GitCommitHorizontal size={12} strokeWidth={2} aria-hidden />
-          ) : (
-            <Sparkles size={12} strokeWidth={2} aria-hidden />
-          )}
-          {kind === 'commit'
-            ? ts('chat.githubGraph.kindCommit')
-            : ts('chat.githubGraph.kindFeature')}
+          <Sparkles size={12} strokeWidth={2} aria-hidden />
+          {ts('chat.githubGraph.kindFeature')}
         </div>
         {onClose ? (
           <button type="button" className={styles.close} onClick={onClose}>
@@ -126,143 +101,6 @@ export default function GithubGraphDetailPanel({
 
       {loading ? (
         <p className={styles.meta}>{ts('chat.githubGraph.loading')}</p>
-      ) : null}
-
-      {kind === 'commit' && commitDetail ? (
-        <>
-          {!commitDetail.ok ? (
-            <p className={styles.error}>{commitDetail.message}</p>
-          ) : (
-            <>
-              <h3 className={styles.title}>
-                {commitDetail.commit?.message.split('\n')[0] ?? '—'}
-              </h3>
-              <div className={styles.tabs} role="tablist">
-                {(
-                  [
-                    ['information', ts('chat.githubGraph.detailTabInformation')],
-                    ['changes', ts('chat.githubGraph.detailTabChanges')],
-                    ['files', ts('chat.githubGraph.detailTabFiles')],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === id}
-                    className={`${styles.tab}${tab === id ? ` ${styles.tabActive}` : ''}`}
-                    onClick={() => setTab(id)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              {tab === 'information' ? (
-                <>
-                  <div className={styles.meta}>
-                    <code>{commitDetail.commit?.sha.slice(0, 12)}</code>
-                    {commitDetail.commit?.authorName ? (
-                      <span>{commitDetail.commit.authorName}</span>
-                    ) : null}
-                    {commitDetail.commit?.authoredAt ? (
-                      <span>{commitDetail.commit.authoredAt}</span>
-                    ) : null}
-                  </div>
-                  {(commitDetail.commit?.parentShas.length ?? 0) > 0 ? (
-                    <div className={styles.section}>
-                      <div className={styles.label}>
-                        {ts('chat.githubGraph.detailParents')}
-                      </div>
-                      <ul className={styles.list}>
-                        {commitDetail.commit?.parentShas.map((sha) => (
-                          <li key={sha}>
-                            <code>{sha.slice(0, 12)}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {checkRuns.length > 0 ? (
-                    <div className={styles.section}>
-                      <div className={styles.label}>
-                        {ts('chat.githubGraph.detailChecks')}
-                      </div>
-                      <ul className={styles.list}>
-                        {checkRuns.map((run) => (
-                          <li key={run.id}>
-                            <span className={styles.badge}>
-                              {run.name}: {run.conclusion ?? run.status}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                  {onSafeRevert ? (
-                    <div className={styles.actions}>
-                      <button
-                        type="button"
-                        className={styles.primary}
-                        onClick={onSafeRevert}
-                      >
-                        {ts('chat.githubGraph.menuSafeRevert')}
-                      </button>
-                    </div>
-                  ) : null}
-                </>
-              ) : null}
-
-              {tab === 'changes' ? (
-                <div className={styles.section}>
-                  {commitDetail.patch ? (
-                    <pre className={styles.patch}>
-                      {commitDetail.patch}
-                      {commitDetail.patchTruncated
-                        ? `\n… ${ts('chat.githubGraph.detailPatchTruncated')}`
-                        : ''}
-                    </pre>
-                  ) : (
-                    <p className={styles.meta}>
-                      {ts('chat.githubGraph.detailNoPatch')}
-                    </p>
-                  )}
-                </div>
-              ) : null}
-
-              {tab === 'files' ? (
-                <div className={styles.section}>
-                  <div className={styles.label}>
-                    {ts('chat.githubGraph.detailFiles')}
-                    {commitDetail.patchTruncated
-                      ? ` · ${ts('chat.githubGraph.detailPatchTruncated')}`
-                      : ''}
-                  </div>
-                  {(commitDetail.files?.length ?? 0) === 0 ? (
-                    <p className={styles.meta}>
-                      {ts('chat.githubGraph.detailNoFiles')}
-                    </p>
-                  ) : (
-                    <ul className={styles.fileList}>
-                      {commitDetail.files?.map((file) => (
-                        <li key={`${file.status}:${file.path}`}>
-                          <span className={styles.fileStatus}>{file.status}</span>
-                          <span className={styles.filePath}>{file.path}</span>
-                          {file.additions !== undefined ||
-                          file.deletions !== undefined ? (
-                            <span className={styles.fileStats}>
-                              +{file.additions ?? 0}/−{file.deletions ?? 0}
-                            </span>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ) : null}
-            </>
-          )}
-        </>
       ) : null}
 
       {kind === 'feature' && feature ? (

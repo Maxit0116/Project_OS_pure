@@ -127,6 +127,8 @@
 
 .body {
   display: flex;
+  /* List on top, commit drawer (accordion) docked below — never beside it. */
+  flex-direction: column;
   min-width: 0;
   min-height: 0;
   flex: 1;
@@ -135,6 +137,7 @@
 .listPane {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow: auto;
   position: relative;
 }
@@ -189,6 +192,13 @@
 .row {
   cursor: pointer;
   transition: background 140ms ease;
+  /* Clear the sticky header when a row is scrolled into view. */
+  scroll-margin-top: 34px;
+}
+
+.row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-accent) 55%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -202,12 +212,12 @@
   background: color-mix(in srgb, var(--tech-accent) 5%, transparent);
 }
 
-.rowSelected {
-  background: color-mix(in srgb, var(--tech-accent) 10%, transparent);
+.rowHighlighted {
+  background: color-mix(in srgb, var(--tech-accent) 7%, transparent);
 }
 
-.rowHighlighted {
-  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--tech-accent) 65%, transparent);
+.rowSelected {
+  background: color-mix(in srgb, var(--tech-accent) 10%, transparent);
 }
 
 .rowDimmed {
@@ -331,7 +341,7 @@
 .pill {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px 1px 8px;
+  padding: 1px 7px;
   border-radius: 4px;
   border: none;
   background: var(--tech-bg-muted);
@@ -345,13 +355,11 @@
 .pillPr {
   background: color-mix(in srgb, #3b82f6 12%, var(--tech-bg-muted));
   color: color-mix(in srgb, #93c5fd 75%, var(--tech-text-primary));
-  box-shadow: inset 2px 0 0 color-mix(in srgb, #3b82f6 70%, transparent);
 }
 
 .pillWip {
   background: color-mix(in srgb, #f59e0b 12%, var(--tech-bg-muted));
   color: color-mix(in srgb, #fbbf24 75%, var(--tech-text-primary));
-  box-shadow: inset 2px 0 0 color-mix(in srgb, #f59e0b 70%, transparent);
 }
 
 .authorCell {
@@ -391,14 +399,6 @@
   white-space: nowrap;
 }
 
-.detailPane {
-  width: min(320px, 36vw);
-  flex-shrink: 0;
-  border-left: 1px solid var(--tech-border-subtle, var(--tech-border));
-  overflow: auto;
-  background: var(--tech-bg-chrome, var(--tech-bg-side-panel));
-}
-
 .empty {
   display: flex;
   flex-direction: column;
@@ -420,4 +420,30 @@
   font-size: 11px;
   color: var(--tech-text-muted, var(--tech-text-secondary));
   border-top: 1px solid var(--tech-border-subtle, var(--tech-border));
+}
+
+/* Selected-row chevron + inline accordion row */
+.timeCell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+}
+
+.expansionRow {
+  background: color-mix(in srgb, var(--tech-accent) 4%, transparent);
+}
+
+.expansionGraphCell {
+  padding: 0;
+  border: 0;
+}
+
+.expansionCell {
+  padding: 4px 0 0 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--tech-border) 35%, transparent);
+  white-space: normal;
+  overflow: visible;
+  scroll-margin-bottom: 8px;
 }

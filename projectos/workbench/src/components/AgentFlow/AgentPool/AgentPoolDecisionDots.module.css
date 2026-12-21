@@ -1,0 +1,55 @@
+.dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 18px;
+  overflow: hidden;
+}
+
+.dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tech-border-strong, rgba(255, 255, 255, 0.16));
+  transition: background-color 150ms var(--ease-out, ease-out);
+}
+
+.dot[data-scale='direction'] {
+  width: 10px;
+  height: 10px;
+}
+
+.dot[data-status='realized'] {
+  background: var(--color-success, #3fb950);
+}
+
+.dot[data-status='failed'] {
+  background: var(--color-error, #f85149);
+}
+
+.dot[data-status='pending'] {
+  background: var(--tech-accent, var(--color-accent));
+}
+
+/* Not verified: hollow, so it never reads as success. */
+.dot[data-status='unverified'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--tech-text-muted, var(--color-text-muted));
+}
+
+/* Key: ring in the key tint, plus a larger dot. */
+.dot[data-key='true'] {
+  width: 11px;
+  height: 11px;
+  outline: 2px solid var(--tech-decision-key-edge);
+  outline-offset: 1px;
+}
+
+.more {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--tech-text-muted, var(--color-text-muted));
+}

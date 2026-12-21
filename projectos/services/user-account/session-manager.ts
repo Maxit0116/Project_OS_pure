@@ -245,7 +245,7 @@ export class UserAccountSessionManager {
 
   private async runGoogleAndPersist(input: {
     clientId: string;
-    clientSecret?: string;
+    clientSecret?: string | undefined;
     port: number;
     verifier: string;
     challenge: string;

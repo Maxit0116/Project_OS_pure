@@ -6,19 +6,24 @@ import type { GithubSwimlaneRow } from './buildGithubSwimlaneModel'
 import { gravatarUrl } from './swimlaneHistoryChrome'
 import {
   SWIMLANE_ROW_H,
+  type SwimlaneGap,
   authorInitials,
   buildSwimlaneRailPath,
   swimlaneCanvasHeight,
+  swimlaneGapLanes,
   swimlaneGraphWidth,
   swimlaneLaneColor,
   swimlaneLaneX,
   swimlaneRailStrokeWidth,
+  swimlaneRowTop,
 } from './swimlaneRailPath'
 
 type Props = {
   rows: readonly GithubSwimlaneRow[]
   laneCount: number
   selectedSha: string | null
+  /** Inline commit accordion: rows after `afterIndex` shift down, lanes run through. */
+  gap?: SwimlaneGap | null
   enableGravatar?: boolean
 }
 
@@ -26,10 +31,11 @@ export default function SwimlaneGraphCanvas({
   rows,
   laneCount,
   selectedSha,
+  gap = null,
   enableGravatar = true,
 }: Props) {
   const width = swimlaneGraphWidth(laneCount)
-  const height = swimlaneCanvasHeight(rows.length)
+  const height = swimlaneCanvasHeight(rows.length, SWIMLANE_ROW_H, gap?.height ?? 0)
   const selectedRow = rows.find(
     (row) => row.kind === 'commit' && row.sha === selectedSha,
   )
@@ -55,8 +61,26 @@ export default function SwimlaneGraphCanvas({
         />
       ) : null}
 
+      {gap && gap.height > 0
+        ? swimlaneGapLanes(rows, gap.afterIndex).map((lane) => {
+            const yTop = swimlaneRowTop(gap.afterIndex, gap) + SWIMLANE_ROW_H
+            const x = swimlaneLaneX(lane)
+            return (
+              <path
+                key={`gap-${lane}`}
+                d={`M ${x} ${yTop} L ${x} ${yTop + gap.height}`}
+                fill="none"
+                stroke={swimlaneLaneColor(lane)}
+                strokeWidth={swimlaneRailStrokeWidth(lane === selectedLane)}
+                strokeOpacity={lane === selectedLane ? 1 : 0.72}
+                strokeLinecap="butt"
+              />
+            )
+          })
+        : null}
+
       {rows.map((row, rowIndex) => {
-        const y0 = rowIndex * SWIMLANE_ROW_H
+        const y0 = swimlaneRowTop(rowIndex, gap)
         const selected =
           row.kind === 'commit' && row.sha === selectedSha
         return row.layout.rails.map((rail, railIndex) => {
@@ -89,7 +113,7 @@ export default function SwimlaneGraphCanvas({
         ? (() => {
             const idx = rows.findIndex((row) => row.id === selectedRow.id)
             if (idx < 0) return null
-            const cy = idx * SWIMLANE_ROW_H + SWIMLANE_ROW_H / 2
+            const cy = swimlaneRowTop(idx, gap) + SWIMLANE_ROW_H / 2
             const x = swimlaneLaneX(selectedRow.layout.lane)
             return (
               <line
@@ -106,7 +130,7 @@ export default function SwimlaneGraphCanvas({
         : null}
 
       {rows.map((row, rowIndex) => {
-        const cy = rowIndex * SWIMLANE_ROW_H + SWIMLANE_ROW_H / 2
+        const cy = swimlaneRowTop(rowIndex, gap) + SWIMLANE_ROW_H / 2
         const lane = row.layout.lane
         const color = swimlaneLaneColor(lane)
         const cx = swimlaneLaneX(lane)

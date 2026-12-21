@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import type {
   GithubHistoryScope,
   GithubHistoryWindow,
@@ -7,7 +8,8 @@ import type {
 } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import type { GithubSwimlaneModel, GithubSwimlaneRow } from './buildGithubSwimlaneModel'
-import GithubGraphDetailPanel from './GithubGraphDetailPanel'
+import { nextSelectableIndex } from './commitAccordionModel'
+import GithubCommitAccordion from './GithubCommitAccordion'
 import styles from './GithubHistorySwimlane.module.css'
 import SwimlaneGraphCanvas from './SwimlaneGraphCanvas'
 import {
@@ -19,6 +21,7 @@ import {
 import {
   SWIMLANE_ROW_H,
   authorInitials,
+  swimlaneCanvasHeight,
   swimlaneGraphWidth,
   swimlaneLaneColor,
 } from './swimlaneRailPath'
@@ -61,7 +64,6 @@ function RefPill({ label, lane }: { label: string; lane: number }) {
       style={{
         background: `color-mix(in srgb, ${color} 14%, var(--tech-bg-muted))`,
         color: `color-mix(in srgb, ${color} 70%, var(--tech-text-primary))`,
-        boxShadow: `inset 2px 0 0 ${color}`,
       }}
     >
       {label}
@@ -193,6 +195,66 @@ export default function GithubHistorySwimlane({
 }: Props) {
   const { ts } = useI18n()
   const [filterQuery, setFilterQuery] = useState('')
+  const [expanded, setExpanded] = useState(false)
+  const [gapHeight, setGapHeight] = useState(0)
+  const listPaneRef = useRef<HTMLDivElement>(null)
+  const expansionRef = useRef<HTMLTableRowElement>(null)
+  // Arrow-key browsing keeps the current open/closed state instead of re-opening.
+  const keepExpandedStateRef = useRef(false)
+
+  const selectedIndex = useMemo(
+    () =>
+      selectedSha
+        ? model.rows.findIndex(
+            (row) => row.kind === 'commit' && row.sha === selectedSha,
+          )
+        : -1,
+    [model.rows, selectedSha],
+  )
+  const selectedRow = selectedIndex >= 0 ? (model.rows[selectedIndex] ?? null) : null
+  const expandedVisible = expanded && selectedRow !== null
+
+  // A new selection (click, parent chip, deep link) opens its accordion.
+  useEffect(() => {
+    if (!selectedSha) return
+    if (keepExpandedStateRef.current) {
+      keepExpandedStateRef.current = false
+      return
+    }
+    setExpanded(true)
+  }, [selectedSha])
+
+  // The accordion's height is content-driven: measure it so the graph column
+  // can open a matching gap and keep every lane running straight through.
+  useLayoutEffect(() => {
+    const el = expansionRef.current
+    if (!expandedVisible || !el) {
+      setGapHeight(0)
+      return
+    }
+    const measure = () => setGapHeight(el.offsetHeight)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [expandedVisible, selectedSha])
+
+  // Keep the selected row and its accordion in view. `nearest` never moves
+  // anything that is already visible.
+  useEffect(() => {
+    if (!selectedSha) return
+    const pane = listPaneRef.current
+    if (!pane) return
+    if (expandedVisible) {
+      pane
+        .querySelector<HTMLElement>('tr[data-accordion-row]')
+        ?.scrollIntoView?.({ block: 'nearest' })
+    }
+    pane
+      .querySelector<HTMLElement>(`tr[data-sha="${selectedSha}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' })
+  }, [selectedSha, expandedVisible, gapHeight])
 
   const scopeLabel = useMemo(() => {
     if (scope.sourceKind === 'pr' && scope.prNumber) {
@@ -244,9 +306,76 @@ export default function GithubHistorySwimlane({
   }
 
   const windowKind = scope.window.kind
+  const firstCommitIndex = model.rows.findIndex(
+    (row) => row.kind === 'commit' && row.sha,
+  )
+
+  function isRowSelectable(row: GithubSwimlaneRow): boolean {
+    if (row.kind !== 'commit' || !row.sha) return false
+    return !filterActive || rowMatchesSwimlaneFilter(row, filterQuery)
+  }
+
+  /** Click / Enter: open the row's accordion; on the open row, fold it. */
+  function activateRow(row: GithubSwimlaneRow) {
+    if (row.kind !== 'commit' || !row.sha) {
+      onSelectSha(null)
+      return
+    }
+    if (row.sha === selectedSha) {
+      setExpanded((current) => !current)
+      return
+    }
+    onSelectSha(row.sha)
+  }
+
+  function onRowKeyDown(
+    event: React.KeyboardEvent<HTMLTableRowElement>,
+    rowIndex: number,
+  ) {
+    // Ignore keys bubbling up from interactive children.
+    if (event.target !== event.currentTarget) return
+    const row = model.rows[rowIndex]
+    if (!row) return
+
+    if (event.key === 'Enter' || event.key === ' ') {
+      if (!isRowSelectable(row) || !row.sha) return
+      event.preventDefault()
+      activateRow(row)
+      return
+    }
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      const next = nextSelectableIndex(
+        model.rows.map((candidate) => ({
+          selectable: isRowSelectable(candidate),
+        })),
+        rowIndex,
+        event.key === 'ArrowDown' ? 1 : -1,
+      )
+      if (next === null) return
+      const target = model.rows[next]
+      if (!target?.sha) return
+      event.preventDefault()
+      keepExpandedStateRef.current = true
+      onSelectSha(target.sha)
+      listPaneRef.current
+        ?.querySelector<HTMLElement>(`tr[data-row-index="${next}"]`)
+        ?.focus()
+    }
+  }
+
+  function onRootKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    // First Escape folds the accordion; the overlay's own Escape handling
+    // (deselect → back → close) only runs once it is already folded.
+    if (event.key === 'Escape' && expandedVisible) {
+      event.preventDefault()
+      event.stopPropagation()
+      setExpanded(false)
+    }
+  }
 
   return (
-    <div className={styles.root}>
+    <div className={styles.root} onKeyDown={onRootKeyDown}>
       <div className={styles.toolbar}>
         <span className={styles.scopeChip} title={scope.branchRefs.join(', ')}>
           {scopeLabel}
@@ -331,7 +460,7 @@ export default function GithubHistorySwimlane({
       </div>
 
       <div className={styles.body}>
-        <div className={styles.listPane}>
+        <div className={styles.listPane} ref={listPaneRef}>
           <table
             className={styles.table}
             style={{ ['--swim-graph-w' as string]: `${graphWidth}px` }}
@@ -372,15 +501,24 @@ export default function GithubHistorySwimlane({
                   row.kind === 'commit' && row.sha === selectedSha
                 const matched = rowMatchesSwimlaneFilter(row, filterQuery)
                 return (
+                  <Fragment key={row.id}>
                   <tr
-                    key={row.id}
                     className={`${styles.row}${selected ? ` ${styles.rowSelected}` : ''}${row.highlighted ? ` ${styles.rowHighlighted}` : ''}${filterActive && !matched ? ` ${styles.rowDimmed}` : ''}`}
                     style={{ height: SWIMLANE_ROW_H }}
+                    data-row-index={rowIndex}
+                    data-sha={row.kind === 'commit' ? row.sha : undefined}
+                    tabIndex={
+                      selected ||
+                      (!selectedRow && rowIndex === firstCommitIndex)
+                        ? 0
+                        : -1
+                    }
+                    aria-current={selected ? 'true' : undefined}
                     onClick={() => {
                       if (filterActive && !matched) return
-                      if (row.kind === 'commit' && row.sha) onSelectSha(row.sha)
-                      else onSelectSha(null)
+                      activateRow(row)
                     }}
+                    onKeyDown={(event) => onRowKeyDown(event, rowIndex)}
                   >
                     <td className={`${styles.td} ${styles.graphCell}`}>
                       {rowIndex === 0 ? (
@@ -388,13 +526,22 @@ export default function GithubHistorySwimlane({
                           className={styles.graphCanvasWrap}
                           style={{
                             width: graphWidth,
-                            height: model.rows.length * SWIMLANE_ROW_H,
+                            height: swimlaneCanvasHeight(
+                              model.rows.length,
+                              SWIMLANE_ROW_H,
+                              gapHeight,
+                            ),
                           }}
                         >
                           <SwimlaneGraphCanvas
                             rows={model.rows}
                             laneCount={model.layout.laneCount}
                             selectedSha={selectedSha}
+                            gap={
+                              expandedVisible && selectedIndex >= 0 && gapHeight > 0
+                                ? { afterIndex: selectedIndex, height: gapHeight }
+                                : null
+                            }
                             enableGravatar={enableGravatar}
                           />
                         </div>
@@ -454,11 +601,43 @@ export default function GithubHistorySwimlane({
                       {row.sha ? row.sha.slice(0, 7) : '—'}
                     </td>
                     <td className={`${styles.td} ${styles.tdMuted}`}>
-                      {row.kind === 'wip'
-                        ? '—'
-                        : relativeTime(row.authoredAt, '—')}
+                      <span className={styles.timeCell}>
+                        <span>
+                          {row.kind === 'wip'
+                            ? '—'
+                            : relativeTime(row.authoredAt, '—')}
+                        </span>
+                        {selected ? (
+                          expandedVisible ? (
+                            <ChevronDown size={12} strokeWidth={2} aria-hidden />
+                          ) : (
+                            <ChevronRight size={12} strokeWidth={2} aria-hidden />
+                          )
+                        ) : null}
+                      </span>
                     </td>
                   </tr>
+                  {selected && expandedVisible ? (
+                    <tr
+                      ref={expansionRef}
+                      className={styles.expansionRow}
+                      data-accordion-row=""
+                    >
+                      <td className={styles.expansionGraphCell} />
+                      <td className={styles.expansionCell} colSpan={5}>
+                        <GithubCommitAccordion
+                          row={row}
+                          rows={model.rows}
+                          commitDetail={commitDetail}
+                          checkRuns={checkRuns}
+                          loading={detailLoading}
+                          onJumpToSha={onSelectSha}
+                          onSafeRevert={onSafeRevert}
+                        />
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 )
               })}
             </tbody>
@@ -473,22 +652,6 @@ export default function GithubHistorySwimlane({
           ) : null}
         </div>
 
-        <div className={styles.detailPane}>
-          {selectedSha ? (
-            <GithubGraphDetailPanel
-              kind="commit"
-              commitDetail={commitDetail}
-              checkRuns={checkRuns}
-              loading={detailLoading}
-              docked
-              onSafeRevert={onSafeRevert}
-            />
-          ) : (
-            <div className={styles.empty}>
-              <p>{ts('chat.githubGraph.detailHint')}</p>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   )

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FolderOpen, GitBranch } from 'lucide-react'
+import { AlertTriangle, FolderOpen, GitBranch } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { isDesktopApp } from '../data/clientMode'
@@ -143,7 +143,8 @@ export default function WelcomeScreen({
 
         {welcomeError && (
           <div className={styles.error} role="alert">
-            {welcomeError}
+            <AlertTriangle className={styles.errorIcon} size={14} strokeWidth={1.75} aria-hidden />
+            <span>{welcomeError}</span>
           </div>
         )}
         {status && (

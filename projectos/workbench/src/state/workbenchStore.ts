@@ -277,6 +277,8 @@ import { resolveFileOwnerSelection } from './fileOwnerSelection'
 import { unmetRequirementsFromMessage, type UnmetRequirement } from './unmetRequirements'
 import { isNodeAgentArchitectureLevel, resolveProjectedCodeNode } from '../components/FunctionMap/architectureView'
 import { loadMapDetail, saveMapDetail, type MapDetail } from './mapDetailPreference'
+import { useDiagramAutonomyStore } from './diagramAutonomyStore'
+import { keepDiagramRefs, splitDiagramProposals } from './agentDiagramJobs'
 import {
   closeEditorFileInLayout,
   initialEditorLayout,
@@ -373,6 +375,8 @@ export interface ChatMessage {
   invokedSkillId?: string
   explorationTrace?: import('@contracts/index').AskExplorationTrace
   retrievalSummary?: import('@contracts/index').RetrievalSummary
+  /** Diagrams the agent chose to draw for this reply (chat card + Agent Flow jump target). */
+  diagramRefs?: import('@contracts/index').DiagramRef[]
   mcpToolCalls?: import('@contracts/index').AskMcpToolCall[]
   checkpointId?: string
   /**
@@ -1546,6 +1550,22 @@ function applyDiffToBuffers(
     if (file.after !== undefined) next[file.path] = file.after
   }
   return next
+}
+
+/** Offer the agent the diagram tool unless the person turned agent diagrams off. */
+function diagramToolRequestField(): { diagramTool?: true } {
+  return useDiagramAutonomyStore.getState().mode !== 'off' ? { diagramTool: true } : {}
+}
+
+/** Hand an agent's diagram proposals to the runner (loaded lazily: it imports this store). */
+function dispatchHostDiagrams(
+  host: import('./agentDiagramRunner').DiagramHost,
+  proposals: import('@contracts/index').DiagramProposal[],
+): void {
+  if (proposals.length === 0) return
+  void import('./agentDiagramRunner').then(({ dispatchDiagramProposals }) => {
+    dispatchDiagramProposals({ host, proposals })
+  })
 }
 
 function scheduleChatSessionPersist(): void {
@@ -4380,6 +4400,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           }
           diagramStore.setComposerDraft(visiblePrompt)
           const artifact = await diagramStore.generate('chat')
+          // Unified chat entry: the diagram hangs off its own reply as a DiagramRef (persisted,
+          // shown in Agent Flow) instead of the singleton bottom-of-chat summary card.
+          const { readyDiagramRef } = await import('./agentDiagramRunner')
           set((current) => ({
             refineLoading: false,
             messages: [
@@ -4389,13 +4412,27 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                 role: 'assistant' as const,
                 content: artifact
                   ? getStoreMessage(get().locale, 'chat.diagramGraph.summaryNotice')
-                  : diagramStore.error ??
+                  : useDiagramGraphStore.getState().error ??
                     getStoreMessage(get().locale, 'chat.diagramGraph.generating'),
                 format: 'plain' as const,
                 timestamp: new Date().toISOString(),
+                ...(artifact
+                  ? {
+                      diagramRefs: [
+                        readyDiagramRef({
+                          diagramId: artifact.id,
+                          title: artifact.title,
+                          visualType: artifact.visualType,
+                          prompt: artifact.prompt,
+                        }),
+                      ],
+                    }
+                  : {}),
               },
             ],
           }))
+          if (artifact) useDiagramGraphStore.getState().clearPendingSummary()
+          scheduleChatSessionPersist()
         } catch (error) {
           set({
             refineLoading: false,
@@ -4518,6 +4555,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           question: agentPrompt,
           language: { mode: 'auto' },
           exploration: { maxRounds: 2 },
+          // The agent decides whether a diagram helps; `off` never even offers the tool.
+          ...diagramToolRequestField(),
           ...chatSessionRequestFields(),
           ...composerFieldsWithMode,
         })
@@ -4561,6 +4600,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             },
           ],
         }))
+        if (answer.diagramProposals?.length) {
+          // The agent chose to draw: attach DiagramRefs to this reply and (per autonomy) generate
+          // in the background. Dynamic import: the runner reads this store.
+          const proposals = answer.diagramProposals
+          void import('./agentDiagramRunner').then(({ dispatchAgentDiagramProposals }) => {
+            dispatchAgentDiagramProposals({ messageId: answer.id, proposals })
+          })
+        }
         get().maybeNotifyAgentComplete({
           kind: 'ask',
           // System notify IPC requires non-empty runIds; reuse answer id as the ask handle.
@@ -4645,13 +4692,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }))
       syncChatSessionHeadNow()
       try {
-        const plan = withPlanQuestionOptions(await client.createPlan({
-          projectId: project.projectId,
-          scope: planScope,
-          objective: agentPrompt,
-          ...chatSessionRequestFields(),
-          ...composerFieldsWithMode,
-        }))
+        const { value: plan, proposals: planDiagramProposals } = splitDiagramProposals(
+          withPlanQuestionOptions(await client.createPlan({
+            projectId: project.projectId,
+            scope: planScope,
+            objective: agentPrompt,
+            ...chatSessionRequestFields(),
+            ...composerFieldsWithMode,
+            ...diagramToolRequestField(),
+          })),
+        )
         if (
           get().latestPlanTrace?.status === 'cancelled' ||
           !get().refineLoading
@@ -4695,6 +4745,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             },
             latestContextAssembly: plan.contextAssembly ?? null,
           })
+          dispatchHostDiagrams({ kind: 'plan', planId: plan.id }, planDiagramProposals)
         }
       } catch (error) {
         if (
@@ -5426,7 +5477,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         status: 'ready',
       })
       set({
-        pendingPlan: withPlanQuestionOptions(updated),
+        pendingPlan: keepDiagramRefs(pendingPlan, withPlanQuestionOptions(updated)),
         latestPlanTrace: {
           status: 'complete',
           scope: updated.scope,
@@ -5958,15 +6009,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       for (const answer of answers) {
         mergedAnswers.set(answer.questionId, answer)
       }
-      const plan = withPlanQuestionOptions(await client.createPlan({
-        projectId: project.projectId,
-        scope: pendingPlan.scope,
-        objective: pendingPlan.objective,
-        existingPlanId: pendingPlan.id,
-        clarifyingAnswers: [...mergedAnswers.values()],
-        existingQuestions: pendingPlan.clarifyingQuestions,
-        ...chatSessionRequestFields(),
-      }))
+      const { value: plan, proposals: planDiagramProposals } = splitDiagramProposals(
+        withPlanQuestionOptions(await client.createPlan({
+          projectId: project.projectId,
+          scope: pendingPlan.scope,
+          objective: pendingPlan.objective,
+          existingPlanId: pendingPlan.id,
+          clarifyingAnswers: [...mergedAnswers.values()],
+          existingQuestions: pendingPlan.clarifyingQuestions,
+          ...chatSessionRequestFields(),
+          ...diagramToolRequestField(),
+        })),
+      )
       set({
         refineLoading: false,
         pendingPlan: plan,
@@ -5981,6 +6035,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           type: 'info',
           message: getStoreMessage(get().locale, 'plan.readyToBuild'),
         })
+        dispatchHostDiagrams({ kind: 'plan', planId: plan.id }, planDiagramProposals)
       }
     } catch (error) {
       set({
@@ -6021,9 +6076,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       return
     }
     try {
-      const session = await client.submitDebugRepro({ sessionId: debugSession.sessionId })
+      const { value: session, proposals: debugDiagramProposals } = splitDiagramProposals(
+        await client.submitDebugRepro({
+          sessionId: debugSession.sessionId,
+          ...diagramToolRequestField(),
+        }),
+      )
       set((current) => ({
-        debugSession: session,
+        debugSession: keepDiagramRefs(current.debugSession, session),
         messages: [
           ...current.messages,
           {
@@ -6039,6 +6099,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           },
         ],
       }))
+      dispatchHostDiagrams(
+        { kind: 'debug', sessionId: session.sessionId },
+        debugDiagramProposals,
+      )
       scheduleChatSessionPersist()
     } catch (error) {
       set({ error: errorMessage(error, 'Failed to submit debug reproduction') })
@@ -6175,7 +6239,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           sessionId: debugSession.sessionId,
           bugId: openConfirmed[0]!.id,
         })
-        set({ debugSession: session })
+        set((current) => ({ debugSession: keepDiagramRefs(current.debugSession, session) }))
         scheduleChatSessionPersist()
         return
       }
@@ -6212,7 +6276,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       })
       set((current) => ({
         refineLoading: false,
-        debugSession: session,
+        debugSession: keepDiagramRefs(current.debugSession, session),
         messages: [
           ...current.messages,
           {
@@ -6240,7 +6304,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         sessionId: debugSession.sessionId,
         bugId,
       })
-      set({ debugSession: session })
+      set((current) => ({ debugSession: keepDiagramRefs(current.debugSession, session) }))
       scheduleChatSessionPersist()
     } catch (error) {
       set({ error: errorMessage(error, 'Failed to mark bug fixed') })

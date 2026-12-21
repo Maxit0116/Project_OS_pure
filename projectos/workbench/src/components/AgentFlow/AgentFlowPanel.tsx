@@ -78,6 +78,7 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
   const liveActiveRunId = useWorkbenchStore((s) => s.activeRunId)
   const selectedActivityId = useWorkbenchStore((s) => s.selectedActivityId)
   const liveDebugSession = useWorkbenchStore((s) => s.debugSession)
+  const livePendingPlan = useWorkbenchStore((s) => s.pendingPlan)
   const stopAgentRun = useWorkbenchStore((s) => s.stopAgentRun)
   const refineLoading = useWorkbenchStore((s) => s.refineLoading)
   const pushToast = useWorkbenchStore((s) => s.pushToast)
@@ -109,7 +110,7 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
   const effectiveVerificationResult = sampleEnabled ? null : verificationResult
 
   const activities = useMemo(() => projectAgentActivities({
-    messages: sampleEnabled ? [] : messages,
+    messages: sampleEnabled ? sampleSnapshot.messages : messages,
     latestAskTrace,
     latestPlanTrace: sampleEnabled ? null : latestPlanTrace,
     activeRunId,
@@ -118,8 +119,13 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
       chatMode,
       flowSubject: agentFlowSubject,
       debugExploration: debugSession?.explorationTrace ?? null,
+      ...(!sampleEnabled && livePendingPlan?.diagramRefs
+        ? { planDiagramRefs: livePendingPlan.diagramRefs }
+        : {}),
+      ...(debugSession?.diagramRefs ? { debugDiagramRefs: debugSession.diagramRefs } : {}),
     }, buildActivityLabels(ts)), [
     sampleEnabled,
+    sampleSnapshot,
     messages,
     latestAskTrace,
     latestPlanTrace,
@@ -129,6 +135,7 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
     flowTransientTraces,
     chatMode,
     debugSession,
+    livePendingPlan,
     ts,
   ])
   const activityDetails = (

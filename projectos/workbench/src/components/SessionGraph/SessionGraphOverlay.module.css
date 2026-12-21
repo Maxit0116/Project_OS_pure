@@ -71,7 +71,6 @@
   gap: 8px;
   height: var(--session-dock-height);
   padding: 0 12px;
-  border-top: 1px solid var(--tech-border);
   background: var(--tech-bg-side-panel);
   flex-shrink: 0;
 }
@@ -511,9 +510,8 @@
   left: 15px;
   top: 8px;
   bottom: 8px;
-  width: 2px;
-  border-radius: 1px;
-  background: color-mix(in srgb, var(--task, var(--tech-border-strong)) 70%, transparent);
+  width: 1px;
+  background: var(--tech-border-strong);
 }
 
 .stripItem {

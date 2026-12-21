@@ -45,7 +45,7 @@ export interface AuthorizePlannerDelegateInput {
   parentTask: ExecutorTask;
   hierarchyPlan: HierarchyDelegationPlan;
   materializer: PlannerDelegateMaterializer;
-  options?: HarnessCallOptions;
+  options?: HarnessCallOptions | undefined;
 }
 
 /**

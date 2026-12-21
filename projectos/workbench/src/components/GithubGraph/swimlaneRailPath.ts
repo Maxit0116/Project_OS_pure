@@ -86,8 +86,52 @@ export function swimlaneGraphWidth(laneCount: number): number {
   )
 }
 
-export function swimlaneCanvasHeight(rowCount: number, rowH = SWIMLANE_ROW_H): number {
-  return Math.max(0, rowCount) * rowH
+export function swimlaneCanvasHeight(
+  rowCount: number,
+  rowH = SWIMLANE_ROW_H,
+  gapHeight = 0,
+): number {
+  return Math.max(0, rowCount) * rowH + Math.max(0, gapHeight)
+}
+
+/**
+ * A variable-height gap inserted after one row (the inline commit accordion).
+ * Rows after `afterIndex` shift down by `height`; lanes run straight through.
+ */
+export type SwimlaneGap = { afterIndex: number; height: number }
+
+export function swimlaneRowTop(
+  index: number,
+  gap: SwimlaneGap | null | undefined,
+  rowH = SWIMLANE_ROW_H,
+): number {
+  const shift =
+    gap && gap.height > 0 && index > gap.afterIndex ? gap.height : 0
+  return index * rowH + shift
+}
+
+/**
+ * Lanes that run straight through the gap: lanes that leave the row above the
+ * gap at its bottom AND enter the row below it at its top. A lane that only
+ * starts below (or ends above) must not be extended across the gap.
+ */
+export function swimlaneGapLanes(
+  rows: readonly {
+    layout: { rails: readonly { fromLane: number; toLane: number }[] }
+  }[],
+  afterIndex: number,
+): number[] {
+  const above = rows[afterIndex]
+  const below = rows[afterIndex + 1]
+  if (!above || !below) return []
+  const leaving = new Set(above.layout.rails.map((rail) => rail.toLane))
+  return [
+    ...new Set(
+      below.layout.rails
+        .map((rail) => rail.fromLane)
+        .filter((lane) => leaving.has(lane)),
+    ),
+  ]
 }
 
 function round2(n: number): number {

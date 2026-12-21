@@ -197,7 +197,7 @@
 
 .preview blockquote {
   padding: 0 1em;
-  border-left: 4px solid var(--markdown-preview-heading-border);
+  border-left: 2px solid var(--tech-border-strong, var(--markdown-preview-heading-border));
   color: var(--color-text-secondary);
 }
 

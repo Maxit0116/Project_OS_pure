@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 import { resolveChatContextProfile, squadSeed } from '../notifications/chatContextProfiles'
+import { GITHUB_BOT_ID } from '../notifications/chatIdentity'
+import { extractMentionedIds } from '../notifications/chatMentions'
 import {
   MOCK_CHANNELS,
   SELF_PERSON_ID,
@@ -16,6 +18,7 @@ import type {
   ChatContextProfile,
   ChatContextSection,
   ChatContextSubjectKey,
+  ChatGithubEvent,
   ChatMessage,
   ChatTaskCard,
   ChatTaskStatus,
@@ -26,6 +29,14 @@ import type {
 import { squadSubjectKey } from '../notifications/collaborationChatTypes'
 
 const STORAGE_KEY = 'projectos_collab_chat_v2'
+
+/** Simulated transport latencies (the mock backend answers locally). */
+export const CHAT_TIMING = {
+  deliveryMs: 350,
+  agentReplyMs: 900,
+  agentReplyStaggerMs: 450,
+  taskEventMs: 700,
+}
 
 type PersistedChat = {
   mode: NotificationCenterMode
@@ -80,6 +91,21 @@ function seedState(now = Date.now()): Pick<PersistedChat, 'threads' | 'messages'
       kind: 'text',
     },
     {
+      id: 'seed_gh_1',
+      threadId: webGeneral,
+      authorId: GITHUB_BOT_ID,
+      body: 'CI failed on fix: session cookie shape',
+      createdAt: now - 90_000,
+      kind: 'github_event',
+      githubEvent: {
+        type: 'ci_failed',
+        repo: 'acme/app-web',
+        number: 128,
+        title: 'fix: session cookie shape',
+        actor: 'alice',
+      },
+    },
+    {
       id: 'seed_bob_1',
       threadId: bobDm,
       authorId: 'person_bob',
@@ -108,6 +134,11 @@ function parseLens(value: unknown): DirectoryLens {
   return 'repo'
 }
 
+/** A message still "sending" when the app was closed never got delivered. */
+function normalizeLoadedMessage(message: ChatMessage): ChatMessage {
+  return message.status === 'sending' ? { ...message, status: 'failed' } : message
+}
+
 function loadPersisted(): PersistedChat {
   const seeded = seedState()
   try {
@@ -120,7 +151,9 @@ function loadPersisted(): PersistedChat {
       mode: parsed.mode === 'chat' ? 'chat' : 'mailbox',
       lens: parseLens(parsed.lens),
       threads: Array.isArray(parsed.threads) ? parsed.threads : seeded.threads,
-      messages: Array.isArray(parsed.messages) ? parsed.messages : seeded.messages,
+      messages: Array.isArray(parsed.messages)
+        ? parsed.messages.map(normalizeLoadedMessage)
+        : seeded.messages,
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
       profiles: isProfileRecord(parsed.profiles) ? parsed.profiles : {},
     }
@@ -172,10 +205,18 @@ function upsertProfile(
 
 interface CollaborationChatState extends PersistedChat {
   activeThreadId: string | null
+  /** First unread message captured when a thread was last opened (drives the "N unread" divider). */
+  unreadMarkers: Record<string, { messageId: string; count: number }>
+  /** Agents currently composing a reply, per thread (not persisted). */
+  typing: Record<string, string[]>
   setMode: (mode: NotificationCenterMode) => void
   setLens: (lens: DirectoryLens) => void
   openThread: (threadId: string) => void
-  sendMessage: (threadId: string, body: string) => void
+  sendMessage: (threadId: string, body: string, options?: { replyToId?: string }) => void
+  retryMessage: (messageId: string) => void
+  toggleReaction: (messageId: string, emoji: string) => void
+  pinMessage: (threadId: string, messageId: string | null) => void
+  appendGithubEvent: (input: { threadId: string; event: ChatGithubEvent }) => void
   appendProposalMessage: (input: {
     threadId: string
     proposalId: string
@@ -269,7 +310,7 @@ function ensureAgentThread(threads: ChatThread[], agentId: string, now: number):
 
 const TASK_FLOW: ChatTaskStatus[] = ['queued', 'running', 'review', 'done']
 
-function nextTaskStatus(status: ChatTaskStatus): ChatTaskStatus {
+export function nextTaskStatus(status: ChatTaskStatus): ChatTaskStatus {
   const index = TASK_FLOW.indexOf(status)
   if (index < 0) return 'queued'
   return TASK_FLOW[Math.min(index + 1, TASK_FLOW.length - 1)]!
@@ -280,6 +321,8 @@ const initial = loadPersisted()
 export const useCollaborationChatStore = create<CollaborationChatState>((set, get) => ({
   ...initial,
   activeThreadId: null,
+  unreadMarkers: {},
+  typing: {},
 
   setMode: (mode) => {
     set({ mode })
@@ -302,49 +345,144 @@ export const useCollaborationChatStore = create<CollaborationChatState>((set, ge
       } else if (threadId.startsWith('agent:')) {
         threads = ensureAgentThread(threads, threadId.slice('agent:'.length), now)
       }
+      // Re-opening the already-active thread must not wipe its unread divider.
+      const wasActive = state.activeThreadId === threadId
+      const previousUnread = threads.find((thread) => thread.id === threadId)?.unread ?? 0
       threads = threads.map((thread) =>
         thread.id === threadId ? { ...thread, unread: 0 } : thread,
       )
-      return { threads, activeThreadId: threadId }
+      let unreadMarkers = state.unreadMarkers
+      if (!wasActive) {
+        const unreadMessages = state.messages
+          .filter((message) => message.threadId === threadId && message.authorId !== SELF_PERSON_ID)
+          .sort((a, b) => a.createdAt - b.createdAt)
+          .slice(-previousUnread)
+        const first = previousUnread > 0 ? unreadMessages[0] : undefined
+        const { [threadId]: _dropped, ...rest } = state.unreadMarkers
+        unreadMarkers = first
+          ? { ...rest, [threadId]: { messageId: first.id, count: unreadMessages.length } }
+          : rest
+      }
+      return { threads, activeThreadId: threadId, unreadMarkers }
     })
     persist(get())
   },
 
-  sendMessage: (threadId, body) => {
+  sendMessage: (threadId, body, options) => {
     const text = body.trim()
     if (!text) return
     const now = Date.now()
+    const id = messageId()
+    const replyToId =
+      options?.replyToId &&
+      get().messages.some((item) => item.id === options.replyToId && item.threadId === threadId)
+        ? options.replyToId
+        : undefined
     set((state) => {
-      const thread = state.threads.find((item) => item.id === threadId)
       const messages: ChatMessage[] = [
         ...state.messages,
         {
-          id: messageId(),
+          id,
           threadId,
           authorId: SELF_PERSON_ID,
           body: text,
           createdAt: now,
           kind: 'text',
+          status: 'sending',
+          ...(replyToId ? { replyToId } : {}),
         },
       ]
-      // Lightweight agent acknowledgement when DM'ing an installed agent.
-      if (thread?.agentId) {
-        const agent = agentById(thread.agentId)
-        messages.push({
-          id: messageId(),
-          threadId,
-          authorId: thread.agentId,
-          body: agent
-            ? `Acknowledged. I can take this as a ${agent.roleLabel.toLowerCase()} task — use Assign task when you want it tracked.`
-            : 'Acknowledged.',
-          createdAt: now + 1,
-          kind: 'text',
-        })
-      }
       const threads = state.threads.map((item) =>
         item.id === threadId ? { ...item, updatedAt: now, unread: 0 } : item,
       )
       return { messages, threads }
+    })
+    persist(get())
+    deliverMessage(id)
+
+    // Agents answer when DM'd directly, or when @-mentioned in a shared thread.
+    const thread = get().threads.find((item) => item.id === threadId)
+    const responders = thread?.agentId
+      ? [thread.agentId]
+      : extractMentionedIds(text).filter((participantId) => Boolean(agentById(participantId)))
+    responders.forEach((agentId, index) => {
+      queueAgentReply(threadId, agentId, CHAT_TIMING.agentReplyMs + index * CHAT_TIMING.agentReplyStaggerMs, {
+        kind: 'text',
+        body: agentAckBody(agentId),
+      })
+    })
+  },
+
+  retryMessage: (id) => {
+    const target = get().messages.find((item) => item.id === id)
+    if (!target || target.status !== 'failed') return
+    set((state) => ({
+      messages: state.messages.map((item) =>
+        item.id === id ? { ...item, status: 'sending' as const } : item,
+      ),
+    }))
+    persist(get())
+    deliverMessage(id)
+  },
+
+  toggleReaction: (id, emoji) => {
+    set((state) => ({
+      messages: state.messages.map((item) => {
+        if (item.id !== id) return item
+        const reactions = { ...(item.reactions ?? {}) }
+        const reactors = reactions[emoji] ?? []
+        const next = reactors.includes(SELF_PERSON_ID)
+          ? reactors.filter((participantId) => participantId !== SELF_PERSON_ID)
+          : [...reactors, SELF_PERSON_ID]
+        if (next.length === 0) delete reactions[emoji]
+        else reactions[emoji] = next
+        const { reactions: _previous, ...rest } = item
+        return Object.keys(reactions).length > 0 ? { ...rest, reactions } : rest
+      }),
+    }))
+    persist(get())
+  },
+
+  pinMessage: (threadId, id) => {
+    set((state) => {
+      if (id && !state.messages.some((item) => item.id === id && item.threadId === threadId)) {
+        return state
+      }
+      return {
+        threads: state.threads.map((thread) => {
+          if (thread.id !== threadId) return thread
+          const { pinnedMessageId: _previous, ...rest } = thread
+          return id ? { ...rest, pinnedMessageId: id } : rest
+        }),
+      }
+    })
+    persist(get())
+  },
+
+  appendGithubEvent: ({ threadId, event }) => {
+    const now = Date.now()
+    set((state) => {
+      if (!state.threads.some((thread) => thread.id === threadId)) return state
+      const active = state.activeThreadId === threadId
+      return {
+        messages: [
+          ...state.messages,
+          {
+            id: messageId(),
+            threadId,
+            authorId: GITHUB_BOT_ID,
+            kind: 'github_event' as const,
+            body: event.title,
+            githubEvent: event,
+            createdAt: now,
+          },
+        ],
+        threads: state.threads.map((thread) =>
+          thread.id === threadId
+            ? { ...thread, updatedAt: now, unread: active ? 0 : thread.unread + 1 }
+            : thread,
+        ),
+      }
     })
     persist(get())
   },
@@ -485,18 +623,6 @@ export const useCollaborationChatStore = create<CollaborationChatState>((set, ge
           body: body?.trim() || `Assigned to ${agent?.displayName ?? assigneeId}`,
           createdAt: now,
         },
-        {
-          id: messageId(),
-          threadId,
-          authorId: assigneeId,
-          kind: 'agent_event',
-          taskId: id,
-          cardTitle: taskTitle,
-          body: agent
-            ? `Queued. I'll work this as a ${agent.roleLabel} task and report back for review.`
-            : 'Queued.',
-          createdAt: now + 1,
-        },
       ]
       const threads = state.threads.map((thread) =>
         thread.id === threadId ? { ...thread, updatedAt: now, unread: 0 } : thread,
@@ -504,6 +630,15 @@ export const useCollaborationChatStore = create<CollaborationChatState>((set, ge
       return { tasks: [task, ...state.tasks], messages, threads }
     })
     persist(get())
+    const assignee = agentById(assigneeId)
+    queueAgentReply(threadId, assigneeId, CHAT_TIMING.taskEventMs, {
+      kind: 'agent_event',
+      taskId: id,
+      cardTitle: taskTitle,
+      body: assignee
+        ? `Queued. I'll work this as a ${assignee.roleLabel} task and report back for review.`
+        : 'Queued.',
+    })
     return id
   },
 
@@ -640,3 +775,67 @@ export const useCollaborationChatStore = create<CollaborationChatState>((set, ge
     persist(get())
   },
 }))
+
+
+function agentAckBody(agentId: string): string {
+  const agent = agentById(agentId)
+  return agent
+    ? `Acknowledged. I can take this as a ${agent.roleLabel.toLowerCase()} task — use Assign task when you want it tracked.`
+    : 'Acknowledged.'
+}
+
+/** Mock transport: flips a local message from "sending" to "sent" after a short delay. */
+function deliverMessage(id: string): void {
+  setTimeout(() => {
+    useCollaborationChatStore.setState((state) => ({
+      messages: state.messages.map((item) =>
+        item.id === id && item.status === 'sending' ? { ...item, status: 'sent' as const } : item,
+      ),
+    }))
+    persist(useCollaborationChatStore.getState())
+  }, CHAT_TIMING.deliveryMs)
+}
+
+/** Shows the agent as "typing" in the thread, then posts its message. */
+function queueAgentReply(
+  threadId: string,
+  agentId: string,
+  delayMs: number,
+  reply: { kind: ChatMessage['kind']; body: string; taskId?: string; cardTitle?: string },
+): void {
+  useCollaborationChatStore.setState((state) => ({
+    typing: {
+      ...state.typing,
+      [threadId]: [...new Set([...(state.typing[threadId] ?? []), agentId])],
+    },
+  }))
+  setTimeout(() => {
+    const at = Date.now()
+    useCollaborationChatStore.setState((state) => {
+      const remaining = (state.typing[threadId] ?? []).filter((participantId) => participantId !== agentId)
+      const typing = { ...state.typing }
+      if (remaining.length > 0) typing[threadId] = remaining
+      else delete typing[threadId]
+      const active = state.activeThreadId === threadId
+      return {
+        typing,
+        messages: [
+          ...state.messages,
+          {
+            id: messageId(),
+            threadId,
+            authorId: agentId,
+            createdAt: at,
+            ...reply,
+          },
+        ],
+        threads: state.threads.map((thread) =>
+          thread.id === threadId
+            ? { ...thread, updatedAt: at, unread: active ? 0 : thread.unread + 1 }
+            : thread,
+        ),
+      }
+    })
+    persist(useCollaborationChatStore.getState())
+  }, delayMs)
+}

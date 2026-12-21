@@ -85,9 +85,9 @@ export function estimateWorkGroupMemberChipSize(
   height: number;
 } {
   const input: WorkGroupMemberChipSizeInput =
-    typeof titleOrInput === "string" || titleOrInput === undefined
+    typeof titleOrInput === "string"
       ? { title: titleOrInput }
-      : titleOrInput;
+      : (titleOrInput ?? {});
 
   const title = (input.title?.trim() || "Agent").slice(0, 48);
   const prompt = (input.prompt?.trim() || "").slice(0, 240);
@@ -689,8 +689,8 @@ type DraftEdgeLike = {
 
 type DraftLike = {
   nodes: DraftNodeLike[];
-  edges?: DraftEdgeLike[];
-  workGroups?: LoopWorkGroup[];
+  edges?: DraftEdgeLike[] | undefined;
+  workGroups?: LoopWorkGroup[] | undefined;
 };
 
 /**

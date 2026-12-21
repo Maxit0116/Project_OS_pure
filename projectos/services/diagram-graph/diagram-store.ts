@@ -176,6 +176,7 @@ export function saveDiagramArtifact(
     sourceSessionId: parsed.sourceSessionId ?? null,
     htmlRelPath,
     styleProfile: parsed.styleProfile,
+    origin: parsed.origin,
     hasNotes: hasNotes || undefined,
     notesUpdatedAt: hasNotes && notes ? notes.updatedAt : undefined,
   });

@@ -28,8 +28,9 @@ export type RoutingConfidence = "high" | "medium" | "low";
 
 export type RoutingDisposition = "auto" | "soft_suggest" | "confirm_card";
 
-/** Composer pin overrides Auto routing. */
-export type ComposerPin = "auto" | "answer" | "plan" | "build";
+/** Composer pin overrides Auto routing. Single definition lives in contracts (same union). */
+import type { ComposerPin } from "../../contracts/chat-mode-normalize.js";
+export type { ComposerPin };
 
 export type StickyProtocol =
   | "none"

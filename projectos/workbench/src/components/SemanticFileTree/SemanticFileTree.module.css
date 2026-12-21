@@ -29,8 +29,7 @@
   color: var(--color-error);
   background: transparent;
   border: none;
-  border-left: 2px solid var(--color-error);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   text-align: left;
 }
@@ -69,7 +68,6 @@
 }
 
 .rowError {
-  border-left: 2px solid var(--color-error);
   background: var(--color-error-subtle);
 }
 

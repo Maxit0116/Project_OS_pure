@@ -4,6 +4,7 @@ import type {
   ChatSessionSnapshot,
   ChatSessionStatus,
   ComposerDraft,
+  DiagramRef,
 } from '@contracts/index'
 import {
   emptyComposerDraft,
@@ -11,6 +12,7 @@ import {
 } from '@contracts/index'
 import type { Locale } from '../i18n'
 import { getStoreMessage } from '../i18n/storeMessages'
+import { reconcileDiagramRefs } from './agentDiagramJobs'
 import type {
   AgentFlowSubject,
   ChatMessage,
@@ -247,9 +249,18 @@ function toWorkbenchChatMessage(
     ...(message.invokedSkillId ? { invokedSkillId: message.invokedSkillId } : {}),
     ...(message.explorationTrace ? { explorationTrace: message.explorationTrace } : {}),
     ...(message.retrievalSummary ? { retrievalSummary: message.retrievalSummary } : {}),
+    ...(message.diagramRefs?.length
+      ? { diagramRefs: reconcileDiagramRefs(message.diagramRefs) }
+      : {}),
     ...(message.checkpointId ? { checkpointId: message.checkpointId } : {}),
     ...(chatMode ? { chatMode } : {}),
   }
+}
+
+/** A plan / debug session carries its own diagram refs; settle any left `generating` by a past process. */
+function withReconciledRefs<T extends { diagramRefs?: DiagramRef[] }>(value: T | null): T | null {
+  if (!value?.diagramRefs?.length) return value
+  return { ...value, diagramRefs: reconcileDiagramRefs(value.diagramRefs) }
 }
 
 export function hydrateChatSessionState(record: ChatSessionRecord): HydratedChatSessionState {
@@ -262,9 +273,9 @@ export function hydrateChatSessionState(record: ChatSessionRecord): HydratedChat
     chatMode: headMode,
     pendingRefinement: snapshot?.pendingRefinement ?? null,
     refinementConfirmed: snapshot?.refinementConfirmed ?? false,
-    pendingPlan: snapshot?.pendingPlan ?? null,
+    pendingPlan: withReconciledRefs(snapshot?.pendingPlan ?? null),
     planConfirmed: snapshot?.planConfirmed ?? false,
-    debugSession: snapshot?.debugSession ?? null,
+    debugSession: withReconciledRefs(snapshot?.debugSession ?? null),
     latestAskTrace: snapshot?.latestAskTrace ?? null,
     latestPlanTrace: snapshot?.latestPlanTrace ?? null,
     agentFlowSubject: snapshot?.agentFlowSubject ?? 'run',

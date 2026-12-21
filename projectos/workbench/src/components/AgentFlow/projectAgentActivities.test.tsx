@@ -22,6 +22,7 @@ const labels: ActivityLabels = {
   mcp: (tool, status) => `${tool} · ${status}`,
   askFailed: () => 'Ask failed',
   planFailed: () => 'Plan failed',
+  diagram: (title, status) => `Diagram ${status} · ${title}`,
 }
 
 const emptyInput = {
@@ -47,6 +48,66 @@ function renderOpened(activities: Array<{ id: string }>): string {
 }
 
 describe('projectAgentActivities', () => {
+  it('projects plan and debug diagrams as unanchored activities of their own mode', () => {
+    const ref = {
+      refId: 'dref_p',
+      status: 'generating' as const,
+      kind: 'plan' as const,
+      title: 'Sync pipeline',
+      visualType: 'data-flow',
+      reason: 'Spans modules',
+      prompt: 'Draw',
+      createdAt: '2026-10-19T00:00:00.000Z',
+    }
+    const activities = projectAgentActivities({
+      ...emptyInput,
+      planDiagramRefs: [ref],
+      debugDiagramRefs: [{ ...ref, refId: 'dref_d' }],
+    }, labels)
+    const planned = activities.find((item) => item.id === 'plan:diagram:dref_p')
+    expect(planned).toMatchObject({ mode: 'plan', kind: 'diagram', status: 'running' })
+    expect(planned?.anchorMessageId).toBeUndefined()
+    expect(activities.find((item) => item.id === 'debug:diagram:dref_d')?.mode).toBe('debug')
+  })
+
+  it('projects agent diagram refs as anchored activities with an openable detail', () => {
+    const ref = {
+      refId: 'dref_1',
+      status: 'ready' as const,
+      kind: 'explain' as const,
+      title: 'Auth flow',
+      visualType: 'flowchart' as const,
+      reason: 'Shows login steps',
+      prompt: 'Draw the login flow',
+      diagramId: 'diagram_1',
+      createdAt: '2026-10-19T00:00:00.000Z',
+    }
+    const { diagramId: _readyDiagramId, ...generatingRef } = ref
+    const activities = projectAgentActivities({
+      ...emptyInput,
+      messages: [{
+        id: 'm9',
+        timestamp: '2026-10-19T00:00:00.000Z',
+        diagramRefs: [ref, { ...generatingRef, refId: 'dref_2', status: 'generating' as const }],
+      }],
+    }, labels)
+
+    const diagrams = activities.filter((item) => item.kind === 'diagram')
+    expect(diagrams.map((item) => item.id)).toEqual([
+      'msg:m9:diagram:dref_1',
+      'msg:m9:diagram:dref_2',
+    ])
+    expect(diagrams[0]).toMatchObject({
+      anchorMessageId: 'm9',
+      summary: 'Diagram ready · Auth flow',
+      detail: { kind: 'diagram' },
+    })
+    expect(diagrams[1]?.status).toBe('running')
+
+    const html = renderOpened([diagrams[0]!])
+    expect(html).toContain('data-diagram-ref="dref_1"')
+  })
+
   it('puts grep previews in detail and only the count in the summary', () => {
     const activities = projectAgentActivities({
       ...emptyInput,

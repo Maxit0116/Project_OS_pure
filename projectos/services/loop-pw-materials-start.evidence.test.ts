@@ -33,7 +33,9 @@ import {
 import { ProjectOSLocalApi } from "./project-os-local-api.js";
 
 const sampleWorkspaceRoot = resolve("..", "sample-graph-saas");
-const ART = "/opt/cursor/artifacts";
+// Evidence is written for humans to inspect; a hard-coded absolute path fails on any machine that is
+// not the CI image, so default to a temp directory and let the environment override it.
+const ART = process.env.PROJECTOS_EVIDENCE_DIR ?? join(tmpdir(), "projectos-evidence");
 
 function nowIso() {
   return new Date().toISOString();

@@ -14,8 +14,11 @@
 }
 
 .selected {
-  box-shadow: inset 2px 0 0 var(--tech-accent, var(--color-accent));
-  padding-left: 8px;
+  background: var(--tech-bg-muted);
+  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
+  border-radius: var(--radius-sm);
+  padding-left: 6px;
+  padding-right: 6px;
 }
 
 .heading {

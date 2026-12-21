@@ -45,6 +45,7 @@ import {
   parseSpatialPinChatContent,
 } from './spatialPinChatDisplay'
 import LoopAuthoringBanner from '../LoopGraph/LoopAuthoringBanner'
+import DiagramRefCard from '../DiagramGraph/DiagramRefCard'
 import DiagramSummaryCard from '../DiagramGraph/DiagramSummaryCard'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
 import WireframePackSummaryCard from '../WireframePack/WireframePackSummaryCard'
@@ -215,6 +216,8 @@ export default function ChatPanel() {
       chatMode,
       flowSubject: agentFlowSubject,
       debugExploration: debugSession?.explorationTrace ?? null,
+      ...(pendingPlan?.diagramRefs ? { planDiagramRefs: pendingPlan.diagramRefs } : {}),
+      ...(debugSession?.diagramRefs ? { debugDiagramRefs: debugSession.diagramRefs } : {}),
     }, buildActivityLabels(ts)), [
     messages,
     latestAskTrace,
@@ -225,6 +228,7 @@ export default function ChatPanel() {
     flowTransientTraces,
     chatMode,
     debugSession,
+    pendingPlan,
     ts,
   ])
   const openActivity = (id: string) => {
@@ -232,10 +236,16 @@ export default function ChatPanel() {
     useChatSessionStore.getState().presentAgentFlow()
   }
   const unanchoredActivities = liveActivities(agentActivities)
-  const planActivityRows = unanchoredActivities.filter((activity) => activity.mode === 'plan')
-  const debugActivityRows = unanchoredActivities.filter((activity) => activity.mode === 'debug')
+  // Diagram activities render as DiagramRefCards on the plan / debug card instead of as rows.
+  const planActivityRows = unanchoredActivities.filter(
+    (activity) => activity.mode === 'plan' && activity.kind !== 'diagram',
+  )
+  const debugActivityRows = unanchoredActivities.filter(
+    (activity) => activity.mode === 'debug' && activity.kind !== 'diagram',
+  )
   const runActivityRows = unanchoredActivities.filter(
-    (activity) => activity.mode !== 'plan' && activity.mode !== 'debug',
+    (activity) =>
+      activity.mode !== 'plan' && activity.mode !== 'debug' && activity.kind !== 'diagram',
   )
   const panelRef = useRef<HTMLDivElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
@@ -607,17 +617,23 @@ export default function ChatPanel() {
                   />
                 ) : null}
                 <div className={styles.bubble} title={formatTime(msg.timestamp)}>
-                  {activitiesForMessage(agentActivities, msg.id).map((activity) => (
-                    <AgentActivitySummaryRow
-                      key={activity.id}
-                      id={activity.id}
-                      status={activity.status}
-                      summary={activity.summary}
-                      onOpen={() => openActivity(activity.id)}
-                    />
-                  ))}
+                  {activitiesForMessage(agentActivities, msg.id)
+                    // Diagram activities render as the message's DiagramRefCard below the bubble.
+                    .filter((activity) => activity.kind !== 'diagram')
+                    .map((activity) => (
+                      <AgentActivitySummaryRow
+                        key={activity.id}
+                        id={activity.id}
+                        status={activity.status}
+                        summary={activity.summary}
+                        onOpen={() => openActivity(activity.id)}
+                      />
+                    ))}
                   <ChatMessageContent message={msg} />
                 </div>
+                {msg.diagramRefs?.map((diagramRef) => (
+                  <DiagramRefCard key={diagramRef.refId} diagramRef={diagramRef} from="chat" />
+                ))}
                 {(showCopy || showBranch || msg.checkpointId) && (
                   <div className={styles.messageActions}>
                     {msg.checkpointId ? (
@@ -739,6 +755,13 @@ export default function ChatPanel() {
             onSubmitClarification={(answers) => void submitPlanClarification(answers)}
           />
         )}
+        {pendingPlan?.diagramRefs?.length && (chatMode === 'plan' || chatMode === 'change') ? (
+          <div className={styles.modeDiagramRefs}>
+            {pendingPlan.diagramRefs.map((diagramRef) => (
+              <DiagramRefCard key={diagramRef.refId} diagramRef={diagramRef} from="chat" />
+            ))}
+          </div>
+        ) : null}
         {(chatMode === 'plan' || chatMode === 'change') && !pendingPlan && (
           <div className={styles.returnToPlanBar}>
             <button
@@ -810,6 +833,13 @@ export default function ChatPanel() {
             onMarkBugFixed={(bugId) => void markBugFixed(bugId)}
           />
         )}
+        {chatMode === 'debug' && debugSession?.diagramRefs?.length ? (
+          <div className={styles.modeDiagramRefs}>
+            {debugSession.diagramRefs.map((diagramRef) => (
+              <DiagramRefCard key={diagramRef.refId} diagramRef={diagramRef} from="chat" />
+            ))}
+          </div>
+        ) : null}
         {chatMode === 'debug' && debugSession && !refineLoading && flowStatus !== 'running' ? (
           <div className={styles.debugChatCta}>
             {debugSession.phase === 'hypothesize' ? (

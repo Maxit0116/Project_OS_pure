@@ -7,6 +7,11 @@ import {
   HarnessProposedFixSchema,
   HarnessVerificationSchema,
 } from "./harness.js";
+import {
+  DiagramProposalSchema,
+  DiagramRefSchema,
+  MAX_AGENT_DIAGRAMS_PER_TURN,
+} from "./diagram-graph.js";
 import { ModelImagePartSchema } from "./model-gateway.js";
 import { PromptComposerFieldsSchema } from "./prompt-composer.js";
 
@@ -73,6 +78,10 @@ export const DebugSessionSchema = z
     /** Multi-bug alignment; absent on legacy sessions = single implicit bug. */
     bugs: z.array(BugAlignmentItemSchema).max(24).optional(),
     bugsAligned: z.boolean().optional(),
+    /** Set only on the submitDebugRepro response (never stored): diagrams the agent chose to attach. */
+    diagramProposals: z.array(DiagramProposalSchema).max(MAX_AGENT_DIAGRAMS_PER_TURN).optional(),
+    /** Host-owned: diagrams generated for this session. */
+    diagramRefs: z.array(DiagramRefSchema).max(8).optional(),
     createdAt: z.string().min(1),
     updatedAt: z.string().min(1),
   })
@@ -94,6 +103,8 @@ export const SubmitDebugReproRequestSchema = z
   .object({
     sessionId: z.string().min(1),
     logs: z.array(DebugLogEntrySchema).optional(),
+    /** Offer the agent the option to attach a diagram to its root-cause analysis. */
+    diagramTool: z.boolean().optional(),
   })
   .strict();
 

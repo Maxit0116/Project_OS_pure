@@ -188,7 +188,7 @@ export async function runBoundedGraphDiscovery(
           action: action.action,
           nodeId: action.nodeId,
           path: action.path,
-          sha256: file.sha256,
+          ...(file.sha256 !== undefined ? { sha256: file.sha256 } : {}),
           question: action.question,
           source: file.content,
         });

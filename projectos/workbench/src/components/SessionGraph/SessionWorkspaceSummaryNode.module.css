@@ -38,6 +38,12 @@
   min-width: 0;
 }
 
+.head > svg {
+  flex-shrink: 0;
+  /* Category colour lives on the icon (no side rail). */
+  color: var(--workspace-color, var(--tech-text-secondary));
+}
+
 .title {
   flex: 1;
   min-width: 0;
@@ -119,25 +125,25 @@
 }
 
 .color_coral {
-  box-shadow: inset 3px 0 0 color-mix(in srgb, #d9897a 70%, transparent);
+  --workspace-color: #d9897a;
 }
 
 .color_sand {
-  box-shadow: inset 3px 0 0 color-mix(in srgb, #cbb892 70%, transparent);
+  --workspace-color: #cbb892;
 }
 
 .color_sage {
-  box-shadow: inset 3px 0 0 color-mix(in srgb, #8eaa8a 70%, transparent);
+  --workspace-color: #8eaa8a;
 }
 
 .color_sky {
-  box-shadow: inset 3px 0 0 color-mix(in srgb, #86a4be 70%, transparent);
+  --workspace-color: #86a4be;
 }
 
 .color_lilac {
-  box-shadow: inset 3px 0 0 color-mix(in srgb, #a898b8 70%, transparent);
+  --workspace-color: #a898b8;
 }
 
 .color_slate {
-  box-shadow: inset 3px 0 0 color-mix(in srgb, #9aa0a6 70%, transparent);
+  --workspace-color: #9aa0a6;
 }

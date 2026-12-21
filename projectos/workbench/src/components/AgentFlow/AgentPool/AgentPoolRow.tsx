@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import type { AgentRunEvent } from '@contracts/index'
 import { ChevronDown, ChevronRight, Layers } from 'lucide-react'
 import { createWorkbenchClient } from '../../../data/workbenchClient'
 import { useI18n } from '../../../i18n'
 import Button from '../../ui/Button'
 import { useAgentPoolStore } from './agentPoolStore'
+import AgentPoolDecisionDots from './AgentPoolDecisionDots'
 import AgentPoolHistoryStrip from './AgentPoolHistoryStrip'
 import AgentPoolJumpMenu from './AgentPoolJumpMenu'
 import AgentPoolMiniWaterfall from './AgentPoolMiniWaterfall'
@@ -12,6 +13,7 @@ import AgentPoolModelIcon from './AgentPoolModelIcon'
 import AgentPoolRowExpand from './AgentPoolRowExpand'
 import {
   projectAgentPoolSpans,
+  taskNeedsLiveClock,
   type AgentPoolHistoryEntry,
   type AgentPoolTask,
 } from './projectAgentPool'
@@ -19,7 +21,12 @@ import {
   aggregateAgentPoolRunKpi,
   type AgentPoolTraceProjection,
 } from './projectAgentPoolTrace'
-import { formatElapsed, laneElapsedMs } from './poolTiming'
+import {
+  formatElapsed,
+  laneElapsedMs,
+  laneExtentMs,
+  niceAxisRangeMs,
+} from './poolTiming'
 import styles from './AgentPoolRow.module.css'
 
 type HydratedHistory = AgentPoolHistoryEntry & {
@@ -30,27 +37,20 @@ interface Props {
   task: AgentPoolTask
   nowMs: number
   poolOriginMs: number
+  /** Shared pool axis length so every lane draws on one comparable scale. */
+  poolRangeMs: number
   expanded: boolean
   historyExpanded: boolean
-  onToggleExpand: () => void
-  onToggleHistory: () => void
-  onDone: () => void
-}
-
-function isLiveStatus(status: AgentPoolTask['status']): boolean {
-  return (
-    status === 'running' ||
-    status === 'continuing' ||
-    status === 'awaiting_user_done' ||
-    status === 'reviewing'
-  )
+  onToggleExpand: (taskId: string) => void
+  onToggleHistory: (taskId: string) => void
+  onDone: (task: AgentPoolTask) => void
 }
 
 function projectEntryFromEvents(
   entry: AgentPoolHistoryEntry,
   events: AgentRunEvent[],
 ): HydratedHistory {
-  const { spans, originMs, trace } = projectAgentPoolSpans({
+  const { spans, originMs, trace, decisions } = projectAgentPoolSpans({
     title: entry.title,
     status: 'complete',
     steps: [],
@@ -67,6 +67,7 @@ function projectEntryFromEvents(
     originMs,
     majorActions: trace.majorActions,
     traceSpans: trace.spans,
+    decisions,
     trace,
     flowSteps:
       entry.flowSteps.length > 0
@@ -114,10 +115,11 @@ function traceFromHistoryEntry(
   }
 }
 
-export default function AgentPoolRow({
+function AgentPoolRow({
   task,
   nowMs,
   poolOriginMs,
+  poolRangeMs,
   expanded,
   historyExpanded,
   onToggleExpand,
@@ -146,6 +148,7 @@ export default function AgentPoolRow({
       : task.spans
   const displayOriginMs = selectedHistory?.originMs ?? poolOriginMs
   const displaySteps = selectedHistory?.flowSteps ?? task.flowSteps
+  const displayDecisions = selectedHistory ? selectedHistory.decisions : task.decisions
   const displayAction = selectedHistory?.currentAction ?? task.currentAction
   const historyTrace = selectedHistory
     ? traceFromHistoryEntry(selectedHistory)
@@ -155,6 +158,7 @@ export default function AgentPoolRow({
         ...task,
         majorActions: selectedHistory.majorActions ?? [],
         traceSpans: selectedHistory.traceSpans ?? [],
+        decisions: selectedHistory.decisions ?? null,
         spans: displaySpans,
         originMs: displayOriginMs,
         currentAction: displayAction,
@@ -164,11 +168,29 @@ export default function AgentPoolRow({
       }
     : { ...task, originMs: displayOriginMs }
 
+  // Only lanes with a running status or an open span follow the live clock.
+  const laneLive = !selectedHistory && taskNeedsLiveClock(task)
+  // History runs fit their own evidence; live pool lanes share one axis.
+  const axisRangeMs = useMemo(
+    () =>
+      selectedHistory
+        ? niceAxisRangeMs(
+            laneExtentMs({
+              originMs: displayOriginMs,
+              nowMs: 0,
+              spans: displaySpans,
+              live: false,
+            }),
+          )
+        : poolRangeMs,
+    [selectedHistory, displayOriginMs, displaySpans, poolRangeMs],
+  )
+
   const elapsedMs = laneElapsedMs({
     originMs: displayOriginMs,
     nowMs,
     spans: displaySpans,
-    live: selectedHistory ? false : isLiveStatus(task.status),
+    live: laneLive,
   })
 
   useEffect(() => {
@@ -220,7 +242,7 @@ export default function AgentPoolRow({
             className={styles.stackBtn}
             aria-label={ts('agentFlow.pool.stackAria', { count: stackCount })}
             aria-expanded={historyExpanded}
-            onClick={onToggleHistory}
+            onClick={() => onToggleHistory(task.taskId)}
           >
             <Layers size={14} aria-hidden />
             <span className={styles.stackCount}>{stackCount}</span>
@@ -281,13 +303,19 @@ export default function AgentPoolRow({
             >
               {displayAction}
             </span>
-            <AgentPoolMiniWaterfall
-              spans={displaySpans}
-              originMs={displayOriginMs}
-              nowMs={nowMs}
-              compact
-              ariaLabel={ts('agentFlow.pool.miniWaterfall')}
-            />
+            {displayDecisions && displayDecisions.decisions.length > 0 ? (
+              <AgentPoolDecisionDots tree={displayDecisions} />
+            ) : (
+              <AgentPoolMiniWaterfall
+                spans={displaySpans}
+                originMs={displayOriginMs}
+                nowMs={nowMs}
+                rangeMs={axisRangeMs}
+                live={laneLive}
+                compact
+                ariaLabel={ts('agentFlow.pool.miniWaterfall')}
+              />
+            )}
             <span className={styles.elapsed} title={ts('agentFlow.pool.elapsedLabel')}>
               {ts('agentFlow.pool.elapsed', { time: formatElapsed(elapsedMs) })}
             </span>
@@ -299,7 +327,7 @@ export default function AgentPoolRow({
           className={styles.expandBtn}
           aria-expanded={expanded}
           aria-label={ts('agentFlow.pool.expandFlow')}
-          onClick={onToggleExpand}
+          onClick={() => onToggleExpand(task.taskId)}
         >
           <span className={styles.expandChevron} data-open={expanded ? 'true' : undefined}>
             {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
@@ -314,7 +342,7 @@ export default function AgentPoolRow({
                 ? 'primary'
                 : 'secondary'
             }
-            onClick={onDone}
+            onClick={() => onDone(task)}
           >
             {ts('agentFlow.pool.done')}
           </Button>
@@ -345,6 +373,8 @@ export default function AgentPoolRow({
               spans={displaySpans}
               originMs={displayOriginMs}
               nowMs={nowMs}
+              rangeMs={selectedHistory ? undefined : axisRangeMs}
+              live={laneLive}
               currentAction={displayAction}
             />
           ) : null}
@@ -353,3 +383,5 @@ export default function AgentPoolRow({
     </article>
   )
 }
+
+export default memo(AgentPoolRow)

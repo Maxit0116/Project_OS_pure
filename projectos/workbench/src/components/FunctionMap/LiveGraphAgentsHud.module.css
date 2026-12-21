@@ -117,30 +117,8 @@
     box-shadow 140ms var(--ease-out, ease-out);
 }
 
-/* Straight vertical accent bar (avoids curved hooks from border-left + border-radius). */
-.row::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  border-radius: 1px;
-  background-color: var(--agent-accent, var(--tech-border-strong));
-  transition: opacity 140ms var(--ease-out, ease-out);
-}
-
-.rowComplete::before {
-  opacity: 0.32;
-}
-
 .row:hover {
   background: var(--tech-bg-muted);
-}
-
-.row:hover::before,
-.rowFocused::before {
-  opacity: 1;
 }
 
 .rowFocused {
@@ -150,10 +128,6 @@
 
 .rowChild {
   margin-left: 16px;
-}
-
-.rowChild::before {
-  display: none;
 }
 
 /* Subtle tree guide linking child runs to their parent. */
@@ -174,7 +148,7 @@
   display: flex;
   align-items: flex-start;
   gap: 7px;
-  padding: 5px 8px 5px 11px;
+  padding: 5px 8px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -256,6 +230,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: color 140ms var(--ease-out, ease-out);
+}
+
+/* Agent identity: small rounded-square swatch (distinct in shape from the round status dot). */
+.label::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background-color: var(--agent-accent, var(--tech-border-strong));
+  vertical-align: 1px;
+  transition: opacity 140ms var(--ease-out, ease-out);
+}
+
+.rowChild .label::before {
+  display: none;
+}
+
+.rowComplete .label::before {
+  opacity: 0.4;
+}
+
+.rowComplete:hover .label::before,
+.rowComplete.rowFocused .label::before {
+  opacity: 1;
 }
 
 .conflictIcon {

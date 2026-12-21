@@ -124,7 +124,7 @@
   min-height: 0;
   overflow: auto;
   padding: 10px 8px 14px;
-  border-right: 1px solid var(--tech-border);
+  border-right: 1px solid var(--tech-edge);
   background: var(--tech-bg-side-panel);
 }
 
@@ -224,7 +224,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  border-bottom: 1px solid var(--tech-border);
+  border-bottom: 1px solid var(--tech-edge);
   flex-shrink: 0;
   background: var(--tech-bg-chrome);
 }
@@ -413,7 +413,7 @@
   min-height: 0;
   overflow: auto;
   padding: 14px 16px;
-  border-left: 1px solid var(--tech-border);
+  border-left: 1px solid var(--tech-edge);
   background: var(--tech-bg-elevated);
 }
 

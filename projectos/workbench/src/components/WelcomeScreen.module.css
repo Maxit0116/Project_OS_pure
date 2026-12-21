@@ -68,12 +68,23 @@
 }
 
 .error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin: 0 0 16px;
-  padding: 0 0 0 10px;
+  padding: 8px 10px;
   font-size: var(--font-size-sm);
   line-height: 1.45;
   color: var(--tech-text-primary);
-  border-left: 2px solid var(--tech-error);
+  border: 1px solid color-mix(in srgb, var(--tech-error) 28%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tech-error) 8%, transparent);
+}
+
+.errorIcon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--tech-error);
 }
 
 .actions {

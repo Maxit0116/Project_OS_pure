@@ -3,7 +3,6 @@
   display: flex;
   flex-direction: column;
   gap: 0;
-  border-top: 1px solid var(--tech-border);
   flex-shrink: 0;
   background: var(--tech-bg-side-panel);
 }
@@ -27,11 +26,12 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border: 1px solid var(--tech-border-strong);
-  border-radius: 8px;
-  background: var(--tech-bg-elevated);
+  border: none;
+  border-radius: 12px;
+  background: var(--tech-float-surface);
+  --tech-bg-muted: var(--tech-float-inset);
   overflow: visible;
-  box-shadow: var(--tech-shadow-sm);
+  box-shadow: var(--tech-float-shadow);
 }
 
 .composerBody {
@@ -79,7 +79,6 @@
   gap: 6px;
   padding: 6px 8px;
   min-height: 36px;
-  border-top: 1px solid var(--tech-border);
 }
 
 .leftCluster {

@@ -8,6 +8,7 @@ import {
   AskExplorationTraceSchema,
 } from "./agent-conversation.js";
 import { RetrievalSummarySchema } from "./retrieval.js";
+import { DiagramRefSchema } from "./diagram-graph.js";
 import { DebugSessionSnapshotSchema } from "./debug-session.js";
 import { ImplementationPlanSchema, LatestPlanTraceSchema } from "./implementation-plan.js";
 import { PromptRefinementSchema } from "./prompt-refinement.js";
@@ -113,6 +114,8 @@ export const ChatMessageSchema = z
     invokedSkillId: z.string().min(1).optional(),
     explorationTrace: AskExplorationTraceSchema.optional(),
     retrievalSummary: RetrievalSummarySchema.optional(),
+    /** Diagrams the agent chose to draw for this turn (jump targets in chat + Agent Flow). */
+    diagramRefs: z.array(DiagramRefSchema).max(8).optional(),
     checkpointId: z.string().min(1).optional(),
     /** Mode active when this user turn was sent (nav rail color / history). */
     chatMode: ChatSessionModeSchema.optional(),

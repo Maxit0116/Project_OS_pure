@@ -4,6 +4,7 @@ import type { AgentActivity } from '@contracts/index'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { useI18n } from '../../i18n'
 import RestrictedMarkdown from '../ChatPanel/RestrictedMarkdown'
+import DiagramRefCard from '../DiagramGraph/DiagramRefCard'
 import LiveStatusPulse from '../ui/LiveStatusPulse'
 import styles from './AgentActivityDetails.module.css'
 
@@ -255,6 +256,8 @@ function DetailBody({
           {detail.error ? ` · ${detail.error}` : ''}
         </p>
       )
+    case 'diagram':
+      return <DiagramRefCard diagramRef={detail.ref} from="agent-flow" variant="inline" />
     default:
       return null
   }

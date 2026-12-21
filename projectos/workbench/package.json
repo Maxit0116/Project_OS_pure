@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
+    "lint:accent-bars": "node scripts/check-accent-bars.mjs",
     "typecheck:tests": "tsc --noEmit -p tsconfig.test.json",
     "design:anti-slop": "anti-slop check src/components/DesignPreview/fixtures/clean-sample.html"
   },

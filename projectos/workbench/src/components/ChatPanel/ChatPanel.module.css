@@ -185,11 +185,11 @@
 
 .assistant .bubble,
 .system .bubble {
+  /* Plain text on canvas — role is carried by alignment, not by a decorative rail. */
   background: transparent;
   border: none;
-  border-left: 2px solid var(--tech-border);
   border-radius: 0;
-  padding-left: 12px;
+  padding: 4px 0;
   color: var(--tech-text-primary);
 }
 
@@ -217,6 +217,13 @@
 .explorationTrace ul {
   margin: 4px 0 0;
   padding-left: 16px;
+}
+
+.modeDiagramRefs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 12px 8px;
 }
 
 .returnToPlanBar {
@@ -265,7 +272,6 @@
   background: var(--tech-bg-muted);
   font-size: var(--font-size-sm);
   color: var(--tech-text-primary);
-  box-shadow: inset 3px 0 0 var(--custom-mode-accent, var(--tech-accent));
 }
 
 .customModeIcon {
@@ -301,8 +307,7 @@
 }
 
 .inputArea {
-  padding: var(--space-md);
-  border-top: 1px solid var(--tech-border);
+  padding: var(--space-sm) var(--space-md) var(--space-md);
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
@@ -349,14 +354,15 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--tech-border);
-  border-radius: 6px;
-  background: var(--tech-bg-muted);
-  transition: border-color var(--duration-fast) var(--ease-out);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  transition: box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .inputComposer:focus-within {
-  border-color: var(--tech-accent);
+  box-shadow: var(--tech-float-shadow-focus);
 }
 
 .input {

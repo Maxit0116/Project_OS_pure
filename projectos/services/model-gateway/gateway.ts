@@ -98,6 +98,11 @@ export interface ModelToolLoopOptions {
   maxToolCalls?: number;
   maxTotalDurationMs?: number;
   signal?: AbortSignal;
+  /**
+   * Host-owned tools that skip ToolPolicy because they have no side effects on call
+   * (e.g. `create_diagram` only records a proposal). MCP tools must never be listed here.
+   */
+  policyExemptTools?: readonly string[];
   /** When set, every tool call is gated by Agent Harness ToolPolicy (H3.A). */
   toolPolicy?: {
     context: CapabilityContext;
@@ -415,7 +420,7 @@ export class ModelGateway {
         let execution: ModelToolExecutionResult;
         const callStarted = Date.now();
         try {
-          if (options.toolPolicy) {
+          if (options.toolPolicy && !options.policyExemptTools?.includes(call.name)) {
             const permissionRules =
               options.toolPolicy.rules ??
               (options.toolPolicy.workspaceRoot

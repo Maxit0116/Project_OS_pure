@@ -287,6 +287,27 @@ P3  全局导航       — 活动热力、高级过滤（可后置）
 | 连续图列 | `SwimlaneGraphCanvas`：首行绝对定位整列 SVG，轨线不断缝 |
 | 曲率 | 跨 lane 单段全高 S-cubic（无 L  stub 急拐） |
 | chrome | 弱边框分段控件、柔和 pill、选中 lane 淡色带 |
+| 详情手风琴（2026-12-22） | 右侧常驻详情栏 → 底部抽屉 → **行内手风琴**（`GithubCommitAccordion` + `commitAccordionModel`）：见下 |
+
+### 9.1 行内手风琴（取代右侧常驻详情栏 / 底部固定抽屉）
+
+**动机**：右栏常驻占横向空间；底部抽屉离被点击的行太远，且固定高度与内容无关。
+
+**交互**：
+
+- **单击** commit 行即在该行与下一行之间展开；再单击同一行收起；点另一行，手风琴移到新行（同一时刻只开一个）。
+- **高度由内容决定**：说明正文 / 父提交 / 检查有则显示，Files 或 diff 区超过 `min(280px, 40vh)` 才在内部滚动，不再有固定高度、拖拽条、持久化偏好。
+- 键盘：`Enter` / `Space` 展开或收起；`↑` / `↓` 在 commit 行间移动并保持当前开合状态；`Esc` 先收起，再走 overlay 原有取消选中 → 返回。
+- 展开后选中行右端显示 chevron；父提交为可点击 chip（跳转并选中图中父节点，窗口外置灰）；头部右侧为复制 SHA 与 Safe revert。
+- 打开 / 内容变化后自动 `scrollIntoView({ block: 'nearest' })`，保证选中行与手风琴可见。
+
+**图列如何保持连续**（关键）：
+
+- 手风琴是表格里的一行 `<tr data-accordion-row>`；用 `ResizeObserver` 测量其高度，作为 `gap = { afterIndex, height }` 传给 `SwimlaneGraphCanvas`。
+- 画布里 `afterIndex` 之后的行整体下移 `height`（`swimlaneRowTop`），画布高度同步增加（`swimlaneCanvasHeight(..., gapHeight)`）。
+- 缺口内只对「离开上一行底部且进入下一行顶部」的 lane 画笔直竖线（`swimlaneGapLanes`），仅在缺口下方才开始的 lane 不会被向上延长。
+- 拓扑语义、`layoutGithubCommitSwimlane`、`parentShas` 均未改动。
+- `GithubGraphDetailPanel` 仅保留 Feature 详情。
 
 ---
 

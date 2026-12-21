@@ -244,26 +244,13 @@
   filter: saturate(0.72);
 }
 
-.rowWithRail::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 3px;
-  background: var(--tech-text-muted);
+/* Tone is carried by the leading dot, the chip, and (for urgent rows) a tinted hairline border — no side rail. */
+.rowToneConflict.rowWithRail {
+  border-color: color-mix(in srgb, var(--tech-error) 45%, var(--tech-border));
 }
 
-.rowToneConflict.rowWithRail::before {
-  background: var(--tech-error);
-}
-
-.rowToneDue.rowWithRail::before {
-  background: var(--tech-warning);
-}
-
-.rowToneReady.rowWithRail::before {
-  background: var(--tech-success);
+.rowToneDue.rowWithRail {
+  border-color: color-mix(in srgb, var(--tech-warning) 40%, var(--tech-border));
 }
 
 .rowToneDone {

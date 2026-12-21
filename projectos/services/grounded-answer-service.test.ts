@@ -237,6 +237,113 @@ describe("GroundedAnswerService", () => {
     expect(gateway.completeCalls).toBe(0);
     expect(gateway.completeWithToolsCalls).toBe(1);
   });
+
+  it("offers create_diagram, exempts it from tool policy, and returns queued proposals", async () => {
+    const gateway = new QueuedGateway([response({ output: "整体流程见下。" })]);
+    gateway.completeWithToolsImpl = async (_profile, request, options) => {
+      gateway.requests.push(request);
+      expect(options.tools.map((tool) => tool.function.name)).toEqual(["create_diagram"]);
+      expect(options.policyExemptTools).toEqual(["create_diagram"]);
+      expect(options.toolPolicy).toBeUndefined();
+      const call: ModelToolCall = {
+        id: "call_d1",
+        name: "create_diagram",
+        arguments: JSON.stringify({
+          title: "Auth flow",
+          prompt: "Browser → API → Auth",
+          reason: "Three actors",
+          visualType: "sequence",
+        }),
+      };
+      const result = await options.executeTool(call);
+      options.onToolCall?.({ call, result, durationMs: 1 });
+      return gateway.shiftResponse();
+    };
+
+    const result = await new GroundedAnswerService(gateway).answer({
+      projectId: "project-test",
+      question: "解释登录流程",
+      localContext,
+      profile,
+      thinkingDepth: "medium",
+      responseLanguage: chinese,
+      diagramTool: true,
+    });
+
+    expect(gateway.requests[0]?.systemPrompt).toContain("create_diagram");
+    expect(result.diagramProposals).toEqual([
+      expect.objectContaining({ title: "Auth flow", visualType: "sequence", kind: "explain" }),
+    ]);
+    // Host-owned tool must not pollute the MCP trace.
+    expect(result.mcpToolCalls).toBeUndefined();
+  });
+
+  it("does not offer create_diagram unless asked, nor on image turns", async () => {
+    const plain = new QueuedGateway([response({ output: "好的。" })]);
+    await answerWith(plain, chinese);
+    expect(plain.completeWithToolsCalls).toBe(0);
+    expect(plain.requests[0]?.systemPrompt).not.toContain("create_diagram");
+
+    const withImage = new QueuedGateway([response({ output: "看到了。" })]);
+    await new GroundedAnswerService(withImage).answer({
+      projectId: "project-test",
+      question: "这张图是什么",
+      localContext,
+      profile,
+      thinkingDepth: "medium",
+      responseLanguage: chinese,
+      diagramTool: true,
+      images: [{ mimeType: "image/png", base64: "AAAA" }],
+    });
+    expect(withImage.completeWithToolsCalls).toBe(0);
+    expect(withImage.requests[0]?.systemPrompt).not.toContain("create_diagram");
+  });
+
+  it("routes MCP tools through policy while diagram proposals bypass it", async () => {
+    const gateway = new QueuedGateway([response({ output: "完成。" })]);
+    gateway.completeWithToolsImpl = async (_profile, request, options) => {
+      gateway.requests.push(request);
+      expect(options.tools.map((tool) => tool.function.name)).toEqual([
+        "mcp:docs:search",
+        "create_diagram",
+      ]);
+      expect(options.toolPolicy).toBeDefined();
+      const mcpCall: ModelToolCall = { id: "c1", name: "mcp:docs:search", arguments: "{}" };
+      const mcpResult = await options.executeTool(mcpCall);
+      options.onToolCall?.({ call: mcpCall, result: mcpResult, durationMs: 2 });
+      const diagCall: ModelToolCall = {
+        id: "c2",
+        name: "create_diagram",
+        arguments: JSON.stringify({ title: "T", prompt: "P", reason: "R" }),
+      };
+      const diagResult = await options.executeTool(diagCall);
+      options.onToolCall?.({ call: diagCall, result: diagResult, durationMs: 1 });
+      return gateway.shiftResponse();
+    };
+    const result = await new GroundedAnswerService(gateway).answer({
+      projectId: "project-test",
+      question: "查文档并画图",
+      localContext,
+      profile,
+      thinkingDepth: "medium",
+      responseLanguage: chinese,
+      diagramTool: true,
+      mcp: {
+        tools: [{
+          type: "function",
+          function: { name: "mcp:docs:search", parameters: { type: "object", properties: {} } },
+        }],
+        executeTool: async () => ({ content: "found" }),
+        toolPolicy: {
+          context: readCapabilityContext({ mode: "ask", allowedReadPaths: [] }),
+          rules: [{ effect: "allow", tool: "mcp_tool", match: "mcp:docs:*" }],
+        },
+      },
+    });
+    expect(result.mcpToolCalls).toHaveLength(1);
+    expect(result.mcpToolCalls?.[0]).toMatchObject({ serverId: "docs", toolName: "search" });
+    expect(result.diagramProposals).toHaveLength(1);
+  });
 });
 
 class QueuedGateway extends ModelGateway {

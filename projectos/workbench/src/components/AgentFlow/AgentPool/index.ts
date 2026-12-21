@@ -19,8 +19,20 @@ export {
   formatElapsed,
   spanDurationLabel,
   laneElapsedMs,
+  laneExtentMs,
+  niceAxisRangeMs,
+  axisTickMarks,
+  formatTickLabel,
   historyRunStatus,
 } from './poolTiming'
+export {
+  projectAgentDecisions,
+  flattenDecisionRows,
+  type AgentDecisionTree,
+  type PoolDecision,
+  type DecisionScale,
+  type DecisionStatus,
+} from './projectAgentPoolDecisions'
 export {
   projectAgentPoolTrace,
   stableDefinitionId,

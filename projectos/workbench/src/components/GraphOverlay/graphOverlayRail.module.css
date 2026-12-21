@@ -28,7 +28,7 @@
   padding: 8px 0;
   box-sizing: border-box;
   background: var(--tech-bg-side-panel);
-  border-right: 1px solid var(--tech-border);
+  border-right: 1px solid var(--tech-edge);
   overflow: hidden;
   transition:
     width var(--duration-normal) var(--ease-out),

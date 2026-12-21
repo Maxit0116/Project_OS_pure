@@ -1,6 +1,6 @@
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { modelProfileLabel } from '@contracts/index'
-import { Layers } from 'lucide-react'
+import { Layers, Pause, Play } from 'lucide-react'
 import { useI18n } from '../../../i18n'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../../state/workbenchStore'
@@ -10,10 +10,18 @@ import {
   useAgentPoolStore,
 } from './agentPoolStore'
 import AgentPoolRow from './AgentPoolRow'
-import { projectAgentPool, type AgentPoolTask } from './projectAgentPool'
+import {
+  projectAgentPool,
+  taskNeedsLiveClock,
+  type AgentPoolTask,
+} from './projectAgentPool'
+import { laneExtentMs, niceAxisRangeMs } from './poolTiming'
 import { useAgentPoolNow } from './useAgentPoolNow'
 import { useAgentFlowSampleStore } from '../sample/agentFlowSampleStore'
 import styles from './AgentPoolPanel.module.css'
+
+/** Lanes that need no live clock get a constant so memoized rows skip re-rendering. */
+const IDLE_NOW_MS = 0
 
 export default function AgentPoolPanel() {
   const { ts } = useI18n()
@@ -143,7 +151,8 @@ export default function AgentPoolPanel() {
     ? sampleHistoryExpandedTaskIds
     : historyExpandedTaskIds
 
-  const nowMs = useAgentPoolNow(tasks)
+  const [clockPaused, setClockPaused] = useState(false)
+  const nowMs = useAgentPoolNow(tasks, clockPaused)
   const poolOriginMs = useMemo(() => {
     if (sampleEnabled && sampleSnapshot.poolInput.poolOriginMs != null) {
       return sampleSnapshot.poolInput.poolOriginMs
@@ -153,6 +162,24 @@ export default function AgentPoolPanel() {
       .filter((value): value is number => Number.isFinite(value))
     return origins.length > 0 ? Math.min(...origins) : Date.now()
   }, [sampleEnabled, sampleSnapshot, tasks])
+
+  // One axis for every lane: furthest tip across the pool, snapped to a nice tier.
+  const poolRangeMs = useMemo(() => {
+    let extent = 0
+    for (const task of tasks) {
+      const live = taskNeedsLiveClock(task)
+      extent = Math.max(
+        extent,
+        laneExtentMs({
+          originMs: poolOriginMs,
+          nowMs: live ? nowMs : IDLE_NOW_MS,
+          spans: task.spans,
+          live,
+        }),
+      )
+    }
+    return niceAxisRangeMs(extent)
+  }, [tasks, poolOriginMs, nowMs])
 
   const historyHydrationKey = useMemo(
     () =>
@@ -190,20 +217,10 @@ export default function AgentPoolPanel() {
     return { total: tasks.length, running, awaiting, errors }
   }, [tasks])
 
-  if (tasks.length === 0) {
-    return (
-      <EmptyState
-        icon={<Layers size={16} />}
-        title={ts('agentFlow.pool.emptyTitle')}
-        description={ts('agentFlow.pool.emptyDesc')}
-      />
-    )
-  }
-
-  const isLive = summary.running > 0
-  const poolRunTitle = sampleEnabled
-    ? sampleSnapshot.poolInput.poolRunId ?? undefined
-    : activePoolRunId ?? undefined
+  // A pause only makes sense while something is live; never carry it into the next run.
+  useEffect(() => {
+    if (summary.running === 0) setClockPaused(false)
+  }, [summary.running])
 
   const handleDone = (task: AgentPoolTask) => {
     if (sampleEnabled) {
@@ -220,6 +237,39 @@ export default function AgentPoolPanel() {
       }
     }
   }
+  // Stable callbacks keep memoized rows from re-rendering on every clock tick.
+  const handleDoneRef = useRef(handleDone)
+  handleDoneRef.current = handleDone
+  const onDone = useCallback((task: AgentPoolTask) => handleDoneRef.current(task), [])
+  const onToggleExpand = useCallback(
+    (taskId: string) => {
+      if (sampleEnabled) toggleSampleExpanded(taskId)
+      else useAgentPoolStore.getState().toggleExpandedTaskId(taskId)
+    },
+    [sampleEnabled, toggleSampleExpanded],
+  )
+  const onToggleHistory = useCallback(
+    (taskId: string) => {
+      if (sampleEnabled) toggleSampleHistory(taskId)
+      else useAgentPoolStore.getState().toggleHistoryExpandedTaskId(taskId)
+    },
+    [sampleEnabled, toggleSampleHistory],
+  )
+
+  if (tasks.length === 0) {
+    return (
+      <EmptyState
+        icon={<Layers size={16} />}
+        title={ts('agentFlow.pool.emptyTitle')}
+        description={ts('agentFlow.pool.emptyDesc')}
+      />
+    )
+  }
+
+  const isLive = summary.running > 0
+  const poolRunTitle = sampleEnabled
+    ? sampleSnapshot.poolInput.poolRunId ?? undefined
+    : activePoolRunId ?? undefined
 
   return (
     <div
@@ -237,6 +287,24 @@ export default function AgentPoolPanel() {
             </span>
           ) : null}
         </div>
+        {isLive ? (
+          <button
+            type="button"
+            className={styles.clockBtn}
+            aria-pressed={clockPaused}
+            title={
+              clockPaused
+                ? ts('agentFlow.pool.clockResume')
+                : ts('agentFlow.pool.clockPause')
+            }
+            onClick={() => setClockPaused((value) => !value)}
+          >
+            {clockPaused ? <Play size={12} aria-hidden /> : <Pause size={12} aria-hidden />}
+            {clockPaused
+              ? ts('agentFlow.pool.clockPaused')
+              : ts('agentFlow.pool.clockPause')}
+          </button>
+        ) : null}
       </div>
       <div
         className={styles.summary}
@@ -273,19 +341,14 @@ export default function AgentPoolPanel() {
           >
             <AgentPoolRow
               task={task}
-              nowMs={nowMs}
+              nowMs={taskNeedsLiveClock(task) ? nowMs : IDLE_NOW_MS}
               poolOriginMs={poolOriginMs}
+              poolRangeMs={poolRangeMs}
               expanded={rowExpandedIds.includes(task.taskId)}
               historyExpanded={rowHistoryExpandedIds.includes(task.taskId)}
-              onToggleExpand={() => {
-                if (sampleEnabled) toggleSampleExpanded(task.taskId)
-                else useAgentPoolStore.getState().toggleExpandedTaskId(task.taskId)
-              }}
-              onToggleHistory={() => {
-                if (sampleEnabled) toggleSampleHistory(task.taskId)
-                else useAgentPoolStore.getState().toggleHistoryExpandedTaskId(task.taskId)
-              }}
-              onDone={() => handleDone(task)}
+              onToggleExpand={onToggleExpand}
+              onToggleHistory={onToggleHistory}
+              onDone={onDone}
             />
           </div>
         ))}

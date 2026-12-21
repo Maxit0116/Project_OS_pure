@@ -17,6 +17,7 @@ import {
   type AgentPoolTraceBar,
   type AgentPoolTraceProjection,
 } from './projectAgentPoolTrace'
+import { projectAgentDecisions, type AgentDecisionTree } from './projectAgentPoolDecisions'
 
 export type AgentPoolTaskStatus =
   | 'running'
@@ -80,6 +81,8 @@ export interface AgentPoolHistoryEntry {
   originMs: number
   majorActions?: TraceMajorAction[]
   traceSpans?: TraceSpanView[]
+  /** Decision trace for this run; absent on thin index cards and older history. */
+  decisions?: AgentDecisionTree | null
   acceptance?: 'accepted' | 'rejected' | 'pending' | 'none'
 }
 
@@ -106,6 +109,8 @@ export interface AgentPoolTask {
   trace: AgentPoolTraceProjection | null
   /** Evidence-honest KPI for expand strip (from projection). */
   runKpi: AgentPoolRunKpi | null
+  /** What the agent decided and how it became real. Time stays reference-only. */
+  decisions?: AgentDecisionTree | null
   /** Shared PoolRun time origin (epoch ms). */
   originMs: number
   poolRunId: string | null
@@ -177,6 +182,18 @@ function isActionEvent(event: AgentRunEvent): event is AgentActionEvent {
     event.type === 'verification_result' ||
     event.type === 'memory_index_bound' ||
     event.type === 'initialization_tranche_progress'
+  )
+}
+
+function isDelegationEvent(event: AgentRunEvent): event is AgentDelegationEvent {
+  return (
+    event.type === 'plan_created' ||
+    event.type === 'task_delegated' ||
+    event.type === 'child_run_started' ||
+    event.type === 'child_run_completed' ||
+    event.type === 'plan_completed' ||
+    event.type === 'plan_partially_completed' ||
+    event.type === 'child_run_outcome'
   )
 }
 
@@ -373,7 +390,14 @@ export function projectAgentPoolSpans(input: {
   originMs?: number
   agentRunId?: string
   events?: AgentRunEvent[]
-}): { spans: AgentPoolSpan[]; originMs: number; trace: AgentPoolTraceProjection } {
+  /** Parent-run delegation events (root lane). Defaults to the delegation events in `events`. */
+  delegationEvents?: AgentDelegationEvent[]
+}): {
+  spans: AgentPoolSpan[]
+  originMs: number
+  trace: AgentPoolTraceProjection
+  decisions: AgentDecisionTree | null
+} {
   const actionTimes = input.actions
     .map((event) => parseEventMs(event.timestamp))
     .filter((value): value is number => value != null)
@@ -431,7 +455,20 @@ export function projectAgentPoolSpans(input: {
           ]
         : [agentBar]
 
-  return { spans, originMs, trace }
+  const decisionActions =
+    input.actions.length > 0 ? input.actions : (input.events ?? []).filter(isActionEvent)
+  const decisionDelegation =
+    input.delegationEvents ?? (input.events ?? []).filter(isDelegationEvent)
+  const decisions = projectAgentDecisions({
+    runId: agentRunId,
+    actions: decisionActions,
+    delegation: decisionDelegation,
+    trace,
+    originMs,
+    live,
+  })
+
+  return { spans, originMs, trace, decisions }
 }
 
 const POINT_FALLBACK = 80
@@ -506,7 +543,7 @@ function buildRootTask(
     steps,
     flowStatus === 'running' ? 'Working…' : 'Idle',
   )
-  const { spans, originMs, trace } = projectAgentPoolSpans({
+  const { spans, originMs, trace, decisions } = projectAgentPoolSpans({
     title,
     status,
     steps,
@@ -515,6 +552,7 @@ function buildRootTask(
     taskId,
     originMs: poolOriginMs,
     agentRunId: activeRunId ?? taskId,
+    delegationEvents: input.flowDelegationEvents,
   })
   return {
     taskId,
@@ -543,6 +581,7 @@ function buildRootTask(
     traceSpans: trace.spans,
     trace,
     runKpi: trace.kpi,
+    decisions,
     originMs,
     poolRunId,
     loopSpecId: null,
@@ -585,7 +624,7 @@ function buildDelegationTasks(
       childSteps,
       parentLive ? 'Delegated' : 'Stopped',
     )
-    const { spans, originMs, trace } = projectAgentPoolSpans({
+    const { spans, originMs, trace, decisions } = projectAgentPoolSpans({
       title,
       status,
       steps: childSteps,
@@ -619,6 +658,7 @@ function buildDelegationTasks(
       traceSpans: trace.spans,
       trace,
       runKpi: trace.kpi,
+      decisions,
       originMs,
       poolRunId,
       loopSpecId: null,
@@ -838,6 +878,7 @@ export function buildHistoryEntryFromTask(
     originMs: task.originMs,
     majorActions: task.majorActions,
     traceSpans: task.traceSpans,
+    decisions: task.decisions ?? null,
     acceptance: task.acceptance,
   }
 }

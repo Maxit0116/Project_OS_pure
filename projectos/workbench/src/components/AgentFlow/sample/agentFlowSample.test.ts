@@ -17,10 +17,12 @@ describe('Agent Flow sample fixtures', () => {
     const ask = buildAgentFlowSampleSnapshot('ask', Date.parse('2026-11-08T12:00:00.000Z'))
     expect(ask.agentFlowSubject).toBe('ask')
     expect(ask.latestAskTrace?.status).toBe('complete')
+    expect(ask.messages[0]?.diagramRefs?.map((ref) => ref.status)).toEqual(['ready', 'generating'])
 
     const debug = buildAgentFlowSampleSnapshot('debug', Date.parse('2026-11-08T12:00:00.000Z'))
     expect(debug.agentFlowSubject).toBe('debug')
     expect(debug.debugSession?.phase).toBe('analyze')
+    expect(debug.debugSession?.diagramRefs).toHaveLength(1)
   })
 
   it('projects a multi-lane pool for the agent sample', () => {

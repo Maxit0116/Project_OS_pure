@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { DiagramRefSchema } from "./diagram-graph.js";
+
 /** One real agent action, projected twice: sidebar summary, Agent Flow detail. */
 export const AgentActivityKindSchema = z.enum([
   "thinking",
@@ -10,6 +12,7 @@ export const AgentActivityKindSchema = z.enum([
   "shell",
   "context",
   "mcp",
+  "diagram",
 ]);
 
 export const AgentActivityStatusSchema = z.enum([
@@ -116,6 +119,13 @@ export const AgentActivityDetailSchema = z.discriminatedUnion("kind", [
       status: z.string().min(1),
       durationMs: z.number().int().nonnegative(),
       error: z.string().optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("diagram"),
+      /** The chat message's DiagramRef; the Agent Flow row jumps to `diagramId` when ready. */
+      ref: DiagramRefSchema,
     })
     .strict(),
 ]);

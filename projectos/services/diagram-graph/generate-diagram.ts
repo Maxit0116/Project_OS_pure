@@ -438,6 +438,12 @@ export async function generateDiagramArtifact(
   deps: GenerateDiagramDeps,
 ): Promise<DiagramArtifact> {
   const input = GenerateDiagramInputSchema.parse(deps.input);
+  // Agent-initiated diagrams were never requested by the user: no sample fallback, and no
+  // artifact that failed verification — a wrong auto-generated picture misleads.
+  const strictAgentPath = input.origin?.trigger === "agent";
+  if (strictAgentPath && (deps.useSample || !deps.gateway || !deps.profile)) {
+    throw new Error("Agent-generated diagrams require a configured model profile");
+  }
   mkdirSync(diagramsRoot(deps.workspaceRoot), { recursive: true });
   const skillDir = diagramSkillDir(deps.workspaceRoot);
   if (deps.useSample && !deps.vendorRoot) {
@@ -578,6 +584,9 @@ export async function generateDiagramArtifact(
     if (!bestHtml) {
       throw new Error(`Diagram generation failed: ${lastError}`);
     }
+    if (strictAgentPath && bestIssueCount > 0) {
+      throw new Error(`Diagram generation failed quality checks: ${lastError}`);
+    }
 
     // Optional single-pass multimodal render-and-look review when host supplies a PNG renderer.
     if (deps.renderPreviewPng && bestIssueCount === 0) {
@@ -629,6 +638,7 @@ export async function generateDiagramArtifact(
     sourceSessionId: input.sourceSessionId ?? null,
     htmlRelPath: `.projectos/diagrams/${id}.html`,
     styleProfile: input.styleProfile ?? UNIFIED_DIAGRAM_STYLE_PROFILE,
+    ...(input.origin ? { origin: input.origin } : {}),
     html,
   });
   if (baseArtifact) {

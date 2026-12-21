@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 import type { ExecCommand, VerificationCommandResult } from "../../contracts/exec-command.js";
 import {
@@ -223,14 +223,31 @@ export function ensureNodeSandboxPreload(): string {
 }
 
 /** Real absolute roots a sandboxed command may write under: workspace, temp (opt), and config roots. */
+/**
+ * Canonical path of `candidate` even when it does not exist yet: the nearest existing ancestor is
+ * resolved through symlinks and the missing tail is re-appended. A root that is created later (e.g.
+ * `vendor/`) must compare equal to the real path the kernel reports (macOS: /var -> /private/var).
+ */
+function realpathThroughMissingTail(candidate: string): string {
+  const absolute = resolve(candidate);
+  let existing = absolute;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(existing), ...tail);
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) return absolute;
+      tail.unshift(basename(existing));
+      existing = parent;
+    }
+  }
+}
+
 export function resolveWritableRoots(workspaceRoot: string, config: ShellSandboxConfig): string[] {
   const roots = new Set<string>();
   const addReal = (candidate: string): void => {
-    try {
-      roots.add(realpathSync(candidate));
-    } catch {
-      roots.add(resolve(candidate));
-    }
+    roots.add(realpathThroughMissingTail(candidate));
   };
   addReal(workspaceRoot);
   if (config.allowTempWrites) addReal(tmpdir());

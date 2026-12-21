@@ -4,10 +4,12 @@ import {
   authorInitials,
   buildSwimlaneRailPath,
   swimlaneCanvasHeight,
+  swimlaneGapLanes,
   swimlaneGraphWidth,
   swimlaneLaneColor,
   swimlaneLaneX,
   swimlaneRailStrokeWidth,
+  swimlaneRowTop,
 } from './swimlaneRailPath'
 
 describe('buildSwimlaneRailPath', () => {
@@ -66,5 +68,37 @@ describe('swimlane helpers', () => {
     expect(authorInitials('Alice Chen')).toBe('AC')
     expect(authorInitials('bob')).toBe('BO')
     expect(authorInitials(undefined)).toBe('?')
+  })
+})
+
+describe('swimlane accordion gap', () => {
+  it('shifts only rows after the gap and grows the canvas', () => {
+    const gap = { afterIndex: 1, height: 120 }
+    expect(swimlaneRowTop(0, gap)).toBe(0)
+    expect(swimlaneRowTop(1, gap)).toBe(SWIMLANE_ROW_H)
+    expect(swimlaneRowTop(2, gap)).toBe(2 * SWIMLANE_ROW_H + 120)
+    expect(swimlaneRowTop(2, null)).toBe(2 * SWIMLANE_ROW_H)
+    expect(swimlaneCanvasHeight(3, SWIMLANE_ROW_H, 120)).toBe(
+      3 * SWIMLANE_ROW_H + 120,
+    )
+  })
+
+  it('draws through only lanes that leave the row above and enter the row below', () => {
+    const rows = [
+      { layout: { rails: [{ fromLane: 0, toLane: 0 }, { fromLane: 1, toLane: 1 }] } },
+      {
+        layout: {
+          rails: [
+            { fromLane: 0, toLane: 0 },
+            { fromLane: 1, toLane: 0 },
+            { fromLane: 2, toLane: 2 },
+            { fromLane: 2, toLane: 2 },
+          ],
+        },
+      },
+    ]
+    // lane 2 only starts below the gap, so it must not be extended through it.
+    expect(swimlaneGapLanes(rows, 0)).toEqual([0, 1])
+    expect(swimlaneGapLanes(rows, 1)).toEqual([])
   })
 })

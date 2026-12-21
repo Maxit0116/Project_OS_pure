@@ -1,0 +1,101 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  color: var(--tech-text-primary);
+}
+
+/* Under a chat reply: an elevated card, hairline border, small radius. */
+.card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+}
+
+/* Inside an Agent Flow activity row: no chrome, the row already provides it. */
+.inline {
+  padding: 2px 0;
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--tech-text-secondary);
+}
+
+.iconError {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--tech-danger, var(--color-danger, currentColor));
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  padding: 0 6px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  font-size: var(--font-size-xs);
+  line-height: 18px;
+  color: var(--tech-text-muted);
+}
+
+.status_ready {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.status_failed {
+  color: var(--tech-danger, var(--color-danger, currentColor));
+}
+
+.reason,
+.hint,
+.error {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+}
+
+.error {
+  color: var(--tech-danger, var(--color-danger, currentColor));
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions:empty {
+  display: none;
+}

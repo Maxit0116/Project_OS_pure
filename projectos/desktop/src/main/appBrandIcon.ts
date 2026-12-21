@@ -75,10 +75,11 @@ export function applyAppBrandIcon(): NativeImage | null {
   }
 
   try {
+    const aboutIconPath = resolveAppBrandIconPath()
     app.setAboutPanelOptions({
       applicationName: 'Project OS',
       applicationVersion: app.getVersion(),
-      iconPath: resolveAppBrandIconPath() ?? undefined,
+      ...(aboutIconPath ? { iconPath: aboutIconPath } : {}),
     })
   } catch {
     // About panel options are best-effort on older Electron builds.

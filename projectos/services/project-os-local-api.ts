@@ -3484,6 +3484,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           ? { images: parsedRequest.images }
           : {}),
         ...(mcp ? { mcp } : {}),
+        ...(parsedRequest.diagramTool ? { diagramTool: true } : {}),
       });
     const usedMcp = (result.mcpToolCalls?.length ?? 0) > 0;
     const contextSummary = summarizeLocalContext(augmented.bundle);
@@ -3502,6 +3503,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       ...(result.reasoning ? { reasoning: result.reasoning } : {}),
       ...(result.mcpToolCalls?.length
         ? { mcpToolCalls: result.mcpToolCalls }
+        : {}),
+      ...(result.diagramProposals?.length
+        ? { diagramProposals: result.diagramProposals }
         : {}),
       ...(memoryTurn.notice ? { memoryWrite: memoryTurn.notice } : {}),
       ...(exploration ? { explorationTrace: exploration.trace } : {}),
@@ -4495,6 +4499,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       thinkingDepth: modelExecution?.thinkingDepth,
       clarifyingAnswers: parsedRequest.clarifyingAnswers,
       signal: planAbort.signal,
+      ...(parsedRequest.diagramTool ? { diagramTool: true } : {}),
       ...(parsedRequest.existingQuestions !== undefined
         ? { existingQuestions: parsedRequest.existingQuestions }
         : {}),
@@ -4527,7 +4532,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         : {}),
       contextAssembly: planAssembly.assembly,
     });
-    this.persistPlan(workspace, plan);
+    // Proposals are a one-shot hand-off to the host; never store them or they would be re-delivered.
+    const { diagramProposals: _handedOff, ...storablePlan } = plan;
+    this.persistPlan(workspace, storablePlan);
     if (modelExecution) this.planExecutions.set(plan.id, cloneJson(modelExecution));
     await this.rememberContextAssembly(
       parsedRequest.projectId,
@@ -4876,6 +4883,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       this.debugExecutions.get(stored.session.sessionId) ??
       resolveModelExecution(workspace.settings);
     const profile = modelExecution?.profile;
+    let diagramProposals: NonNullable<DebugSession["diagramProposals"]> = [];
     if (profile && collected.length > 0) {
       try {
         const analyzed = await this.debugHypothesisService.chooseRootCauseFromLogs({
@@ -4884,6 +4892,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           logs: collected,
           profile,
           thinkingDepth: modelExecution?.thinkingDepth,
+          ...(parsedRequest.diagramTool ? { diagramTool: true } : {}),
         });
         session = {
           ...session,
@@ -4892,6 +4901,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           phase: "fix",
           updatedAt: new Date().toISOString(),
         };
+        diagramProposals = analyzed.diagramProposals ?? [];
       } catch (error) {
         console.error("[projectos] debug root-cause analysis failed", error);
         session = chooseRootCause(session);
@@ -4901,7 +4911,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     }
     stored.session = session;
     this.persistDebugSession(workspace, session);
-    return DebugSessionSchema.parse(session);
+    // Proposals are a one-shot hand-off to the host; they are not part of the stored session.
+    return DebugSessionSchema.parse(
+      diagramProposals.length > 0 ? { ...session, diagramProposals } : session,
+    );
   }
 
   async proposeDebugFix(sessionId: string): Promise<DebugSession> {
@@ -11449,6 +11462,16 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     );
     const root = this.diagramWorkspaceRoot(workspace.workspaceRoot, projectId);
     const isMock = workspace.workspaceRoot.startsWith("mock://");
+    // Agent-initiated diagrams are unrequested: a fake sample diagram would be worse than none.
+    if (
+      input.origin?.trigger === "agent" &&
+      (isMock || !this.settingsService.resolveModelProfile(workspace.settings))
+    ) {
+      throw new ProjectOSError(
+        "model_not_configured",
+        "A configured model profile is required for agent-generated diagrams",
+      );
+    }
     if (isMock) {
       const { writeMinimalDiagramSkillPack, chooseDiagramStyle } = await import(
         "./diagram-graph/index.js"

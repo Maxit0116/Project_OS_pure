@@ -44,6 +44,19 @@ Full list in `projectos/workbench/src/styles/tokens.css`.
 }
 ```
 
+## Rule #3: Layer by elevation, not by lines
+
+Do not cut a screen into boxes with hairlines. Separate regions by **surface tone**, and let anything that hovers over scrolling content (composers, docks, jump buttons, inline task panels) be an **opaque floating surface** — not transparent, not blurred.
+
+| Need | Use |
+|------|-----|
+| Composer / dock / floating pill | `background: var(--tech-float-surface); box-shadow: var(--tech-float-shadow);` (focus: `--tech-float-shadow-focus`). No `border`, no `border-top` strip above it. |
+| Chips / buttons sitting inside a floating surface | `--tech-float-inset` (re-map `--tech-bg-muted` locally if the subtree uses it) |
+| Seam between two regions that already differ in surface tone (side panel / header / drawer) | `1px solid var(--tech-edge)` — transparent in dark, a faint edge in light. Keeps layout size stable. |
+| Real separators (table rows, list rows, diff, popover outline, focus ring) | `--tech-border` / `--tech-border-subtle` as before |
+
+A composer must not be a "row" under the transcript. Make the dock `position: absolute; bottom: 0` over the scroller, make the dock click-through (`pointer-events: none`, children `auto`), and give the scroller `padding-bottom: calc(var(--dock-h) + gap)` with `--dock-h` published by a `ResizeObserver` (see `CollaborationChatPanel` → `--chat-dock-h`). Never draw a box inside a box: one container, one elevation.
+
 ## Utility classes
 
 `projectos/workbench/src/styles/global.css` provides:

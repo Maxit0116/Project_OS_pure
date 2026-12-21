@@ -4,7 +4,7 @@
   width: 240px;
   min-width: 220px;
   max-width: 280px;
-  border-right: 1px solid var(--tech-border);
+  border-right: 1px solid var(--tech-edge);
   background: var(--tech-bg-side-panel);
   min-height: 0;
 }

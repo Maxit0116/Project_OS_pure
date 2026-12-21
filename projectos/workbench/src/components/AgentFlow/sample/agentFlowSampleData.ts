@@ -9,9 +9,11 @@ import type {
   AgentRunEvent,
   AgentTransientTrace,
   DebugSession,
+  DiagramRef,
   LatestAskTrace,
 } from '@contracts/index'
 import type { FlowCorrection } from '../../../state/handleRunEvent'
+import type { ActivityMessageSource } from '../projectAgentActivities'
 import type { AgentFlowSubject } from '../../../state/workbenchStore'
 import type {
   AgentPoolHistoryEntry,
@@ -67,6 +69,8 @@ export interface AgentFlowSampleSnapshot {
   >
   flowCorrections: FlowCorrection[]
   latestAskTrace: LatestAskTrace | null
+  /** Messages the activity projection anchors rows to (agent-attached diagrams hang on a reply). */
+  messages: ActivityMessageSource[]
   debugSession: DebugSession | null
   diffReady: boolean
   poolInput: Omit<ProjectAgentPoolInput, 'overlay'>
@@ -525,6 +529,41 @@ function buildAskTrace(nowMs: number): LatestAskTrace {
   }
 }
 
+function sampleDiagramRef(nowMs: number, partial: Partial<DiagramRef> & Pick<DiagramRef, 'refId' | 'title'>): DiagramRef {
+  return {
+    status: 'ready',
+    kind: 'explain',
+    visualType: 'sequence',
+    reason: 'Shows who calls whom during sign-in.',
+    prompt: 'Draw the sign-in sequence between the login page, auth helper and session store.',
+    createdAt: iso(nowMs - 3_000),
+    ...partial,
+  }
+}
+
+function buildAskMessages(nowMs: number): ActivityMessageSource[] {
+  return [
+    {
+      id: 'sample_ask_result',
+      timestamp: iso(nowMs - 4_000),
+      diagramRefs: [
+        sampleDiagramRef(nowMs, {
+          refId: 'sample_dref_ready',
+          title: 'Sign-in sequence',
+          diagramId: 'sample_diagram',
+        }),
+        sampleDiagramRef(nowMs, {
+          refId: 'sample_dref_generating',
+          title: 'Session cookie lifecycle',
+          status: 'generating',
+          visualType: 'state',
+          kind: 'as-built',
+        }),
+      ],
+    },
+  ]
+}
+
 function buildDebugSession(nowMs: number): DebugSession {
   return {
     version: '0.1.0',
@@ -597,6 +636,14 @@ function buildDebugSession(nowMs: number): DebugSession {
       roundsUsed: 1,
       maxRounds: 2,
     },
+    diagramRefs: [
+      sampleDiagramRef(nowMs, {
+        refId: 'sample_dref_debug',
+        title: 'Cookie path failure chain',
+        visualType: 'flowchart',
+        diagramId: 'sample_diagram',
+      }),
+    ],
     createdAt: iso(nowMs - 120_000),
     updatedAt: iso(nowMs - 5_000),
   }
@@ -709,6 +756,7 @@ export function buildAgentFlowSampleSnapshot(
       delegatedRunTraces: {},
       flowCorrections: [],
       latestAskTrace: buildAskTrace(nowMs),
+      messages: buildAskMessages(nowMs),
       debugSession: null,
       diffReady: false,
       poolInput: basePool,
@@ -730,6 +778,7 @@ export function buildAgentFlowSampleSnapshot(
       delegatedRunTraces: {},
       flowCorrections: [],
       latestAskTrace: null,
+      messages: [],
       debugSession: buildDebugSession(nowMs),
       diffReady: false,
       poolInput: {
@@ -760,6 +809,7 @@ export function buildAgentFlowSampleSnapshot(
     delegatedRunTraces: run.delegatedRunTraces,
     flowCorrections: run.flowCorrections,
     latestAskTrace: null,
+    messages: [],
     debugSession: null,
     diffReady: run.diffReady,
     poolInput: basePool,

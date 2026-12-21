@@ -3,6 +3,7 @@ import type { ExecCommand } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { isDesktopApp, isMacElectronShell } from '../../data/clientMode'
 import { useWorkbenchStore, type ChatModeSwitchPreference } from '../../state/workbenchStore'
+import { useDiagramAutonomyStore, type DiagramAutonomy } from '../../state/diagramAutonomyStore'
 import type { KeepAwakeMode } from '@contracts/keep-awake'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
@@ -26,6 +27,8 @@ export default function GeneralSettingsSection() {
   const keepAwakeMode = useWorkbenchStore((s) => s.keepAwakeMode)
   const keepAwakeStatus = useWorkbenchStore((s) => s.keepAwakeStatus)
   const setKeepAwakeMode = useWorkbenchStore((s) => s.setKeepAwakeMode)
+  const diagramAutonomy = useDiagramAutonomyStore((s) => s.mode)
+  const setDiagramAutonomy = useDiagramAutonomyStore((s) => s.setMode)
   const { ts } = useI18n()
   const [verifyError, setVerifyError] = useState<string | null>(null)
 
@@ -125,6 +128,21 @@ export default function GeneralSettingsSection() {
           >
             <option value="same_session">{ts('settings.chatModeSwitchSameSession')}</option>
             <option value="new_session">{ts('settings.chatModeSwitchNewSession')}</option>
+          </select>
+        </SettingsRow>
+        <SettingsRow
+          title={ts('settings.diagramAutonomy')}
+          description={ts('settings.diagramAutonomyDesc')}
+        >
+          <select
+            className={styles.inlineSelect}
+            value={diagramAutonomy}
+            aria-label={ts('settings.diagramAutonomy')}
+            onChange={(e) => setDiagramAutonomy(e.target.value as DiagramAutonomy)}
+          >
+            <option value="auto">{ts('settings.diagramAutonomyAuto')}</option>
+            <option value="suggest">{ts('settings.diagramAutonomySuggest')}</option>
+            <option value="off">{ts('settings.diagramAutonomyOff')}</option>
           </select>
         </SettingsRow>
       </SettingsGroup>

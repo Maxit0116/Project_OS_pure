@@ -116,8 +116,9 @@
 }
 
 .railItemActive {
-  background: var(--tech-bg-muted);
-  box-shadow: inset 2px 0 0 var(--tech-accent);
+  background: color-mix(in srgb, var(--tech-text-primary) 7%, var(--tech-bg-muted));
+  color: var(--tech-text-primary);
+  font-weight: 500;
 }
 
 .railMeta {
@@ -286,17 +287,17 @@
   display: flex;
   gap: 8px;
   padding: 10px 12px;
-  border-top: 1px solid var(--tech-border);
-  background: var(--tech-bg-elevated);
+  background: transparent;
   flex-shrink: 0;
 }
 
 .composerInput {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--tech-border);
-  border-radius: 4px;
-  background: var(--tech-bg-canvas);
+  border: none;
+  border-radius: 10px;
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
   color: var(--tech-text-primary);
   padding: 8px 10px;
   font-size: var(--font-size-sm);

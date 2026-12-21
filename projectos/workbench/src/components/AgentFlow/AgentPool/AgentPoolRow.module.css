@@ -14,28 +14,6 @@
     box-shadow 180ms var(--ease-out, ease-out);
 }
 
-.row::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 10px;
-  bottom: 10px;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
-  background: transparent;
-  transition: background-color 180ms var(--ease-out, ease-out);
-}
-
-.row[data-status='running']::before,
-.row[data-status='continuing']::before {
-  background: color-mix(in srgb, var(--color-success, #3fb950) 80%, transparent);
-}
-
-.row[data-status='awaiting_user_done']::before,
-.row[data-status='reviewing']::before {
-  background: color-mix(in srgb, var(--tech-accent, var(--color-accent)) 70%, transparent);
-}
-
 .row[data-status='reviewing'] {
   border-color: color-mix(in srgb, var(--tech-accent, var(--color-accent)) 45%, var(--tech-border));
 }
@@ -44,9 +22,6 @@
   border-color: color-mix(in srgb, var(--color-error) 55%, var(--tech-border));
 }
 
-.row[data-status='error']::before {
-  background: var(--color-error);
-}
 
 .main {
   display: grid;
@@ -104,6 +79,7 @@
 }
 
 .modelIcon {
+  position: relative;
   width: 28px;
   height: 28px;
   border-radius: 6px;
@@ -115,6 +91,41 @@
   color: #fff;
   background: hsl(var(--pool-model-hue, 210) 55% 42%);
   flex-shrink: 0;
+}
+
+/* Status presence dot (replaces the old left accent bar). Shape + the status label carry meaning too. */
+.modelIcon::after {
+  content: '';
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  border: 2px solid var(--tech-bg-elevated, var(--color-bg-elevated));
+  background: var(--tech-text-muted, var(--color-text-muted));
+  opacity: 0;
+  transition:
+    background-color 180ms var(--ease-out, ease-out),
+    opacity 180ms var(--ease-out, ease-out);
+}
+
+.row[data-status='running'] .modelIcon::after,
+.row[data-status='continuing'] .modelIcon::after {
+  opacity: 1;
+  background: var(--color-success, #3fb950);
+}
+
+.row[data-status='awaiting_user_done'] .modelIcon::after,
+.row[data-status='reviewing'] .modelIcon::after {
+  opacity: 1;
+  background: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.row[data-status='error'] .modelIcon::after {
+  opacity: 1;
+  background: var(--color-error, #f85149);
 }
 
 .agentBtnWrap {
@@ -254,9 +265,10 @@
   flex: 0 0 auto;
   min-width: 3.2rem;
   font-size: 11px;
-  font-weight: 550;
+  font-weight: 450;
   font-variant-numeric: tabular-nums;
-  color: var(--tech-text-secondary, var(--color-text-secondary));
+  /* Elapsed time is reference information, not the headline. */
+  color: var(--tech-text-muted, var(--color-text-muted));
   white-space: nowrap;
   text-align: right;
 }
@@ -420,27 +432,174 @@
   color: var(--color-error, #f85149);
 }
 
+.kpiItem[data-key='true'] .kpiValue {
+  color: var(--tech-decision-key-fg);
+}
+
+/* Decisions | Timeline switch. Same data, different right-hand lens. */
+.lensSlot {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  padding-left: 14px;
+}
+
+.lensBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  align-self: flex-start;
+  padding: 2px;
+  border: 1px solid var(--tech-border, var(--color-border));
+  border-radius: 6px;
+}
+
+.lensBtn {
+  min-height: 22px;
+  padding: 2px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color 150ms var(--ease-out, ease-out),
+    background-color 150ms var(--ease-out, ease-out);
+}
+
+.lensBtn:hover,
+.lensBtn:focus-visible {
+  color: var(--tech-text-primary, var(--color-text-primary));
+  outline: none;
+}
+
+.lensBtn:focus-visible {
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.lensBtn[aria-pressed='true'] {
+  background: var(--tech-bg-muted, var(--color-bg-muted));
+  color: var(--tech-text-primary, var(--color-text-primary));
+  font-weight: 600;
+}
+
 .kpiError {
   display: inline-flex;
   align-items: center;
   gap: 4px;
 }
 
-.kindLegend {
+.waterfallToolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 14px;
-  list-style: none;
-  margin: 0;
-  padding: 2px 2px 0;
-  font-size: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 0 2px;
+}
+
+.breadcrumb {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.crumbBack {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--tech-border, var(--color-border));
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color 150ms var(--ease-out, ease-out),
+    border-color 150ms var(--ease-out, ease-out);
+}
+
+.crumbBack:hover,
+.crumbBack:focus-visible {
+  color: var(--tech-text-primary, var(--color-text-primary));
+  border-color: var(--tech-border-strong, rgba(255, 255, 255, 0.16));
+  outline: none;
+}
+
+.crumbBack:focus-visible {
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.crumbSep {
   color: var(--tech-text-muted, var(--color-text-muted));
 }
 
-.kindLegendItem {
+.crumbCurrent {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--tech-text-primary, var(--color-text-primary));
+}
+
+/* Kind filter chips double as the legend. */
+.kindLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kindChip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 1px solid var(--tech-border, var(--color-border));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+  font-size: 10px;
+  cursor: pointer;
+  transition:
+    color 150ms var(--ease-out, ease-out),
+    border-color 150ms var(--ease-out, ease-out),
+    background-color 150ms var(--ease-out, ease-out);
+}
+
+.kindChip:hover,
+.kindChip:focus-visible {
+  border-color: var(--tech-border-strong, rgba(255, 255, 255, 0.16));
+  outline: none;
+}
+
+.kindChip:focus-visible {
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.kindChip[aria-pressed='false'] {
+  color: var(--tech-text-muted, var(--color-text-muted));
+  border-style: dashed;
+  background: transparent;
+}
+
+.kindChip[aria-pressed='false'] .kindSwatch {
+  opacity: 0.35;
+}
+
+.kindChip[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--tech-bg-muted, var(--color-bg-muted)) 70%, transparent);
 }
 
 .kindSwatch {
@@ -448,39 +607,33 @@
   height: 7px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--tech-text-primary, #fff) 28%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-border-strong) 50%, transparent);
 }
 
 .kindSwatch[data-kind='model'] {
-  background: color-mix(in srgb, #6ea8fe 72%, transparent);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--pool-kind-model, #6ea8fe) 78%, transparent);
 }
 
 .kindSwatch[data-kind='tool'] {
-  background: color-mix(in srgb, #3fb950 68%, transparent);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--pool-kind-tool, #34c5ae) 74%, transparent);
 }
 
 .kindSwatch[data-kind='file'] {
-  background: color-mix(in srgb, #79c0ff 62%, transparent);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--pool-kind-file, #9b9df5) 72%, transparent);
 }
 
 .kindSwatch[data-kind='apply'] {
-  background: color-mix(in srgb, #3fb950 48%, #79c0ff 35%);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--pool-kind-apply, #6fcf8e) 66%, transparent);
 }
 
 .kindSwatch[data-kind='verify'] {
-  background: color-mix(in srgb, var(--color-warning, #d29922) 68%, transparent);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--pool-kind-verify, #e0b04a) 74%, transparent);
 }
 
 .kindSwatch[data-kind='wait'] {
   background: repeating-linear-gradient(
     -45deg,
-    color-mix(in srgb, var(--tech-text-secondary) 28%, transparent),
-    color-mix(in srgb, var(--tech-text-secondary) 28%, transparent) 2px,
+    color-mix(in srgb, var(--tech-text-secondary) 32%, transparent),
+    color-mix(in srgb, var(--tech-text-secondary) 32%, transparent) 2px,
     transparent 2px,
     transparent 4px
   );
@@ -488,8 +641,7 @@
 }
 
 .kindSwatch[data-kind='handoff'] {
-  background: color-mix(in srgb, #a371f7 62%, #58a6ff 28%);
-  box-shadow: none;
+  background: color-mix(in srgb, var(--pool-kind-handoff, #e079c8) 70%, transparent);
 }
 
 .retryHint {
@@ -586,6 +738,10 @@
   color: var(--tech-text-secondary, var(--color-text-secondary));
   font-size: 11px;
   cursor: pointer;
+}
+
+.drillBtn[aria-pressed='true'] {
+  color: var(--tech-text-primary, var(--color-text-primary));
 }
 
 .drillBtn:hover,

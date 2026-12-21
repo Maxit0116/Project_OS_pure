@@ -48,6 +48,23 @@ export const DiagramNotesDocumentSchema = z
   .strict();
 export type DiagramNotesDocument = z.infer<typeof DiagramNotesDocumentSchema>;
 
+/**
+ * Where a diagram came from. `agent` = the agent decided a picture would help the
+ * reader (create_diagram tool); `user` = the person asked for it.
+ */
+export const DiagramOriginSchema = z
+  .object({
+    trigger: z.enum(["agent", "user"]),
+    /** Chat message the diagram was attached to (agent trigger). */
+    messageId: z.string().min(1).max(120).optional(),
+    /** DiagramRef that tracks this generation in the chat message. */
+    refId: z.string().min(1).max(120).optional(),
+    /** Why the agent drew it (one line, shown back in Diagram Graph). */
+    reason: z.string().max(300).optional(),
+  })
+  .strict();
+export type DiagramOrigin = z.infer<typeof DiagramOriginSchema>;
+
 export const DiagramArtifactMetaSchema = z
   .object({
     id: z.string().min(1).max(120),
@@ -58,6 +75,7 @@ export const DiagramArtifactMetaSchema = z
     sourceSessionId: z.string().min(1).max(120).nullable().optional(),
     htmlRelPath: z.string().min(1).max(512),
     styleProfile: DiagramStyleProfileKindSchema.optional(),
+    origin: DiagramOriginSchema.optional(),
     /** True when at least one note block has non-empty title/body. */
     hasNotes: z.boolean().optional(),
     notesUpdatedAt: z.string().min(1).max(64).optional(),
@@ -133,9 +151,84 @@ export const GenerateDiagramInputSchema = z
     contextNotes: z.string().max(16_000).optional(),
     /** Optional existing diagram ID to refine incrementally instead of starting from scratch. */
     baseDiagramId: z.string().min(1).max(120).nullable().optional(),
+    /**
+     * Provenance. `trigger: "agent"` also switches generation to the strict path:
+     * never fall back to the sample diagram and never ship a diagram that failed verification.
+     */
+    origin: DiagramOriginSchema.optional(),
   })
   .strict();
 export type GenerateDiagramInput = z.infer<typeof GenerateDiagramInputSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Agent-initiated diagrams (Ask → create_diagram tool → DiagramRef on message) */
+/* -------------------------------------------------------------------------- */
+
+export const CREATE_DIAGRAM_TOOL_NAME = "create_diagram" as const;
+/** Hard cap per assistant turn — auto diagrams are expensive and must stay rare. */
+export const MAX_AGENT_DIAGRAMS_PER_TURN = 2;
+
+/** What the diagram is for: before the change, after the change, or explaining existing code. */
+export const DiagramRefKindSchema = z.enum(["plan", "as-built", "explain"]);
+export type DiagramRefKind = z.infer<typeof DiagramRefKindSchema>;
+
+/**
+ * `suggested` = proposed by the agent, waiting for the person to generate it
+ * (autonomy = suggest). `generating` / `ready` / `failed` follow the job.
+ */
+export const DiagramRefStatusSchema = z.enum([
+  "suggested",
+  "generating",
+  "ready",
+  "failed",
+]);
+export type DiagramRefStatus = z.infer<typeof DiagramRefStatusSchema>;
+
+/** Agent visual types: wireframe packs have their own flow and are never agent-proposed. */
+export const DiagramProposalVisualTypeSchema = DiagramVisualTypeHintSchema.exclude([
+  "ui-wireframe",
+]);
+
+/** The agent's decision to draw something (tool-call payload, validated host-side). */
+export const DiagramProposalSchema = z
+  .object({
+    title: z.string().trim().min(1).max(120),
+    /** Self-contained brief: nodes, relationships, direction — grounded in what was just discussed. */
+    prompt: z.string().trim().min(1).max(6_000),
+    visualType: DiagramProposalVisualTypeSchema.default("auto"),
+    kind: DiagramRefKindSchema.default("explain"),
+    /** One line: why a picture beats text here. */
+    reason: z.string().trim().min(1).max(300),
+  })
+  .strict();
+export type DiagramProposal = z.infer<typeof DiagramProposalSchema>;
+
+/**
+ * Durable pointer from a chat message to a diagram. Lives on `ChatMessage.diagramRefs`
+ * so it survives reload, and is projected into the Agent Flow timeline as an activity.
+ */
+export const DiagramRefSchema = z
+  .object({
+    refId: z.string().min(1).max(120),
+    status: DiagramRefStatusSchema,
+    kind: DiagramRefKindSchema,
+    title: z.string().min(1).max(240),
+    visualType: z.string().min(1).max(120),
+    reason: z.string().max(300),
+    /** Generation prompt; kept so a failed / suggested ref can be (re)generated. */
+    prompt: z.string().min(1).max(8_000),
+    diagramId: z.string().min(1).max(120).optional(),
+    error: z.string().max(500).optional(),
+    createdAt: z.string().min(1).max(64),
+  })
+  .strict();
+export type DiagramRef = z.infer<typeof DiagramRefSchema>;
+
+export function diagramRefIsOpenable(
+  ref: Pick<DiagramRef, "status" | "diagramId">,
+): boolean {
+  return ref.status === "ready" && Boolean(ref.diagramId);
+}
 
 export const ChooseDiagramStyleInputSchema = z
   .object({

@@ -84,6 +84,8 @@ export type ChatThread = {
   notificationId?: string
   repoKey?: string
   squad?: ChatSquadMeta
+  /** One pinned message per thread (shown under the header). */
+  pinnedMessageId?: string
   unread: number
   updatedAt: number
 }
@@ -94,6 +96,28 @@ export type ChatMessageKind =
   | 'task_card'
   | 'agent_event'
   | 'board_digest_proposal'
+  | 'github_event'
+
+export type ChatSendStatus = 'sending' | 'sent' | 'failed'
+
+export type ChatGithubEventType =
+  | 'pr_opened'
+  | 'pr_merged'
+  | 'review_requested'
+  | 'ci_failed'
+  | 'ci_passed'
+  | 'issue_opened'
+
+/** A GitHub activity card posted into a thread by the GitHub bot. */
+export type ChatGithubEvent = {
+  type: ChatGithubEventType
+  repo: string
+  number?: number
+  title: string
+  /** GitHub login of whoever triggered the event. */
+  actor?: string
+  url?: string
+}
 
 export type ChatMessage = {
   id: string
@@ -106,6 +130,13 @@ export type ChatMessage = {
   cardTitle?: string
   taskId?: string
   proposalId?: string
+  /** Message this one replies to (same thread). */
+  replyToId?: string
+  /** emoji → participant ids who reacted with it. */
+  reactions?: Record<string, string[]>
+  /** Delivery state of messages authored by the local user. */
+  status?: ChatSendStatus
+  githubEvent?: ChatGithubEvent
 }
 
 export type DirectoryNodeKind =

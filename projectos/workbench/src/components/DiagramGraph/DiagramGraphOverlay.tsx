@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Network, X } from 'lucide-react'
+import { ArrowLeft, Network, X } from 'lucide-react'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
+import { returnFromDiagram } from '../../state/diagramNavigation'
 import { useWireframePackStore } from '../../state/wireframePackStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
@@ -70,6 +71,8 @@ export default function DiagramGraphOverlay() {
   const setSurfaceMode = useDiagramGraphStore((s) => s.setSurfaceMode)
   const setTypeHint = useDiagramGraphStore((s) => s.setTypeHint)
   const typeHint = useDiagramGraphStore((s) => s.typeHint)
+  const returnTo = useDiagramGraphStore((s) => s.returnTo)
+  const setReturnTo = useDiagramGraphStore((s) => s.setReturnTo)
 
   const wireframePack = useWireframePackStore((s) => s.currentPack)
   const wireframeBusy = useWireframePackStore((s) => s.busy)
@@ -149,6 +152,10 @@ export default function DiagramGraphOverlay() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open, renamingFolderId, setDiagramGraphOpen])
 
+  useEffect(() => {
+    if (!open) setReturnTo(null)
+  }, [open, setReturnTo])
+
   if (!open) return null
 
   const shield = sessionGraphShieldCssInsets({
@@ -186,6 +193,17 @@ export default function DiagramGraphOverlay() {
           data-graph-overlay-chrome=""
         >
           <div className={headerStyles.leading}>
+            {returnTo === 'agent-flow' ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => returnFromDiagram()}
+              >
+                <ArrowLeft size={14} aria-hidden />
+                {ts('chat.diagramRef.backToAgentFlow')}
+              </Button>
+            ) : null}
             <Button
               type="button"
               size="sm"

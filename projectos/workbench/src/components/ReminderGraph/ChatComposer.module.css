@@ -1,0 +1,264 @@
+/* The composer floats over the transcript: no divider line, the opaque pill's elevation is the
+ * boundary. The form itself is click-through so the gutter around the pill keeps scrolling. */
+.composer {
+  position: relative;
+  padding: 0 16px 14px;
+  pointer-events: none;
+}
+
+.composer > * {
+  pointer-events: auto;
+}
+
+.row {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.tools {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  height: 36px;
+}
+
+.iconBtn {
+  appearance: none;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.iconBtn:hover,
+.iconBtn[aria-expanded='true'] {
+  background: var(--tech-float-inset);
+  color: var(--tech-text-primary);
+}
+
+.iconBtn:focus-visible,
+.option:focus-visible,
+.emojiBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 140px;
+  resize: none;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 8px 6px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.input::placeholder {
+  color: var(--tech-text-muted);
+}
+
+.input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.sendBtn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--tech-float-inset);
+  color: var(--tech-text-muted);
+  cursor: pointer;
+  transition: background-color 150ms ease-out, color 150ms ease-out;
+}
+
+.sendBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+
+/* ── Reply bar ────────────────────────────────────────── */
+
+.replyBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 2px 0;
+  padding: 4px 4px 4px 10px;
+  border-left: 3px solid hsl(var(--author-hue, 210) 60% 62%);
+  border-radius: 8px;
+  background: color-mix(in srgb, hsl(var(--author-hue, 210) 60% 60%) 14%, transparent);
+}
+
+.replyText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.replyLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: hsl(var(--author-hue, 210) 62% 74%);
+}
+
+.replyExcerpt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--tech-text-muted);
+}
+
+/* ── Mention / slash picker ───────────────────────────── */
+
+.picker {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(100% - 6px);
+  z-index: 5;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 12px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+}
+
+.option {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.option:hover {
+  background: var(--tech-bg-muted);
+}
+
+.optionOn,
+.optionOn:hover {
+  background: var(--tech-bg-muted);
+  box-shadow: inset 3px 0 0 var(--tech-text-primary);
+}
+
+.optionName {
+  font-weight: 500;
+}
+
+.optionHandle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tech-text-muted);
+}
+
+.optionTag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--tech-text-muted);
+}
+
+/* ── Emoji grid ───────────────────────────────────────── */
+
+.emojiGrid {
+  display: grid;
+  grid-template-columns: repeat(8, 30px);
+  gap: 2px;
+}
+
+.emojiBtn {
+  appearance: none;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.emojiBtn:hover {
+  background: var(--tech-bg-muted);
+}
+
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 6px 6px 8px;
+  border: none;
+  border-radius: 22px;
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  transition: box-shadow 150ms ease-out, background-color 150ms ease-out;
+}
+
+.box:focus-within {
+  box-shadow: var(--tech-float-shadow-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .box {
+    transition: none;
+  }
+}
+
+.sendReady {
+  background: var(--tech-text-primary);
+  color: var(--tech-bg-canvas);
+}
+
+.sendBtn:disabled {
+  cursor: default;
+}
+
+:global([data-theme='light']) .replyLabel {
+  color: hsl(var(--author-hue, 210) 55% 32%);
+}
