@@ -4,7 +4,7 @@
 
 - **Asked:** Expand Graph CI (#24), add Playwright Electron E2E scaffold for four core flows (#25), and sync `feature-list.md` / `progress.md` / `bugs.md` to `graph` tip `d4b823c` (#26). Stay out of parallel Wave 3A–3C runtime trees (`services/`, `workbench/src/`, `desktop/src/`, `contracts/`).
 - **Graph tip at start:** `d4b823ce370234a6bb5fc8ed4bfa2e78c0194bd2` (Agent Pool decision trace + Diagram/GitHub/chat refinements). Branch: `cursor/wave-3d-ci-e2e-docs-78b4`.
-- **CI expanded (`.github/workflows/graph-ci.yml`):** Kept existing projectos security / features / core unit jobs. Added **workbench vitest** (projectos + workbench `npm ci`, `npx vitest run workbench`), **desktop typecheck** (projectos `npm ci` for contracts/services types + desktop `npm ci --ignore-scripts` then `npm run typecheck` — skips node-pty postinstall on Linux), and **desktop unit tests** (`npx vitest run desktop/src`). Excluded `**/e2e/**` from vitest collection.
+- **CI expanded (`.github/workflows/graph-ci.yml`):** Kept existing projectos security / features / core unit jobs. Added **workbench vitest** (projectos + workbench `npm ci`, `npx vitest run workbench`), **desktop typecheck** (projectos + workbench `npm ci` for contracts/React types, desktop `npm ci --ignore-scripts`, then `npm run typecheck` — skips node-pty postinstall on Linux), and **desktop unit tests** (`npx vitest run desktop/src`). Excluded `**/e2e/**` from vitest collection.
 - **Local verification (this VM, before commit):**
   - Security / containment / SSRF: **32/32 pass**
   - Features + `features:check`: **pass**

@@ -124,10 +124,15 @@ jobs:
           cache-dependency-path: |
             projectos/package-lock.json
             projectos/desktop/package-lock.json
+            projectos/workbench/package-lock.json
       # desktop tsconfig includes ../contracts, ../services, etc., which resolve
-      # zod/types from projectos/node_modules (same pattern as workbench typecheck).
+      # zod/types from projectos/node_modules. tsconfig.web also includes
+      # ../workbench/src, which needs React types from workbench/node_modules.
       - name: Install projectos (contracts / services deps)
         working-directory: projectos
+        run: npm ci
+      - name: Install workbench (React types for desktop web tsconfig)
+        working-directory: projectos/workbench
         run: npm ci
       # postinstall expects node-pty prebuilds for the host platform (mac-first).
       # Typecheck only needs TypeScript + type packages — skip native scripts.

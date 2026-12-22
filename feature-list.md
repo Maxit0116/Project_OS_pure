@@ -21,7 +21,7 @@ Product-memory docs above this date had stalled around **2026-11-30** / `35b56f7
 | Agent execution | Implemented foundation | `contract-tested` / `local-e2e-verified` | Model gateway, scoped tool policy, local harness, run events, persisted records. Packaged-app six-question acceptance still open. |
 | Context and code facts | Implemented foundation | `contract-tested` | Context assembly, retrieval, code-intelligence plans, live-activity overlays. Verify on unfamiliar workspaces. |
 | Change review and recovery | Implemented foundation | `contract-tested` / `local-e2e-verified` | Diff surfaces, recoverable apply, verification evidence. Desktop harness acceptance questions remain unchecked on a clean machine. |
-| Graph CI (PRs targeting `graph`) | Expanded (Wave 3D, 2026-12-22) | `contract-tested` | `.github/workflows/graph-ci.yml`: security/containment/SSRF, features check, projectos core unit (exclude sample + workbench + e2e), workbench typecheck (clean), **workbench vitest**, **desktop typecheck** (projectos + desktop `npm ci --ignore-scripts`), **desktop unit tests**. Playwright Electron E2E is a local scaffold only (`projectos/e2e/`). |
+| Graph CI (PRs targeting `graph`) | Expanded (Wave 3D, 2026-12-22) | `contract-tested` | `.github/workflows/graph-ci.yml`: security/containment/SSRF, features check, projectos core unit (exclude sample + workbench + e2e), workbench typecheck (clean), **workbench vitest**, **desktop typecheck** (projectos + workbench + desktop `npm ci --ignore-scripts`), **desktop unit tests**. Playwright Electron E2E is a local scaffold only (`projectos/e2e/`). |
 
 ## Wave 2 local backend (PR #44, merged 2026-12-17)
 
