@@ -1,8 +1,10 @@
 /**
- * Minimal XLSX sheet/range reader (OOXML) via argv-only `unzip` (no shell).
- * Guards: path traversal, zip bomb size caps, no external relationships, no formula exec.
+ * Minimal XLSX sheet/range reader (OOXML) via pure JS ZIP + Node zlib.
+ * No system `unzip` binary. Guards: path traversal, zip bomb size caps,
+ * no external relationships, no formula exec.
  */
-import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { inflateRawSync } from "node:zlib";
 
 export type XlsxSheetInfo = { name: string; path: string };
 
@@ -27,6 +29,14 @@ const MAX_ENTRY_UNCOMPRESSED = 4 * 1024 * 1024;
 const MAX_TOTAL_UNCOMPRESSED = 12 * 1024 * 1024;
 const SAFE_ENTRY = /^xl\/[A-Za-z0-9._/-]+$/;
 
+type ZipEntry = {
+  name: string;
+  compression: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localHeaderOffset: number;
+};
+
 function decodeXmlEntities(value: string): string {
   return value
     .replace(/&lt;/g, "<")
@@ -48,63 +58,150 @@ function assertSafeEntry(entry: string): string | null {
   return normalized;
 }
 
-/** List entries with sizes via `unzip -Z -1` / `-l` — argv only, no shell. */
-function listZipEntries(
-  xlsxPath: string,
-): Array<{ name: string; uncompressed: number }> | null {
-  const spawned = spawnSync("unzip", ["-Z", "-1", xlsxPath], {
-    encoding: "utf8",
-    maxBuffer: 1 * 1024 * 1024,
-  });
-  // Fallback to unzip -l parsing when -Z unsupported
-  if (spawned.status !== 0) {
-    const listed = spawnSync("unzip", ["-l", xlsxPath], {
-      encoding: "utf8",
-      maxBuffer: 2 * 1024 * 1024,
-    });
-    if (listed.status !== 0) return null;
-    const rows: Array<{ name: string; uncompressed: number }> = [];
-    for (const line of (listed.stdout ?? "").split("\n")) {
-      const m = /^\s*(\d+)\s+\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+)$/.exec(line);
-      if (!m) continue;
-      const name = m[2]!.trim();
-      if (name.endsWith("/")) continue;
-      rows.push({ name, uncompressed: Number(m[1]) });
-    }
-    return rows;
-  }
-  const names = (spawned.stdout ?? "")
-    .split("\n")
-    .map((n) => n.trim())
-    .filter(Boolean);
-  // Without sizes from -Z -1 alone, use unzip -l for sizes
-  const listed = spawnSync("unzip", ["-l", xlsxPath], {
-    encoding: "utf8",
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  const sizeByName = new Map<string, number>();
-  for (const line of (listed.stdout ?? "").split("\n")) {
-    const m = /^\s*(\d+)\s+\d{2}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+)$/.exec(line);
-    if (!m) continue;
-    sizeByName.set(m[2]!.trim(), Number(m[1]));
-  }
-  return names.map((name) => ({
-    name,
-    uncompressed: sizeByName.get(name) ?? 0,
-  }));
+function u16(buf: Buffer, offset: number): number {
+  return buf.readUInt16LE(offset);
 }
 
-function unzipEntry(xlsxPath: string, entry: string): string | null {
-  const safe = assertSafeEntry(entry);
+function u32(buf: Buffer, offset: number): number {
+  return buf.readUInt32LE(offset);
+}
+
+/**
+ * List central-directory entries from an OOXML zip buffer (no system unzip).
+ */
+export function listZipEntriesFromBuffer(
+  buf: Buffer,
+): Array<{ name: string; uncompressed: number }> | { error: string } {
+  // Find End of Central Directory (EOCD) signature 0x06054b50
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_535 - 22); i -= 1) {
+    if (u32(buf, i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return { error: "XLSX ZIP EOCD missing (corrupt or not a zip)" };
+
+  const totalEntries = u16(buf, eocd + 10);
+  const centralSize = u32(buf, eocd + 12);
+  const centralOffset = u32(buf, eocd + 16);
+  if (centralOffset + centralSize > buf.length) {
+    return { error: "XLSX ZIP central directory truncated" };
+  }
+
+  const rows: Array<{ name: string; uncompressed: number }> = [];
+  let offset = centralOffset;
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (offset + 46 > buf.length || u32(buf, offset) !== 0x02014b50) {
+      return { error: "XLSX ZIP central directory corrupt" };
+    }
+    const compression = u16(buf, offset + 10);
+    const compressedSize = u32(buf, offset + 20);
+    const uncompressedSize = u32(buf, offset + 24);
+    const nameLen = u16(buf, offset + 28);
+    const extraLen = u16(buf, offset + 30);
+    const commentLen = u16(buf, offset + 32);
+    const localHeaderOffset = u32(buf, offset + 42);
+    const name = buf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+    offset += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/")) continue;
+    void compression;
+    void compressedSize;
+    void localHeaderOffset;
+    rows.push({ name, uncompressed: uncompressedSize });
+  }
+  return rows;
+}
+
+function readZipEntries(buf: Buffer): ZipEntry[] | { error: string } {
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65_535 - 22); i -= 1) {
+    if (u32(buf, i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) return { error: "XLSX ZIP EOCD missing (corrupt or not a zip)" };
+  const totalEntries = u16(buf, eocd + 10);
+  const centralOffset = u32(buf, eocd + 16);
+  const entries: ZipEntry[] = [];
+  let offset = centralOffset;
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (offset + 46 > buf.length || u32(buf, offset) !== 0x02014b50) {
+      return { error: "XLSX ZIP central directory corrupt" };
+    }
+    const compression = u16(buf, offset + 10);
+    const compressedSize = u32(buf, offset + 20);
+    const uncompressedSize = u32(buf, offset + 24);
+    const nameLen = u16(buf, offset + 28);
+    const extraLen = u16(buf, offset + 30);
+    const commentLen = u16(buf, offset + 32);
+    const localHeaderOffset = u32(buf, offset + 42);
+    const name = buf.subarray(offset + 46, offset + 46 + nameLen).toString("utf8");
+    offset += 46 + nameLen + extraLen + commentLen;
+    if (name.endsWith("/")) continue;
+    entries.push({
+      name,
+      compression,
+      compressedSize,
+      uncompressedSize,
+      localHeaderOffset,
+    });
+  }
+  return entries;
+}
+
+function extractZipEntry(buf: Buffer, entry: ZipEntry): string | { error: string } {
+  const local = entry.localHeaderOffset;
+  if (local + 30 > buf.length || u32(buf, local) !== 0x04034b50) {
+    return { error: `Local header missing for ${entry.name}` };
+  }
+  const nameLen = u16(buf, local + 26);
+  const extraLen = u16(buf, local + 28);
+  const dataStart = local + 30 + nameLen + extraLen;
+  const dataEnd = dataStart + entry.compressedSize;
+  if (dataEnd > buf.length) {
+    return { error: `Compressed data truncated for ${entry.name}` };
+  }
+  if (entry.uncompressedSize > MAX_ENTRY_UNCOMPRESSED) {
+    return {
+      error: `Zip entry ${entry.name} uncompressed ${entry.uncompressedSize}B exceeds cap`,
+    };
+  }
+  const compressed = buf.subarray(dataStart, dataEnd);
+  let raw: Buffer;
+  try {
+    if (entry.compression === 0) {
+      raw = Buffer.from(compressed);
+    } else if (entry.compression === 8) {
+      raw = inflateRawSync(compressed, { maxOutputLength: MAX_ENTRY_UNCOMPRESSED });
+    } else {
+      return { error: `Unsupported ZIP compression method ${entry.compression}` };
+    }
+  } catch (error) {
+    return {
+      error:
+        error instanceof Error
+          ? `ZIP inflate failed for ${entry.name}: ${error.message}`.slice(0, 500)
+          : `ZIP inflate failed for ${entry.name}`,
+    };
+  }
+  if (raw.byteLength > MAX_ENTRY_UNCOMPRESSED) {
+    return { error: `Zip entry ${entry.name} inflated past cap` };
+  }
+  return raw.toString("utf8");
+}
+
+function unzipEntryFromBuffer(buf: Buffer, entryName: string): string | null {
+  const safe = assertSafeEntry(entryName);
   if (!safe) return null;
-  const spawned = spawnSync("unzip", ["-p", xlsxPath, safe], {
-    encoding: "utf8",
-    maxBuffer: MAX_ENTRY_UNCOMPRESSED,
-  });
-  if (spawned.status !== 0) return null;
-  const out = spawned.stdout ?? "";
-  if (Buffer.byteLength(out, "utf8") > MAX_ENTRY_UNCOMPRESSED) return null;
-  return out;
+  const entries = readZipEntries(buf);
+  if ("error" in entries) return null;
+  const found = entries.find((e) => e.name === safe || e.name === entryName);
+  if (!found) return null;
+  const extracted = extractZipEntry(buf, found);
+  if (typeof extracted !== "string") return null;
+  return extracted;
 }
 
 function listSheets(workbookXml: string): XlsxSheetInfo[] {
@@ -246,16 +343,16 @@ function extractSheetMatrix(
   return matrix;
 }
 
-export function parseXlsxFile(
-  xlsxPath: string,
+function parseXlsxBuffer(
+  buf: Buffer,
   selection?: XlsxSelection | null,
 ): XlsxParseResult {
-  const entries = listZipEntries(xlsxPath);
-  if (!entries) {
-    return { ok: false, error: "XLSX listing failed (unzip unavailable or corrupt)" };
+  const listed = listZipEntriesFromBuffer(buf);
+  if ("error" in listed) {
+    return { ok: false, error: listed.error };
   }
   let total = 0;
-  for (const entry of entries) {
+  for (const entry of listed) {
     if (entry.name.includes("..") || entry.name.startsWith("/")) {
       return { ok: false, error: `Zip path traversal denied: ${entry.name}` };
     }
@@ -271,11 +368,11 @@ export function parseXlsxFile(
     }
   }
 
-  const workbook = unzipEntry(xlsxPath, "xl/workbook.xml");
+  const workbook = unzipEntryFromBuffer(buf, "xl/workbook.xml");
   if (!workbook) {
     return { ok: false, error: "XLSX workbook.xml missing or denied" };
   }
-  const rels = unzipEntry(xlsxPath, "xl/_rels/workbook.xml.rels") ?? "";
+  const rels = unzipEntryFromBuffer(buf, "xl/_rels/workbook.xml.rels") ?? "";
   const sheets = listSheets(workbook);
   if (!sheets.length) {
     return { ok: false, error: "XLSX has no sheets" };
@@ -290,11 +387,11 @@ export function parseXlsxFile(
   if (!sheetPath) {
     return { ok: false, error: `Sheet path missing for ${wanted.name}` };
   }
-  const sheetXml = unzipEntry(xlsxPath, sheetPath);
+  const sheetXml = unzipEntryFromBuffer(buf, sheetPath);
   if (!sheetXml) {
     return { ok: false, error: `Could not read sheet ${wanted.name}` };
   }
-  const sharedXml = unzipEntry(xlsxPath, "xl/sharedStrings.xml") ?? "";
+  const sharedXml = unzipEntryFromBuffer(buf, "xl/sharedStrings.xml") ?? "";
   const shared = sharedXml ? parseSharedStrings(sharedXml) : [];
   const matrix = extractSheetMatrix(sheetXml, shared, selection?.cellRange);
   const textPreview = matrix
@@ -310,4 +407,31 @@ export function parseXlsxFile(
     parseLevel: selectionApplied ? "structured_selection" : "text_preview",
     ...(selection ? { selection: { ...selection, sheet: wanted.name } } : {}),
   };
+}
+
+export function parseXlsxFile(
+  xlsxPath: string,
+  selection?: XlsxSelection | null,
+): XlsxParseResult {
+  let buf: Buffer;
+  try {
+    buf = readFileSync(xlsxPath);
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? `XLSX read failed: ${error.message}`.slice(0, 500)
+          : "XLSX read failed",
+    };
+  }
+  return parseXlsxBuffer(buf, selection);
+}
+
+/** Parse from in-memory bytes (no temp file / no system unzip). */
+export function parseXlsxBytes(
+  bytes: Uint8Array,
+  selection?: XlsxSelection | null,
+): XlsxParseResult {
+  return parseXlsxBuffer(Buffer.from(bytes), selection);
 }

@@ -1,18 +1,16 @@
 /**
  * Multi-type Loop task material ingest (Electron / LocalApi host).
  * Turns raw file bytes into a LoopTaskMaterial with honest parseLevel.
- * Browser alone cannot run unzip/pdftotext — host required for xlsx/pdf.
+ * XLSX/PDF use bundled JS parsers (zlib OOXML + JS PDF text) — no system
+ * `unzip` / `pdftotext`. Plain-text family uses full_text_parse helper.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-
 import { classifyLoopMaterialFormat } from "../contracts/loop-task-material-formats.js";
 import { parseAndSelectCsv } from "../contracts/loop-material-csv.js";
 import { resolveSafeImageContentRef } from "../contracts/loop-material-image-bytes.js";
 import type { LoopTaskMaterial } from "../contracts/loop-task-materials.js";
-import { parsePdfFile } from "./loop-material-pdf.js";
-import { parseXlsxFile, type XlsxSelection } from "./loop-material-xlsx.js";
+import { parsePdfBytes } from "./loop-material-pdf.js";
+import { parsePlainTextMaterial } from "./loop-material-plaintext.js";
+import { parseXlsxBytes, type XlsxSelection } from "./loop-material-xlsx.js";
 
 export type IngestLoopMaterialInput = {
   fileName: string;
@@ -149,140 +147,163 @@ export function ingestLoopTaskMaterial(
   }
 
   if (format.formatId === "xlsx") {
-    const dir = mkdtempSync(join(tmpdir(), "loop-xlsx-ingest-"));
-    try {
-      const path = join(dir, fileName.endsWith(".xlsx") ? fileName : `${fileName}.xlsx`);
-      writeFileSync(path, input.bytes);
-      const parsed = parseXlsxFile(path, input.xlsxSelection);
-      if (!parsed.ok) {
-        const failed: LoopTaskMaterial = {
-          id: materialId,
-          kind: "table",
-          purpose: "test_data",
-          title: fileName,
-          source: "upload",
-          parseStatus: "failed",
-          parseLevel: "unsupported",
-          parseMessage: parsed.error.slice(0, 500),
-          mimeType: mime,
-          sizeBytes: input.bytes.byteLength,
-          measuredSizeBytes: input.bytes.byteLength,
-          version: 1,
-          runOverride: true,
-          createdAt: now,
-          updatedAt: now,
-        };
-        return { ok: false, error: parsed.error, material: failed };
-      }
-      return {
-        ok: true,
-        material: {
-          id: materialId,
-          kind: "table",
-          purpose: "test_data",
-          title: fileName,
-          source: "upload",
-          parseStatus: "ok",
-          parseLevel: parsed.parseLevel,
-          parseMessage: `XLSX sheet=${parsed.sheet}; sheets=[${parsed.sheets.join(",")}]`,
-          textPreview: parsed.textPreview,
-          tablePreview: {
-            sheet: parsed.sheet,
-            ...(input.xlsxSelection?.cellRange
-              ? { rowRange: input.xlsxSelection.cellRange }
-              : {}),
-            ...(input.xlsxSelection?.role
-              ? { role: input.xlsxSelection.role }
-              : {}),
-          },
-          mimeType: mime,
-          sizeBytes: input.bytes.byteLength,
-          measuredSizeBytes: input.bytes.byteLength,
-          contentRef: `upload://${fileName}`,
-          version: 1,
-          runOverride: true,
-          createdAt: now,
-          updatedAt: now,
-        },
+    const parsed = parseXlsxBytes(input.bytes, input.xlsxSelection);
+    if (!parsed.ok) {
+      const failed: LoopTaskMaterial = {
+        id: materialId,
+        kind: "table",
+        purpose: "test_data",
+        title: fileName,
+        source: "upload",
+        parseStatus: "failed",
+        parseLevel: "unsupported",
+        parseMessage: parsed.error.slice(0, 500),
+        mimeType: mime,
+        sizeBytes: input.bytes.byteLength,
+        measuredSizeBytes: input.bytes.byteLength,
+        version: 1,
+        runOverride: true,
+        createdAt: now,
+        updatedAt: now,
       };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+      return { ok: false, error: parsed.error, material: failed };
     }
+    return {
+      ok: true,
+      material: {
+        id: materialId,
+        kind: "table",
+        purpose: "test_data",
+        title: fileName,
+        source: "upload",
+        parseStatus: "ok",
+        parseLevel: parsed.parseLevel,
+        parseMessage: `XLSX sheet=${parsed.sheet}; sheets=[${parsed.sheets.join(",")}]`,
+        textPreview: parsed.textPreview,
+        tablePreview: {
+          sheet: parsed.sheet,
+          ...(input.xlsxSelection?.cellRange
+            ? { rowRange: input.xlsxSelection.cellRange }
+            : {}),
+          ...(input.xlsxSelection?.role
+            ? { role: input.xlsxSelection.role }
+            : {}),
+        },
+        mimeType: mime,
+        sizeBytes: input.bytes.byteLength,
+        measuredSizeBytes: input.bytes.byteLength,
+        contentRef: `upload://${fileName}`,
+        version: 1,
+        runOverride: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    };
   }
 
   if (format.formatId === "pdf") {
-    const dir = mkdtempSync(join(tmpdir(), "loop-pdf-ingest-"));
-    try {
-      const path = join(dir, fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf`);
-      writeFileSync(path, input.bytes);
-      const parsed = parsePdfFile(path, input.pdfSelection);
-      if (!parsed.ok) {
-        const failed: LoopTaskMaterial = {
-          id: materialId,
-          kind: "file",
-          purpose: "requirement",
-          title: fileName,
-          source: "upload",
-          parseStatus: parsed.toolMissing ? "unsupported" : "failed",
-          parseLevel: "unsupported",
-          parseMessage: parsed.error.slice(0, 500),
-          pdfPreview: {
-            ...(input.pdfSelection?.pageStart != null
-              ? { pageStart: input.pdfSelection.pageStart }
-              : {}),
-            ...(input.pdfSelection?.pageEnd != null
-              ? { pageEnd: input.pdfSelection.pageEnd }
-              : {}),
-          },
-          mimeType: mime || "application/pdf",
-          sizeBytes: input.bytes.byteLength,
-          measuredSizeBytes: input.bytes.byteLength,
-          version: 1,
-          runOverride: true,
-          createdAt: now,
-          updatedAt: now,
-        };
-        return { ok: false, error: parsed.error, material: failed };
-      }
-      return {
-        ok: true,
-        material: {
-          id: materialId,
-          kind: "file",
-          purpose: "requirement",
-          title: fileName,
-          source: "upload",
-          parseStatus: "ok",
-          parseLevel: "full_text_parse",
-          parseMessage: parsed.partialPages
-            ? "PDF full_text_parse (partial page range)"
-            : "PDF full_text_parse via pdftotext",
-          textPreview: parsed.textPreview,
-          pdfPreview: {
-            ...(input.pdfSelection?.pageStart != null
-              ? { pageStart: input.pdfSelection.pageStart }
-              : {}),
-            ...(input.pdfSelection?.pageEnd != null
-              ? { pageEnd: input.pdfSelection.pageEnd }
-              : {}),
-          },
-          mimeType: mime || "application/pdf",
-          sizeBytes: input.bytes.byteLength,
-          measuredSizeBytes: input.bytes.byteLength,
-          contentRef: `upload://${fileName}`,
-          version: 1,
-          runOverride: true,
-          createdAt: now,
-          updatedAt: now,
+    const parsed = parsePdfBytes(input.bytes, input.pdfSelection);
+    if (!parsed.ok) {
+      const failed: LoopTaskMaterial = {
+        id: materialId,
+        kind: "file",
+        purpose: "requirement",
+        title: fileName,
+        source: "upload",
+        parseStatus: parsed.toolMissing ? "unsupported" : "failed",
+        parseLevel: "unsupported",
+        parseMessage: parsed.error.slice(0, 500),
+        pdfPreview: {
+          ...(input.pdfSelection?.pageStart != null
+            ? { pageStart: input.pdfSelection.pageStart }
+            : {}),
+          ...(input.pdfSelection?.pageEnd != null
+            ? { pageEnd: input.pdfSelection.pageEnd }
+            : {}),
         },
+        mimeType: mime || "application/pdf",
+        sizeBytes: input.bytes.byteLength,
+        measuredSizeBytes: input.bytes.byteLength,
+        version: 1,
+        runOverride: true,
+        createdAt: now,
+        updatedAt: now,
       };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+      return { ok: false, error: parsed.error, material: failed };
     }
+    return {
+      ok: true,
+      material: {
+        id: materialId,
+        kind: "file",
+        purpose: "requirement",
+        title: fileName,
+        source: "upload",
+        parseStatus: "ok",
+        parseLevel: "full_text_parse",
+        parseMessage: parsed.partialPages
+          ? "PDF full_text_parse (partial page range)"
+          : "PDF full_text_parse via bundled JS parser",
+        textPreview: parsed.textPreview,
+        pdfPreview: {
+          ...(input.pdfSelection?.pageStart != null
+            ? { pageStart: input.pdfSelection.pageStart }
+            : {}),
+          ...(input.pdfSelection?.pageEnd != null
+            ? { pageEnd: input.pdfSelection.pageEnd }
+            : {}),
+        },
+        mimeType: mime || "application/pdf",
+        sizeBytes: input.bytes.byteLength,
+        measuredSizeBytes: input.bytes.byteLength,
+        contentRef: `upload://${fileName}`,
+        version: 1,
+        runOverride: true,
+        createdAt: now,
+        updatedAt: now,
+      },
+    };
   }
 
-  if (format.parseLevel === "text_preview") {
-    const text = Buffer.from(input.bytes).toString("utf8");
+  // CSV keeps structured_selection path above; remaining text-family → full_text_parse.
+  if (
+    format.formatId === "plaintext" ||
+    format.formatId === "markdown" ||
+    format.formatId === "json" ||
+    format.formatId === "log" ||
+    format.parseLevel === "text_preview"
+  ) {
+    const parsed = parsePlainTextMaterial({
+      bytes: input.bytes,
+      mimeType: mime,
+      fileName,
+      ...(format.formatId === "plaintext" ||
+      format.formatId === "markdown" ||
+      format.formatId === "json" ||
+      format.formatId === "log"
+        ? { formatId: format.formatId }
+        : {}),
+    });
+    if (!parsed.ok) {
+      const failed: LoopTaskMaterial = {
+        id: materialId,
+        kind: "file",
+        purpose: "other",
+        title: fileName,
+        source: "upload",
+        parseStatus: "failed",
+        parseLevel: "unsupported",
+        parseMessage: parsed.error.slice(0, 500),
+        mimeType: mime || "text/plain",
+        sizeBytes: input.bytes.byteLength,
+        measuredSizeBytes: input.bytes.byteLength,
+        version: 1,
+        runOverride: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      return { ok: false, error: parsed.error, material: failed };
+    }
     return {
       ok: true,
       material: {
@@ -292,9 +313,9 @@ export function ingestLoopTaskMaterial(
         title: fileName,
         source: "upload",
         parseStatus: "ok",
-        parseLevel: "text_preview",
-        parseMessage: format.reason,
-        textPreview: text.slice(0, 8_000),
+        parseLevel: "full_text_parse",
+        parseMessage: parsed.parseMessage,
+        textPreview: parsed.textPreview,
         mimeType: mime || "text/plain",
         sizeBytes: input.bytes.byteLength,
         measuredSizeBytes: input.bytes.byteLength,
