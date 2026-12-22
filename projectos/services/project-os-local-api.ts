@@ -9213,6 +9213,18 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
   >();
 
+  /**
+   * Runtime-active localhost webhook receivers (127.0.0.1 only).
+   * Not a 24/7 cloud inbox — stopped with stopLoopWebhookReceiver / process exit.
+   */
+  private readonly loopWebhookReceiversByProjectId = new Map<
+    string,
+    {
+      handle: import("./loop-webhook-receiver.js").LoopWebhookReceiverHandle;
+      signingSecret: string;
+    }
+  >();
+
   /** Test/loopback: inject SaaS connector HTTP transport (no live OAuth). */
   replaceLoopConnectorTransportForTests(
     transport:
@@ -10574,6 +10586,195 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       drained: result.drained.length,
       failed: result.failed.length,
       queuedRemaining: listQueuedOfflineLoopEvents(workspace.workspaceRoot).length,
+    };
+  }
+
+  /**
+   * Start a localhost-only (127.0.0.1) signed webhook receiver that enqueues
+   * verified events into the offline queue. Runtime-active only — not a 24/7
+   * cloud inbox; bind never uses 0.0.0.0.
+   */
+  async startLoopWebhookReceiver(
+    projectId: string,
+    options?: {
+      signingSecret?: string;
+      port?: number;
+      defaultLoopId?: string;
+      maxBodyBytes?: number;
+    },
+  ): Promise<{
+    host: "127.0.0.1";
+    port: number;
+    url: string;
+    /** Present only when the caller did not supply a secret (generated). */
+    signingSecretGenerated?: boolean;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const existing = this.loopWebhookReceiversByProjectId.get(projectId);
+    if (existing) {
+      return {
+        host: "127.0.0.1",
+        port: existing.handle.port,
+        url: existing.handle.url,
+      };
+    }
+    const {
+      startLoopWebhookReceiver,
+      generateLoopWebhookSigningSecret,
+    } = await import("./loop-webhook-receiver.js");
+    const generated = !options?.signingSecret;
+    const signingSecret =
+      options?.signingSecret?.trim() || generateLoopWebhookSigningSecret();
+    const handle = await startLoopWebhookReceiver({
+      workspaceRoot: workspace.workspaceRoot,
+      signingSecret,
+      ...(options?.port != null ? { port: options.port } : { port: 0 }),
+      ...(options?.defaultLoopId
+        ? { defaultLoopId: options.defaultLoopId }
+        : {}),
+      ...(options?.maxBodyBytes != null
+        ? { maxBodyBytes: options.maxBodyBytes }
+        : {}),
+    });
+    this.loopWebhookReceiversByProjectId.set(projectId, {
+      handle,
+      signingSecret,
+    });
+    return {
+      host: "127.0.0.1",
+      port: handle.port,
+      url: handle.url,
+      ...(generated ? { signingSecretGenerated: true } : {}),
+    };
+  }
+
+  /** Stop the runtime-active localhost webhook receiver for a project. */
+  async stopLoopWebhookReceiver(projectId: string): Promise<{ stopped: boolean }> {
+    this.requireLoadedWorkspace(projectId);
+    const existing = this.loopWebhookReceiversByProjectId.get(projectId);
+    if (!existing) return { stopped: false };
+    this.loopWebhookReceiversByProjectId.delete(projectId);
+    await existing.handle.stop();
+    return { stopped: true };
+  }
+
+  /**
+   * Pull-based complement: enqueue a connector poll tick into the offline
+   * queue (same recover→drain path). Does not open sockets / claim 24/7.
+   */
+  async triggerLoopConnectorPoll(
+    projectId: string,
+    input: {
+      loopId: string;
+      connectorId: string;
+      pollId: string;
+      payload?: Record<string, unknown>;
+    },
+  ): Promise<{
+    outcome: "queued" | "dropped_duplicate";
+    dedupeKey: string;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { triggerLoopConnectorPoll } = await import(
+      "./loop-webhook-receiver.js"
+    );
+    const result = triggerLoopConnectorPoll({
+      workspaceRoot: workspace.workspaceRoot,
+      loopId: input.loopId,
+      connectorId: input.connectorId,
+      pollId: input.pollId,
+      ...(input.payload ? { payload: input.payload } : {}),
+    });
+    return { outcome: result.outcome, dedupeKey: result.entry.dedupeKey };
+  }
+
+  /**
+   * Product Gmail incremental sync (online-only; NOT 24/7).
+   * Manual + scheduled Loop runs call this; cursor persists under
+   * `.projectos/loop-gmail-sync-state.json`. Unit tests inject scripted
+   * transport via replaceLoopConnectorTransportForTests — no live Google creds.
+   */
+  async gmailIncrementalSync(
+    projectId: string,
+    input: {
+      credentialRefId: string;
+      idempotencyKey: string;
+      startHistoryId?: string;
+      accessToken?: string;
+      resyncQuery?: string;
+      maxResults?: number;
+      /** When false, skip disk cursor I/O (tests). Default true. */
+      persistCursor?: boolean;
+      dedup?: { seenIds: string[]; cursor?: string };
+    },
+  ): Promise<{
+    ok: boolean;
+    mode?: "history" | "full_resync";
+    novelMessageIds?: string[];
+    dedup?: { seenIds: string[]; cursor?: string };
+    historyId?: string;
+    persisted?: { cursor?: string; seenCount: number };
+    code?: string;
+    message?: string;
+    onlineOnly: true;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { runGmailIncrementalSync } = await import(
+      "./loop-connectors/gmail-incremental-sync.js"
+    );
+    const { createFetchTransport } = await import(
+      "./loop-connectors/http-transport.js"
+    );
+    const transport =
+      this.loopConnectorTransportOverride ?? createFetchTransport();
+    const accessToken =
+      input.accessToken ??
+      this.loopConnectorSecretResolver?.(input.credentialRefId) ??
+      undefined;
+    const result = await runGmailIncrementalSync(
+      {
+        workspaceRoot: workspace.workspaceRoot,
+        credential: {
+          credentialId: input.credentialRefId,
+          vendorId: "gmail",
+          scheme: "oauth_token_ref",
+          label: "Gmail incremental sync",
+        },
+        idempotencyKey: input.idempotencyKey,
+        ...(input.startHistoryId
+          ? { startHistoryId: input.startHistoryId }
+          : {}),
+        ...(accessToken ? { accessToken } : {}),
+        ...(input.resyncQuery ? { resyncQuery: input.resyncQuery } : {}),
+        ...(input.maxResults != null ? { maxResults: input.maxResults } : {}),
+        ...(input.persistCursor === false ? { persistCursor: false } : {}),
+        ...(input.dedup
+          ? {
+              dedup: {
+                seenIds: input.dedup.seenIds,
+                ...(input.dedup.cursor ? { cursor: input.dedup.cursor } : {}),
+              },
+            }
+          : {}),
+      },
+      { transport },
+    );
+    if (!result.ok) {
+      return {
+        ok: false,
+        code: result.code,
+        message: result.message,
+        onlineOnly: true,
+      };
+    }
+    return {
+      ok: true,
+      mode: result.data.mode,
+      novelMessageIds: result.data.novelMessageIds,
+      dedup: result.data.dedup,
+      ...(result.data.historyId ? { historyId: result.data.historyId } : {}),
+      ...(result.persisted ? { persisted: result.persisted } : {}),
+      onlineOnly: true,
     };
   }
 

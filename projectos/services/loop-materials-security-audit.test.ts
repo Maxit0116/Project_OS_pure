@@ -126,21 +126,14 @@ describe("materials security reverse audit (negatives)", () => {
     }
   });
 
-  it("PDF: missing tool / empty extract stay unsupported (honest)", () => {
-    if (!pdftotextAvailable()) {
-      const missing = parsePdfFile("/tmp/does-not-matter.pdf", { pageStart: 1, pageEnd: 2 });
-      expect(missing.ok).toBe(false);
-      if (!missing.ok) {
-        expect(missing.toolMissing).toBe(true);
-        expect(missing.parseLevel).toBe("unsupported");
-        expect(missing.selection?.pageStart).toBe(1);
-      }
-      return;
-    }
-    // With tool present, a non-PDF path should fail without claiming full_text_parse.
+  it("PDF: bundled JS parser rejects non-PDF without claiming full_text_parse", () => {
+    expect(pdftotextAvailable()).toBe(true);
     const bad = parsePdfFile("/tmp/definitely-not-a-pdf-file-xyz", { pageStart: 1 });
     expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.parseLevel).toBe("unsupported");
+    if (!bad.ok) {
+      expect(bad.parseLevel).toBe("unsupported");
+      expect(bad.selection?.pageStart).toBe(1);
+    }
   });
 
   it("Image: jpeg magic ok; mime/magic mismatch and upload:// denied", () => {

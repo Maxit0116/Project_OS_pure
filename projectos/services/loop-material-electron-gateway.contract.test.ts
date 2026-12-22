@@ -80,7 +80,7 @@ describe("Electron multi-type materials → ModelGateway offline contract", () =
       expect(png.ok).toBe(true);
       if (!text.ok || !csv.ok || !xlsx.ok || !png.ok) return;
 
-      expect(text.material.parseLevel).toBe("text_preview");
+      expect(text.material.parseLevel).toBe("full_text_parse");
       expect(csv.material.parseLevel).toMatch(/text_preview|structured_selection/);
       expect(xlsx.material.parseLevel).toBe("structured_selection");
       expect(xlsx.material.textPreview).toMatch(/alpha/);
