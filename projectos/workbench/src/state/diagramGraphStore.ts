@@ -56,6 +56,12 @@ function metaFromArtifact(artifact: DiagramArtifact): DiagramArtifactMeta {
     ...(artifact.origin ? { origin: artifact.origin } : {}),
     hasNotes: artifact.hasNotes,
     notesUpdatedAt: artifact.notesUpdatedAt,
+    ...(artifact.isFallbackMock
+      ? {
+          isFallbackMock: true,
+          fallbackReason: artifact.fallbackReason,
+        }
+      : {}),
   }
 }
 

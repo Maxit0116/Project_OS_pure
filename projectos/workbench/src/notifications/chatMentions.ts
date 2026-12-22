@@ -1,5 +1,5 @@
 import { resolveChatIdentity } from './chatIdentity'
-import { installedAgents, MOCK_PEOPLE, personById, SELF_PERSON_ID } from './collaborationDirectory'
+import { installedAgents, listPeople, personById, SELF_PERSON_ID } from './collaborationDirectory'
 
 export interface MentionCandidate {
   id: string
@@ -19,7 +19,7 @@ export function slugForName(name: string): string {
 }
 
 function allCandidates(): MentionCandidate[] {
-  const people = MOCK_PEOPLE.filter((person) => !person.isSelf && person.githubLogin).map(
+  const people = listPeople().filter((person) => !person.isSelf && person.githubLogin).map(
     (person): MentionCandidate => ({
       id: person.id,
       handle: person.githubLogin!,

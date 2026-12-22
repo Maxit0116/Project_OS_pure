@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
   applyMention,
   extractMentionedIds,
@@ -8,8 +8,13 @@ import {
   mentionsSelf,
   slugForName,
 } from './chatMentions'
+import { installTestCollaborationDirectory } from './testDirectoryFixture'
 
 describe('chatMentions', () => {
+  beforeEach(() => {
+    installTestCollaborationDirectory()
+  })
+
   it('slugs agent names', () => {
     expect(slugForName('Frontend Specialist')).toBe('frontend-specialist')
   })

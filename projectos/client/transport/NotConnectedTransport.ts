@@ -2479,6 +2479,160 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async getTeamSnapshot(
+    _projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async setActiveTeamPerson(
+    _projectId: string,
+    _personId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async upsertRosterPerson(
+    _projectId: string,
+    _input: import("../../contracts/team-cooperation.js").UpsertTeamPersonInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async removeRosterPerson(
+    _projectId: string,
+    _personId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async claimNode(
+    _projectId: string,
+    _nodeId: string,
+    _personId?: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async markNodePlanned(
+    _projectId: string,
+    _nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async completeFeature(
+    _projectId: string,
+    _nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async submitAcceptance(
+    _projectId: string,
+    _nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async resolveAcceptance(
+    _projectId: string,
+    _input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async endWork(
+    _projectId: string,
+    _input?: import("../../contracts/team-cooperation.js").EndWorkInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async continueHandoff(
+    _projectId: string,
+    _handoffId: string,
+    _confirmOverwrite?: boolean,
+  ): Promise<import("../../contracts/team-cooperation.js").ContinueHandoffResult> {
+    return transportNotConnected();
+  }
+
+  async saveDecision(
+    _projectId: string,
+    _input: import("../../contracts/team-cooperation.js").CreateDecisionInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async updateDecision(
+    _projectId: string,
+    _input: import("../../contracts/team-cooperation.js").UpdateDecisionInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async deleteDecision(
+    _projectId: string,
+    _decisionId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async createQuickIdea(
+    _projectId: string,
+    _input: import("../../contracts/team-cooperation.js").CreateIdeaInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async importMeetingNotes(
+    _projectId: string,
+    _title: string,
+    _text: string,
+  ): Promise<import("../../contracts/team-cooperation.js").ImportMeetingNotesResult> {
+    return transportNotConnected();
+  }
+
+  async applyMeetingDraft(
+    _projectId: string,
+    _meetingId: string,
+    _acceptDecisionIds: string[],
+    _acceptNodeTempRefs: string[],
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async getCollaborationDirectory(
+    _projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationDirectory> {
+    return transportNotConnected();
+  }
+
+  async getCollaborationChat(
+    _projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationChatDocument> {
+    return transportNotConnected();
+  }
+
+  async saveCollaborationChat(
+    _projectId: string,
+    _document: import("../../contracts/team-cooperation.js").CollaborationChatDocument,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationChatDocument> {
+    return transportNotConnected();
+  }
+
+  async runCollaborationAgentTurn(
+    _request: import("../../contracts/team-cooperation.js").CollaborationAgentTurnRequest,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationAgentTurnResult> {
+    return transportNotConnected();
+  }
+
   async initMapArtifactStack(
     _projectId: string,
     _artifactId: string,

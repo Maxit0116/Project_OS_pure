@@ -1,12 +1,12 @@
 /**
- * PDF text page/partial parse — phased.
- * Uses `pdftotext` when present; otherwise returns unsupported with page
- * selection preserved for run snapshot (selection still recorded).
+ * PDF text page/partial parse — pure JS (no system `pdftotext` / Poppler).
  *
- * Honest states: tool missing, encrypted, scanned/empty text, partial pages,
- * process timeout / cancel, output cap — never claim full_text_parse without text.
+ * Extracts text from content streams (literal + FlateDecode via Node zlib).
+ * Honest states: encrypted, scanned/empty text, partial pages, corrupt,
+ * output cap — never claim full_text_parse without text.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { inflateSync, inflateRawSync } from "node:zlib";
 
 export type PdfSelection = {
   pageStart?: number;
@@ -20,7 +20,7 @@ export type PdfParseResult =
       parseLevel: "full_text_parse";
       pageCount?: number;
       selection?: PdfSelection;
-      tool: "pdftotext";
+      tool: "js_pdf";
       partialPages?: boolean;
     }
   | {
@@ -28,6 +28,7 @@ export type PdfParseResult =
       error: string;
       parseLevel: "unsupported";
       selection?: PdfSelection;
+      /** Always false for bundled JS parser — kept for call-site compat. */
       toolMissing?: boolean;
       encrypted?: boolean;
       scannedOrEmpty?: boolean;
@@ -38,22 +39,201 @@ export type PdfParseResult =
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
-/** External host dependency tip — product fail-closes; does not auto-install. */
+/** @deprecated Bundled JS parser is always available — kept for call-site compat. */
 export const PDFTOTEXT_MISSING_HINT =
-  "pdftotext not installed — PDF page selection recorded but full_text_parse unavailable. Install Poppler (`pdftotext`): Debian/Ubuntu `sudo apt-get install poppler-utils`; macOS `brew install poppler` (host admin installs only — product does not auto-install).";
+  "Bundled JS PDF parser unavailable (unexpected) — page selection recorded but full_text_parse unavailable.";
 
+/** Bundled JS parser is always present (no Poppler / pdftotext required). */
 export function pdftotextAvailable(): boolean {
-  const spawned = spawnSync("pdftotext", ["-v"], { encoding: "utf8" });
-  // poppler prints version to stderr; status may be 0 or 99
-  return spawned.status === 0 || /pdftotext/i.test(spawned.stderr ?? "");
+  return true;
 }
 
-function classifyPdfFailure(
-  stderr: string,
+function decodePdfLiteralString(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]!;
+    if (ch !== "\\") {
+      out += ch;
+      continue;
+    }
+    const next = raw[i + 1];
+    if (next == null) break;
+    i += 1;
+    if (next === "n") out += "\n";
+    else if (next === "r") out += "\r";
+    else if (next === "t") out += "\t";
+    else if (next === "b") out += "\b";
+    else if (next === "f") out += "\f";
+    else if (next === "(" || next === ")" || next === "\\") out += next;
+    else if (/[0-7]/.test(next)) {
+      let oct = next;
+      for (let k = 0; k < 2; k += 1) {
+        const peek = raw[i + 1];
+        if (peek && /[0-7]/.test(peek)) {
+          oct += peek;
+          i += 1;
+        } else break;
+      }
+      out += String.fromCharCode(parseInt(oct, 8));
+    } else {
+      out += next;
+    }
+  }
+  return out;
+}
+
+function decodePdfHexString(hex: string): string {
+  const cleaned = hex.replace(/[^0-9a-fA-F]/g, "");
+  const bytes: number[] = [];
+  for (let i = 0; i < cleaned.length; i += 2) {
+    bytes.push(parseInt(cleaned.slice(i, i + 2).padEnd(2, "0"), 16));
+  }
+  // Best-effort Latin-1 / UTF-16BE detection for simple PDFs.
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    let out = "";
+    for (let i = 2; i + 1 < bytes.length; i += 2) {
+      out += String.fromCharCode((bytes[i]! << 8) | bytes[i + 1]!);
+    }
+    return out;
+  }
+  return Buffer.from(bytes).toString("latin1");
+}
+
+function extractTextFromContentStream(content: string): string {
+  const parts: string[] = [];
+  // Tj / ' / " operators with literal strings
+  const litRe = /\((?:\\.|[^\\)])*\)\s*(?:Tj|TJ|'|")/g;
+  let match: RegExpExecArray | null;
+  while ((match = litRe.exec(content))) {
+    const token = match[0]!;
+    const inner = /^\(([\s\S]*)\)\s*(?:Tj|TJ|'|")$/.exec(token)?.[1];
+    if (inner != null) parts.push(decodePdfLiteralString(inner));
+  }
+  // TJ arrays: [(Hello) -10 (World)] TJ
+  const tjArrayRe = /\[([\s\S]*?)\]\s*TJ/g;
+  while ((match = tjArrayRe.exec(content))) {
+    const body = match[1] ?? "";
+    const stringRe = /\((?:\\.|[^\\)])*\)|<([0-9A-Fa-f \r\n]+)>/g;
+    let sm: RegExpExecArray | null;
+    while ((sm = stringRe.exec(body))) {
+      if (sm[0]!.startsWith("(")) {
+        const inner = sm[0]!.slice(1, -1);
+        parts.push(decodePdfLiteralString(inner));
+      } else if (sm[1]) {
+        parts.push(decodePdfHexString(sm[1]));
+      }
+    }
+  }
+  // Hex strings with Tj
+  const hexRe = /<([0-9A-Fa-f \r\n]+)>\s*(?:Tj|')/g;
+  while ((match = hexRe.exec(content))) {
+    parts.push(decodePdfHexString(match[1] ?? ""));
+  }
+  return parts.join(" ").replace(/[ \t]+\n/g, "\n").replace(/\s+/g, " ").trim();
+}
+
+function tryInflate(data: Buffer): Buffer | null {
+  try {
+    return inflateSync(data, { maxOutputLength: DEFAULT_MAX_OUTPUT_BYTES });
+  } catch {
+    try {
+      return inflateRawSync(data, { maxOutputLength: DEFAULT_MAX_OUTPUT_BYTES });
+    } catch {
+      return null;
+    }
+  }
+}
+
+function decodeStream(dict: string, streamData: Buffer): string {
+  const filters: string[] = [];
+  const filterMatch = /\/Filter\s*(\[[^\]]*\]|\/[A-Za-z0-9]+)/.exec(dict);
+  if (filterMatch) {
+    const raw = filterMatch[1]!;
+    if (raw.startsWith("[")) {
+      for (const f of raw.matchAll(/\/([A-Za-z0-9]+)/g)) {
+        filters.push(f[1]!);
+      }
+    } else {
+      filters.push(raw.slice(1));
+    }
+  }
+  let data = streamData;
+  for (const filter of filters) {
+    if (filter === "FlateDecode" || filter === "Fl") {
+      const inflated = tryInflate(data);
+      if (!inflated) return "";
+      data = inflated;
+    } else if (filter === "ASCII85Decode" || filter === "A85") {
+      // Minimal ASCII85 — uncommon in simple text PDFs; skip rather than claim text.
+      return "";
+    } else if (filter === "ASCIIHexDecode" || filter === "AHx") {
+      const hex = data.toString("latin1").replace(/[^0-9a-fA-F]/g, "");
+      const bytes: number[] = [];
+      for (let i = 0; i < hex.length; i += 2) {
+        bytes.push(parseInt(hex.slice(i, i + 2).padEnd(2, "0"), 16));
+      }
+      data = Buffer.from(bytes);
+    } else {
+      // Unsupported filter (DCTDecode etc.) — no text claim from this stream.
+      return "";
+    }
+  }
+  return data.toString("latin1");
+}
+
+function extractStreams(pdf: Buffer): string[] {
+  const latin = pdf.toString("latin1");
+  const streams: string[] = [];
+  const re = /<<([\s\S]*?)>>\s*stream\r?\n([\s\S]*?)endstream/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(latin))) {
+    const dict = match[1] ?? "";
+    // Skip image/XObject-heavy streams without text operators later.
+    const rawStream = match[2] ?? "";
+    // PDF allows an optional \r before endstream already handled; trim one trailing \n/\r
+    let streamBytes = Buffer.from(rawStream, "latin1");
+    if (streamBytes.length > 0 && streamBytes[streamBytes.length - 1] === 0x0a) {
+      streamBytes = streamBytes.subarray(0, streamBytes.length - 1);
+    }
+    if (streamBytes.length > 0 && streamBytes[streamBytes.length - 1] === 0x0d) {
+      streamBytes = streamBytes.subarray(0, streamBytes.length - 1);
+    }
+    const lengthMatch = /\/Length\s+(\d+)/.exec(dict);
+    if (lengthMatch) {
+      const len = Number(lengthMatch[1]);
+      if (Number.isFinite(len) && len >= 0 && len <= streamBytes.length) {
+        streamBytes = streamBytes.subarray(0, len);
+      }
+    }
+    const decoded = decodeStream(dict, streamBytes);
+    if (decoded) streams.push(decoded);
+  }
+  return streams;
+}
+
+function countPages(pdfLatin: string): number | undefined {
+  const countMatch = /\/Type\s*\/Pages[^>]*\/Count\s+(\d+)/.exec(pdfLatin);
+  if (countMatch) return Number(countMatch[1]);
+  const kids = [...pdfLatin.matchAll(/\/Type\s*\/Page(?![sA-Za-z])/g)];
+  return kids.length || undefined;
+}
+
+function parsePdfBuffer(
+  buf: Buffer,
   selection?: PdfSelection | null,
+  options?: { maxOutputBytes?: number },
 ): PdfParseResult {
-  const lower = stderr.toLowerCase();
-  if (/encrypted|password|owner password|user password/i.test(lower)) {
+  const maxOutputBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  if (buf.byteLength < 5 || buf.subarray(0, 5).toString("latin1") !== "%PDF-") {
+    return {
+      ok: false,
+      parseLevel: "unsupported",
+      error: "Not a PDF file (missing %PDF- header)",
+      ...(selection ? { selection } : {}),
+    };
+  }
+  const latin = buf.toString("latin1");
+  if (/\/Encrypt\b/.test(latin)) {
     return {
       ok: false,
       parseLevel: "unsupported",
@@ -62,60 +242,22 @@ function classifyPdfFailure(
       ...(selection ? { selection } : {}),
     };
   }
-  return {
-    ok: false,
-    parseLevel: "unsupported",
-    error: (stderr || "pdftotext failed").slice(0, 500),
-    ...(selection ? { selection } : {}),
-  };
-}
 
-/**
- * Sync parse (spawnSync). Prefer `parsePdfFileAsync` when AbortSignal / timeout needed.
- */
-export function parsePdfFile(
-  pdfPath: string,
-  selection?: PdfSelection | null,
-  options?: { timeoutMs?: number; maxOutputBytes?: number },
-): PdfParseResult {
-  if (!pdftotextAvailable()) {
-    return {
-      ok: false,
-      parseLevel: "unsupported",
-      toolMissing: true,
-      error: PDFTOTEXT_MISSING_HINT,
-      ...(selection ? { selection } : {}),
-    };
+  const streams = extractStreams(buf);
+  const pageCount = countPages(latin);
+  let texts = streams.map(extractTextFromContentStream).filter(Boolean);
+
+  // Optional page-range best-effort: when multiple content streams exist, slice
+  // by 1-based indices. Not a full page-tree walk — honest about partial.
+  const partialPages =
+    selection?.pageStart != null || selection?.pageEnd != null ? true : undefined;
+  if (partialPages && texts.length > 0) {
+    const start = Math.max(1, selection?.pageStart ?? 1) - 1;
+    const end = Math.min(texts.length, selection?.pageEnd ?? texts.length);
+    texts = texts.slice(start, end);
   }
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxOutputBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-  const args = ["-layout", "-enc", "UTF-8"];
-  if (selection?.pageStart != null) {
-    args.push("-f", String(selection.pageStart));
-  }
-  if (selection?.pageEnd != null) {
-    args.push("-l", String(selection.pageEnd));
-  }
-  args.push(pdfPath, "-");
-  const spawned = spawnSync("pdftotext", args, {
-    encoding: "utf8",
-    maxBuffer: maxOutputBytes,
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-  });
-  if (spawned.error && (spawned.error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
-    return {
-      ok: false,
-      parseLevel: "unsupported",
-      timedOut: true,
-      error: `pdftotext timed out after ${timeoutMs}ms`,
-      ...(selection ? { selection } : {}),
-    };
-  }
-  if (spawned.status !== 0) {
-    return classifyPdfFailure(spawned.stderr ?? "", selection);
-  }
-  const text = (spawned.stdout ?? "").trim();
+
+  const text = texts.join("\n\n").trim();
   if (!text) {
     return {
       ok: false,
@@ -124,21 +266,64 @@ export function parsePdfFile(
       error:
         "PDF text extract empty — likely scanned/image-only pages; page selection recorded, no full_text_parse",
       ...(selection ? { selection } : {}),
+      ...(pageCount != null ? {} : {}),
     };
   }
-  const partialPages =
-    selection?.pageStart != null || selection?.pageEnd != null ? true : undefined;
+  if (Buffer.byteLength(text, "utf8") > maxOutputBytes) {
+    return {
+      ok: false,
+      parseLevel: "unsupported",
+      error: `PDF text extract exceeds ${maxOutputBytes}B cap`,
+      ...(selection ? { selection } : {}),
+    };
+  }
   return {
     ok: true,
     parseLevel: "full_text_parse",
     textPreview: text.slice(0, 8_000),
-    tool: "pdftotext",
+    tool: "js_pdf",
+    ...(pageCount != null ? { pageCount } : {}),
     ...(partialPages ? { partialPages: true } : {}),
     ...(selection ? { selection } : {}),
   };
 }
 
-/** Async parse with AbortSignal + soft timeout (kills child). */
+/**
+ * Sync parse from filesystem path. Prefer `parsePdfBytes` when bytes already held.
+ */
+export function parsePdfFile(
+  pdfPath: string,
+  selection?: PdfSelection | null,
+  options?: { timeoutMs?: number; maxOutputBytes?: number },
+): PdfParseResult {
+  void options?.timeoutMs;
+  let buf: Buffer;
+  try {
+    buf = readFileSync(pdfPath);
+  } catch (error) {
+    return {
+      ok: false,
+      parseLevel: "unsupported",
+      error:
+        error instanceof Error
+          ? `PDF read failed: ${error.message}`.slice(0, 500)
+          : "PDF read failed",
+      ...(selection ? { selection } : {}),
+    };
+  }
+  return parsePdfBuffer(buf, selection, options);
+}
+
+/** Parse from in-memory bytes (no temp file / no pdftotext). */
+export function parsePdfBytes(
+  bytes: Uint8Array,
+  selection?: PdfSelection | null,
+  options?: { maxOutputBytes?: number },
+): PdfParseResult {
+  return parsePdfBuffer(Buffer.from(bytes), selection, options);
+}
+
+/** Async parse with AbortSignal + soft timeout (CPU-bound JS extract). */
 export function parsePdfFileAsync(
   pdfPath: string,
   selection?: PdfSelection | null,
@@ -148,15 +333,6 @@ export function parsePdfFileAsync(
     signal?: AbortSignal;
   },
 ): Promise<PdfParseResult> {
-  if (!pdftotextAvailable()) {
-    return Promise.resolve({
-      ok: false,
-      parseLevel: "unsupported",
-      toolMissing: true,
-      error: PDFTOTEXT_MISSING_HINT,
-      ...(selection ? { selection } : {}),
-    });
-  }
   if (options?.signal?.aborted) {
     return Promise.resolve({
       ok: false,
@@ -166,23 +342,9 @@ export function parsePdfFileAsync(
       ...(selection ? { selection } : {}),
     });
   }
-
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const maxOutputBytes = options?.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-  const args = ["-layout", "-enc", "UTF-8"];
-  if (selection?.pageStart != null) args.push("-f", String(selection.pageStart));
-  if (selection?.pageEnd != null) args.push("-l", String(selection.pageEnd));
-  args.push(pdfPath, "-");
-
   return new Promise((resolve) => {
-    const child = spawn("pdftotext", args, {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const chunks: Buffer[] = [];
-    const errChunks: Buffer[] = [];
-    let total = 0;
     let settled = false;
-
     const finish = (result: PdfParseResult) => {
       if (settled) return;
       settled = true;
@@ -190,9 +352,7 @@ export function parsePdfFileAsync(
       options?.signal?.removeEventListener("abort", onAbort);
       resolve(result);
     };
-
     const onAbort = () => {
-      child.kill("SIGKILL");
       finish({
         ok: false,
         parseLevel: "unsupported",
@@ -202,72 +362,20 @@ export function parsePdfFileAsync(
       });
     };
     options?.signal?.addEventListener("abort", onAbort, { once: true });
-
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
       finish({
         ok: false,
         parseLevel: "unsupported",
         timedOut: true,
-        error: `pdftotext timed out after ${timeoutMs}ms`,
+        error: `PDF parse timed out after ${timeoutMs}ms`,
         ...(selection ? { selection } : {}),
       });
     }, timeoutMs);
 
-    child.stdout?.on("data", (chunk: Buffer) => {
-      total += chunk.byteLength;
-      if (total > maxOutputBytes) {
-        child.kill("SIGKILL");
-        finish({
-          ok: false,
-          parseLevel: "unsupported",
-          error: `pdftotext output exceeds ${maxOutputBytes}B cap`,
-          ...(selection ? { selection } : {}),
-        });
-        return;
-      }
-      chunks.push(chunk);
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      errChunks.push(chunk);
-    });
-    child.on("error", (error) => {
-      finish({
-        ok: false,
-        parseLevel: "unsupported",
-        error: error.message.slice(0, 500),
-        ...(selection ? { selection } : {}),
-      });
-    });
-    child.on("close", (code) => {
+    // Yield once so abort/timeout can win on huge files before sync work.
+    setImmediate(() => {
       if (settled) return;
-      const stderr = Buffer.concat(errChunks).toString("utf8");
-      if (code !== 0) {
-        finish(classifyPdfFailure(stderr, selection));
-        return;
-      }
-      const text = Buffer.concat(chunks).toString("utf8").trim();
-      if (!text) {
-        finish({
-          ok: false,
-          parseLevel: "unsupported",
-          scannedOrEmpty: true,
-          error:
-            "PDF text extract empty — likely scanned/image-only pages; page selection recorded, no full_text_parse",
-          ...(selection ? { selection } : {}),
-        });
-        return;
-      }
-      const partialPages =
-        selection?.pageStart != null || selection?.pageEnd != null ? true : undefined;
-      finish({
-        ok: true,
-        parseLevel: "full_text_parse",
-        textPreview: text.slice(0, 8_000),
-        tool: "pdftotext",
-        ...(partialPages ? { partialPages: true } : {}),
-        ...(selection ? { selection } : {}),
-      });
+      finish(parsePdfFile(pdfPath, selection, options));
     });
   });
 }

@@ -20,7 +20,15 @@ import {
   ShellSandboxConfigSchema,
   type ShellSandboxClassification,
   type ShellSandboxConfig,
+  type ShellSandboxConfigInput,
 } from "../../contracts/shell-sandbox.js";
+import {
+  ensureSeatbeltProfileFile,
+  getSandboxCapability,
+  networkPolicyFromConfig,
+  wrapSpawnForSeatbelt,
+  type SandboxCapability,
+} from "./seatbelt-profile.js";
 
 const SANDBOX_FILE = ".projectos/sandbox.json";
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
@@ -59,7 +67,10 @@ const NETWORK_BINARIES = new Set([
   "fetch",
 ]);
 
-/** Binaries we are willing to soft-run without OS isolation (v0). */
+/**
+ * Binaries we are willing to soft-run without OS isolation. With macOS Seatbelt
+ * active, non-network binaries outside this set may still run under the profile.
+ */
 const SOFT_SAFE_BINARIES = new Set([
   "node",
   "nodejs",
@@ -82,11 +93,16 @@ const SOFT_SAFE_BINARIES = new Set([
   "rustc",
   "make",
   "cmake",
+  "sh",
+  "bash",
+  "zsh",
+  "git",
 ]);
 
 /**
- * Node-family binaries that `--require` a soft-sandbox preload. These run user/model code in a
- * runtime we can monkeypatch; non-Node tools (python, go, cargo, …) stay soft without the preload.
+ * Node-family binaries that `--require` a soft-sandbox preload. Defense in depth
+ * alongside Seatbelt: non-Node tools (python, go, cargo, sh, …) rely on OS isolation
+ * when available, and soft argv/env policy otherwise.
  */
 const NODE_RUNTIME_BINARIES = new Set(["node", "nodejs", "npm", "npx", "pnpm", "yarn", "bun", "deno", "vitest", "tsc", "eslint", "prettier"]);
 
@@ -94,10 +110,9 @@ const NODE_RUNTIME_BINARIES = new Set(["node", "nodejs", "npm", "npx", "pnpm", "
 const SANDBOX_WRITE_ROOTS_ENV = "PROJECTOS_SANDBOX_WRITE_ROOTS";
 
 /**
- * A soft, in-process guard that is `require`d into allow-listed Node runtimes. It does not use any
- * OS isolation (no Seatbelt/Landlock/containers): a determined process can still defeat it, so the
- * classification stays `softOnly: true`. What it does close is the common hole the Sandbox plan
- * names — an allow-listed `node` opening its own sockets or writing outside the workspace:
+ * A soft, in-process guard that is `require`d into allow-listed Node runtimes. On platforms without
+ * Seatbelt it is the only write/network confinement (`softOnly: true`). On macOS with `sandbox-exec`
+ * it remains defense in depth under `isolationMode: "macos-seatbelt"`. What it closes for Node:
  *   - when networkAccess is false, outbound network (net/tls/http/https/dns/fetch/WebSocket) throws;
  *   - writes (fs / fs/promises write family) are confined to the workspace, temp, and configured
  *     additional roots; reads are untouched.
@@ -244,14 +259,18 @@ function realpathThroughMissingTail(candidate: string): string {
   }
 }
 
-export function resolveWritableRoots(workspaceRoot: string, config: ShellSandboxConfig): string[] {
+export function resolveWritableRoots(
+  workspaceRoot: string,
+  config: ShellSandboxConfig | ShellSandboxConfigInput,
+): string[] {
+  const resolved = ShellSandboxConfigSchema.parse(config);
   const roots = new Set<string>();
   const addReal = (candidate: string): void => {
     roots.add(realpathThroughMissingTail(candidate));
   };
   addReal(workspaceRoot);
-  if (config.allowTempWrites) addReal(tmpdir());
-  for (const extra of config.additionalWritableRoots) {
+  if (resolved.allowTempWrites) addReal(tmpdir());
+  for (const extra of resolved.additionalWritableRoots) {
     const abs = isAbsolute(extra) ? extra : resolve(workspaceRoot, extra);
     addReal(abs);
   }
@@ -372,23 +391,41 @@ function argsEscapeWorkspace(
   return false;
 }
 
+function classificationMeta(capability: SandboxCapability): {
+  softOnly: boolean;
+  isolationMode: ShellSandboxClassification["isolationMode"];
+  platform: ShellSandboxClassification["platform"];
+  fallbackReason?: string;
+} {
+  return {
+    softOnly: capability.softOnly,
+    isolationMode: capability.isolationMode,
+    platform: detectPlatform(),
+    ...(capability.fallbackReason ? { fallbackReason: capability.fallbackReason } : {}),
+  };
+}
+
 /**
- * Classify a structured argv invocation for soft sandbox execution.
- * Unknown / unsafe → `ask`. Protected / hard-block → `deny`.
- * Never returns a "full access" path.
+ * Classify a structured argv invocation for sandboxed execution.
+ * Unknown / unsafe under soft-only → `ask`. Protected / hard-block → `deny`.
+ * With macOS Seatbelt available, non-network binaries outside the soft allow-list
+ * may still be `sandboxed` under the OS profile. Never returns a "full access" path.
  */
 export function classifyShellInvocation(input: {
   workspaceRoot: string;
   command: string;
   args: readonly string[];
-  config?: ShellSandboxConfig;
+  config?: ShellSandboxConfigInput;
   /** The folder the command runs in, when not the workspace root. */
   commandDirectory?: string;
+  /** Override capability probe (tests). Defaults to process-wide detection. */
+  capability?: SandboxCapability;
 }): ShellSandboxClassification {
-  const config = input.config ?? ShellSandboxConfigSchema.parse({ version: "0.1.0" });
+  const config = ShellSandboxConfigSchema.parse(input.config ?? { version: "0.1.0" });
+  const capability = input.capability ?? getSandboxCapability();
+  const meta = classificationMeta(capability);
   const reasons: string[] = [];
-  const platform = detectPlatform();
-  const softOnly = true; // v0: no Seatbelt/Landlock integration yet
+  const seatbeltActive = capability.isolationMode === "macos-seatbelt";
 
   const protectedHit = touchesProtectedPath(input.workspaceRoot, [
     input.command,
@@ -398,8 +435,7 @@ export function classifyShellInvocation(input: {
     return ShellSandboxClassificationSchema.parse({
       decision: "deny",
       reasons: [`protected_path:${protectedHit}`],
-      softOnly,
-      platform,
+      ...meta,
     });
   }
 
@@ -407,8 +443,7 @@ export function classifyShellInvocation(input: {
     return ShellSandboxClassificationSchema.parse({
       decision: "ask",
       reasons: ["network_binary_requires_approval_or_networkAccess"],
-      softOnly,
-      platform,
+      ...meta,
     });
   }
 
@@ -417,27 +452,33 @@ export function classifyShellInvocation(input: {
     return ShellSandboxClassificationSchema.parse({
       decision: "ask",
       reasons,
-      softOnly,
-      platform,
+      ...meta,
     });
   }
 
   if (!isSoftSafeBinary(input.command)) {
-    reasons.push("unknown_binary_requires_approval");
-    reasons.push("os_sandbox_unavailable_soft_only");
-    return ShellSandboxClassificationSchema.parse({
-      decision: "ask",
-      reasons,
-      softOnly,
-      platform,
-    });
+    if (!seatbeltActive) {
+      reasons.push("unknown_binary_requires_approval");
+      reasons.push("os_sandbox_unavailable_soft_only");
+      return ShellSandboxClassificationSchema.parse({
+        decision: "ask",
+        reasons,
+        ...meta,
+      });
+    }
+    // Seatbelt confines FS writes / network for arbitrary binaries (python, go, cargo, sh, …).
+    reasons.push("macos_seatbelt:unknown_binary_confined");
   }
 
-  if (softOnly) {
+  if (seatbeltActive) {
+    reasons.push("macos_seatbelt");
+  } else {
     reasons.push("soft_sandbox_v0");
+    if (capability.fallbackReason) {
+      reasons.push(`fallback:${capability.fallbackReason}`);
+    }
   }
-  // A Node-family runtime additionally gets the in-process network/write guard. Still soft: the
-  // UI must not present this as OS-level isolation.
+  // Node-family runtimes additionally get the in-process network/write guard (defense in depth).
   if (isNodeRuntimeCommand(input.command)) {
     reasons.push(config.networkAccess
       ? "node_soft_guard:write-confined"
@@ -447,8 +488,7 @@ export function classifyShellInvocation(input: {
   return ShellSandboxClassificationSchema.parse({
     decision: "sandboxed",
     reasons,
-    softOnly,
-    platform,
+    ...meta,
   });
 }
 
@@ -474,8 +514,7 @@ function buildSandboxedEnv(
     }
   }
   // Confine writes to the workspace (+ temp + configured roots) for every sandboxed run, and, for
-  // Node-family runtimes, `--require` the in-process guard so an allow-listed `node` cannot freely
-  // reach the network or write outside those roots. This stays a soft sandbox (no OS isolation).
+  // Node-family runtimes, `--require` the in-process guard as defense in depth (Seatbelt when active).
   const roots = resolveWritableRoots(context.workspaceRoot, config);
   env[SANDBOX_WRITE_ROOTS_ENV] = roots.join(delimiter);
   if (isNodeRuntimeCommand(context.command)) {
@@ -489,7 +528,7 @@ function buildSandboxedEnv(
 export interface RunSandboxedCommandInput {
   command: ExecCommand;
   cwd: string;
-  config?: ShellSandboxConfig;
+  config?: ShellSandboxConfigInput;
   /**
    * When true, `ask` classifications may soft-run (caller already obtained
    * human approval, e.g. verification command-set approval). `deny` still blocks.
@@ -497,6 +536,8 @@ export interface RunSandboxedCommandInput {
   approvalResolved?: boolean;
   /** Cancelling uses the same process cleanup as a timeout. */
   signal?: AbortSignal;
+  /** Override capability probe (tests). Defaults to process-wide detection. */
+  capability?: SandboxCapability;
 }
 
 export interface RunSandboxedCommandResult extends VerificationCommandResult {
@@ -541,18 +582,23 @@ export function resolveCommandDirectory(
 }
 
 /**
- * Run a command under soft sandbox policy. Does not escalate to full access.
+ * Run a command under sandbox policy (Seatbelt on macOS when available, else soft).
+ * Does not escalate to full access.
  */
 export async function runSandboxedCommand(
   input: RunSandboxedCommandInput,
 ): Promise<RunSandboxedCommandResult> {
-  const config = input.config ?? loadShellSandboxConfig(input.cwd);
+  const config = ShellSandboxConfigSchema.parse(
+    input.config ?? loadShellSandboxConfig(input.cwd),
+  );
+  const capability = input.capability ?? getSandboxCapability();
   const directory = resolveCommandDirectory(input.cwd, input.command.cwd);
   const classification = classifyShellInvocation({
     workspaceRoot: input.cwd,
     command: input.command.command,
     args: input.command.args,
     config,
+    capability,
     ...("path" in directory ? { commandDirectory: directory.path } : {}),
   });
 
@@ -631,7 +677,14 @@ export async function runSandboxedCommand(
 
   try {
     const before = fingerprintProtectedPaths(input.cwd);
-    const result = await spawnCaptured(input.command, directory.path, config, input.cwd, input.signal);
+    const result = await spawnCaptured(
+      input.command,
+      directory.path,
+      config,
+      input.cwd,
+      capability,
+      input.signal,
+    );
     const protectedPathsChanged = fingerprintProtectedPaths(input.cwd) !== before;
     const notice = "protected_paths_changed: review sandbox and permission files";
     return {
@@ -718,6 +771,7 @@ function spawnCaptured(
   cwd: string,
   config: ShellSandboxConfig,
   workspaceRoot: string,
+  capability: SandboxCapability,
   signal?: AbortSignal,
 ): Promise<
   VerificationCommandResult & {
@@ -738,7 +792,26 @@ function spawnCaptured(
       ? "process-group"
       : "direct-child-only";
 
-    const child = childProcess.spawn(command.command, command.args, {
+    const writableRoots = resolveWritableRoots(workspaceRoot, config);
+    let spawnCommand = command.command;
+    let spawnArgs = [...command.args];
+    if (capability.isolationMode === "macos-seatbelt") {
+      const profilePath = ensureSeatbeltProfileFile({
+        workspaceRoot: realpathThroughMissingTail(workspaceRoot),
+        writableRoots,
+        network: networkPolicyFromConfig(config),
+      });
+      const wrapped = wrapSpawnForSeatbelt({
+        command: command.command,
+        args: command.args,
+        capability,
+        profilePath,
+      });
+      spawnCommand = wrapped.command;
+      spawnArgs = wrapped.args;
+    }
+
+    const child = childProcess.spawn(spawnCommand, spawnArgs, {
       cwd,
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],

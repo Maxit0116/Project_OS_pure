@@ -16,6 +16,7 @@ import {
 } from '../VoiceAssistant/voiceInvokeDraft'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
+import DeskDiveOnboardingCard from './DeskDiveOnboardingCard'
 import PresentationModeToggle from './PresentationModeToggle'
 import SettingsGroup from './SettingsGroup'
 import SettingsRow from './SettingsRow'
@@ -236,6 +237,37 @@ export default function VoiceSettingsSection() {
           label={ts('voiceAssistant.computerUse')}
           description={ts('voiceAssistant.computerUseDesc')}
           onChange={(checked) => updatePrefs({ computerUseAllowed: checked })}
+        />
+        <DeskDiveOnboardingCard
+          mcpServers={settings?.mcpServers ?? []}
+          platform={typeof navigator !== 'undefined' ? navigator.platform : 'unknown'}
+          onAddMcp={() => {
+            void (async () => {
+              const existing = (settings?.mcpServers ?? []).find(
+                (server) => server.id === DESKDIVE_MCP_SERVER_ID,
+              )
+              const ok = await saveMcpServer({
+                id: DESKDIVE_MCP_SERVER_ID,
+                name: existing?.name ?? 'DeskDive',
+                enabled: true,
+                transport: 'stdio',
+                command: existing?.command?.trim() || 'deskdive',
+                args: existing?.args?.length ? existing.args : ['mcp'],
+                ...(existing?.cwd ? { cwd: existing.cwd } : {}),
+              })
+              pushToast({
+                type: ok ? 'success' : 'error',
+                message: ok
+                  ? ts('voiceAssistant.addDeskdiveMcpDone')
+                  : ts('voiceAssistant.addDeskdiveMcpFailed'),
+              })
+            })()
+          }}
+          onOpenSystemSettings={() => {
+            void window.projectOS?.shell.openExternal(
+              'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+            )
+          }}
         />
         <SettingsRow
           title={ts('voiceAssistant.addDeskdiveMcp')}

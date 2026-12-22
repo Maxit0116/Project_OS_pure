@@ -132,6 +132,7 @@ export default function LoopRunMaterialsPanel() {
     const body = textBody.trim()
     if (!body) return
     const now = new Date().toISOString()
+    const truncated = body.length > 8_000
     const material: LoopTaskMaterial = {
       id: newMaterialId('mat_text'),
       kind: 'text',
@@ -139,8 +140,10 @@ export default function LoopRunMaterialsPanel() {
       title: title.slice(0, 240),
       source: 'composer_text',
       parseStatus: 'ok',
-      parseLevel: 'text_preview',
-      parseMessage: 'text_preview only — full_text_parse not implemented',
+      parseLevel: 'full_text_parse',
+      parseMessage: truncated
+        ? 'plaintext full_text_parse (preview capped at 8000 chars)'
+        : 'plaintext full_text_parse',
       textPreview: body.slice(0, 8_000),
       version: 1,
       runOverride: true,
@@ -335,7 +338,7 @@ export default function LoopRunMaterialsPanel() {
       const { client, project } = useWorkbenchStore.getState()
       if (!client || !project || typeof client.ingestLoopTaskMaterial !== 'function') {
         const msg =
-          'XLSX/PDF ingest requires Electron LocalApi host (unzip/pdftotext) — browser alone cannot parse'
+          'XLSX/PDF ingest requires Electron LocalApi host (bundled JS parsers) — browser alone cannot parse'
         setFileError(msg)
         const blocked: LoopTaskMaterial = {
           id: replacingId ?? newMaterialId(`mat_${format.formatId}`),
@@ -436,6 +439,14 @@ export default function LoopRunMaterialsPanel() {
     }
     try {
       const text = await file.text()
+      const truncated = text.length > 8_000
+      const formatLabel =
+        format.formatId === 'markdown' ||
+        format.formatId === 'json' ||
+        format.formatId === 'log' ||
+        format.formatId === 'plaintext'
+          ? format.formatId
+          : 'plaintext'
       const material: LoopTaskMaterial = {
         id: replacingId ?? newMaterialId('mat_file'),
         kind: 'file',
@@ -443,8 +454,10 @@ export default function LoopRunMaterialsPanel() {
         title: file.name.slice(0, 240),
         source: 'upload',
         parseStatus: 'ok',
-        parseLevel: 'text_preview',
-        parseMessage: format.reason,
+        parseLevel: 'full_text_parse',
+        parseMessage: truncated
+          ? `${formatLabel} full_text_parse (preview capped at 8000 chars)`
+          : `${formatLabel} full_text_parse`,
         textPreview: text.slice(0, 8_000),
         mimeType: mime || 'text/plain',
         sizeBytes: file.size,

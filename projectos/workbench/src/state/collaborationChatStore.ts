@@ -1,9 +1,9 @@
 import { create } from 'zustand'
+import type { CollaborationChatDocument, ProjectOSApi } from '@contracts/index'
 import { resolveChatContextProfile, squadSeed } from '../notifications/chatContextProfiles'
 import { GITHUB_BOT_ID } from '../notifications/chatIdentity'
 import { extractMentionedIds } from '../notifications/chatMentions'
 import {
-  MOCK_CHANNELS,
   SELF_PERSON_ID,
   agentById,
   agentDmThreadId,
@@ -27,15 +27,14 @@ import type {
   NotificationCenterMode,
 } from '../notifications/collaborationChatTypes'
 import { squadSubjectKey } from '../notifications/collaborationChatTypes'
+import { useWorkbenchStore } from './workbenchStore'
 
-const STORAGE_KEY = 'projectos_collab_chat_v2'
-
-/** Simulated transport latencies (the mock backend answers locally). */
+/** Delivery timing for optimistic UI (persist happens immediately; agent reply is async). */
 export const CHAT_TIMING = {
-  deliveryMs: 350,
-  agentReplyMs: 900,
-  agentReplyStaggerMs: 450,
-  taskEventMs: 700,
+  deliveryMs: 120,
+  agentReplyMs: 0,
+  agentReplyStaggerMs: 0,
+  taskEventMs: 0,
 }
 
 type PersistedChat = {
@@ -45,84 +44,6 @@ type PersistedChat = {
   messages: ChatMessage[]
   tasks: ChatTaskCard[]
   profiles: Record<string, ChatContextProfile>
-}
-
-function seedState(now = Date.now()): Pick<PersistedChat, 'threads' | 'messages' | 'tasks'> {
-  const webGeneral = channelThreadId('ch_web_general')
-  const bobDm = dmThreadId('person_bob')
-  const feAgent = agentDmThreadId('agent_fe_specialist')
-  const threads: ChatThread[] = [
-    {
-      id: webGeneral,
-      kind: 'channel',
-      title: '#general',
-      channelId: 'ch_web_general',
-      repoKey: 'acme/app-web',
-      memberIds: channelById('ch_web_general')?.memberIds ?? [],
-      unread: 0,
-      updatedAt: now - 60_000,
-    },
-    {
-      id: bobDm,
-      kind: 'dm',
-      title: 'Bob',
-      personId: 'person_bob',
-      memberIds: [SELF_PERSON_ID, 'person_bob'],
-      unread: 1,
-      updatedAt: now - 10_000,
-    },
-    {
-      id: feAgent,
-      kind: 'dm',
-      title: 'Frontend Specialist',
-      agentId: 'agent_fe_specialist',
-      memberIds: [SELF_PERSON_ID, 'agent_fe_specialist'],
-      unread: 0,
-      updatedAt: now - 30_000,
-    },
-  ]
-  const messages: ChatMessage[] = [
-    {
-      id: 'seed_web_1',
-      threadId: webGeneral,
-      authorId: 'person_alice',
-      body: 'Login handoff is blocked on the session cookie shape.',
-      createdAt: now - 120_000,
-      kind: 'text',
-    },
-    {
-      id: 'seed_gh_1',
-      threadId: webGeneral,
-      authorId: GITHUB_BOT_ID,
-      body: 'CI failed on fix: session cookie shape',
-      createdAt: now - 90_000,
-      kind: 'github_event',
-      githubEvent: {
-        type: 'ci_failed',
-        repo: 'acme/app-web',
-        number: 128,
-        title: 'fix: session cookie shape',
-        actor: 'alice',
-      },
-    },
-    {
-      id: 'seed_bob_1',
-      threadId: bobDm,
-      authorId: 'person_bob',
-      body: 'API contract for /session is in acme/api-core. Want me to walk through it?',
-      createdAt: now - 10_000,
-      kind: 'text',
-    },
-    {
-      id: 'seed_fe_1',
-      threadId: feAgent,
-      authorId: 'agent_fe_specialist',
-      body: 'Ready for UI tasks on Reminder Graph / Notification Center. Assign when you have a concrete surface.',
-      createdAt: now - 28_000,
-      kind: 'text',
-    },
-  ]
-  return { threads, messages, tasks: [] }
 }
 
 function isProfileRecord(value: unknown): value is Record<string, ChatContextProfile> {
@@ -139,44 +60,93 @@ function normalizeLoadedMessage(message: ChatMessage): ChatMessage {
   return message.status === 'sending' ? { ...message, status: 'failed' } : message
 }
 
-function loadPersisted(): PersistedChat {
-  const seeded = seedState()
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) {
-      return { mode: 'mailbox', lens: 'repo', profiles: {}, ...seeded }
-    }
-    const parsed = JSON.parse(raw) as Partial<PersistedChat>
-    return {
-      mode: parsed.mode === 'chat' ? 'chat' : 'mailbox',
-      lens: parseLens(parsed.lens),
-      threads: Array.isArray(parsed.threads) ? parsed.threads : seeded.threads,
-      messages: Array.isArray(parsed.messages)
-        ? parsed.messages.map(normalizeLoadedMessage)
-        : seeded.messages,
-      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-      profiles: isProfileRecord(parsed.profiles) ? parsed.profiles : {},
-    }
-  } catch {
-    return { mode: 'mailbox', lens: 'repo', profiles: {}, ...seeded }
+function emptyPersisted(): PersistedChat {
+  return {
+    mode: 'mailbox',
+    lens: 'repo',
+    threads: [],
+    messages: [],
+    tasks: [],
+    profiles: {},
   }
 }
 
-function persist(state: PersistedChat) {
+function documentToPersisted(document: CollaborationChatDocument): PersistedChat {
+  return {
+    mode: document.mode === 'chat' ? 'chat' : 'mailbox',
+    lens: parseLens(document.lens),
+    threads: document.threads as ChatThread[],
+    messages: (document.messages as ChatMessage[]).map(normalizeLoadedMessage),
+    tasks: document.tasks as ChatTaskCard[],
+    profiles: isProfileRecord(document.profiles)
+      ? (document.profiles as Record<string, ChatContextProfile>)
+      : {},
+  }
+}
+
+function persistedToDocument(state: PersistedChat): CollaborationChatDocument {
+  return {
+    version: 1,
+    mode: state.mode,
+    lens: state.lens,
+    threads: state.threads,
+    messages: state.messages.slice(-500) as CollaborationChatDocument['messages'],
+    tasks: state.tasks.slice(-200),
+    profiles: state.profiles,
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+function projectClient(): { client: ProjectOSApi; projectId: string } | null {
   try {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        mode: state.mode,
-        lens: state.lens,
-        threads: state.threads,
-        messages: state.messages.slice(-500),
-        tasks: state.tasks.slice(-200),
-        profiles: state.profiles,
-      }),
-    )
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project) return null
+    return { client, projectId: project.projectId }
   } catch {
-    /* ignore quota */
+    return null
+  }
+}
+
+let persistTimer: ReturnType<typeof setTimeout> | null = null
+
+function persist(state: PersistedChat) {
+  const ctx = projectClient()
+  if (!ctx) return
+  if (persistTimer) clearTimeout(persistTimer)
+  persistTimer = setTimeout(() => {
+    void ctx.client.saveCollaborationChat(ctx.projectId, persistedToDocument(state)).catch(() => {
+      /* best-effort workspace persist */
+    })
+  }, 50)
+}
+
+async function hydrateFromWorkspace(): Promise<void> {
+  const ctx = projectClient()
+  if (!ctx) {
+    useCollaborationChatStore.setState({
+      ...emptyPersisted(),
+      activeThreadId: null,
+      unreadMarkers: {},
+      typing: {},
+    })
+    return
+  }
+  try {
+    const document = await ctx.client.getCollaborationChat(ctx.projectId)
+    const loaded = documentToPersisted(document)
+    useCollaborationChatStore.setState({
+      ...loaded,
+      activeThreadId: null,
+      unreadMarkers: {},
+      typing: {},
+    })
+  } catch {
+    useCollaborationChatStore.setState({
+      ...emptyPersisted(),
+      activeThreadId: null,
+      unreadMarkers: {},
+      typing: {},
+    })
   }
 }
 
@@ -209,6 +179,7 @@ interface CollaborationChatState extends PersistedChat {
   unreadMarkers: Record<string, { messageId: string; count: number }>
   /** Agents currently composing a reply, per thread (not persisted). */
   typing: Record<string, string[]>
+  hydrateFromWorkspace: () => Promise<void>
   setMode: (mode: NotificationCenterMode) => void
   setLens: (lens: DirectoryLens) => void
   openThread: (threadId: string) => void
@@ -253,7 +224,7 @@ interface CollaborationChatState extends PersistedChat {
 function ensureChannelThread(threads: ChatThread[], channelId: string, now: number): ChatThread[] {
   const id = channelThreadId(channelId)
   if (threads.some((thread) => thread.id === id)) return threads
-  const channel = channelById(channelId) ?? MOCK_CHANNELS.find((item) => item.id === channelId)
+  const channel = channelById(channelId)
   if (!channel) return threads
   return [
     {
@@ -316,13 +287,15 @@ export function nextTaskStatus(status: ChatTaskStatus): ChatTaskStatus {
   return TASK_FLOW[Math.min(index + 1, TASK_FLOW.length - 1)]!
 }
 
-const initial = loadPersisted()
+const initial = emptyPersisted()
 
 export const useCollaborationChatStore = create<CollaborationChatState>((set, get) => ({
   ...initial,
   activeThreadId: null,
   unreadMarkers: {},
   typing: {},
+
+  hydrateFromWorkspace: () => hydrateFromWorkspace(),
 
   setMode: (mode) => {
     set({ mode })
@@ -406,10 +379,7 @@ export const useCollaborationChatStore = create<CollaborationChatState>((set, ge
       ? [thread.agentId]
       : extractMentionedIds(text).filter((participantId) => Boolean(agentById(participantId)))
     responders.forEach((agentId, index) => {
-      queueAgentReply(threadId, agentId, CHAT_TIMING.agentReplyMs + index * CHAT_TIMING.agentReplyStaggerMs, {
-        kind: 'text',
-        body: agentAckBody(agentId),
-      })
+      void dispatchAgentTurn(threadId, agentId, text, index)
     })
   },
 
@@ -631,14 +601,26 @@ export const useCollaborationChatStore = create<CollaborationChatState>((set, ge
     })
     persist(get())
     const assignee = agentById(assigneeId)
-    queueAgentReply(threadId, assigneeId, CHAT_TIMING.taskEventMs, {
-      kind: 'agent_event',
-      taskId: id,
-      cardTitle: taskTitle,
-      body: assignee
-        ? `Queued. I'll work this as a ${assignee.roleLabel} task and report back for review.`
-        : 'Queued.',
-    })
+    if (assignee) {
+      void dispatchAgentTurn(
+        threadId,
+        assigneeId,
+        `Task assigned: ${taskTitle}\n${body?.trim() || taskTitle}`,
+        0,
+        {
+          kind: 'agent_event',
+          taskId: id,
+          cardTitle: taskTitle,
+        },
+      )
+    } else {
+      queueAgentReply(threadId, assigneeId, 0, {
+        kind: 'agent_event',
+        taskId: id,
+        cardTitle: taskTitle,
+        body: 'Queued.',
+      })
+    }
     return id
   },
 
@@ -777,14 +759,7 @@ export const useCollaborationChatStore = create<CollaborationChatState>((set, ge
 }))
 
 
-function agentAckBody(agentId: string): string {
-  const agent = agentById(agentId)
-  return agent
-    ? `Acknowledged. I can take this as a ${agent.roleLabel.toLowerCase()} task — use Assign task when you want it tracked.`
-    : 'Acknowledged.'
-}
-
-/** Mock transport: flips a local message from "sending" to "sent" after a short delay. */
+/** Optimistic local delivery: flips a message from "sending" to "sent". */
 function deliverMessage(id: string): void {
   setTimeout(() => {
     useCollaborationChatStore.setState((state) => ({
@@ -796,46 +771,120 @@ function deliverMessage(id: string): void {
   }, CHAT_TIMING.deliveryMs)
 }
 
-/** Shows the agent as "typing" in the thread, then posts its message. */
-function queueAgentReply(
-  threadId: string,
-  agentId: string,
-  delayMs: number,
-  reply: { kind: ChatMessage['kind']; body: string; taskId?: string; cardTitle?: string },
-): void {
+function beginTyping(threadId: string, agentId: string): void {
   useCollaborationChatStore.setState((state) => ({
     typing: {
       ...state.typing,
       [threadId]: [...new Set([...(state.typing[threadId] ?? []), agentId])],
     },
   }))
-  setTimeout(() => {
-    const at = Date.now()
-    useCollaborationChatStore.setState((state) => {
-      const remaining = (state.typing[threadId] ?? []).filter((participantId) => participantId !== agentId)
-      const typing = { ...state.typing }
-      if (remaining.length > 0) typing[threadId] = remaining
-      else delete typing[threadId]
-      const active = state.activeThreadId === threadId
-      return {
-        typing,
-        messages: [
-          ...state.messages,
-          {
-            id: messageId(),
-            threadId,
-            authorId: agentId,
-            createdAt: at,
-            ...reply,
-          },
-        ],
-        threads: state.threads.map((thread) =>
-          thread.id === threadId
-            ? { ...thread, updatedAt: at, unread: active ? 0 : thread.unread + 1 }
-            : thread,
-        ),
-      }
+}
+
+function endTyping(threadId: string, agentId: string): void {
+  useCollaborationChatStore.setState((state) => {
+    const remaining = (state.typing[threadId] ?? []).filter(
+      (participantId) => participantId !== agentId,
+    )
+    const typing = { ...state.typing }
+    if (remaining.length > 0) typing[threadId] = remaining
+    else delete typing[threadId]
+    return { typing }
+  })
+}
+
+function appendAgentMessage(
+  threadId: string,
+  agentId: string,
+  reply: { kind: ChatMessage['kind']; body: string; taskId?: string; cardTitle?: string },
+): void {
+  const at = Date.now()
+  useCollaborationChatStore.setState((state) => {
+    const active = state.activeThreadId === threadId
+    return {
+      messages: [
+        ...state.messages,
+        {
+          id: messageId(),
+          threadId,
+          authorId: agentId,
+          createdAt: at,
+          ...reply,
+        },
+      ],
+      threads: state.threads.map((thread) =>
+        thread.id === threadId
+          ? { ...thread, updatedAt: at, unread: active ? 0 : thread.unread + 1 }
+          : thread,
+      ),
+    }
+  })
+  persist(useCollaborationChatStore.getState())
+}
+
+/** Posts a local agent event without a model turn (fallback when agent is not installed). */
+function queueAgentReply(
+  threadId: string,
+  agentId: string,
+  _delayMs: number,
+  reply: { kind: ChatMessage['kind']; body: string; taskId?: string; cardTitle?: string },
+): void {
+  appendAgentMessage(threadId, agentId, reply)
+}
+
+/** Dispatch a real agent turn via LocalApi (askAgent pathway). Never uses a hardcoded ack string. */
+async function dispatchAgentTurn(
+  threadId: string,
+  agentId: string,
+  userMessage: string,
+  staggerIndex: number,
+  extras?: { kind?: ChatMessage['kind']; taskId?: string; cardTitle?: string },
+): Promise<void> {
+  beginTyping(threadId, agentId)
+  if (staggerIndex > 0) {
+    await new Promise((resolve) => setTimeout(resolve, staggerIndex * 150))
+  }
+  const ctx = projectClient()
+  const history = useCollaborationChatStore
+    .getState()
+    .messages.filter((message) => message.threadId === threadId)
+    .slice(-20)
+    .map((message) => ({
+      authorId: message.authorId,
+      body: message.body,
+      createdAt: message.createdAt,
+    }))
+  try {
+    if (!ctx) {
+      appendAgentMessage(threadId, agentId, {
+        kind: extras?.kind ?? 'text',
+        body: 'Agent is unavailable until a workspace is open.',
+        taskId: extras?.taskId,
+        cardTitle: extras?.cardTitle,
+      })
+      return
+    }
+    const result = await ctx.client.runCollaborationAgentTurn({
+      projectId: ctx.projectId,
+      threadId,
+      agentId,
+      message: userMessage,
+      history,
     })
-    persist(useCollaborationChatStore.getState())
-  }, delayMs)
+    appendAgentMessage(threadId, agentId, {
+      kind: extras?.kind ?? 'text',
+      body: result.body,
+      taskId: extras?.taskId,
+      cardTitle: extras?.cardTitle,
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Agent turn failed'
+    appendAgentMessage(threadId, agentId, {
+      kind: extras?.kind ?? 'text',
+      body: `Agent turn failed: ${message}`,
+      taskId: extras?.taskId,
+      cardTitle: extras?.cardTitle,
+    })
+  } finally {
+    endTyping(threadId, agentId)
+  }
 }

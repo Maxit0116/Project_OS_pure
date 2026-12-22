@@ -76,6 +76,23 @@ export type {
   RunSandboxedCommandResult,
 } from "./shell-sandbox.js";
 export {
+  escapeSeatbeltPath,
+  ensureSeatbeltProfileFile,
+  generateSeatbeltProfile,
+  getSandboxCapability,
+  networkPolicyFromConfig,
+  resetSandboxCapabilityCache,
+  resolveSandboxCapability,
+  wrapSpawnForSeatbelt,
+  SANDBOX_EXEC_PATH,
+  SYSTEM_READ_PREFIXES,
+} from "./seatbelt-profile.js";
+export type {
+  SandboxCapability,
+  SandboxNetworkPolicy,
+  SeatbeltProfileInput,
+} from "./seatbelt-profile.js";
+export {
   projectNodeContextForTask,
   summarizeProjectedNodeConsultation,
 } from "./host-node-context.js";

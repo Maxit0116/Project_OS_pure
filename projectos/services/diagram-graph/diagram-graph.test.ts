@@ -62,8 +62,11 @@ describe("diagram-graph store + generate", () => {
 
     expect(artifact.html).toContain("<svg");
     expect(artifact.styleProfile).toBe(UNIFIED_DIAGRAM_STYLE_PROFILE);
+    expect(artifact.isFallbackMock).toBe(true);
+    expect(artifact.fallbackReason).toBe("use_sample_flag");
     expect(listDiagramArtifacts(root)).toHaveLength(1);
     expect(getDiagramArtifact(root, artifact.id)?.id).toBe(artifact.id);
+    expect(getDiagramArtifact(root, artifact.id)?.isFallbackMock).toBe(true);
     const guide = readFileSync(
       join(diagramSkillDir(root), "references", "style-guide.md"),
       "utf8",

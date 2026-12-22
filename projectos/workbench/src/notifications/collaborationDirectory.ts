@@ -8,169 +8,96 @@ import type {
   DirectoryLens,
   DirectoryNode,
 } from './collaborationChatTypes'
+import { LOCAL_SELF_PERSON_ID } from '@contracts/index'
 
-export const SELF_PERSON_ID = 'person_me'
+export const SELF_PERSON_ID = LOCAL_SELF_PERSON_ID
 
-export const MOCK_DEPARTMENTS: CollabDepartment[] = [
-  { id: 'dept_platform', name: 'Platform' },
-]
+type DirectoryState = {
+  people: CollabPerson[]
+  agents: CollabAgent[]
+  departments: CollabDepartment[]
+  repos: CollabRepo[]
+  channels: CollabChannel[]
+}
 
-export const MOCK_PEOPLE: CollabPerson[] = [
-  {
-    id: SELF_PERSON_ID,
-    displayName: 'You',
-    roleTags: ['frontend'],
-    departmentId: 'dept_platform',
-    managerId: 'person_carol',
-    githubLogin: 'you',
-    isSelf: true,
-  },
-  {
-    id: 'person_carol',
-    displayName: 'Carol',
-    roleTags: ['manager'],
-    departmentId: 'dept_platform',
-    githubLogin: 'carol',
-  },
-  {
-    id: 'person_alice',
-    displayName: 'Alice',
-    roleTags: ['frontend'],
-    departmentId: 'dept_platform',
-    managerId: 'person_carol',
-    githubLogin: 'alice',
-  },
-  {
-    id: 'person_bob',
-    displayName: 'Bob',
-    roleTags: ['backend'],
-    departmentId: 'dept_platform',
-    managerId: 'person_carol',
-    githubLogin: 'bob',
-  },
-  {
-    id: 'person_agent',
-    displayName: 'Loop Agent',
-    roleTags: ['agent'],
-    departmentId: 'dept_platform',
-    githubLogin: 'loop-agent',
-    isAgent: true,
-  },
-  {
-    id: 'person_dave',
-    displayName: 'Dave',
-    roleTags: ['frontend'],
-    departmentId: 'dept_platform',
-    managerId: SELF_PERSON_ID,
-    githubLogin: 'dave',
-  },
-]
+const emptyDirectory = (): DirectoryState => ({
+  people: [
+    {
+      id: SELF_PERSON_ID,
+      displayName: 'You',
+      roleTags: [],
+      isSelf: true,
+    },
+  ],
+  agents: [],
+  departments: [],
+  repos: [{ key: 'workspace', current: true }],
+  channels: [],
+})
 
-export const MOCK_REPOS: CollabRepo[] = [
-  { key: 'acme/app-web', current: true },
-  { key: 'acme/api-core' },
-]
+let directory: DirectoryState = emptyDirectory()
 
-/** Mock installed workforce / specialist-pool Instances. */
-export const MOCK_AGENTS: CollabAgent[] = [
-  {
-    id: 'agent_fe_specialist',
-    displayName: 'Frontend Specialist',
-    roleLabel: 'Frontend',
-    departmentId: 'software_development',
-    departmentLabel: 'Software Development',
-    responsibilities:
-      'Workbench UI, notification surfaces, Reminder Graph chrome, design-token hygiene.',
-    boundaries: 'Does not own API contracts or infra deploy. Hands off auth protocol to Backend.',
-    capabilities: 'React · CSS Modules · a11y review · UI regression notes',
-    taskTypes: 'UI implementation · polish · empty states · interaction bugs',
-    installed: true,
-  },
-  {
-    id: 'agent_be_specialist',
-    displayName: 'Backend Specialist',
-    roleLabel: 'Backend',
-    departmentId: 'software_development',
-    departmentLabel: 'Software Development',
-    responsibilities: 'Session/API contracts, graph sync endpoints, auth edge cases.',
-    boundaries: 'Does not change workbench chrome. Asks before breaking public schemas.',
-    capabilities: 'HTTP APIs · schema design · sync reliability',
-    taskTypes: 'API design · endpoint fixes · contract reviews',
-    installed: true,
-  },
-  {
-    id: 'agent_qa_specialist',
-    displayName: 'QA Specialist',
-    roleLabel: 'QA',
-    departmentId: 'quality_infrastructure',
-    departmentLabel: 'Quality & Infrastructure',
-    responsibilities: 'Acceptance criteria, regression plans, risk callouts before merge.',
-    boundaries: 'Does not implement features. Flags gaps; humans decide ship/no-ship.',
-    capabilities: 'Test plans · edge-case matrices · release checklist',
-    taskTypes: 'Acceptance review · regression plan · bug triage',
-    installed: true,
-  },
-  {
-    id: 'agent_arch_specialist',
-    displayName: 'Architecture Specialist',
-    roleLabel: 'Architecture',
-    departmentId: 'product_architecture',
-    departmentLabel: 'Product & Architecture',
-    responsibilities: 'Cross-cutting design, module boundaries, long-term tradeoffs.',
-    boundaries: 'Advisory unless explicitly assigned an implementation task.',
-    capabilities: 'System design · ADR drafts · dependency maps',
-    taskTypes: 'Design review · ADR · decomposition',
-    installed: true,
-  },
-]
+/** Replace hardcoded mock directory with workspace roster + real agents. */
+export function hydrateCollaborationDirectory(next: {
+  people: CollabPerson[]
+  agents?: CollabAgent[]
+  departments?: CollabDepartment[]
+  repos?: CollabRepo[]
+  channels?: CollabChannel[]
+  selfPersonId?: string
+}): void {
+  const people = next.people.map((person) =>
+    person.id === (next.selfPersonId ?? SELF_PERSON_ID) || person.isSelf
+      ? { ...person, isSelf: true }
+      : { ...person, isSelf: false },
+  )
+  const hasSelf = people.some((person) => person.isSelf)
+  directory = {
+    people: hasSelf
+      ? people
+      : [
+          {
+            id: SELF_PERSON_ID,
+            displayName: 'You',
+            roleTags: [],
+            isSelf: true,
+          },
+          ...people,
+        ],
+    agents: next.agents ?? [],
+    departments: next.departments ?? [],
+    repos: next.repos?.length ? next.repos : [{ key: 'workspace', current: true }],
+    channels: next.channels ?? [],
+  }
+}
 
-export const MOCK_CHANNELS: CollabChannel[] = [
-  {
-    id: 'ch_web_general',
-    title: 'general',
-    kind: 'general',
-    repoKey: 'acme/app-web',
-    memberIds: ['person_me', 'person_alice', 'person_bob', 'person_agent'],
-  },
-  {
-    id: 'ch_web_fe',
-    title: 'frontend',
-    kind: 'role',
-    roleTag: 'frontend',
-    repoKey: 'acme/app-web',
-    memberIds: ['person_me', 'person_alice'],
-  },
-  {
-    id: 'ch_web_be',
-    title: 'backend',
-    kind: 'role',
-    roleTag: 'backend',
-    repoKey: 'acme/app-web',
-    memberIds: ['person_bob'],
-  },
-  {
-    id: 'ch_web_agent',
-    title: 'agent-logic',
-    kind: 'role',
-    roleTag: 'agent',
-    repoKey: 'acme/app-web',
-    memberIds: ['person_me', 'person_agent'],
-  },
-  {
-    id: 'ch_api_general',
-    title: 'general',
-    kind: 'general',
-    repoKey: 'acme/api-core',
-    memberIds: ['person_me', 'person_bob'],
-  },
-  {
-    id: 'ch_dept_platform',
-    title: 'platform',
-    kind: 'dept',
-    departmentId: 'dept_platform',
-    memberIds: ['person_me', 'person_carol', 'person_alice', 'person_bob', 'person_agent'],
-  },
-]
+export function resetCollaborationDirectory(): void {
+  directory = emptyDirectory()
+}
+
+/** @deprecated Use hydrateCollaborationDirectory — kept empty so tests don't rely on hardcoded people. */
+export const MOCK_PEOPLE: CollabPerson[] = []
+
+export const MOCK_DEPARTMENTS: CollabDepartment[] = []
+export const MOCK_REPOS: CollabRepo[] = []
+export const MOCK_AGENTS: CollabAgent[] = []
+export const MOCK_CHANNELS: CollabChannel[] = []
+
+export function listPeople(): CollabPerson[] {
+  return directory.people
+}
+
+export function listDepartments(): CollabDepartment[] {
+  return directory.departments
+}
+
+export function listRepos(): CollabRepo[] {
+  return directory.repos
+}
+
+export function listChannels(): CollabChannel[] {
+  return directory.channels
+}
 
 export function channelThreadId(channelId: string): string {
   return `channel:${channelId}`
@@ -193,15 +120,15 @@ export function squadThreadId(squadKey: string): string {
 }
 
 export function personById(id: string): CollabPerson | undefined {
-  return MOCK_PEOPLE.find((person) => person.id === id)
+  return directory.people.find((person) => person.id === id)
 }
 
 export function agentById(id: string): CollabAgent | undefined {
-  return MOCK_AGENTS.find((agent) => agent.id === id)
+  return directory.agents.find((agent) => agent.id === id)
 }
 
 export function channelById(id: string): CollabChannel | undefined {
-  return MOCK_CHANNELS.find((channel) => channel.id === id)
+  return directory.channels.find((channel) => channel.id === id)
 }
 
 export function displayNameForParticipant(id: string): string {
@@ -210,7 +137,7 @@ export function displayNameForParticipant(id: string): string {
 }
 
 export function installedAgents(): CollabAgent[] {
-  return MOCK_AGENTS.filter((agent) => agent.installed)
+  return directory.agents.filter((agent) => agent.installed)
 }
 
 function unreadFor(threads: ChatThread[], threadId: string): number {
@@ -218,7 +145,7 @@ function unreadFor(threads: ChatThread[], threadId: string): number {
 }
 
 function peopleExceptSelf(): CollabPerson[] {
-  return MOCK_PEOPLE.filter((person) => !person.isSelf)
+  return directory.people.filter((person) => !person.isSelf)
 }
 
 export function buildChatDirectory(
@@ -236,16 +163,17 @@ function buildRepoLens(threads: ChatThread[]): DirectoryNode[] {
   const nodes: DirectoryNode[] = [
     { id: 'sec-repos', kind: 'section', depth: 0, label: 'Repos', labelKey: 'lensSection.repos' },
   ]
-  const ordered = [...MOCK_REPOS].sort((a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)))
+  const ordered = [...directory.repos].sort(
+    (a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)),
+  )
   for (const repo of ordered) {
     nodes.push({
       id: `repo:${repo.key}`,
       kind: 'group',
       depth: 0,
-      label: repo.current ? `${repo.key}` : repo.key,
-      labelKey: repo.current ? undefined : undefined,
+      label: repo.key,
     })
-    const channels = MOCK_CHANNELS.filter((channel) => channel.repoKey === repo.key)
+    const channels = directory.channels.filter((channel) => channel.repoKey === repo.key)
     for (const channel of channels) {
       const threadId = channelThreadId(channel.id)
       nodes.push({
@@ -259,8 +187,12 @@ function buildRepoLens(threads: ChatThread[]): DirectoryNode[] {
       })
     }
     const memberIds = new Set(channels.flatMap((channel) => channel.memberIds))
-    for (const person of MOCK_PEOPLE) {
-      if (!memberIds.has(person.id) || person.isSelf) continue
+    const peopleSource =
+      memberIds.size > 0
+        ? directory.people.filter((person) => memberIds.has(person.id))
+        : directory.people
+    for (const person of peopleSource) {
+      if (person.isSelf) continue
       const threadId = dmThreadId(person.id)
       nodes.push({
         id: `${repo.key}:${threadId}`,
@@ -278,13 +210,13 @@ function buildRepoLens(threads: ChatThread[]): DirectoryNode[] {
 
 function buildOrgLens(threads: ChatThread[]): DirectoryNode[] {
   const self = personById(SELF_PERSON_ID)
-  const dept = MOCK_DEPARTMENTS.find((item) => item.id === self?.departmentId)
+  const dept = directory.departments.find((item) => item.id === self?.departmentId)
   const nodes: DirectoryNode[] = [
     { id: 'sec-org', kind: 'section', depth: 0, label: 'Org', labelKey: 'lensSection.org' },
   ]
   if (dept) {
     nodes.push({ id: `dept:${dept.id}`, kind: 'group', depth: 0, label: dept.name })
-    const deptChannel = MOCK_CHANNELS.find((channel) => channel.departmentId === dept.id)
+    const deptChannel = directory.channels.find((channel) => channel.departmentId === dept.id)
     if (deptChannel) {
       const threadId = channelThreadId(deptChannel.id)
       nodes.push({
@@ -376,7 +308,7 @@ function buildRoleLens(threads: ChatThread[]): DirectoryNode[] {
       label: role,
       labelKey: `role.${role}`,
     })
-    const channels = MOCK_CHANNELS.filter((channel) => channel.roleTag === role)
+    const channels = directory.channels.filter((channel) => channel.roleTag === role)
     for (const channel of channels) {
       const threadId = channelThreadId(channel.id)
       nodes.push({

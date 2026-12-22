@@ -16,6 +16,32 @@ import type { AppMenuState } from '../../../contracts/app-menu.js'
 import type { KeepAwakeMode, KeepAwakeStatus } from '../../../contracts/keep-awake.js'
 type RunEventListener = (runId: string, event: AgentRunEvent) => void
 type KeepAwakeStatusListener = (status: KeepAwakeStatus) => void
+type AutoUpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'unsupported_unsigned'
+  | 'error'
+type AutoUpdateSnapshot = {
+  status: AutoUpdateStatus
+  enabled: boolean
+  currentVersion: string
+  availableVersion?: string
+  error?: string
+  message?: string
+  updatedAt: string
+}
+type AutoUpdateStatusListener = (status: AutoUpdateSnapshot) => void
+type DiagnosticExportResult = {
+  ok: boolean
+  bundlePath?: string
+  crashDumpCount: number
+  logFileCount: number
+  error?: string
+  sanitized: boolean
+}
 type TrackpadContactListener = (payload: {
   phase: number
   momentumPhase: number
@@ -47,6 +73,7 @@ const lspMessageListeners = new Set<LspMessageListener>()
 const focusChangeListeners = new Set<FocusChangeListener>()
 const diffReadyActivatedListeners = new Set<DiffReadyActivatedListener>()
 const keepAwakeStatusListeners = new Set<KeepAwakeStatusListener>()
+const autoUpdateStatusListeners = new Set<AutoUpdateStatusListener>()
 const trackpadContactListeners = new Set<TrackpadContactListener>()
 ipcRenderer.on('projectos:runEvent', (_event, runId: string, agentEvent: AgentRunEvent) => {
   for (const listener of runEventListeners) {
@@ -111,6 +138,11 @@ ipcRenderer.on('notify:diffReadyActivated', (_event, payload: {
 
 ipcRenderer.on('keepAwake:status', (_event, status: KeepAwakeStatus) => {
   for (const listener of keepAwakeStatusListeners) {
+    listener(status)
+  }
+})
+ipcRenderer.on('autoUpdate:status', (_event, status: AutoUpdateSnapshot) => {
+  for (const listener of autoUpdateStatusListeners) {
     listener(status)
   }
 })
@@ -335,6 +367,36 @@ const api = {
           keepAwakeStatusListeners.delete(listener)
         },
       }
+    },
+  },
+  autoUpdate: {
+    getStatus(): Promise<AutoUpdateSnapshot> {
+      return ipcRenderer.invoke('autoUpdate:getStatus')
+    },
+    check(): Promise<AutoUpdateSnapshot> {
+      return ipcRenderer.invoke('autoUpdate:check')
+    },
+    download(): Promise<AutoUpdateSnapshot> {
+      return ipcRenderer.invoke('autoUpdate:download')
+    },
+    quitAndInstall(): Promise<boolean> {
+      return ipcRenderer.invoke('autoUpdate:quitAndInstall')
+    },
+    onStatus(listener: AutoUpdateStatusListener): Disposable {
+      autoUpdateStatusListeners.add(listener)
+      return {
+        dispose() {
+          autoUpdateStatusListeners.delete(listener)
+        },
+      }
+    },
+  },
+  diagnostics: {
+    exportBundle(): Promise<DiagnosticExportResult> {
+      return ipcRenderer.invoke('diagnostics:exportBundle')
+    },
+    exportBundleInteractive(): Promise<DiagnosticExportResult> {
+      return ipcRenderer.invoke('diagnostics:exportBundleInteractive')
     },
   },
   terminal: {

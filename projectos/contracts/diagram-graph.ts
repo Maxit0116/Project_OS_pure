@@ -79,6 +79,13 @@ export const DiagramArtifactMetaSchema = z
     /** True when at least one note block has non-empty title/body. */
     hasNotes: z.boolean().optional(),
     notesUpdatedAt: z.string().min(1).max(64).optional(),
+    /**
+     * True when the diagram is the built-in sample / mock fallback (no live model).
+     * UI must show an unmistakable badge so users never confuse it with model output.
+     */
+    isFallbackMock: z.boolean().optional(),
+    /** Why the mock was used (e.g. no_live_model, use_sample_flag). */
+    fallbackReason: z.string().min(1).max(240).optional(),
   })
   .strict();
 export type DiagramArtifactMeta = z.infer<typeof DiagramArtifactMetaSchema>;

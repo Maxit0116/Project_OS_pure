@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, ChatThread } from '../../notifications/collaborationChatTypes'
+import { installTestCollaborationDirectory } from '../../notifications/testDirectoryFixture'
 import ChatTranscript from './ChatTranscript'
 
 const NOW = Date.now()
@@ -41,6 +42,11 @@ function render(
 }
 
 describe('ChatTranscript', () => {
+  beforeEach(() => {
+    // Wave 4C emptied MOCK_PEOPLE; hydrate the shared test roster for identity/mentions.
+    installTestCollaborationDirectory()
+  })
+
   it('shows GitHub avatar, @login link and role badge on the first message of a run', () => {
     const html = render([message('a1', 'person_alice', 5000), message('a2', 'person_alice', 4000)])
     expect(html).toContain('https://github.com/alice.png')
