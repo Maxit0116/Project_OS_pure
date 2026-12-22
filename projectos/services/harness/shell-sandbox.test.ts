@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ShellSandboxConfigSchema } from "../../contracts/shell-sandbox.js";
 import { recordAuditApproval, shellCommandHash } from "./audit.js";
@@ -15,6 +15,11 @@ import {
   resolveWritableRoots,
   runSandboxedCommand,
 } from "./shell-sandbox.js";
+import {
+  resetSandboxCapabilityCache,
+  resolveSandboxCapability,
+  SANDBOX_EXEC_PATH,
+} from "./seatbelt-profile.js";
 
 const spawnCalls = vi.hoisted(() => ({
   calls: [] as unknown[][],
@@ -34,15 +39,26 @@ vi.mock("node:child_process", async () => {
 });
 
 describe("shell sandbox (H3.B)", () => {
+  afterEach(() => {
+    resetSandboxCapabilityCache();
+  });
+
   it("soft-allows known safe binaries", () => {
     const root = mkdtempSync(join(tmpdir(), "pos-sbx-"));
+    const softCapability = resolveSandboxCapability({
+      platform: "linux",
+      sandboxExecExists: false,
+    });
     const result = classifyShellInvocation({
       workspaceRoot: root,
       command: process.execPath,
       args: ["-e", "process.exit(0)"],
+      capability: softCapability,
     });
     expect(result.decision).toBe("sandboxed");
     expect(result.softOnly).toBe(true);
+    expect(result.isolationMode).toBe("soft");
+    expect(result.fallbackReason).toContain("platform_linux");
   });
 
   it("asks for unknown binaries when OS sandbox is unavailable", () => {
@@ -51,9 +67,34 @@ describe("shell sandbox (H3.B)", () => {
       workspaceRoot: root,
       command: "totally-unknown-agent-bin",
       args: ["--help"],
+      capability: resolveSandboxCapability({
+        platform: "linux",
+        sandboxExecExists: false,
+      }),
     });
     expect(result.decision).toBe("ask");
     expect(result.reasons.some((reason) => reason.includes("unknown_binary"))).toBe(
+      true,
+    );
+  });
+
+  it("sandboxes unknown binaries under macOS Seatbelt instead of asking", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-unk-seat-"));
+    const result = classifyShellInvocation({
+      workspaceRoot: root,
+      command: "totally-unknown-agent-bin",
+      args: ["--help"],
+      capability: {
+        softOnly: false,
+        isolationMode: "macos-seatbelt",
+        sandboxExecPath: SANDBOX_EXEC_PATH,
+      },
+    });
+    expect(result.decision).toBe("sandboxed");
+    expect(result.softOnly).toBe(false);
+    expect(result.isolationMode).toBe("macos-seatbelt");
+    expect(result.reasons).toContain("macos_seatbelt");
+    expect(result.reasons.some((reason) => reason.includes("unknown_binary_confined"))).toBe(
       true,
     );
   });
@@ -245,10 +286,58 @@ describe("shell sandbox (H3.B)", () => {
         args: ["-e", "process.exit(0)"],
         timeoutMs: 2_000,
       },
+      capability: resolveSandboxCapability({
+        platform: "linux",
+        sandboxExecExists: false,
+      }),
     });
     expect(spawnCalls.calls.length).toBeGreaterThan(0);
     const options = spawnCalls.calls.at(-1)?.[2] as { shell?: boolean };
     expect(options.shell).toBe(false);
+    const [spawnCmd] = spawnCalls.calls.at(-1) as [string, string[], unknown];
+    expect(spawnCmd).toBe(process.execPath);
+  });
+
+  it("wraps spawn argv with sandbox-exec when Seatbelt capability is active", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-wrap-"));
+    const fakeExec = join(root, "fake-sandbox-exec");
+    writeFileSync(
+      fakeExec,
+      [
+        "#!/bin/sh",
+        "# Linux CI stand-in for sandbox-exec: drop -f <profile> [--] then exec the rest.",
+        'while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done',
+        '[ "$1" = "--" ] && shift',
+        'exec "$@"',
+      ].join("\n"),
+      { encoding: "utf8", mode: 0o755 },
+    );
+
+    spawnCalls.calls.length = 0;
+    const result = await runSandboxedCommand({
+      cwd: root,
+      command: {
+        command: process.execPath,
+        args: ["-e", "process.exit(0)"],
+        timeoutMs: 5_000,
+      },
+      capability: {
+        softOnly: false,
+        isolationMode: "macos-seatbelt",
+        sandboxExecPath: fakeExec,
+      },
+    });
+
+    expect(spawnCalls.calls.length).toBeGreaterThan(0);
+    const [spawnCmd, spawnArgs] = spawnCalls.calls.at(-1) as [string, string[], unknown];
+    expect(spawnCmd).toBe(fakeExec);
+    expect(spawnArgs[0]).toBe("-f");
+    expect(spawnArgs[1]).toMatch(/\.sb$/u);
+    expect(spawnArgs[2]).toBe("--");
+    expect(spawnArgs[3]).toBe(process.execPath);
+    expect(result.status).toBe("passed");
+    expect(result.sandbox.isolationMode).toBe("macos-seatbelt");
+    expect(result.sandbox.softOnly).toBe(false);
   });
 
   it("rejects a command past the workspace concurrency limit", async () => {
@@ -497,9 +586,9 @@ describe("a verification command that runs in a folder of the project", () => {
 });
 
 /**
- * SB-3: an allow-listed `node` is still a soft sandbox, but it may no longer freely open the network
- * or write outside the workspace. The guard is an in-process Node preload (`--require`), not OS
- * isolation, so `softOnly` stays true; these tests prove the two named holes are closed.
+ * SB-3: an allow-listed `node` may no longer freely open the network or write outside the workspace.
+ * The guard is an in-process Node preload (`--require`). Without Seatbelt, `softOnly` stays true;
+ * with Seatbelt it remains defense in depth under `isolationMode: "macos-seatbelt"`.
  */
 describe("soft sandbox tightening for an allow-listed node (SB-3)", () => {
   const noNetwork = {
@@ -516,15 +605,39 @@ describe("soft sandbox tightening for an allow-listed node (SB-3)", () => {
     expect(ensureNodeSandboxPreload()).toBe(preload);
   });
 
-  it("marks a sandboxed node runtime with the soft guard, without claiming OS isolation", () => {
+  it("marks a sandboxed node runtime with the soft guard, without claiming OS isolation when soft-only", () => {
     const root = mkdtempSync(join(tmpdir(), "pos-sbx-guard-"));
     const result = classifyShellInvocation({
       workspaceRoot: root,
       command: process.execPath,
       args: ["-e", "process.exit(0)"],
+      capability: resolveSandboxCapability({
+        platform: "linux",
+        sandboxExecExists: false,
+      }),
     });
     expect(result.decision).toBe("sandboxed");
     expect(result.softOnly).toBe(true);
+    expect(result.isolationMode).toBe("soft");
+    expect(result.reasons.some((reason) => reason.startsWith("node_soft_guard"))).toBe(true);
+  });
+
+  it("keeps the node soft guard as defense in depth under Seatbelt (softOnly false)", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-guard-seat-"));
+    const result = classifyShellInvocation({
+      workspaceRoot: root,
+      command: process.execPath,
+      args: ["-e", "process.exit(0)"],
+      capability: {
+        softOnly: false,
+        isolationMode: "macos-seatbelt",
+        sandboxExecPath: SANDBOX_EXEC_PATH,
+      },
+    });
+    expect(result.decision).toBe("sandboxed");
+    expect(result.softOnly).toBe(false);
+    expect(result.isolationMode).toBe("macos-seatbelt");
+    expect(result.reasons).toContain("macos_seatbelt");
     expect(result.reasons.some((reason) => reason.startsWith("node_soft_guard"))).toBe(true);
   });
 
