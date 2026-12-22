@@ -969,6 +969,32 @@ export interface ProjectOSApi {
   ): Promise<InstallFromGitUrlResult>;
   setSecret(ref: string, value: string): Promise<void>;
   deleteSecret(ref: string): Promise<void>;
+  /**
+   * List Loops connector credential refs (metadata only — never raw secrets).
+   * Catalog vendors appear even when unconfigured; custom refs appear when set.
+   */
+  listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  >;
+  /** Store/rotate a connector credential secret in the encrypted secret store. */
+  setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }>;
+  /** Remove a connector credential secret. */
+  deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }>;
   consumeFallbackNotice(projectId: string): Promise<string | undefined>;
   getMapContent(projectId: string): Promise<MapContentDocument>;
   createMapArtifact(

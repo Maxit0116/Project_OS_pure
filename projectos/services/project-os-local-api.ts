@@ -514,6 +514,9 @@ import {
   ProjectOSWorkspaceStore,
   InMemorySecretStore,
   createMcpAuthRef,
+  createLoopConnectorCredentialRef,
+  LOOP_CONNECTOR_CREDENTIAL_PREFIX,
+  parseLoopConnectorCredentialRef,
   type SecretStore,
 } from "../persistence/index.js";
 import {
@@ -9229,6 +9232,146 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   }
 
   /**
+   * Resolve a connector credential secret for settle.
+   * Prefer per-call / test overrides; otherwise read from the encrypted secret store.
+   * Prefetches asynchronously so settleConnectorOperation can keep a sync resolver.
+   */
+  private async resolveLoopConnectorSecretFn(
+    credentialRefId: string,
+    perCall?: (credentialRefId: string) => string | null,
+  ): Promise<(credentialRefId: string) => string | null> {
+    if (perCall) return perCall;
+    if (this.loopConnectorSecretResolver) return this.loopConnectorSecretResolver;
+    const secret =
+      (await this.secretStore.get(
+        createLoopConnectorCredentialRef(credentialRefId),
+      )) ?? null;
+    return (id: string) => (id === credentialRefId ? secret : null);
+  }
+
+  /** Test helper: resolve one connector secret via the production default path. */
+  async resolveLoopConnectorSecretForTests(
+    credentialRefId: string,
+  ): Promise<string | null> {
+    const resolve = await this.resolveLoopConnectorSecretFn(credentialRefId);
+    return resolve(credentialRefId);
+  }
+
+  private normalizeConnectorCredentialRefId(credentialRefId: string): string {
+    const id = credentialRefId.trim();
+    if (!id || id.length > 120) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "credentialRefId must be 1–120 characters",
+      );
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(id)) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "credentialRefId has invalid characters",
+      );
+    }
+    return id;
+  }
+
+  /**
+   * Metadata-only list of connector credentials (catalog vendors + any extra
+   * configured refs). Never returns raw secret values.
+   */
+  async listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    const { listConnectorVendors } = await import("./loop-connectors/catalog.js");
+    const storedRefs = await this.secretStore.listRefs(
+      LOOP_CONNECTOR_CREDENTIAL_PREFIX,
+    );
+    const configuredIds = new Map<string, string | undefined>();
+    for (const secretRef of storedRefs) {
+      const id = parseLoopConnectorCredentialRef(secretRef);
+      if (!id) continue;
+      const meta = await this.secretStore.getRefMeta(secretRef);
+      configuredIds.set(id, meta?.updatedAt);
+    }
+
+    const rows: Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const vendor of listConnectorVendors()) {
+      // GitHub product auth is managed under Team / GitHub — skip here.
+      if (vendor.id === "github") continue;
+      const credentialRefId = `cred_${vendor.id}`;
+      seen.add(credentialRefId);
+      const updatedAt = configuredIds.get(credentialRefId);
+      const configured = configuredIds.has(credentialRefId);
+      rows.push({
+        credentialRefId,
+        vendorId: vendor.id,
+        displayName: vendor.displayName,
+        configured,
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    }
+
+    for (const [credentialRefId, updatedAt] of configuredIds) {
+      if (seen.has(credentialRefId)) continue;
+      rows.push({
+        credentialRefId,
+        vendorId: "custom",
+        displayName: credentialRefId,
+        configured: true,
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    }
+
+    return rows;
+  }
+
+  async setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    const id = this.normalizeConnectorCredentialRefId(credentialRefId);
+    const value = secret.trim();
+    if (!value) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "Connector credential secret must be non-empty",
+      );
+    }
+    const ref = createLoopConnectorCredentialRef(id);
+    await this.secretStore.set(ref, value);
+    const meta = await this.secretStore.getRefMeta(ref);
+    const updatedAt = meta?.updatedAt ?? new Date().toISOString();
+    return { credentialRefId: id, configured: true, updatedAt };
+  }
+
+  async deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    const id = this.normalizeConnectorCredentialRefId(credentialRefId);
+    await this.secretStore
+      .delete(createLoopConnectorCredentialRef(id))
+      .catch(() => undefined);
+    return { credentialRefId: id, configured: false };
+  }
+
+  /**
    * Test-only: run production settlePendingGithubOp for one instance
    * (persisted load/save + DI transport).
    */
@@ -9302,10 +9445,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         loadDocument: () => getLoopGraph(workspace.workspaceRoot, loopId),
         saveDocument: (doc) => upsertLoopGraph(workspace.workspaceRoot, doc),
         ctx: { transport },
-        resolveSecret:
-          options?.resolveSecret ??
-          this.loopConnectorSecretResolver ??
-          (() => null),
+        resolveSecret: await this.resolveLoopConnectorSecretFn(
+          pending.credentialRefId,
+          options?.resolveSecret,
+        ),
       },
     );
     // Clear pending on success/known failure after audit write.

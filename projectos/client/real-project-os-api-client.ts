@@ -1488,9 +1488,17 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.deleteSecret(ref);
   }
 
+  listLoopConnectorCredentials() {
+    return this.transport.listLoopConnectorCredentials();
+  }
 
+  setLoopConnectorCredential(credentialRefId: string, secret: string) {
+    return this.transport.setLoopConnectorCredential(credentialRefId, secret);
+  }
 
-
+  deleteLoopConnectorCredential(credentialRefId: string) {
+    return this.transport.deleteLoopConnectorCredential(credentialRefId);
+  }
 
   consumeFallbackNotice(projectId: string): Promise<string | undefined> {
     return this.transport.consumeFallbackNotice(projectId);
