@@ -122,7 +122,9 @@ export default function ChatPanel() {
   const runDecisions = useWorkbenchStore((s) => s.runDecisions)
   const focusedDecisionId = useWorkbenchStore((s) => s.focusedDecisionId)
   const decisionResolvingIds = useWorkbenchStore((s) => s.decisionResolvingIds)
+  const restoredPendingDecisionIds = useWorkbenchStore((s) => s.restoredPendingDecisionIds)
   const resolveRunDecision = useWorkbenchStore((s) => s.resolveRunDecision)
+  const focusRestoredPendingDecision = useWorkbenchStore((s) => s.focusRestoredPendingDecision)
   const planConfirmed = useWorkbenchStore((s) => s.planConfirmed)
   const debugSession = useWorkbenchStore((s) => s.debugSession)
   const refinementConfirmed = useWorkbenchStore((s) => s.refinementConfirmed)
@@ -584,6 +586,8 @@ export default function ChatPanel() {
           decisions={runDecisions}
           resolvingIds={decisionResolvingIds}
           focusedDecisionId={focusedDecisionId}
+          restoredPendingDecisionIds={restoredPendingDecisionIds}
+          onFocusRestored={() => focusRestoredPendingDecision()}
           onResolve={(decision, optionId, text, status) =>
             void resolveRunDecision(decision, optionId, text, status)}
         />

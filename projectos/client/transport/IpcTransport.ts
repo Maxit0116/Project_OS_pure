@@ -1098,6 +1098,13 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("listRunDecisions", projectId, rootRunId);
   }
 
+  listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<import("../../contracts/run-state.js").RestoredPendingDecisions> {
+    return this.invoke("listRestoredPendingDecisions", projectId, rootRunId);
+  }
+
   resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -1113,6 +1120,12 @@ export class IpcTransport implements ApiTransport {
       answer,
       status,
     );
+  }
+
+  getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<import("../../contracts/delegate-live-wait.js").DelegateLiveWaitSnapshot | null> {
+    return this.invoke("getDelegateLiveWaitSnapshot", parentRunId);
   }
 
   getRunCheckpoint(

@@ -1,5 +1,10 @@
 import type { AgentRun } from "../contracts/agent-run.js";
-import type { RunCheckpoint, RunDecision } from "../contracts/run-state.js";
+import type {
+  RestoredPendingDecisions,
+  RunCheckpoint,
+  RunDecision,
+} from "../contracts/run-state.js";
+import type { DelegateLiveWaitSnapshot } from "../contracts/delegate-live-wait.js";
 import type { GlobalContextBundle, NodeContextBundle } from "../contracts/local-context.js";
 import type {
   AgentAnswerResult,
@@ -920,6 +925,13 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.listRunDecisions(projectId, rootRunId);
   }
 
+  listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<RestoredPendingDecisions> {
+    return this.transport.listRestoredPendingDecisions(projectId, rootRunId);
+  }
+
   resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -934,6 +946,12 @@ export class RealProjectOSApiClient implements ProjectOSApi {
       answer,
       status,
     );
+  }
+
+  getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<DelegateLiveWaitSnapshot | null> {
+    return this.transport.getDelegateLiveWaitSnapshot(parentRunId);
   }
 
   getRunCheckpoint(projectId: string, checkpointId: string): Promise<RunCheckpoint | null> {

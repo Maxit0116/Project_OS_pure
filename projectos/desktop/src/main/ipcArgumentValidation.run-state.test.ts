@@ -10,12 +10,16 @@ describe("run-state IPC validation", () => {
       "getGlobalAgentContext",
       "inspectAgentNode",
       "listRunDecisions",
+      "listRestoredPendingDecisions",
       "resolveRunDecision",
+      "getDelegateLiveWaitSnapshot",
       "getRunCheckpoint",
     ]));
     expect(() => assertProjectOsIpcArgs("getGlobalAgentContext", ["project", "en"])).not.toThrow();
     expect(() => assertProjectOsIpcArgs("inspectAgentNode", ["project", "node", "en"])).not.toThrow();
     expect(() => assertProjectOsIpcArgs("listRunDecisions", ["project", "run"])).not.toThrow();
+    expect(() => assertProjectOsIpcArgs("listRestoredPendingDecisions", ["project", "run"])).not.toThrow();
+    expect(() => assertProjectOsIpcArgs("getDelegateLiveWaitSnapshot", ["run_parent"])).not.toThrow();
     expect(() => assertProjectOsIpcArgs("getRunCheckpoint", ["project", "checkpoint"])).not.toThrow();
     expect(() => assertProjectOsIpcArgs("resolveRunDecision", [
       "project",
@@ -31,5 +35,11 @@ describe("run-state IPC validation", () => {
       { optionId: "continue" },
       undefined,
     ])).toThrow(/Invalid arguments/);
+    expect(() => assertProjectOsIpcArgs("listRestoredPendingDecisions", ["project"])).toThrow(
+      /Invalid arguments/,
+    );
+    expect(() => assertProjectOsIpcArgs("getDelegateLiveWaitSnapshot", [])).toThrow(
+      /Invalid arguments/,
+    );
   });
 });
