@@ -1,15 +1,15 @@
 # Practical CI for PRs targeting the daily `graph` branch.
-# Scope is intentionally small: security-relevant unit tests, features check,
-# a projectos-core unit run (no workbench .tsx — those need a separate React
-# install), and a clean workbench typecheck
-# (see projectos/scripts/ci-workbench-typecheck.mjs).
+# Scope (Wave 3D): security-relevant unit tests, features check, projectos-core
+# unit run (no workbench .tsx — those need a separate React install), clean
+# workbench typecheck, workbench vitest, desktop typecheck, and desktop unit
+# tests. See projectos/scripts/ci-workbench-typecheck.mjs.
 #
 # Known pre-existing failures intentionally NOT gating this workflow:
 # - projectos package `tsc`: desktop needs Electron deps; remaining non-loop
 #   package-level drifts are out of this workflow's gate
 # - validation/sample-* (needs sample-graph-saas `npm ci`)
-# - workbench vitest suites (need projectos/workbench `npm ci`; not installed in the
-#   projectos-tests job)
+# - Playwright Electron E2E (projectos/e2e): local scaffold only; needs a built
+#   Electron bundle + PROJECTOS_ELECTRON_APP (see projectos/e2e/README.md)
 name: Graph CI
 
 on:
@@ -53,14 +53,16 @@ jobs:
           npm run test:features
           npm run features:check -- ../sample-graph-saas/.projectos/features.json ./client/sample-projectos-fixtures/features.json
       - name: Unit tests (projectos core; exclude sample / workbench)
-        # Honest scope: services/contracts/utils/validation under projectos deps.
+        # Honest scope: services/contracts/utils/validation (+ desktop unit tests
+        # that resolve under projectos deps) under projectos deps.
         # Sample suites need sample-graph-saas/node_modules.
-        # Workbench .tsx suites need a separate workbench npm ci (React etc.) —
-        # gated by the typecheck job's install, not here.
+        # Workbench .tsx suites need a separate workbench npm ci — see
+        # workbench-tests job.
         run: >
           npx vitest run
           --exclude '**/validation/sample-*.test.ts'
           --exclude '**/workbench/**'
+          --exclude '**/e2e/**'
 
   workbench-typecheck:
     name: workbench typecheck
@@ -85,3 +87,67 @@ jobs:
       - name: Typecheck (clean; no LoopGraph allowlist)
         working-directory: projectos
         run: node scripts/ci-workbench-typecheck.mjs
+
+  workbench-tests:
+    name: workbench vitest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            projectos/package-lock.json
+            projectos/workbench/package-lock.json
+      - name: Install projectos (vitest + contracts)
+        working-directory: projectos
+        run: npm ci
+      - name: Install workbench (React / UI deps)
+        working-directory: projectos/workbench
+        run: npm ci
+      - name: Workbench vitest
+        working-directory: projectos
+        # Run from projectos so shared vitest.config aliases (@contracts, monaco
+        # stub) apply. workbench/node_modules supplies React etc.
+        run: npx vitest run workbench --exclude '**/e2e/**'
+
+  desktop-typecheck:
+    name: desktop typecheck
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projectos/desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: projectos/desktop/package-lock.json
+      # postinstall expects node-pty prebuilds for the host platform (mac-first).
+      # Typecheck only needs TypeScript + type packages — skip native scripts.
+      - name: Install desktop (ignore native postinstall)
+        run: npm ci --ignore-scripts
+      - name: Typecheck
+        run: npm run typecheck
+
+  desktop-tests:
+    name: desktop unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projectos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: projectos/package-lock.json
+      - name: Install projectos
+        run: npm ci
+      - name: Desktop unit tests
+        # Path-scoped so workbench files with "desktop" in the name are excluded.
+        # Electron is mocked; no desktop npm ci / native rebuild required.
+        run: npx vitest run desktop/src --exclude '**/e2e/**'

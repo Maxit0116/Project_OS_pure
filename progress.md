@@ -1,5 +1,22 @@
 # Progress
 
+## 2026-12-22 - Wave 3D: Graph CI expansion, Electron E2E scaffold, project-memory sync
+
+- **Asked:** Expand Graph CI (#24), add Playwright Electron E2E scaffold for four core flows (#25), and sync `feature-list.md` / `progress.md` / `bugs.md` to `graph` tip `d4b823c` (#26). Stay out of parallel Wave 3A–3C runtime trees (`services/`, `workbench/src/`, `desktop/src/`, `contracts/`).
+- **Graph tip at start:** `d4b823ce370234a6bb5fc8ed4bfa2e78c0194bd2` (Agent Pool decision trace + Diagram/GitHub/chat refinements). Branch: `cursor/wave-3d-ci-e2e-docs-78b4`.
+- **CI expanded (`.github/workflows/graph-ci.yml`):** Kept existing projectos security / features / core unit jobs. Added **workbench vitest** (projectos + workbench `npm ci`, `npx vitest run workbench`), **desktop typecheck** (`npm ci --ignore-scripts` then `npm run typecheck` — skips node-pty postinstall on Linux), and **desktop unit tests** (`npx vitest run desktop/src`). Excluded `**/e2e/**` from vitest collection.
+- **Local verification (this VM, before commit):**
+  - Security / containment / SSRF: **32/32 pass**
+  - Features + `features:check`: **pass**
+  - Projectos core unit (exclude sample + workbench): **379 files / 2421 tests pass**
+  - Workbench typecheck (`ci-workbench-typecheck.mjs`): **0 errors**
+  - Workbench vitest: **367 files / 1759 tests pass**
+  - Desktop typecheck: **0 errors**
+  - Desktop unit (`desktop/src`): **27 files / 96 tests pass**
+- **E2E scaffold (`projectos/e2e/`):** Playwright config, Electron launch fixture (`PROJECTOS_ELECTRON_APP`), helpers, four specs (launch/workspace, agent edit/apply, restart pending decisions, loops offline settle), README with exact local commands. `projectos` scripts: `test:e2e`, `test:e2e:typecheck` only. Not CI-gated; specs skip without a built Electron binary. Vitest exclude ensures no interference with `npm run test:unit`.
+- **Docs:** `feature-list.md` rewritten for `d4b823c` with verification tiers (`contract-tested` / `local-e2e-verified` / `live-verified` / `partial-prototype`); Wave 2 PR #44 + Dec 18–22 Asset Library / Reminder team board / Diagram Graph / Agent Pool traces recorded; remaining gaps called out honestly. This entry; `bugs.md` status banner updated to the same tip (historical audit body unchanged — not a fresh full-codebase re-audit).
+- **Not done / out of scope:** merging; runtime feature work; live Mac Electron E2E execution in this Linux CI VM; Asset Library cloud cutover; Agent Pool decision-trace P1+; live OAuth/paid providers.
+
 ## 2026-11-30 - Stream D: Graph CI, product-memory catch-up, security re-verify
 
 - **Asked:** Add practical GitHub Checks for PRs targeting `graph` (recent PRs had empty Checks); catch up product memory docs stalled around 2026-11-10; re-verify path containment, IPC sender checks, preview measurement, and connector SSRF against current code — fix only confirmed issues. Stay out of sibling streams (Voice preroll, host planning/sandbox, Loops settle/recover, GitHub Graph Feature persistence, Model Gateway native providers). No live OAuth / paid calls / merge.
