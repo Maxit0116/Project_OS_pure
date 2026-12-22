@@ -28,6 +28,8 @@ import {
 } from './registerSpatialPinOverlay.js'
 import { registerLabDesktop } from './registerLabDesktop.js'
 import { startSpatialPinBridge, stopSpatialPinBridge } from './spatialPinBridge.js'
+import { registerAutoUpdaterIpc } from './registerAutoUpdaterIpc.js'
+import { registerCrashDiagnosticsIpc } from './registerCrashDiagnosticsIpc.js'
 
 loadDesktopEnvFiles()
 // Must run before ready / any Chromium persistence so FileSecretStore and
@@ -62,6 +64,8 @@ void app.whenReady().then(() => {
   registerLspIpc()
   registerSpatialPinOverlay()
   registerLabDesktop()
+  registerCrashDiagnosticsIpc()
+  registerAutoUpdaterIpc()
   startSpatialPinBridge()
   createMainWindow(resolveInitialWorkspacePath())
 
