@@ -899,6 +899,13 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listRestoredPendingDecisions(
+    _projectId: string,
+    _rootRunId: string,
+  ): Promise<import("../../contracts/run-state.js").RestoredPendingDecisions> {
+    return transportNotConnected();
+  }
+
   async resolveRunDecision(
     _projectId: string,
     _decisionId: string,
@@ -906,6 +913,12 @@ export class NotConnectedTransport implements ProjectOSApi {
     _answer: { optionId: string; text?: string },
     _status?: "resolved" | "declined",
   ): Promise<import("../../contracts/run-state.js").RunDecision> {
+    return transportNotConnected();
+  }
+
+  async getDelegateLiveWaitSnapshot(
+    _parentRunId: string,
+  ): Promise<import("../../contracts/delegate-live-wait.js").DelegateLiveWaitSnapshot | null> {
     return transportNotConnected();
   }
 

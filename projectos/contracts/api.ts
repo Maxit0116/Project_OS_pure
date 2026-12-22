@@ -1,5 +1,6 @@
 import type { AgentRun } from "./agent-run.js";
-import type { RunCheckpoint, RunDecision } from "./run-state.js";
+import type { RestoredPendingDecisions, RunCheckpoint, RunDecision } from "./run-state.js";
+import type { DelegateLiveWaitSnapshot } from "./delegate-live-wait.js";
 import type { GlobalContextBundle, NodeContextBundle } from "./local-context.js";
 import type { ExtractRequestIntentRequest, RequestIntent } from "./request-intent.js";
 import type {
@@ -689,6 +690,13 @@ export interface ProjectOSApi {
   continueAgentRun(runId: string): Promise<AgentRun>;
   getAgentRun(runId: string): Promise<AgentRun>;
   listRunDecisions(projectId: string, rootRunId: string): Promise<RunDecision[]>;
+  /**
+   * Restart-recovery: pending/submitting decisions for a root, plus count for UI badges.
+   */
+  listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<RestoredPendingDecisions>;
   resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -696,6 +704,13 @@ export interface ProjectOSApi {
     answer: { optionId: string; text?: string },
     status?: "resolved" | "declined",
   ): Promise<RunDecision>;
+  /**
+   * In-run planner delegate live-wait snapshot (child name/status/elapsed).
+   * Null when the parent is not currently waiting on delegated children.
+   */
+  getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<DelegateLiveWaitSnapshot | null>;
   getRunCheckpoint(projectId: string, checkpointId: string): Promise<RunCheckpoint | null>;
   getAgentRunEvents(runId: string): Promise<AgentRunEvent[]>;
   /**

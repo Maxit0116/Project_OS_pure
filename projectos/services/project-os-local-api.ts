@@ -5801,7 +5801,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
    * In-run planner delegate live-wait snapshot (child name/status/elapsed).
    * Null when the parent is not currently waiting on delegated children.
    */
-  getDelegateLiveWaitSnapshot(parentRunId: string): DelegateLiveWaitSnapshot | null {
+  async getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<DelegateLiveWaitSnapshot | null> {
     return sharedDelegateLiveWaitRegistry.snapshot(parentRunId);
   }
 

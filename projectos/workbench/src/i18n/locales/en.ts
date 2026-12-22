@@ -1213,6 +1213,10 @@ const en = {
     recommendation: 'Recommended: {value}',
     note: 'Optional note',
     history: 'Answered decisions ({count})',
+    expiredHistory: 'Expired decisions ({count})',
+    submitting: 'Submitting…',
+    expired: 'Expired',
+    restoredBanner: '{count} pending decision(s) restored',
     kind: {
       intent: 'Intent',
       clarification: 'Clarification',
@@ -3231,6 +3235,20 @@ const en = {
     delegationPlan: 'Node delegation plan',
     delegationEmpty: 'No child runs in this plan yet.',
     delegationCycle: 'This run already appears above, so its children are not expanded again.',
+    liveWait: {
+      title: 'Waiting on delegated children',
+      empty: 'No active delegated children right now.',
+      elapsed: 'Elapsed {time}',
+      status: {
+        queued: 'Queued',
+        running: 'Running',
+        waiting: 'Waiting',
+        completed: 'Completed',
+        failed: 'Failed',
+        cancelled: 'Cancelled',
+        blocked: 'Blocked',
+      },
+    },
     roles: {
       global: 'Global agent',
       context_planner: 'Context planner',

@@ -1210,6 +1210,10 @@ const zh = {
     recommendation: '建议：{value}',
     note: '可选备注',
     history: '已回答决定（{count}）',
+    expiredHistory: '已失效决定（{count}）',
+    submitting: '提交中…',
+    expired: '已失效',
+    restoredBanner: '有 {count} 项未决决策（已恢复）',
     kind: {
       intent: '意图',
       clarification: '澄清',
@@ -3188,6 +3192,20 @@ const zh = {
     delegationPlan: '节点委派计划',
     delegationEmpty: '这个计划里还没有子运行。',
     delegationCycle: '这条运行已经出现在上层，不再展开其子运行。',
+    liveWait: {
+      title: '正在等待委派子节点',
+      empty: '当前没有进行中的委派子节点。',
+      elapsed: '已用时 {time}',
+      status: {
+        queued: '排队中',
+        running: '执行中',
+        waiting: '等待中',
+        completed: '已完成',
+        failed: '失败',
+        cancelled: '已取消',
+        blocked: '阻塞',
+      },
+    },
     roles: {
       global: '全局 Agent',
       context_planner: '产品全景规划 Agent',

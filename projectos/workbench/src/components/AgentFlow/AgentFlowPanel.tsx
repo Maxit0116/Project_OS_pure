@@ -8,8 +8,10 @@ import type {
   AgentRunEvent,
   AgentTransientTrace,
   ApplyResult,
+  DelegateLiveWaitSnapshot,
   VerificationRunResult,
 } from '@contracts/index'
+import { formatElapsed } from './AgentPool/poolTiming'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useActivityStore } from '../../state/activityStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -538,6 +540,7 @@ export function DelegatedRunTree({
   tracesByRun,
   live = true,
   interrupted = false,
+  liveWaitSnapshot = null,
 }: {
   events: AgentDelegationEvent[]
   tracesByRun: Record<string, DelegatedTraceView>
@@ -545,9 +548,37 @@ export function DelegatedRunTree({
   live?: boolean
   /** The app was closed or killed mid-run: such a task was interrupted, and one never reached did not start. */
   interrupted?: boolean
+  /** Optional override for tests; otherwise read from the workbench store. */
+  liveWaitSnapshot?: DelegateLiveWaitSnapshot | null
 }) {
   const { ts } = useI18n()
   const plan = events.find((event) => event.type === 'plan_created')?.payload.plan
+  const parentRunId = plan && 'parentRunId' in plan ? plan.parentRunId : undefined
+  const storeSnapshot = useWorkbenchStore((s) => s.delegateLiveWaitSnapshot)
+  const refreshDelegateLiveWaitSnapshot = useWorkbenchStore((s) => s.refreshDelegateLiveWaitSnapshot)
+  const clearDelegateLiveWaitSnapshot = useWorkbenchStore((s) => s.clearDelegateLiveWaitSnapshot)
+  const snapshot = liveWaitSnapshot ?? (
+    parentRunId && storeSnapshot?.parentRunId === parentRunId ? storeSnapshot : null
+  )
+
+  useEffect(() => {
+    if (!live || !parentRunId) {
+      clearDelegateLiveWaitSnapshot()
+      return
+    }
+    let cancelled = false
+    const poll = () => {
+      if (cancelled) return
+      void refreshDelegateLiveWaitSnapshot(parentRunId)
+    }
+    poll()
+    const timer = window.setInterval(poll, 1_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [live, parentRunId, refreshDelegateLiveWaitSnapshot, clearDelegateLiveWaitSnapshot])
+
   const delegated = events.filter(
     (event): event is Extract<AgentDelegationEvent, { type: 'task_delegated' }> =>
       event.type === 'task_delegated',
@@ -557,6 +588,7 @@ export function DelegatedRunTree({
   const rootRole = 'parentScope' in plan
     ? plannerRoleForScope(plan.parentScope.kind)
     : 'node_planner'
+  const showLiveWait = live && snapshot && snapshot.children.length > 0
 
   return (
     <section
@@ -572,6 +604,9 @@ export function DelegatedRunTree({
         </div>
         <span>{plan.objective}</span>
       </header>
+      {showLiveWait ? (
+        <DelegateLiveWaitView snapshot={snapshot} />
+      ) : null}
       {delegated.length === 0 && (
         <p className={styles.emptyDelegation}>{ts('agentFlow.delegationEmpty')}</p>
       )}
@@ -589,6 +624,52 @@ export function DelegatedRunTree({
           />
         ))}
       </div>
+    </section>
+  )
+}
+
+export function DelegateLiveWaitView({
+  snapshot,
+}: {
+  snapshot: DelegateLiveWaitSnapshot
+}) {
+  const { ts } = useI18n()
+  return (
+    <section
+      className={styles.liveWait}
+      aria-label={ts('agentFlow.liveWait.title')}
+      data-delegate-live-wait=""
+      data-waiting-count={snapshot.waitingCount}
+    >
+      <div className={styles.liveWaitHeader}>
+        <span>{ts('agentFlow.liveWait.title')}</span>
+        <span className={styles.liveWaitCount}>{snapshot.waitingCount}</span>
+      </div>
+      {snapshot.children.length === 0 ? (
+        <p className={styles.emptyDelegation}>{ts('agentFlow.liveWait.empty')}</p>
+      ) : (
+        <ul className={styles.liveWaitList}>
+          {snapshot.children.map((child) => (
+            <li
+              key={child.taskId}
+              className={styles.liveWaitItem}
+              data-live-wait-child={child.runId}
+              data-live-wait-status={child.status}
+            >
+              <span className={styles.liveWaitName} title={child.name}>{child.name}</span>
+              <span className={styles.liveWaitStatus} data-status={child.status}>
+                {ts(`agentFlow.liveWait.status.${child.status}`)}
+              </span>
+              <span
+                className={styles.liveWaitElapsed}
+                title={ts('agentFlow.liveWait.elapsed', { time: formatElapsed(child.elapsedMs) })}
+              >
+                {formatElapsed(child.elapsedMs)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

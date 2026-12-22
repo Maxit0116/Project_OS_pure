@@ -6,7 +6,30 @@
   background: var(--color-bg-panel);
 }
 
-.header, .options, .historyItem {
+.restoredBanner {
+  display: block;
+  width: 100%;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-elevated, var(--color-bg-panel));
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.restoredBanner:hover {
+  background: var(--color-hover-overlay);
+}
+
+.restoredBanner:focus-visible {
+  outline: 2px solid var(--color-accent-primary);
+  outline-offset: 2px;
+}
+
+.header, .options, .historyItem, .decisionMeta {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -49,7 +72,33 @@
   margin: 6px 0;
 }
 
-.recommendation, .noteLabel, .history {
+.decisionExpired {
+  opacity: 0.55;
+}
+
+.decisionExpired .options button {
+  cursor: not-allowed;
+}
+
+.decisionMeta {
+  flex-wrap: wrap;
+}
+
+.submittingBadge,
+.expiredBadge {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.submittingBadge {
+  color: var(--color-accent-primary, var(--color-accent));
+}
+
+.expiredBadge {
+  color: var(--color-text-muted, var(--color-text-secondary));
+}
+
+.recommendation, .noteLabel, .history, .expired {
   color: var(--color-text-secondary);
   font-size: var(--font-size-xs);
 }
@@ -76,7 +125,8 @@
   opacity: 0.6;
 }
 
-.history {
+.history,
+.expired {
   margin-top: 12px;
 }
 

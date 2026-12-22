@@ -26,6 +26,8 @@ afterEach(() => {
     decisionRootRunId: null,
     runDecisions: [],
     decisionResolvingIds: [],
+    restoredPendingDecisionIds: [],
+    delegateLiveWaitSnapshot: null,
     error: null,
   })
 })
@@ -95,5 +97,108 @@ describe('run decisions state', () => {
     expect(useWorkbenchStore.getState().activeRunId).toBe('root_active')
     expect(useWorkbenchStore.getState().decisionRootRunId).toBe('root_history_b')
     expect(useWorkbenchStore.getState().runDecisions).toEqual([decisionB])
+  })
+
+  it('loads restored pending decisions for the restart banner and clears them when settled', async () => {
+    const workspace = createMockSampleWorkspace()
+    const listRestoredPendingDecisions = vi.fn(async () => ({
+      rootRunId: 'run_1',
+      count: 1,
+      decisions: [decision],
+    }))
+    const resolveRunDecision = vi.fn(async () => ({
+      ...decision,
+      status: 'resolved' as const,
+      revision: 2,
+      answer: { optionId: 'continue' },
+      resolvedAt: '2026-10-27T00:01:00.000Z',
+    }))
+    useWorkbenchStore.setState({
+      client: {
+        listRunDecisions: vi.fn(async () => [decision]),
+        listRestoredPendingDecisions,
+        resolveRunDecision,
+      } as unknown as ProjectOSApi,
+      project: workspace.project,
+      activeRunId: 'run_1',
+      decisionRootRunId: 'run_1',
+      runDecisions: [decision],
+      restoredPendingDecisionIds: [],
+      decisionResolvingIds: [],
+    })
+
+    await useWorkbenchStore.getState().loadRestoredPendingDecisions('run_1')
+    expect(listRestoredPendingDecisions).toHaveBeenCalledWith(workspace.project.projectId, 'run_1')
+    expect(useWorkbenchStore.getState().restoredPendingDecisionIds).toEqual([decision.id])
+
+    useWorkbenchStore.getState().focusRestoredPendingDecision()
+    expect(useWorkbenchStore.getState().focusedDecisionId).toBe(decision.id)
+
+    await useWorkbenchStore.getState().resolveRunDecision(decision, 'continue')
+    expect(useWorkbenchStore.getState().restoredPendingDecisionIds).toEqual([])
+  })
+
+  it('ignores a second resolve while the first submit is in flight', async () => {
+    const workspace = createMockSampleWorkspace()
+    let release!: (value: RunDecision) => void
+    const resolveRunDecision = vi.fn(() => new Promise<RunDecision>((resolve) => {
+      release = resolve
+    }))
+    useWorkbenchStore.setState({
+      client: { resolveRunDecision } as unknown as ProjectOSApi,
+      project: workspace.project,
+      activeRunId: 'run_1',
+      runDecisions: [decision],
+      decisionResolvingIds: [],
+    })
+
+    const first = useWorkbenchStore.getState().resolveRunDecision(decision, 'continue')
+    expect(useWorkbenchStore.getState().decisionResolvingIds).toEqual([decision.id])
+    expect(useWorkbenchStore.getState().runDecisions[0]?.status).toBe('submitting')
+
+    await useWorkbenchStore.getState().resolveRunDecision(decision, 'stop')
+    expect(resolveRunDecision).toHaveBeenCalledTimes(1)
+
+    release({
+      ...decision,
+      status: 'resolved',
+      revision: 2,
+      answer: { optionId: 'continue' },
+      resolvedAt: '2026-10-27T00:01:00.000Z',
+    })
+    await first
+    expect(useWorkbenchStore.getState().decisionResolvingIds).toEqual([])
+  })
+
+  it('refreshes the delegate live-wait snapshot for the parent run', async () => {
+    const workspace = createMockSampleWorkspace()
+    const snapshot = {
+      parentRunId: 'run_parent',
+      rootRunId: 'run_root',
+      waitingCount: 1,
+      updatedAt: '2026-10-27T00:00:01.000Z',
+      children: [{
+        taskId: 'task_1',
+        runId: 'run_child',
+        name: 'app/login/page.tsx',
+        status: 'running' as const,
+        startedAt: '2026-10-27T00:00:00.000Z',
+        elapsedMs: 1000,
+        updatedAt: '2026-10-27T00:00:01.000Z',
+      }],
+    }
+    const getDelegateLiveWaitSnapshot = vi.fn(async () => snapshot)
+    useWorkbenchStore.setState({
+      client: { getDelegateLiveWaitSnapshot } as unknown as ProjectOSApi,
+      project: workspace.project,
+      delegateLiveWaitSnapshot: null,
+    })
+
+    await useWorkbenchStore.getState().refreshDelegateLiveWaitSnapshot('run_parent')
+    expect(getDelegateLiveWaitSnapshot).toHaveBeenCalledWith('run_parent')
+    expect(useWorkbenchStore.getState().delegateLiveWaitSnapshot).toEqual(snapshot)
+
+    useWorkbenchStore.getState().clearDelegateLiveWaitSnapshot()
+    expect(useWorkbenchStore.getState().delegateLiveWaitSnapshot).toBeNull()
   })
 })
