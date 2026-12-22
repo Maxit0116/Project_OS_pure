@@ -1482,9 +1482,34 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    return transportNotConnected();
+  }
 
+  async setLoopConnectorCredential(
+    _credentialRefId: string,
+    _secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    return transportNotConnected();
+  }
 
-
+  async deleteLoopConnectorCredential(
+    _credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    return transportNotConnected();
+  }
 
   async consumeFallbackNotice(_projectId: string): Promise<string | undefined> {
     return undefined;

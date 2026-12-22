@@ -236,4 +236,25 @@ describe("secrets encrypted at rest", () => {
       SecretStoreReadOnlyError,
     );
   });
+
+  it("lists refs and meta without returning secret values", async () => {
+    const dir = temp();
+    const store = new FileSecretStore(dir, fakeCipher());
+    await store.set("loop_connector:cred_slack", KEY);
+    await store.set("model_profile:other", "other-key");
+
+    const listed = await store.listRefs("loop_connector:");
+    expect(listed).toEqual(["loop_connector:cred_slack"]);
+    expect(JSON.stringify(listed)).not.toContain(KEY);
+
+    const meta = await store.getRefMeta("loop_connector:cred_slack");
+    expect(meta?.updatedAt).toMatch(/^\d{4}-/);
+    expect(await store.getRefMeta("missing")).toBeUndefined();
+
+    const raw = readFileSync(join(dir, "secrets.json"), "utf8");
+    expect(raw).not.toContain(KEY);
+    expect(JSON.parse(raw).meta["loop_connector:cred_slack"].updatedAt).toBe(
+      meta?.updatedAt,
+    );
+  });
 });

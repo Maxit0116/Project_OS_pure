@@ -1733,9 +1733,34 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("deleteSecret", ref);
   }
 
+  listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    return this.invoke("listLoopConnectorCredentials");
+  }
 
+  setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    return this.invoke("setLoopConnectorCredential", credentialRefId, secret);
+  }
 
-
+  deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    return this.invoke("deleteLoopConnectorCredential", credentialRefId);
+  }
 
   consumeFallbackNotice(projectId: string): Promise<string | undefined> {
     return this.invoke("consumeFallbackNotice", projectId);

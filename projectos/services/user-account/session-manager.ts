@@ -10,12 +10,14 @@ import {
 import { ProjectOSError } from "../../errors.js";
 import {
   createGoogleAuthRef,
+  createGoogleRefreshTokenRef,
   type SecretStore,
 } from "../../persistence/secret-store.js";
 import type { GitHubAuthSessionManager } from "../github-auth/session-manager.js";
 import { resolveGoogleOAuthConfig } from "./config.js";
 import {
   fetchGoogleUserInfo,
+  refreshGoogleAccessToken,
   runGoogleLoopbackOAuth,
 } from "./google-oauth-loopback.js";
 import { createPkcePair } from "./pkce.js";
@@ -26,6 +28,9 @@ import {
   writeGoogleAccountProfile,
   writeUserAccountSession,
 } from "./profile-store.js";
+
+/** Refresh slightly before expiry to avoid edge races. */
+const ACCESS_TOKEN_EXPIRY_SKEW_MS = 60_000;
 
 export interface UserAccountSessionManagerOptions {
   secretStore: SecretStore;
@@ -79,6 +84,99 @@ export class UserAccountSessionManager {
     return Boolean(profile && hasToken);
   }
 
+  private accessTokenExpired(expiresAt: string | undefined): boolean {
+    if (!expiresAt) return false;
+    const ms = Date.parse(expiresAt);
+    if (!Number.isFinite(ms)) return false;
+    return Date.now() >= ms - ACCESS_TOKEN_EXPIRY_SKEW_MS;
+  }
+
+  private computeExpiresAt(expiresIn?: number): string | undefined {
+    if (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0) {
+      return undefined;
+    }
+    return new Date(Date.now() + expiresIn * 1000).toISOString();
+  }
+
+  /**
+   * Ensure a usable Google access token is in the secret store.
+   * Auto-refreshes when expired; clears the Google session when refresh is revoked.
+   */
+  async ensureValidGoogleAccessToken(): Promise<string | undefined> {
+    if (this.mockMode) {
+      const mock = await this.secretStore.get(createGoogleAuthRef());
+      return mock;
+    }
+
+    const profile = readGoogleAccountProfile(this.userDataPath);
+    if (!profile) return undefined;
+
+    const accessToken = await this.secretStore.get(createGoogleAuthRef());
+    if (!accessToken) return undefined;
+
+    if (!this.accessTokenExpired(profile.accessTokenExpiresAt)) {
+      return accessToken;
+    }
+
+    const refreshToken = await this.secretStore.get(createGoogleRefreshTokenRef());
+    if (!refreshToken) {
+      // Expired access token with no refresh token → force re-auth.
+      await this.clearGoogleSecretsAndProfile();
+      return undefined;
+    }
+
+    const config = resolveGoogleOAuthConfig();
+    if (!config.configured) {
+      await this.clearGoogleSecretsAndProfile();
+      return undefined;
+    }
+
+    try {
+      const refreshed = await refreshGoogleAccessToken({
+        clientId: config.clientId,
+        ...(config.clientSecret ? { clientSecret: config.clientSecret } : {}),
+        refreshToken,
+        fetchImpl: this.fetchImpl,
+      });
+      await this.secretStore.set(createGoogleAuthRef(), refreshed.accessToken);
+      if (refreshed.refreshToken) {
+        await this.secretStore.set(
+          createGoogleRefreshTokenRef(),
+          refreshed.refreshToken,
+        );
+      }
+      const expiresAt = this.computeExpiresAt(refreshed.expiresIn);
+      writeGoogleAccountProfile(this.userDataPath, {
+        ...profile,
+        ...(expiresAt ? { accessTokenExpiresAt: expiresAt } : {}),
+      });
+      return refreshed.accessToken;
+    } catch (error) {
+      const code =
+        error instanceof Error
+          ? (error as Error & { code?: string }).code
+          : undefined;
+      if (code === "invalid_grant" || code === "invalid_token") {
+        await this.clearGoogleSecretsAndProfile();
+        return undefined;
+      }
+      // Transient refresh failures: keep the session; caller may retry.
+      return accessToken;
+    }
+  }
+
+  private async clearGoogleSecretsAndProfile(): Promise<void> {
+    await this.secretStore.delete(createGoogleAuthRef()).catch(() => undefined);
+    await this.secretStore
+      .delete(createGoogleRefreshTokenRef())
+      .catch(() => undefined);
+    deleteGoogleAccountProfile(this.userDataPath);
+    const session = readUserAccountSession(this.userDataPath);
+    if (session?.activeProvider === "google") {
+      writeUserAccountSession(this.userDataPath, { activeProvider: null });
+    }
+  }
+
   /**
    * Migrate: existing GitHub-only installs get product account = GitHub
    * until the user explicitly signs out or switches.
@@ -103,9 +201,9 @@ export class UserAccountSessionManager {
     const googleOAuthConfigured = this.googleConfigured();
 
     if (active === "google") {
+      const accessToken = await this.ensureValidGoogleAccessToken();
       const profile = readGoogleAccountProfile(this.userDataPath);
-      const hasToken = await this.secretStore.has(createGoogleAuthRef());
-      if (profile && hasToken) {
+      if (profile && accessToken) {
         const displayName = profile.name?.trim() || profile.email;
         const login = profile.email.split("@")[0] || profile.email;
         return UserAccountStatusSchema.parse({
@@ -265,12 +363,20 @@ export class UserAccountSessionManager {
       });
       const user = await fetchGoogleUserInfo(tokens.accessToken, this.fetchImpl);
       await this.secretStore.set(createGoogleAuthRef(), tokens.accessToken);
+      if (tokens.refreshToken) {
+        await this.secretStore.set(
+          createGoogleRefreshTokenRef(),
+          tokens.refreshToken,
+        );
+      }
+      const expiresAt = this.computeExpiresAt(tokens.expiresIn);
       writeGoogleAccountProfile(this.userDataPath, {
         subject: user.subject,
         email: user.email,
         name: user.name,
         avatarUrl: user.avatarUrl,
         connectedAt: new Date().toISOString(),
+        ...(expiresAt ? { accessTokenExpiresAt: expiresAt } : {}),
       });
       writeUserAccountSession(this.userDataPath, { activeProvider: "google" });
     } catch (error) {
@@ -307,8 +413,7 @@ export class UserAccountSessionManager {
     const active = session?.activeProvider ?? null;
 
     if (active === "google" || (await this.hasGoogleSession())) {
-      await this.secretStore.delete(createGoogleAuthRef()).catch(() => undefined);
-      deleteGoogleAccountProfile(this.userDataPath);
+      await this.clearGoogleSecretsAndProfile();
     }
 
     if (active === "github") {

@@ -1,13 +1,20 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import type { SecretStore } from "./secret-store.js";
+import type { SecretRefMeta, SecretStore } from "./secret-store.js";
+
+interface SecretRefMetaPayload {
+  /** ISO timestamp of the last successful set (never a secret value). */
+  updatedAt: string;
+}
 
 interface SecretFilePayload {
   /** Plain text, used only when no cipher is available (and read once from older files to migrate them). */
   secrets: Record<string, string>;
   /** Base64 ciphertext per reference, made by the cipher (on macOS a key held in the Keychain). */
   encrypted?: Record<string, string>;
+  /** Non-secret presence metadata keyed by the same refs as secrets/encrypted. */
+  meta?: Record<string, SecretRefMetaPayload>;
 }
 
 /**
@@ -71,6 +78,7 @@ export class FileSecretStore implements SecretStore {
   private readonly readOnly: boolean;
   private readonly cipher: SecretCipher | undefined;
   private cache: Record<string, string> | null = null;
+  private metaCache: Record<string, SecretRefMetaPayload> | null = null;
   /**
    * Ciphertext that could not be decrypted (the Keychain refused, or the key changed). It is kept in
    * the file, not dropped, so a later start that may decrypt it still finds it; setting the same
@@ -142,6 +150,13 @@ export class FileSecretStore implements SecretStore {
     return ref in (parsed.secrets ?? {}) || ref in (parsed.encrypted ?? {});
   }
 
+  private loadMeta(): Record<string, SecretRefMetaPayload> {
+    if (this.metaCache) return this.metaCache;
+    const parsed = this.readPayload();
+    this.metaCache = { ...(parsed?.meta ?? {}) };
+    return this.metaCache;
+  }
+
   private loadCache(): Record<string, string> {
     if (this.cache) {
       return this.cache;
@@ -149,6 +164,7 @@ export class FileSecretStore implements SecretStore {
     const parsed = this.readPayload();
     if (!parsed) {
       this.cache = {};
+      this.metaCache = {};
       return this.cache;
     }
     const cache: Record<string, string> = { ...(parsed.secrets ?? {}) };
@@ -161,6 +177,7 @@ export class FileSecretStore implements SecretStore {
       }
     }
     this.cache = cache;
+    this.metaCache = { ...(parsed.meta ?? {}) };
     // A file written in plain text by an earlier build is encrypted as soon as it is read.
     // Skip migration writes in read-only reuse so isolates cannot mutate shared credentials.
     if (
@@ -186,16 +203,30 @@ export class FileSecretStore implements SecretStore {
       throw new SecretStoreReadOnlyError("persist");
     }
     const secrets = this.loadCache();
+    const meta = this.loadMeta();
+    // Drop meta for refs that no longer exist in plaintext or undecryptable ciphertext.
+    const liveRefs = new Set([
+      ...Object.keys(secrets),
+      ...Object.keys(this.undecryptable),
+    ]);
+    for (const ref of Object.keys(meta)) {
+      if (!liveRefs.has(ref)) delete meta[ref];
+    }
+    const metaPayload =
+      Object.keys(meta).length > 0 ? { meta: { ...meta } } : {};
     let payload: SecretFilePayload;
     if (this.cipherAvailable()) {
       const encrypted: Record<string, string> = { ...this.undecryptable };
       for (const [ref, value] of Object.entries(secrets)) encrypted[ref] = this.cipher!.encrypt(value);
-      payload = { secrets: {}, encrypted };
+      payload = { secrets: {}, encrypted, ...metaPayload };
     } else {
       // No cipher (tests, or a system without a keychain): plain text, readable by this account only.
       payload = {
         secrets,
-        ...(Object.keys(this.undecryptable).length > 0 ? { encrypted: { ...this.undecryptable } } : {}),
+        ...(Object.keys(this.undecryptable).length > 0
+          ? { encrypted: { ...this.undecryptable } }
+          : {}),
+        ...metaPayload,
       };
     }
     // `mode` applies only when the file is created; the chmod also tightens a file an older build made.
@@ -208,6 +239,7 @@ export class FileSecretStore implements SecretStore {
       throw new SecretStoreReadOnlyError("set");
     }
     this.loadCache()[ref] = value;
+    this.loadMeta()[ref] = { updatedAt: new Date().toISOString() };
     delete this.undecryptable[ref];
     this.persist();
   }
@@ -222,12 +254,35 @@ export class FileSecretStore implements SecretStore {
       throw new SecretStoreReadOnlyError("delete");
     }
     delete this.loadCache()[ref];
+    delete this.loadMeta()[ref];
     delete this.undecryptable[ref];
     this.persist();
   }
 
   async has(ref: string): Promise<boolean> {
-    if (this.cache) return ref in this.cache;
+    if (this.cache) return ref in this.cache || ref in this.undecryptable;
     return this.storedRef(ref);
+  }
+
+  /**
+   * List stored refs without decrypting. Presence-only — never returns secret values.
+   */
+  async listRefs(prefix?: string): Promise<string[]> {
+    const parsed = this.readPayload();
+    if (!parsed) return [];
+    const refs = new Set([
+      ...Object.keys(parsed.secrets ?? {}),
+      ...Object.keys(parsed.encrypted ?? {}),
+    ]);
+    const list = [...refs];
+    if (!prefix) return list.sort();
+    return list.filter((ref) => ref.startsWith(prefix)).sort();
+  }
+
+  async getRefMeta(ref: string): Promise<SecretRefMeta | undefined> {
+    if (!(await this.has(ref))) return undefined;
+    const fromCache = this.metaCache?.[ref] ?? this.readPayload()?.meta?.[ref];
+    if (fromCache?.updatedAt) return { updatedAt: fromCache.updatedAt };
+    return undefined;
   }
 }
