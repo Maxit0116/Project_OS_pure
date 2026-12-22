@@ -9,8 +9,8 @@ import {
   buildChatDirectory,
   channelById,
   installedAgents,
+  listPeople,
   SELF_PERSON_ID,
-  MOCK_PEOPLE,
 } from '../../notifications/collaborationDirectory'
 import type {
   ChatMessage,
@@ -767,7 +767,7 @@ export default function CollaborationChatPanel() {
             </div>
             <p className={styles.modalSection}>{ts('notificationCenter.chat.pickHumans')}</p>
             <div className={styles.memberPicker}>
-              {MOCK_PEOPLE.filter((person) => !person.isSelf && !person.isAgent).map((person) => (
+              {listPeople().filter((person) => !person.isSelf && !person.isAgent).map((person) => (
                 <label key={person.id} className={styles.memberPick}>
                   <Checkbox
                     checked={squadMembers.includes(person.id)}

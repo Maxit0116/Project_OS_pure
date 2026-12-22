@@ -1776,7 +1776,39 @@ async function loadWorkspaceIntoStore(
   ])
   const features = null
   const featuresLayout = null
-  const teamSnapshot = null
+  let teamSnapshot = null as Awaited<ReturnType<ProjectOSApi['getTeamSnapshot']>> | null
+  try {
+    teamSnapshot = await client.getTeamSnapshot(project.projectId)
+  } catch {
+    teamSnapshot = null
+  }
+  try {
+    const directory = await client.getCollaborationDirectory(project.projectId)
+    const { hydrateCollaborationDirectory } = await import(
+      '../notifications/collaborationDirectory'
+    )
+    hydrateCollaborationDirectory({
+      people: directory.people.map((person) => ({
+        id: person.id,
+        displayName: person.displayName,
+        roleTags: person.roleTags ?? [],
+        departmentId: person.departmentId,
+        managerId: person.managerId,
+        githubLogin: person.githubLogin,
+        isSelf: person.isSelf,
+        isAgent: person.isAgent,
+      })),
+      agents: directory.agents,
+      departments: directory.departments,
+      repos: directory.repos,
+      channels: directory.channels,
+      selfPersonId: directory.selfPersonId,
+    })
+    const { useCollaborationChatStore } = await import('./collaborationChatStore')
+    await useCollaborationChatStore.getState().hydrateFromWorkspace()
+  } catch {
+    /* directory / chat hydrate is best-effort */
+  }
   let settings: ProjectOSSettings | null = null
   try {
     settings = await client.getSettings(project.projectId)
@@ -8952,51 +8984,223 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   refreshTeamSnapshot: async () => {
-    /* team API removed in pure workbench */
+    const { client, project } = get()
+    if (!project) return
+    set({ teamLoading: true })
+    try {
+      const teamSnapshot = await client.getTeamSnapshot(project.projectId)
+      set({ teamSnapshot, teamLoading: false })
+      try {
+        const directory = await client.getCollaborationDirectory(project.projectId)
+        const { hydrateCollaborationDirectory } = await import(
+          '../notifications/collaborationDirectory'
+        )
+        hydrateCollaborationDirectory({
+          people: directory.people.map((person) => ({
+            id: person.id,
+            displayName: person.displayName,
+            roleTags: person.roleTags ?? [],
+            departmentId: person.departmentId,
+            managerId: person.managerId,
+            githubLogin: person.githubLogin,
+            isSelf: person.isSelf,
+            isAgent: person.isAgent,
+          })),
+          agents: directory.agents,
+          departments: directory.departments,
+          repos: directory.repos,
+          channels: directory.channels,
+          selfPersonId: directory.selfPersonId,
+        })
+      } catch {
+        /* directory hydrate is best-effort */
+      }
+    } catch (err) {
+      set({
+        teamLoading: false,
+        error: errorMessage(err, 'Failed to load team snapshot'),
+      })
+    }
   },
 
-  setActivePerson: async (_personId) => {
-    /* team API removed in pure workbench */
+  setActivePerson: async (personId) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const teamSnapshot = await client.setActiveTeamPerson(project.projectId, personId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to set active person'),
+      })
+    }
   },
 
   claimSelectedNode: async () => {
-    /* team API removed in pure workbench */
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.claimNode(project.projectId, nodeId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to claim node'),
+      })
+    }
   },
 
   completeSelectedFeature: async () => {
-    /* team API removed in pure workbench */
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.completeFeature(project.projectId, nodeId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to complete feature'),
+      })
+    }
   },
 
   submitSelectedAcceptance: async () => {
-    /* team API removed in pure workbench */
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.submitAcceptance(project.projectId, nodeId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to submit acceptance'),
+      })
+    }
   },
 
-  resolveSelectedAcceptance: async (_action, _reviewerNote, _acceptWithGap) => {
-    /* team API removed in pure workbench */
+  resolveSelectedAcceptance: async (action, reviewerNote, acceptWithGap) => {
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.resolveAcceptance(project.projectId, {
+        nodeId,
+        action,
+        reviewerNote,
+        acceptWithGap,
+      })
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to resolve acceptance'),
+      })
+    }
   },
 
-  endWork: async (_input = {}) => {
-    set({ endWorkModalOpen: false })
+  endWork: async (input = {}) => {
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project) {
+      set({ endWorkModalOpen: false })
+      return
+    }
+    const nodeId = selectedNodeId
+      ? serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+      : undefined
+    try {
+      const teamSnapshot = await client.endWork(project.projectId, {
+        ...input,
+        ...(nodeId ? { nodeId } : {}),
+      })
+      set({ teamSnapshot, endWorkModalOpen: false })
+    } catch (err) {
+      set({ endWorkModalOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to end work'),
+      })
+    }
   },
 
-  continueHandoff: async (_handoffId, _confirmOverwrite) => {
-    /* team API removed in pure workbench */
+  continueHandoff: async (handoffId, confirmOverwrite) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const result = await client.continueHandoff(
+        project.projectId,
+        handoffId,
+        confirmOverwrite,
+      )
+      if (result.kind === 'needs_overwrite_confirm') {
+        set({
+          teamSnapshot: result.snapshot,
+          handoffOverwriteHandoffId: result.handoffId,
+        })
+        return
+      }
+      set({
+        teamSnapshot: result.snapshot,
+        handoffOverwriteHandoffId: null,
+      })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to continue handoff'),
+      })
+    }
   },
 
   confirmHandoffOverwrite: async () => {
+    const handoffId = get().handoffOverwriteHandoffId
     set({ handoffOverwriteHandoffId: null })
+    if (!handoffId) return
+    await get().continueHandoff(handoffId, true)
   },
 
   dismissHandoffOverwrite: () => set({ handoffOverwriteHandoffId: null }),
 
   markSelectedNodePlanned: async () => {
-    /* team API removed in pure workbench */
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.markNodePlanned(project.projectId, nodeId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to mark node planned'),
+      })
+    }
   },
 
   createQuickIdea: async (input: CreateIdeaInput) => {
     const raw = typeof input === 'string' ? input.trim() : input.rawText.trim()
     if (!raw) return
-    set({ ideaModalOpen: false })
+    const { client, project } = get()
+    if (!project) {
+      set({ ideaModalOpen: false })
+      return
+    }
+    try {
+      const teamSnapshot = await client.createQuickIdea(project.projectId, input)
+      set({ teamSnapshot, ideaModalOpen: false })
+    } catch (err) {
+      set({ ideaModalOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to create idea'),
+      })
+    }
   },
 
   setIdeaModalOpen: (open) => set({ ideaModalOpen: open }),
@@ -9270,28 +9474,110 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({ publishBriefConfirm: false })
   },
 
-  upsertRosterPerson: async (_input) => {
-    set({ rosterModalOpen: false })
+  upsertRosterPerson: async (input) => {
+    const { client, project } = get()
+    if (!project) {
+      set({ rosterModalOpen: false })
+      return
+    }
+    try {
+      const teamSnapshot = await client.upsertRosterPerson(project.projectId, input)
+      set({ teamSnapshot, rosterModalOpen: false })
+      await get().refreshTeamSnapshot()
+    } catch (err) {
+      set({ rosterModalOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to update roster'),
+      })
+    }
   },
 
-  saveDecision: async (_input) => {
-    set({ decisionModalOpen: false })
+  saveDecision: async (input) => {
+    const { client, project } = get()
+    if (!project) {
+      set({ decisionModalOpen: false })
+      return
+    }
+    try {
+      const teamSnapshot = await client.saveDecision(project.projectId, input)
+      set({ teamSnapshot, decisionModalOpen: false })
+    } catch (err) {
+      set({ decisionModalOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to save decision'),
+      })
+    }
   },
 
-  patchDecision: async (_input) => {
-    /* team API removed in pure workbench */
+  patchDecision: async (input) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const teamSnapshot = await client.updateDecision(project.projectId, input)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to update decision'),
+      })
+    }
   },
 
-  removeDecision: async (_decisionId) => {
-    /* team API removed in pure workbench */
+  removeDecision: async (decisionId) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const teamSnapshot = await client.deleteDecision(project.projectId, decisionId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to remove decision'),
+      })
+    }
   },
 
-  importTranscript: async (_title, _text) => {
-    /* team API removed in pure workbench */
+  importTranscript: async (title, text) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const result = await client.importMeetingNotes(project.projectId, title, text)
+      set({
+        teamSnapshot: result.snapshot,
+        meetingDraft: result.meetingDraft,
+        meetingImportOpen: true,
+      })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to import meeting notes'),
+      })
+    }
   },
 
-  applyMeetingDraft: async (_acceptDecisionIds, _acceptNodeTempRefs) => {
-    set({ meetingDraft: null, meetingImportOpen: false })
+  applyMeetingDraft: async (acceptDecisionIds, acceptNodeTempRefs) => {
+    const { client, project, meetingDraft } = get()
+    if (!project || !meetingDraft) {
+      set({ meetingDraft: null, meetingImportOpen: false })
+      return
+    }
+    try {
+      const teamSnapshot = await client.applyMeetingDraft(
+        project.projectId,
+        meetingDraft.id,
+        acceptDecisionIds,
+        acceptNodeTempRefs,
+      )
+      set({ teamSnapshot, meetingDraft: null, meetingImportOpen: false })
+    } catch (err) {
+      set({ meetingDraft: null, meetingImportOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to apply meeting draft'),
+      })
+    }
   },
 
   setChatAnchor: (anchor) => set({ chatAnchor: anchor }),

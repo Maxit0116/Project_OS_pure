@@ -189,6 +189,20 @@ import type {
   RunChatBoardDigestResult,
   TeamBoardDocument,
 } from "./team-board.js";
+import type {
+  CollaborationAgentTurnRequest,
+  CollaborationAgentTurnResult,
+  CollaborationChatDocument,
+  CollaborationDirectory,
+  ContinueHandoffResult,
+  CreateDecisionInput,
+  CreateIdeaInput,
+  EndWorkInput,
+  ImportMeetingNotesResult,
+  TeamSnapshot,
+  UpdateDecisionInput,
+  UpsertTeamPersonInput,
+} from "./team-cooperation.js";
 import type { LabLaunchProfile, LabStateDocument } from "./product-lab.js";
 import type {
   AnswerFirstPrinciplesRequest,
@@ -1613,5 +1627,70 @@ export interface ProjectOSApi {
     projectId: string,
     request: RunChatBoardDigestRequest,
   ): Promise<RunChatBoardDigestResult>;
+  /** Local Team Cooperation — workspace-persisted roster / claims / handoffs / decisions. */
+  getTeamSnapshot(projectId: string): Promise<TeamSnapshot>;
+  setActiveTeamPerson(projectId: string, personId: string): Promise<TeamSnapshot>;
+  upsertRosterPerson(
+    projectId: string,
+    input: UpsertTeamPersonInput,
+  ): Promise<TeamSnapshot>;
+  removeRosterPerson(projectId: string, personId: string): Promise<TeamSnapshot>;
+  claimNode(
+    projectId: string,
+    nodeId: string,
+    personId?: string,
+  ): Promise<TeamSnapshot>;
+  markNodePlanned(projectId: string, nodeId: string): Promise<TeamSnapshot>;
+  completeFeature(projectId: string, nodeId: string): Promise<TeamSnapshot>;
+  submitAcceptance(projectId: string, nodeId: string): Promise<TeamSnapshot>;
+  resolveAcceptance(
+    projectId: string,
+    input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ): Promise<TeamSnapshot>;
+  endWork(projectId: string, input?: EndWorkInput): Promise<TeamSnapshot>;
+  continueHandoff(
+    projectId: string,
+    handoffId: string,
+    confirmOverwrite?: boolean,
+  ): Promise<ContinueHandoffResult>;
+  saveDecision(
+    projectId: string,
+    input: CreateDecisionInput,
+  ): Promise<TeamSnapshot>;
+  updateDecision(
+    projectId: string,
+    input: UpdateDecisionInput,
+  ): Promise<TeamSnapshot>;
+  deleteDecision(projectId: string, decisionId: string): Promise<TeamSnapshot>;
+  createQuickIdea(
+    projectId: string,
+    input: CreateIdeaInput,
+  ): Promise<TeamSnapshot>;
+  importMeetingNotes(
+    projectId: string,
+    title: string,
+    text: string,
+  ): Promise<ImportMeetingNotesResult>;
+  applyMeetingDraft(
+    projectId: string,
+    meetingId: string,
+    acceptDecisionIds: string[],
+    acceptNodeTempRefs: string[],
+  ): Promise<TeamSnapshot>;
+  getCollaborationDirectory(projectId: string): Promise<CollaborationDirectory>;
+  getCollaborationChat(projectId: string): Promise<CollaborationChatDocument>;
+  saveCollaborationChat(
+    projectId: string,
+    document: CollaborationChatDocument,
+  ): Promise<CollaborationChatDocument>;
+  runCollaborationAgentTurn(
+    request: CollaborationAgentTurnRequest,
+  ): Promise<CollaborationAgentTurnResult>;
   transcribeAudio(request: TranscribeAudioRequest): Promise<TranscribeAudioResult>;
 }

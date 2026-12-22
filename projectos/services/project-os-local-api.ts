@@ -12362,6 +12362,17 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return root;
   }
 
+  /** Resolve a filesystem root for Local Team Cooperation (mock workspaces use tmp). */
+  private teamCooperationWorkspaceRoot(
+    workspaceRoot: string,
+    projectId: string,
+  ): string {
+    if (!workspaceRoot.startsWith("mock://")) return workspaceRoot;
+    const root = join(tmpdir(), "projectos-mock-team", projectId);
+    mkdirSync(join(root, ".projectos", "team"), { recursive: true });
+    return root;
+  }
+
   private async loadReminderCommitmentsMarkdown(
     workspaceRoot: string,
   ): Promise<string> {
@@ -12817,6 +12828,320 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     });
     const saved = writeTeamBoard(root, result.document);
     return { ...result, document: saved };
+  }
+
+  async getTeamSnapshot(
+    projectId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getTeamSnapshot } = await import("./team-cooperation/index.js");
+    return getTeamSnapshot(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      projectId,
+    );
+  }
+
+  async setActiveTeamPerson(
+    projectId: string,
+    personId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { setActivePerson } = await import("./team-cooperation/index.js");
+    return setActivePerson(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      personId,
+      projectId,
+    );
+  }
+
+  async upsertRosterPerson(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").UpsertTeamPersonInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { upsertRosterPerson } = await import("./team-cooperation/index.js");
+    return upsertRosterPerson(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async removeRosterPerson(
+    projectId: string,
+    personId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { removeRosterPerson } = await import("./team-cooperation/index.js");
+    return removeRosterPerson(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      personId,
+      projectId,
+    );
+  }
+
+  async claimNode(
+    projectId: string,
+    nodeId: string,
+    personId?: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { claimNode } = await import("./team-cooperation/index.js");
+    return claimNode(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      nodeId,
+      personId,
+      projectId,
+    );
+  }
+
+  async markNodePlanned(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { markNodePlanned } = await import("./team-cooperation/index.js");
+    return markNodePlanned(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      nodeId,
+      projectId,
+    );
+  }
+
+  async completeFeature(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { completeFeature } = await import("./team-cooperation/index.js");
+    return completeFeature(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      nodeId,
+      projectId,
+    );
+  }
+
+  async submitAcceptance(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { submitAcceptance } = await import("./team-cooperation/index.js");
+    return submitAcceptance(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      nodeId,
+      projectId,
+    );
+  }
+
+  async resolveAcceptance(
+    projectId: string,
+    input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { resolveAcceptance } = await import("./team-cooperation/index.js");
+    return resolveAcceptance(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async endWork(
+    projectId: string,
+    input?: import("../contracts/team-cooperation.js").EndWorkInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { endWork } = await import("./team-cooperation/index.js");
+    return endWork(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input ?? {},
+      projectId,
+    );
+  }
+
+  async continueHandoff(
+    projectId: string,
+    handoffId: string,
+    confirmOverwrite?: boolean,
+  ): Promise<import("../contracts/team-cooperation.js").ContinueHandoffResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { continueHandoff } = await import("./team-cooperation/index.js");
+    return continueHandoff(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      handoffId,
+      confirmOverwrite ?? false,
+      projectId,
+    );
+  }
+
+  async saveDecision(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").CreateDecisionInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { saveDecision } = await import("./team-cooperation/index.js");
+    return saveDecision(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async updateDecision(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").UpdateDecisionInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { updateDecision } = await import("./team-cooperation/index.js");
+    return updateDecision(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async deleteDecision(
+    projectId: string,
+    decisionId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { deleteDecision } = await import("./team-cooperation/index.js");
+    return deleteDecision(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      decisionId,
+      projectId,
+    );
+  }
+
+  async createQuickIdea(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").CreateIdeaInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { createQuickIdea } = await import("./team-cooperation/index.js");
+    return createQuickIdea(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async importMeetingNotes(
+    projectId: string,
+    title: string,
+    text: string,
+  ): Promise<import("../contracts/team-cooperation.js").ImportMeetingNotesResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { importMeetingNotes } = await import("./team-cooperation/index.js");
+    return importMeetingNotes(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      title,
+      text,
+      projectId,
+    );
+  }
+
+  async applyMeetingDraft(
+    projectId: string,
+    meetingId: string,
+    acceptDecisionIds: string[],
+    acceptNodeTempRefs: string[],
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { applyMeetingDraft } = await import("./team-cooperation/index.js");
+    return applyMeetingDraft(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      meetingId,
+      acceptDecisionIds,
+      acceptNodeTempRefs,
+      projectId,
+    );
+  }
+
+  async getCollaborationDirectory(
+    projectId: string,
+  ): Promise<import("../contracts/team-cooperation.js").CollaborationDirectory> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const team = await import("./team-cooperation/index.js");
+    const root = this.teamCooperationWorkspaceRoot(
+      workspace.workspaceRoot,
+      projectId,
+    );
+    const snapshot = team.getTeamSnapshot(root, projectId);
+    const workforce = listWorkforceAgentsOnDisk(workspace.projectOSRoot);
+    const agents = workforce.map((definition) => ({
+      id: definition.definitionId,
+      displayName: definition.config.displayName,
+      roleLabel: definition.config.roleLabel ?? definition.config.role ?? "Agent",
+      departmentId: "workforce",
+      departmentLabel: "Workforce",
+      responsibilities: definition.config.instructions?.slice(0, 400) ?? "",
+      boundaries: definition.config.permissionNotes ?? "",
+      capabilities: (definition.config.skillIds ?? []).join(" · "),
+      taskTypes: definition.config.roleLabel ?? "General",
+      installed: true,
+    }));
+    const repoKey =
+      workspace.workspaceRoot.startsWith("mock://")
+        ? "workspace"
+        : workspace.workspaceRoot.split(/[/\\]/).filter(Boolean).at(-1) ??
+          "workspace";
+    return team.buildCollaborationDirectory({ snapshot, agents, repoKey });
+  }
+
+  async getCollaborationChat(
+    projectId: string,
+  ): Promise<import("../contracts/team-cooperation.js").CollaborationChatDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getCollaborationChat } = await import("./team-cooperation/index.js");
+    return getCollaborationChat(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+    );
+  }
+
+  async saveCollaborationChat(
+    projectId: string,
+    document: import("../contracts/team-cooperation.js").CollaborationChatDocument,
+  ): Promise<import("../contracts/team-cooperation.js").CollaborationChatDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { saveCollaborationChat } = await import("./team-cooperation/index.js");
+    return saveCollaborationChat(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      document,
+    );
+  }
+
+  async runCollaborationAgentTurn(
+    request: import("../contracts/team-cooperation.js").CollaborationAgentTurnRequest,
+  ): Promise<import("../contracts/team-cooperation.js").CollaborationAgentTurnResult> {
+    const { CollaborationAgentTurnRequestSchema } = await import(
+      "../contracts/team-cooperation.js"
+    );
+    const parsed = CollaborationAgentTurnRequestSchema.parse(request);
+    this.requireLoadedWorkspace(parsed.projectId);
+    const { runCollaborationAgentTurn } = await import(
+      "./team-cooperation/index.js"
+    );
+    return runCollaborationAgentTurn({
+      request: parsed,
+      ask: async (question) => {
+        const answer = await this.askAgent({
+          projectId: parsed.projectId,
+          scope: { kind: "global" },
+          question,
+          language: { mode: "auto" },
+          exploration: { maxRounds: 1 },
+        });
+        return { answer: answer.answer, id: answer.id };
+      },
+    });
   }
 
   async applyMapWorkGroupMutation(

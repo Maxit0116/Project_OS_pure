@@ -20,6 +20,38 @@ describe('teamBoardStore', () => {
       settingsOpen: false,
       pendingDrawerOpen: false,
     })
+    const now = Date.now()
+    useCollaborationChatStore.setState({
+      mode: 'chat',
+      lens: 'repo',
+      threads: [
+        {
+          id: 'channel:ch_web_general',
+          kind: 'channel',
+          title: '#general',
+          channelId: 'ch_web_general',
+          repoKey: 'acme/app-web',
+          memberIds: ['person_me', 'person_alice', 'person_bob'],
+          unread: 0,
+          updatedAt: now,
+        },
+      ],
+      messages: [
+        {
+          id: 'seed_blocker',
+          threadId: 'channel:ch_web_general',
+          authorId: 'person_alice',
+          body: 'Critical blocker: login handoff is blocked on the session cookie shape in production.',
+          createdAt: now - 60_000,
+          kind: 'text',
+        },
+      ],
+      tasks: [],
+      profiles: {},
+      activeThreadId: null,
+      unreadMarkers: {},
+      typing: {},
+    })
   })
 
   it('runs manual digest, edits candidate, respects hideExcerpts, publishes and archives card', async () => {
