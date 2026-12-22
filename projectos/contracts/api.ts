@@ -215,6 +215,30 @@ export interface Disposable {
   dispose(): void;
 }
 
+/** Offline queue auto-settle summary (Loops recover banner / Recover panel). */
+export type LoopOfflineAutoSettleSummary = {
+  settledCount: number;
+  pendingCount: number;
+  failedOrConflictCount: number;
+  items: Array<{
+    kind: "offline_event" | "connector_op";
+    status: "settled" | "pending" | "failed" | "conflict";
+    id: string;
+    loopId: string;
+    instanceId?: string;
+    nodeId?: string;
+    vendorId?: string;
+    capabilityId?: string;
+    eventId?: string;
+    eventType?: string;
+    message?: string;
+    retryable: boolean;
+  }>;
+  silentSuccess: boolean;
+  completedAt: string;
+  trigger: "startup" | "reopen" | "manual";
+};
+
 export interface ProjectOSApi {
   openSampleWorkspace(): Promise<ProjectOSProject>;
   openWorkspace(path: string): Promise<ProjectOSProject>;
@@ -1268,6 +1292,25 @@ export interface ProjectOSApi {
     message: string;
     pendingRemaining: number;
   }>;
+  /**
+   * Startup/reopen/manual recover+settle of offline Loop events + pending
+   * connector ops. UI stays silent when summary.silentSuccess; otherwise show
+   * a non-blocking bar with per-item retry/skip.
+   */
+  recoverAndSettleLoopOfflineQueue?(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<LoopOfflineAutoSettleSummary>;
+  /** Last auto-settle summary for banners / Recover panel focus. */
+  getLastLoopOfflineAutoSettleSummary?(
+    projectId: string,
+  ): Promise<LoopOfflineAutoSettleSummary | null>;
   restoreLoopInstanceFromCheckpoint(
     projectId: string,
     loopId: string,

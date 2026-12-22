@@ -2196,6 +2196,29 @@ export class IpcTransport implements ApiTransport {
     );
   }
 
+  recoverAndSettleLoopOfflineQueue(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary> {
+    return this.invoke(
+      "recoverAndSettleLoopOfflineQueue",
+      projectId,
+      options ?? {},
+    );
+  }
+
+  getLastLoopOfflineAutoSettleSummary(
+    projectId: string,
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary | null> {
+    return this.invoke("getLastLoopOfflineAutoSettleSummary", projectId);
+  }
+
   restoreLoopInstanceFromCheckpoint(
     projectId: string,
     loopId: string,

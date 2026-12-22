@@ -1827,6 +1827,26 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.settleLoopConnectorOp(projectId, loopId, instanceId);
   }
 
+  recoverAndSettleLoopOfflineQueue(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ) {
+    return this.transport.recoverAndSettleLoopOfflineQueue!(
+      projectId,
+      options ?? {},
+    );
+  }
+
+  getLastLoopOfflineAutoSettleSummary(projectId: string) {
+    return this.transport.getLastLoopOfflineAutoSettleSummary!(projectId);
+  }
+
   restoreLoopInstanceFromCheckpoint(
     projectId: string,
     loopId: string,

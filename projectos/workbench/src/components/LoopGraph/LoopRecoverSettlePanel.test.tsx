@@ -77,6 +77,38 @@ describe('LoopRecoverSettlePanelView', () => {
     ).toBe(true)
   })
 
+  it('renders auto-settle attention items with retry and skip', () => {
+    const html = renderToStaticMarkup(
+      <LoopRecoverSettlePanelView
+        offlineEventQueue={[]}
+        pendingConnectorOps={[]}
+        connectorSettleResults={{}}
+        recoverBusy={false}
+        onRefresh={noop}
+        onDrain={noop}
+        onSettle={noop}
+        attentionItems={[
+          {
+            kind: 'offline_event',
+            status: 'failed',
+            id: 'dedupe_fail',
+            loopId: 'loop_1',
+            eventType: 'loop.schedule.fire',
+            message: 'active instance',
+            retryable: true,
+          },
+        ]}
+        onRetryAttentionItem={noop}
+        onSkipAttentionItem={noop}
+      />,
+    )
+    expect(html).toContain('data-loop-recover-auto-settle-attention')
+    expect(html).toContain('data-loop-recover-attention-item')
+    expect(html).toContain('data-loop-recover-attention-retry')
+    expect(html).toContain('data-loop-recover-attention-skip')
+    expect(html).toContain('dedupe_fail')
+  })
+
   it('renders a not-live badge for a contract-tested connector op', () => {
     const html = renderToStaticMarkup(
       <LoopRecoverSettlePanelView

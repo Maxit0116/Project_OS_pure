@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useI18n } from '../../i18n'
 import { useLoopGraphStore } from '../../state/loopGraphStore'
+import type { LoopOfflineAutoSettleSummary } from '../../../../contracts/api'
 import styles from './LoopRecoverSettlePanel.module.css'
 
 export type ConnectorOp = {
@@ -56,6 +57,8 @@ export function queueStatusTone(
   return 'pending'
 }
 
+export type AutoSettleAttentionItem = LoopOfflineAutoSettleSummary['items'][number]
+
 export type LoopRecoverSettlePanelViewProps = {
   offlineEventQueue: QueueEntry[]
   pendingConnectorOps: ConnectorOp[]
@@ -64,6 +67,10 @@ export type LoopRecoverSettlePanelViewProps = {
   onRefresh: () => void
   onDrain: () => void
   onSettle: (instanceId: string) => void
+  /** Failed/conflict/pending items from startup auto-settle (focus + retry/skip). */
+  attentionItems?: AutoSettleAttentionItem[]
+  onRetryAttentionItem?: (itemId: string) => void
+  onSkipAttentionItem?: (itemId: string) => void
 }
 
 /**
@@ -78,6 +85,9 @@ export function LoopRecoverSettlePanelView({
   onRefresh,
   onDrain,
   onSettle,
+  attentionItems = [],
+  onRetryAttentionItem,
+  onSkipAttentionItem,
 }: LoopRecoverSettlePanelViewProps) {
   const { ts } = useI18n()
   const queuedCount = countQueuedEvents(offlineEventQueue)
@@ -99,6 +109,77 @@ export function LoopRecoverSettlePanelView({
       <p className={styles.loopbackNote} data-loop-recover-loopback-note="">
         {ts('chat.loopGraph.recover.loopbackNote')}
       </p>
+
+      {attentionItems.length > 0 ? (
+        <div
+          className={styles.block}
+          data-loop-recover-auto-settle-attention=""
+        >
+          <div className={styles.blockHeader}>
+            <span className={styles.blockTitle}>
+              {ts('chat.loopGraph.recover.autoSettleAttentionTitle')}
+            </span>
+            <span className={styles.count}>{attentionItems.length}</span>
+          </div>
+          <ul className={styles.list}>
+            {attentionItems.map((item) => (
+              <li
+                key={item.id}
+                className={styles.row}
+                data-loop-recover-attention-item=""
+                data-attention-status={item.status}
+                data-attention-id={item.id}
+              >
+                <span
+                  className={`${styles.dot} ${
+                    styles[
+                      `tone_${
+                        item.status === 'failed' || item.status === 'conflict'
+                          ? 'blocked'
+                          : 'pending'
+                      }`
+                    ]
+                  }`}
+                  aria-hidden
+                />
+                <span className={styles.rowId}>
+                  {item.kind === 'connector_op'
+                    ? `${item.vendorId ?? 'connector'} · ${item.capabilityId ?? item.id}`
+                    : (item.eventType ?? item.id)}
+                </span>
+                <span className={styles.rowStatus}>{item.status}</span>
+                {item.message ? (
+                  <span className={styles.rowError}>{item.message}</span>
+                ) : null}
+                <span className={styles.attentionActions}>
+                  {onRetryAttentionItem && item.retryable !== false ? (
+                    <button
+                      type="button"
+                      className={styles.ghostAction}
+                      disabled={recoverBusy}
+                      onClick={() => onRetryAttentionItem(item.id)}
+                      data-loop-recover-attention-retry=""
+                    >
+                      {ts('chat.loopGraph.recover.retry')}
+                    </button>
+                  ) : null}
+                  {onSkipAttentionItem ? (
+                    <button
+                      type="button"
+                      className={styles.ghostAction}
+                      disabled={recoverBusy}
+                      onClick={() => onSkipAttentionItem(item.id)}
+                      data-loop-recover-attention-skip=""
+                    >
+                      {ts('chat.loopGraph.recover.skip')}
+                    </button>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <div className={styles.block} data-loop-recover-queue="">
         <div className={styles.blockHeader}>
@@ -235,10 +316,23 @@ export default function LoopRecoverSettlePanel() {
   const refreshRecoverState = useLoopGraphStore((s) => s.refreshRecoverState)
   const drainOfflineQueue = useLoopGraphStore((s) => s.drainOfflineQueue)
   const settleConnectorOp = useLoopGraphStore((s) => s.settleConnectorOp)
+  const summary = useLoopGraphStore((s) => s.offlineAutoSettleSummary)
+  const focusIds = useLoopGraphStore((s) => s.recoverSettleFocusItemIds)
+  const retryItem = useLoopGraphStore((s) => s.retryOfflineAutoSettleItem)
+  const skipItem = useLoopGraphStore((s) => s.skipOfflineAutoSettleItem)
 
   useEffect(() => {
     void refreshRecoverState()
   }, [refreshRecoverState, activeLoopId, documentStamp])
+
+  const attentionItems = (summary?.items ?? []).filter((item) => {
+    if (focusIds.length > 0) return focusIds.includes(item.id)
+    return (
+      item.status === 'failed' ||
+      item.status === 'conflict' ||
+      item.status === 'pending'
+    )
+  })
 
   return (
     <LoopRecoverSettlePanelView
@@ -249,6 +343,9 @@ export default function LoopRecoverSettlePanel() {
       onRefresh={() => void refreshRecoverState()}
       onDrain={() => void drainOfflineQueue()}
       onSettle={(instanceId) => void settleConnectorOp(instanceId)}
+      attentionItems={attentionItems}
+      onRetryAttentionItem={(itemId) => void retryItem(itemId)}
+      onSkipAttentionItem={(itemId) => void skipItem(itemId)}
     />
   )
 }

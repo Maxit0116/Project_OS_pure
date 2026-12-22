@@ -1542,6 +1542,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         projectId,
         reopen ? "reopen" : "startup",
       );
+      // Background schedule runner: catch up missed due schedules on open, then
+      // tick all armed Loops without requiring the Loops overlay to be open.
+      this.startLoopScheduleRunner(projectId);
     }
 
     // TTFT: return heuristic/bootstrap graph immediately; AI scan upgrades in background.
@@ -9213,6 +9216,20 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
   >();
 
+  /**
+   * Background Loops schedule runners (one interval per loaded project).
+   * Started on workspace open; cleared on reopen/shutdown so ticks stop cleanly.
+   */
+  private readonly loopScheduleTimersByProjectId = new Map<
+    string,
+    ReturnType<typeof setInterval>
+  >();
+  /** In-flight schedule tick promises — avoid overlapping ticks per project. */
+  private readonly loopScheduleTickInflightByProjectId = new Map<
+    string,
+    Promise<void>
+  >();
+
   /** Test/loopback: inject SaaS connector HTTP transport (no live OAuth). */
   replaceLoopConnectorTransportForTests(
     transport:
@@ -10391,6 +10408,129 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return { document: settled, fired: result.fired };
   }
 
+  /**
+   * Fire due schedules across every loop in the workspace (background tick /
+   * startup catch-up). Returns per-loop fired schedule ids.
+   */
+  async fireDueLoopSchedulesForWorkspace(
+    projectId: string,
+    nowMs?: number,
+  ): Promise<{
+    firedByLoopId: Record<string, string[]>;
+    firedCount: number;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { fireDueLoopSchedulesForWorkspace } = await import(
+      "./loop-schedule-service.js"
+    );
+    const result = fireDueLoopSchedulesForWorkspace(
+      workspace.workspaceRoot,
+      (loopId) => {
+        const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+        const spec = doc?.approvedSpecs[doc.approvedSpecs.length - 1];
+        return {
+          projectId,
+          requirePreflight: true,
+          materials: [],
+          execution: this.loopExecutionHooks(workspace, undefined, {
+            allowConcurrentLoopRuns: spec?.parallelMode === "multi_run",
+          }),
+        };
+      },
+      nowMs ?? Date.now(),
+    );
+    for (const loopId of Object.keys(result.firedByLoopId)) {
+      const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+      if (doc) {
+        await this.settleLoopRuns(workspace, loopId, doc);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Start (or restart) the background Loops schedule runner for a project.
+   * Immediate catch-up tick, then a recurring interval. Vitest-gated like
+   * offline auto-settle unless PROJECTOS_LOOP_SCHEDULE_RUNNER=1.
+   */
+  private startLoopScheduleRunner(projectId: string): void {
+    this.stopLoopScheduleRunner(projectId);
+    const vitest = Boolean(process.env.VITEST);
+    const forced = process.env.PROJECTOS_LOOP_SCHEDULE_RUNNER === "1";
+    const disabled = process.env.PROJECTOS_LOOP_SCHEDULE_RUNNER === "0";
+    if (disabled || (vitest && !forced)) {
+      return;
+    }
+    const tick = () => {
+      if (this.loopScheduleTickInflightByProjectId.has(projectId)) return;
+      if (!this.workspacesByProjectId.has(projectId)) {
+        this.stopLoopScheduleRunner(projectId);
+        return;
+      }
+      const promise = this.fireDueLoopSchedulesForWorkspace(projectId)
+        .then(() => undefined)
+        .catch((error) => {
+          console.warn(
+            "[projectos] loop schedule runner tick failed",
+            error,
+          );
+        })
+        .finally(() => {
+          this.loopScheduleTickInflightByProjectId.delete(projectId);
+        });
+      this.loopScheduleTickInflightByProjectId.set(projectId, promise);
+    };
+    // Startup catch-up for missed due schedules (non-blocking).
+    if (typeof setImmediate === "function") {
+      setImmediate(tick);
+    } else {
+      void Promise.resolve().then(tick);
+    }
+    const timer = setInterval(tick, 5_000);
+    this.loopScheduleTimersByProjectId.set(projectId, timer);
+  }
+
+  /** Stop the background schedule runner for a project (reopen / shutdown). */
+  private stopLoopScheduleRunner(projectId: string): void {
+    const timer = this.loopScheduleTimersByProjectId.get(projectId);
+    if (timer !== undefined) {
+      clearInterval(timer);
+      this.loopScheduleTimersByProjectId.delete(projectId);
+    }
+    this.loopScheduleTickInflightByProjectId.delete(projectId);
+  }
+
+  /**
+   * Test helper: start the schedule runner even under Vitest (bypasses env gate).
+   * Returns a dispose fn that stops the timer.
+   */
+  startLoopScheduleRunnerForTests(
+    projectId: string,
+    options?: { intervalMs?: number },
+  ): () => void {
+    this.stopLoopScheduleRunner(projectId);
+    this.requireLoadedWorkspace(projectId);
+    const intervalMs = options?.intervalMs ?? 5_000;
+    const tick = () => {
+      if (this.loopScheduleTickInflightByProjectId.has(projectId)) return;
+      if (!this.workspacesByProjectId.has(projectId)) {
+        this.stopLoopScheduleRunner(projectId);
+        return;
+      }
+      const promise = this.fireDueLoopSchedulesForWorkspace(projectId)
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          this.loopScheduleTickInflightByProjectId.delete(projectId);
+        });
+      this.loopScheduleTickInflightByProjectId.set(projectId, promise);
+    };
+    tick();
+    const timer = setInterval(tick, intervalMs);
+    this.loopScheduleTimersByProjectId.set(projectId, timer);
+    return () => this.stopLoopScheduleRunner(projectId);
+  }
+
   async startLoopInstanceWithParams(
     projectId: string,
     loopId: string,
@@ -10711,6 +10851,28 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   > {
     this.requireLoadedWorkspace(projectId);
     return this.loopOfflineAutoSettleByProjectId.get(projectId) ?? null;
+  }
+
+  /**
+   * Mark one auto-settle attention item as skipped in the stored summary
+   * (UI Retry/Skip). Does not drop durable queue entries — drain/settle remain.
+   */
+  async skipLoopOfflineAutoSettleItem(
+    projectId: string,
+    itemId: string,
+  ): Promise<
+    | import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+    | null
+  > {
+    this.requireLoadedWorkspace(projectId);
+    const current = this.loopOfflineAutoSettleByProjectId.get(projectId);
+    if (!current) return null;
+    const { skipLoopOfflineAutoSettleItem } = await import(
+      "./loop-offline-queue-auto-settle.js"
+    );
+    const next = skipLoopOfflineAutoSettleItem(current, itemId);
+    this.loopOfflineAutoSettleByProjectId.set(projectId, next);
+    return next;
   }
 
   /**
@@ -12244,6 +12406,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
 
 
   private clearProjectExecutionState(projectId: string): void {
+    this.stopLoopScheduleRunner(projectId);
     for (const [runId, registeredRun] of this.registeredRunsByRunId.entries()) {
       if (registeredRun.run.projectId === projectId) {
         this.registeredRunsByRunId.delete(runId);

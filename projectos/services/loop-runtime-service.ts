@@ -70,8 +70,8 @@ import {
   invokeOfflineConnector,
 } from "./loop-connector-offline.js";
 import {
-  assertNodeCredentialAllowed,
-  assertNodeHighRiskHitl,
+  assertNodeActionAcl,
+  assertNodeBudgetAllowed,
 } from "./loop-node-acl.js";
 import {
   assertCodeDigestComplete,
@@ -1522,32 +1522,33 @@ function stepActionNode(
           ? (node as { credentialRefId?: string }).credentialRefId
           : undefined;
 
-    const freezeCred = assertNodeCredentialAllowed({
-      binding: next.runBinding,
-      nodeId: node.id,
-      credentialRefId,
-    });
-    if (!freezeCred.ok) {
-      return failNode(doc, next, node.id, freezeCred.reason, { spec });
-    }
-
     const vendorMeta = getConnectorVendor(
       arch.actionIntegration as LoopConnectorVendorId,
     );
     const capabilityMeta = vendorMeta?.capabilities.find(
       (item) => item.id === capabilityId,
     );
-    if (capabilityMeta) {
-      const hitlGate = assertNodeHighRiskHitl({
-        binding: next.runBinding,
-        nodeId: node.id,
-        risk: capabilityMeta.risk,
-        ...(vendorMeta?.highRiskDefaultOff !== undefined
-          ? { vendorHighRiskDefaultOff: vendorMeta.highRiskDefaultOff }
-          : {}),
-        hasLiveHitlApproval: hasApproval,
-      });
-      if (!hitlGate.ok) {
+    const expectedDigest =
+      next.pendingApprovalBinding?.runApprovalContextDigest;
+    const actionAcl = assertNodeActionAcl({
+      binding: next.runBinding,
+      nodeId: node.id,
+      credentialRefId,
+      ...(capabilityMeta
+        ? {
+            risk: capabilityMeta.risk,
+            ...(vendorMeta?.highRiskDefaultOff !== undefined
+              ? { vendorHighRiskDefaultOff: vendorMeta.highRiskDefaultOff }
+              : {}),
+            hasLiveHitlApproval: hasApproval,
+          }
+        : {}),
+      ...(expectedDigest
+        ? { expectedApprovalContextDigest: expectedDigest }
+        : {}),
+    });
+    if (!actionAcl.ok) {
+      if (actionAcl.code === "hitl_required") {
         next = pushEvent(
           {
             ...next,
@@ -1558,11 +1559,40 @@ function stepActionNode(
           {
             type: "awaiting_hitl",
             nodeId: node.id,
-            message: hitlGate.reason,
+            message: actionAcl.reason,
           },
         );
         return replaceInstance(doc, next);
       }
+      return failNode(
+        doc,
+        next,
+        node.id,
+        `[${actionAcl.code}] ${actionAcl.reason}`,
+        { spec },
+      );
+    }
+
+    const budgetGate = assertNodeBudgetAllowed({
+      binding: next.runBinding,
+      usage: {
+        rounds: next.round,
+        retries: Object.values(next.attemptCounts).reduce(
+          (sum, n) => sum + n,
+          0,
+        ),
+        agentCalls: next.budgetUsage?.agentCalls ?? 0,
+        agentCallDepth: next.budgetUsage?.agentCallDepth ?? 0,
+      },
+    });
+    if (!budgetGate.ok) {
+      return failNode(
+        doc,
+        next,
+        node.id,
+        `[${budgetGate.code}] ${budgetGate.reason}`,
+        { spec },
+      );
     }
 
     if (execution?.executeConnectorOperation) {
@@ -2506,6 +2536,31 @@ function stepImplementNode(
     if (!budget.ok) {
       return failNode(doc, next, node.id, budget.reason, { spec });
     }
+    // Unified node ACL budget (frozen RunBinding ceilings) — fail closed with
+    // structured denial codes for UI / audit.
+    const nextAgentCalls = (next.budgetUsage?.agentCalls ?? 0) + 1;
+    const nextAgentDepth = (next.budgetUsage?.agentCallDepth ?? 0) + 1;
+    const aclBudget = assertNodeBudgetAllowed({
+      binding: next.runBinding,
+      usage: {
+        rounds: next.round,
+        retries: Object.values(next.attemptCounts).reduce(
+          (sum, n) => sum + n,
+          0,
+        ),
+        agentCalls: nextAgentCalls,
+        agentCallDepth: nextAgentDepth,
+      },
+    });
+    if (!aclBudget.ok) {
+      return failNode(
+        doc,
+        next,
+        node.id,
+        `[${aclBudget.code}] ${aclBudget.reason}`,
+        { spec },
+      );
+    }
     if (node.workGroupId) {
       const wgBudget = assertWorkGroupAgentCallBudget(next, node.workGroupId);
       if (!wgBudget.ok) {
@@ -3139,6 +3194,27 @@ function stepVerifyNode(
     // Frozen budget at start wins over live Spec edits (consumption, not serialize-only).
     const frozenMaxRounds = working.runBinding?.budget?.maxRounds;
     const maxRounds = frozenMaxRounds ?? spec.stopPolicy.maxRounds;
+    const roundBudgetAcl = assertNodeBudgetAllowed({
+      binding: working.runBinding,
+      usage: {
+        rounds: round,
+        retries: Object.values({
+          ...working.attemptCounts,
+          [fb.to]: attempts,
+        }).reduce((sum, n) => sum + n, 0),
+        agentCalls: working.budgetUsage?.agentCalls ?? 0,
+        agentCallDepth: working.budgetUsage?.agentCallDepth ?? 0,
+      },
+    });
+    if (!roundBudgetAcl.ok) {
+      return failNode(
+        doc,
+        working,
+        nodeId,
+        `[${roundBudgetAcl.code}] ${roundBudgetAcl.reason}`,
+        { spec },
+      );
+    }
     if (round > maxRounds || attempts > max) {
       const next = pushEvent(
         {
@@ -3430,6 +3506,16 @@ export function startLoopInstance(
   // Production starts: incomplete content digests must fail closed (not path-hash masquerade).
   if (runBinding && options.requirePreflight === true) {
     assertCodeDigestComplete(runBinding);
+  }
+  // Frozen budget must be present and not already exceeded at start (fail-closed).
+  if (runBinding) {
+    const budgetAtStart = assertNodeBudgetAllowed({
+      binding: runBinding,
+      usage: { rounds: 0, retries: 0, agentCalls: 0, agentCallDepth: 0 },
+    });
+    if (!budgetAtStart.ok) {
+      throw new Error(`[${budgetAtStart.code}] ${budgetAtStart.reason}`);
+    }
   }
 
   let instance: LoopInstance = {

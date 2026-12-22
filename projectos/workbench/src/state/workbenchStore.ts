@@ -1839,6 +1839,8 @@ async function loadWorkspaceIntoStore(
         await useDiagnosticsStore.getState().init(workspaceRoot)
         const { useProductLabStore } = await import('./productLabStore')
         void useProductLabStore.getState().loadForWorkspace()
+        // Loops offline auto-settle summary (silent on success; bar on failure).
+        void useLoopGraphStore.getState().hydrateOfflineAutoSettleSummary()
       } catch (err) {
         console.error('[workbench] post-ready workspace hydrate failed', err)
       }
