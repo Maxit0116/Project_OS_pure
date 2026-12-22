@@ -115,21 +115,27 @@ jobs:
   desktop-typecheck:
     name: desktop typecheck
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: projectos/desktop
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: projectos/desktop/package-lock.json
+          cache-dependency-path: |
+            projectos/package-lock.json
+            projectos/desktop/package-lock.json
+      # desktop tsconfig includes ../contracts, ../services, etc., which resolve
+      # zod/types from projectos/node_modules (same pattern as workbench typecheck).
+      - name: Install projectos (contracts / services deps)
+        working-directory: projectos
+        run: npm ci
       # postinstall expects node-pty prebuilds for the host platform (mac-first).
       # Typecheck only needs TypeScript + type packages — skip native scripts.
       - name: Install desktop (ignore native postinstall)
+        working-directory: projectos/desktop
         run: npm ci --ignore-scripts
       - name: Typecheck
+        working-directory: projectos/desktop
         run: npm run typecheck
 
   desktop-tests:
