@@ -247,6 +247,7 @@ function toWorkbenchChatMessage(
     ...(message.notice ? { notice: message.notice } : {}),
     ...(message.attachments ? { attachments: message.attachments } : {}),
     ...(message.invokedSkillId ? { invokedSkillId: message.invokedSkillId } : {}),
+    ...(message.source ? { source: message.source } : {}),
     ...(message.explorationTrace ? { explorationTrace: message.explorationTrace } : {}),
     ...(message.retrievalSummary ? { retrievalSummary: message.retrievalSummary } : {}),
     ...(message.diagramRefs?.length

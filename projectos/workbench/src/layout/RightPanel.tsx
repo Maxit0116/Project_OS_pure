@@ -1,3 +1,4 @@
+import MemoIdeaDropSurface from '../components/ReminderGraph/MemoIdeaDropSurface'
 import { type AnimationEvent, useEffect, useState, useRef } from 'react'
 import { resolveClientMode } from '../data/clientMode'
 import ChatHistoryActions from '../components/ChatHistory/ChatHistoryActions'
@@ -70,6 +71,7 @@ export default function RightPanel({
         data-tour="chat-panel"
         onAnimationEnd={shellMotion ? undefined : onMotionEnd}
       >
+        <MemoIdeaDropSurface />
         {rightPanelTab === 'chat' ? (
           <div
             ref={setNavHost}

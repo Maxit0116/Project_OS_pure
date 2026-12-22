@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { useCallback, useMemo, useState } from 'react'
+import { ChevronLeft, ChevronRight, Lightbulb } from 'lucide-react'
+import type { ReminderMemo, ReminderMemoStatus } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import {
   datesWithReminderLoad,
@@ -7,8 +8,100 @@ import {
   shiftMonth,
   useReminderGraphStore,
 } from '../../state/reminderGraphStore'
+import { memoHasThread, openMemoInDeepTalk } from '../../state/reminderMemoIdea'
+import { useMemoIdeaDragStore } from '../../state/memoIdeaDragStore'
+import { useWorkbenchStore } from '../../state/workbenchStore'
 import Checkbox from '../ui/Checkbox'
+import { useMemoIdeaDrag } from './useMemoIdeaDrag'
 import styles from './ReminderSidebar.module.css'
+
+/** Statuses worth a badge — `raw` / absent is the plain, untouched state. */
+const STATUS_BADGE: Partial<Record<ReminderMemoStatus, string>> = {
+  exploring: styles.memoStatusExploring,
+  specced: styles.memoStatusSpecced,
+  building: styles.memoStatusBuilding,
+  shipped: styles.memoStatusShipped,
+}
+
+interface MemoRowProps {
+  memo: ReminderMemo
+  busy: boolean
+  onToggleDone: (done: boolean) => void
+  onPromote: () => void
+  onDelete: () => void
+  onExplore: (memoId: string) => void
+}
+
+/** Read live during a drag: DeepTalk handles one turn at a time. */
+const isDeepTalkBusy = () => useWorkbenchStore.getState().firstPrinciplesBusy
+
+function MemoRow({ memo, busy, onToggleDone, onPromote, onDelete, onExplore }: MemoRowProps) {
+  const { ts } = useI18n()
+  const hasThread = memoHasThread(memo)
+  // A finished idea can't start a new discussion, but one that has a thread can be revisited.
+  const canExplore = !busy && (!memo.done || hasThread)
+  const { onPointerDown } = useMemoIdeaDrag({
+    memoId: memo.id,
+    text: memo.text,
+    disabled: !canExplore,
+    isBlocked: isDeepTalkBusy,
+    onDrop: onExplore,
+  })
+  const carried = useMemoIdeaDragStore((st) => st.memoId === memo.id)
+  const arming = useMemoIdeaDragStore((st) => st.armingMemoId === memo.id)
+  const status = memo.status ?? 'raw'
+  const badgeClass = STATUS_BADGE[status]
+
+  return (
+    <li
+      className={`${styles.memoItem} ${memo.done ? styles.memoItemDone : ''} ${
+        canExplore ? styles.memoItemDraggable : ''
+      } ${arming ? styles.memoItemArming : ''} ${carried ? styles.memoItemCarried : ''}`}
+      onPointerDown={onPointerDown}
+    >
+      <Checkbox
+        className={styles.memoCheck}
+        checked={memo.done}
+        disabled={busy}
+        aria-label={ts('chat.reminderGraph.memoToggleDone')}
+        onCheckedChange={onToggleDone}
+      />
+      <div className={styles.memoBody}>
+        <p className={styles.memoText}>{memo.text}</p>
+        {badgeClass ? (
+          <span className={`${styles.memoStatus} ${badgeClass}`}>
+            {ts(`chat.reminderGraph.memoIdea.status.${status}`)}
+          </span>
+        ) : null}
+      </div>
+      <div className={styles.memoActions}>
+        <button
+          type="button"
+          className={`${styles.memoAction} ${styles.memoActionIdea}`}
+          disabled={!canExplore}
+          title={ts('chat.reminderGraph.memoIdea.exploreTitle')}
+          onClick={() => onExplore(memo.id)}
+        >
+          <Lightbulb size={10} aria-hidden />
+          {hasThread
+            ? ts('chat.reminderGraph.memoIdea.resume')
+            : ts('chat.reminderGraph.memoIdea.explore')}
+        </button>
+        <button
+          type="button"
+          className={styles.memoAction}
+          disabled={busy || memo.done}
+          onClick={onPromote}
+        >
+          {ts('chat.reminderGraph.memoPromote')}
+        </button>
+        <button type="button" className={styles.memoAction} disabled={busy} onClick={onDelete}>
+          {ts('chat.reminderGraph.memoDelete')}
+        </button>
+      </div>
+    </li>
+  )
+}
 
 const WEEKDAY_KEYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const
 
@@ -70,6 +163,10 @@ export default function ReminderCalendarSidebar() {
     void upsertMemo({ text }).then(() => setDraft(''))
   }
 
+  const handleExplore = useCallback((memoId: string) => {
+    void openMemoInDeepTalk(memoId)
+  }, [])
+
   return (
     <aside className={styles.sidebar} aria-label={ts('chat.reminderGraph.sidebar')}>
       <div className={styles.calendar}>
@@ -127,6 +224,9 @@ export default function ReminderCalendarSidebar() {
         <div className={styles.memoHeader}>
           <h3 className={styles.memoTitle}>{ts('chat.reminderGraph.memoTitle')}</h3>
         </div>
+        {memos.length > 0 ? (
+          <p className={styles.memoHint}>{ts('chat.reminderGraph.memoIdea.dragHint')}</p>
+        ) : null}
         <div className={styles.memoForm}>
           <input
             className={styles.memoInput}
@@ -156,39 +256,17 @@ export default function ReminderCalendarSidebar() {
         ) : (
           <ul className={styles.memoList}>
             {memos.map((memo) => (
-              <li
+              <MemoRow
                 key={memo.id}
-                className={`${styles.memoItem} ${memo.done ? styles.memoItemDone : ''}`}
-              >
-                <Checkbox
-                  className={styles.memoCheck}
-                  checked={memo.done}
-                  disabled={busy}
-                  aria-label={ts('chat.reminderGraph.memoToggleDone')}
-                  onCheckedChange={(done) =>
-                    void upsertMemo({ id: memo.id, text: memo.text, done })
-                  }
-                />
-                <p className={styles.memoText}>{memo.text}</p>
-                <div className={styles.memoActions}>
-                  <button
-                    type="button"
-                    className={styles.memoAction}
-                    disabled={busy || memo.done}
-                    onClick={() => void promoteMemo(memo.id)}
-                  >
-                    {ts('chat.reminderGraph.memoPromote')}
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.memoAction}
-                    disabled={busy}
-                    onClick={() => void deleteMemo(memo.id)}
-                  >
-                    {ts('chat.reminderGraph.memoDelete')}
-                  </button>
-                </div>
-              </li>
+                memo={memo}
+                busy={busy}
+                onToggleDone={(done) =>
+                  void upsertMemo({ id: memo.id, text: memo.text, done })
+                }
+                onPromote={() => void promoteMemo(memo.id)}
+                onDelete={() => void deleteMemo(memo.id)}
+                onExplore={handleExplore}
+              />
             ))}
           </ul>
         )}

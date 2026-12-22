@@ -2,6 +2,7 @@ import type {
   AskSubMode,
   FirstPrinciplesAnswerKind,
   FirstPrinciplesHandoffTarget,
+  FirstPrinciplesOrigin,
   FirstPrinciplesSession,
   FirstPrinciplesThesis,
 } from '@contracts/index'
@@ -44,11 +45,13 @@ export function startFirstPrinciplesSession(input: {
   projectId: string
   vision: string
   chatSessionId?: string | null
+  origin?: FirstPrinciplesOrigin
 }): FirstPrinciplesSession {
   return createFirstPrinciplesSession({
     projectId: input.projectId,
     vision: input.vision,
     ...(input.chatSessionId ? { chatSessionId: input.chatSessionId } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
   })
 }
 
@@ -84,6 +87,7 @@ export function pivotFirstPrinciplesSession(
     projectId: session.projectId,
     vision: session.rawVision,
     ...(session.chatSessionId ? { chatSessionId: session.chatSessionId } : {}),
+    ...(session.origin ? { origin: session.origin } : {}),
   })
   return {
     ...restarted,
@@ -143,7 +147,13 @@ export function assistantReflectMessage(
       ? getStoreMessage(locale, 'firstPrinciples.thesis.intro')
       : getStoreMessage(locale, 'firstPrinciples.started'))
   const question = session.activeQuestion?.question
-  const content = question ? `${reflect}\n\n**${question}**` : reflect
+  const body = question ? `${reflect}\n\n**${question}**` : reflect
+  // First turn of an inbox idea: say where it came from and what DeepTalk will do with it.
+  const isFirstTurn = session.turnCount === 0 && session.status === 'layer_active'
+  const content =
+    session.origin?.kind === 'reminder_memo' && isFirstTurn
+      ? `${getStoreMessage(locale, 'firstPrinciples.fromMemoIntro')}\n\n${body}`
+      : body
   return {
     id: msgId(),
     role: 'assistant',

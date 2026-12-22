@@ -15,6 +15,8 @@ export const WorkforceAgentDraftSchema = z
     skillIds: z.array(z.string().min(1).max(120)).max(64).default([]),
     mcpServerIds: z.array(z.string().min(1).max(80)).max(64).default([]),
     defaultAssetPackIds: z.array(z.string().min(1).max(120)).max(20).optional(),
+    /** Domain Playbook ids carried by this specialist. */
+    playbookIds: z.array(z.string().min(1).max(64)).max(8).optional(),
     permissionNotes: z.string().max(2000).optional(),
   })
   .strict();

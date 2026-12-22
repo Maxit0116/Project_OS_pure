@@ -18,6 +18,7 @@ import { architectureFileNodeId } from '../components/FunctionMap/architectureVi
 import { canSubmitAgentPrompt, useWorkbenchStore } from './workbenchStore'
 import { useNotificationCenterStore } from './notificationCenterStore'
 import { useProductLabStore } from './productLabStore'
+import { useDiagramAutonomyStore } from './diagramAutonomyStore'
 
 const mockClient = new MockProjectOSApiClient()
 useWorkbenchStore.setState({ client: mockClient })
@@ -321,6 +322,35 @@ describe('agent conversation routing', () => {
       status: 'complete',
       scope: { kind: 'global' },
     })
+  })
+
+  it('does not offer the agent the diagram tool once agent diagrams are switched off', async () => {
+    const askAgent = vi.fn(async (request: AgentAskRequest) => ({
+      id: 'answer-no-diagram',
+      projectId: request.projectId,
+      scope: request.scope,
+      answer: 'No picture needed.',
+      backend: 'model' as const,
+      modelProfileId: 'model-1',
+      contextBundleHash: `sha256:${'a'.repeat(64)}`,
+      contextSummary: {
+        files: [],
+        synopsisPresent: true,
+        childrenCoverage: { totalCount: 0, includedCount: 0, omittedCount: 0 },
+        bundleHash: `sha256:${'a'.repeat(64)}`,
+      },
+      responseLanguage: { tag: 'en', source: 'detected' as const, validation: 'passed' as const },
+      createdAt: '2026-07-18T00:00:00.000Z',
+    }))
+    setReadyScope({ askAgent } as unknown as ProjectOSApi)
+    useDiagramAutonomyStore.getState().setEnabled(false)
+    try {
+      await useWorkbenchStore.getState().sendPrompt('What is this project?')
+    } finally {
+      useDiagramAutonomyStore.getState().setEnabled(true)
+    }
+    expect(askAgent).toHaveBeenCalledOnce()
+    expect(askAgent.mock.calls[0]![0]).not.toHaveProperty('diagramTool')
   })
 
   it('tracks Ask in Agent Flow without mutating run events or current work', async () => {

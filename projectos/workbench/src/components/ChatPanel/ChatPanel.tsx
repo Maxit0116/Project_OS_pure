@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { GitBranch, History } from 'lucide-react'
+import { GitBranch, History, Lightbulb } from 'lucide-react'
 import { CustomModeIcon } from './customModeIcons'
 import { canSubmitAgentPrompt, useWorkbenchStore } from '../../state/workbenchStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -11,6 +11,7 @@ import PendingChangesDrawer from '../PendingChangesDrawer/PendingChangesDrawer'
 import { useI18n } from '../../i18n'
 import { modelProfileLabel } from '@contracts/index'
 import PromptRefinementCard from './PromptRefinementCard'
+import SpecialistPanel from './SpecialistPanel'
 import RoutingConfirmCard from './RoutingConfirmCard'
 import RequestIntentCard from './RequestIntentCard'
 import PlanReviewCard from './PlanReviewCard'
@@ -178,6 +179,8 @@ export default function ChatPanel() {
   const askSubMode = useWorkbenchStore((s) => s.askSubMode)
   const pendingFirstPrinciples = useWorkbenchStore((s) => s.pendingFirstPrinciples)
   const firstPrinciplesBusy = useWorkbenchStore((s) => s.firstPrinciplesBusy)
+  // First DeepTalk turn is being generated (no layer card yet).
+  const firstPrinciplesStarting = firstPrinciplesBusy && !pendingFirstPrinciples && chatMode === 'deeptalk'
   const answerFirstPrinciplesQuestion = useWorkbenchStore((s) => s.answerFirstPrinciplesQuestion)
   const confirmFirstPrinciplesThesis = useWorkbenchStore((s) => s.confirmFirstPrinciplesThesis)
   const resolveFirstPrinciplesConflict = useWorkbenchStore((s) => s.resolveFirstPrinciplesConflict)
@@ -355,7 +358,7 @@ export default function ChatPanel() {
     if (pendingConfirmRevealRef.current) return
     if (performance.now() < suppressBottomScrollUntilRef.current) return
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-  }, [messages, pendingRefinement, pendingIntent, pendingPlan, debugSession, refineLoading])
+  }, [messages, pendingRefinement, pendingIntent, pendingPlan, debugSession, refineLoading, firstPrinciplesStarting])
 
   useEffect(() => {
     if (!pendingRevealMessageId) return
@@ -607,6 +610,17 @@ export default function ChatPanel() {
               {...(canAnchor ? { 'data-message-id': msg.id } : {})}
             >
               <div className={styles.messageBody}>
+                {msg.role === 'user' && msg.source?.kind === 'reminder_memo' ? (
+                  <button
+                    type="button"
+                    className={styles.sourceChip}
+                    title={ts('chat.reminderGraph.memoIdea.sourceOpen')}
+                    onClick={() => useChatSessionStore.getState().setReminderGraphOpen(true)}
+                  >
+                    <Lightbulb size={11} aria-hidden />
+                    {ts('chat.reminderGraph.memoIdea.sourceChip')}
+                  </button>
+                ) : null}
                 {msg.role === 'user' && (attachments.length || msg.invokedSkillId) ? (
                   <AttachmentChips
                     attachments={attachments}
@@ -690,6 +704,7 @@ export default function ChatPanel() {
             onRevise={reviseRequestIntent}
           />
         )}
+        {chatMode === 'change' ? <SpecialistPanel /> : null}
         {chatMode === 'change' && pendingRefinement && !pendingIntent && !refinementConfirmed && (
           <PromptRefinementCard
             refinement={pendingRefinement}
@@ -936,6 +951,14 @@ export default function ChatPanel() {
             variant="pill"
             state="composing"
             label={ts('chat.refining')}
+          />
+        )}
+        {firstPrinciplesStarting && (
+          <AgentActivityIndicator
+            className={styles.refiningStatus}
+            variant="pill"
+            state="composing"
+            label={ts('firstPrinciples.startingLabel')}
           />
         )}
         </div>

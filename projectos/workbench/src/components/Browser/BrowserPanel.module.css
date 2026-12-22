@@ -384,12 +384,35 @@
   border: none;
 }
 
+.htmlDocStage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--tech-bg-canvas, var(--color-bg-base));
+}
+
+/* Frames are stacked so an incoming doc can load/paint beneath the outgoing one. */
 .htmlDocFrame {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
   display: block;
   width: 100%;
   height: 100%;
   border: none;
+  /* Docs without their own body background rely on this to stay readable. */
   background: #fff;
+}
+
+.htmlDocFrameFront {
+  z-index: 1;
+}
+
+/* Still loading: keep it rendering (so load/paint fire) but never show its blank backdrop. */
+.htmlDocFramePending {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .overlay {

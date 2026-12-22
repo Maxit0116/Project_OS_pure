@@ -337,3 +337,11 @@ select,
   }
 }
 
+
+/* Reminder memo → AI Chat drag: no text selection, grabbing cursor everywhere. */
+html[data-memo-idea-dragging],
+html[data-memo-idea-dragging] * {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing !important;
+}

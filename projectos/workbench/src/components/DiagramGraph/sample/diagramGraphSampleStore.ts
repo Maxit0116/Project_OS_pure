@@ -9,6 +9,11 @@ import {
   type DiagramVisualTypeHint,
 } from '@contracts/index'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
+import { useWorkbenchStore } from '../../../state/workbenchStore'
+import {
+  clearSampleSessions,
+  registerSampleSessions,
+} from '../../../state/sampleSessionRegistry'
 import {
   useDiagramGraphStore,
   type DiagramPreviewEntry,
@@ -20,6 +25,17 @@ import {
   type DiagramGraphSampleScenario,
   type DiagramGraphSampleSnapshot,
 } from './diagramGraphSampleData'
+import {
+  buildDiagramSampleSessions,
+  diagramSampleSessionId,
+  isDiagramSampleSessionId,
+  type DiagramSampleSessionKind,
+} from './diagramSampleLinks'
+
+interface EnableOptions {
+  /** Default true. `false` loads the diagrams only (used when a jump needs them from elsewhere). */
+  linkSessions?: boolean
+}
 
 interface DiagramGraphSampleState {
   enabled: boolean
@@ -27,8 +43,16 @@ interface DiagramGraphSampleState {
   snapshot: DiagramGraphSampleSnapshot
   seedEpoch: number
 
-  enable: (scenario?: DiagramGraphSampleScenario) => void
+  /** Sample sessions are registered (in memory) and linked to the sample diagrams. */
+  sessionsLinked: boolean
+  /** The real session that was active before the sample took over the chat. */
+  previousSessionId: string | null
+  enable: (scenario?: DiagramGraphSampleScenario, options?: EnableOptions) => void
   disable: () => void
+  /** Switch the chat sidebar to one of the linked sample sessions. */
+  activateSession: (kind: DiagramSampleSessionKind) => Promise<void>
+  /** Show the linked session's Agent Flow window (its timeline links back to the diagrams). */
+  openAgentFlow: () => Promise<void>
   setScenario: (scenario: DiagramGraphSampleScenario) => void
   openSample: (scenario?: DiagramGraphSampleScenario) => void
   /** Re-apply snapshot into diagram / wireframe stores (overlay remount). */
@@ -41,7 +65,7 @@ function rebuild(scenario: DiagramGraphSampleScenario): Pick<
 > {
   return {
     scenario,
-    snapshot: buildDiagramGraphSampleSnapshot(scenario),
+    snapshot: buildDiagramGraphSampleSnapshot(scenario, useWorkbenchStore.getState().locale),
   }
 }
 
@@ -65,7 +89,11 @@ function typeHintForScenario(
   return scenario
 }
 
-function applySnapshot(snapshot: DiagramGraphSampleSnapshot) {
+function applySnapshot(
+  snapshot: DiagramGraphSampleSnapshot,
+  sessionsLinked: boolean,
+  options: { preserveSelection?: boolean } = {},
+) {
   if (snapshot.scenario === 'ui-wireframe' && snapshot.wireframePack) {
     useWireframePackStore.getState().presentPack(snapshot.wireframePack, 'overlay')
     // presentPack also schedules enterWireframeMode async — set surface sync for sample UX.
@@ -86,7 +114,13 @@ function applySnapshot(snapshot: DiagramGraphSampleSnapshot) {
     return
   }
 
+  // Re-applying on overlay remount must not undo a jump: a chat card / Agent Flow row may have
+  // just selected another diagram before the overlay opened.
+  const keepId = options.preserveSelection
+    ? useDiagramGraphStore.getState().currentArtifactId
+    : null
   const focus =
+    snapshot.artifacts.find((item) => item.id === keepId) ??
     snapshot.artifacts.find((item) => item.id === snapshot.focusArtifactId) ??
     snapshot.artifacts[0]
   const notes = focus?.notes ?? (focus ? emptyDiagramNotes(focus.id) : null)
@@ -107,7 +141,9 @@ function applySnapshot(snapshot: DiagramGraphSampleSnapshot) {
     error: null,
     composerSheet: focus ? 'details' : 'none',
     composerDraft: focus?.prompt ?? '',
-    pendingSummary: focus
+    // With linked sessions the diagrams hang off chat messages; the singleton summary card
+    // would show the same diagram twice.
+    pendingSummary: focus && !sessionsLinked
       ? {
           artifactId: focus.id,
           title: focus.title,
@@ -130,60 +166,114 @@ function applySnapshot(snapshot: DiagramGraphSampleSnapshot) {
   useChatSessionStore.getState().setDiagramGraphOpen(true)
 }
 
+/** Register the in-memory sample sessions and list them in the chat history. */
+function registerLinkedSessions(): void {
+  registerSampleSessions(buildDiagramSampleSessions(useWorkbenchStore.getState().locale))
+  // Any heads update re-lists them (see chatSessionStore); this one makes it immediate.
+  useChatSessionStore.setState((state) => ({ heads: [...state.heads] }))
+}
+
+async function showChat(): Promise<void> {
+  useWorkbenchStore.setState({ rightPanelOpen: true, rightPanelTab: 'chat' })
+}
+
 export const useDiagramGraphSampleStore = create<DiagramGraphSampleState>(
-  (set, get) => ({
-    enabled: false,
-    seedEpoch: 0,
-    ...rebuild('gallery'),
-
-    enable: (scenario = get().scenario) => {
+  (set, get) => {
+    const start = (scenario: DiagramGraphSampleScenario, options: EnableOptions = {}) => {
+      const link = options.linkSessions !== false
       const next = rebuild(scenario)
       set({
         enabled: true,
         seedEpoch: get().seedEpoch + 1,
         ...next,
       })
-      applySnapshot(next.snapshot)
-    },
-
-    disable: () => {
-      set({ enabled: false })
-      useDiagramGraphStore.getState().clear()
-      useWireframePackStore.setState({
-        currentPack: null,
-        currentScreenId: null,
-        pendingSummary: null,
-        error: null,
-        busy: false,
-      })
-    },
-
-    setScenario: (scenario) => {
-      const next = rebuild(scenario)
-      if (!get().enabled) {
-        set(next)
-        return
-      }
+      applySnapshot(next.snapshot, link)
+      if (!link || get().sessionsLinked) return
+      const chat = useChatSessionStore.getState()
       set({
-        seedEpoch: get().seedEpoch + 1,
-        ...next,
+        sessionsLinked: true,
+        previousSessionId: isDiagramSampleSessionId(chat.activeSessionId)
+          ? get().previousSessionId
+          : chat.activeSessionId,
       })
-      applySnapshot(next.snapshot)
-    },
+      registerLinkedSessions()
+      void get().activateSession('ask')
+    }
 
-    openSample: (scenario = get().scenario) => {
-      const next = rebuild(scenario)
-      set({
-        enabled: true,
-        seedEpoch: get().seedEpoch + 1,
-        ...next,
-      })
-      applySnapshot(next.snapshot)
-    },
+    return {
+      enabled: false,
+      seedEpoch: 0,
+      sessionsLinked: false,
+      previousSessionId: null,
+      ...rebuild('gallery'),
 
-    applyToWorkbench: () => {
-      if (!get().enabled) return
-      applySnapshot(get().snapshot)
-    },
-  }),
+      enable: (scenario = get().scenario, options) => start(scenario, options),
+
+      disable: () => {
+        const wasLinked = get().sessionsLinked
+        const previousSessionId = get().previousSessionId
+        set({ enabled: false, sessionsLinked: false, previousSessionId: null })
+        useDiagramGraphStore.getState().clear()
+        useWireframePackStore.setState({
+          currentPack: null,
+          currentScreenId: null,
+          pendingSummary: null,
+          error: null,
+          busy: false,
+        })
+        if (!wasLinked) return
+        void (async () => {
+          // Leave a sample session before dropping it from the registry (persist guard needs it).
+          const chat = useChatSessionStore.getState()
+          if (isDiagramSampleSessionId(chat.activeSessionId)) {
+            try {
+              if (previousSessionId) await chat.switchSession(previousSessionId)
+              // The real session may have been an empty shell that switching away garbage-collected.
+              if (isDiagramSampleSessionId(useChatSessionStore.getState().activeSessionId)) {
+                await useChatSessionStore.getState().createSession()
+              }
+            } catch (error) {
+              console.error('[diagram-sample] could not restore the previous session', error)
+            }
+          }
+          clearSampleSessions()
+          useChatSessionStore.setState((state) => ({
+            heads: state.heads.filter((head) => !isDiagramSampleSessionId(head.id)),
+          }))
+        })()
+      },
+
+      activateSession: async (kind) => {
+        if (!get().sessionsLinked) return
+        await useChatSessionStore.getState().switchSession(diagramSampleSessionId(kind))
+        await showChat()
+      },
+
+      openAgentFlow: async () => {
+        const active = useChatSessionStore.getState().activeSessionId
+        if (!isDiagramSampleSessionId(active)) await get().activateSession('ask')
+        useChatSessionStore.getState().presentAgentFlow()
+      },
+
+      setScenario: (scenario) => {
+        const next = rebuild(scenario)
+        if (!get().enabled) {
+          set(next)
+          return
+        }
+        set({
+          seedEpoch: get().seedEpoch + 1,
+          ...next,
+        })
+        applySnapshot(next.snapshot, get().sessionsLinked)
+      },
+
+      openSample: (scenario = get().scenario) => start(scenario),
+
+      applyToWorkbench: () => {
+        if (!get().enabled) return
+        applySnapshot(get().snapshot, get().sessionsLinked, { preserveSelection: true })
+      },
+    }
+  },
 )

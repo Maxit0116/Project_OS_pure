@@ -1,5 +1,6 @@
 import type { DiagramRef } from '@contracts/index'
 import { diagramRefIsOpenable } from '@contracts/index'
+import { isDiagramSampleArtifactId } from '../components/DiagramGraph/sample/diagramSampleLinks'
 import { getStoreMessage } from '../i18n/storeMessages'
 import { patchDiagramRef } from './agentDiagramRunner'
 import { useChatSessionStore } from './chatSessionStore'
@@ -17,6 +18,19 @@ export async function openDiagramById(
   diagramId: string,
   opts: { from?: DiagramOpenSource } = {},
 ): Promise<boolean> {
+  // DEV: a sample card (e.g. from the Agent Flow sample) can point at a sample diagram that has not
+  // been loaded yet; load the diagram samples first so the jump lands instead of "removed".
+  if (
+    isDiagramSampleArtifactId(diagramId) &&
+    !useDiagramGraphStore.getState().artifacts.some((item) => item.id === diagramId)
+  ) {
+    const { useDiagramGraphSampleStore } = await import(
+      '../components/DiagramGraph/sample/diagramGraphSampleStore'
+    )
+    if (!useDiagramGraphSampleStore.getState().enabled) {
+      useDiagramGraphSampleStore.getState().enable('gallery', { linkSessions: false })
+    }
+  }
   const diagrams = useDiagramGraphStore.getState()
   if (diagrams.surfaceMode !== 'diagram') {
     diagrams.setSurfaceMode('diagram')

@@ -4,6 +4,7 @@ import type {
   ReminderComposerMode,
   ReminderDayMutation,
   ReminderMemoInput,
+  ReminderMemoStatus,
   ReminderSourceExcerptResult,
   ReminderTimelineDocument,
   ReminderTimelineItem,
@@ -108,6 +109,18 @@ interface ReminderGraphStore {
   upsertMemo: (memo: ReminderMemoInput) => Promise<void>
   deleteMemo: (memoId: string) => Promise<void>
   promoteMemo: (memoId: string, sessionId?: string | null) => Promise<void>
+  /**
+   * Best-effort lifecycle / link update for an inbox idea (DeepTalk ↔ memo).
+   * Silent on failure: the memo may have been deleted while the chat lives on.
+   */
+  linkMemo: (
+    memoId: string,
+    patch: {
+      status?: ReminderMemoStatus
+      linkedChatSessionId?: string
+      linkedThesisId?: string
+    },
+  ) => Promise<void>
   setChecklist: (itemId: string, checklist: ReminderChecklistItem[]) => Promise<void>
   sendAuthoringTurn: () => Promise<void>
   /** Soft-cancel in-flight authoring turn. */
@@ -443,6 +456,21 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
       date: get().selectedDate,
       sessionId,
     })
+  },
+
+  linkMemo: async (memoId, patch) => {
+    const ctx = projectClient()
+    if (!ctx) return
+    try {
+      const document = await ctx.client.applyReminderDayMutation(ctx.projectId, {
+        op: 'link_memo',
+        memoId,
+        ...patch,
+      })
+      set({ document })
+    } catch {
+      /* memo gone or storage unavailable — the chat must not fail because of it */
+    }
   },
 
   setChecklist: async (itemId, checklist) => {

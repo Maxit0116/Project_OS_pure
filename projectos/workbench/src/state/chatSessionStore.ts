@@ -25,6 +25,12 @@ import {
   samplePinnedSessionId,
 } from '../fixtures/sampleChatSessions'
 import { getStoreMessage } from '../i18n/storeMessages'
+import {
+  getSampleSession,
+  hasSampleSessions,
+  isSampleSession,
+  sampleSessionHeads,
+} from './sampleSessionRegistry'
 import { applyRunEventsToState } from './handleRunEvent'
 import {
   buildChatSessionRecord,
@@ -1068,6 +1074,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     const { client, project } = useWorkbenchStore.getState()
     const { activeSessionId, heads } = get()
     if (!client || !project || !activeSessionId) return
+    // DEV sample sessions live only in memory — never write them to the project.
+    if (isSampleSession(activeSessionId)) return
 
     // Capture id + workbench snapshot synchronously. After the first await the
     // user may have forked/switched; never write activeSessionId back from a
@@ -1201,14 +1209,15 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     const { client, project } = useWorkbenchStore.getState()
     if (!client || !project) return
 
-    const record = await client.getChatSession(project.projectId, sessionId)
+    const sampleRecord = getSampleSession(sessionId)
+    const record = sampleRecord ?? (await client.getChatSession(project.projectId, sessionId))
     if (!record) return
 
     // Flip active id before hydrating workbench so concurrent
     // schedulePersist / sendPrompt never target the parent with child state.
     set({ activeSessionId: sessionId, historyOpen: false })
     applySessionToWorkbench(record)
-    await client.setLastActiveChatSession(project.projectId, sessionId)
+    if (!sampleRecord) await client.setLastActiveChatSession(project.projectId, sessionId)
 
     let index = await client.getChatSessionIndex(project.projectId)
     set({
@@ -1216,7 +1225,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       pinnedIds: index.pinnedIds,
     })
 
-    if (leavingId && leavingId !== sessionId) {
+    if (leavingId && leavingId !== sessionId && !isSampleSession(leavingId)) {
       const deleted = await tryDeleteDisposableEmptySession(
         leavingId,
         index.heads,
@@ -1582,3 +1591,15 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     applySessionToWorkbench(record)
   },
 }))
+
+// DEV sample sessions: every `set({ heads })` above comes from the API client's index, which has
+// never heard of them. Keep them listed while the registry holds them.
+useChatSessionStore.subscribe((state) => {
+  if (!hasSampleSessions()) return
+  const missing = sampleSessionHeads().filter(
+    (sample) => !state.heads.some((head) => head.id === sample.id),
+  )
+  if (missing.length > 0) {
+    useChatSessionStore.setState({ heads: [...missing, ...state.heads] })
+  }
+})

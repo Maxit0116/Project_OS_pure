@@ -3,7 +3,11 @@ import type { ExecCommand } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { isDesktopApp, isMacElectronShell } from '../../data/clientMode'
 import { useWorkbenchStore, type ChatModeSwitchPreference } from '../../state/workbenchStore'
-import { useDiagramAutonomyStore, type DiagramAutonomy } from '../../state/diagramAutonomyStore'
+import {
+  selectDiagramsEnabled,
+  useDiagramAutonomyStore,
+  type ActiveDiagramAutonomy,
+} from '../../state/diagramAutonomyStore'
 import type { KeepAwakeMode } from '@contracts/keep-awake'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
@@ -27,8 +31,10 @@ export default function GeneralSettingsSection() {
   const keepAwakeMode = useWorkbenchStore((s) => s.keepAwakeMode)
   const keepAwakeStatus = useWorkbenchStore((s) => s.keepAwakeStatus)
   const setKeepAwakeMode = useWorkbenchStore((s) => s.setKeepAwakeMode)
-  const diagramAutonomy = useDiagramAutonomyStore((s) => s.mode)
-  const setDiagramAutonomy = useDiagramAutonomyStore((s) => s.setMode)
+  const diagramsEnabled = useDiagramAutonomyStore(selectDiagramsEnabled)
+  const diagramMode = useDiagramAutonomyStore((s) => s.lastActiveMode)
+  const setDiagramsEnabled = useDiagramAutonomyStore((s) => s.setEnabled)
+  const setDiagramMode = useDiagramAutonomyStore((s) => s.setMode)
   const { ts } = useI18n()
   const [verifyError, setVerifyError] = useState<string | null>(null)
 
@@ -130,19 +136,28 @@ export default function GeneralSettingsSection() {
             <option value="new_session">{ts('settings.chatModeSwitchNewSession')}</option>
           </select>
         </SettingsRow>
-        <SettingsRow
-          title={ts('settings.diagramAutonomy')}
+      </SettingsGroup>
+
+      <SettingsGroup label={ts('settings.groups.agentDiagrams')}>
+        <PresentationModeToggle
+          checked={diagramsEnabled}
+          label={ts('settings.diagramAutonomy')}
           description={ts('settings.diagramAutonomyDesc')}
+          onChange={setDiagramsEnabled}
+        />
+        <SettingsRow
+          title={ts('settings.diagramGeneration')}
+          description={ts('settings.diagramGenerationDesc')}
         >
           <select
             className={styles.inlineSelect}
-            value={diagramAutonomy}
-            aria-label={ts('settings.diagramAutonomy')}
-            onChange={(e) => setDiagramAutonomy(e.target.value as DiagramAutonomy)}
+            value={diagramMode}
+            disabled={!diagramsEnabled}
+            aria-label={ts('settings.diagramGeneration')}
+            onChange={(e) => setDiagramMode(e.target.value as ActiveDiagramAutonomy)}
           >
             <option value="auto">{ts('settings.diagramAutonomyAuto')}</option>
             <option value="suggest">{ts('settings.diagramAutonomySuggest')}</option>
-            <option value="off">{ts('settings.diagramAutonomyOff')}</option>
           </select>
         </SettingsRow>
       </SettingsGroup>

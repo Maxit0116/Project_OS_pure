@@ -126,10 +126,15 @@ function applyMutation(
         : -1;
       if (existingIdx >= 0) {
         const prev = memos[existingIdx]!;
+        const done = input.done ?? prev.done;
         memos[existingIdx] = {
           ...prev,
           text: input.text,
-          done: input.done ?? prev.done,
+          done,
+          // Ticking off an idea that was being built closes the loop.
+          ...(done && !prev.done && prev.status === "building"
+            ? { status: "shipped" as const }
+            : {}),
           updatedAt: stamp,
         };
       } else {
@@ -148,6 +153,23 @@ function applyMutation(
       const idx = memos.findIndex((entry) => entry.id === mutation.memoId);
       if (idx < 0) throw new Error(`Memo not found: ${mutation.memoId}`);
       memos.splice(idx, 1);
+      break;
+    }
+    case "link_memo": {
+      const idx = memos.findIndex((entry) => entry.id === mutation.memoId);
+      if (idx < 0) throw new Error(`Memo not found: ${mutation.memoId}`);
+      const prev = memos[idx]!;
+      memos[idx] = {
+        ...prev,
+        ...(mutation.status ? { status: mutation.status } : {}),
+        ...(mutation.linkedChatSessionId
+          ? { linkedChatSessionId: mutation.linkedChatSessionId }
+          : {}),
+        ...(mutation.linkedThesisId
+          ? { linkedThesisId: mutation.linkedThesisId }
+          : {}),
+        updatedAt: stamp,
+      };
       break;
     }
     case "set_checklist": {

@@ -164,6 +164,8 @@ export const AgentDefinitionConfigSchema = z
     modelProfileId: z.string().nullable().optional(),
     skillIds: z.array(z.string().min(1).max(120)).max(64).default([]),
     mcpServerIds: z.array(z.string().min(1).max(80)).max(64).default([]),
+    /** Domain Playbook ids this specialist carries (Specialist Domain Playbook DevPlan). */
+    playbookIds: z.array(z.string().min(1).max(64)).max(8).optional(),
     /** Free-text permission intent; enforcement deferred. */
     permissionNotes: z.string().max(2000).optional(),
     composeSlotId: z.string().nullable().optional(),

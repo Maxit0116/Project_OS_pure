@@ -980,6 +980,30 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.listWorkforceAgents(request);
   }
 
+  listDomainPlaybooks(
+    request: import("../contracts/domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("../contracts/domain-playbook.js").ListDomainPlaybooksResult> {
+    return this.transport.listDomainPlaybooks(request);
+  }
+
+  getSpecialistState(
+    request: import("../contracts/domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("../contracts/domain-playbook.js").SpecialistState> {
+    return this.transport.getSpecialistState(request);
+  }
+
+  resolveSpecialistProposal(
+    request: import("../contracts/domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("../contracts/domain-playbook.js").SpecialistState> {
+    return this.transport.resolveSpecialistProposal(request);
+  }
+
+  updateSpecialistSettings(
+    request: import("../contracts/domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("../contracts/domain-playbook.js").UpdateSpecialistSettingsResult> {
+    return this.transport.updateSpecialistSettings(request);
+  }
+
   draftWorkforceAgent(
     request: import("../contracts/agent-workforce.js").DraftWorkforceAgentRequest,
   ): Promise<import("../contracts/agent-workforce.js").DraftWorkforceAgentResult> {

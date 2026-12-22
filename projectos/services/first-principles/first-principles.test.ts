@@ -24,6 +24,26 @@ describe("looksLikeVisionPrompt", () => {
 });
 
 describe("first principles session flow", () => {
+  it("carries the inbox-idea origin through the whole session", () => {
+    const origin = { kind: "reminder_memo" as const, memoId: "memo_1" };
+    let session = createFirstPrinciplesSession({
+      projectId: "proj_1",
+      vision: "让用户把灵感拖进 AI Chat",
+      origin,
+    });
+    expect(session.origin).toEqual(origin);
+    session = answerFirstPrinciplesTurn(session, {
+      questionId: session.activeQuestion!.id,
+      kind: "option",
+      selectedOptionId: "l0_user_pain",
+    });
+    expect(session.origin).toEqual(origin);
+    // No origin stays no origin (legacy sessions parse unchanged).
+    expect(
+      createFirstPrinciplesSession({ projectId: "proj_1", vision: "x" }).origin,
+    ).toBeUndefined();
+  });
+
   it("walks L0–L4 to thesis_review then concludes go", () => {
     let session = createFirstPrinciplesSession({
       projectId: "proj_1",

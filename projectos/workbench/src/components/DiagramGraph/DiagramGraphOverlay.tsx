@@ -14,6 +14,7 @@ import WireframePackWorkspace from '../WireframePack/WireframePackWorkspace'
 import DiagramGoalComposer from './DiagramGoalComposer'
 import DiagramGraphRail from './DiagramGraphRail'
 import DiagramNotebookRail from './DiagramNotebookRail'
+import DiagramSourceBar from './DiagramSourceBar'
 import DiagramStagePager from './DiagramStagePager'
 import {
   collectSiblingDiagramIds,
@@ -35,6 +36,7 @@ import {
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import DiagramGraphSampleToolbar from './sample/DiagramGraphSampleToolbar'
+import DiagramSampleLinkBar from './sample/DiagramSampleLinkBar'
 import { useDiagramGraphSampleStore } from './sample/diagramGraphSampleStore'
 import styles from './DiagramGraphOverlay.module.css'
 
@@ -368,6 +370,8 @@ export default function DiagramGraphOverlay() {
               />
 
               <div className={styles.main}>
+                <DiagramSampleLinkBar />
+                <DiagramSourceBar />
                 <div className={styles.stageRow}>
                   <DiagramStagePager orderedDiagramIds={orderedDiagramIds} />
                   <DiagramNotebookRail />

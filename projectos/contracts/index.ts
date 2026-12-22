@@ -117,6 +117,7 @@ export * from "./features.js";
 export * from "./live-graph.js";
 export * from "./agent-pool-trace.js";
 export * from "./agent-workforce.js";
+export * from "./domain-playbook.js";
 export * from "./agent-assembly.js";
 export * from "./write-authorization.js";
 export * from "./write-transaction.js";

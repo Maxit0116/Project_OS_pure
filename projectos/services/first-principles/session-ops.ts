@@ -9,6 +9,7 @@ import {
   type FirstPrinciplesHandoffTarget,
   type FirstPrinciplesLayerId,
   type FirstPrinciplesLayerState,
+  type FirstPrinciplesOrigin,
   type FirstPrinciplesQuestion,
   type FirstPrinciplesSession,
   type FirstPrinciplesThesis,
@@ -200,6 +201,7 @@ export function createFirstPrinciplesSession(input: {
   projectId: string;
   chatSessionId?: string;
   vision: string;
+  origin?: FirstPrinciplesOrigin;
 }): FirstPrinciplesSession {
   const createdAt = nowIso();
   const id = `fp_${globalThis.crypto.randomUUID()}`;
@@ -208,6 +210,7 @@ export function createFirstPrinciplesSession(input: {
     id,
     projectId: input.projectId,
     ...(input.chatSessionId ? { chatSessionId: input.chatSessionId } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
     status: "layer_active",
     currentLayerId: "L0",
     rawVision: input.vision.trim(),

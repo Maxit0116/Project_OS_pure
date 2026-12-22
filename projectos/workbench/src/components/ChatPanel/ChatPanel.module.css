@@ -71,6 +71,31 @@
   align-items: flex-end;
 }
 
+.sourceChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 999px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sourceChip:hover {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.sourceChip:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
 .bubble {
   max-width: 100%;
   padding: 10px 12px;

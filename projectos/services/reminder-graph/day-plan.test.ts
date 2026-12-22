@@ -91,6 +91,68 @@ describe("reminder day plan", () => {
     expect(promoted.memos?.[0]?.done).toBe(true);
   });
 
+  it("links a memo to a DeepTalk thread and walks its lifecycle", () => {
+    const root = tempRoot();
+    const created = applyReminderDayMutation(root, {
+      op: "upsert_memo",
+      memo: { text: "let users drag ideas into chat" },
+    });
+    const memoId = created.memos![0]!.id;
+    // Legacy / untouched memos carry no lifecycle fields at all.
+    expect(created.memos![0]!.status).toBeUndefined();
+
+    const exploring = applyReminderDayMutation(root, {
+      op: "link_memo",
+      memoId,
+      status: "exploring",
+      linkedChatSessionId: "chat_1",
+      linkedThesisId: "fp_1",
+    });
+    expect(exploring.memos![0]).toMatchObject({
+      status: "exploring",
+      linkedChatSessionId: "chat_1",
+      linkedThesisId: "fp_1",
+    });
+
+    // A partial patch keeps the existing links.
+    const building = applyReminderDayMutation(root, {
+      op: "link_memo",
+      memoId,
+      status: "building",
+    });
+    expect(building.memos![0]).toMatchObject({
+      status: "building",
+      linkedChatSessionId: "chat_1",
+      linkedThesisId: "fp_1",
+    });
+
+    // Ticking a building idea done closes the loop.
+    const shipped = applyReminderDayMutation(root, {
+      op: "upsert_memo",
+      memo: { id: memoId, text: "let users drag ideas into chat", done: true },
+    });
+    expect(shipped.memos![0]).toMatchObject({ done: true, status: "shipped" });
+
+    expect(() =>
+      applyReminderDayMutation(root, { op: "link_memo", memoId: "nope", status: "raw" }),
+    ).toThrow(/Memo not found/);
+  });
+
+  it("does not mark an idea shipped when it was never being built", () => {
+    const root = tempRoot();
+    const created = applyReminderDayMutation(root, {
+      op: "upsert_memo",
+      memo: { text: "just a thought" },
+    });
+    const memoId = created.memos![0]!.id;
+    applyReminderDayMutation(root, { op: "link_memo", memoId, status: "exploring" });
+    const done = applyReminderDayMutation(root, {
+      op: "upsert_memo",
+      memo: { id: memoId, text: "just a thought", done: true },
+    });
+    expect(done.memos![0]!.status).toBe("exploring");
+  });
+
   it("extracts a markdown section by heading", () => {
     const root = tempRoot();
     mkdirSync(join(root, "docs"), { recursive: true });

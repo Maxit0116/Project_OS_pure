@@ -71,6 +71,7 @@ export function workforceDraftFromAgentListing(
     modelProfileId: null,
     skillIds,
     mcpServerIds,
+    ...(parsed.playbookRefs?.length ? { playbookIds: [...parsed.playbookRefs] } : {}),
     ...(permissionNotes ? { permissionNotes: permissionNotes.slice(0, 2000) } : {}),
   };
 }
@@ -158,6 +159,7 @@ export function installAgentFromListing(input: {
       modelProfileId: null,
       skillIds: draft.skillIds,
       mcpServerIds: draft.mcpServerIds,
+      ...(draft.playbookIds?.length ? { playbookIds: draft.playbookIds } : {}),
       ...(draft.permissionNotes
         ? { permissionNotes: draft.permissionNotes }
         : {}),

@@ -32,7 +32,8 @@ Rules:
 - Encourage falsifiers; allow an honest Go path.
 - If codebase exploration evidence contradicts the user, prefer kind=conflict.
 - If enough is known to write a Thesis, use kind=thesis_ready (optionally skipRemainingLayers=true).
-- Never propose diffs, file edits, or implementation step lists.`;
+- Never propose diffs, file edits, or implementation step lists.
+- If the payload has "origin", rawVision is a raw idea the user jotted in their inbox for later development. On the FIRST turn (turnCount 0), "reflect" must (a) restate the idea in one sentence, (b) classify it as one of: new feature / improvement to an existing feature / bug or UX problem / exploratory direction / too vague, and (c) name the project areas it likely touches when explorationMarkdown gives evidence (≤3 short sentences total). The question must target the single most critical missing requirement detail (who triggers it, scope, expected outcome, or success signal). If the idea is too vague, ask only that one question.`;
 
 function layerBrief(layerId: FirstPrinciplesLayerId): string {
   switch (layerId) {
@@ -59,6 +60,7 @@ function buildUserPayload(
     currentLayerId: session.currentLayerId,
     layerGoal: layerBrief(session.currentLayerId),
     rawVision: session.rawVision,
+    ...(session.origin ? { origin: { kind: "inbox_idea" as const } } : {}),
     problemStatement: session.problemStatement,
     painOwner: session.painOwner,
     atomicClaims: session.atomicClaims,

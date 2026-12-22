@@ -15,6 +15,17 @@
   background: var(--tech-bg-elevated);
 }
 
+/* The card whose diagram is on Diagram Graph's stage: an accent edge, no layout shift. */
+.root[data-diagram-ref-viewing='true'] {
+  border-color: var(--tech-accent, var(--tech-border-strong));
+  box-shadow: inset 2px 0 0 var(--tech-accent, var(--tech-border-strong));
+}
+
+.chipViewing {
+  color: var(--tech-accent, var(--tech-text-primary));
+  border-color: var(--tech-accent, var(--tech-border-strong));
+}
+
 /* Inside an Agent Flow activity row: no chrome, the row already provides it. */
 .inline {
   padding: 2px 0;

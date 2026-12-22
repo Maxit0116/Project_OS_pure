@@ -21,6 +21,7 @@ import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import Button from '../ui/Button'
+import MemoIdeaDragLayer from './MemoIdeaDragLayer'
 import ReminderCalendarSidebar from './ReminderCalendarSidebar'
 import ReminderDayView from './ReminderDayView'
 import ReminderGoalComposer from './ReminderGoalComposer'
@@ -278,6 +279,7 @@ export default function ReminderGraphOverlay() {
             </div>
           </div>
         ) : null}
+        <MemoIdeaDragLayer />
       </div>
     </GraphOverlayFrame>
   )

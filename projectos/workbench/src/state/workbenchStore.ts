@@ -373,6 +373,8 @@ export interface ChatMessage {
   timestamp: string
   attachments?: ComposerDraft['attachments']
   invokedSkillId?: string
+  /** Set when the turn was created outside the composer (e.g. a memo dragged into DeepTalk). */
+  source?: import('@contracts/index').ChatMessageSource
   explorationTrace?: import('@contracts/index').AskExplorationTrace
   retrievalSummary?: import('@contracts/index').RetrievalSummary
   /** Diagrams the agent chose to draw for this reply (chat card + Agent Flow jump target). */
@@ -987,7 +989,15 @@ export interface WorkbenchState {
   dismissFirstPrinciplesSuggest: () => void
   /** Soft-suggest DeepTalk via ephemeral notification (Agent stance). */
   maybeSuggestFirstPrinciplesAfterAskSend: (prompt: string) => void
-  beginFirstPrinciplesFromVision: (vision: string) => Promise<void>
+  beginFirstPrinciplesFromVision: (
+    vision: string,
+    options?: {
+      /** Where the vision came from (inbox memo) — feeds the first analysis turn. */
+      origin?: import('@contracts/index').FirstPrinciplesOrigin
+      /** Stamped on the user turn so Chat can show a source chip. */
+      source?: import('@contracts/index').ChatMessageSource
+    },
+  ) => Promise<void>
   answerFirstPrinciplesQuestion: (input: {
     questionId: string
     kind: FirstPrinciplesAnswerKind
@@ -3543,21 +3553,35 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       autoDismissMs: FIRST_PRINCIPLES_SUGGEST_AUTO_DISMISS_MS,
     })
   },
-  beginFirstPrinciplesFromVision: async (vision) => {
+  beginFirstPrinciplesFromVision: async (vision, options) => {
     const { project, client, locale } = get()
+    const origin = options?.origin
     if (!project || !client || !vision.trim()) return
     for (const item of useNotificationCenterStore.getState().items) {
       if (item.status === 'active' && item.kind === 'first_principles_suggest') {
         useNotificationCenterStore.getState().removeNotification(item.id)
       }
     }
-    set({
+    // The user's own message is built up front. For sourced starts (an idea dragged in
+    // from the Reminder Graph) it shows immediately, so the drop never leaves an empty
+    // gap while the first DeepTalk turn is generated.
+    const userMsg = {
+      id: msgId(),
+      role: 'user' as const,
+      content: vision.trim(),
+      timestamp: new Date().toISOString(),
+      chatMode: 'deeptalk' as const,
+      ...(options?.source ? { source: options.source } : {}),
+    }
+    const showUserNow = Boolean(options?.source)
+    set((current) => ({
       chatMode: 'deeptalk',
       askSubMode: 'first_principles',
       firstPrinciplesBusy: true,
       firstPrinciplesSuggestDismissed: true,
       rightPanelTab: 'chat',
-    })
+      ...(showUserNow ? { messages: [...current.messages, userMsg] } : {}),
+    }))
     try {
       const chatSessionId = activeChatSessionId()
       let session = typeof client.startFirstPrinciplesSession === 'function'
@@ -3565,26 +3589,23 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             projectId: project.projectId,
             vision: vision.trim(),
             ...(chatSessionId ? { chatSessionId } : {}),
+            ...(origin ? { origin } : {}),
           })
         : startFirstPrinciplesSession({
             projectId: project.projectId,
             vision: vision.trim(),
             chatSessionId,
+            ...(origin ? { origin } : {}),
           })
       session = await persistFirstPrinciplesSession(client, project.projectId, session)
-      const userMsg = {
-        id: msgId(),
-        role: 'user' as const,
-        content: vision.trim(),
-        timestamp: new Date().toISOString(),
-        chatMode: 'deeptalk' as const,
-      }
       const assistantMsg = assistantReflectMessage(session, locale)
       set((current) => ({
         pendingFirstPrinciples: session,
         firstPrinciplesBusy: false,
         composerDraft: emptyComposerDraft(),
-        messages: [...current.messages, userMsg, assistantMsg],
+        messages: showUserNow
+          ? [...current.messages, assistantMsg]
+          : [...current.messages, userMsg, assistantMsg],
       }))
     } catch (error) {
       set({
@@ -3670,6 +3691,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         pendingFirstPrinciples: session,
         firstPrinciplesBusy: false,
       })
+      // Inbox idea: advance its memo (go → specced, park/kill → back to raw).
+      if (session.origin?.kind === 'reminder_memo') {
+        void import('./reminderMemoIdea').then((m) => m.syncMemoOnThesisConfirmed(session))
+      }
       pushToast({
         type: 'success',
         message: getStoreMessage(locale, 'firstPrinciples.concluded', {
@@ -3746,6 +3771,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         setChatInput,
         setComposerPin,
       })
+      if (pendingFirstPrinciples.origin?.kind === 'reminder_memo') {
+        void import('./reminderMemoIdea').then((m) =>
+          m.syncMemoOnHandoff(pendingFirstPrinciples, target),
+        )
+      }
       set({ firstPrinciplesBusy: false })
     } catch (error) {
       set({

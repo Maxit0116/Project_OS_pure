@@ -2,6 +2,8 @@ import { AlertCircle, Network } from 'lucide-react'
 import type { DiagramRef } from '@contracts/index'
 import { diagramRefIsOpenable } from '@contracts/index'
 import { useI18n } from '../../i18n'
+import { useChatSessionStore } from '../../state/chatSessionStore'
+import { useDiagramGraphStore } from '../../state/diagramGraphStore'
 import { generateDiagramForRef } from '../../state/agentDiagramRunner'
 import { openDiagramFromRef, type DiagramOpenSource } from '../../state/diagramNavigation'
 import Button from '../ui/Button'
@@ -29,6 +31,15 @@ const STATUS_KEY = {
   failed: 'chat.diagramRef.statusFailed',
 } as const
 
+/** The card's diagram is the one on Diagram Graph's stage, and Diagram Graph is showing. */
+export function diagramRefIsViewing(
+  ref: Pick<DiagramRef, 'status' | 'diagramId'>,
+  currentArtifactId: string | null,
+  graphOpen: boolean,
+): boolean {
+  return graphOpen && diagramRefIsOpenable(ref) && currentArtifactId === ref.diagramId
+}
+
 export function diagramRefErrorText(
   ref: Pick<DiagramRef, 'error'>,
   ts: (path: string) => string,
@@ -42,12 +53,16 @@ export default function DiagramRefCard({ diagramRef: ref, from, variant = 'card'
   const { ts } = useI18n()
   const openable = diagramRefIsOpenable(ref)
   const generating = ref.status === 'generating'
+  const currentArtifactId = useDiagramGraphStore((s) => s.currentArtifactId)
+  const graphOpen = useChatSessionStore((s) => s.diagramGraphOpen)
+  const isViewing = diagramRefIsViewing(ref, currentArtifactId, graphOpen)
 
   return (
     <div
       className={`${styles.root} ${variant === 'inline' ? styles.inline : styles.card}`}
       data-diagram-ref={ref.refId}
       data-diagram-ref-status={ref.status}
+      data-diagram-ref-viewing={isViewing ? 'true' : undefined}
       aria-label={ts('chat.diagramRef.cardLabel', { title: ref.title })}
     >
       <div className={styles.head}>
@@ -61,6 +76,11 @@ export default function DiagramRefCard({ diagramRef: ref, from, variant = 'card'
           <span className={styles.meta}>
             <span className={styles.chip}>{ts(KIND_KEY[ref.kind])}</span>
             <span className={styles.chip}>{ref.visualType}</span>
+            {isViewing ? (
+              <span className={`${styles.chip} ${styles.chipViewing}`}>
+                {ts('chat.diagramRef.viewing')}
+              </span>
+            ) : null}
             <span className={`${styles.chip} ${styles[`status_${ref.status}`]}`}>
               {generating ? (
                 <LiveStatusPulse active variant="label">
@@ -84,11 +104,11 @@ export default function DiagramRefCard({ diagramRef: ref, from, variant = 'card'
         {openable ? (
           <Button
             type="button"
-            variant="primary"
+            variant={isViewing ? 'secondary' : 'primary'}
             size="sm"
             onClick={() => void openDiagramFromRef(ref, { from })}
           >
-            {ts('chat.diagramRef.open')}
+            {isViewing ? ts('chat.diagramRef.viewingAction') : ts('chat.diagramRef.open')}
           </Button>
         ) : null}
         {ref.status === 'suggested' ? (

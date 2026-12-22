@@ -112,12 +112,32 @@ export const ReminderWorkSessionSchema = z
   });
 export type ReminderWorkSession = z.infer<typeof ReminderWorkSessionSchema>;
 
+/**
+ * Lifecycle of an inbox idea once it is taken to AI Chat.
+ * `raw` (or absent) → `exploring` (DeepTalk open) → `specced` (thesis go) →
+ * `building` (handed to Plan / Agent) → `shipped` (memo ticked done).
+ */
+export const ReminderMemoStatusSchema = z.enum([
+  "raw",
+  "exploring",
+  "specced",
+  "building",
+  "shipped",
+]);
+export type ReminderMemoStatus = z.infer<typeof ReminderMemoStatusSchema>;
+
 /** Lightweight scratch notes — not formal timeline commitments. */
 export const ReminderMemoSchema = z
   .object({
     id: z.string().min(1).max(120),
     text: z.string().min(1).max(2_000),
     done: z.boolean().default(false),
+    /** Absent on legacy memos — treat as `raw`. */
+    status: ReminderMemoStatusSchema.optional(),
+    /** AI Chat session that discusses this idea (DeepTalk). */
+    linkedChatSessionId: z.string().min(1).max(120).optional(),
+    /** First Principles / DeepTalk session id (thesis store). */
+    linkedThesisId: z.string().min(1).max(120).optional(),
     createdAt: z.string().min(1).max(64),
     updatedAt: z.string().min(1).max(64),
   })
@@ -367,6 +387,15 @@ export const ReminderDayMutationSchema = z.discriminatedUnion("op", [
     .object({
       op: z.literal("delete_memo"),
       memoId: z.string().min(1).max(120),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal("link_memo"),
+      memoId: z.string().min(1).max(120),
+      status: ReminderMemoStatusSchema.optional(),
+      linkedChatSessionId: z.string().min(1).max(120).optional(),
+      linkedThesisId: z.string().min(1).max(120).optional(),
     })
     .strict(),
   z

@@ -102,6 +102,15 @@ export const SessionContextDigestSchema = z
   })
   .strict();
 
+/** Where a user turn originated outside the composer (e.g. a Reminder Graph memo). */
+export const ChatMessageSourceSchema = z
+  .object({
+    kind: z.literal("reminder_memo"),
+    memoId: z.string().min(1).max(120),
+  })
+  .strict();
+export type ChatMessageSource = z.infer<typeof ChatMessageSourceSchema>;
+
 export const ChatMessageSchema = z
   .object({
     id: z.string().min(1),
@@ -112,6 +121,7 @@ export const ChatMessageSchema = z
     timestamp: z.string().min(1),
     attachments: z.array(PromptAttachmentSchema).optional(),
     invokedSkillId: z.string().min(1).optional(),
+    source: ChatMessageSourceSchema.optional(),
     explorationTrace: AskExplorationTraceSchema.optional(),
     retrievalSummary: RetrievalSummarySchema.optional(),
     /** Diagrams the agent chose to draw for this turn (jump targets in chat + Agent Flow). */

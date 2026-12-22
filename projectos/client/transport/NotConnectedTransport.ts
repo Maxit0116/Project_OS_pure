@@ -956,6 +956,30 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listDomainPlaybooks(
+    _request: import("../../contracts/domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").ListDomainPlaybooksResult> {
+    return transportNotConnected();
+  }
+
+  async getSpecialistState(
+    _request: import("../../contracts/domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").SpecialistState> {
+    return transportNotConnected();
+  }
+
+  async resolveSpecialistProposal(
+    _request: import("../../contracts/domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").SpecialistState> {
+    return transportNotConnected();
+  }
+
+  async updateSpecialistSettings(
+    _request: import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsResult> {
+    return transportNotConnected();
+  }
+
   async assembleWorkforceAgent(
     _request: import("../../contracts/agent-assembly.js").AssembleWorkforceAgentRequest,
   ): Promise<import("../../contracts/agent-assembly.js").AssembleWorkforceAgentResult> {

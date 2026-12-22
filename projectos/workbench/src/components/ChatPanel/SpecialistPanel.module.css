@@ -1,0 +1,240 @@
+.panel,
+.cta {
+  background: var(--tech-bg-elevated);
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  margin-top: 4px;
+  color: var(--tech-text-primary);
+}
+
+.cta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: var(--font-size-sm);
+}
+
+.ctaText {
+  flex: 1;
+  min-width: 0;
+  color: var(--tech-text-secondary);
+  line-height: 1.4;
+}
+
+.ctaActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.milestone {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--color-success-subtle);
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+}
+
+.header {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px 6px;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.header:focus-visible,
+.segment:focus-visible,
+.linkButton:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+  border-radius: 4px;
+}
+
+.title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.coverage {
+  margin-left: auto;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+}
+
+.bar {
+  height: 3px;
+  margin: 0 10px 8px;
+  border-radius: 2px;
+  background: var(--tech-bg-muted);
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  background: var(--color-success);
+  transition: width 300ms var(--ease-out, ease-out);
+}
+
+.body {
+  padding: 0 10px 10px;
+}
+
+.sectionTitle {
+  margin: 10px 0 6px;
+  font-size: 10px;
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--tech-text-secondary);
+}
+
+.muted {
+  margin: 0 0 6px;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  line-height: 1.45;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.card {
+  padding: 8px 10px;
+  background: var(--tech-bg-muted);
+  border-radius: 6px;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cardTitle {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.kind,
+.warn,
+.status {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+}
+
+.warn {
+  color: var(--color-warning);
+}
+
+.why,
+.question,
+.recommendation {
+  margin: 4px 0 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--tech-text-secondary);
+}
+
+.question {
+  color: var(--tech-text-primary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+}
+
+.rowText {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--tech-bg-muted);
+  border-radius: 6px;
+}
+
+.segment {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  padding: 4px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.segmentActive {
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+}
+
+.linkButton {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 10px 0 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.error {
+  margin: 8px 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-danger, #d9534f);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barFill {
+    transition: none;
+  }
+}

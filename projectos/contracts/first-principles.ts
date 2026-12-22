@@ -265,12 +265,25 @@ export type FirstPrinciplesPainOwner = z.infer<
 /** Soft turn cap before forcing thesis_review (Dev Plan D7). */
 export const FIRST_PRINCIPLES_TURN_SOFT_LIMIT = 16;
 
+/**
+ * Where the vision came from. `reminder_memo` = a raw idea jotted in the
+ * Reminder Graph memo inbox, taken to DeepTalk to be analysed and fleshed out.
+ */
+export const FirstPrinciplesOriginSchema = z
+  .object({
+    kind: z.literal("reminder_memo"),
+    memoId: z.string().min(1).max(120),
+  })
+  .strict();
+export type FirstPrinciplesOrigin = z.infer<typeof FirstPrinciplesOriginSchema>;
+
 export const FirstPrinciplesSessionSchema = z
   .object({
     version: z.literal("0.1.0"),
     id: z.string().min(1).max(120),
     projectId: z.string().min(1).max(120),
     chatSessionId: z.string().min(1).max(120).optional(),
+    origin: FirstPrinciplesOriginSchema.optional(),
     status: FirstPrinciplesSessionStatusSchema,
     currentLayerId: FirstPrinciplesLayerIdSchema,
     rawVision: z.string().trim().min(1).max(8_000),
@@ -321,6 +334,7 @@ export const StartFirstPrinciplesRequestSchema = z
     projectId: z.string().min(1).max(120),
     chatSessionId: z.string().min(1).max(120).optional(),
     vision: z.string().trim().min(1).max(8_000),
+    origin: FirstPrinciplesOriginSchema.optional(),
   })
   .strict();
 export type StartFirstPrinciplesRequest = z.infer<

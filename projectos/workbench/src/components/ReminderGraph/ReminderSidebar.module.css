@@ -222,6 +222,7 @@
   border: 1px solid var(--tech-border);
   border-radius: 6px;
   background: var(--tech-bg-elevated);
+  position: relative;
 }
 
 .memoItemDone .memoText {
@@ -229,13 +230,60 @@
   color: var(--tech-text-secondary);
 }
 
+.memoItemDraggable {
+  cursor: grab;
+}
+
+/* Long-press registered: the row tints and a line fills over the hold time. */
+.memoItemArming {
+  background: var(--tech-bg-muted);
+}
+
+.memoItemArming::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--tech-accent);
+  transform-origin: left center;
+  animation: memoArm 280ms linear both;
+}
+
+/* While the card is being carried, the source row stays put as a ghosted placeholder. */
+.memoItemCarried {
+  opacity: 0.45;
+  border-style: dashed;
+  border-color: var(--tech-border-strong);
+}
+
+@keyframes memoArm {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 .memoCheck {
   flex-shrink: 0;
 }
 
-.memoText {
+.memoBody {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.memoText {
+  min-width: 0;
+  align-self: stretch;
   margin: 0;
   font-size: 12px;
   line-height: 1.4;
@@ -272,4 +320,40 @@
   margin: 8px 0 0;
   font-size: 11px;
   color: var(--tech-text-secondary);
+}
+
+.memoActionIdea {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.memoStatus {
+  padding: 1px 6px;
+  border: 1px solid var(--tech-border);
+  border-radius: 999px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.memoStatusExploring {
+  color: var(--tech-warning);
+  border-color: currentColor;
+}
+
+.memoStatusSpecced {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.memoStatusBuilding {
+  color: var(--tech-accent);
+  border-color: var(--tech-border-strong);
+}
+
+.memoStatusShipped {
+  color: var(--tech-success);
+  border-color: currentColor;
 }

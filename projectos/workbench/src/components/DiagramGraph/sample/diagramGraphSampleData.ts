@@ -26,6 +26,8 @@ import {
   sampleWireframeCoverHtml,
   sampleWireframeScreenHtml,
 } from './diagramSampleHtml'
+import { diagramSampleSource } from './diagramSampleLinks'
+import type { Locale } from '../../../i18n'
 
 export const DIAGRAM_GRAPH_SAMPLE_MARK = 'dev-diagram-graph-sample'
 
@@ -79,14 +81,18 @@ function artifact(input: {
   html: string
   day: number
   notes: DiagramNotesDocument
+  locale: Locale
 }): DiagramArtifact {
+  // Where each diagram came from (chat message / manual), so Diagram Graph can link back to it.
+  const source = diagramSampleSource(input.id, input.locale)
   return {
     id: input.id,
     title: input.title,
     visualType: input.visualType,
     prompt: input.prompt,
     createdAt: iso(input.day),
-    sourceSessionId: null,
+    sourceSessionId: source.sourceSessionId,
+    origin: source.origin,
     htmlRelPath: `.projectos/diagrams/${input.id}.html`,
     styleProfile: 'project-os-tech',
     hasNotes: true,
@@ -96,7 +102,7 @@ function artifact(input: {
   }
 }
 
-export function buildDiagramSampleArtifacts(): DiagramArtifact[] {
+export function buildDiagramSampleArtifacts(locale: Locale = 'en'): DiagramArtifact[] {
   return [
     artifact({
       id: 'diag_sample_architecture',
@@ -105,6 +111,7 @@ export function buildDiagramSampleArtifacts(): DiagramArtifact[] {
       prompt: 'Draw the Pulse SaaS architecture: Web App, Local API, Agents, GitHub, Postgres, object store, skills.',
       html: sampleArchitectureHtml(),
       day: 0,
+      locale,
       notes: notesFor('diag_sample_architecture', [
         {
           title: 'Design intent',
@@ -123,6 +130,7 @@ export function buildDiagramSampleArtifacts(): DiagramArtifact[] {
       prompt: 'Sequence diagram for bearer token refresh when GET /me returns 401.',
       html: sampleSequenceHtml(),
       day: 1,
+      locale,
       notes: notesFor('diag_sample_sequence', [
         {
           title: 'Design intent',
@@ -137,6 +145,7 @@ export function buildDiagramSampleArtifacts(): DiagramArtifact[] {
       prompt: 'Flowchart for GitHub Graph dirty-tree repair confirm → stash or commit → retry.',
       html: sampleFlowchartHtml(),
       day: 2,
+      locale,
       notes: notesFor('diag_sample_flowchart', [
         {
           title: 'Design intent',
@@ -151,6 +160,7 @@ export function buildDiagramSampleArtifacts(): DiagramArtifact[] {
       prompt: 'Data flow from prompt + type hint through skill/style into model gateway → HTML artifact.',
       html: sampleDataFlowHtml(),
       day: 3,
+      locale,
       notes: notesFor('diag_sample_data_flow', [
         {
           title: 'Design intent',
@@ -165,6 +175,7 @@ export function buildDiagramSampleArtifacts(): DiagramArtifact[] {
       prompt: 'State machine for ui-wireframe pack: draft → frozen → realized → archived.',
       html: sampleStateHtml(),
       day: 4,
+      locale,
       notes: notesFor('diag_sample_state', [
         {
           title: 'Design intent',
@@ -300,6 +311,7 @@ function metaOf(artifact: DiagramArtifact): DiagramArtifactMeta {
     prompt: artifact.prompt,
     createdAt: artifact.createdAt,
     sourceSessionId: artifact.sourceSessionId ?? null,
+    ...(artifact.origin ? { origin: artifact.origin } : {}),
     htmlRelPath: artifact.htmlRelPath,
     styleProfile: artifact.styleProfile,
     hasNotes: artifact.hasNotes,
@@ -315,8 +327,9 @@ export function sampleArtifactMetas(
 
 export function buildDiagramGraphSampleSnapshot(
   scenario: DiagramGraphSampleScenario,
+  locale: Locale = 'en',
 ): DiagramGraphSampleSnapshot {
-  const artifacts = buildDiagramSampleArtifacts()
+  const artifacts = buildDiagramSampleArtifacts(locale)
   const skillStatus: DiagramSkillPackStatus = {
     installed: true,
     skillId: DIAGRAM_DESIGN_SKILL_ID,

@@ -1174,6 +1174,38 @@ export class IpcTransport implements ApiTransport {
     >;
   }
 
+  listDomainPlaybooks(
+    request: import("../../contracts/domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").ListDomainPlaybooksResult> {
+    return this.invoke("listDomainPlaybooks", request) as Promise<
+      import("../../contracts/domain-playbook.js").ListDomainPlaybooksResult
+    >;
+  }
+
+  getSpecialistState(
+    request: import("../../contracts/domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").SpecialistState> {
+    return this.invoke("getSpecialistState", request) as Promise<
+      import("../../contracts/domain-playbook.js").SpecialistState
+    >;
+  }
+
+  resolveSpecialistProposal(
+    request: import("../../contracts/domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").SpecialistState> {
+    return this.invoke("resolveSpecialistProposal", request) as Promise<
+      import("../../contracts/domain-playbook.js").SpecialistState
+    >;
+  }
+
+  updateSpecialistSettings(
+    request: import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsResult> {
+    return this.invoke("updateSpecialistSettings", request) as Promise<
+      import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsResult
+    >;
+  }
+
   draftWorkforceAgent(
     request: import("../../contracts/agent-workforce.js").DraftWorkforceAgentRequest,
   ): Promise<import("../../contracts/agent-workforce.js").DraftWorkforceAgentResult> {

@@ -182,6 +182,9 @@
   --tech-edge: transparent;
 
   --tech-float-surface: #232323;
+  --tech-drop-scrim: rgba(0, 0, 0, 0.42);
+  --tech-drop-scrim-armed: rgba(0, 0, 0, 0.58);
+  --tech-drop-ring: rgba(255, 255, 255, 0.38);
   --tech-float-surface-hover: #272727;
   /* Chips / buttons sitting on a floating surface (the usual muted fill would vanish into it). */
   --tech-float-inset: rgba(255, 255, 255, 0.08);
@@ -347,6 +350,9 @@
   --tech-edge: rgba(0, 0, 0, 0.06);
 
   --tech-float-surface: #ffffff;
+  --tech-drop-scrim: rgba(17, 17, 19, 0.24);
+  --tech-drop-scrim-armed: rgba(17, 17, 19, 0.38);
+  --tech-drop-ring: rgba(17, 17, 19, 0.45);
   --tech-float-surface-hover: #fbfbfc;
   --tech-float-inset: rgba(0, 0, 0, 0.06);
   --tech-float-shadow:

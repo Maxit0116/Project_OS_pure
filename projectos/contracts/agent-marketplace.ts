@@ -80,6 +80,8 @@ export const AgentCatalogListingSchema = z
     suggestedLoopAgentRole: AgentSuggestedLoopRoleSchema.optional(),
     /** When true, UI may collapse under Specialist Pool (opt-in roles). */
     specialistPool: z.boolean().optional(),
+    /** Domain Playbook ids the Template carries (resolved from the built-in registry). */
+    playbookRefs: z.array(z.string().min(1).max(64)).max(8).optional(),
   })
   .strict();
 

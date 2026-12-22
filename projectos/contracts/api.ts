@@ -733,6 +733,21 @@ export interface ProjectOSApi {
     projectId: string,
     definitionId: string,
   ): Promise<import("./agent-pool-trace.js").AgentDefinition>;
+  /** Specialist Domain Playbooks (built-in registry). */
+  listDomainPlaybooks(
+    request: import("./domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("./domain-playbook.js").ListDomainPlaybooksResult>;
+  /** Coverage, proactive Next-up proposals and Agent-made defaults for one playbook. */
+  getSpecialistState(
+    request: import("./domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("./domain-playbook.js").SpecialistState>;
+  /** Resolve one topic (adopt / custom / defer / not needed / acknowledge / reopen). */
+  resolveSpecialistProposal(
+    request: import("./domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("./domain-playbook.js").SpecialistState>;
+  updateSpecialistSettings(
+    request: import("./domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("./domain-playbook.js").UpdateSpecialistSettingsResult>;
   streamAgentRun(
     runId: string,
     cb: (event: AgentRunEvent) => void,

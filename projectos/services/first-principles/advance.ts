@@ -1,6 +1,7 @@
 import type {
   FirstPrinciplesAnswer,
   FirstPrinciplesConflict,
+  FirstPrinciplesOrigin,
   FirstPrinciplesSession,
 } from "../../contracts/first-principles.js";
 import type { ModelProfile, ThinkingDepth } from "../../contracts/settings.js";
@@ -46,6 +47,7 @@ export async function startFirstPrinciplesWithIntelligence(input: {
   projectId: string;
   vision: string;
   chatSessionId?: string | undefined;
+  origin?: FirstPrinciplesOrigin | undefined;
   workspace: LoadedProjectOSWorkspace;
   profile: ModelProfile | null | undefined;
   thinkingDepth: ThinkingDepth;
@@ -55,6 +57,7 @@ export async function startFirstPrinciplesWithIntelligence(input: {
     projectId: input.projectId,
     vision: input.vision,
     ...(input.chatSessionId ? { chatSessionId: input.chatSessionId } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
   });
 
   const explored = applyExplorationToSession(session, input.workspace);

@@ -136,6 +136,21 @@ import {
 import { ToolResultSchema, type ToolResult } from "../contracts/tool-result.js";
 import type { AgentRunEvent, AgentTransientTrace } from "../contracts/events.js";
 import {
+  GetSpecialistStateRequestSchema,
+  ListDomainPlaybooksRequestSchema,
+  ResolveSpecialistProposalRequestSchema,
+  UpdateSpecialistSettingsRequestSchema,
+} from "../contracts/domain-playbook.js";
+import {
+  augmentRefinementForSpecialist,
+  buildSpecialistRuntimeBrief,
+  getSpecialistStateView,
+  listPlaybookSummaries,
+  recordSpecialistDecisionsFromAlignment,
+  resolveSpecialistProposal as resolveSpecialistProposalOnDisk,
+  updateSpecialistSettings as applySpecialistSettings,
+} from "./domain-playbook/index.js";
+import {
   createWorkforceAgent as createWorkforceAgentOnDisk,
   ensureAgentPoolRun as ensureAgentPoolRunOnDisk,
   listAgentRunsByDefinition as listAgentRunsByDefinitionOnDisk,
@@ -5164,7 +5179,85 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   }
 
   async refinePrompt(request: PromptRefineRequest): Promise<PromptRefinement> {
-    return this.refinePromptWithExecution(request);
+    const refinement = await this.refinePromptWithExecution(request);
+    return this.applySpecialistPlaybook(request, refinement);
+  }
+
+  /**
+   * Specialist Domain Playbook: when the turn is bound to a specialist that
+   * carries playbooks, merge relevant Gap / Default-fill / Fork proposals into
+   * the Alignment contract. No-op for General Agent and playbook-less agents.
+   */
+  private applySpecialistPlaybook(
+    request: PromptRefineRequest,
+    refinement: PromptRefinement,
+  ): PromptRefinement {
+    const definitionId = request.workforceAgentDefinitionId?.trim();
+    if (!definitionId) return refinement;
+    const workspace = this.workspacesByProjectId.get(request.projectId);
+    if (!workspace) return refinement;
+    const definition = readAgentDefinition(workspace.projectOSRoot, definitionId);
+    const playbookIds = definition?.config.playbookIds ?? [];
+    if (playbookIds.length === 0) return refinement;
+    try {
+      const augmented = augmentRefinementForSpecialist({
+        projectOSRoot: workspace.projectOSRoot,
+        workspaceRoot: workspace.workspaceRoot,
+        playbookIds,
+        refinement,
+        rawPrompt: request.rawPrompt,
+      });
+      const stored = this.refinementsById.get(refinement.id);
+      if (stored) stored.refinement = augmented;
+      return augmented;
+    } catch (error) {
+      console.error("[projectos] specialist playbook augmentation failed", error);
+      return refinement;
+    }
+  }
+
+  async listDomainPlaybooks(
+    request: import("../contracts/domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("../contracts/domain-playbook.js").ListDomainPlaybooksResult> {
+    const parsed = ListDomainPlaybooksRequestSchema.parse(request);
+    const workspace = this.requireLoadedWorkspace(parsed.projectId);
+    return listPlaybookSummaries(parsed.language ?? "en", workspace.projectOSRoot);
+  }
+
+  async getSpecialistState(
+    request: import("../contracts/domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("../contracts/domain-playbook.js").SpecialistState> {
+    const parsed = GetSpecialistStateRequestSchema.parse(request);
+    const workspace = this.requireLoadedWorkspace(parsed.projectId);
+    return getSpecialistStateView({
+      projectOSRoot: workspace.projectOSRoot,
+      workspaceRoot: workspace.workspaceRoot,
+      playbookId: parsed.playbookId,
+      ...(parsed.language ? { language: parsed.language } : {}),
+    });
+  }
+
+  async resolveSpecialistProposal(
+    request: import("../contracts/domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("../contracts/domain-playbook.js").SpecialistState> {
+    const parsed = ResolveSpecialistProposalRequestSchema.parse(request);
+    const workspace = this.requireLoadedWorkspace(parsed.projectId);
+    return resolveSpecialistProposalOnDisk({
+      projectOSRoot: workspace.projectOSRoot,
+      workspaceRoot: workspace.workspaceRoot,
+      playbookId: parsed.playbookId,
+      topicId: parsed.topicId,
+      resolution: parsed.resolution,
+      ...(parsed.language ? { language: parsed.language } : {}),
+    });
+  }
+
+  async updateSpecialistSettings(
+    request: import("../contracts/domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("../contracts/domain-playbook.js").UpdateSpecialistSettingsResult> {
+    const parsed = UpdateSpecialistSettingsRequestSchema.parse(request);
+    const workspace = this.requireLoadedWorkspace(parsed.projectId);
+    return applySpecialistSettings(workspace.projectOSRoot, parsed);
   }
 
   private async refinePromptWithExecution(
@@ -5296,12 +5389,34 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       const confirmed = applyAlignmentConfirmation(stored.refinement, parsed);
       stored.refinement = confirmed;
       this.refinementsById.set(parsed.refinementId, stored);
+      this.recordSpecialistDecisions(stored.projectId, confirmed);
       return cloneJson(confirmed);
     } catch (error) {
       throw new ProjectOSError(
         "agent_orchestration_failed",
         error instanceof Error ? error.message : "Alignment confirmation failed",
       );
+    }
+  }
+
+  /** Persist playbook decisions the user just made on the Alignment Card (best effort). */
+  private recordSpecialistDecisions(
+    projectId: string,
+    refinement: PromptRefinement,
+  ): void {
+    const workspace = this.workspacesByProjectId.get(projectId);
+    if (!workspace || !refinement.alignment) return;
+    const touchesPlaybook =
+      refinement.alignment.items.some((item) => item.id.startsWith("pb:")) ||
+      refinement.alignment.questions.some((question) => question.id.startsWith("pbq:"));
+    if (!touchesPlaybook) return;
+    try {
+      recordSpecialistDecisionsFromAlignment({
+        projectOSRoot: workspace.projectOSRoot,
+        refinement,
+      });
+    } catch (error) {
+      console.error("[projectos] recording specialist decisions failed", error);
     }
   }
 
@@ -6208,10 +6323,14 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         skillBodies.push({ name: skill.descriptor.name, body: skill.body });
       }
     }
+    const playbookBrief = def.config.playbookIds?.length
+      ? buildSpecialistRuntimeBrief(workspace.projectOSRoot, def.config.playbookIds)
+      : "";
+    const instructions = [def.config.instructions?.trim() ?? "", playbookBrief]
+      .filter((part) => part.length > 0)
+      .join("\n\n");
     return {
-      ...(def.config.instructions?.trim()
-        ? { workforceInstructions: def.config.instructions.trim() }
-        : {}),
+      ...(instructions ? { workforceInstructions: instructions } : {}),
       ...(skillBodies.length ? { workforceSkillBodies: skillBodies } : {}),
     };
   }
@@ -11859,11 +11978,13 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           projectId: parsed.projectId,
           vision: parsed.vision,
           ...(parsed.chatSessionId ? { chatSessionId: parsed.chatSessionId } : {}),
+          ...(parsed.origin ? { origin: parsed.origin } : {}),
         })
       : await startFirstPrinciplesWithIntelligence({
           projectId: parsed.projectId,
           vision: parsed.vision,
           ...(parsed.chatSessionId ? { chatSessionId: parsed.chatSessionId } : {}),
+          ...(parsed.origin ? { origin: parsed.origin } : {}),
           workspace,
           profile,
           thinkingDepth: workspace.settings.execution.thinkingDepth,

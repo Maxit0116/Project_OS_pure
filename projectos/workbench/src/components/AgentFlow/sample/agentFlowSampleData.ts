@@ -432,7 +432,7 @@ function buildAgentRun(nowMs: number): Pick<
   }
 }
 
-function buildAskTrace(nowMs: number): LatestAskTrace {
+export function buildAskTrace(nowMs: number): LatestAskTrace {
   return {
     status: 'complete',
     scope: { kind: 'node', nodeId: 'feat_auth' },
@@ -534,8 +534,8 @@ function sampleDiagramRef(nowMs: number, partial: Partial<DiagramRef> & Pick<Dia
     status: 'ready',
     kind: 'explain',
     visualType: 'sequence',
-    reason: 'Shows who calls whom during sign-in.',
-    prompt: 'Draw the sign-in sequence between the login page, auth helper and session store.',
+    reason: 'Shows who calls whom when the access token is refreshed.',
+    prompt: 'Sequence for bearer token refresh when GET /me returns 401.',
     createdAt: iso(nowMs - 3_000),
     ...partial,
   }
@@ -549,8 +549,8 @@ function buildAskMessages(nowMs: number): ActivityMessageSource[] {
       diagramRefs: [
         sampleDiagramRef(nowMs, {
           refId: 'sample_dref_ready',
-          title: 'Sign-in sequence',
-          diagramId: 'sample_diagram',
+          title: 'Token refresh sequence',
+          diagramId: 'diag_sample_sequence',
         }),
         sampleDiagramRef(nowMs, {
           refId: 'sample_dref_generating',
@@ -564,7 +564,7 @@ function buildAskMessages(nowMs: number): ActivityMessageSource[] {
   ]
 }
 
-function buildDebugSession(nowMs: number): DebugSession {
+export function buildDebugSession(nowMs: number): DebugSession {
   return {
     version: '0.1.0',
     sessionId: 'sample_debug_session',
@@ -639,9 +639,9 @@ function buildDebugSession(nowMs: number): DebugSession {
     diagramRefs: [
       sampleDiagramRef(nowMs, {
         refId: 'sample_dref_debug',
-        title: 'Cookie path failure chain',
-        visualType: 'flowchart',
-        diagramId: 'sample_diagram',
+        title: 'Refresh → 401 chain',
+        visualType: 'sequence',
+        diagramId: 'diag_sample_sequence',
       }),
     ],
     createdAt: iso(nowMs - 120_000),
