@@ -39,7 +39,13 @@ export default function AgentPoolJumpMenu({ task, open, onClose }: Props) {
   const showLoop = Boolean(task.loopSpecId)
 
   return (
-    <div className={styles.jumpMenu} ref={menuRef} role="menu">
+    <div
+      className={styles.jumpMenu}
+      ref={menuRef}
+      role="menu"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
       <button
         type="button"
         role="menuitem"

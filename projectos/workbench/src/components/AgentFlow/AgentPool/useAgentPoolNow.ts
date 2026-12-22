@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { taskNeedsLiveClock, type AgentPoolTask } from './projectAgentPool'
 
 /**
- * Live-clock cadence (~8Hz). Bars bridge ticks with a short linear CSS
- * transition, so growth looks continuous without re-rendering lanes at 30fps.
+ * Elapsed-time cadence. Decision path is event-driven; the clock only refreshes
+ * the muted elapsed label, so 1s is enough.
  */
-const RAF_MIN_INTERVAL_MS = 120
-/** Keep data advancing under reduced-motion without decorative smoothness. */
+const RAF_MIN_INTERVAL_MS = 1000
 const REDUCED_MOTION_TICK_MS = 1000
 
 function prefersReducedMotion(): boolean {
@@ -17,9 +16,8 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Shared wall-clock for pool mini-waterfalls.
+ * Shared wall-clock for pool elapsed labels.
  * Only ticks while at least one task still has an open (running) span.
- * Reduced-motion still advances elapsed (1s); decorative CSS is gated separately.
  * `paused` freezes the displayed clock (user-controlled), resuming re-syncs to wall time.
  */
 export function useAgentPoolNow(tasks: AgentPoolTask[], paused = false): number {

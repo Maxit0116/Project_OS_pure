@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 
 import { disposeKwsSpotterError } from './kwsSpotterErrorPolicy'
-import { shouldPreferDesktopKws, shouldRunWakeSpotter } from './wakeSpotterLanguage'
+import {
+  shouldHoldAlwaysOnMicStream,
+  shouldPreferDesktopKws,
+  shouldRunWakeSpotter,
+} from './wakeSpotterLanguage'
 
 /**
  * Lifecycle decisions the React hook encodes. Kept as pure assertions so we
@@ -65,6 +69,35 @@ describe('wake word listener lifecycle decisions', () => {
         overlayOpen: false,
         micGranted: true,
         spotterAvailable: true,
+      }),
+    ).toBe(true)
+  })
+
+  it('holds the always-on mic only while always-on is enabled and unmuted', () => {
+    expect(
+      shouldHoldAlwaysOnMicStream({
+        alwaysOn: false,
+        muted: false,
+        micBlocked: false,
+        captureAvailable: true,
+      }),
+    ).toBe(false)
+
+    expect(
+      shouldHoldAlwaysOnMicStream({
+        alwaysOn: true,
+        muted: true,
+        micBlocked: false,
+        captureAvailable: true,
+      }),
+    ).toBe(false)
+
+    expect(
+      shouldHoldAlwaysOnMicStream({
+        alwaysOn: true,
+        muted: false,
+        micBlocked: false,
+        captureAvailable: true,
       }),
     ).toBe(true)
   })

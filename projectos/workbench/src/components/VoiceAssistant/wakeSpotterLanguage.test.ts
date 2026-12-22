@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { shouldPreferDesktopKws, wakeSpotterLanguage } from './wakeSpotterLanguage'
+import {
+  shouldHoldAlwaysOnMicStream,
+  shouldPreferDesktopKws,
+  wakeSpotterLanguage,
+} from './wakeSpotterLanguage'
 
 describe('wakeSpotterLanguage', () => {
   it('forces en-US for Latin wake words even under zh UI locale', () => {
@@ -37,6 +41,19 @@ describe('shouldPreferDesktopKws', () => {
       shouldPreferDesktopKws({
         isDesktopApp: true,
         isLocalKwsAvailable: false,
+      }),
+    ).toBe(false)
+  })
+})
+
+describe('shouldHoldAlwaysOnMicStream', () => {
+  it('does not hold the microphone for the default shortcut-only path', () => {
+    expect(
+      shouldHoldAlwaysOnMicStream({
+        alwaysOn: false,
+        muted: false,
+        micBlocked: false,
+        captureAvailable: true,
       }),
     ).toBe(false)
   })

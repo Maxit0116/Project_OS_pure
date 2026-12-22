@@ -25,60 +25,20 @@
 
 .main {
   display: grid;
-  grid-template-columns: 36px 28px minmax(128px, 190px) 1fr auto auto;
+  grid-template-columns: 28px minmax(220px, 340px) 1fr auto;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
-}
-
-.stackBtn,
-.stackSpacer {
-  width: 36px;
-  height: 32px;
-  position: relative;
-}
-
-.stackBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
-  border: 1px solid var(--tech-border, var(--color-border));
-  border-radius: 6px;
-  background: var(--tech-bg-muted, var(--color-bg-muted));
-  color: var(--tech-text-primary, var(--color-text-primary));
+  min-height: 48px;
   cursor: pointer;
+  border-radius: 6px;
 }
 
-.stackBtn:focus-visible {
-  box-shadow: var(--tech-shadow-focus);
+.main:focus-visible {
   outline: none;
+  box-shadow: var(--tech-shadow-focus);
 }
 
-.stackCount {
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.stackLayers {
-  position: absolute;
-  inset: 4px auto 4px 4px;
-  width: 8px;
-  border-left: 2px solid var(--tech-border-strong, rgba(255, 255, 255, 0.16));
-  opacity: 0.7;
-}
-
-.stackLayers[data-depth='2'] {
-  box-shadow: -3px 0 0 var(--tech-border, var(--color-border));
-}
-
-.stackLayers[data-depth='3'] {
-  box-shadow:
-    -3px 0 0 var(--tech-border, var(--color-border)),
-    -6px 0 0 var(--tech-border, var(--color-border));
-}
-
-.modelIcon {
+.agentAvatar {
   position: relative;
   width: 28px;
   height: 28px;
@@ -86,15 +46,24 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
+  letter-spacing: -0.02em;
   color: #fff;
-  background: hsl(var(--pool-model-hue, 210) 55% 42%);
+  background: hsl(var(--pool-agent-hue, 210) 48% 40%);
   flex-shrink: 0;
 }
 
+.agentAvatar[data-kind='general'] {
+  background: hsl(var(--pool-agent-hue, 210) 18% 32%);
+}
+
+.agentAvatar[data-kind='compose'] {
+  background: hsl(var(--pool-agent-hue, 168) 42% 36%);
+}
+
 /* Status presence dot (replaces the old left accent bar). Shape + the status label carry meaning too. */
-.modelIcon::after {
+.agentAvatar::after {
   content: '';
   position: absolute;
   right: -3px;
@@ -111,19 +80,19 @@
     opacity 180ms var(--ease-out, ease-out);
 }
 
-.row[data-status='running'] .modelIcon::after,
-.row[data-status='continuing'] .modelIcon::after {
+.row[data-status='running'] .agentAvatar::after,
+.row[data-status='continuing'] .agentAvatar::after {
   opacity: 1;
   background: var(--color-success, #3fb950);
 }
 
-.row[data-status='awaiting_user_done'] .modelIcon::after,
-.row[data-status='reviewing'] .modelIcon::after {
+.row[data-status='awaiting_user_done'] .agentAvatar::after,
+.row[data-status='reviewing'] .agentAvatar::after {
   opacity: 1;
   background: var(--tech-text-secondary, var(--color-text-secondary));
 }
 
-.row[data-status='error'] .modelIcon::after {
+.row[data-status='error'] .agentAvatar::after {
   opacity: 1;
   background: var(--color-error, #f85149);
 }
@@ -133,7 +102,7 @@
   min-width: 0;
 }
 
-.agentBtn {
+.agentIdentity {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -144,7 +113,6 @@
   border-radius: 6px;
   background: color-mix(in srgb, var(--tech-bg-muted, var(--color-bg-muted)) 72%, transparent);
   color: var(--tech-text-primary, var(--color-text-primary));
-  cursor: pointer;
   text-align: left;
   min-width: 0;
   transition:
@@ -152,31 +120,51 @@
     background-color 150ms var(--ease-out, ease-out);
 }
 
-.agentBtn:hover {
+.main:hover .agentIdentity {
   border-color: var(--tech-border-strong, rgba(255, 255, 255, 0.16));
   background: var(--tech-bg-muted, var(--color-bg-muted));
-}
-
-.agentBtn:focus-visible {
-  box-shadow: var(--tech-shadow-focus);
-  outline: none;
 }
 
 .agentTitle {
   font-size: var(--font-size-sm);
   font-weight: 600;
+  line-height: 1.35;
+  color: var(--tech-text-primary, var(--color-text-primary));
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   max-width: 100%;
 }
 
 .agentMetaRow {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
+  max-width: 100%;
+}
+
+.agentName {
+  flex: 0 0 auto;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.agentContext {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  color: var(--tech-text-muted, var(--color-text-muted));
 }
 
 .statusBadge {
@@ -208,7 +196,7 @@
 }
 
 .statusBadge[data-pulse='true'] {
-  /* Light label breath; waterfall bars remain the primary liveness cue. */
+  /* Light label breath is the remaining live cue on the collapsed row. */
   animation: poolStatusBreath 1.5s var(--ease-out, ease-in-out) infinite;
 }
 
@@ -240,6 +228,7 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  min-height: 36px;
 }
 
 .shortName {
@@ -256,7 +245,7 @@
   animation: poolActionFade 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.lifeTop > :nth-child(2) {
+.lifeTop > :first-child {
   flex: 1;
   min-width: 0;
 }
@@ -290,33 +279,6 @@
   text-transform: lowercase;
 }
 
-.expandBtn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--tech-border, var(--color-border));
-  border-radius: 6px;
-  background: transparent;
-  color: var(--tech-text-secondary, var(--color-text-secondary));
-  cursor: pointer;
-}
-
-.expandBtn:focus-visible {
-  box-shadow: var(--tech-shadow-focus);
-  outline: none;
-}
-
-.expandChevron {
-  display: inline-flex;
-  transition: transform 150ms ease;
-}
-
-.expandChevron[data-open='true'] {
-  transform: rotate(0deg);
-}
-
 .expandShell {
   display: grid;
   grid-template-rows: 0fr;
@@ -330,6 +292,12 @@
 .expandInner {
   overflow: hidden;
   min-height: 0;
+}
+
+.expandBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .reviewingBadge {
@@ -379,13 +347,33 @@
   animation: poolExpandReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.expandToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.expandHistory {
+  flex: 1 1 auto;
+  margin-left: auto;
+  min-width: 0;
+}
+
 .kpiStrip {
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
   gap: 0;
   padding: 2px 2px 6px;
+  min-width: 0;
   font-variant-numeric: tabular-nums;
+}
+
+.expandToolbar .kpiStrip {
+  flex: 0 1 auto;
+  padding-bottom: 2px;
 }
 
 .kpiItem {
@@ -762,9 +750,10 @@
 .historyStrip {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-xs);
   overflow-x: auto;
-  padding-bottom: 2px;
+  padding: 0;
 }
 
 .historyRunsLabel {
@@ -853,13 +842,16 @@
   .shortName,
   .lifeAction,
   .lifeActionInline,
-  .expandChevron,
   .expandShell,
   .expand,
   .kpiValue,
   .historyPill,
   .statusBadge[data-pulse='true'] {
     animation: none !important;
+    transition: none;
+  }
+
+  .agentAvatar::after {
     transition: none;
   }
 
@@ -874,19 +866,14 @@
 
 @media (max-width: 720px) {
   .main {
-    grid-template-columns: 36px 28px 1fr auto;
+    grid-template-columns: 28px 1fr auto;
     grid-template-areas:
-      'stack model agent done'
-      'expand expand life life';
+      'avatar agent done'
+      'life life life';
   }
 
-  .stackBtn,
-  .stackSpacer {
-    grid-area: stack;
-  }
-
-  .modelIcon {
-    grid-area: model;
+  .agentAvatar {
+    grid-area: avatar;
   }
 
   .agentBtnWrap {
@@ -895,9 +882,5 @@
 
   .lifeLine {
     grid-area: life;
-  }
-
-  .expandBtn {
-    grid-area: expand;
   }
 }

@@ -14,9 +14,14 @@ import {
 } from './heldMicStream'
 import { isLocalKwsRuntimeAvailable } from './kwsModelLoader'
 import { disposeKwsSpotterError } from './kwsSpotterErrorPolicy'
+import {
+  isMicCaptureBlocked,
+  micPermissionFromCaptureError,
+} from './micPermission'
 import { armWakePreroll } from './wakePreroll'
 import { matchesWakeWord, stripWakeWord } from './wakeWordMatch'
 import {
+  shouldHoldAlwaysOnMicStream,
   shouldPreferDesktopKws,
   shouldRunWakeSpotter,
   wakeSpotterLanguage,
@@ -35,9 +40,10 @@ import {
  * always-on spotter.
  *
  * Two-effect design:
- *  1. Mic stream — held open for the entire always-on lifetime via
+ *  1. Mic stream — held open only while always-on is enabled and unmuted, via
  *     heldMicStream so dictation can reuse the same tracks (no second
- *     getUserMedia) and the menu-bar indicator stays steady.
+ *     getUserMedia). Shortcut-only sessions never take this owner, so the
+ *     macOS menu-bar indicator stays off until the overlay actually listens.
  *  2. Spotter — KWS (desktop) or Web Speech (browser); stops while the
  *     conversation overlay is open (pauses during post-wake dictation).
  */
@@ -46,9 +52,11 @@ export function useWakeWordListener(): void {
   const muted = useVoiceAssistantStore((s) => s.prefs.muted)
   const overlayOpen = useVoiceAssistantStore((s) => s.overlayOpen)
   const micPermission = useVoiceAssistantStore((s) => s.micPermission)
+  const micBlocked = isMicCaptureBlocked(micPermission)
   const invokeOverlay = useVoiceAssistantStore((s) => s.invokeOverlay)
   const setWakeSpotterActive = useVoiceAssistantStore((s) => s.setWakeSpotterActive)
   const setListeningStatus = useVoiceAssistantStore((s) => s.setListeningStatus)
+  const setMicPermission = useVoiceAssistantStore((s) => s.setMicPermission)
   const locale = useWorkbenchStore((s) => s.locale)
 
   const speechSessionRef = useRef<ReturnType<typeof createSpeechSession> | null>(null)
@@ -63,12 +71,14 @@ export function useWakeWordListener(): void {
 
   // ── Effect 1: hold one MediaStream for the always-on lifetime ────────────
   useEffect(() => {
-    const canHold =
-      alwaysOn &&
-      !muted &&
-      micPermission === 'granted' &&
-      typeof navigator !== 'undefined' &&
-      Boolean(navigator.mediaDevices?.getUserMedia)
+    const canHold = shouldHoldAlwaysOnMicStream({
+      alwaysOn,
+      muted,
+      micBlocked,
+      captureAvailable:
+        typeof navigator !== 'undefined' &&
+        Boolean(navigator.mediaDevices?.getUserMedia),
+    })
 
     if (!canHold) {
       releaseHeldMicStream('always-on')
@@ -82,10 +92,12 @@ export function useWakeWordListener(): void {
           releaseHeldMicStream('always-on')
           return
         }
+        setMicPermission('granted')
         setStreamGen((g) => g + 1)
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!disposed) {
+          setMicPermission(micPermissionFromCaptureError(error))
           setListeningStatus('permission_needed')
           setWakeSpotterActive(false)
         }
@@ -95,7 +107,14 @@ export function useWakeWordListener(): void {
       disposed = true
       releaseHeldMicStream('always-on')
     }
-  }, [alwaysOn, muted, micPermission, setListeningStatus, setWakeSpotterActive])
+  }, [
+    alwaysOn,
+    muted,
+    micBlocked,
+    setListeningStatus,
+    setMicPermission,
+    setWakeSpotterActive,
+  ])
 
   // ── Effect 2: wake-word spotter ──────────────────────────────────────────
   useEffect(() => {
@@ -109,7 +128,7 @@ export function useWakeWordListener(): void {
       alwaysOn,
       muted,
       overlayOpen,
-      micGranted: micPermission === 'granted',
+      micGranted: !micBlocked,
       spotterAvailable: preferKws || isSpeechRecognitionSupported(),
     })
 
@@ -129,7 +148,7 @@ export function useWakeWordListener(): void {
         setListeningStatus(overlayOpen ? 'conversation' : 'off')
       } else if (muted) {
         setListeningStatus(overlayOpen ? 'conversation' : 'muted')
-      } else if (micPermission !== 'granted') {
+      } else if (micBlocked) {
         setListeningStatus(overlayOpen ? 'conversation' : 'permission_needed')
       } else if (overlayOpen) {
         setListeningStatus('conversation')
@@ -145,8 +164,9 @@ export function useWakeWordListener(): void {
       let stream
       try {
         stream = await acquireHeldMicStream('always-on')
-      } catch {
+      } catch (error: unknown) {
         if (!disposed) {
+          setMicPermission(micPermissionFromCaptureError(error))
           setListeningStatus('permission_needed')
           setWakeSpotterActive(false)
         }
@@ -297,11 +317,12 @@ export function useWakeWordListener(): void {
     alwaysOn,
     muted,
     overlayOpen,
-    micPermission,
+    micBlocked,
     locale,
     invokeOverlay,
     setWakeSpotterActive,
     setListeningStatus,
+    setMicPermission,
     restartGen,
     streamGen,
   ])

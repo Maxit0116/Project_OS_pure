@@ -354,11 +354,6 @@
   color: var(--tech-accent);
 }
 
-.metaHint {
-  font-size: var(--font-size-xs);
-  color: var(--tech-text-muted);
-}
-
 .bookmarkTab:focus-visible,
 .menuItem:focus-visible,
 .actionButton:focus-visible {

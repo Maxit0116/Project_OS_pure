@@ -9,6 +9,7 @@ import {
   useNotificationCenterStore,
 } from '../../state/notificationCenterStore'
 import {
+  localDateKey,
   useReminderGraphStore,
   type ReminderFilter,
 } from '../../state/reminderGraphStore'
@@ -28,6 +29,12 @@ import ReminderGoalComposer from './ReminderGoalComposer'
 import ReminderItemDetail from './ReminderItemDetail'
 import ReminderNotificationCenter from './ReminderNotificationCenter'
 import ReminderTeamBoard from './ReminderTeamBoard'
+import ReminderGraphSampleToolbar from './sample/ReminderGraphSampleToolbar'
+import { useReminderGraphSampleStore } from './sample/reminderGraphSampleStore'
+import {
+  applyReminderGraphSampleSession,
+  restoreReminderGraphSampleSession,
+} from './sample/reminderGraphSampleSession'
 import styles from './ReminderGraphOverlay.module.css'
 
 const FILTERS: ReminderFilter[] = [
@@ -71,17 +78,50 @@ export default function ReminderGraphOverlay() {
   const loadTeamBoard = useTeamBoardStore((s) => s.loadForWorkspace)
   const clearTeamBoard = useTeamBoardStore((s) => s.clear)
   const pendingBoardCount = selectPendingProposals(teamBoardDoc).length
+  const sampleEnabled = useReminderGraphSampleStore((s) => s.enabled)
+  const sampleSeedEpoch = useReminderGraphSampleStore((s) => s.seedEpoch)
 
   useEffect(() => {
-    if (!open || !project) return
+    if (!open) {
+      restoreReminderGraphSampleSession()
+      return
+    }
+    if (sampleEnabled) {
+      const snapshot = useReminderGraphSampleStore.getState().snapshot
+      const focusDate =
+        snapshot.document.sessions?.[0]?.date ??
+        snapshot.document.items.find((item) => item.scheduledDate)?.scheduledDate?.slice(0, 10) ??
+        localDateKey()
+      useReminderGraphStore.setState({
+        document: snapshot.document,
+        selectedDate: focusDate,
+        calendarMonth: focusDate.slice(0, 7),
+        busy: false,
+        syncing: false,
+        error: null,
+        detailItemId: null,
+        detailExcerpt: null,
+        page: snapshot.focusPage,
+      })
+      useTeamBoardStore.setState({
+        document: snapshot.board,
+        busy: false,
+        error: null,
+      })
+      applyReminderGraphSampleSession(snapshot)
+      return
+    }
+    restoreReminderGraphSampleSession()
+    if (!project) return
     void loadForWorkspace()
     void loadTeamBoard()
-  }, [open, project, loadForWorkspace, loadTeamBoard])
+  }, [open, project, loadForWorkspace, loadTeamBoard, sampleEnabled, sampleSeedEpoch])
 
   useEffect(() => {
+    if (sampleEnabled) return
     clear()
     clearTeamBoard()
-  }, [project?.projectId, clear, clearTeamBoard])
+  }, [project?.projectId, clear, clearTeamBoard, sampleEnabled])
 
   useEffect(() => {
     if (!open) return undefined
@@ -176,6 +216,7 @@ export default function ReminderGraphOverlay() {
             ) : null}
           </GraphOverlayHeaderTitle>
           <div className={headerStyles.trailing}>
+            {import.meta.env.DEV ? <ReminderGraphSampleToolbar /> : null}
             {page === 'timeline' ? (
               <button
                 type="button"

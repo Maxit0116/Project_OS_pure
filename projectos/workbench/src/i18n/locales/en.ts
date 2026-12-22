@@ -1637,6 +1637,7 @@ const en = {
       tabWorkflows: 'Workflows',
       tabStencils: 'Stencils',
       tabAssets: 'Assets',
+      kindRail: 'Marketplace categories',
       assetsKitsSection: 'Curated Kits',
       assetsEquip: 'Equip',
       assetsEquipped: 'Equipped',
@@ -1793,15 +1794,18 @@ const en = {
       installedEmpty: 'Nothing installed from the marketplace yet.',
       installedEmptyKind: 'Nothing installed in this category yet.',
       gitUrlRulesUnsupported:
-        'Paste a GitHub URL to a rules pack JSON or a folder of .md files, or import an exported pack below.',
+        'Paste a GitHub URL to a rules pack JSON or a folder of .md files, or import an exported pack.',
       gitUrlAgentsUnsupported:
-        'Paste a GitHub URL to a capability pack JSON ({ kind: "agent", listing }), a raw .json pack URL, or import an exported pack below.',
+        'Paste a GitHub URL to a capability pack JSON ({ kind: "agent", listing }), a raw .json pack URL, or import an exported pack.',
       gitUrlWorkflowsUnsupported:
-        'Paste a GitHub URL to a capability pack JSON ({ kind: "workflow", listing }), a raw .json pack URL, or import an exported pack below.',
+        'Paste a GitHub URL to a capability pack JSON ({ kind: "workflow", listing }), a raw .json pack URL, or import an exported pack.',
       gitUrlStencilsUnsupported:
-        'Paste a GitHub URL to a capability pack JSON ({ kind: "stencil", listing }), a raw .json pack URL, or import an exported pack below.',
+        'Paste a GitHub URL to a capability pack JSON ({ kind: "stencil", listing }), a raw .json pack URL, or import an exported pack.',
       importPackPlaceholder:
         'Paste an exported capability pack JSON to import…',
+      importPackOpen: 'Import pack JSON',
+      importPackDialogTitle: 'Import capability pack',
+      importPackDialogHint: 'Paste the exported pack JSON, then import.',
       importPackInstall: 'Import pack',
       importPackInstalling: 'Importing…',
       importPackEmpty: 'Paste pack JSON first.',
@@ -2924,7 +2928,6 @@ const en = {
       composerInput: 'Reminder Graph prompt',
       composerPlaceholder:
         'e.g. Add an afternoon work session, or explain why Marketplace is parked…',
-      lastSynced: 'Last synced {at}',
       send: 'Send',
       kindLabel: 'Kind',
       kind: {
@@ -3041,6 +3044,23 @@ const en = {
       detailMissing: 'Source document file was not found.',
       detailTruncated: 'Excerpt truncated. Open the full file in the editor.',
       detailEmpty: 'Nothing to preview.',
+      sample: {
+        toggle: 'Sample',
+        toggleTitle:
+          'Load a local Reminder Graph sample (no timeline / PRD backend). Dev-only — remove before shipping.',
+        hint: 'Dev preview · no backend',
+        badge: 'Sample · delete before ship',
+        noBackend: 'Sample mode only — Sync resets the sample and does not read PRD / Dev Plan.',
+        noBackendEdit: 'Sample mode only — Edit does not change the real timeline.',
+        launcherTitle: 'Open Reminder Graph sample (dev)',
+        scenario: {
+          day: 'Day plan',
+          gates: 'Gates',
+          overdue: 'Overdue',
+          mailbox: 'Mailbox',
+          chat: 'Chat',
+        },
+      },
     },
     voice: {
       start: 'Start voice input',
@@ -3421,6 +3441,8 @@ const en = {
       emptyDesc:
         'Running agents, delegated tasks, and compose subagents appear here so you can monitor, jump, and accept work.',
       expandFlow: 'Expand agent timeline',
+      expandFlowWithHistory: 'Expand agent details and prior rounds ({count})',
+      collapseFlow: 'Collapse agent details',
       miniFlow: 'Major actions and spans',
       miniWaterfall: 'Shared agent timeline',
       noStepsYet: 'No steps recorded yet.',
@@ -3481,6 +3503,12 @@ const en = {
       historyLoading: 'Loading run…',
       currentAgent: 'Current',
       stackAria: 'Show {count} prior rounds',
+      generalAgent: 'General Agent',
+      missionEmpty: 'No task brief yet',
+      missionFollowUp: 'Follow the confirmed plan',
+      missionAria: '{agent}: {mission}',
+      missionHoverPrior: 'Earlier task: {text}',
+      missionHoverCurrent: 'Latest turn: {text}',
       acceptanceTitle: 'Accept task',
       requirement: 'Requirement',
       criteria: 'Acceptance criteria',
@@ -3524,6 +3552,13 @@ const en = {
         bubbleKey: 'Contains a key decision',
         bubbleFailed: 'Contains a failed decision',
         dotsAria: '{count} decisions, {key} key',
+        currentAria: 'Current decision: {decision}',
+        pathEmpty: 'No decision yet',
+        waiting: {
+          direction: 'Waiting for direction',
+          design: 'Waiting for design',
+          implementation: 'Waiting for implementation',
+        },
         filesCount: '{count} files',
         fileCount: '1 file',
         superseded: 'Replaced by a later attempt',
@@ -5151,6 +5186,15 @@ const en = {
     pageTotal: '{count} total',
     clearShelved: 'Clear shelved',
     clearView: 'Clear view',
+    dumpLowValue: 'Empty low-value',
+    dumpLowValueTitle: 'Delete repeating low-value mail',
+    dumpLowValueConfirm:
+      'Delete {count} repeating low-value messages? Starred, needs-action, and high-signal mail stay. Each type keeps its newest item.',
+    dumpLowValueDone: 'Removed {count} low-value messages.',
+    dumpLowValueUndo: 'Undo',
+    stackCount: '{count}',
+    stackExpand: 'Expand {count} similar messages',
+    stackCollapse: 'Collapse similar messages',
     columnEmpty: 'No messages',
     columnUnread: '{count} unread',
     columnTotal: '{count}',
@@ -5560,7 +5604,8 @@ const en = {
     title: 'Pure Voice',
     close: 'Close voice assistant',
     wakeHint: 'Say “{wakeWord}” or use your shortcut',
-    emptyHint: 'Ask a question, assign a DevTool task, or open another local app.',
+    emptyHint:
+      'Use the shortcut to talk, or type a request. Ask a question, assign a DevTool task, or open another local app.',
     placeholder: 'Talk or type a request…',
     send: 'Send',
     confirm: 'Confirm',
@@ -5574,7 +5619,7 @@ const en = {
     desktopCuProgressIdle: 'Desktop computer use in progress…',
     mute: 'Mute listening',
     unmute: 'Unmute listening',
-    muteDesc: 'Pause wake-word spotting without turning always-on off.',
+    muteDesc: 'Pause wake-word spotting and release the microphone without turning always-on off.',
     stopListening: 'Stop listening',
     statusListening: 'Listening for wake word',
     statusMuted: 'Muted',
@@ -5608,9 +5653,11 @@ const en = {
     wakeWord: 'Wake word',
     wakeWordDesc:
       'Product default is “{defaultWake}”. Use your own phrase — not a trademarked assistant name. Changes apply only after Confirm.',
-    wakeWordFixedDesc: 'Fixed wake word “{wakeWord}” (not customizable).',
+    wakeWordFixedDesc:
+      'Fixed wake word “{wakeWord}”. Used only when always-on listening is enabled.',
     shortcut: 'Keyboard shortcut',
-    shortcutDesc: 'Default {defaultShortcut}. Click Confirm to apply.',
+    shortcutDesc:
+      'Default invoke path. Default {defaultShortcut}. Opens the assistant and uses the microphone only for that session. Click Confirm to apply.',
     confirmInvokeDraft: 'Confirm',
     cancelInvokeDraft: 'Cancel',
     invokeDraftActions: 'Apply shortcut',
@@ -5624,7 +5671,7 @@ const en = {
     openOverlay: 'Open voice overlay',
     alwaysOn: 'Always-on wake-word listening',
     alwaysOnDesc:
-      'Keeps a compact on-device keyword spotter ready in the background for “Hey Pure”. Requires microphone permission. One-click stop is always available.',
+      'Keeps an on-device keyword spotter listening for “Hey Pure”. The microphone stays open while this is on, so macOS shows the orange microphone indicator in the menu bar. Default is off — use the keyboard shortcut to talk. One-click stop is always available.',
     microphone: 'Microphone',
     requestMic: 'Allow microphone',
     micGranted: 'Microphone access granted',
@@ -5634,7 +5681,7 @@ const en = {
     micUnknown: 'Microphone permission not requested yet.',
     permissionHelpTitle: 'How to grant access',
     permissionHelpMic:
-      'macOS: System Settings → Privacy & Security → Microphone → enable Project OS. Then click Allow microphone and re-enable always-on listening.',
+      'macOS: System Settings → Privacy & Security → Microphone → enable Project OS. Then click Allow microphone. Shortcut sessions and always-on listening both need this permission.',
     permissionHelpSpeech:
       'On-device wake spotting could not start. Confirm Microphone access for Project OS, keep the app frontmost, then stop and re-enable always-on listening. The keyboard shortcut still works when the app is frontmost.',
     listeningState: 'Listening state',

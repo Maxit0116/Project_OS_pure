@@ -9,9 +9,11 @@ import { forgetWorkspaceWindow, rememberWorkspacePath } from './workspaceWindowR
 
 const menuStateByWindow = new Map<number, AppMenuState>()
 let fallbackMenuState = initialAppMenuState('en')
+let lastPublishedMenuKey: string | null = null
 
 export function installAppMenu(): void {
   fallbackMenuState = initialAppMenuState(app.getLocale())
+  lastPublishedMenuKey = null
   ipcMain.on('menu:setState', (event, input: unknown) => {
     assertTrustedHostRenderer(event)
     const next = parseAppMenuState(input)
@@ -35,8 +37,24 @@ export function installAppMenu(): void {
   publishAppMenu()
 }
 
+function menuStateKey(state: AppMenuState): string {
+  return JSON.stringify({
+    locale: state.locale,
+    recentWorkspaces: state.recentWorkspaces,
+    workspaceOpen: state.workspaceOpen,
+    hasActiveEditor: state.hasActiveEditor,
+    workspacePath: state.workspacePath,
+  })
+}
+
 function publishAppMenu(): void {
-  const template = buildAppMenuTemplate(menuStateForFocusedWindow(), app.name, process.platform, {
+  const state = menuStateForFocusedWindow()
+  const key = menuStateKey(state)
+  // Rebuilding NSMenu on every focus tick / duplicate IPC made macOS call
+  // setMainMenu dozens of times per second, which flickers the whole workbench.
+  if (key === lastPublishedMenuKey) return
+  lastPublishedMenuKey = key
+  const template = buildAppMenuTemplate(state, app.name, process.platform, {
     dispatch(command, window) {
       deliverMenuCommand(asBrowserWindow(window), command)
     },

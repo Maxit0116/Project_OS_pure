@@ -53,6 +53,25 @@ import {
 
 const PERSIST_DEBOUNCE_MS = 500
 const TITLE_SUMMARIZE_DEBOUNCE_MS = 1500
+/** Sessions removed in this renderer turn — persist must not upsert them back. */
+const deletedSessionIds = new Set<string>()
+const persistInFlight = new Set<Promise<void>>()
+
+async function waitForPersistInFlight(): Promise<void> {
+  while (persistInFlight.size > 0) {
+    await Promise.all([...persistInFlight])
+  }
+}
+
+function cancelPendingPersistFor(sessionId: string): void {
+  if (scheduledPersistSessionId !== sessionId) return
+  if (persistTimer) {
+    clearTimeout(persistTimer)
+    persistTimer = null
+  }
+  scheduledPersistSessionId = null
+}
+
 /** Legacy keys — overlays must not auto-restore; clear on boot / project open. */
 const CANVAS_OVERLAY_KEY = 'projectos_canvas_overlay'
 const SESSION_GRAPH_OPEN_KEY = 'projectos_session_graph_open'
@@ -217,6 +236,7 @@ interface ChatSessionStore {
   /** Run id the user hid for this round. Auto-open skips that id until a new present. */
   agentFlowDismissedRunId: string | null
   inheritedDigest: SessionContextDigest | null
+  /** True until the workspace conversation is hydrated. Empty messages during this window are not a real empty chat. */
   loading: boolean
   /** One-shot: after switchSession, ChatPanel scrolls to this message id. */
   pendingRevealMessageId: string | null
@@ -620,6 +640,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       clearTimeout(titleSummarizeTimer)
       titleSummarizeTimer = null
     }
+    deletedSessionIds.clear()
     clearPersistedCanvasOverlay()
     // Project wipe — drop sidebar snapshot; do not resurrect the prior rail.
     clearLeftPanelOverlaySnapshot()
@@ -629,7 +650,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       activeSessionId: null,
       historyOpen: false,
       inheritedDigest: null,
-      loading: false,
+      // Workspace open always hydrates next. Keep Chat from treating the gap as an empty session.
+      loading: true,
       pendingRevealMessageId: null,
       pendingRevealNonce: 0,
       pendingRevealMotion: 'direct',
@@ -963,7 +985,10 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 
   loadForWorkspace: async () => {
     const { client, project, locale } = useWorkbenchStore.getState()
-    if (!client || !project) return
+    if (!client || !project) {
+      set({ loading: false })
+      return
+    }
 
     // Drop any restore still finishing for the previous workspace/session.
     bumpRunRestoreEpoch()
@@ -1017,7 +1042,10 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
           : heads[0]?.id ?? null
 
       // Scope B: clear leftover empty shells (and expired deferred ones) before hydrate.
-      await pruneDisposableEmptySessionsViaClient(activeId)
+      // Do not keep a disposable empty lastActive — that scratch chat is what
+      // resurfaces the specialist CTA after reopen, and prune used to skip it.
+      await pruneDisposableEmptySessionsViaClient(null)
+      deletedSessionIds.clear()
       index = await client.getChatSessionIndex(project.projectId)
       heads = index.heads
       if (activeId && !heads.some((head) => head.id === activeId)) {
@@ -1054,7 +1082,6 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
         heads,
         pinnedIds: index.pinnedIds,
         activeSessionId: activeId,
-        loading: false,
       })
 
       const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
@@ -1067,7 +1094,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 
       // Hard guarantee: opening a project never leaves a center overlay up.
       clearPersistedCanvasOverlay()
-      setCanvasOverlayState(set, 'none')
+      setCanvasOverlayState(set, 'none', { loading: false })
     } catch (error) {
       console.error('[chatSessionStore] failed to load sessions', error)
       clearPersistedCanvasOverlay()
@@ -1077,10 +1104,12 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 
   persistActiveSession: async () => {
     const { client, project } = useWorkbenchStore.getState()
-    const { activeSessionId, heads } = get()
+    const { activeSessionId, heads, loading } = get()
+    if (loading) return
     if (!client || !project || !activeSessionId) return
     // DEV sample sessions live only in memory — never write them to the project.
     if (isSampleSession(activeSessionId)) return
+    if (deletedSessionIds.has(activeSessionId)) return
 
     // Capture id + workbench snapshot synchronously. After the first await the
     // user may have forked/switched; never write activeSessionId back from a
@@ -1093,17 +1122,31 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     const record = buildChatSessionRecord(workbench, sessionId, existingHead, {
       touchActivity,
     })
-    await client.upsertChatSession(project.projectId, record)
+    const projectId = project.projectId
+    const run = (async () => {
+      if (deletedSessionIds.has(sessionId)) return
+      await client.upsertChatSession(projectId, record)
+      if (deletedSessionIds.has(sessionId)) {
+        await client.deleteChatSession(projectId, sessionId)
+        return
+      }
 
-    if (get().activeSessionId === sessionId) {
-      await client.setLastActiveChatSession(project.projectId, sessionId)
+      if (get().activeSessionId === sessionId) {
+        await client.setLastActiveChatSession(projectId, sessionId)
+      }
+
+      const index = await client.getChatSessionIndex(projectId)
+      set({
+        heads: index.heads,
+        pinnedIds: index.pinnedIds,
+      })
+    })()
+    persistInFlight.add(run)
+    try {
+      await run
+    } finally {
+      persistInFlight.delete(run)
     }
-
-    const index = await client.getChatSessionIndex(project.projectId)
-    set({
-      heads: index.heads,
-      pinnedIds: index.pinnedIds,
-    })
   },
 
   syncActiveHeadFromWorkbench: () => {
@@ -1135,8 +1178,10 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   },
 
   schedulePersist: () => {
+    if (get().loading) return
     const sessionId = get().activeSessionId
     if (!sessionId) return
+    if (deletedSessionIds.has(sessionId)) return
     activityDirty = true
     // Optimistic Session Graph update before the debounced disk write.
     get().syncActiveHeadFromWorkbench()
@@ -1150,6 +1195,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       // already flushed the old session — do not write this workbench under a
       // different active id (that was sending child chat onto the parent card).
       if (!targetId || get().activeSessionId !== targetId) return
+      if (deletedSessionIds.has(targetId)) return
       void get().persistActiveSession()
     }, PERSIST_DEBOUNCE_MS)
   },
@@ -1378,13 +1424,23 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     const { client, project, locale, pushToast } = useWorkbenchStore.getState()
     if (!client || !project) return false
 
+    // Drop a queued write for this id, then wait out an in-flight upsert so
+    // persist cannot recreate the session after the graph delete returns.
+    cancelPendingPersistFor(sessionId)
+    deletedSessionIds.add(sessionId)
+    await waitForPersistInFlight()
+
     const deleted = await client.deleteChatSession(project.projectId, sessionId)
     if (!deleted) {
-      pushToast({
-        type: 'warning',
-        message: getStoreMessage(locale, 'chat.sessionGraph.deleteBlocked'),
-      })
-      return false
+      const stillThere = await client.getChatSession(project.projectId, sessionId)
+      if (stillThere) {
+        deletedSessionIds.delete(sessionId)
+        pushToast({
+          type: 'warning',
+          message: getStoreMessage(locale, 'chat.sessionGraph.deleteBlocked'),
+        })
+        return false
+      }
     }
 
     const wasActive = get().activeSessionId === sessionId
@@ -1397,6 +1453,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
         set({ activeSessionId: nextId })
         const record = await client.getChatSession(project.projectId, nextId)
         if (record) applySessionToWorkbench(record)
+        await client.setLastActiveChatSession(project.projectId, nextId)
       } else {
         await get().createSession({ seedWelcome: true })
       }

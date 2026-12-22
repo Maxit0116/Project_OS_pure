@@ -1,15 +1,20 @@
-import { memo, useEffect, useMemo, useState } from 'react'
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react'
 import type { AgentRunEvent } from '@contracts/index'
-import { ChevronDown, ChevronRight, Layers } from 'lucide-react'
 import { createWorkbenchClient } from '../../../data/workbenchClient'
 import { useI18n } from '../../../i18n'
 import Button from '../../ui/Button'
-import { useAgentPoolStore } from './agentPoolStore'
-import AgentPoolDecisionDots from './AgentPoolDecisionDots'
+import AgentPoolDecisionPath from './AgentPoolDecisionPath'
 import AgentPoolHistoryStrip from './AgentPoolHistoryStrip'
 import AgentPoolJumpMenu from './AgentPoolJumpMenu'
-import AgentPoolMiniWaterfall from './AgentPoolMiniWaterfall'
-import AgentPoolModelIcon from './AgentPoolModelIcon'
+import AgentPoolAgentAvatar from './AgentPoolAgentAvatar'
 import AgentPoolRowExpand from './AgentPoolRowExpand'
 import {
   projectAgentPoolSpans,
@@ -21,12 +26,7 @@ import {
   aggregateAgentPoolRunKpi,
   type AgentPoolTraceProjection,
 } from './projectAgentPoolTrace'
-import {
-  formatElapsed,
-  laneElapsedMs,
-  laneExtentMs,
-  niceAxisRangeMs,
-} from './poolTiming'
+import { formatElapsed, laneElapsedMs } from './poolTiming'
 import styles from './AgentPoolRow.module.css'
 
 type HydratedHistory = AgentPoolHistoryEntry & {
@@ -37,12 +37,8 @@ interface Props {
   task: AgentPoolTask
   nowMs: number
   poolOriginMs: number
-  /** Shared pool axis length so every lane draws on one comparable scale. */
-  poolRangeMs: number
   expanded: boolean
-  historyExpanded: boolean
   onToggleExpand: (taskId: string) => void
-  onToggleHistory: (taskId: string) => void
   onDone: (task: AgentPoolTask) => void
 }
 
@@ -119,15 +115,13 @@ function AgentPoolRow({
   task,
   nowMs,
   poolOriginMs,
-  poolRangeMs,
   expanded,
-  historyExpanded,
   onToggleExpand,
-  onToggleHistory,
   onDone,
 }: Props) {
   const { ts } = useI18n()
   const [menuOpen, setMenuOpen] = useState(false)
+  const skipToggleRef = useRef(false)
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null)
   const [hydratedById, setHydratedById] = useState<Record<string, HydratedHistory>>({})
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null)
@@ -142,6 +136,71 @@ function AgentPoolRow({
 
   const stackCount = history.length
   const showDone = task.status !== 'reviewing'
+  const expandLabel = expanded
+    ? ts('agentFlow.pool.collapseFlow')
+    : stackCount > 0
+      ? ts('agentFlow.pool.expandFlowWithHistory', { count: stackCount })
+      : ts('agentFlow.pool.expandFlow')
+
+  const toggleExpand = () => onToggleExpand(task.taskId)
+
+  const onHeaderMouseDown = () => {
+    if (menuOpen) skipToggleRef.current = true
+  }
+
+  const onHeaderClick = () => {
+    if (skipToggleRef.current) {
+      skipToggleRef.current = false
+      setMenuOpen(false)
+      return
+    }
+    toggleExpand()
+  }
+
+  const onHeaderKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      toggleExpand()
+    }
+  }
+
+  const onHeaderContextMenu = (event: MouseEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    setMenuOpen(true)
+  }
+
+  const onDoneClick = (event: MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation()
+    onDone(task)
+  }
+  const missionText = task.missionBrief || task.title
+  const contextLabel =
+    task.source !== 'root' &&
+    task.title &&
+    task.title !== missionText &&
+    task.title !== task.agent.displayName
+      ? task.title
+      : null
+  const missionTurns = (task.missionDetail || missionText)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const missionHover = [
+    task.agent.displayName,
+    task.agent.roleLabel,
+    missionTurns.length > 1
+      ? ts('agentFlow.pool.missionHoverPrior', { text: missionTurns[0]! })
+      : null,
+    missionTurns.length > 1
+      ? ts('agentFlow.pool.missionHoverCurrent', {
+          text: missionTurns[missionTurns.length - 1]!,
+        })
+      : missionTurns[0] || missionText,
+    contextLabel,
+    task.modelLabel,
+  ]
+    .filter(Boolean)
+    .join('\n')
   const displaySpans =
     selectedHistory && selectedHistory.spans.length > 0
       ? selectedHistory.spans
@@ -170,21 +229,6 @@ function AgentPoolRow({
 
   // Only lanes with a running status or an open span follow the live clock.
   const laneLive = !selectedHistory && taskNeedsLiveClock(task)
-  // History runs fit their own evidence; live pool lanes share one axis.
-  const axisRangeMs = useMemo(
-    () =>
-      selectedHistory
-        ? niceAxisRangeMs(
-            laneExtentMs({
-              originMs: displayOriginMs,
-              nowMs: 0,
-              spans: displaySpans,
-              live: false,
-            }),
-          )
-        : poolRangeMs,
-    [selectedHistory, displayOriginMs, displaySpans, poolRangeMs],
-  )
 
   const elapsedMs = laneElapsedMs({
     originMs: displayOriginMs,
@@ -235,35 +279,32 @@ function AgentPoolRow({
       data-source={task.source}
       data-mode={selectedHistory ? 'history' : 'live'}
     >
-      <div className={styles.main}>
-        {stackCount > 0 ? (
-          <button
-            type="button"
-            className={styles.stackBtn}
-            aria-label={ts('agentFlow.pool.stackAria', { count: stackCount })}
-            aria-expanded={historyExpanded}
-            onClick={() => onToggleHistory(task.taskId)}
-          >
-            <Layers size={14} aria-hidden />
-            <span className={styles.stackCount}>{stackCount}</span>
-            <span className={styles.stackLayers} aria-hidden data-depth={Math.min(stackCount, 3)} />
-          </button>
-        ) : (
-          <span className={styles.stackSpacer} aria-hidden />
-        )}
-
-        <AgentPoolModelIcon label={task.modelLabel} modelId={task.modelId} />
+      <div
+        className={styles.main}
+        role="button"
+        tabIndex={0}
+        aria-expanded={expanded}
+        aria-label={`${expandLabel} · ${ts('agentFlow.pool.missionAria', {
+          agent: task.agent.displayName,
+          mission: missionText,
+        })}`}
+        onMouseDown={onHeaderMouseDown}
+        onClick={onHeaderClick}
+        onKeyDown={onHeaderKeyDown}
+        onContextMenu={onHeaderContextMenu}
+      >
+        <AgentPoolAgentAvatar agent={task.agent} modelLabel={task.modelLabel} />
 
         <div className={styles.agentBtnWrap}>
-          <button
-            type="button"
-            className={styles.agentBtn}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            <span className={styles.agentTitle}>{task.title}</span>
+          <div className={styles.agentIdentity} title={missionHover}>
+            <span className={styles.agentTitle}>{missionText}</span>
             <span className={styles.agentMetaRow}>
+              <span className={styles.agentName}>{task.agent.displayName}</span>
+              {contextLabel ? (
+                <span className={styles.agentContext} title={contextLabel}>
+                  {contextLabel}
+                </span>
+              ) : null}
               <span
                 className={styles.statusBadge}
                 data-status={task.status}
@@ -286,7 +327,7 @@ function AgentPoolRow({
                 </span>
               ) : null}
             </span>
-          </button>
+          </div>
           <AgentPoolJumpMenu
             task={task}
             open={menuOpen}
@@ -296,43 +337,16 @@ function AgentPoolRow({
 
         <div className={styles.lifeLine}>
           <div className={styles.lifeTop}>
-            <span
-              key={displayAction}
-              className={styles.shortName}
-              title={displayAction}
-            >
-              {displayAction}
-            </span>
-            {displayDecisions && displayDecisions.decisions.length > 0 ? (
-              <AgentPoolDecisionDots tree={displayDecisions} />
-            ) : (
-              <AgentPoolMiniWaterfall
-                spans={displaySpans}
-                originMs={displayOriginMs}
-                nowMs={nowMs}
-                rangeMs={axisRangeMs}
-                live={laneLive}
-                compact
-                ariaLabel={ts('agentFlow.pool.miniWaterfall')}
-              />
-            )}
+            <AgentPoolDecisionPath
+              tree={displayDecisions}
+              currentAction={displayAction}
+              live={laneLive}
+            />
             <span className={styles.elapsed} title={ts('agentFlow.pool.elapsedLabel')}>
               {ts('agentFlow.pool.elapsed', { time: formatElapsed(elapsedMs) })}
             </span>
           </div>
         </div>
-
-        <button
-          type="button"
-          className={styles.expandBtn}
-          aria-expanded={expanded}
-          aria-label={ts('agentFlow.pool.expandFlow')}
-          onClick={() => onToggleExpand(task.taskId)}
-        >
-          <span className={styles.expandChevron} data-open={expanded ? 'true' : undefined}>
-            {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          </span>
-        </button>
 
         {showDone ? (
           <Button
@@ -342,7 +356,8 @@ function AgentPoolRow({
                 ? 'primary'
                 : 'secondary'
             }
-            onClick={() => onDone(task)}
+            onClick={onDoneClick}
+            onKeyDown={(event) => event.stopPropagation()}
           >
             {ts('agentFlow.pool.done')}
           </Button>
@@ -351,32 +366,28 @@ function AgentPoolRow({
         )}
       </div>
 
-      {historyExpanded && stackCount > 0 ? (
-        <AgentPoolHistoryStrip
-          task={{ ...task, history }}
-          selectedHistoryId={selectedHistoryId}
-          loadingHistoryId={loadingHistoryId}
-          onSelectHistory={(entry: AgentPoolHistoryEntry) => {
-            setSelectedHistoryId(entry.id)
-            useAgentPoolStore.getState().setExpandedTaskId(task.taskId)
-          }}
-          onSelectCurrent={() => setSelectedHistoryId(null)}
-        />
-      ) : null}
-
       <div className={styles.expandShell} data-open={expanded ? 'true' : undefined}>
         <div className={styles.expandInner}>
           {expanded ? (
-            <AgentPoolRowExpand
-              task={displayTask}
-              steps={displaySteps}
-              spans={displaySpans}
-              originMs={displayOriginMs}
-              nowMs={nowMs}
-              rangeMs={selectedHistory ? undefined : axisRangeMs}
-              live={laneLive}
-              currentAction={displayAction}
-            />
+            <div className={styles.expandBody}>
+              <AgentPoolRowExpand
+                task={displayTask}
+                currentAction={displayAction}
+                historySlot={
+                  stackCount > 0 ? (
+                    <AgentPoolHistoryStrip
+                      task={{ ...task, history }}
+                      selectedHistoryId={selectedHistoryId}
+                      loadingHistoryId={loadingHistoryId}
+                      onSelectHistory={(entry: AgentPoolHistoryEntry) => {
+                        setSelectedHistoryId(entry.id)
+                      }}
+                      onSelectCurrent={() => setSelectedHistoryId(null)}
+                    />
+                  ) : null
+                }
+              />
+            </div>
           ) : null}
         </div>
       </div>

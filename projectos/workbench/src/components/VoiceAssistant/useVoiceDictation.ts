@@ -8,6 +8,10 @@ import {
   hasLiveHeldMicStream,
   releaseHeldMicStream,
 } from './heldMicStream'
+import {
+  isMicCaptureBlocked,
+  micPermissionFromCaptureError,
+} from './micPermission'
 import { consumeWakePreroll, discardWakePreroll } from './wakePreroll'
 
 let activeFinishNow: (() => void) | null = null
@@ -25,6 +29,7 @@ export function finishVoiceDictationNow(): void {
  * Auto-starts on-device Whisper dictation whenever the voice overlay opens
  * (shortcut or Hey Pure). Reuses the held always-on MediaStream when present
  * so macOS does not get a second getUserMedia / flashing mic indicator.
+ * Shortcut sessions own the stream only while the overlay is open.
  *
  * After each end-of-utterance (silence or I’m-done), a new listen starts while
  * the overlay stays open so the user can revise by speaking again.
@@ -38,7 +43,6 @@ export function useVoiceDictation(): void {
   const finishDictationUtterance = useVoiceAssistantStore((s) => s.finishDictationUtterance)
   const setDictationPhase = useVoiceAssistantStore((s) => s.setDictationPhase)
   const setMicPermission = useVoiceAssistantStore((s) => s.setMicPermission)
-  const requestMicAccess = useVoiceAssistantStore((s) => s.requestMicAccess)
 
   const handleRef = useRef<WhisperDictationHandle | null>(null)
   const restartTimerRef = useRef<number | null>(null)
@@ -81,22 +85,26 @@ export function useVoiceDictation(): void {
       const gen = ++listenGeneration
       setDictationPhase('starting')
 
-      const permission = await requestMicAccess()
-      if (disposed || gen !== listenGeneration) return
-      if (permission !== 'granted') {
-        setMicPermission(permission)
+      const permission = useVoiceAssistantStore.getState().micPermission
+      if (isMicCaptureBlocked(permission) && !hasLiveHeldMicStream()) {
         setDictationPhase('unavailable')
         return
       }
 
       // Prefer the already-held always-on stream — acquireHeldMicStream reuses it
       // without a second getUserMedia when hasLiveHeldMicStream() is true.
+      // Do not probe permission with a throwaway capture first: that extra
+      // open/stop cycle flashes the macOS menu-bar microphone indicator.
       const reused = hasLiveHeldMicStream()
       let stream: MediaStream
       try {
         stream = await acquireHeldMicStream('dictation')
-      } catch {
-        if (!disposed && gen === listenGeneration) setDictationPhase('unavailable')
+        setMicPermission('granted')
+      } catch (error: unknown) {
+        if (!disposed && gen === listenGeneration) {
+          setMicPermission(micPermissionFromCaptureError(error))
+          setDictationPhase('unavailable')
+        }
         return
       }
       if (disposed || gen !== listenGeneration) {
@@ -181,6 +189,5 @@ export function useVoiceDictation(): void {
     finishDictationUtterance,
     setDictationPhase,
     setMicPermission,
-    requestMicAccess,
   ])
 }

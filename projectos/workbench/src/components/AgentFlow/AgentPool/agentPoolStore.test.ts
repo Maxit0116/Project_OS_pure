@@ -15,6 +15,16 @@ const sampleTask: AgentPoolTask = {
   source: 'delegation',
   history: [],
   requirementSummary: 'Fix login',
+  missionBrief: 'Fix login',
+  missionDetail: 'Fix login',
+  agent: {
+    kind: 'general',
+    definitionId: null,
+    displayName: 'General Agent',
+    roleLabel: null,
+    seed: 'general-agent',
+    mark: 'G',
+  },
   acceptanceCriteria: ['Works'],
   flowSteps: [{ id: 's1', label: 'Locate', status: 'complete' }],
   spans: [
@@ -66,7 +76,7 @@ describe('agentPoolStore', () => {
     expect(afterContinue.acceptanceByTaskId['task-1']).toBe('rejected')
     expect(afterContinue.continuingTaskIds).toContain('task-1')
     expect(afterContinue.continueFeedbackByTaskId['task-1']).toBe('tighten copy')
-    expect(afterContinue.historyExpandedTaskIds).toContain('task-1')
+    expect(afterContinue.expandedTaskIds).toContain('task-1')
 
     useAgentPoolStore.getState().startReview({
       ...sampleTask,

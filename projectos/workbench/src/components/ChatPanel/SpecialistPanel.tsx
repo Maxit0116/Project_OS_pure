@@ -9,6 +9,7 @@ import type {
   TopicCoverage,
 } from '@contracts/index'
 import { useI18n } from '../../i18n'
+import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useSpecialistStore } from '../../state/specialistStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import Button from '../ui/Button'
@@ -61,6 +62,7 @@ export default function SpecialistPanel() {
   const project = useWorkbenchStore((s) => s.project)
   const activeAgentDefinitionId = useWorkbenchStore((s) => s.activeAgentDefinitionId)
   const messageCount = useWorkbenchStore((s) => s.messages.length)
+  const sessionsLoading = useChatSessionStore((s) => s.loading)
   const refinementConfirmed = useWorkbenchStore((s) => s.refinementConfirmed)
 
   const state = useSpecialistStore((s) => s.byPlaybook)
@@ -105,7 +107,8 @@ export default function SpecialistPanel() {
     if (playbookId) void load(playbookId, language)
   }, [playbookId, language, load, refinementConfirmed])
 
-  const showCta = !playbookId && !activeAgentDefinitionId && messageCount === 0
+  const showCta =
+    !sessionsLoading && !playbookId && !activeAgentDefinitionId && messageCount === 0
   useEffect(() => {
     if (showCta && client) void loadPlaybooks(language)
   }, [showCta, client, language, loadPlaybooks])
@@ -139,8 +142,10 @@ export default function SpecialistPanel() {
     if (!showCta || playbooks.length === 0) return null
     return (
       <div className={styles.cta} data-testid="specialist-cta">
-        <Sparkles size={14} aria-hidden />
-        <span className={styles.ctaText}>{ts('specialist.ctaTitle')}</span>
+        <div className={styles.ctaHead}>
+          <Sparkles size={14} aria-hidden />
+          <span className={styles.ctaText}>{ts('specialist.ctaTitle')}</span>
+        </div>
         <div className={styles.ctaActions}>
           {playbooks.map((playbook) => (
             <Button

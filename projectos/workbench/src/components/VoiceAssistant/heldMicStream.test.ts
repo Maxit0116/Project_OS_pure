@@ -51,4 +51,17 @@ describe('heldMicStream', () => {
     expect(getHeldMicStream()).toBeNull()
     expect(hasLiveHeldMicStream()).toBe(false)
   })
+
+  it('stops tracks when a shortcut-only dictation session releases the last owner', async () => {
+    const stream = fakeLiveStream()
+    const getUserMedia = vi.fn(async () => stream)
+    await acquireHeldMicStream('dictation', { getUserMediaFn: getUserMedia })
+    expect(listHeldMicStreamOwners()).toEqual(['dictation'])
+
+    releaseHeldMicStream('dictation')
+    expect(stream.getTracks()[0]?.stop).toHaveBeenCalled()
+    expect(getHeldMicStream()).toBeNull()
+    expect(hasLiveHeldMicStream()).toBe(false)
+    expect(listHeldMicStreamOwners()).toEqual([])
+  })
 })

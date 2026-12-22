@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Archive,
   Bell,
+  ChevronDown,
+  ChevronRight,
   Clock3,
   FileDiff,
   HelpCircle,
@@ -28,6 +30,13 @@ import {
   stackGroupForKind,
   type AppNotification,
 } from '../../notifications/notificationCenterTypes'
+import {
+  buildMailboxStacks,
+  listLowValueDumpIds,
+  mailboxStackHasHighSignal,
+  mailboxStackHasUnread,
+  mailboxStackHasUrgent,
+} from '../../notifications/notificationMailboxStacks'
 import { countChatUnread } from '../../notifications/collaborationDirectory'
 import { useNotificationCenterStore } from '../../state/notificationCenterStore'
 import { useCollaborationChatStore } from '../../state/collaborationChatStore'
@@ -237,6 +246,102 @@ function DetailPane({
   )
 }
 
+function MailStack({
+  items,
+  expanded,
+  selectedId,
+  onToggle,
+  onSelect,
+  onOpen,
+  onDelete,
+  onToggleStar,
+  onDiscuss,
+}: {
+  items: AppNotification[]
+  expanded: boolean
+  selectedId: string | null
+  onToggle: () => void
+  onSelect: (id: string) => void
+  onOpen: (id: string) => void
+  onDelete: (id: string) => void
+  onToggleStar: (id: string) => void
+  onDiscuss: (item: AppNotification) => void
+}) {
+  const { ts } = useI18n()
+  const cover = items[0]!
+  const unread = mailboxStackHasUnread(items)
+  const at = cover.status === 'active' ? cover.createdAt : (cover.archivedAt ?? cover.createdAt)
+  const peek = Math.min(items.length - 1, 2)
+
+  return (
+    <div
+      className={`${styles.mailStack} ${expanded ? styles.mailStackExpanded : ''}`}
+      data-peek={expanded ? undefined : peek}
+    >
+      <button
+        type="button"
+        className={`${styles.mailStackCover} ${unread ? styles.mailRowUnread : ''}`}
+        aria-expanded={expanded}
+        aria-label={
+          expanded
+            ? ts('notificationCenter.stackCollapse')
+            : ts('notificationCenter.stackExpand', { count: items.length })
+        }
+        onClick={onToggle}
+      >
+        <span className={styles.mailStackChevron} aria-hidden>
+          {expanded ? (
+            <ChevronDown size={12} strokeWidth={1.75} />
+          ) : (
+            <ChevronRight size={12} strokeWidth={1.75} />
+          )}
+        </span>
+        <span className={styles.mailStackBody}>
+          <span className={styles.mailTop}>
+            <span className={styles.mailSubject}>{cover.title}</span>
+            <span className={styles.mailTime}>{formatMailboxTime(at)}</span>
+          </span>
+          <span className={styles.mailSnippet}>
+            <span className={styles.mailSnippetText}>{cover.body}</span>
+            {mailboxStackHasUrgent(items) ? (
+              <span className={styles.mailTagUrgent}>{ts('notificationCenter.tagUrgent')}</span>
+            ) : null}
+            {mailboxStackHasHighSignal(items) ? (
+              <span className={styles.mailTagSignal}>{ts('notificationCenter.tagHighSignal')}</span>
+            ) : null}
+            <span className={styles.mailStackCount}>
+              {ts('notificationCenter.stackCount', { count: items.length })}
+            </span>
+          </span>
+        </span>
+      </button>
+      {expanded ? null : (
+        <div className={styles.mailStackPeek} aria-hidden>
+          {Array.from({ length: peek }, (_, index) => (
+            <span key={index} className={styles.mailStackPeekCard} />
+          ))}
+        </div>
+      )}
+      {expanded ? (
+        <div className={styles.mailStackList}>
+          {items.map((item) => (
+            <MailRow
+              key={item.id}
+              item={item}
+              selected={selectedId === item.id}
+              onSelect={() => onSelect(item.id)}
+              onOpen={() => onOpen(item.id)}
+              onDelete={() => onDelete(item.id)}
+              onToggleStar={() => onToggleStar(item.id)}
+              onDiscuss={() => onDiscuss(item)}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function SidebarSection({
   section,
   selectedView,
@@ -293,6 +398,8 @@ export default function ReminderNotificationCenter() {
   const { ts } = useI18n()
   const items = useNotificationCenterStore((s) => s.items)
   const removeNotification = useNotificationCenterStore((s) => s.removeNotification)
+  const removeNotifications = useNotificationCenterStore((s) => s.removeNotifications)
+  const restoreNotifications = useNotificationCenterStore((s) => s.restoreNotifications)
   const removeGroup = useNotificationCenterStore((s) => s.removeGroup)
   const clearArchived = useNotificationCenterStore((s) => s.clearArchived)
   const activateNotification = useNotificationCenterStore((s) => s.activateNotification)
@@ -302,15 +409,45 @@ export default function ReminderNotificationCenter() {
   const chatThreads = useCollaborationChatStore((s) => s.threads)
   const openWorkThread = useCollaborationChatStore((s) => s.openWorkThread)
   const navigateFromAgentNotification = useWorkbenchStore((s) => s.navigateFromAgentNotification)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
   const [selectedView, setSelectedView] = useState<MailboxViewId>(DEFAULT_MAILBOX_VIEW)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [expandedFamily, setExpandedFamily] = useState<string | null>(null)
 
   const listItems = useMemo(() => selectMailboxView(items, selectedView), [items, selectedView])
+  const listEntries = useMemo(
+    () => buildMailboxStacks(listItems, selectedView),
+    [listItems, selectedView],
+  )
+  const dumpIds = useMemo(
+    () => listLowValueDumpIds(items, selectedView),
+    [items, selectedView],
+  )
 
   const selectedItem = useMemo(
     () => listItems.find((item) => item.id === selectedId) ?? null,
     [listItems, selectedId],
   )
+
+  useEffect(() => {
+    setExpandedFamily(null)
+  }, [selectedView, mode])
+
+  useEffect(() => {
+    if (!expandedFamily) return undefined
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (selectedId) {
+        setSelectedId(null)
+        return
+      }
+      setExpandedFamily(null)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [expandedFamily, selectedId])
 
   const unreadCount = listItems.filter((item) => item.status === 'active').length
   const chatUnread = countChatUnread(chatThreads)
@@ -341,6 +478,27 @@ export default function ReminderNotificationCenter() {
     for (const item of listItems) {
       if (item.status === 'active') removeNotification(item.id)
     }
+  }
+
+  const onDumpLowValue = () => {
+    if (dumpIds.length === 0) return
+    const confirmed = window.confirm(
+      ts('notificationCenter.dumpLowValueConfirm', { count: dumpIds.length }),
+    )
+    if (!confirmed) return
+    const removed = removeNotifications(dumpIds)
+    if (selectedId && dumpIds.includes(selectedId)) setSelectedId(null)
+    setExpandedFamily(null)
+    pushToast({
+      type: 'success',
+      message: ts('notificationCenter.dumpLowValueDone', { count: removed.length }),
+      autoDismiss: 6000,
+      skipNotificationCenter: true,
+      action: {
+        label: ts('notificationCenter.dumpLowValueUndo'),
+        onClick: () => restoreNotifications(removed),
+      },
+    })
   }
 
   return (
@@ -378,6 +536,16 @@ export default function ReminderNotificationCenter() {
                 ? ts('notificationCenter.columnUnread', { count: unreadCount })
                 : ts('notificationCenter.columnTotal', { count: listItems.length })}
             </span>
+            <button
+              type="button"
+              className={styles.pageClear}
+              onClick={onDumpLowValue}
+              disabled={dumpIds.length === 0}
+              title={ts('notificationCenter.dumpLowValueTitle')}
+            >
+              <Trash2 size={12} strokeWidth={1.75} aria-hidden />
+              {ts('notificationCenter.dumpLowValue')}
+            </button>
             {listItems.length > 0 ? (
               <button type="button" className={styles.pageClear} onClick={onClearView}>
                 {selectedView === 'archived' || selectedView === 'all'
@@ -435,21 +603,43 @@ export default function ReminderNotificationCenter() {
             <p className={styles.columnEmpty}>{ts('notificationCenter.columnEmpty')}</p>
           ) : (
             <div className={styles.mailList} role="listbox">
-              {listItems.map((item) => (
-                <MailRow
-                  key={item.id}
-                  item={item}
-                  selected={selectedId === item.id}
-                  onSelect={() => setSelectedId(item.id)}
-                  onOpen={() => onOpen(item.id)}
-                  onDelete={() => {
-                    removeNotification(item.id)
-                    if (selectedId === item.id) setSelectedId(null)
-                  }}
-                  onToggleStar={() => toggleStarred(item.id)}
-                  onDiscuss={() => onDiscuss(item)}
-                />
-              ))}
+              {listEntries.map((entry) =>
+                entry.type === 'stack' ? (
+                  <MailStack
+                    key={entry.family}
+                    items={entry.items}
+                    expanded={expandedFamily === entry.family}
+                    selectedId={selectedId}
+                    onToggle={() =>
+                      setExpandedFamily((current) =>
+                        current === entry.family ? null : entry.family,
+                      )
+                    }
+                    onSelect={setSelectedId}
+                    onOpen={onOpen}
+                    onDelete={(id) => {
+                      removeNotification(id)
+                      if (selectedId === id) setSelectedId(null)
+                    }}
+                    onToggleStar={toggleStarred}
+                    onDiscuss={onDiscuss}
+                  />
+                ) : (
+                  <MailRow
+                    key={entry.item.id}
+                    item={entry.item}
+                    selected={selectedId === entry.item.id}
+                    onSelect={() => setSelectedId(entry.item.id)}
+                    onOpen={() => onOpen(entry.item.id)}
+                    onDelete={() => {
+                      removeNotification(entry.item.id)
+                      if (selectedId === entry.item.id) setSelectedId(null)
+                    }}
+                    onToggleStar={() => toggleStarred(entry.item.id)}
+                    onDiscuss={() => onDiscuss(entry.item)}
+                  />
+                ),
+              )}
             </div>
           )}
         </div>

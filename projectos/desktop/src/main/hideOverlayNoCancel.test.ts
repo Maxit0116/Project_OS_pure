@@ -68,7 +68,22 @@ describe('lab rail must not resurrect soft-hidden Spatial Pin chrome', () => {
     expect(presentBody).toContain('clearOverlayCaptureChrome')
     expect(presentBody).toContain('releaseOverlayEscapeShortcut')
     expect(presentBody).toContain('sendRailPresent')
+    expect(presentBody).toContain('alreadyDesired')
     expect(source).toContain('captureActive: active ? spatialPinCaptureActive')
+  })
+
+  it('idle hide orders the overlay out of fullscreen Spaces', () => {
+    const source = readFileSync(
+      join(__dirname, 'createOverlayWindow.ts'),
+      'utf8',
+    )
+    const hideFn = source.slice(source.indexOf('export function hideOverlayWindow'))
+    const hideBody = hideFn.slice(0, hideFn.indexOf('export function closeOverlayWindow'))
+    expect(hideBody).toContain('retireIdleOverlayWindow')
+    expect(source).toContain('win.hide()')
+    expect(source).toContain('setVisibleOnAllWorkspaces(false)')
+    expect(source).toContain('MAC_LAB_RAIL_WORKSPACES_OPTIONS')
+    expect(source).toMatch(/if \(overlaySessionIsIdle\(\)\) return/)
   })
 
   it('setOverlayIgnoreMouseEvents never enables click-through while capture is active', () => {

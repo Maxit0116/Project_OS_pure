@@ -32,6 +32,14 @@ import { useCollaborationChatStore } from './collaborationChatStore'
 import { useNotificationCenterStore } from './notificationCenterStore'
 import { useReminderGraphStore } from './reminderGraphStore'
 import { useWorkbenchStore } from './workbenchStore'
+import {
+  reminderGraphSampleEnabled,
+  useReminderGraphSampleStore,
+} from '../components/ReminderGraph/sample/reminderGraphSampleStore'
+
+function reminderSampleEnabled(): boolean {
+  return reminderGraphSampleEnabled()
+}
 
 const STORAGE_PREFIX = 'projectos_team_board_v1_'
 
@@ -139,6 +147,7 @@ function deliverNewProposals(proposals: BoardDigestProposal[]) {
 }
 
 async function persistDocument(document: TeamBoardDocument): Promise<TeamBoardDocument> {
+  if (reminderSampleEnabled()) return document
   const ctx = projectClient()
   saveLocalBoard(ctx?.projectId, document)
   if (!ctx) return document
@@ -255,6 +264,14 @@ export const useTeamBoardStore = create<TeamBoardStore>((set, get) => ({
     }),
 
   loadForWorkspace: async () => {
+    if (reminderSampleEnabled()) {
+      useTeamBoardStore.setState({
+        document: useReminderGraphSampleStore.getState().snapshot.board,
+        busy: false,
+        error: null,
+      })
+      return
+    }
     const ctx = projectClient()
     const projectId = ctx?.projectId ?? null
     set({ busy: true, error: null })

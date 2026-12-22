@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { modelProfileLabel } from '@contracts/index'
+import { modelProfileLabel, type AgentDefinition, type ChatMessage } from '@contracts/index'
 import { Layers, Pause, Play } from 'lucide-react'
 import { useI18n } from '../../../i18n'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
@@ -15,7 +15,6 @@ import {
   taskNeedsLiveClock,
   type AgentPoolTask,
 } from './projectAgentPool'
-import { laneExtentMs, niceAxisRangeMs } from './poolTiming'
 import { useAgentPoolNow } from './useAgentPoolNow'
 import { useAgentFlowSampleStore } from '../sample/agentFlowSampleStore'
 import styles from './AgentPoolPanel.module.css'
@@ -23,19 +22,27 @@ import styles from './AgentPoolPanel.module.css'
 /** Lanes that need no live clock get a constant so memoized rows skip re-rendering. */
 const IDLE_NOW_MS = 0
 
+interface SessionLaneContext {
+  userPrompts: string[]
+  agentDefinitionId: string | null
+  agentDisplayName: string | null
+  agentRoleLabel: string | null
+}
+
+function userPromptsFromMessages(messages: readonly ChatMessage[]): string[] {
+  return messages
+    .filter((message) => message.role === 'user')
+    .map((message) => message.content.trim())
+    .filter(Boolean)
+}
+
 export default function AgentPoolPanel() {
   const { ts } = useI18n()
   const sampleEnabled = useAgentFlowSampleStore((s) => s.enabled)
   const sampleSnapshot = useAgentFlowSampleStore((s) => s.snapshot)
   const sampleOverlay = useAgentFlowSampleStore((s) => s.poolOverlay)
   const sampleExpandedTaskIds = useAgentFlowSampleStore((s) => s.expandedTaskIds)
-  const sampleHistoryExpandedTaskIds = useAgentFlowSampleStore(
-    (s) => s.historyExpandedTaskIds,
-  )
   const toggleSampleExpanded = useAgentFlowSampleStore((s) => s.toggleExpandedTaskId)
-  const toggleSampleHistory = useAgentFlowSampleStore(
-    (s) => s.toggleHistoryExpandedTaskId,
-  )
   const startSampleReview = useAgentFlowSampleStore((s) => s.startSampleReview)
   const pushToast = useWorkbenchStore((s) => s.pushToast)
 
@@ -47,8 +54,17 @@ export default function AgentPoolPanel() {
   const delegatedRunTraces = useWorkbenchStore((s) => s.delegatedRunTraces)
   const settings = useWorkbenchStore((s) => s.settings)
   const selectedModelProfileId = useWorkbenchStore((s) => s.selectedModelProfileId)
+  const messages = useWorkbenchStore((s) => s.messages)
+  const client = useWorkbenchStore((s) => s.client)
+  const project = useWorkbenchStore((s) => s.project)
+  const activeAgentDefinitionId = useWorkbenchStore((s) => s.activeAgentDefinitionId)
+  const activeAgentDisplayName = useWorkbenchStore((s) => s.activeAgentDisplayName)
   const chatSessionId = useChatSessionStore((s) => s.activeSessionId)
   const heads = useChatSessionStore((s) => s.heads)
+  const [workforceAgents, setWorkforceAgents] = useState<AgentDefinition[]>([])
+  const [sessionLaneContext, setSessionLaneContext] = useState<
+    Record<string, SessionLaneContext>
+  >({})
 
   const removedTaskIds = useAgentPoolStore((s) => s.removedTaskIds)
   const reviewingTaskId = useAgentPoolStore((s) => s.reviewingTaskId)
@@ -56,7 +72,6 @@ export default function AgentPoolPanel() {
   const historyByTaskId = useAgentPoolStore((s) => s.historyByTaskId)
   const acceptanceByTaskId = useAgentPoolStore((s) => s.acceptanceByTaskId)
   const expandedTaskIds = useAgentPoolStore((s) => s.expandedTaskIds)
-  const historyExpandedTaskIds = useAgentPoolStore((s) => s.historyExpandedTaskIds)
   const composeSubagents = useAgentPoolStore((s) => s.composeSubagents)
   const activePoolRunId = useAgentPoolStore((s) => s.activePoolRunId)
   const ensureDiskPoolRun = useAgentPoolStore((s) => s.ensureDiskPoolRun)
@@ -82,6 +97,97 @@ export default function AgentPoolPanel() {
   const modelLabel = selectedModel
     ? modelProfileLabel(selectedModel)
     : ts('chat.executionModel')
+  const generalAgentName = ts('agentFlow.pool.generalAgent')
+  const followUpLabel = ts('agentFlow.pool.missionFollowUp')
+  const missionEmptyLabel = ts('agentFlow.pool.missionEmpty')
+  const activeUserPrompts = useMemo(() => userPromptsFromMessages(messages), [messages])
+  const workforceById = useMemo(() => {
+    const map = new Map<string, AgentDefinition>()
+    for (const agent of workforceAgents) map.set(agent.definitionId, agent)
+    return map
+  }, [workforceAgents])
+  const activeAgent = useMemo(() => {
+    if (!activeAgentDefinitionId) return null
+    const listed = workforceById.get(activeAgentDefinitionId)
+    return {
+      definitionId: activeAgentDefinitionId,
+      displayName: listed?.config.displayName ?? activeAgentDisplayName,
+      roleLabel: listed?.config.roleLabel ?? listed?.config.role ?? null,
+    }
+  }, [activeAgentDefinitionId, activeAgentDisplayName, workforceById])
+
+  useEffect(() => {
+    if (sampleEnabled || !project || !client.listWorkforceAgents) return
+    let cancelled = false
+    void client
+      .listWorkforceAgents({ projectId: project.projectId })
+      .then((result) => {
+        if (!cancelled) setWorkforceAgents(result.agents)
+      })
+      .catch(() => {
+        if (!cancelled) setWorkforceAgents([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [client, project, sampleEnabled])
+
+  const otherSessionKey = useMemo(
+    () =>
+      heads
+        .filter(
+          (head) =>
+            head.id !== chatSessionId &&
+            (head.status === 'running' || head.status === 'awaiting_review'),
+        )
+        .map((head) => `${encodeURIComponent(head.id)}|${head.lastUpdatedAt}`)
+        .sort()
+        .join(';'),
+    [heads, chatSessionId],
+  )
+
+  useEffect(() => {
+    if (sampleEnabled || !project || !otherSessionKey) {
+      if (!otherSessionKey) setSessionLaneContext({})
+      return
+    }
+    let cancelled = false
+    const ids = otherSessionKey
+      .split(';')
+      .map((item) => decodeURIComponent(item.split('|')[0] ?? ''))
+      .filter(Boolean)
+    void Promise.all(
+      ids.map(async (sessionId) => {
+        const record = await client.getChatSession(project.projectId, sessionId)
+        if (!record) return [sessionId, null] as const
+        const definitionId = record.snapshot?.activeAgentDefinitionId ?? null
+        const listed = definitionId ? workforceById.get(definitionId) : undefined
+        return [
+          sessionId,
+          {
+            userPrompts: userPromptsFromMessages(record.messages),
+            agentDefinitionId: definitionId,
+            agentDisplayName: listed?.config.displayName ?? null,
+            agentRoleLabel: listed?.config.roleLabel ?? listed?.config.role ?? null,
+          } satisfies SessionLaneContext,
+        ] as const
+      }),
+    )
+      .then((entries) => {
+        if (cancelled) return
+        const next: Record<string, SessionLaneContext> = {}
+        for (const [sessionId, context] of entries) {
+          if (context) next[sessionId] = context
+        }
+        setSessionLaneContext(next)
+      })
+      .catch(() => {
+        if (!cancelled) setSessionLaneContext({})
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [client, project, sampleEnabled, otherSessionKey, workforceById])
 
   const liveTasks = useMemo(
     () =>
@@ -105,12 +211,25 @@ export default function AgentPoolPanel() {
               historyByTaskId,
               acceptanceByTaskId,
             }),
-            workingSessions: heads.map((head) => ({
-              id: head.id,
-              title: head.title,
-              status: head.status,
-            })),
+            workingSessions: heads.map((head) => {
+              const context = sessionLaneContext[head.id]
+              return {
+                id: head.id,
+                title: head.title,
+                status: head.status,
+                responsibility: head.responsibility,
+                userPrompts: context?.userPrompts,
+                agentDefinitionId: context?.agentDefinitionId,
+                agentDisplayName: context?.agentDisplayName,
+                agentRoleLabel: context?.agentRoleLabel,
+              }
+            }),
             composeSubagents,
+            generalAgentName,
+            activeAgent,
+            userPrompts: activeUserPrompts,
+            followUpLabel,
+            missionEmptyLabel,
           }),
     [
       sampleEnabled,
@@ -131,6 +250,12 @@ export default function AgentPoolPanel() {
       acceptanceByTaskId,
       heads,
       composeSubagents,
+      generalAgentName,
+      activeAgent,
+      activeUserPrompts,
+      followUpLabel,
+      missionEmptyLabel,
+      sessionLaneContext,
     ],
   )
 
@@ -140,16 +265,16 @@ export default function AgentPoolPanel() {
         ? projectAgentPool({
             ...sampleSnapshot.poolInput,
             overlay: sampleOverlay,
+            generalAgentName,
+            followUpLabel,
+            missionEmptyLabel,
           })
         : [],
-    [sampleEnabled, sampleSnapshot, sampleOverlay],
+    [sampleEnabled, sampleSnapshot, sampleOverlay, generalAgentName, followUpLabel, missionEmptyLabel],
   )
 
   const tasks = sampleEnabled ? sampleTasks : liveTasks
   const rowExpandedIds = sampleEnabled ? sampleExpandedTaskIds : expandedTaskIds
-  const rowHistoryExpandedIds = sampleEnabled
-    ? sampleHistoryExpandedTaskIds
-    : historyExpandedTaskIds
 
   const [clockPaused, setClockPaused] = useState(false)
   const nowMs = useAgentPoolNow(tasks, clockPaused)
@@ -162,24 +287,6 @@ export default function AgentPoolPanel() {
       .filter((value): value is number => Number.isFinite(value))
     return origins.length > 0 ? Math.min(...origins) : Date.now()
   }, [sampleEnabled, sampleSnapshot, tasks])
-
-  // One axis for every lane: furthest tip across the pool, snapped to a nice tier.
-  const poolRangeMs = useMemo(() => {
-    let extent = 0
-    for (const task of tasks) {
-      const live = taskNeedsLiveClock(task)
-      extent = Math.max(
-        extent,
-        laneExtentMs({
-          originMs: poolOriginMs,
-          nowMs: live ? nowMs : IDLE_NOW_MS,
-          spans: task.spans,
-          live,
-        }),
-      )
-    }
-    return niceAxisRangeMs(extent)
-  }, [tasks, poolOriginMs, nowMs])
 
   const historyHydrationKey = useMemo(
     () =>
@@ -248,14 +355,6 @@ export default function AgentPoolPanel() {
     },
     [sampleEnabled, toggleSampleExpanded],
   )
-  const onToggleHistory = useCallback(
-    (taskId: string) => {
-      if (sampleEnabled) toggleSampleHistory(taskId)
-      else useAgentPoolStore.getState().toggleHistoryExpandedTaskId(taskId)
-    },
-    [sampleEnabled, toggleSampleHistory],
-  )
-
   if (tasks.length === 0) {
     return (
       <EmptyState
@@ -343,11 +442,8 @@ export default function AgentPoolPanel() {
               task={task}
               nowMs={taskNeedsLiveClock(task) ? nowMs : IDLE_NOW_MS}
               poolOriginMs={poolOriginMs}
-              poolRangeMs={poolRangeMs}
               expanded={rowExpandedIds.includes(task.taskId)}
-              historyExpanded={rowHistoryExpandedIds.includes(task.taskId)}
               onToggleExpand={onToggleExpand}
-              onToggleHistory={onToggleHistory}
               onDone={onDone}
             />
           </div>

@@ -241,4 +241,31 @@ describe('notificationCenterStore', () => {
       useNotificationCenterStore.getState().items.find((item) => item.id === id)?.status,
     ).toBe('archived')
   })
+
+  it('removes a batch of notifications and can restore them', () => {
+    const first = useNotificationCenterStore.getState().pushNotification({
+      kind: 'toast_info',
+      title: 'Project OS',
+      body: 'No saved plans in .projectos/plans/',
+      archiveImmediately: true,
+    })
+    const second = useNotificationCenterStore.getState().pushNotification({
+      kind: 'toast_info',
+      title: 'Project OS',
+      body: 'No saved plans in .projectos/plans/',
+      archiveImmediately: true,
+    })
+    const removed = useNotificationCenterStore.getState().removeNotifications([first])
+    expect(removed.map((item) => item.id)).toEqual([first])
+    expect(useNotificationCenterStore.getState().items.some((item) => item.id === first)).toBe(
+      false,
+    )
+    expect(useNotificationCenterStore.getState().items.some((item) => item.id === second)).toBe(
+      true,
+    )
+    useNotificationCenterStore.getState().restoreNotifications(removed)
+    expect(useNotificationCenterStore.getState().items.some((item) => item.id === first)).toBe(
+      true,
+    )
+  })
 })

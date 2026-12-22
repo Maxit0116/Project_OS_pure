@@ -89,6 +89,9 @@
 
 .pageClear {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   border: 1px solid var(--tech-border);
   background: transparent;
   color: var(--tech-text-secondary);
@@ -99,10 +102,20 @@
   cursor: pointer;
 }
 
-.pageClear:hover {
+.pageClear:hover:not(:disabled) {
   border-color: var(--tech-border-strong);
   color: var(--tech-text-primary);
   background: var(--tech-bg-muted);
+}
+
+.pageClear:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pageClear:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
 }
 
 .mailbox {
@@ -252,6 +265,102 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+.mailStack {
+  border-bottom: 1px solid var(--tech-border-subtle);
+}
+
+.mailStackCover {
+  appearance: none;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mailStackCover:hover,
+.mailStackExpanded .mailStackCover {
+  background: var(--tech-bg-muted);
+}
+
+.mailStackCover:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
+}
+
+.mailStackChevron {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  color: var(--tech-text-muted);
+}
+
+.mailStackBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px 10px 0;
+}
+
+.mailStackCount {
+  flex-shrink: 0;
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  text-align: center;
+}
+
+.mailStackPeek {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 12px 6px 28px;
+}
+
+.mailStackPeekCard {
+  display: block;
+  height: 5px;
+  border: 1px solid var(--tech-border);
+  border-top: none;
+  border-radius: 0 0 4px 4px;
+  background: var(--tech-bg-elevated);
+}
+
+.mailStackPeekCard:nth-child(2) {
+  margin: 0 6px;
+  opacity: 0.7;
+}
+
+.mailStackList {
+  background: color-mix(in srgb, var(--tech-bg-muted) 55%, transparent);
+}
+
+.mailStackList .mailRow {
+  padding-left: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mailStackCover,
+  .mailStackPeekCard {
+    transition: none;
+  }
 }
 
 .mailRow {

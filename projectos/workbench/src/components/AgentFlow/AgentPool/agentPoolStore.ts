@@ -305,9 +305,9 @@ export const useAgentPoolStore = create<AgentPoolStore>((set, get) => ({
       ...get().acceptanceByTaskId,
       [taskId]: 'rejected' as const,
     }
-    const historyExpandedTaskIds = get().historyExpandedTaskIds.includes(taskId)
-      ? get().historyExpandedTaskIds
-      : [...get().historyExpandedTaskIds, taskId]
+    const expandedTaskIds = get().expandedTaskIds.includes(taskId)
+      ? get().expandedTaskIds
+      : [...get().expandedTaskIds, taskId]
     set({
       historyByTaskId,
       acceptanceByTaskId,
@@ -319,7 +319,7 @@ export const useAgentPoolStore = create<AgentPoolStore>((set, get) => ({
       continueFeedbackByTaskId: feedback?.trim()
         ? { ...get().continueFeedbackByTaskId, [taskId]: feedback.trim() }
         : get().continueFeedbackByTaskId,
-      historyExpandedTaskIds,
+      expandedTaskIds,
     })
     persistSlice({
       poolRunIdByRootRunId: get().poolRunIdByRootRunId,

@@ -256,96 +256,89 @@ export default function ReminderGoalComposer() {
           ) : null}
 
           <div className={styles.promptDock}>
-        {composeVoice.voice.state.error ? (
-          <VoiceInputErrorBanner
-            errorKey={composeVoice.voice.state.error}
-            onDismiss={composeVoice.voice.dismissError}
-            labels={composeVoice.voiceLabels}
-          />
-        ) : null}
-        <div className={styles.inputComposer}>
-          <div className={styles.composerBody}>
-            <textarea
-              ref={textareaRef}
-              className={styles.input}
-              value={composerDraft}
-              disabled={syncing}
-              placeholder={
-                mode === 'ask'
-                  ? ts('chat.reminderGraph.askPlaceholder')
-                  : ts('chat.reminderGraph.editPlaceholder')
-              }
-              aria-label={ts('chat.reminderGraph.composerInput')}
-              onChange={(event) => {
-                const value = event.target.value
-                setComposerDraft(value)
-                composeVoice.syncBaseFromExternalText(value)
-              }}
-              onKeyDown={onKeyDown}
-              rows={3}
-            />
-          </div>
-          <div className={styles.footer}>
-            <div className={styles.leftCluster}>
-              <div className={styles.menuWrap} ref={modeMenuRef}>
-                <Chip
-                  active={modeMenuOpen}
-                  className={styles.modeChip}
-                  aria-expanded={modeMenuOpen}
-                  aria-haspopup="listbox"
-                  aria-label={ts('chat.reminderGraph.modes')}
-                  disabled={working}
-                  onClick={() => setModeMenuOpen((open) => !open)}
-                >
-                  <ModeIcon size={14} strokeWidth={2} aria-hidden />
-                  <span>{modeLabel}</span>
-                  <span aria-hidden>▾</span>
-                </Chip>
-                {modeMenuOpen ? (
-                  <div className={styles.dropdownAnchor} role="listbox">
-                    {COMPOSER_MODES.map((option) => {
-                      const OptionIcon = MODE_ICON[option]
-                      const active = option === mode
-                      return (
-                        <button
-                          key={option}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          className={`${styles.menuItem} ${active ? styles.menuItemActive : ''}`}
-                          onClick={() => {
-                            void setComposerMode(option)
-                            setModeMenuOpen(false)
-                          }}
-                        >
-                          <OptionIcon size={15} strokeWidth={2} aria-hidden />
-                          {ts(`chat.reminderGraph.mode.${option}`)}
-                        </button>
-                      )
-                    })}
+            {composeVoice.voice.state.error ? (
+              <VoiceInputErrorBanner
+                errorKey={composeVoice.voice.state.error}
+                onDismiss={composeVoice.voice.dismissError}
+                labels={composeVoice.voiceLabels}
+              />
+            ) : null}
+            <div className={styles.inputComposer}>
+              <div className={styles.composerBody}>
+                <textarea
+                  ref={textareaRef}
+                  className={styles.input}
+                  value={composerDraft}
+                  disabled={syncing}
+                  placeholder={
+                    mode === 'ask'
+                      ? ts('chat.reminderGraph.askPlaceholder')
+                      : ts('chat.reminderGraph.editPlaceholder')
+                  }
+                  aria-label={ts('chat.reminderGraph.composerInput')}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    setComposerDraft(value)
+                    composeVoice.syncBaseFromExternalText(value)
+                  }}
+                  onKeyDown={onKeyDown}
+                  rows={3}
+                />
+              </div>
+              <div className={styles.footer}>
+                <div className={styles.leftCluster}>
+                  <div className={styles.menuWrap} ref={modeMenuRef}>
+                    <Chip
+                      active={modeMenuOpen}
+                      className={styles.modeChip}
+                      aria-expanded={modeMenuOpen}
+                      aria-haspopup="listbox"
+                      aria-label={ts('chat.reminderGraph.modes')}
+                      disabled={working}
+                      onClick={() => setModeMenuOpen((open) => !open)}
+                    >
+                      <ModeIcon size={14} strokeWidth={2} aria-hidden />
+                      <span>{modeLabel}</span>
+                      <span aria-hidden>▾</span>
+                    </Chip>
+                    {modeMenuOpen ? (
+                      <div className={styles.dropdownAnchor} role="listbox">
+                        {COMPOSER_MODES.map((option) => {
+                          const OptionIcon = MODE_ICON[option]
+                          const active = option === mode
+                          return (
+                            <button
+                              key={option}
+                              type="button"
+                              role="option"
+                              aria-selected={active}
+                              className={`${styles.menuItem} ${active ? styles.menuItemActive : ''}`}
+                              onClick={() => {
+                                void setComposerMode(option)
+                                setModeMenuOpen(false)
+                              }}
+                            >
+                              <OptionIcon size={15} strokeWidth={2} aria-hidden />
+                              {ts(`chat.reminderGraph.mode.${option}`)}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
+                </div>
+                <div className={styles.rightCluster}>
+                  <VoiceInputDock {...composeVoice.dockProps} inline />
+                  <ComposerSendStopButton
+                    stopVisible={stopVisible}
+                    onStop={() => cancelAuthoring()}
+                    sendDisabled={!canSend}
+                    onSend={onSend}
+                    sendLabel={ts('chat.reminderGraph.send')}
+                  />
+                </div>
               </div>
             </div>
-            <div className={styles.rightCluster}>
-              <VoiceInputDock {...composeVoice.dockProps} inline />
-              <ComposerSendStopButton
-                stopVisible={stopVisible}
-                onStop={() => cancelAuthoring()}
-                sendDisabled={!canSend}
-                onSend={onSend}
-                sendLabel={ts('chat.reminderGraph.send')}
-              />
-            </div>
-          </div>
-        </div>
-        {document.lastSyncedAt ? (
-          <span className={styles.metaHint}>
-            {ts('chat.reminderGraph.lastSynced', {
-              at: document.lastSyncedAt.slice(0, 19).replace('T', ' '),
-            })}
-          </span>
-        ) : null}
           </div>
         </div>
       </div>

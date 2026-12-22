@@ -216,6 +216,16 @@ function buildAgentRun(nowMs: number): Pick<
       },
     },
     {
+      eventId: 'sample_decision_summary',
+      runId: SAMPLE_RUN_ID,
+      timestamp: iso(t5 - 400),
+      type: 'decision_summary',
+      phaseId: 'sample_apply',
+      payload: {
+        summary: 'Tighten the login heading and keep cookie path /',
+      },
+    },
+    {
       eventId: 'sample_diff',
       runId: SAMPLE_RUN_ID,
       timestamp: iso(t5),
@@ -351,6 +361,28 @@ function buildAgentRun(nowMs: number): Pick<
         status: 'ok',
       },
     },
+    {
+      eventId: 'sample_child_a_plan',
+      runId: SAMPLE_CHILD_A,
+      timestamp: iso(t5 + 800),
+      type: 'edit_plan_created',
+      phaseId: 'sample_child_a_edit',
+      payload: {
+        path: 'app/login/page.tsx',
+        objective: 'Update the login heading',
+        anchors: ['LoginPage heading'],
+        acceptanceCriteria: ['Heading explains sign-in clearly'],
+        rationale: 'Copy change stays on the login page.',
+      },
+    },
+    {
+      eventId: 'sample_child_a_summary',
+      runId: SAMPLE_CHILD_A,
+      timestamp: iso(t5 + 1200),
+      type: 'decision_summary',
+      phaseId: 'sample_child_a_edit',
+      payload: { summary: 'Rewrite the heading copy only' },
+    },
   ]
 
   const childBEvents: AgentRunEvent[] = [
@@ -383,6 +415,20 @@ function buildAgentRun(nowMs: number): Pick<
         backend: 'fixture',
         usage: 'reported',
         tokenUsage: { input: 900, output: 220 },
+      },
+    },
+    {
+      eventId: 'sample_child_b_plan',
+      runId: SAMPLE_CHILD_B,
+      timestamp: iso(t5 + 1400),
+      type: 'edit_plan_created',
+      phaseId: 'sample_child_b_edit',
+      payload: {
+        path: 'lib/session.ts',
+        objective: 'Keep session cookie path stable',
+        anchors: ['session cookie'],
+        acceptanceCriteria: ['Session cookie path stays /'],
+        rationale: 'Cookie scope is already correct.',
       },
     },
   ]
@@ -658,11 +704,26 @@ function buildPoolExtras(nowMs: number): {
   return {
     workingSessions: [
       { id: SAMPLE_CHAT, title: 'Sample · Auth heading', status: 'running' },
-      { id: 'sample_chat_other', title: 'Sample · Dashboard polish', status: 'running' },
+      {
+        id: 'sample_chat_other',
+        title: 'Sample · Dashboard polish',
+        status: 'running',
+        userPrompts: [
+          'Dashboard cards feel cramped. Propose a denser layout first.',
+          'Looks good. Implement it.',
+        ],
+        agentDefinitionId: 'sample_agent_ui',
+        agentDisplayName: 'UI Polish',
+        agentRoleLabel: 'Frontend',
+      },
       {
         id: 'sample_chat_review',
         title: 'Sample · Cookie path fix',
         status: 'awaiting_review',
+        userPrompts: ['Cookie path is too narrow for /dashboard. Keep path=/.'],
+        agentDefinitionId: 'sample_agent_auth',
+        agentDisplayName: 'Auth Guard',
+        agentRoleLabel: 'Auth',
       },
     ],
     composeSubagents: [
@@ -740,6 +801,13 @@ export function buildAgentFlowSampleSnapshot(
     composeSubagents: poolExtras.composeSubagents,
     poolRunId: SAMPLE_POOL_RUN,
     poolOriginMs: nowMs - 48_000,
+    generalAgentName: 'General Agent',
+    userPrompts: [
+      'Login heading is unclear and cookie path should stay /. Give me a plan first.',
+      'Plan looks good. Implement it.',
+    ],
+    followUpLabel: 'Follow the confirmed plan',
+    missionEmptyLabel: 'No task brief yet',
   }
 
   if (subject === 'ask') {

@@ -4,7 +4,7 @@
  * KWS stops its own PCM inference the instant it hears "Hey Pure", but the
  * growing-window dictation session that transcribes the command into the
  * overlay composer only starts a few hundred ms later (React commit +
- * requestMicAccess + acquireHeldMicStream). Any speech the user utters in that
+ * acquireHeldMicStream). Any speech the user utters in that
  * window — i.e. the command spoken right after the wake phrase — would be lost.
  *
  * To bridge that gap the KWS spotter does not tear its PCM tap down on wake:

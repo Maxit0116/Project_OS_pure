@@ -78,6 +78,7 @@ import styles from './ChatPanel.module.css'
 export default function ChatPanel() {
   const messages = useWorkbenchStore((s) => s.messages)
   const inheritedDigest = useChatSessionStore((s) => s.inheritedDigest)
+  const sessionsLoading = useChatSessionStore((s) => s.loading)
   const activeSessionId = useChatSessionStore((s) => s.activeSessionId)
   const pendingRevealMessageId = useChatSessionStore((s) => s.pendingRevealMessageId)
   const pendingRevealNonce = useChatSessionStore((s) => s.pendingRevealNonce)
@@ -559,6 +560,7 @@ export default function ChatPanel() {
   }, [activeCustomModeSkillId, client, project])
 
   const showGlobalAgentHint =
+    !sessionsLoading &&
     (globalAgentActive || (!selectedNodeId && !selectedFilePath)) &&
     (chatMode === 'change' || chatMode === 'plan')
   const pendingIntentRuntimeId =
@@ -580,6 +582,8 @@ export default function ChatPanel() {
     <div className={styles.panel} ref={panelRef}>
       <div className={styles.messagesShell}>
         <div className={styles.messages} ref={messagesRef}>
+        {sessionsLoading ? null : (
+        <>
         {showGlobalAgentHint ? (
           <div className={styles.suggestPlanBanner}>{ts('context.globalAgentEmptyHint')}</div>
         ) : null}
@@ -964,6 +968,8 @@ export default function ChatPanel() {
             state="composing"
             label={ts('firstPrinciples.startingLabel')}
           />
+        )}
+        </>
         )}
         </div>
         <ConversationNavRail

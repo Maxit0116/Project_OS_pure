@@ -198,6 +198,8 @@ interface NotificationCenterState {
   archiveActiveByGroup: (group: NotificationStackGroup) => void
   activateNotification: (id: string) => AppNotification | null
   removeNotification: (id: string) => void
+  removeNotifications: (ids: string[]) => AppNotification[]
+  restoreNotifications: (restored: AppNotification[]) => void
   removeGroup: (group: NotificationStackGroup, status?: 'active' | 'archived' | 'all') => void
   removeArchived: (id: string) => void
   clearArchived: () => void
@@ -445,6 +447,32 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
         items,
         expandedGroups: pruneExpandedGroups(state.expandedGroups, items),
       }
+    })
+  },
+
+  removeNotifications: (ids) => {
+    const idSet = new Set(ids)
+    const removed = get().items.filter((item) => idSet.has(item.id))
+    for (const item of removed) clearAutoDismiss(item.id)
+    set((state) => {
+      const items = withArchivedTrim(state.items.filter((item) => !idSet.has(item.id)))
+      persistArchived(items)
+      return {
+        items,
+        expandedGroups: pruneExpandedGroups(state.expandedGroups, items),
+      }
+    })
+    return removed
+  },
+
+  restoreNotifications: (restored) => {
+    if (restored.length === 0) return
+    set((state) => {
+      const existing = new Set(state.items.map((item) => item.id))
+      const incoming = restored.filter((item) => !existing.has(item.id))
+      const items = withArchivedTrim([...incoming, ...state.items])
+      persistArchived(items)
+      return { items }
     })
   },
 

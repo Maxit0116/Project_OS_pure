@@ -21,6 +21,7 @@ import type { LabDesktopCommand, LabDesktopSnapshot } from './labDesktopSync'
  */
 export default function LabDesktopBridgeHost() {
   const revisionRef = useRef(0)
+  const railPresentedRef = useRef<boolean | null>(null)
   const document = useProductLabStore((s) => s.document)
   const noteDraft = useProductLabStore((s) => s.noteDraft)
   const draftDebugListIds = useProductLabStore((s) => s.draftDebugListIds)
@@ -48,10 +49,16 @@ export default function LabDesktopBridgeHost() {
     }
     bridge.publishSnapshot(snapshot)
 
-    if (sessionActive) {
-      void bridge.presentRail()
-    } else {
-      void bridge.hideRail()
+    // presentRail() re-shows the overlay window. Calling it on every Lab
+    // snapshot re-composited the always-on-top rail and made the workbench
+    // flicker after a workspace opened.
+    if (railPresentedRef.current !== sessionActive) {
+      railPresentedRef.current = sessionActive
+      if (sessionActive) {
+        void bridge.presentRail()
+      } else {
+        void bridge.hideRail()
+      }
     }
   }, [
     document,

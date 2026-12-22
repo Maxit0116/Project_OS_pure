@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Package, RefreshCw, X } from 'lucide-react'
+import { ClipboardPaste, Loader2, Package, RefreshCw, X } from 'lucide-react'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import type {
   AgentCatalogListing,
@@ -20,10 +20,11 @@ import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import Button from '../ui/Button'
-import TextArea from '../ui/TextArea'
 import TextInput from '../ui/TextInput'
 import MarketplaceCard, { type MarketplaceCardAction } from './MarketplaceCard'
 import AssetsMarketplacePanel from './AssetsMarketplacePanel'
+import MarketplaceKindRail from './MarketplaceKindRail'
+import MarketplacePackImportDialog from './MarketplacePackImportDialog'
 import MarketplaceComposeDock from './MarketplaceComposeDock'
 import MarketplaceDetail from './MarketplaceDetail'
 import MarketplaceAgentDetailBody from './MarketplaceAgentDetailBody'
@@ -234,6 +235,8 @@ export default function MarketplaceOverlay() {
   const [gitInstalling, setGitInstalling] = useState(false)
   const [packJson, setPackJson] = useState('')
   const [packImporting, setPackImporting] = useState(false)
+  const [packImportOpen, setPackImportOpen] = useState(false)
+  const [packImportError, setPackImportError] = useState<string | null>(null)
   const [highlightListingId, setHighlightListingId] = useState<string | null>(null)
   const [composePrompt, setComposePrompt] = useState('')
   const [composeConsentOpen, setComposeConsentOpen] = useState(false)
@@ -264,7 +267,11 @@ export default function MarketplaceOverlay() {
 
   /** Deep-link: re-read tab/view when marketplace opens (e.g. talent-library entry). */
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setPackImportOpen(false)
+      setPackImportError(null)
+      return
+    }
     setTab(loadStoredTab('mcp'))
     setViewMode(loadStoredViewMode())
   }, [open])
@@ -627,27 +634,27 @@ export default function MarketplaceOverlay() {
   const runPackImport = useCallback(async () => {
     const raw = packJson.trim()
     if (!raw) {
-      setError(ts('chat.marketplace.importPackEmpty'))
-      return
+      setPackImportError(ts('chat.marketplace.importPackEmpty'))
+      return false
     }
     let parsed: { kind?: string; listing?: unknown }
     try {
       parsed = JSON.parse(raw) as { kind?: string; listing?: unknown }
     } catch (error) {
-      setError(
+      setPackImportError(
         ts('chat.marketplace.importPackInvalid', {
           message: error instanceof Error ? error.message : 'JSON parse error',
         }),
       )
-      return
+      return false
     }
     if (!parsed.kind || !parsed.listing || typeof parsed.listing !== 'object') {
-      setError(
+      setPackImportError(
         ts('chat.marketplace.importPackInvalid', {
           message: 'expected { kind, listing }',
         }),
       )
-      return
+      return false
     }
     const expectedKind =
       tab === 'rules'
@@ -660,16 +667,16 @@ export default function MarketplaceOverlay() {
               ? 'stencil'
               : null
     if (!expectedKind) {
-      setError(ts('chat.marketplace.importPackWrongTab', { kind: String(parsed.kind) }))
-      return
+      setPackImportError(ts('chat.marketplace.importPackWrongTab', { kind: String(parsed.kind) }))
+      return false
     }
     if (parsed.kind !== expectedKind) {
-      setError(ts('chat.marketplace.importPackWrongTab', { kind: String(parsed.kind) }))
-      return
+      setPackImportError(ts('chat.marketplace.importPackWrongTab', { kind: String(parsed.kind) }))
+      return false
     }
 
     setPackImporting(true)
-    setError(null)
+    setPackImportError(null)
     try {
       const listing = parsed.listing as { id?: string; name?: string }
       const name = listing.name ?? listing.id ?? 'pack'
@@ -705,14 +712,23 @@ export default function MarketplaceOverlay() {
         const replaceOk = window.confirm(
           ts('chat.marketplace.importPackConflictConfirm', { name }),
         )
-        if (!replaceOk) return
+        if (!replaceOk) return false
         result = await tryInstall(true)
       }
       if (!result) {
-        setError(ts('chat.marketplace.importPackInvalid', { message: 'install failed' }))
-        return
+        setPackImportError(ts('chat.marketplace.importPackInvalid', { message: 'install failed' }))
+        return false
       }
       setPackJson('')
+      setPackImportOpen(false)
+      return true
+    } catch (error) {
+      setPackImportError(
+        ts('chat.marketplace.importPackInvalid', {
+          message: error instanceof Error ? error.message : 'install failed',
+        }),
+      )
+      return false
     } finally {
       setPackImporting(false)
     }
@@ -812,6 +828,7 @@ export default function MarketplaceOverlay() {
     setViewMode('catalog')
     setDetail(null)
     setError(null)
+    setAssetsTabActive(false)
     setTab(nextTab)
     setHighlightListingId(link.listingId)
   }, [])
@@ -1725,9 +1742,35 @@ export default function MarketplaceOverlay() {
         {labPrepOpen ? (
           <LabCapabilityPrepPage />
         ) : (
-          <>
-        {!detail ? (
-          <>
+          <div className={styles.shell}>
+            <MarketplaceKindRail
+              tabs={tabs}
+              activeId={assetsTabActive ? 'assets' : tab}
+              installedCountByTab={installedCountByTab}
+              showInstalledCounts={viewMode === 'installed' && !assetsTabActive}
+              onSelectTab={(nextTab) => {
+                setDetail(null)
+                setAssetsTabActive(false)
+                setPackImportOpen(false)
+                setPackImportError(null)
+                setError(null)
+                setTab(nextTab)
+              }}
+              onSelectAssets={() => {
+                setDetail(null)
+                setAssetsTabActive(true)
+                setPackImportOpen(false)
+                setPackImportError(null)
+                try {
+                  sessionStorage.setItem(TAB_STORAGE_KEY, 'assets')
+                } catch {
+                  /* ignore */
+                }
+              }}
+            />
+            <div className={styles.pane}>
+        {!detail && !assetsTabActive ? (
+          <div className={styles.toolbar}>
             <div className={styles.viewToggle} role="tablist" aria-label={ts('chat.marketplace.viewMode')}>
               <button
                 type="button"
@@ -1779,75 +1822,25 @@ export default function MarketplaceOverlay() {
                     ? ts('chat.marketplace.gitUrlInstalling')
                     : ts('chat.marketplace.gitUrlInstall')}
                 </Button>
-              </div>
-            ) : null}
-            {viewMode === 'catalog' && packImportEnabled ? (
-              <div className={styles.importPackBar}>
-                <TextArea
-                  fieldClassName={styles.barField}
-                  size="sm"
-                  mono
-                  value={packJson}
-                  onChange={(e) => setPackJson(e.target.value)}
-                  placeholder={ts('chat.marketplace.importPackPlaceholder')}
-                  aria-label={ts('chat.marketplace.importPackPlaceholder')}
-                  disabled={packImporting || loading}
-                  rows={3}
-                />
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={packImporting || loading || !packJson.trim()}
-                  onClick={() => {
-                    void runPackImport()
-                  }}
-                >
-                  {packImporting
-                    ? ts('chat.marketplace.importPackInstalling')
-                    : ts('chat.marketplace.importPackInstall')}
-                </Button>
-              </div>
-            ) : null}
-            <div className={styles.tabs} role="tablist" aria-label={ts('chat.marketplace.title')}>
-              {tabs.map((entry) => {
-                const count = installedCountByTab[entry.id]
-                const showCount = viewMode === 'installed' && count > 0
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={!assetsTabActive && tab === entry.id}
-                    className={`${styles.tab} ${!assetsTabActive && tab === entry.id ? styles.tabActive : ''}`}
+                {packImportEnabled ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={styles.packImportBtn}
+                    aria-label={ts('chat.marketplace.importPackOpen')}
+                    title={ts('chat.marketplace.importPackOpen')}
+                    disabled={packImporting || loading}
                     onClick={() => {
-                      setAssetsTabActive(false)
-                      setTab(entry.id)
+                      setPackImportError(null)
+                      setPackImportOpen(true)
                     }}
                   >
-                    {ts(`chat.marketplace.${entry.labelKey}`)}
-                    {showCount ? ` (${count})` : ''}
-                  </button>
-                )
-              })}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={assetsTabActive}
-                className={`${styles.tab} ${assetsTabActive ? styles.tabActive : ''}`}
-                onClick={() => {
-                  setDetail(null)
-                  setAssetsTabActive(true)
-                  try {
-                    sessionStorage.setItem(TAB_STORAGE_KEY, 'assets')
-                  } catch {
-                    /* ignore */
-                  }
-                }}
-              >
-                {ts('chat.marketplace.tabAssets')}
-              </button>
-            </div>
-          </>
+                    <ClipboardPaste size={16} aria-hidden />
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         ) : null}
         <div className={styles.body}>
           {assetsTabActive ? (
@@ -2139,7 +2132,7 @@ export default function MarketplaceOverlay() {
             </>
           )}
         </div>
-        {!detail && viewMode === 'installed' ? (
+        {!detail && !assetsTabActive && viewMode === 'installed' ? (
           <MarketplaceComposeDock
             value={composePrompt}
             disabled={composeBusy}
@@ -2149,8 +2142,26 @@ export default function MarketplaceOverlay() {
             onStop={cancelComposeMatching}
           />
         ) : null}
-          </>
+            </div>
+          </div>
         )}
+        <MarketplacePackImportDialog
+          open={packImportOpen}
+          value={packJson}
+          importing={packImporting}
+          error={packImportError}
+          onChange={(value) => {
+            setPackJson(value)
+            if (packImportError) setPackImportError(null)
+          }}
+          onImport={() => {
+            void runPackImport()
+          }}
+          onClose={() => {
+            if (packImporting) return
+            setPackImportOpen(false)
+          }}
+        />
       </div>
     </GraphOverlayFrame>
   )

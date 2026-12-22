@@ -8,13 +8,15 @@ export default function ChatSessionTitle() {
   const { ts } = useI18n()
   const activeSessionId = useChatSessionStore((s) => s.activeSessionId)
   const heads = useChatSessionStore((s) => s.heads)
+  const sessionsLoading = useChatSessionStore((s) => s.loading)
 
   const title = useMemo(() => {
+    if (sessionsLoading) return ''
     const untitled = ts('chat.history.untitled')
     if (!activeSessionId) return untitled
     const head = heads.find((item) => item.id === activeSessionId)
     return head?.title.trim() || untitled
-  }, [activeSessionId, heads, ts])
+  }, [activeSessionId, heads, sessionsLoading, ts])
 
   return (
     <div className={styles.root} aria-label={ts('chat.sessionTitle.label')}>

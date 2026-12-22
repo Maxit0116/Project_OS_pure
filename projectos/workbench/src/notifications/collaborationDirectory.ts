@@ -99,6 +99,26 @@ export function listChannels(): CollabChannel[] {
   return directory.channels
 }
 
+/** Snapshot of the in-memory roster. Used by the Reminder Graph DEV sample to restore later. */
+export function captureCollaborationDirectory(): {
+  people: CollabPerson[]
+  agents: CollabAgent[]
+  departments: CollabDepartment[]
+  repos: CollabRepo[]
+  channels: CollabChannel[]
+} {
+  return {
+    people: directory.people.map((person) => ({ ...person, roleTags: [...person.roleTags] })),
+    agents: directory.agents.map((agent) => ({ ...agent })),
+    departments: directory.departments.map((department) => ({ ...department })),
+    repos: directory.repos.map((repo) => ({ ...repo })),
+    channels: directory.channels.map((channel) => ({
+      ...channel,
+      memberIds: [...channel.memberIds],
+    })),
+  }
+}
+
 export function channelThreadId(channelId: string): string {
   return `channel:${channelId}`
 }

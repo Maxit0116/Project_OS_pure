@@ -1,7 +1,8 @@
 /**
  * Shared microphone capture for always-on wake spotting and post-wake dictation.
- * One held MediaStream keeps the macOS menu-bar mic indicator steady and avoids
- * a second getUserMedia while the overlay dictation session reuses the same tracks.
+ * One held MediaStream avoids a second getUserMedia while overlay dictation
+ * reuses the same tracks. Tracks stop when no owners remain, so a shortcut-only
+ * session releases the microphone (and the macOS menu-bar indicator) on close.
  */
 
 export type MicStreamOwner = 'always-on' | 'dictation'

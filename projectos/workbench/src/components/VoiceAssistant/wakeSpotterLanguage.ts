@@ -39,6 +39,11 @@ export function shouldPreferDesktopKws(options: {
  * Always-on KWS / Web Speech must pause while the conversation overlay is open
  * so post-wake Whisper dictation can use the held mic without fighting the spotter.
  * Resume when the overlay closes (and always-on is still enabled).
+ *
+ * `micGranted` means capture may be attempted: granted, prompt, or unknown.
+ * Denied / unsupported stay blocked. Electron often reports unknown after a
+ * prior grant, so requiring a fresh granted query would keep always-on from
+ * starting until a throwaway getUserMedia probe.
  */
 export function shouldRunWakeSpotter(options: {
   alwaysOn: boolean
@@ -53,5 +58,20 @@ export function shouldRunWakeSpotter(options: {
     !options.overlayOpen &&
     options.micGranted &&
     options.spotterAvailable
+  )
+}
+
+/** Hold the always-on mic only while wake spotting is actually enabled. */
+export function shouldHoldAlwaysOnMicStream(options: {
+  alwaysOn: boolean
+  muted: boolean
+  micBlocked: boolean
+  captureAvailable: boolean
+}): boolean {
+  return (
+    options.alwaysOn &&
+    !options.muted &&
+    !options.micBlocked &&
+    options.captureAvailable
   )
 }

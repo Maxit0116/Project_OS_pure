@@ -28,7 +28,7 @@ capped at `max(1, ceil(total × 0.25))`. Folder markers (`subtreeHasKey`, `subtr
 
 | Phase | Scope | State |
 | --- | --- | --- |
-| P0 | Observed-only trace derived from existing events; Outcome lens (default) + Time lens (old waterfall, manual switch); decision dots on the collapsed life-line | Done |
+| P0 | Observed-only trace derived from existing events; collapsed life-line shows the current decision as type + title and scrolls when the next decision starts; expand opens the nested decision history | Done |
 | P1 | Declared protocol: optional `decisions[]` on stage outputs, lenient parse, normalization + ref verification, `decision_recorded` event, flag `decisionProtocol: off \| observed \| declared` | Not started |
 | P2 | Linking / nesting from declared refs, pin/unpin key | Not started |
 | P3 | Cover Ask, Plan, Debug, Loop modes | Not started |
@@ -38,9 +38,10 @@ capped at `max(1, ceil(total × 0.25))`. Folder markers (`subtreeHasKey`, `subtr
 
 - `components/AgentFlow/AgentPool/projectAgentPoolDecisions.ts` — projector + `flattenDecisionRows`.
 - `projectAgentPool.ts` — stores `decisions` on `AgentPoolTask` / history entries (computed where raw events exist).
-- `AgentPoolDecisionTree.tsx` / `AgentPoolDecisionDots.tsx` (+ CSS Modules) — views.
-- `AgentPoolRowExpand.tsx` — lens switch; Outcome lens default, Time lens = unchanged waterfall; Duration is the last KPI.
-- `AgentPoolRow.tsx` — equal-width decision dots replace the mini waterfall when decisions exist.
+- `AgentPoolDecisionTree.tsx` / `AgentPoolDecisionPath.tsx` (+ CSS Modules) — views.
+- `decisionPath.ts` — collapsed ticker picker: deepest pending, otherwise latest live leaf; live waiting for the next scale.
+- `AgentPoolRowExpand.tsx` — nested decision history; Duration is the last KPI.
+- `AgentPoolRow.tsx` — collapsed life-line is the current decision ticker; elapsed stays a muted label.
 - Tokens: `--tech-decision-key-{bg,edge,fg}`; i18n: `agentFlow.pool.decision.*` (en/zh).
 
 Event → decision mapping: `plan_created` → direction; `task_delegated` → design; `edit_plan_created` → design/approach
@@ -50,8 +51,9 @@ Event → decision mapping: `plan_created` → direction; `task_delegated` → d
 
 ## 5. Acceptance (P0)
 
-- Runs without decision events fall back to the old plain/compact waterfall.
-- No time-proportional geometry in the Outcome lens; time shown only as a muted `+Xs` column.
+- Runs without decision events show an honest empty state plus the current action.
+- Collapsed life-line shows one current decision as scale + kind + title; it replaces vertically when the next decision starts.
+- No time-proportional geometry in Pool; time shown only as muted elapsed / `+Xs`.
 - Direction/Design folders expanded, Implementation collapsed; "Key only" keeps key rows and their ancestors.
 - Keyboard navigation (arrows, Home/End, Left/Right, Esc); `role="list"` semantics.
-- Unit tests: `projectAgentPoolDecisions.test.ts`, `AgentPoolDecisionTree.test.tsx`; en/zh i18n parity.
+- Unit tests: `projectAgentPoolDecisions.test.ts`, `decisionPath.test.ts`, `AgentPoolDecisionTree.test.tsx`; en/zh i18n parity.

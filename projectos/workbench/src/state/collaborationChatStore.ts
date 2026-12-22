@@ -28,6 +28,8 @@ import type {
 } from '../notifications/collaborationChatTypes'
 import { squadSubjectKey } from '../notifications/collaborationChatTypes'
 import { useWorkbenchStore } from './workbenchStore'
+import { reminderGraphSampleEnabled } from '../components/ReminderGraph/sample/reminderGraphSampleStore'
+import { sampleChatAgentReply } from '../components/ReminderGraph/sample/reminderGraphSampleNotification'
 
 /** Delivery timing for optimistic UI (persist happens immediately; agent reply is async). */
 export const CHAT_TIMING = {
@@ -110,6 +112,7 @@ function projectClient(): { client: ProjectOSApi; projectId: string } | null {
 let persistTimer: ReturnType<typeof setTimeout> | null = null
 
 function persist(state: PersistedChat) {
+  if (reminderGraphSampleEnabled()) return
   const ctx = projectClient()
   if (!ctx) return
   if (persistTimer) clearTimeout(persistTimer)
@@ -121,6 +124,7 @@ function persist(state: PersistedChat) {
 }
 
 async function hydrateFromWorkspace(): Promise<void> {
+  if (reminderGraphSampleEnabled()) return
   const ctx = projectClient()
   if (!ctx) {
     useCollaborationChatStore.setState({
@@ -842,6 +846,17 @@ async function dispatchAgentTurn(
   beginTyping(threadId, agentId)
   if (staggerIndex > 0) {
     await new Promise((resolve) => setTimeout(resolve, staggerIndex * 150))
+  }
+  if (reminderGraphSampleEnabled()) {
+    const locale = useWorkbenchStore.getState().locale === 'zh' ? 'zh' : 'en'
+    appendAgentMessage(threadId, agentId, {
+      kind: extras?.kind ?? 'text',
+      body: sampleChatAgentReply(locale),
+      taskId: extras?.taskId,
+      cardTitle: extras?.cardTitle,
+    })
+    endTyping(threadId, agentId)
+    return
   }
   const ctx = projectClient()
   const history = useCollaborationChatStore

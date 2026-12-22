@@ -5,6 +5,7 @@ import NotificationSamplePanel from '../dev/NotificationSamplePanel'
 import GithubGraphSampleLauncher from '../components/GithubGraph/sample/GithubGraphSampleLauncher'
 import DiagramGraphSampleLauncher from '../components/DiagramGraph/sample/DiagramGraphSampleLauncher'
 import BrowserHtmlDocSampleLauncher from '../components/Browser/sample/BrowserHtmlDocSampleLauncher'
+import ReminderGraphSampleLauncher from '../components/ReminderGraph/sample/ReminderGraphSampleLauncher'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useProductLabStore } from '../state/productLabStore'
 import { useI18n } from '../i18n'
@@ -43,6 +44,7 @@ export default function WorkbenchChromeActions({ onOpenSettings, compact = false
       {import.meta.env.DEV ? <GithubGraphSampleLauncher compact={compact} /> : null}
       {import.meta.env.DEV ? <DiagramGraphSampleLauncher compact={compact} /> : null}
       {import.meta.env.DEV ? <BrowserHtmlDocSampleLauncher compact={compact} /> : null}
+      {import.meta.env.DEV ? <ReminderGraphSampleLauncher compact={compact} /> : null}
       {showSpatialPin && (
         <button
           type="button"

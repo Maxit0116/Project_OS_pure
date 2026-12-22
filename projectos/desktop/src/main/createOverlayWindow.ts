@@ -9,6 +9,12 @@ import {
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { installTrustedHostRendererAuthority } from './ipcSenderTrust.js'
+import {
+  MAC_LAB_RAIL_WORKSPACES_OPTIONS,
+  MAC_OVERLAY_ALL_WORKSPACES_OPTIONS,
+  markMacDockIconNeedsRestore,
+  scheduleMacDockIconVisible,
+} from './macDockPresence.js'
 
 let overlayWindow: BrowserWindow | null = null
 let overlayEscapeRegistered = false
@@ -22,6 +28,45 @@ let overlaySessionGeneration = 0
 let labDesktopRailDesired = false
 /** Spatial Pin capture UI is the foreground overlay session. */
 let spatialPinCaptureActive = false
+/**
+ * Soft-hide used to leave a full-screen opacity-0 window mapped on every Space,
+ * including fullscreen IDEs. That extra screen-saver window makes macOS keep
+ * revealing the Dock. Order the idle overlay out after the compositor caches a
+ * transparent frame.
+ */
+const IDLE_OVERLAY_RETIRE_MS = 50
+let overlayRetireTimer: NodeJS.Timeout | undefined
+
+function overlaySessionIsIdle(): boolean {
+  return !spatialPinCaptureActive && !labDesktopRailDesired
+}
+
+function cancelIdleOverlayRetire(): void {
+  if (!overlayRetireTimer) return
+  clearTimeout(overlayRetireTimer)
+  overlayRetireTimer = undefined
+}
+
+function retireIdleOverlayWindow(win: BrowserWindow, session: number): void {
+  cancelIdleOverlayRetire()
+  overlayRetireTimer = setTimeout(() => {
+    overlayRetireTimer = undefined
+    if (win.isDestroyed() || session !== overlaySessionGeneration) return
+    if (!overlaySessionIsIdle()) return
+    win.setOpacity(0)
+    try {
+      win.setVisibleOnAllWorkspaces(false)
+    } catch {
+      // Older Electron builds may not expose this setter.
+    }
+    try {
+      win.setAlwaysOnTop(false)
+    } catch {
+      // Best-effort: hide() still orders the window out.
+    }
+    if (win.isVisible()) win.hide()
+  }, IDLE_OVERLAY_RETIRE_MS)
+}
 
 function sendRailPresent(
   win: BrowserWindow,
@@ -91,40 +136,87 @@ function waitForOverlayPainted(
   })
 }
 
+function overlayAlwaysOnTopLevel(): 'screen-saver' | 'floating' {
+  // screen-saver sits above the menu bar and keeps fullscreen Spaces revealing
+  // the Dock. Spatial Pin capture needs that coverage; the Lab rail does not.
+  return spatialPinCaptureActive ? 'screen-saver' : 'floating'
+}
+
+function overlayWorkspacesOptions():
+  | typeof MAC_OVERLAY_ALL_WORKSPACES_OPTIONS
+  | typeof MAC_LAB_RAIL_WORKSPACES_OPTIONS {
+  return spatialPinCaptureActive
+    ? MAC_OVERLAY_ALL_WORKSPACES_OPTIONS
+    : MAC_LAB_RAIL_WORKSPACES_OPTIONS
+}
+
+function applyOverlayWorkspacePresence(win: BrowserWindow): void {
+  win.setVisibleOnAllWorkspaces(true, overlayWorkspacesOptions())
+}
+
+function applyOverlayFocusPolicy(win: BrowserWindow): void {
+  if (typeof win.setFocusable !== 'function') return
+  // Lab rail must never become key: a focusable always-on-top panel steals
+  // activation from the workbench, which rebuilds the menu bar and flickers
+  // the whole UI. Spatial Pin capture still needs keyboard focus.
+  win.setFocusable(spatialPinCaptureActive)
+}
+
+function boundsEqual(a: Rectangle, b: Rectangle): boolean {
+  return (
+    a.x === b.x &&
+    a.y === b.y &&
+    a.width === b.width &&
+    a.height === b.height
+  )
+}
+
 /**
  * show()/showInactive() on macOS often restores opacity to 1 for a frame and
  * can flash the window-server's last composited surface. Set opacity before and
- * immediately after show.
+ * immediately after show. Skip the show path when the overlay is already mapped
+ * at the target bounds — re-presenting on every Lab snapshot made the workbench
+ * and system chrome flicker.
  */
 function presentOverlayWindowAtOpacity(
   win: BrowserWindow,
   opacity: number,
 ): void {
   if (win.isDestroyed()) return
-  const bounds = virtualScreenBounds()
+  cancelIdleOverlayRetire()
+  const bounds = overlayPresentationBounds()
   const current = win.getBounds()
-  if (
-    current.x !== bounds.x ||
-    current.y !== bounds.y ||
-    current.width !== bounds.width ||
-    current.height !== bounds.height
-  ) {
+  const boundsChanged = !boundsEqual(current, bounds)
+  if (boundsChanged) {
     win.setBounds(bounds)
   }
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  win.setAlwaysOnTop(true, 'screen-saver', 1)
-  if (typeof win.moveTop === 'function') {
-    win.moveTop()
-  }
-  win.setOpacity(opacity)
-  if (typeof win.showInactive === 'function') {
-    win.showInactive()
+  const alreadyMapped =
+    win.isVisible() &&
+    !boundsChanged &&
+    Math.abs(win.getOpacity() - opacity) < 0.01
+  applyOverlayWorkspacePresence(win)
+  applyOverlayFocusPolicy(win)
+  win.setAlwaysOnTop(true, overlayAlwaysOnTopLevel(), 1)
+  if (!alreadyMapped) {
+    if (typeof win.moveTop === 'function') {
+      win.moveTop()
+    }
+    win.setOpacity(opacity)
+    if (typeof win.showInactive === 'function') {
+      win.showInactive()
+    } else {
+      win.show()
+    }
+    // Re-assert: showInactive may bump opacity back to 1 on macOS.
+    win.setOpacity(opacity)
   } else {
-    win.show()
+    win.setOpacity(opacity)
   }
-  // Re-assert: showInactive may bump opacity back to 1 on macOS.
-  win.setOpacity(opacity)
-  registerOverlayEscapeShortcut()
+  if (spatialPinCaptureActive) {
+    registerOverlayEscapeShortcut()
+  } else {
+    releaseOverlayEscapeShortcut()
+  }
 }
 
 /**
@@ -193,6 +285,80 @@ export function virtualScreenBounds(): Rectangle {
   }
 }
 
+/**
+ * Lab rail only needs the right-edge strip. A full-display always-on-top window
+ * covers the menu bar and Dock edges, so macOS keeps redrawing system chrome
+ * and revealing the Dock on fullscreen Spaces. Geometry is derived from the
+ * display frame with fixed chrome insets so Dock show/hide cannot resize it.
+ */
+export const LAB_RAIL_OVERLAY_WIDTH = 380
+/**
+ * Always inset from the display frame, never from live `workArea`.
+ * Dock show/hide changes `workArea` and would resize the overlay in a loop,
+ * which flickers the workbench and keeps revealing the Dock.
+ * 36px clears the menu bar; 80px clears a typical Dock (~61px) plus its
+ * fullscreen reveal strip. The previous 24px fullscreen bottom guard still
+ * sat inside the Dock band.
+ */
+export const LAB_RAIL_TOP_INSET_PX = 36
+export const LAB_RAIL_BOTTOM_INSET_PX = 80
+
+export interface OverlayDisplayLike {
+  bounds: Rectangle
+  workArea?: Rectangle
+}
+
+function rightmostDisplay(
+  displays: OverlayDisplayLike[],
+): OverlayDisplayLike | null {
+  if (displays.length === 0) return null
+  let host = displays[0]!
+  for (const display of displays) {
+    const hostRight = host.bounds.x + host.bounds.width
+    const right = display.bounds.x + display.bounds.width
+    if (right >= hostRight) host = display
+  }
+  return host
+}
+
+/** Pure Lab-rail geometry so tests can cover single- and multi-display layouts. */
+export function labRailBoundsForDisplays(
+  displays: OverlayDisplayLike[],
+): Rectangle {
+  const host = rightmostDisplay(displays)
+  if (!host) {
+    return {
+      x: 1280 - LAB_RAIL_OVERLAY_WIDTH,
+      y: LAB_RAIL_TOP_INSET_PX,
+      width: LAB_RAIL_OVERLAY_WIDTH,
+      height: 800 - LAB_RAIL_TOP_INSET_PX - LAB_RAIL_BOTTOM_INSET_PX,
+    }
+  }
+  const bounds = host.bounds
+  const top = bounds.y + LAB_RAIL_TOP_INSET_PX
+  const bottom = bounds.y + bounds.height - LAB_RAIL_BOTTOM_INSET_PX
+  const height = Math.max(1, bottom - top)
+  const width = Math.min(LAB_RAIL_OVERLAY_WIDTH, Math.max(1, bounds.width))
+  const right = bounds.x + bounds.width
+  return {
+    x: right - width,
+    y: top,
+    width,
+    height,
+  }
+}
+
+export function labRailDesktopBounds(): Rectangle {
+  return labRailBoundsForDisplays(screen.getAllDisplays())
+}
+
+function overlayPresentationBounds(): Rectangle {
+  if (!spatialPinCaptureActive && labDesktopRailDesired) {
+    return labRailDesktopBounds()
+  }
+  return virtualScreenBounds()
+}
+
 export function getOverlayWindow(): BrowserWindow | null {
   if (overlayWindow && !overlayWindow.isDestroyed()) return overlayWindow
   return null
@@ -225,21 +391,28 @@ function ensureOverlayWindowShell(): BrowserWindow {
 }
 
 export function presentLabDesktopRail(): BrowserWindow {
+  const alreadyDesired = labDesktopRailDesired
   labDesktopRailDesired = true
+  cancelIdleOverlayRetire()
   const win = ensureOverlayWindowShell()
   if (win.isDestroyed()) return win
   win.setContentProtection(true)
   if (!spatialPinCaptureActive) {
+    const wasVisible = win.isVisible()
     // Click-through until the Lab edge/panel asks for hits.
     setOverlayIgnoreMouseEvents(true, { forward: true })
     // Soft-hide used to leave beginCapture chrome armed (displayBounds set).
     // Raising opacity here without clearing that chrome showed a stuck Spatial
     // Pin UI with Escape released and mouse events ignored — Exit/Esc dead.
-    clearOverlayCaptureChrome(win)
+    if (!alreadyDesired || !wasVisible) {
+      clearOverlayCaptureChrome(win)
+    }
     presentOverlayWindowAtOpacity(win, 1)
     // Lab-rail-only: do not register Escape-as-hide (Spatial Pin owns that).
     releaseOverlayEscapeShortcut()
-    sendRailPresent(win, true)
+    if (!alreadyDesired || !wasVisible) {
+      sendRailPresent(win, true)
+    }
   } else {
     sendRailPresent(win, true)
   }
@@ -293,9 +466,9 @@ export function createOrShowOverlayWindow(_opts?: {
   labRailOnly?: boolean
 }): BrowserWindow {
   installOverlayLifecycleIpc()
-  const bounds = virtualScreenBounds()
-  const existing = getOverlayWindow()
   const labRailOnly = Boolean(_opts?.labRailOnly)
+  const bounds = labRailOnly ? labRailDesktopBounds() : virtualScreenBounds()
+  const existing = getOverlayWindow()
 
   if (existing) {
     if (labRailOnly) {
@@ -320,8 +493,10 @@ export function createOrShowOverlayWindow(_opts?: {
       if (!existing.isVisible()) {
         presentOverlayWindowAtOpacity(existing, 0)
       } else {
-        existing.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-        existing.setAlwaysOnTop(true, 'screen-saver', 1)
+        existing.setBounds(virtualScreenBounds())
+        applyOverlayWorkspacePresence(existing)
+        applyOverlayFocusPolicy(existing)
+        existing.setAlwaysOnTop(true, overlayAlwaysOnTopLevel(), 1)
         if (typeof existing.moveTop === 'function') {
           existing.moveTop()
         }
@@ -329,6 +504,8 @@ export function createOrShowOverlayWindow(_opts?: {
         registerOverlayEscapeShortcut()
       }
       existing.setOpacity(1)
+      markMacDockIconNeedsRestore()
+      scheduleMacDockIconVisible()
       if (labDesktopRailDesired) {
         sendRailPresent(existing, true)
       }
@@ -363,8 +540,18 @@ export function createOrShowOverlayWindow(_opts?: {
 
   overlayWindow = win
   win.setOpacity(0)
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
-  win.setAlwaysOnTop(true, 'screen-saver', 1)
+  win.setVisibleOnAllWorkspaces(
+    true,
+    labRailOnly
+      ? MAC_LAB_RAIL_WORKSPACES_OPTIONS
+      : MAC_OVERLAY_ALL_WORKSPACES_OPTIONS,
+  )
+  win.setAlwaysOnTop(true, labRailOnly ? 'floating' : 'screen-saver', 1)
+  if (typeof win.setFocusable === 'function') {
+    win.setFocusable(!labRailOnly)
+  }
+  markMacDockIconNeedsRestore()
+  scheduleMacDockIconVisible()
   // Keep overlay visible to the user while excluding it from screen captures,
   // so we do not have to hide()/show() (which causes a visible flicker).
   win.setContentProtection(true)
@@ -384,6 +571,14 @@ export function createOrShowOverlayWindow(_opts?: {
     const current = getOverlayWindow()
     if (!current || current !== win || current.isDestroyed()) return
     if (!current.isVisible()) return
+    // Idle overlay must stay off fullscreen Spaces; re-presenting it here
+    // puts the screen-saver window back over Grok Build / other IDEs.
+    if (overlaySessionIsIdle()) return
+    const next = overlayPresentationBounds()
+    const currentBounds = current.getBounds()
+    if (boundsEqual(currentBounds, next) && current.isVisible()) {
+      return
+    }
     presentOverlayWindow(current)
   }
   screen.on('display-added', onDisplayChange)
@@ -461,10 +656,10 @@ export function hideOverlayWindow(): void {
     sendRailPresent(win, true)
     return
   }
-  // Do not hide(): on macOS the window-server caches the last opaque frame
-  // (regions/arrows). The next showInactive() flashes that cache for a frame
-  // even if React cleared the DOM while the window was hidden.
-  // Stay mapped at opacity 0, pass clicks through, and clear capture chrome.
+  // Clear chrome and drop opacity first so WindowServer caches a transparent
+  // frame, then order the idle overlay out. Leaving a full-screen opacity-0
+  // window mapped on every Space — including fullscreen IDEs — makes macOS
+  // keep revealing the Dock from the bottom edge.
   // Do NOT emit beginCapture here — that left displayBounds armed so a later
   // Lab rail present showed stuck Spatial Pin Exit/dim with Esc unregistered.
   win.setOpacity(0)
@@ -472,11 +667,13 @@ export function hideOverlayWindow(): void {
     win.setIgnoreMouseEvents(true, { forward: true })
   }
   clearOverlayCaptureChrome(win)
+  retireIdleOverlayWindow(win, overlaySessionGeneration)
 }
 
 export function closeOverlayWindow(): void {
   spatialPinCaptureActive = false
   labDesktopRailDesired = false
+  cancelIdleOverlayRetire()
   releaseOverlayEscapeShortcut()
   const win = getOverlayWindow()
   if (!win) return

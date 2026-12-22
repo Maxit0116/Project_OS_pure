@@ -5,7 +5,7 @@ import { useI18n } from '../../i18n'
 import {
   assessDeskDiveReadiness,
   type AssessDeskDiveReadinessInput,
-} from '../../../../services/desktop-computer-use-service.js'
+} from '../../../../services/deskdive-readiness.js'
 import Button from '../ui/Button'
 import styles from './DeskDiveOnboardingCard.module.css'
 

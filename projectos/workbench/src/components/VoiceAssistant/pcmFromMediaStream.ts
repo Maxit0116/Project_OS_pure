@@ -1,6 +1,6 @@
 /**
  * Tap mono PCM from an existing MediaStream without opening a second capture.
- * Keeps the macOS menu-bar mic indicator steady (same tracks stay live).
+ * Same live tracks keep a single macOS menu-bar mic indicator instead of flashing.
  */
 
 export interface PcmTapHandle {

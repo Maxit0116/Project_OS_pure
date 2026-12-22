@@ -18,6 +18,12 @@ import {
   type AgentPoolTraceProjection,
 } from './projectAgentPoolTrace'
 import { projectAgentDecisions, type AgentDecisionTree } from './projectAgentPoolDecisions'
+import {
+  resolveLaneAgent,
+  type AgentPoolAgentIdentity,
+  type AgentPoolAgentRef,
+} from './agentIdentity'
+import { projectLaneMission } from './laneMission'
 
 export type AgentPoolTaskStatus =
   | 'running'
@@ -100,6 +106,11 @@ export interface AgentPoolTask {
   source: AgentPoolTaskSource
   history: AgentPoolHistoryEntry[]
   requirementSummary: string
+  /** Distilled user-task line for the collapsed row. */
+  missionBrief: string
+  /** Fuller hover text, including the prompts the brief was drawn from. */
+  missionDetail: string
+  agent: AgentPoolAgentIdentity
   acceptanceCriteria: string[]
   flowSteps: AgentPoolFlowStep[]
   /** Compact / expanded bars (Major Actions by default). */
@@ -129,6 +140,11 @@ export interface WorkingSessionLike {
   id: string
   title: string
   status: string
+  responsibility?: string
+  userPrompts?: string[]
+  agentDefinitionId?: string | null
+  agentDisplayName?: string | null
+  agentRoleLabel?: string | null
 }
 
 export interface ComposeSubagentLike {
@@ -136,6 +152,9 @@ export interface ComposeSubagentLike {
   name: string
   brief?: string
   link?: PinComposerHubSubagentLink
+  agentDefinitionId?: string | null
+  agentDisplayName?: string | null
+  agentRoleLabel?: string | null
 }
 
 export interface AgentPoolOverlayState {
@@ -163,6 +182,11 @@ export interface ProjectAgentPoolInput {
   poolRunId?: string | null
   /** Shared axis origin; when omitted, derived from earliest evidence. */
   poolOriginMs?: number
+  generalAgentName?: string
+  activeAgent?: AgentPoolAgentRef | null
+  userPrompts?: string[]
+  followUpLabel?: string
+  missionEmptyLabel?: string
 }
 
 function isActionEvent(event: AgentRunEvent): event is AgentActionEvent {
@@ -252,6 +276,50 @@ export function extractRequirementSummary(
     }
   }
   return fallbackTitle
+}
+
+function generalName(input: ProjectAgentPoolInput): string {
+  return input.generalAgentName?.trim() || 'General Agent'
+}
+
+function activeLaneAgent(input: ProjectAgentPoolInput): AgentPoolAgentIdentity {
+  return resolveLaneAgent({
+    agent: input.activeAgent,
+    generalName: generalName(input),
+  })
+}
+
+function laneMissionFields(
+  input: ProjectAgentPoolInput,
+  options: {
+    userPrompts?: readonly string[]
+    fallbacks: Array<string | null | undefined>
+  },
+): Pick<AgentPoolTask, 'missionBrief' | 'missionDetail'> {
+  const mission = projectLaneMission({
+    userPrompts: options.userPrompts,
+    fallbacks: options.fallbacks,
+    followUpLabel: input.followUpLabel,
+    emptyLabel: input.missionEmptyLabel,
+  })
+  return {
+    missionBrief: mission.brief,
+    missionDetail: mission.detail || mission.brief,
+  }
+}
+
+function delegatedTaskObjective(
+  events: AgentDelegationEvent[],
+  taskId: string,
+): string | null {
+  for (const event of events) {
+    if (event.type !== 'plan_created') continue
+    const plan = event.payload.plan as { tasks?: Array<{ taskId?: string; objective?: string }> }
+    const match = plan.tasks?.find((task) => task.taskId === taskId)
+    const objective = match?.objective?.trim()
+    if (objective) return objective
+  }
+  return null
 }
 
 function latestActionLabel(
@@ -571,6 +639,14 @@ function buildRootTask(
     source: 'root',
     history: [],
     requirementSummary: extractRequirementSummary(flowActions, title),
+    ...laneMissionFields(input, {
+      userPrompts: input.userPrompts,
+      fallbacks: [
+        extractRequirementSummary(flowActions, ''),
+        title,
+      ],
+    }),
+    agent: activeLaneAgent(input),
     acceptanceCriteria:
       acceptanceCriteria.length > 0
         ? acceptanceCriteria
@@ -647,7 +723,21 @@ function buildDelegationTasks(
       chatSessionId: input.chatSessionId,
       source: 'delegation',
       history: [],
-      requirementSummary: extractRequirementSummary(childActions, title),
+      requirementSummary: extractRequirementSummary(
+        childActions,
+        delegatedTaskObjective(input.flowDelegationEvents, taskId) ?? title,
+      ),
+      ...laneMissionFields(input, {
+        userPrompts: delegatedTaskObjective(input.flowDelegationEvents, taskId)
+          ? undefined
+          : input.userPrompts,
+        fallbacks: [
+          delegatedTaskObjective(input.flowDelegationEvents, taskId),
+          extractRequirementSummary(childActions, ''),
+          title,
+        ],
+      }),
+      agent: activeLaneAgent(input),
       acceptanceCriteria:
         acceptanceCriteria.length > 0
           ? acceptanceCriteria
@@ -675,6 +765,7 @@ function buildSessionTasks(
   modelId: string | null,
   poolOriginMs: number,
   poolRunId: string | null,
+  input: ProjectAgentPoolInput,
 ): AgentPoolTask[] {
   if (!sessions?.length) return []
   return sessions
@@ -687,7 +778,7 @@ function buildSessionTasks(
       const currentAction =
         session.status === 'awaiting_review' ? 'Needs review' : 'Working in another session'
       const taskId = `session:${session.id}`
-      const { spans, originMs, trace } = projectAgentPoolSpans({
+      const { spans, originMs, trace, decisions } = projectAgentPoolSpans({
         title,
         status,
         steps: [],
@@ -709,7 +800,19 @@ function buildSessionTasks(
         chatSessionId: session.id,
         source: 'session' as const,
         history: [],
-        requirementSummary: session.title || 'Session task',
+        requirementSummary: session.responsibility?.trim() || session.title || 'Session task',
+        ...laneMissionFields(input, {
+          userPrompts: session.userPrompts,
+          fallbacks: [session.responsibility, session.title],
+        }),
+        agent: resolveLaneAgent({
+          agent: {
+            definitionId: session.agentDefinitionId,
+            displayName: session.agentDisplayName,
+            roleLabel: session.agentRoleLabel,
+          },
+          generalName: generalName(input),
+        }),
         acceptanceCriteria: ['Confirm this session task meets the requirement'],
         flowSteps: [],
         spans,
@@ -717,6 +820,7 @@ function buildSessionTasks(
         traceSpans: trace.spans,
         trace,
         runKpi: trace.kpi,
+        decisions,
         originMs,
         poolRunId,
         loopSpecId: null,
@@ -732,6 +836,7 @@ function buildComposeTasks(
   chatSessionId: string | null,
   poolOriginMs: number,
   poolRunId: string | null,
+  input: ProjectAgentPoolInput,
 ): AgentPoolTask[] {
   if (!composeSubagents?.length) return []
   return composeSubagents
@@ -759,7 +864,7 @@ function buildComposeTasks(
                 ? 'Failed'
                 : 'Ready')
       const taskId = `compose:${slot.slotId}`
-      const { spans, originMs, trace } = projectAgentPoolSpans({
+      const { spans, originMs, trace, decisions } = projectAgentPoolSpans({
         title: slot.name,
         status: poolStatus,
         steps: [],
@@ -782,6 +887,20 @@ function buildComposeTasks(
         source: 'compose' as const,
         history: [],
         requirementSummary: slot.brief?.trim() || slot.name,
+        ...laneMissionFields(input, {
+          fallbacks: [slot.brief, slot.name],
+        }),
+        agent: resolveLaneAgent({
+          kind: 'compose',
+          slotId: slot.slotId,
+          slotName: slot.name,
+          agent: {
+            definitionId: slot.agentDefinitionId,
+            displayName: slot.agentDisplayName,
+            roleLabel: slot.agentRoleLabel,
+          },
+          generalName: generalName(input),
+        }),
         acceptanceCriteria: [
           slot.brief?.trim()
             ? `Confirm: ${slot.brief.trim()}`
@@ -793,6 +912,7 @@ function buildComposeTasks(
         traceSpans: trace.spans,
         trace,
         runKpi: trace.kpi,
+        decisions,
         originMs,
         poolRunId,
         loopSpecId: null,
@@ -835,6 +955,7 @@ export function projectAgentPool(input: ProjectAgentPoolInput): AgentPoolTask[] 
       input.modelId,
       poolOriginMs,
       poolRunId,
+      input,
     ),
   )
   live.push(
@@ -845,6 +966,7 @@ export function projectAgentPool(input: ProjectAgentPoolInput): AgentPoolTask[] 
       input.chatSessionId,
       poolOriginMs,
       poolRunId,
+      input,
     ),
   )
 
@@ -905,6 +1027,7 @@ export function historyEntryFromIndexEntry(entry: {
     originMs: Number.isFinite(originMs) ? originMs : Date.now(),
     majorActions: [],
     traceSpans: [],
+    decisions: null,
     acceptance: entry.acceptance ?? 'none',
   }
 }

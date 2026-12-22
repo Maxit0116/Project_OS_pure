@@ -66,7 +66,7 @@ export default function AgentPoolAcceptanceCard({ task }: Props) {
     >
       <header className={styles.header}>
         <h3 className={styles.title}>{ts('agentFlow.pool.acceptanceTitle')}</h3>
-        <span className={styles.badge}>{task.title}</span>
+        <span className={styles.badge}>{task.missionBrief || task.title}</span>
       </header>
 
       <div className={styles.section}>

@@ -5,6 +5,12 @@ import {
   type VoiceAssistantPreferences,
 } from '../preferences/voiceAssistant'
 import {
+  acquireHeldMicStream,
+  hasLiveHeldMicStream,
+  releaseHeldMicStream,
+} from '../components/VoiceAssistant/heldMicStream'
+import {
+  micPermissionFromCaptureError,
   queryMicrophonePermission,
   requestMicrophonePermission,
   type MicPermissionState,
@@ -386,6 +392,15 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
 
   refreshMicPermission: async () => {
     const state = await queryMicrophonePermission()
+    // Electron often reports unknown/prompt after a real grant. Keep granted
+    // when capture is already live so always-on does not flap permission UI.
+    if (
+      (state === 'unknown' || state === 'prompt') &&
+      (get().micPermission === 'granted' || hasLiveHeldMicStream())
+    ) {
+      set({ micPermission: 'granted' })
+      return 'granted'
+    }
     set({ micPermission: state })
     return state
   },
@@ -395,6 +410,9 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     if (!get().prefs.alwaysOnListening) {
       set({ listeningStatus: 'off', wakeSpotterActive: false })
       return
+    }
+    if (muted) {
+      releaseHeldMicStream('always-on')
     }
     set({
       listeningStatus: muted ? 'muted' : 'listening',
@@ -409,6 +427,7 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
       muted: false,
     }
     saveVoiceAssistantPreferences(prefs)
+    releaseHeldMicStream('always-on')
     set({
       prefs,
       wakeSpotterActive: false,
@@ -417,21 +436,28 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
   },
 
   enableAlwaysOnListening: async () => {
-    const permission = await get().requestMicAccess()
-    if (permission !== 'granted') {
+    try {
+      // Open the real always-on capture once. A throwaway permission probe would
+      // flash the macOS menu-bar microphone indicator and then open it again.
+      await acquireHeldMicStream('always-on')
+    } catch (error) {
+      releaseHeldMicStream('always-on')
+      const permission = micPermissionFromCaptureError(error)
       set({
+        micPermission: permission,
         listeningStatus: 'permission_needed',
         wakeSpotterActive: false,
       })
       get().updatePrefs({ alwaysOnListening: false })
       return permission
     }
+    set({ micPermission: 'granted' })
     get().updatePrefs({ alwaysOnListening: true, muted: false })
     set({
       listeningStatus: get().overlayOpen ? 'conversation' : 'listening',
       wakeSpotterActive: !get().overlayOpen,
     })
-    return permission
+    return 'granted'
   },
 
   submitUtterance: async (text) => {

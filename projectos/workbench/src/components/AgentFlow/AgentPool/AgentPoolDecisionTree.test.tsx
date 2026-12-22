@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentActionEvent } from '@contracts/index'
 import en from '../../../i18n/locales/en'
 import zh from '../../../i18n/locales/zh'
-import AgentPoolDecisionDots from './AgentPoolDecisionDots'
+import AgentPoolDecisionPath from './AgentPoolDecisionPath'
 import AgentPoolDecisionTree from './AgentPoolDecisionTree'
 import AgentPoolRowExpand from './AgentPoolRowExpand'
 import { projectAgentDecisions, type AgentDecisionTree } from './projectAgentPoolDecisions'
@@ -94,13 +94,35 @@ describe('AgentPoolDecisionTree', () => {
   })
 })
 
-describe('AgentPoolDecisionDots', () => {
-  it('draws equal-width dots with status and key, and no time geometry', () => {
-    const markup = renderToStaticMarkup(<AgentPoolDecisionDots tree={keyed} />)
-    expect(markup).toContain('role="img"')
-    expect(markup).toContain('data-key="true"')
-    expect(markup).toContain('data-status=')
+describe('AgentPoolDecisionPath', () => {
+  it('renders the current decision as type plus title, not a three-title path', () => {
+    const markup = renderToStaticMarkup(
+      <AgentPoolDecisionPath tree={quiet} currentAction="Working…" />,
+    )
+    expect(markup).toContain('role="status"')
+    expect(markup).toContain('aria-live="polite"')
+    expect(markup).toContain('Early return when empty')
+    expect(markup).not.toContain('Guard the empty case')
+    expect(markup).toMatch(/Implementation|实现/)
+    expect(markup).toContain('data-layer="primary"')
+    expect(markup).toContain('data-layer="meta"')
+    const titleAt = markup.indexOf('Early return when empty')
+    const scaleAt = markup.search(/Implementation|实现/)
+    expect(titleAt).toBeGreaterThan(-1)
+    expect(scaleAt).toBeGreaterThan(titleAt)
     expect(markup).not.toMatch(/left:|width:[\d.]+%/)
+  })
+
+  it('falls back to the current action when no decision exists', () => {
+    const markup = renderToStaticMarkup(
+      <AgentPoolDecisionPath tree={null} currentAction="Read app/login/page.tsx" />,
+    )
+    expect(markup).toContain('Read app/login/page.tsx')
+    expect(markup).toMatch(/No decision yet|尚未形成决策/)
+    const actionAt = markup.indexOf('Read app/login/page.tsx')
+    const emptyAt = markup.search(/No decision yet|尚未形成决策/)
+    expect(actionAt).toBeGreaterThan(-1)
+    expect(emptyAt).toBeGreaterThan(actionAt)
   })
 })
 
@@ -118,6 +140,16 @@ function task(decisions: AgentDecisionTree | null): AgentPoolTask {
     source: 'root',
     history: [],
     requirementSummary: 'r',
+    missionBrief: 'r',
+    missionDetail: 'r',
+    agent: {
+      kind: 'general',
+      definitionId: null,
+      displayName: 'General Agent',
+      roleLabel: null,
+      seed: 'general-agent',
+      mark: 'G',
+    },
     acceptanceCriteria: [],
     flowSteps: [],
     spans: [],
@@ -133,34 +165,26 @@ function task(decisions: AgentDecisionTree | null): AgentPoolTask {
   }
 }
 
-describe('AgentPoolRowExpand lens', () => {
+describe('AgentPoolRowExpand decisions', () => {
   const render = (decisions: AgentDecisionTree | null) =>
     renderToStaticMarkup(
-      <AgentPoolRowExpand
-        task={task(decisions)}
-        steps={[]}
-        spans={[]}
-        originMs={ORIGIN}
-        nowMs={ORIGIN}
-        currentAction="done"
-        live={false}
-      />,
+      <AgentPoolRowExpand task={task(decisions)} currentAction="done" />,
     )
 
-  it('opens on the decision lens by default and demotes Duration behind the rest', () => {
+  it('opens on the nested decision history and demotes Duration behind the rest', () => {
     const markup = render(quiet)
     expect(markup).toContain('Guard the empty case')
-    // Lens switch is available and starts on Decisions.
-    expect(markup).toMatch(/aria-pressed="true"[^>]*>[^<]*(Decisions|决策)</)
+    expect(markup).not.toContain('lensBar')
     // Duration is the last run metric, after the model / tool / error counts.
     const labels = [...markup.matchAll(/kpiLabel[^>]*>([^<]*)</g)].map((match) => match[1])
     expect([en.agentFlow.pool.kpiDuration, zh.agentFlow.pool.kpiDuration]).toContain(labels.at(-1))
     expect(labels.length).toBeGreaterThan(5)
   })
 
-  it('keeps the plain timeline for runs with no decisions', () => {
+  it('shows an honest empty state when the run has no decisions', () => {
     const markup = render(null)
     expect(markup).not.toContain('Guard the empty case')
-    expect(markup).not.toContain('lensBar')
+    expect(markup).toMatch(/No decision yet|尚未形成决策/)
+    expect(markup).toContain('done')
   })
 })

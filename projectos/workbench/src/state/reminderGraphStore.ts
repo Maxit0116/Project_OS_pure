@@ -12,7 +12,37 @@ import type {
   ReminderWorkSessionInput,
 } from '@contracts/index'
 import { collectReminderNotifyEvents } from '../notifications/reminderNotification'
+import {
+  applySampleDayMutation,
+  applySampleMilestoneStatus,
+  applySampleReorder,
+  sampleAskReply,
+  sampleExcerptForItem,
+} from '../components/ReminderGraph/sample/reminderGraphSampleData'
+import {
+  reminderGraphSampleEnabled,
+  useReminderGraphSampleStore,
+} from '../components/ReminderGraph/sample/reminderGraphSampleStore'
+import { getMessages } from '../i18n'
 import { useWorkbenchStore } from './workbenchStore'
+
+function reminderSampleEnabled(): boolean {
+  return reminderGraphSampleEnabled()
+}
+
+function sampleToast(path: 'sync' | 'edit') {
+  const locale = useWorkbenchStore.getState().locale
+  const messages = getMessages(locale).chat.reminderGraph.sample
+  useWorkbenchStore.getState().pushToast({
+    type: 'info',
+    message: path === 'sync' ? messages.noBackend : messages.noBackendEdit,
+  })
+}
+
+function commitSampleDocument(document: ReminderTimelineDocument) {
+  useReminderGraphSampleStore.getState().replaceDocument(document)
+  useReminderGraphStore.setState({ document })
+}
 
 function emitReminderEvents(
   before: ReminderTimelineDocument | null | undefined,
@@ -204,6 +234,13 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
       detailExcerpt: null,
       page: 'timeline',
     })
+    if (reminderSampleEnabled()) {
+      set({
+        detailExcerpt: sampleExcerptForItem(item, 0),
+        detailLoading: false,
+      })
+      return
+    }
     try {
       const excerpt = await loadExcerptForItem(item, 0)
       if (get().detailItemId !== itemId) return
@@ -229,6 +266,13 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
     const item = document?.items.find((entry) => entry.id === itemId)
     if (!item || !itemId) return
     set({ detailSourceIndex: index, detailLoading: true })
+    if (reminderSampleEnabled()) {
+      set({
+        detailExcerpt: sampleExcerptForItem(item, index),
+        detailLoading: false,
+      })
+      return
+    }
     try {
       const excerpt = await loadExcerptForItem(item, index)
       if (get().detailItemId !== itemId) return
@@ -271,6 +315,14 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
     }),
 
   loadForWorkspace: async () => {
+    if (reminderSampleEnabled()) {
+      set({
+        document: useReminderGraphSampleStore.getState().snapshot.document,
+        busy: false,
+        error: null,
+      })
+      return
+    }
     const ctx = projectClient()
     if (!ctx) {
       get().clear()
@@ -289,6 +341,12 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   syncNow: async () => {
+    if (reminderSampleEnabled()) {
+      const scenario = useReminderGraphSampleStore.getState().scenario
+      useReminderGraphSampleStore.getState().enable(scenario)
+      sampleToast('sync')
+      return
+    }
     const ctx = projectClient()
     if (!ctx) return
     const before = get().document
@@ -307,6 +365,12 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   setComposerMode: async (mode) => {
+    if (reminderSampleEnabled()) {
+      const document = get().document
+      if (!document) return
+      commitSampleDocument({ ...document, composerMode: mode })
+      return
+    }
     const ctx = projectClient()
     if (!ctx) return
     try {
@@ -329,8 +393,22 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   confirmReorder: async () => {
-    const ctx = projectClient()
     const preview = get().dragPreview
+    if (reminderSampleEnabled()) {
+      const document = get().document
+      if (!document || !preview) return
+      commitSampleDocument(
+        applySampleReorder(
+          document,
+          preview.itemId,
+          preview.phaseIndex,
+          preview.manualOrder,
+        ),
+      )
+      set({ confirmOpen: false, dragPreview: null })
+      return
+    }
+    const ctx = projectClient()
     if (!ctx || !preview) return
     set({ busy: true, error: null })
     try {
@@ -357,6 +435,12 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   acceptEditOffer: async () => {
+    if (reminderSampleEnabled()) {
+      const document = get().document
+      if (!document) return
+      commitSampleDocument({ ...document, pendingEditOffer: null })
+      return
+    }
     const ctx = projectClient()
     if (!ctx) return
     const before = get().document
@@ -374,6 +458,12 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   dismissEditOffer: async () => {
+    if (reminderSampleEnabled()) {
+      const document = get().document
+      if (!document) return
+      commitSampleDocument({ ...document, pendingEditOffer: null })
+      return
+    }
     const ctx = projectClient()
     if (!ctx) return
     set({ busy: true, error: null })
@@ -389,6 +479,12 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   completeMilestone: async (milestoneId, passed) => {
+    if (reminderSampleEnabled()) {
+      const document = get().document
+      if (!document) return
+      commitSampleDocument(applySampleMilestoneStatus(document, milestoneId, passed))
+      return
+    }
     const ctx = projectClient()
     if (!ctx) return
     const before = get().document
@@ -410,6 +506,17 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   applyDayMutation: async (mutation) => {
+    if (reminderSampleEnabled()) {
+      const document = get().document
+      if (!document) return
+      try {
+        commitSampleDocument(applySampleDayMutation(document, mutation))
+        set({ sessionDraftOpen: false, error: null })
+      } catch (error) {
+        set({ error: error instanceof Error ? error.message : String(error) })
+      }
+      return
+    }
     const ctx = projectClient()
     if (!ctx) return
     set({ busy: true, error: null })
@@ -459,6 +566,18 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   linkMemo: async (memoId, patch) => {
+    if (reminderSampleEnabled()) {
+      const document = get().document
+      if (!document) return
+      try {
+        commitSampleDocument(
+          applySampleDayMutation(document, { op: 'link_memo', memoId, ...patch }),
+        )
+      } catch {
+        /* memo gone — sample chat must not fail because of it */
+      }
+      return
+    }
     const ctx = projectClient()
     if (!ctx) return
     try {
@@ -486,9 +605,24 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   sendAuthoringTurn: async () => {
-    const ctx = projectClient()
     const draft = get().composerDraft.trim()
     const document = get().document
+    if (reminderSampleEnabled()) {
+      if (!draft || !document) return
+      if ((document.composerMode ?? 'ask') === 'edit') {
+        sampleToast('edit')
+        set({ composerSheet: 'activity' })
+        return
+      }
+      set({
+        busy: false,
+        composerDraft: '',
+        askReply: sampleAskReply(useWorkbenchStore.getState().locale),
+        composerSheet: 'activity',
+      })
+      return
+    }
+    const ctx = projectClient()
     if (!ctx || !draft || !document) return
     const epoch = get().authoringEpoch
     set({ busy: true, error: null, askReply: null, composerSheet: 'activity' })

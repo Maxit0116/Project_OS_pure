@@ -1,0 +1,185 @@
+.path {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.viewport {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  overflow: hidden;
+}
+
+.slide {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+}
+
+.slide[data-phase='in'] {
+  animation: decisionSlideIn 200ms var(--ease-out, ease-out) both;
+}
+
+.slide[data-phase='out'] {
+  position: absolute;
+  inset: 0;
+  animation: decisionSlideOut 200ms var(--ease-out, ease-out) both;
+  pointer-events: none;
+}
+
+@keyframes decisionSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes decisionSlideOut {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  min-height: 36px;
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.stack[data-status='pending'],
+.stack[data-kind='waiting'] {
+  color: var(--tech-text-primary, var(--color-text-primary));
+}
+
+.stack[data-status='failed'] {
+  color: var(--tech-error, var(--color-error));
+}
+
+.primary,
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.meta {
+  min-height: 16px;
+}
+
+.scale,
+.type {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--tech-text-muted, var(--color-text-muted));
+}
+
+.stack[data-status='pending'] .scale,
+.stack[data-kind='waiting'] .scale,
+.stack[data-scale='direction'] .scale {
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.type {
+  padding: 0 5px;
+  border: 1px solid var(--tech-border, var(--color-border));
+  border-radius: 4px;
+  line-height: 14px;
+}
+
+.title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm, 12px);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  color: var(--tech-text-primary, var(--color-text-primary));
+}
+
+.stack[data-kind='waiting'] .title,
+.stack[data-empty='true'] .title {
+  font-weight: 550;
+}
+
+.stack[data-kind='waiting'] .title {
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.status {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--tech-text-muted, var(--color-text-muted));
+}
+
+.status[data-status='failed'] {
+  color: var(--tech-error, var(--color-error));
+}
+
+.status[data-status='pending'] {
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.total {
+  flex: 0 0 auto;
+  min-width: 1.1rem;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--tech-text-muted, var(--color-text-muted));
+}
+
+.failIcon {
+  flex: 0 0 auto;
+  color: var(--tech-error, var(--color-error));
+}
+
+.keyIcon {
+  flex: 0 0 auto;
+  color: var(--tech-decision-key-fg);
+}
+
+.stack[data-key='true'] .title {
+  color: var(--tech-text-primary, var(--color-text-primary));
+}
+
+.emptyLabel {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--tech-text-muted, var(--color-text-muted));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide[data-phase='in'],
+  .slide[data-phase='out'] {
+    animation: none;
+  }
+}
