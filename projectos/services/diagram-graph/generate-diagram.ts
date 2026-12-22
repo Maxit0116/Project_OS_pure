@@ -468,8 +468,14 @@ export async function generateDiagramArtifact(
       ? inferVisualTypeHeuristic(input.prompt)
       : effectiveHint;
   let html = SAMPLE_HTML;
+  let isFallbackMock = true;
+  let fallbackReason: string = deps.useSample
+    ? "use_sample_flag"
+    : "no_live_model";
 
   if (!deps.useSample && deps.gateway && deps.profile) {
+    isFallbackMock = false;
+    fallbackReason = "";
     const projectId = deps.projectId ?? "unknown";
     const plan = await resolveRoutingPlan({
       prompt: input.prompt,
@@ -639,6 +645,12 @@ export async function generateDiagramArtifact(
     htmlRelPath: `.projectos/diagrams/${id}.html`,
     styleProfile: input.styleProfile ?? UNIFIED_DIAGRAM_STYLE_PROFILE,
     ...(input.origin ? { origin: input.origin } : {}),
+    ...(isFallbackMock
+      ? {
+          isFallbackMock: true as const,
+          fallbackReason: fallbackReason || "no_live_model",
+        }
+      : {}),
     html,
   });
   if (baseArtifact) {

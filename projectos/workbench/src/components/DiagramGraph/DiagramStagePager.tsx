@@ -10,6 +10,8 @@ import {
 import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
+import DiagramFallbackMockBanner from './DiagramFallbackMockBanner'
+import { isDiagramFallbackMock } from './diagramFallbackMock'
 import {
   DIAGRAM_MAX_ZOOM,
   DIAGRAM_MIN_ZOOM,
@@ -163,12 +165,17 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
   const { ts } = useI18n()
   const currentArtifactId = useDiagramGraphStore((s) => s.currentArtifactId)
   const currentHtml = useDiagramGraphStore((s) => s.currentHtml)
+  const artifacts = useDiagramGraphStore((s) => s.artifacts)
   const previewCache = useDiagramGraphStore((s) => s.previewCache)
   const busy = useDiagramGraphStore((s) => s.busy)
   const ensuring = useDiagramGraphStore((s) => s.ensuring)
   const error = useDiagramGraphStore((s) => s.error)
   const selectArtifact = useDiagramGraphStore((s) => s.selectArtifact)
   const warmupArtifact = useDiagramGraphStore((s) => s.warmupArtifact)
+  const currentIsFallbackMock = useMemo(() => {
+    const meta = artifacts.find((item) => item.id === currentArtifactId)
+    return isDiagramFallbackMock(meta, currentHtml)
+  }, [artifacts, currentArtifactId, currentHtml])
 
   const viewportRef = useRef<HTMLDivElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
@@ -938,6 +945,10 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
       </div>
 
       {showEmpty ? <div className={styles.empty}>{ts('chat.diagramGraph.empty')}</div> : null}
+
+      {currentHtml && currentIsFallbackMock && !(busy || ensuring) ? (
+        <DiagramFallbackMockBanner />
+      ) : null}
 
       {currentHtml && orderedDiagramIds.length > 1 && !(busy || ensuring) ? (
         <div

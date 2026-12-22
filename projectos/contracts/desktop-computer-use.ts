@@ -30,6 +30,38 @@ export const DesktopComputerUseProgressSchema = z
   })
   .strict();
 
+export const DeskDiveOnboardingStepSchema = z
+  .object({
+    id: z.enum([
+      "install_deskdive",
+      "configure_mcp",
+      "allow_screen_recording",
+      "allow_accessibility",
+      "allow_permissions_json",
+    ]),
+    title: z.string().min(1).max(160),
+    detail: z.string().min(1).max(2_000),
+    action: z
+      .enum(["install", "open_system_settings", "configure_mcp", "allow_permissions"])
+      .optional(),
+  })
+  .strict();
+
+export const DeskDiveReadinessSchema = z
+  .object({
+    ready: z.boolean(),
+    deskDiveInstalled: z.boolean(),
+    mcpConfigured: z.boolean(),
+    permissionsLikelyOk: z.boolean(),
+    platform: z.string().min(1).max(32),
+    screenRecordingGuidance: z.string().min(1).max(2_000),
+    accessibilityGuidance: z.string().min(1).max(2_000),
+    installCommand: z.string().min(1).max(512),
+    steps: z.array(DeskDiveOnboardingStepSchema).max(12),
+    message: z.string().min(1).max(2_048),
+  })
+  .strict();
+
 export const DesktopComputerUseResultSchema = z
   .object({
     projectId: z.string().min(1),
@@ -39,6 +71,8 @@ export const DesktopComputerUseResultSchema = z
     modelProfileId: z.string().min(1),
     mcpToolCalls: z.array(AskMcpToolCallSchema).max(128).optional(),
     error: z.string().max(4_096).optional(),
+    /** Present when DeskDive / permissions need onboarding instead of a raw error. */
+    readiness: DeskDiveReadinessSchema.optional(),
     createdAt: z.string().min(1),
   })
   .strict();
@@ -52,6 +86,8 @@ export type DesktopComputerUseProgress = z.infer<
 export type DesktopComputerUseResult = z.infer<
   typeof DesktopComputerUseResultSchema
 >;
+export type DeskDiveReadiness = z.infer<typeof DeskDiveReadinessSchema>;
+export type DeskDiveOnboardingStep = z.infer<typeof DeskDiveOnboardingStepSchema>;
 
 /** Higher than Ask defaults — multi-step GUI loops need headroom. */
 export const DESKTOP_CU_MAX_ITERATIONS = 24;

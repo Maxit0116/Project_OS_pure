@@ -109,6 +109,93 @@ export interface ProjectOSBridge {
     setAgentActivity(active: boolean): Promise<KeepAwakeStatus>;
     onStatus(listener: (status: KeepAwakeStatus) => void): Disposable;
   };
+  autoUpdate?: {
+    getStatus(): Promise<{
+      status:
+        | 'idle'
+        | 'checking'
+        | 'available'
+        | 'downloading'
+        | 'downloaded'
+        | 'unsupported_unsigned'
+        | 'error';
+      enabled: boolean
+      currentVersion: string
+      availableVersion?: string
+      error?: string
+      message?: string
+      updatedAt: string
+    }>;
+    check(): Promise<{
+      status:
+        | 'idle'
+        | 'checking'
+        | 'available'
+        | 'downloading'
+        | 'downloaded'
+        | 'unsupported_unsigned'
+        | 'error';
+      enabled: boolean
+      currentVersion: string
+      availableVersion?: string
+      error?: string
+      message?: string
+      updatedAt: string
+    }>;
+    download(): Promise<{
+      status:
+        | 'idle'
+        | 'checking'
+        | 'available'
+        | 'downloading'
+        | 'downloaded'
+        | 'unsupported_unsigned'
+        | 'error';
+      enabled: boolean
+      currentVersion: string
+      availableVersion?: string
+      error?: string
+      message?: string
+      updatedAt: string
+    }>;
+    quitAndInstall(): Promise<boolean>;
+    onStatus(
+      listener: (status: {
+        status:
+          | 'idle'
+          | 'checking'
+          | 'available'
+          | 'downloading'
+          | 'downloaded'
+          | 'unsupported_unsigned'
+          | 'error';
+        enabled: boolean
+        currentVersion: string
+        availableVersion?: string
+        error?: string
+        message?: string
+        updatedAt: string
+      }) => void,
+    ): Disposable;
+  };
+  diagnostics?: {
+    exportBundle(): Promise<{
+      ok: boolean
+      bundlePath?: string
+      crashDumpCount: number
+      logFileCount: number
+      error?: string
+      sanitized: boolean
+    }>;
+    exportBundleInteractive(): Promise<{
+      ok: boolean
+      bundlePath?: string
+      crashDumpCount: number
+      logFileCount: number
+      error?: string
+      sanitized: boolean
+    }>;
+  };
   terminal: {
     create(cwd: string): Promise<string>;
     write(id: string, data: string): void;

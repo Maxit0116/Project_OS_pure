@@ -179,6 +179,12 @@ export function saveDiagramArtifact(
     origin: parsed.origin,
     hasNotes: hasNotes || undefined,
     notesUpdatedAt: hasNotes && notes ? notes.updatedAt : undefined,
+    ...(parsed.isFallbackMock
+      ? {
+          isFallbackMock: true,
+          fallbackReason: parsed.fallbackReason,
+        }
+      : {}),
   });
   if (parsed.notes) {
     writeFileSync(
