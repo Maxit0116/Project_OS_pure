@@ -1916,6 +1916,25 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async recoverAndSettleLoopOfflineQueue(
+    _projectId: string,
+    _options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary> {
+    return transportNotConnected();
+  }
+
+  async getLastLoopOfflineAutoSettleSummary(
+    _projectId: string,
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary | null> {
+    return transportNotConnected();
+  }
+
   async restoreLoopInstanceFromCheckpoint(
     _projectId: string,
     _loopId: string,

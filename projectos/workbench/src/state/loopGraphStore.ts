@@ -587,8 +587,24 @@ interface LoopGraphStore {
     { ok: boolean; code?: string; message: string; at: string }
   >
   recoverBusy: boolean
+  /** Last startup/reopen/manual offline auto-settle summary (UI poll). */
+  offlineAutoSettleSummary: import('../../../contracts/api').LoopOfflineAutoSettleSummary | null
+  /** Non-blocking top bar dismissed until next non-silent summary. */
+  offlineAutoSettleBarDismissed: boolean
+  /** When set, Recover panel focuses these auto-settle item ids. */
+  recoverSettleFocusItemIds: string[]
   /** Reload the offline queue + pending connector ops for the active loop. */
   refreshRecoverState: () => Promise<void>
+  /** Poll getLastLoopOfflineAutoSettleSummary after workspace open / hydration. */
+  hydrateOfflineAutoSettleSummary: () => Promise<void>
+  /** Dismiss the non-blocking offline auto-settle bar. */
+  dismissOfflineAutoSettleBar: () => void
+  /** Jump to Recover panel focused on failed/conflict/pending auto-settle items. */
+  openRecoverSettleFromAutoSettleBar: () => void
+  /** Single-item retry: re-run recoverAndSettle (manual). */
+  retryOfflineAutoSettleItem: (itemId: string) => Promise<void>
+  /** Single-item skip: mark skipped in summary snapshot. */
+  skipOfflineAutoSettleItem: (itemId: string) => Promise<void>
   /** Recover + drain persisted offline events (loopback; not live push). */
   drainOfflineQueue: () => Promise<void>
   /** Settle one pending connector op through the loopback settle path. */
@@ -708,6 +724,9 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
   pendingConnectorOps: [],
   connectorSettleResults: {},
   recoverBusy: false,
+  offlineAutoSettleSummary: null,
+  offlineAutoSettleBarDismissed: false,
+  recoverSettleFocusItemIds: [],
 
   clear: () => {
     if (persistTimer) {
@@ -732,6 +751,9 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
       pendingConnectorOps: [],
       connectorSettleResults: {},
       recoverBusy: false,
+      offlineAutoSettleSummary: null,
+      offlineAutoSettleBarDismissed: false,
+      recoverSettleFocusItemIds: [],
       composerDraft: '',
       composerSheet: 'none',
       authoringBusy: false,
@@ -3959,23 +3981,18 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
   },
 
   fireDueSchedules: async () => {
+    // Schedule firing moved to LocalApi background runner (Wave 3B).
+    // Keep a best-effort refresh so an open overlay can pick up fired runs.
     const { client, project } = useWorkbenchStore.getState()
     const loopId = get().activeLoopId
-    if (!client || !project || !loopId || !client.fireDueLoopSchedules) return
-    if (!(get().document?.armedSchedules?.length)) return
+    if (!client || !project || !loopId) return
     try {
-      const result = await client.fireDueLoopSchedules(project.projectId, loopId)
-      if (result.fired.length === 0) return
-      const heads = await client.listLoopGraphs(project.projectId)
+      const document = await client.getLoopGraph(project.projectId, loopId)
+      if (!document) return
       const runHistory = await client.listLoopRunHistory(project.projectId, loopId)
-      set({
-        document: result.document,
-        heads,
-        phase: 'run',
-        runHistory,
-      })
+      set({ document, runHistory })
     } catch {
-      // Best-effort schedule tick.
+      // Best-effort refresh.
     }
   },
 
@@ -4017,6 +4034,164 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
       set({ offlineEventQueue, pendingConnectorOps })
     } catch {
       // Recover panel is best-effort; leave prior snapshot on transient failure.
+    }
+  },
+
+  hydrateOfflineAutoSettleSummary: async () => {
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project || !client.getLastLoopOfflineAutoSettleSummary) return
+    try {
+      // Startup auto-settle is deferred on LocalApi — poll briefly for the summary.
+      let summary =
+        (await client.getLastLoopOfflineAutoSettleSummary(project.projectId)) ??
+        null
+      if (!summary) {
+        for (let i = 0; i < 8; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 50))
+          summary =
+            (await client.getLastLoopOfflineAutoSettleSummary(
+              project.projectId,
+            )) ?? null
+          if (summary) break
+        }
+      }
+      if (!summary) return
+      const prev = get().offlineAutoSettleSummary
+      const changed =
+        !prev ||
+        prev.completedAt !== summary.completedAt ||
+        prev.failedOrConflictCount !== summary.failedOrConflictCount ||
+        prev.pendingCount !== summary.pendingCount ||
+        prev.settledCount !== summary.settledCount
+      set({
+        offlineAutoSettleSummary: summary,
+        ...(changed
+          ? {
+              offlineAutoSettleBarDismissed: false,
+            }
+          : {}),
+      })
+    } catch {
+      // Banner hydration is best-effort.
+    }
+  },
+
+  dismissOfflineAutoSettleBar: () => {
+    set({ offlineAutoSettleBarDismissed: true })
+  },
+
+  openRecoverSettleFromAutoSettleBar: () => {
+    const summary = get().offlineAutoSettleSummary
+    const focusIds = (summary?.items ?? [])
+      .filter(
+        (item) =>
+          item.status === 'failed' ||
+          item.status === 'conflict' ||
+          item.status === 'pending',
+      )
+      .map((item) => item.id)
+    set({
+      phase: 'run',
+      recoverSettleFocusItemIds: focusIds,
+      offlineAutoSettleBarDismissed: true,
+    })
+    void get().refreshRecoverState()
+  },
+
+  retryOfflineAutoSettleItem: async (itemId) => {
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project || !client.recoverAndSettleLoopOfflineQueue) return
+    if (get().recoverBusy) return
+    set({ recoverBusy: true })
+    try {
+      const summary = await client.recoverAndSettleLoopOfflineQueue(
+        project.projectId,
+        { trigger: 'manual' },
+      )
+      set({
+        offlineAutoSettleSummary: summary,
+        recoverBusy: false,
+        recoverSettleFocusItemIds: summary.items
+          .filter(
+            (item) =>
+              item.status === 'failed' ||
+              item.status === 'conflict' ||
+              item.status === 'pending',
+          )
+          .map((item) => item.id),
+      })
+      void get().refreshRecoverState()
+      void itemId
+    } catch (error) {
+      set({
+        recoverBusy: false,
+        error: error instanceof Error ? error.message : 'Retry settle failed',
+      })
+    }
+  },
+
+  skipOfflineAutoSettleItem: async (itemId) => {
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project) return
+    const current = get().offlineAutoSettleSummary
+    if (!current) return
+    // Prefer LocalApi skip when available; otherwise update local snapshot.
+    const skipRemote = (
+      client as {
+        skipLoopOfflineAutoSettleItem?: (
+          projectId: string,
+          itemId: string,
+        ) => Promise<typeof current | null>
+      }
+    ).skipLoopOfflineAutoSettleItem
+    try {
+      if (skipRemote) {
+        const next = await skipRemote(project.projectId, itemId)
+        if (next) {
+          set({
+            offlineAutoSettleSummary: next,
+            recoverSettleFocusItemIds: get().recoverSettleFocusItemIds.filter(
+              (id) => id !== itemId,
+            ),
+          })
+          return
+        }
+      }
+      const items = current.items.map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              status: 'settled' as const,
+              message: item.message
+                ? `${item.message} (skipped)`
+                : 'skipped by user',
+              retryable: false,
+            }
+          : item,
+      )
+      const failedOrConflictCount = items.filter(
+        (i) => i.status === 'failed' || i.status === 'conflict',
+      ).length
+      const pendingCount = items.filter((i) => i.status === 'pending').length
+      const settledCount = items.filter((i) => i.status === 'settled').length
+      set({
+        offlineAutoSettleSummary: {
+          ...current,
+          items,
+          settledCount,
+          pendingCount,
+          failedOrConflictCount,
+          silentSuccess:
+            failedOrConflictCount === 0 &&
+            pendingCount === 0 &&
+            (settledCount > 0 || items.length === 0),
+        },
+        recoverSettleFocusItemIds: get().recoverSettleFocusItemIds.filter(
+          (id) => id !== itemId,
+        ),
+      })
+    } catch {
+      // Skip is best-effort UI dismiss.
     }
   },
 

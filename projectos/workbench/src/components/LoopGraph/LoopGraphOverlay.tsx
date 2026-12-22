@@ -95,6 +95,7 @@ import {
 } from './organizationLoopRailHost'
 import LoopRunSidePanel from './LoopRunSidePanel'
 import LoopRecoverSettlePanel from './LoopRecoverSettlePanel'
+import LoopOfflineAutoSettleBar from './LoopOfflineAutoSettleBar'
 import LoopRunMaterialsPanel from './LoopRunMaterialsPanel'
 import { LoopSaaSNodeCard } from './integrations/LoopSaaSNodeCard'
 import type { LoopSaaSNodeCardState } from './integrations/LoopSaaSNodeCard'
@@ -859,6 +860,8 @@ export default function LoopGraphOverlay() {
     }
   }, [document, dutyCardNodeId])
 
+  // Schedule firing runs in LocalApi background (all Loops). While the overlay
+  // is open, periodically refresh the active document so fired runs appear.
   useEffect(() => {
     if (!open) return undefined
     const tick = window.setInterval(() => {
@@ -1611,6 +1614,7 @@ export default function LoopGraphOverlay() {
     >
       {loopGraphRailPortal}
       <div className={styles.main}>
+        <LoopOfflineAutoSettleBar />
         <header
           className={headerStyles.chrome}
           data-graph-overlay-chrome=""

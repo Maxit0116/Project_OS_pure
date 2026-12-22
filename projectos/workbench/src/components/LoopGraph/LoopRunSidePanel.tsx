@@ -71,6 +71,23 @@ export default function LoopRunSidePanel({ instance, history = [] }: Props) {
         {instance.launch?.kind ? ` · ${instance.launch.kind}` : ''}
       </div>
 
+      {instance.errorMessage ? (
+        <section
+          className={styles.section}
+          data-loop-run-acl-denial=""
+          data-loop-run-error=""
+        >
+          <h4 className={styles.heading}>{ts('chat.loopGraph.instanceError')}</h4>
+          <p className={styles.empty} data-loop-run-error-message="">
+            {/\[(acl_denied|hitl_required|budget_exceeded|freeze_missing|freeze_invalidated)\]/.test(
+              instance.errorMessage,
+            )
+              ? `${ts('chat.loopGraph.aclDenied')}: ${instance.errorMessage}`
+              : instance.errorMessage}
+          </p>
+        </section>
+      ) : null}
+
       <section className={styles.section}>
         <h4 className={styles.heading}>{ts('chat.loopGraph.runReliability')}</h4>
         <ul className={styles.list}>
@@ -146,6 +163,15 @@ export default function LoopRunSidePanel({ instance, history = [] }: Props) {
                 />
                 <span className={styles.rowId}>{record.nodeId}</span>
                 <span className={styles.rowStatus}>{record.status}</span>
+                {record.errorMessage ? (
+                  <span
+                    className={styles.rowStatus}
+                    data-loop-node-error=""
+                    title={record.errorMessage}
+                  >
+                    {record.errorMessage.slice(0, 120)}
+                  </span>
+                ) : null}
               </li>
             ))}
           </ul>

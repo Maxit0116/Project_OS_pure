@@ -10,7 +10,8 @@ import {
   supabaseReadRows,
   supabaseWriteRows,
 } from "./adapters/batch3.js";
-import { assertNodeCredentialAllowed } from "../loop-node-acl.js";
+import { assertNodeActionAcl, assertNodeBudgetAllowed } from "../loop-node-acl.js";
+import { getConnectorVendor } from "./catalog.js";
 import { feishuLarkSendMessage } from "./adapters/feishu-lark.js";
 import {
   gmailAttachmentsGet,
@@ -105,19 +106,47 @@ export async function settleConnectorOperation(
   const instance = doc.instances.find((item) => item.id === deps.instanceId);
   if (!instance) throw new Error(`Instance ${deps.instanceId} missing`);
 
-  // Node-level ACL: credential must be in frozen RunBinding.permissionSet.
-  const freezeCred = assertNodeCredentialAllowed({
+  // Node-level ACL: freeze integrity + credential (+ HITL when digest proves
+  // prior approval). Queued connector ops already passed execute-time HITL;
+  // vendor highRiskDefaultOff still seals writes below. Budget is enforced
+  // when the freeze includes a budget snapshot.
+  const vendorMeta = getConnectorVendor(pending.vendorId);
+  const capabilityMeta = vendorMeta?.capabilities.find(
+    (item) => item.id === pending.capabilityId,
+  );
+  const expectedDigest =
+    instance.pendingApprovalBinding?.runApprovalContextDigest;
+  const actionAcl = assertNodeActionAcl({
     binding: instance.runBinding,
     nodeId: pending.nodeId,
     credentialRefId: pending.credentialRefId,
+    ...(capabilityMeta
+      ? {
+          risk: capabilityMeta.risk,
+          ...(vendorMeta?.highRiskDefaultOff !== undefined
+            ? { vendorHighRiskDefaultOff: vendorMeta.highRiskDefaultOff }
+            : {}),
+          // Pending connector settle = already authorized at execute/queue time.
+          hasLiveHitlApproval: true,
+        }
+      : {}),
+    ...(expectedDigest
+      ? { expectedApprovalContextDigest: expectedDigest }
+      : {}),
   });
-  if (!freezeCred.ok) {
+  if (!actionAcl.ok) {
+    const aclCode: import("./types.js").LoopConnectorErrorCode =
+      actionAcl.code === "freeze_invalidated"
+        ? "approval_drift"
+        : actionAcl.code === "hitl_required"
+          ? "high_risk_disabled"
+          : "auth_missing";
     const blocked: LoopConnectorResult = {
       ok: false,
       vendorId: pending.vendorId,
       capabilityId: pending.capabilityId,
-      code: "auth_missing",
-      message: freezeCred.reason,
+      code: aclCode,
+      message: `[${actionAcl.code}] ${actionAcl.reason}`,
       retryable: false,
       unknownOutcome: false,
       audit: {
@@ -128,8 +157,8 @@ export async function settleConnectorOperation(
         idempotencyKey: pending.idempotencyKey,
         requestSummary: "blocked_before_transport",
         outcome: "blocked",
-        code: "auth_missing",
-        message: freezeCred.reason,
+        code: aclCode,
+        message: `[${actionAcl.code}] ${actionAcl.reason}`,
       },
     };
     const nextBlocked = pushAuditArtifact(
@@ -145,6 +174,56 @@ export async function settleConnectorOperation(
       replaceInstance(doc, { ...nextBlocked, pendingConnectorOp: undefined }),
     );
     return { doc: savedBlocked, result: blocked };
+  }
+
+  if (instance.runBinding?.budget) {
+    const budgetAcl = assertNodeBudgetAllowed({
+      binding: instance.runBinding,
+      usage: {
+        rounds: instance.round,
+        retries: Object.values(instance.attemptCounts ?? {}).reduce(
+          (sum, n) => sum + n,
+          0,
+        ),
+        agentCalls: instance.budgetUsage?.agentCalls ?? 0,
+        agentCallDepth: instance.budgetUsage?.agentCallDepth ?? 0,
+      },
+    });
+    if (!budgetAcl.ok) {
+      const blocked: LoopConnectorResult = {
+        ok: false,
+        vendorId: pending.vendorId,
+        capabilityId: pending.capabilityId,
+        code: "auth_missing",
+        message: `[${budgetAcl.code}] ${budgetAcl.reason}`,
+        retryable: false,
+        unknownOutcome: false,
+        audit: {
+          at: new Date().toISOString(),
+          vendorId: pending.vendorId,
+          capabilityId: pending.capabilityId,
+          credentialRefId: pending.credentialRefId,
+          idempotencyKey: pending.idempotencyKey,
+          requestSummary: "blocked_before_transport",
+          outcome: "blocked",
+          code: "auth_missing",
+          message: `[${budgetAcl.code}] ${budgetAcl.reason}`,
+        },
+      };
+      const nextBlocked = pushAuditArtifact(
+        {
+          ...instance,
+          cursorNodeId: pending.nodeId,
+          status: "error",
+          errorMessage: redactSecretsInText(blocked.message).slice(0, 1000),
+        },
+        blocked,
+      );
+      const savedBlocked = deps.saveDocument(
+        replaceInstance(doc, { ...nextBlocked, pendingConnectorOp: undefined }),
+      );
+      return { doc: savedBlocked, result: blocked };
+    }
   }
 
   const secret = deps.resolveSecret(pending.credentialRefId);
