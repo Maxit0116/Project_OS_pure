@@ -1,15 +1,111 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { personSubjectKey } from '../notifications/collaborationChatTypes'
-import { agentDmThreadId, workThreadId } from '../notifications/collaborationDirectory'
+import {
+  agentDmThreadId,
+  hydrateCollaborationDirectory,
+  resetCollaborationDirectory,
+  workThreadId,
+} from '../notifications/collaborationDirectory'
 import { CHAT_TIMING, useCollaborationChatStore } from './collaborationChatStore'
+import { useWorkbenchStore } from './workbenchStore'
+
+const SELF_CHECK_AUTHOR = 'person_me'
+
+function hydrateTestDirectory() {
+  hydrateCollaborationDirectory({
+    people: [
+      {
+        id: 'person_me',
+        displayName: 'You',
+        roleTags: ['frontend'],
+        isSelf: true,
+        githubLogin: 'you',
+      },
+      {
+        id: 'person_bob',
+        displayName: 'Bob',
+        roleTags: ['backend'],
+        githubLogin: 'bob',
+      },
+    ],
+    channels: [
+      {
+        id: 'ch_web_general',
+        title: 'general',
+        kind: 'general',
+        repoKey: 'acme/app-web',
+        memberIds: ['person_me', 'person_bob'],
+      },
+    ],
+    repos: [{ key: 'acme/app-web', current: true }],
+    agents: [
+      {
+        id: 'agent_fe_specialist',
+        displayName: 'Frontend Specialist',
+        roleLabel: 'Frontend',
+        departmentId: 'software_development',
+        departmentLabel: 'Software Development',
+        responsibilities: '',
+        boundaries: '',
+        capabilities: '',
+        taskTypes: '',
+        installed: true,
+      },
+      {
+        id: 'agent_be_specialist',
+        displayName: 'Backend Specialist',
+        roleLabel: 'Backend',
+        departmentId: 'software_development',
+        departmentLabel: 'Software Development',
+        responsibilities: '',
+        boundaries: '',
+        capabilities: '',
+        taskTypes: '',
+        installed: true,
+      },
+      {
+        id: 'agent_qa_specialist',
+        displayName: 'QA Specialist',
+        roleLabel: 'QA',
+        departmentId: 'quality_infrastructure',
+        departmentLabel: 'Quality & Infrastructure',
+        responsibilities: '',
+        boundaries: '',
+        capabilities: '',
+        taskTypes: '',
+        installed: true,
+      },
+    ],
+  })
+}
 
 describe('collaborationChatStore', () => {
   beforeEach(() => {
-    try {
-      localStorage?.clear?.()
-    } catch {
-      /* node env */
-    }
+    resetCollaborationDirectory()
+    hydrateTestDirectory()
+    useWorkbenchStore.setState({
+      client: {
+        saveCollaborationChat: vi.fn(async (_projectId, document) => document),
+        getCollaborationChat: vi.fn(async () => ({
+          version: 1,
+          mode: 'mailbox',
+          lens: 'repo',
+          threads: [],
+          messages: [],
+          tasks: [],
+          profiles: {},
+          updatedAt: new Date().toISOString(),
+        })),
+        runCollaborationAgentTurn: vi.fn(async (request) => ({
+          agentId: request.agentId,
+          threadId: request.threadId,
+          body: `Real answer for: ${request.message}`,
+          status: 'ok' as const,
+          answerId: 'ans_test',
+        })),
+      } as never,
+      project: { projectId: 'proj_test' } as never,
+    })
     useCollaborationChatStore.setState({
       mode: 'mailbox',
       lens: 'repo',
@@ -81,7 +177,7 @@ describe('collaborationChatStore', () => {
     ).toBe(false)
   })
 
-  it('creates a multi-agent squad and assigns a tracked task', () => {
+  it('creates a multi-agent squad and assigns a tracked task', async () => {
     const squadId = useCollaborationChatStore.getState().createSquad({
       title: 'Session rebuild squad',
       goal: 'Ship cookie contract + UI',
@@ -107,50 +203,61 @@ describe('collaborationChatStore', () => {
     expect(useCollaborationChatStore.getState().tasks.find((task) => task.id === taskId)?.status).toBe(
       'running',
     )
+
+    await vi.waitFor(() => {
+      expect(
+        useWorkbenchStore.getState().client.runCollaborationAgentTurn,
+      ).toHaveBeenCalled()
+    })
   })
 
-  it('opens agent DMs and acknowledges messages after a typing delay', () => {
-    vi.useFakeTimers()
+  it('opens agent DMs and dispatches a real agent turn (no hardcoded ack)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const threadId = agentDmThreadId('agent_be_specialist')
     useCollaborationChatStore.getState().openThread(threadId)
     useCollaborationChatStore.getState().sendMessage(threadId, 'Need /session schema help')
     let state = useCollaborationChatStore.getState()
     expect(state.threads.some((thread) => thread.agentId === 'agent_be_specialist')).toBe(true)
-    // Just sent: own message is "sending" and the agent is typing, no reply yet.
     expect(state.messages.filter((message) => message.threadId === threadId)).toHaveLength(1)
     expect(state.messages.find((message) => message.threadId === threadId)?.status).toBe('sending')
     expect(state.typing[threadId]).toEqual(['agent_be_specialist'])
 
-    vi.advanceTimersByTime(CHAT_TIMING.deliveryMs)
+    await vi.advanceTimersByTimeAsync(CHAT_TIMING.deliveryMs)
     expect(
       useCollaborationChatStore.getState().messages.find((message) => message.threadId === threadId)
         ?.status,
     ).toBe('sent')
 
-    vi.advanceTimersByTime(CHAT_TIMING.agentReplyMs)
-    state = useCollaborationChatStore.getState()
-    expect(state.typing[threadId]).toBeUndefined()
-    expect(
-      state.messages.filter((message) => message.threadId === threadId).map((message) => message.authorId),
-    ).toEqual([SELF_CHECK_AUTHOR, 'agent_be_specialist'])
+    await vi.waitFor(() => {
+      const messages = useCollaborationChatStore
+        .getState()
+        .messages.filter((message) => message.threadId === threadId)
+      expect(messages.map((message) => message.authorId)).toEqual([
+        SELF_CHECK_AUTHOR,
+        'agent_be_specialist',
+      ])
+      expect(messages[1]?.body).toContain('Real answer for:')
+      expect(messages[1]?.body).not.toMatch(/Acknowledged/i)
+    })
   })
 
-  it('pulls a mentioned agent into a channel and counts unread when away', () => {
-    vi.useFakeTimers()
+  it('pulls a mentioned agent into a channel and counts unread when away', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const threadId = 'channel:ch_web_general'
     useCollaborationChatStore.getState().openThread(threadId)
-    useCollaborationChatStore.getState().sendMessage(threadId, '@frontend-specialist can you look at this?')
-    // User switches to another thread before the agent answers.
+    useCollaborationChatStore
+      .getState()
+      .sendMessage(threadId, '@frontend-specialist can you look at this?')
     useCollaborationChatStore.getState().openThread(agentDmThreadId('agent_qa_specialist'))
-    vi.advanceTimersByTime(CHAT_TIMING.agentReplyMs)
-    const state = useCollaborationChatStore.getState()
-    const reply = state.messages.find((message) => message.authorId === 'agent_fe_specialist')
-    expect(reply?.threadId).toBe(threadId)
-    expect(state.threads.find((thread) => thread.id === threadId)?.unread).toBe(1)
+    await vi.waitFor(() => {
+      const state = useCollaborationChatStore.getState()
+      const reply = state.messages.find((message) => message.authorId === 'agent_fe_specialist')
+      expect(reply?.threadId).toBe(threadId)
+      expect(state.threads.find((thread) => thread.id === threadId)?.unread).toBe(1)
+    })
   })
 
   it('stores replies, reactions and a single pinned message', () => {
-    vi.useFakeTimers()
     const threadId = 'dm:person_bob'
     useCollaborationChatStore.getState().openThread(threadId)
     useCollaborationChatStore.getState().sendMessage(threadId, 'first')
@@ -180,18 +287,26 @@ describe('collaborationChatStore', () => {
     ).toBeUndefined()
   })
 
-  it('retries failed messages and posts GitHub event cards', () => {
-    vi.useFakeTimers()
+  it('retries failed messages and posts GitHub event cards', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     const threadId = 'channel:ch_web_general'
     useCollaborationChatStore.getState().openThread(threadId)
     useCollaborationChatStore.setState({
       messages: [
-        { id: 'f1', threadId, authorId: SELF_CHECK_AUTHOR, body: 'x', createdAt: 1, kind: 'text', status: 'failed' },
+        {
+          id: 'f1',
+          threadId,
+          authorId: SELF_CHECK_AUTHOR,
+          body: 'x',
+          createdAt: 1,
+          kind: 'text',
+          status: 'failed',
+        },
       ],
     })
     useCollaborationChatStore.getState().retryMessage('f1')
     expect(useCollaborationChatStore.getState().messages[0]?.status).toBe('sending')
-    vi.advanceTimersByTime(CHAT_TIMING.deliveryMs)
+    await vi.advanceTimersByTimeAsync(CHAT_TIMING.deliveryMs)
     expect(useCollaborationChatStore.getState().messages[0]?.status).toBe('sent')
 
     useCollaborationChatStore.getState().appendGithubEvent({
@@ -229,7 +344,6 @@ describe('collaborationChatStore', () => {
     expect(state.threads[0]?.unread).toBe(0)
     expect(state.unreadMarkers[threadId]).toEqual({ messageId: 'm1', count: 2 })
 
-    // Re-selecting the active thread keeps the divider; opening a read thread clears it.
     useCollaborationChatStore.getState().openThread(threadId)
     expect(useCollaborationChatStore.getState().unreadMarkers[threadId]?.messageId).toBe('m1')
     useCollaborationChatStore.setState({ activeThreadId: null })
@@ -237,6 +351,12 @@ describe('collaborationChatStore', () => {
     state = useCollaborationChatStore.getState()
     expect(state.unreadMarkers[threadId]).toBeUndefined()
   })
-})
 
-const SELF_CHECK_AUTHOR = 'person_me'
+  it('hydrates empty chat from workspace without seeded fake conversations', async () => {
+    await useCollaborationChatStore.getState().hydrateFromWorkspace()
+    const state = useCollaborationChatStore.getState()
+    expect(state.threads).toEqual([])
+    expect(state.messages).toEqual([])
+    expect(useWorkbenchStore.getState().client.getCollaborationChat).toHaveBeenCalled()
+  })
+})

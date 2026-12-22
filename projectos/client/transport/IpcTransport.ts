@@ -2703,6 +2703,174 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("runChatBoardDigest", projectId, request);
   }
 
+  getTeamSnapshot(
+    projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("getTeamSnapshot", projectId);
+  }
+
+  setActiveTeamPerson(
+    projectId: string,
+    personId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("setActiveTeamPerson", projectId, personId);
+  }
+
+  upsertRosterPerson(
+    projectId: string,
+    input: import("../../contracts/team-cooperation.js").UpsertTeamPersonInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("upsertRosterPerson", projectId, input);
+  }
+
+  removeRosterPerson(
+    projectId: string,
+    personId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("removeRosterPerson", projectId, personId);
+  }
+
+  claimNode(
+    projectId: string,
+    nodeId: string,
+    _personId?: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    // Active person is resolved server-side from the team snapshot.
+    return this.invoke("claimNode", projectId, nodeId);
+  }
+
+  markNodePlanned(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("markNodePlanned", projectId, nodeId);
+  }
+
+  completeFeature(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("completeFeature", projectId, nodeId);
+  }
+
+  submitAcceptance(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("submitAcceptance", projectId, nodeId);
+  }
+
+  resolveAcceptance(
+    projectId: string,
+    input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("resolveAcceptance", projectId, input);
+  }
+
+  endWork(
+    projectId: string,
+    input?: import("../../contracts/team-cooperation.js").EndWorkInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("endWork", projectId, input ?? {});
+  }
+
+  continueHandoff(
+    projectId: string,
+    handoffId: string,
+    confirmOverwrite?: boolean,
+  ): Promise<import("../../contracts/team-cooperation.js").ContinueHandoffResult> {
+    return this.invoke(
+      "continueHandoff",
+      projectId,
+      handoffId,
+      confirmOverwrite ?? false,
+    );
+  }
+
+  saveDecision(
+    projectId: string,
+    input: import("../../contracts/team-cooperation.js").CreateDecisionInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("saveDecision", projectId, input);
+  }
+
+  updateDecision(
+    projectId: string,
+    input: import("../../contracts/team-cooperation.js").UpdateDecisionInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("updateDecision", projectId, input);
+  }
+
+  deleteDecision(
+    projectId: string,
+    decisionId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("deleteDecision", projectId, decisionId);
+  }
+
+  createQuickIdea(
+    projectId: string,
+    input: import("../../contracts/team-cooperation.js").CreateIdeaInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    const payload =
+      typeof input === "string" ? { rawText: input } : input;
+    return this.invoke("createQuickIdea", projectId, payload);
+  }
+
+  importMeetingNotes(
+    projectId: string,
+    title: string,
+    text: string,
+  ): Promise<import("../../contracts/team-cooperation.js").ImportMeetingNotesResult> {
+    return this.invoke("importMeetingNotes", projectId, title, text);
+  }
+
+  applyMeetingDraft(
+    projectId: string,
+    meetingId: string,
+    acceptDecisionIds: string[],
+    acceptNodeTempRefs: string[],
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke(
+      "applyMeetingDraft",
+      projectId,
+      meetingId,
+      acceptDecisionIds,
+      acceptNodeTempRefs,
+    );
+  }
+
+  getCollaborationDirectory(
+    projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationDirectory> {
+    return this.invoke("getCollaborationDirectory", projectId);
+  }
+
+  getCollaborationChat(
+    projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationChatDocument> {
+    return this.invoke("getCollaborationChat", projectId);
+  }
+
+  saveCollaborationChat(
+    projectId: string,
+    document: import("../../contracts/team-cooperation.js").CollaborationChatDocument,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationChatDocument> {
+    return this.invoke("saveCollaborationChat", projectId, document);
+  }
+
+  runCollaborationAgentTurn(
+    request: import("../../contracts/team-cooperation.js").CollaborationAgentTurnRequest,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationAgentTurnResult> {
+    return this.invoke("runCollaborationAgentTurn", request);
+  }
+
   initMapArtifactStack(
     projectId: string,
     artifactId: string,

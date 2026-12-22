@@ -2218,6 +2218,133 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.runChatBoardDigest(projectId, request);
   }
 
+  getTeamSnapshot(projectId: string) {
+    return this.transport.getTeamSnapshot(projectId);
+  }
+
+  setActiveTeamPerson(projectId: string, personId: string) {
+    return this.transport.setActiveTeamPerson(projectId, personId);
+  }
+
+  upsertRosterPerson(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").UpsertTeamPersonInput,
+  ) {
+    return this.transport.upsertRosterPerson(projectId, input);
+  }
+
+  removeRosterPerson(projectId: string, personId: string) {
+    return this.transport.removeRosterPerson(projectId, personId);
+  }
+
+  claimNode(projectId: string, nodeId: string, personId?: string) {
+    return this.transport.claimNode(projectId, nodeId, personId);
+  }
+
+  markNodePlanned(projectId: string, nodeId: string) {
+    return this.transport.markNodePlanned(projectId, nodeId);
+  }
+
+  completeFeature(projectId: string, nodeId: string) {
+    return this.transport.completeFeature(projectId, nodeId);
+  }
+
+  submitAcceptance(projectId: string, nodeId: string) {
+    return this.transport.submitAcceptance(projectId, nodeId);
+  }
+
+  resolveAcceptance(
+    projectId: string,
+    input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ) {
+    return this.transport.resolveAcceptance(projectId, input);
+  }
+
+  endWork(
+    projectId: string,
+    input?: import("../contracts/team-cooperation.js").EndWorkInput,
+  ) {
+    return this.transport.endWork(projectId, input);
+  }
+
+  continueHandoff(
+    projectId: string,
+    handoffId: string,
+    confirmOverwrite?: boolean,
+  ) {
+    return this.transport.continueHandoff(projectId, handoffId, confirmOverwrite);
+  }
+
+  saveDecision(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").CreateDecisionInput,
+  ) {
+    return this.transport.saveDecision(projectId, input);
+  }
+
+  updateDecision(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").UpdateDecisionInput,
+  ) {
+    return this.transport.updateDecision(projectId, input);
+  }
+
+  deleteDecision(projectId: string, decisionId: string) {
+    return this.transport.deleteDecision(projectId, decisionId);
+  }
+
+  createQuickIdea(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").CreateIdeaInput,
+  ) {
+    return this.transport.createQuickIdea(projectId, input);
+  }
+
+  importMeetingNotes(projectId: string, title: string, text: string) {
+    return this.transport.importMeetingNotes(projectId, title, text);
+  }
+
+  applyMeetingDraft(
+    projectId: string,
+    meetingId: string,
+    acceptDecisionIds: string[],
+    acceptNodeTempRefs: string[],
+  ) {
+    return this.transport.applyMeetingDraft(
+      projectId,
+      meetingId,
+      acceptDecisionIds,
+      acceptNodeTempRefs,
+    );
+  }
+
+  getCollaborationDirectory(projectId: string) {
+    return this.transport.getCollaborationDirectory(projectId);
+  }
+
+  getCollaborationChat(projectId: string) {
+    return this.transport.getCollaborationChat(projectId);
+  }
+
+  saveCollaborationChat(
+    projectId: string,
+    document: import("../contracts/team-cooperation.js").CollaborationChatDocument,
+  ) {
+    return this.transport.saveCollaborationChat(projectId, document);
+  }
+
+  runCollaborationAgentTurn(
+    request: import("../contracts/team-cooperation.js").CollaborationAgentTurnRequest,
+  ) {
+    return this.transport.runCollaborationAgentTurn(request);
+  }
+
   initMapArtifactStack(
     projectId: string,
     artifactId: string,

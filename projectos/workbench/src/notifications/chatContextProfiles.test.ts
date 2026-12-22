@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { resolveChatContextProfile, seedChatContextProfile } from './chatContextProfiles'
 import { personSubjectKey } from './collaborationChatTypes'
+import { installTestCollaborationDirectory } from './testDirectoryFixture'
 
 describe('chatContextProfiles', () => {
+  beforeEach(() => {
+    installTestCollaborationDirectory()
+  })
+
   it('seeds person profiles with summary, org, tasks, and business lines', () => {
     const profile = seedChatContextProfile(personSubjectKey('person_bob'))
     expect(profile?.sections.map((section) => section.kind)).toEqual([

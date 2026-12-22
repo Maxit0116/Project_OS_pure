@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import {
   githubAvatarUrl,
   hueForId,
@@ -6,8 +6,13 @@ import {
   resolveChatIdentity,
 } from './chatIdentity'
 import { SELF_PERSON_ID } from './collaborationDirectory'
+import { installTestCollaborationDirectory } from './testDirectoryFixture'
 
 describe('chatIdentity', () => {
+  beforeEach(() => {
+    installTestCollaborationDirectory()
+  })
+
   it('derives a stable hue per id', () => {
     expect(hueForId('person_alice')).toBe(hueForId('person_alice'))
     expect(hueForId('person_alice')).toBeGreaterThanOrEqual(0)

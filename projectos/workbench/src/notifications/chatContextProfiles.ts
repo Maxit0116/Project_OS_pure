@@ -6,10 +6,10 @@ import {
   type ChatContextSubjectKey,
 } from './collaborationChatTypes'
 import {
-  MOCK_DEPARTMENTS,
-  MOCK_PEOPLE,
   agentById,
   displayNameForParticipant,
+  listDepartments,
+  listPeople,
   personById,
 } from './collaborationDirectory'
 
@@ -27,9 +27,9 @@ function section(
 function personSeed(personId: string): ChatContextProfile | null {
   const person = personById(personId)
   if (!person) return null
-  const dept = MOCK_DEPARTMENTS.find((item) => item.id === person.departmentId)
+  const dept = listDepartments().find((item) => item.id === person.departmentId)
   const manager = person.managerId ? personById(person.managerId) : undefined
-  const reports = MOCK_PEOPLE.filter((item) => item.managerId === person.id && !item.isSelf)
+  const reports = listPeople().filter((item) => item.managerId === person.id && !item.isSelf)
 
   const seeds: Record<string, { summary: string; org: string; tasks: string; lines: string }> = {
     person_carol: {
