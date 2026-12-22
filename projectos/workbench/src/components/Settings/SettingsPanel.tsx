@@ -8,6 +8,7 @@ import {
   Languages,
   Mic,
   Palette,
+  KeyRound,
   Plug,
   Search,
   Settings2,
@@ -23,6 +24,7 @@ import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import AgentProfilesSection from './AgentProfilesSection'
+import ConnectorCredentialsSection from './ConnectorCredentialsSection'
 import GeneralSettingsSection from './GeneralSettingsSection'
 import HarnessSettingsSection from './HarnessSettingsSection'
 import LanguageSettingsSection from './LanguageSettingsSection'
@@ -51,6 +53,7 @@ export type SettingsView =
   | 'agents'
   | 'mcp'
   | 'teamGithub'
+  | 'connectorCredentials'
   | 'spatialPin'
   | 'harness'
   | 'verification'
@@ -66,6 +69,7 @@ const SETTINGS_VIEWS = new Set<string>([
   'agents',
   'mcp',
   'teamGithub',
+  'connectorCredentials',
   'spatialPin',
   'harness',
   'verification',
@@ -113,6 +117,11 @@ const NAV_GROUPS: NavGroup[] = [
     labelKey: 'settings.navGroups.connections',
     items: [
       { id: 'teamGithub', labelKey: 'settings.tabs.teamGithub', icon: GitBranch },
+      {
+        id: 'connectorCredentials',
+        labelKey: 'settings.tabs.connectorCredentials',
+        icon: KeyRound,
+      },
       { id: 'spatialPin', labelKey: 'settings.tabs.spatialPin', icon: Crosshair },
       { id: 'harness', labelKey: 'settings.tabs.harness', icon: Wrench },
     ],
@@ -282,6 +291,7 @@ export default function SettingsPanel() {
             {view === 'agents' && <AgentProfilesSection />}
             {view === 'mcp' && <McpServersSection />}
             {view === 'teamGithub' && <TeamGithubSection />}
+            {view === 'connectorCredentials' && <ConnectorCredentialsSection />}
             {view === 'spatialPin' && <SpatialPinSettingsSection />}
             {view === 'harness' && <HarnessSettingsSection />}
             {view === 'verification' && <VerificationSettingsSection />}

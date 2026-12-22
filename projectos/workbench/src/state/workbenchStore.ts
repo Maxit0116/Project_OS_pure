@@ -27,6 +27,7 @@ import type {
   Disposable,
   ProjectOSSettings,
   RunDecision,
+  DelegateLiveWaitSnapshot,
   RequestIntent,
   PromptRefinement,
   MemoryWriteNotice,
@@ -727,6 +728,13 @@ export interface WorkbenchState {
   runDecisions: RunDecision[]
   focusedDecisionId: string | null
   decisionResolvingIds: string[]
+  /**
+   * Decision ids returned by listRestoredPendingDecisions at hydrate/restore time.
+   * Banner stays visible while any of these remain pending/submitting.
+   */
+  restoredPendingDecisionIds: string[]
+  /** Latest planner delegate live-wait snapshot for the inspected parent run. */
+  delegateLiveWaitSnapshot: DelegateLiveWaitSnapshot | null
   flowSteps: AgentFlowStep[]
   flowActions: AgentActionEvent[]
   flowDelegationEvents: AgentDelegationEvent[]
@@ -1118,12 +1126,17 @@ export interface WorkbenchState {
   >
   restoreConversationCheckpoint: (checkpointId: string) => Promise<void>
   loadRunDecisions: (rootRunId?: string) => Promise<void>
+  /** Restart-recovery banner source; call on workspace/session run hydrate. */
+  loadRestoredPendingDecisions: (rootRunId?: string) => Promise<void>
+  focusRestoredPendingDecision: () => void
   resolveRunDecision: (
     decision: RunDecision,
     optionId: string,
     text?: string,
     status?: 'resolved' | 'declined',
   ) => Promise<void>
+  refreshDelegateLiveWaitSnapshot: (parentRunId: string) => Promise<void>
+  clearDelegateLiveWaitSnapshot: () => void
   submitDebugRepro: () => Promise<void>
   approveRequestIntent: (answers?: Array<{ questionId: string; answer: string; selectedOptionId?: string }>) => Promise<void>
   reviseRequestIntent: () => void
@@ -1849,6 +1862,8 @@ async function loadWorkspaceIntoStore(
         await useDiagnosticsStore.getState().init(workspaceRoot)
         const { useProductLabStore } = await import('./productLabStore')
         void useProductLabStore.getState().loadForWorkspace()
+        // Loops offline auto-settle summary (silent on success; bar on failure).
+        void useLoopGraphStore.getState().hydrateOfflineAutoSettleSummary()
       } catch (err) {
         console.error('[workbench] post-ready workspace hydrate failed', err)
       }
@@ -1917,6 +1932,8 @@ const initialTransientState = {
   runDecisions: [] as RunDecision[],
   focusedDecisionId: null as string | null,
   decisionResolvingIds: [] as string[],
+  restoredPendingDecisionIds: [] as string[],
+  delegateLiveWaitSnapshot: null as DelegateLiveWaitSnapshot | null,
   flowSteps: [] as AgentFlowStep[],
   flowActions: [] as AgentActionEvent[],
   flowDelegationEvents: [] as AgentDelegationEvent[],
@@ -2936,6 +2953,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         liveGraphPausedRunIds: nextPaused,
         focusedDecisionId: null,
         decisionResolvingIds: [],
+        restoredPendingDecisionIds: [],
+        delegateLiveWaitSnapshot: null,
         flowStatus: 'running',
         agentFlowSubject: 'run',
         refineLoading: false,
@@ -4894,6 +4913,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         executionOverlay: null,
         runDecisions: [],
         focusedDecisionId: null,
+        decisionResolvingIds: [],
+        restoredPendingDecisionIds: [],
+        delegateLiveWaitSnapshot: null,
       }))
       syncChatSessionHeadNow()
       try {
@@ -5039,6 +5061,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         decisionRootRunId: run.rootRunId ?? run.runId,
         runDecisions: [],
         focusedDecisionId: null,
+        decisionResolvingIds: [],
+        restoredPendingDecisionIds: [],
+        delegateLiveWaitSnapshot: null,
         flowSteps: [],
         flowActions: [],
         flowDelegationEvents: [],
@@ -5935,23 +5960,89 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         current.decisionRootRunId !== rootRunId ||
         requestSequence !== decisionRequestSequence) return
       const previousPendingIds = new Set(get().runDecisions
-        .filter((item) => item.rootRunId === rootRunId && item.status === 'pending')
+        .filter((item) =>
+          item.rootRunId === rootRunId &&
+          (item.status === 'pending' || item.status === 'submitting'))
         .map((item) => item.id))
       const focusedDecisionId = get().focusedDecisionId
+      const openStatuses = new Set(['pending', 'submitting'])
+      const restoredPendingDecisionIds = current.restoredPendingDecisionIds.filter((id) => {
+        const match = decisions.find((item) => item.id === id)
+        return match ? openStatuses.has(match.status) : false
+      })
       set({
         runDecisions: decisions,
+        restoredPendingDecisionIds,
         ...(focusedDecisionId && !decisions.some((item) => item.id === focusedDecisionId)
           ? { focusedDecisionId: null }
           : {}),
       })
       decisions
-        .filter((item) => item.status === 'pending' && !previousPendingIds.has(item.id))
+        .filter((item) =>
+          (item.status === 'pending' || item.status === 'submitting') &&
+          !previousPendingIds.has(item.id))
         .forEach(notifyPendingDecision)
     } catch (error) {
       if (get().project?.projectId === projectId) {
         set({ error: errorMessage(error, 'Failed to load run decisions') })
       }
     }
+  },
+
+  loadRestoredPendingDecisions: async (requestedRootRunId) => {
+    const { client, project, activeRunId, decisionRootRunId } = get()
+    const rootRunId = requestedRootRunId ?? decisionRootRunId ?? activeRunId
+    if (!project || !rootRunId) return
+    if (typeof client.listRestoredPendingDecisions !== 'function') return
+    const projectId = project.projectId
+    try {
+      const restored = await client.listRestoredPendingDecisions(projectId, rootRunId)
+      const current = get()
+      if (current.project?.projectId !== projectId || current.decisionRootRunId !== rootRunId) return
+      const byId = new Map(current.runDecisions.map((item) => [item.id, item]))
+      for (const decision of restored.decisions) {
+        byId.set(decision.id, decision)
+      }
+      set({
+        runDecisions: [...byId.values()],
+        restoredPendingDecisionIds: restored.decisions.map((item) => item.id),
+      })
+    } catch (error) {
+      if (get().project?.projectId === projectId) {
+        set({ error: errorMessage(error, 'Failed to load restored pending decisions') })
+      }
+    }
+  },
+
+  focusRestoredPendingDecision: () => {
+    const { restoredPendingDecisionIds, runDecisions } = get()
+    const open = restoredPendingDecisionIds
+      .map((id) => runDecisions.find((item) => item.id === id))
+      .find((item) => item && (item.status === 'pending' || item.status === 'submitting'))
+    if (!open) return
+    set({ focusedDecisionId: open.id })
+  },
+
+  refreshDelegateLiveWaitSnapshot: async (parentRunId) => {
+    const { client, project } = get()
+    if (!project || !parentRunId) return
+    if (typeof client.getDelegateLiveWaitSnapshot !== 'function') {
+      set({ delegateLiveWaitSnapshot: null })
+      return
+    }
+    try {
+      const snapshot = await client.getDelegateLiveWaitSnapshot(parentRunId)
+      if (get().project?.projectId !== project.projectId) return
+      set({ delegateLiveWaitSnapshot: snapshot })
+    } catch {
+      if (get().project?.projectId === project.projectId) {
+        set({ delegateLiveWaitSnapshot: null })
+      }
+    }
+  },
+
+  clearDelegateLiveWaitSnapshot: () => {
+    set({ delegateLiveWaitSnapshot: null })
   },
 
   approveRequestIntent: async (answers = []) => {
@@ -5991,8 +6082,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   resolveRunDecision: async (decision, optionId, text, status = 'resolved') => {
     const { client, project, decisionResolvingIds } = get()
     if (!project || decisionResolvingIds.includes(decision.id)) return
+    // pending = actionable; submitting may be retried after restart recovery.
+    if (decision.status !== 'pending' && decision.status !== 'submitting') return
     const projectId = project.projectId
-    set({ decisionResolvingIds: [...decisionResolvingIds, decision.id] })
+    set({
+      decisionResolvingIds: [...decisionResolvingIds, decision.id],
+      runDecisions: get().runDecisions.map((item) =>
+        item.id === decision.id && item.status === 'pending'
+          ? { ...item, status: 'submitting' }
+          : item),
+    })
     try {
       const resolved = await client.resolveRunDecision(
         projectId,
@@ -6002,9 +6101,13 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         status,
       )
       if (get().project?.projectId !== projectId) return
+      const openStatuses = new Set(['pending', 'submitting'])
       set((current) => ({
         runDecisions: current.runDecisions.map((item) =>
           item.id === resolved.id ? resolved : item),
+        restoredPendingDecisionIds: openStatuses.has(resolved.status)
+          ? current.restoredPendingDecisionIds
+          : current.restoredPendingDecisionIds.filter((id) => id !== resolved.id),
         error: null,
       }))
     } catch (error) {

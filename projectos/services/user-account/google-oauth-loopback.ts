@@ -159,6 +159,64 @@ export async function runGoogleLoopbackOAuth(options: {
   });
 }
 
+export interface GoogleRefreshedAccessToken {
+  accessToken: string;
+  expiresIn?: number;
+  /** Present when Google rotates the refresh token. */
+  refreshToken?: string;
+}
+
+/**
+ * Exchange a stored refresh token for a fresh access token.
+ * Callers must treat `invalid_grant` as revoked and fall back to re-auth.
+ */
+export async function refreshGoogleAccessToken(options: {
+  clientId: string;
+  clientSecret?: string;
+  refreshToken: string;
+  fetchImpl?: typeof fetch;
+}): Promise<GoogleRefreshedAccessToken> {
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const body = new URLSearchParams({
+    client_id: options.clientId,
+    grant_type: "refresh_token",
+    refresh_token: options.refreshToken,
+  });
+  if (options.clientSecret) {
+    body.set("client_secret", options.clientSecret);
+  }
+
+  const tokenResponse = await fetchImpl("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: body.toString(),
+  });
+  const json = (await tokenResponse.json()) as Record<string, unknown>;
+  const accessToken =
+    typeof json.access_token === "string" ? json.access_token : "";
+  if (!accessToken) {
+    const error =
+      typeof json.error === "string" ? json.error : "token_refresh_failed";
+    const description =
+      typeof json.error_description === "string"
+        ? json.error_description
+        : error;
+    const err = new Error(description);
+    (err as Error & { code?: string }).code = error;
+    throw err;
+  }
+
+  return {
+    accessToken,
+    ...(typeof json.expires_in === "number"
+      ? { expiresIn: json.expires_in }
+      : {}),
+    ...(typeof json.refresh_token === "string"
+      ? { refreshToken: json.refresh_token }
+      : {}),
+  };
+}
+
 export async function fetchGoogleUserInfo(
   accessToken: string,
   fetchImpl: typeof fetch = fetch,

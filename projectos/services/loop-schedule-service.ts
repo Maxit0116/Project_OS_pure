@@ -12,7 +12,11 @@ import {
   type LoopSpecNode,
 } from "../contracts/loop-graph.js";
 import { resolveNodeArchitecture } from "../contracts/loop-node-architecture.js";
-import { getLoopGraph, upsertLoopGraph } from "./loop-graph-service.js";
+import {
+  getLoopGraph,
+  listLoopGraphHeads,
+  upsertLoopGraph,
+} from "./loop-graph-service.js";
 import {
   startLoopInstanceFromEvent,
   type StartLoopInstanceOptions,
@@ -108,6 +112,9 @@ export function disarmLoopSchedules(
 
 /**
  * Fire every due armed schedule across a workspace loop (createRun via event).
+ * Schedule ids are removed before start; startLoopInstanceFromEvent uses
+ * `event:loop.schedule.fire:${schedule.id}` as the idempotency key so restarts
+ * that re-see an already-fired schedule cannot double-create an instance.
  */
 export function fireDueLoopSchedules(
   workspaceRoot: string,
@@ -162,4 +169,51 @@ export function fireDueLoopSchedules(
     }
   }
   return { document: current, fired };
+}
+
+export type FireDueLoopSchedulesWorkspaceResult = {
+  /** Loop ids that had at least one schedule fire this tick. */
+  firedByLoopId: Record<string, string[]>;
+  /** Total schedule ids fired across all loops. */
+  firedCount: number;
+};
+
+/**
+ * Background / startup catch-up: iterate every loop head in the workspace and
+ * fire due armed schedules. Safe when the Loops UI is closed. Idempotent via
+ * per-schedule event keys (see fireDueLoopSchedules).
+ */
+export function fireDueLoopSchedulesForWorkspace(
+  workspaceRoot: string,
+  optionsForLoop?: (
+    loopId: string,
+  ) => Omit<StartLoopInstanceOptions, "launch"> | undefined,
+  nowMs = Date.now(),
+): FireDueLoopSchedulesWorkspaceResult {
+  const heads = listLoopGraphHeads(workspaceRoot);
+  const firedByLoopId: Record<string, string[]> = {};
+  let firedCount = 0;
+  for (const head of heads) {
+    const doc = getLoopGraph(workspaceRoot, head.id);
+    if (!doc?.armedSchedules?.length) continue;
+    const due = doc.armedSchedules.filter((item) =>
+      isScheduleDue(item.fireAt, nowMs),
+    );
+    if (due.length === 0) continue;
+    try {
+      const result = fireDueLoopSchedules(
+        workspaceRoot,
+        head.id,
+        optionsForLoop?.(head.id),
+        nowMs,
+      );
+      if (result.fired.length > 0) {
+        firedByLoopId[head.id] = result.fired;
+        firedCount += result.fired.length;
+      }
+    } catch {
+      // Best-effort tick — leave armed schedules for the next interval.
+    }
+  }
+  return { firedByLoopId, firedCount };
 }

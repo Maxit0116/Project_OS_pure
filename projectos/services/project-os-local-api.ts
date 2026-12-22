@@ -529,6 +529,9 @@ import {
   ProjectOSWorkspaceStore,
   InMemorySecretStore,
   createMcpAuthRef,
+  createLoopConnectorCredentialRef,
+  LOOP_CONNECTOR_CREDENTIAL_PREFIX,
+  parseLoopConnectorCredentialRef,
   type SecretStore,
 } from "../persistence/index.js";
 import {
@@ -1557,6 +1560,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         projectId,
         reopen ? "reopen" : "startup",
       );
+      // Background schedule runner: catch up missed due schedules on open, then
+      // tick all armed Loops without requiring the Loops overlay to be open.
+      this.startLoopScheduleRunner(projectId);
     }
 
     // TTFT: return heuristic/bootstrap graph immediately; AI scan upgrades in background.
@@ -5916,7 +5922,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
    * In-run planner delegate live-wait snapshot (child name/status/elapsed).
    * Null when the parent is not currently waiting on delegated children.
    */
-  getDelegateLiveWaitSnapshot(parentRunId: string): DelegateLiveWaitSnapshot | null {
+  async getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<DelegateLiveWaitSnapshot | null> {
     return sharedDelegateLiveWaitRegistry.snapshot(parentRunId);
   }
 
@@ -9332,6 +9340,20 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
   >();
 
+  /**
+   * Background Loops schedule runners (one interval per loaded project).
+   * Started on workspace open; cleared on reopen/shutdown so ticks stop cleanly.
+   */
+  private readonly loopScheduleTimersByProjectId = new Map<
+    string,
+    ReturnType<typeof setInterval>
+  >();
+  /** In-flight schedule tick promises — avoid overlapping ticks per project. */
+  private readonly loopScheduleTickInflightByProjectId = new Map<
+    string,
+    Promise<void>
+  >();
+
   /** Test/loopback: inject SaaS connector HTTP transport (no live OAuth). */
   replaceLoopConnectorTransportForTests(
     transport:
@@ -9345,6 +9367,146 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     resolve: ((credentialRefId: string) => string | null) | undefined,
   ): void {
     this.loopConnectorSecretResolver = resolve;
+  }
+
+  /**
+   * Resolve a connector credential secret for settle.
+   * Prefer per-call / test overrides; otherwise read from the encrypted secret store.
+   * Prefetches asynchronously so settleConnectorOperation can keep a sync resolver.
+   */
+  private async resolveLoopConnectorSecretFn(
+    credentialRefId: string,
+    perCall?: (credentialRefId: string) => string | null,
+  ): Promise<(credentialRefId: string) => string | null> {
+    if (perCall) return perCall;
+    if (this.loopConnectorSecretResolver) return this.loopConnectorSecretResolver;
+    const secret =
+      (await this.secretStore.get(
+        createLoopConnectorCredentialRef(credentialRefId),
+      )) ?? null;
+    return (id: string) => (id === credentialRefId ? secret : null);
+  }
+
+  /** Test helper: resolve one connector secret via the production default path. */
+  async resolveLoopConnectorSecretForTests(
+    credentialRefId: string,
+  ): Promise<string | null> {
+    const resolve = await this.resolveLoopConnectorSecretFn(credentialRefId);
+    return resolve(credentialRefId);
+  }
+
+  private normalizeConnectorCredentialRefId(credentialRefId: string): string {
+    const id = credentialRefId.trim();
+    if (!id || id.length > 120) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "credentialRefId must be 1–120 characters",
+      );
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(id)) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "credentialRefId has invalid characters",
+      );
+    }
+    return id;
+  }
+
+  /**
+   * Metadata-only list of connector credentials (catalog vendors + any extra
+   * configured refs). Never returns raw secret values.
+   */
+  async listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    const { listConnectorVendors } = await import("./loop-connectors/catalog.js");
+    const storedRefs = await this.secretStore.listRefs(
+      LOOP_CONNECTOR_CREDENTIAL_PREFIX,
+    );
+    const configuredIds = new Map<string, string | undefined>();
+    for (const secretRef of storedRefs) {
+      const id = parseLoopConnectorCredentialRef(secretRef);
+      if (!id) continue;
+      const meta = await this.secretStore.getRefMeta(secretRef);
+      configuredIds.set(id, meta?.updatedAt);
+    }
+
+    const rows: Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const vendor of listConnectorVendors()) {
+      // GitHub product auth is managed under Team / GitHub — skip here.
+      if (vendor.id === "github") continue;
+      const credentialRefId = `cred_${vendor.id}`;
+      seen.add(credentialRefId);
+      const updatedAt = configuredIds.get(credentialRefId);
+      const configured = configuredIds.has(credentialRefId);
+      rows.push({
+        credentialRefId,
+        vendorId: vendor.id,
+        displayName: vendor.displayName,
+        configured,
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    }
+
+    for (const [credentialRefId, updatedAt] of configuredIds) {
+      if (seen.has(credentialRefId)) continue;
+      rows.push({
+        credentialRefId,
+        vendorId: "custom",
+        displayName: credentialRefId,
+        configured: true,
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    }
+
+    return rows;
+  }
+
+  async setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    const id = this.normalizeConnectorCredentialRefId(credentialRefId);
+    const value = secret.trim();
+    if (!value) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "Connector credential secret must be non-empty",
+      );
+    }
+    const ref = createLoopConnectorCredentialRef(id);
+    await this.secretStore.set(ref, value);
+    const meta = await this.secretStore.getRefMeta(ref);
+    const updatedAt = meta?.updatedAt ?? new Date().toISOString();
+    return { credentialRefId: id, configured: true, updatedAt };
+  }
+
+  async deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    const id = this.normalizeConnectorCredentialRefId(credentialRefId);
+    await this.secretStore
+      .delete(createLoopConnectorCredentialRef(id))
+      .catch(() => undefined);
+    return { credentialRefId: id, configured: false };
   }
 
   /**
@@ -9421,10 +9583,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         loadDocument: () => getLoopGraph(workspace.workspaceRoot, loopId),
         saveDocument: (doc) => upsertLoopGraph(workspace.workspaceRoot, doc),
         ctx: { transport },
-        resolveSecret:
-          options?.resolveSecret ??
-          this.loopConnectorSecretResolver ??
-          (() => null),
+        resolveSecret: await this.resolveLoopConnectorSecretFn(
+          pending.credentialRefId,
+          options?.resolveSecret,
+        ),
       },
     );
     // Clear pending on success/known failure after audit write.
@@ -10510,6 +10672,129 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return { document: settled, fired: result.fired };
   }
 
+  /**
+   * Fire due schedules across every loop in the workspace (background tick /
+   * startup catch-up). Returns per-loop fired schedule ids.
+   */
+  async fireDueLoopSchedulesForWorkspace(
+    projectId: string,
+    nowMs?: number,
+  ): Promise<{
+    firedByLoopId: Record<string, string[]>;
+    firedCount: number;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { fireDueLoopSchedulesForWorkspace } = await import(
+      "./loop-schedule-service.js"
+    );
+    const result = fireDueLoopSchedulesForWorkspace(
+      workspace.workspaceRoot,
+      (loopId) => {
+        const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+        const spec = doc?.approvedSpecs[doc.approvedSpecs.length - 1];
+        return {
+          projectId,
+          requirePreflight: true,
+          materials: [],
+          execution: this.loopExecutionHooks(workspace, undefined, {
+            allowConcurrentLoopRuns: spec?.parallelMode === "multi_run",
+          }),
+        };
+      },
+      nowMs ?? Date.now(),
+    );
+    for (const loopId of Object.keys(result.firedByLoopId)) {
+      const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+      if (doc) {
+        await this.settleLoopRuns(workspace, loopId, doc);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Start (or restart) the background Loops schedule runner for a project.
+   * Immediate catch-up tick, then a recurring interval. Vitest-gated like
+   * offline auto-settle unless PROJECTOS_LOOP_SCHEDULE_RUNNER=1.
+   */
+  private startLoopScheduleRunner(projectId: string): void {
+    this.stopLoopScheduleRunner(projectId);
+    const vitest = Boolean(process.env.VITEST);
+    const forced = process.env.PROJECTOS_LOOP_SCHEDULE_RUNNER === "1";
+    const disabled = process.env.PROJECTOS_LOOP_SCHEDULE_RUNNER === "0";
+    if (disabled || (vitest && !forced)) {
+      return;
+    }
+    const tick = () => {
+      if (this.loopScheduleTickInflightByProjectId.has(projectId)) return;
+      if (!this.workspacesByProjectId.has(projectId)) {
+        this.stopLoopScheduleRunner(projectId);
+        return;
+      }
+      const promise = this.fireDueLoopSchedulesForWorkspace(projectId)
+        .then(() => undefined)
+        .catch((error) => {
+          console.warn(
+            "[projectos] loop schedule runner tick failed",
+            error,
+          );
+        })
+        .finally(() => {
+          this.loopScheduleTickInflightByProjectId.delete(projectId);
+        });
+      this.loopScheduleTickInflightByProjectId.set(projectId, promise);
+    };
+    // Startup catch-up for missed due schedules (non-blocking).
+    if (typeof setImmediate === "function") {
+      setImmediate(tick);
+    } else {
+      void Promise.resolve().then(tick);
+    }
+    const timer = setInterval(tick, 5_000);
+    this.loopScheduleTimersByProjectId.set(projectId, timer);
+  }
+
+  /** Stop the background schedule runner for a project (reopen / shutdown). */
+  private stopLoopScheduleRunner(projectId: string): void {
+    const timer = this.loopScheduleTimersByProjectId.get(projectId);
+    if (timer !== undefined) {
+      clearInterval(timer);
+      this.loopScheduleTimersByProjectId.delete(projectId);
+    }
+    this.loopScheduleTickInflightByProjectId.delete(projectId);
+  }
+
+  /**
+   * Test helper: start the schedule runner even under Vitest (bypasses env gate).
+   * Returns a dispose fn that stops the timer.
+   */
+  startLoopScheduleRunnerForTests(
+    projectId: string,
+    options?: { intervalMs?: number },
+  ): () => void {
+    this.stopLoopScheduleRunner(projectId);
+    this.requireLoadedWorkspace(projectId);
+    const intervalMs = options?.intervalMs ?? 5_000;
+    const tick = () => {
+      if (this.loopScheduleTickInflightByProjectId.has(projectId)) return;
+      if (!this.workspacesByProjectId.has(projectId)) {
+        this.stopLoopScheduleRunner(projectId);
+        return;
+      }
+      const promise = this.fireDueLoopSchedulesForWorkspace(projectId)
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          this.loopScheduleTickInflightByProjectId.delete(projectId);
+        });
+      this.loopScheduleTickInflightByProjectId.set(projectId, promise);
+    };
+    tick();
+    const timer = setInterval(tick, intervalMs);
+    this.loopScheduleTimersByProjectId.set(projectId, timer);
+    return () => this.stopLoopScheduleRunner(projectId);
+  }
+
   async startLoopInstanceWithParams(
     projectId: string,
     loopId: string,
@@ -10830,6 +11115,28 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   > {
     this.requireLoadedWorkspace(projectId);
     return this.loopOfflineAutoSettleByProjectId.get(projectId) ?? null;
+  }
+
+  /**
+   * Mark one auto-settle attention item as skipped in the stored summary
+   * (UI Retry/Skip). Does not drop durable queue entries — drain/settle remain.
+   */
+  async skipLoopOfflineAutoSettleItem(
+    projectId: string,
+    itemId: string,
+  ): Promise<
+    | import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+    | null
+  > {
+    this.requireLoadedWorkspace(projectId);
+    const current = this.loopOfflineAutoSettleByProjectId.get(projectId);
+    if (!current) return null;
+    const { skipLoopOfflineAutoSettleItem } = await import(
+      "./loop-offline-queue-auto-settle.js"
+    );
+    const next = skipLoopOfflineAutoSettleItem(current, itemId);
+    this.loopOfflineAutoSettleByProjectId.set(projectId, next);
+    return next;
   }
 
   /**
@@ -12365,6 +12672,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
 
 
   private clearProjectExecutionState(projectId: string): void {
+    this.stopLoopScheduleRunner(projectId);
     for (const [runId, registeredRun] of this.registeredRunsByRunId.entries()) {
       if (registeredRun.run.projectId === projectId) {
         this.registeredRunsByRunId.delete(runId);

@@ -1098,6 +1098,13 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("listRunDecisions", projectId, rootRunId);
   }
 
+  listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<import("../../contracts/run-state.js").RestoredPendingDecisions> {
+    return this.invoke("listRestoredPendingDecisions", projectId, rootRunId);
+  }
+
   resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -1113,6 +1120,12 @@ export class IpcTransport implements ApiTransport {
       answer,
       status,
     );
+  }
+
+  getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<import("../../contracts/delegate-live-wait.js").DelegateLiveWaitSnapshot | null> {
+    return this.invoke("getDelegateLiveWaitSnapshot", parentRunId);
   }
 
   getRunCheckpoint(
@@ -1752,9 +1765,34 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("deleteSecret", ref);
   }
 
+  listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    return this.invoke("listLoopConnectorCredentials");
+  }
 
+  setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    return this.invoke("setLoopConnectorCredential", credentialRefId, secret);
+  }
 
-
+  deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    return this.invoke("deleteLoopConnectorCredential", credentialRefId);
+  }
 
   consumeFallbackNotice(projectId: string): Promise<string | undefined> {
     return this.invoke("consumeFallbackNotice", projectId);
@@ -2226,6 +2264,29 @@ export class IpcTransport implements ApiTransport {
       loopId,
       instanceId,
     );
+  }
+
+  recoverAndSettleLoopOfflineQueue(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary> {
+    return this.invoke(
+      "recoverAndSettleLoopOfflineQueue",
+      projectId,
+      options ?? {},
+    );
+  }
+
+  getLastLoopOfflineAutoSettleSummary(
+    projectId: string,
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary | null> {
+    return this.invoke("getLastLoopOfflineAutoSettleSummary", projectId);
   }
 
   restoreLoopInstanceFromCheckpoint(

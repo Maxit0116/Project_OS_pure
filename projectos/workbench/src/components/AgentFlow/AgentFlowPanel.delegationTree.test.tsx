@@ -1,9 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { AgentDelegationEvent, AgentRunEvent, AgentTransientTrace } from '@contracts/index'
+import type {
+  AgentDelegationEvent,
+  AgentRunEvent,
+  AgentTransientTrace,
+  DelegateLiveWaitSnapshot,
+} from '@contracts/index'
 import { useWorkbenchStore } from '../../state/workbenchStore'
-import { DelegatedRunTree } from './AgentFlowPanel'
+import { DelegateLiveWaitView, DelegatedRunTree } from './AgentFlowPanel'
 
 const timestamp = '2026-07-19T00:00:00.000Z'
 const plan = {
@@ -102,10 +107,81 @@ const traces: AgentTransientTrace[] = [{
 }]
 
 afterEach(() => {
-  useWorkbenchStore.setState({ locale: 'en' })
+  useWorkbenchStore.setState({
+    locale: 'en',
+    delegateLiveWaitSnapshot: null,
+  })
 })
 
 describe('AgentFlowPanel delegated run tree', () => {
+  it('renders a live-waiting strip with child name, status, and elapsed time', () => {
+    useWorkbenchStore.setState({ locale: 'en' })
+    const snapshot: DelegateLiveWaitSnapshot = {
+      parentRunId: 'run_parent',
+      rootRunId: 'run_root',
+      waitingCount: 1,
+      updatedAt: timestamp,
+      children: [{
+        taskId: 'task_1',
+        runId: 'run_child',
+        name: 'app/login/page.tsx',
+        status: 'running',
+        startedAt: timestamp,
+        elapsedMs: 1500,
+        updatedAt: timestamp,
+      }],
+    }
+    const html = renderToStaticMarkup(
+      <DelegatedRunTree
+        events={events.filter((event) => event.type !== 'child_run_outcome')}
+        tracesByRun={{}}
+        live
+        liveWaitSnapshot={snapshot}
+      />,
+    )
+    expect(html).toContain('data-delegate-live-wait')
+    expect(html).toContain('data-live-wait-child="run_child"')
+    expect(html).toContain('data-live-wait-status="running"')
+    expect(html).toContain('app/login/page.tsx')
+    expect(html).toContain('1.5s')
+  })
+
+  it('renders DelegateLiveWaitView children independently for focused assertions', () => {
+    useWorkbenchStore.setState({ locale: 'zh' })
+    const snapshot: DelegateLiveWaitSnapshot = {
+      parentRunId: 'run_parent',
+      rootRunId: 'run_root',
+      waitingCount: 2,
+      updatedAt: timestamp,
+      children: [
+        {
+          taskId: 'task_a',
+          runId: 'run_a',
+          name: 'Node A',
+          status: 'waiting',
+          startedAt: timestamp,
+          elapsedMs: 2500,
+          updatedAt: timestamp,
+        },
+        {
+          taskId: 'task_b',
+          runId: 'run_b',
+          name: 'Node B',
+          status: 'queued',
+          startedAt: timestamp,
+          elapsedMs: 500,
+          updatedAt: timestamp,
+        },
+      ],
+    }
+    const html = renderToStaticMarkup(<DelegateLiveWaitView snapshot={snapshot} />)
+    expect(html).toContain('data-waiting-count="2"')
+    expect(html).toContain('Node A')
+    expect(html).toContain('Node B')
+    expect(html).toContain('data-live-wait-status="waiting"')
+    expect(html).toContain('data-live-wait-status="queued"')
+  })
+
   it('nests each real child phase, action, reasoning trace, and outcome under its plan task', () => {
     useWorkbenchStore.setState({ locale: 'en' })
     const html = renderToStaticMarkup(

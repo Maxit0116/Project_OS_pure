@@ -1,5 +1,6 @@
 import type { AgentRun } from "./agent-run.js";
-import type { RunCheckpoint, RunDecision } from "./run-state.js";
+import type { RestoredPendingDecisions, RunCheckpoint, RunDecision } from "./run-state.js";
+import type { DelegateLiveWaitSnapshot } from "./delegate-live-wait.js";
 import type { GlobalContextBundle, NodeContextBundle } from "./local-context.js";
 import type { ExtractRequestIntentRequest, RequestIntent } from "./request-intent.js";
 import type {
@@ -214,6 +215,30 @@ import type {
 export interface Disposable {
   dispose(): void;
 }
+
+/** Offline queue auto-settle summary (Loops recover banner / Recover panel). */
+export type LoopOfflineAutoSettleSummary = {
+  settledCount: number;
+  pendingCount: number;
+  failedOrConflictCount: number;
+  items: Array<{
+    kind: "offline_event" | "connector_op";
+    status: "settled" | "pending" | "failed" | "conflict";
+    id: string;
+    loopId: string;
+    instanceId?: string;
+    nodeId?: string;
+    vendorId?: string;
+    capabilityId?: string;
+    eventId?: string;
+    eventType?: string;
+    message?: string;
+    retryable: boolean;
+  }>;
+  silentSuccess: boolean;
+  completedAt: string;
+  trigger: "startup" | "reopen" | "manual";
+};
 
 export interface ProjectOSApi {
   openSampleWorkspace(): Promise<ProjectOSProject>;
@@ -689,6 +714,13 @@ export interface ProjectOSApi {
   continueAgentRun(runId: string): Promise<AgentRun>;
   getAgentRun(runId: string): Promise<AgentRun>;
   listRunDecisions(projectId: string, rootRunId: string): Promise<RunDecision[]>;
+  /**
+   * Restart-recovery: pending/submitting decisions for a root, plus count for UI badges.
+   */
+  listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<RestoredPendingDecisions>;
   resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -696,6 +728,13 @@ export interface ProjectOSApi {
     answer: { optionId: string; text?: string },
     status?: "resolved" | "declined",
   ): Promise<RunDecision>;
+  /**
+   * In-run planner delegate live-wait snapshot (child name/status/elapsed).
+   * Null when the parent is not currently waiting on delegated children.
+   */
+  getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<DelegateLiveWaitSnapshot | null>;
   getRunCheckpoint(projectId: string, checkpointId: string): Promise<RunCheckpoint | null>;
   getAgentRunEvents(runId: string): Promise<AgentRunEvent[]>;
   /**
@@ -984,6 +1023,32 @@ export interface ProjectOSApi {
   ): Promise<InstallFromGitUrlResult>;
   setSecret(ref: string, value: string): Promise<void>;
   deleteSecret(ref: string): Promise<void>;
+  /**
+   * List Loops connector credential refs (metadata only — never raw secrets).
+   * Catalog vendors appear even when unconfigured; custom refs appear when set.
+   */
+  listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  >;
+  /** Store/rotate a connector credential secret in the encrypted secret store. */
+  setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }>;
+  /** Remove a connector credential secret. */
+  deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }>;
   consumeFallbackNotice(projectId: string): Promise<string | undefined>;
   getMapContent(projectId: string): Promise<MapContentDocument>;
   createMapArtifact(
@@ -1283,6 +1348,25 @@ export interface ProjectOSApi {
     message: string;
     pendingRemaining: number;
   }>;
+  /**
+   * Startup/reopen/manual recover+settle of offline Loop events + pending
+   * connector ops. UI stays silent when summary.silentSuccess; otherwise show
+   * a non-blocking bar with per-item retry/skip.
+   */
+  recoverAndSettleLoopOfflineQueue?(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<LoopOfflineAutoSettleSummary>;
+  /** Last auto-settle summary for banners / Recover panel focus. */
+  getLastLoopOfflineAutoSettleSummary?(
+    projectId: string,
+  ): Promise<LoopOfflineAutoSettleSummary | null>;
   restoreLoopInstanceFromCheckpoint(
     projectId: string,
     loopId: string,

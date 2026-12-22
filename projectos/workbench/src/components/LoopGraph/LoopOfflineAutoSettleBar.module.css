@@ -1,0 +1,43 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--tech-border);
+  background: color-mix(in srgb, var(--tech-bg-elevated) 88%, var(--tech-accent, #3b82f6) 12%);
+}
+
+.message {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--tech-text-primary);
+  cursor: pointer;
+}
+
+.message:hover {
+  text-decoration: underline;
+}
+
+.dismiss {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tech-text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dismiss:hover {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-elevated);
+}

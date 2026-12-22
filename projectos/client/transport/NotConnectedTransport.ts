@@ -899,6 +899,13 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listRestoredPendingDecisions(
+    _projectId: string,
+    _rootRunId: string,
+  ): Promise<import("../../contracts/run-state.js").RestoredPendingDecisions> {
+    return transportNotConnected();
+  }
+
   async resolveRunDecision(
     _projectId: string,
     _decisionId: string,
@@ -906,6 +913,12 @@ export class NotConnectedTransport implements ProjectOSApi {
     _answer: { optionId: string; text?: string },
     _status?: "resolved" | "declined",
   ): Promise<import("../../contracts/run-state.js").RunDecision> {
+    return transportNotConnected();
+  }
+
+  async getDelegateLiveWaitSnapshot(
+    _parentRunId: string,
+  ): Promise<import("../../contracts/delegate-live-wait.js").DelegateLiveWaitSnapshot | null> {
     return transportNotConnected();
   }
 
@@ -1493,9 +1506,34 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    return transportNotConnected();
+  }
 
+  async setLoopConnectorCredential(
+    _credentialRefId: string,
+    _secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    return transportNotConnected();
+  }
 
-
+  async deleteLoopConnectorCredential(
+    _credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    return transportNotConnected();
+  }
 
   async consumeFallbackNotice(_projectId: string): Promise<string | undefined> {
     return undefined;
@@ -1924,6 +1962,25 @@ export class NotConnectedTransport implements ProjectOSApi {
     message: string;
     pendingRemaining: number;
   }> {
+    return transportNotConnected();
+  }
+
+  async recoverAndSettleLoopOfflineQueue(
+    _projectId: string,
+    _options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary> {
+    return transportNotConnected();
+  }
+
+  async getLastLoopOfflineAutoSettleSummary(
+    _projectId: string,
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary | null> {
     return transportNotConnected();
   }
 

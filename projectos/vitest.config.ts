@@ -4,6 +4,15 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     globalSetup: ['./test-support/sample-fixture-global-setup.ts'],
+    // Playwright Electron E2E lives under e2e/ and must not be collected by vitest.
+    exclude: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/cypress/**',
+      '**/.{idea,git,cache,output,temp}/**',
+      '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*',
+      '**/e2e/**',
+    ],
   },
   resolve: {
     alias: {

@@ -347,3 +347,39 @@ export function formatLoopOfflineAutoSettleBanner(
       : ""
   }`;
 }
+
+/**
+ * Mark one failed/conflict/pending item as skipped in a summary snapshot.
+ * Does not mutate the durable offline queue — UI/LocalApi can drop or leave
+ * the underlying entry for later manual recover.
+ */
+export function skipLoopOfflineAutoSettleItem(
+  summary: LoopOfflineAutoSettleSummary,
+  itemId: string,
+): LoopOfflineAutoSettleSummary {
+  const items = summary.items.map((item) =>
+    item.id === itemId
+      ? {
+          ...item,
+          status: "settled" as const,
+          message: item.message
+            ? `${item.message} (skipped)`
+            : "skipped by user",
+          retryable: false,
+        }
+      : item,
+  );
+  return summarize(items, summary.trigger, summary.completedAt);
+}
+
+/** Items the Recover panel should focus after a non-silent auto-settle. */
+export function listLoopOfflineAutoSettleAttentionItems(
+  summary: LoopOfflineAutoSettleSummary,
+): LoopOfflineAutoSettleItem[] {
+  return summary.items.filter(
+    (item) =>
+      item.status === "failed" ||
+      item.status === "conflict" ||
+      item.status === "pending",
+  );
+}

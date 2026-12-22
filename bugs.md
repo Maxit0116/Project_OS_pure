@@ -12,9 +12,15 @@ Verification tally: **18 confirmed · 2 plausible · 3 refuted · 2 mitigated** 
 
 ---
 
-## Status note (2026-11-30) — do not treat narrative sections below as a live defect list
+## Status note (2026-12-22) — do not treat narrative sections below as a live defect list
 
-This register drifted relative to `graph`. Stream D re-checked only path containment, IPC sender/`openExternal`, design-preview measurement, and connector/material SSRF against tip `35b56f75`: CR-1-style `deleteMapAsset` / map-image / `getFileContent` containment and IPC sender/`openExternal` allowlisting are present; the design-preview measurement subsystem is absent from the tree; material URL classify had a remaining **IPv6-literal bracket** SSRF gap (fixed with tests in `loop-url-fetch-policy.ts`). Other narrative entries below were not re-audited.
+This register remains a **historical** audit ledger relative to current `graph` tip `d4b823c` (Wave 3D product-memory sync). It is **not** a fresh full-codebase re-audit.
+
+**Still accurate from the 2026-11-30 Stream D spot-check** (and still present on tip): path containment on `deleteMapAsset` / map-image / `getFileContent`, IPC sender trust + `openExternal` allowlisting, and absence of the old design-preview measurement subsystem. The IPv6-literal bracket SSRF gap in `classifyLoopMaterialUrl` was fixed with tests in `loop-url-fetch-policy.ts` and remains gated by Graph CI security jobs.
+
+**Wave 2 / tip context (not a re-open of the old Critical/High rows):** PR #44 closed several local backend gaps (persisted-run interrupt reconcile, LoopGraph typecheck baseline, Loops offline auto-settle + node ACL, HAP delegate / durable decisions, large-file exact-edits). Dec 18–22 added Asset Library, Reminder team board / chat-digest, Diagram Graph refinements, and Agent Pool decision-trace P0 — see `feature-list.md` / `progress.md`. Open product gaps (live OAuth, Asset Library cloud cutover, Agent Pool P1+, packaged-app re-acceptance, Electron E2E beyond scaffold) are tracked there, not as new BUG-* IDs here.
+
+Other narrative entries below were **not** re-audited on `d4b823c`. Treat severity tables as historical unless a later entry explicitly re-verifies them.
 
 ## ✅ Resolution status (2026-07-21) — register fully resolved
 

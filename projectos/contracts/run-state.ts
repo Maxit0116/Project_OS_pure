@@ -107,3 +107,13 @@ export type RunDecisionStatus = z.infer<typeof RunDecisionStatusSchema>;
 export type RunBudget = z.infer<typeof RunBudgetSchema>;
 export type RunBudgetUsage = z.infer<typeof RunBudgetUsageSchema>;
 export type RunCheckpoint = z.infer<typeof RunCheckpointSchema>;
+
+/**
+ * Restart-recovery query result: pending/submitting decisions for a root.
+ * UI shows restored cards from `decisions` and a badge/banner from `count`.
+ */
+export interface RestoredPendingDecisions {
+  rootRunId: string;
+  count: number;
+  decisions: RunDecision[];
+}

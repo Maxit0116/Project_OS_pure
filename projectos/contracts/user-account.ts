@@ -58,6 +58,8 @@ export const GoogleAccountProfileSchema = z
     name: z.string().max(240).nullable().optional(),
     avatarUrl: z.string().url().max(2_048).nullable().optional(),
     connectedAt: z.string().min(1).max(64),
+    /** ISO expiry for the encrypted access token (not a secret). */
+    accessTokenExpiresAt: z.string().min(1).max(64).optional(),
   })
   .strict();
 

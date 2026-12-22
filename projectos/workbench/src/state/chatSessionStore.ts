@@ -418,7 +418,10 @@ async function restoreRunFlow(
   }
 
   // The run's questions live on the server; the screen was just cleared of the previous conversation's.
-  void useWorkbenchStore.getState().loadRunDecisions(rootRunId)
+  void useWorkbenchStore.getState().loadRunDecisions(rootRunId).then(() => {
+    if (!runRestoreStillCurrent(activeRunId, epoch)) return
+    void useWorkbenchStore.getState().loadRestoredPendingDecisions(rootRunId)
+  })
   try {
     const events = await client.getAgentRunEvents(activeRunId)
     if (!runRestoreStillCurrent(activeRunId, epoch)) return
@@ -510,6 +513,8 @@ function applySessionToWorkbench(record: ChatSessionRecord): void {
     decisionRootRunId: null,
     focusedDecisionId: null,
     decisionResolvingIds: [],
+    restoredPendingDecisionIds: [],
+    delegateLiveWaitSnapshot: null,
     // A previous project's missing-run modal must not survive into this hydrate.
     error: null,
   })
