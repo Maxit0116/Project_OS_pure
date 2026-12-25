@@ -5,10 +5,13 @@ import {
   FlaskConical,
   Map as MapIcon,
   MonitorSmartphone,
+  PanelRight,
+  PanelRightClose,
   XCircle,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { getActiveLabSession } from '../../../../services/product-lab/index'
+import { isDesktopApp } from '../../data/clientMode'
 import { useProductLabStore } from '../../state/productLabStore'
 import Button from '../ui/Button'
 import Checkbox from '../ui/Checkbox'
@@ -45,7 +48,11 @@ export default function ProductLabCard() {
   )
   const removeAcceptanceItem = useProductLabStore((s) => s.removeAcceptanceItem)
   const jumpToDevSurface = useProductLabStore((s) => s.jumpToDevSurface)
+  const desktopRailArmed = useProductLabStore((s) => s.desktopPanel.armed)
+  const openDesktopRail = useProductLabStore((s) => s.openDesktopRail)
+  const dismissDesktopRail = useProductLabStore((s) => s.dismissDesktopRail)
   const [jumpBusy, setJumpBusy] = useState(false)
+  const desktopApp = isDesktopApp()
   const { ts } = useI18n()
 
   const session = useMemo(() => getActiveLabSession(document), [document])
@@ -91,22 +98,56 @@ export default function ProductLabCard() {
       </div>
 
       <div className={styles.jumpRow}>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={jumpBusy}
-          data-testid="product-lab-jump-desktop"
-          onClick={() => {
-            setJumpBusy(true)
-            void jumpToDevSurface().finally(() => setJumpBusy(false))
-          }}
-          title={ts('productLab.desktop.jumpHint')}
-        >
-          <MonitorSmartphone size={14} strokeWidth={1.75} aria-hidden />
-          {jumpBusy
-            ? ts('productLab.desktop.jumping')
-            : ts('productLab.desktop.jump')}
-        </Button>
+        <div className={styles.jumpActions}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={jumpBusy}
+            data-testid="product-lab-jump-desktop"
+            onClick={() => {
+              setJumpBusy(true)
+              void jumpToDevSurface().finally(() => setJumpBusy(false))
+            }}
+            title={ts('productLab.desktop.jumpHint')}
+          >
+            <MonitorSmartphone size={14} strokeWidth={1.75} aria-hidden />
+            {jumpBusy
+              ? ts('productLab.desktop.jumping')
+              : ts('productLab.desktop.jump')}
+          </Button>
+          {desktopApp ? (
+            desktopRailArmed ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="product-lab-dismiss-desktop-rail"
+                onClick={() => dismissDesktopRail()}
+                title={ts('productLab.desktop.dismissHint')}
+              >
+                <PanelRightClose size={14} strokeWidth={1.75} aria-hidden />
+                {ts('productLab.desktop.dismissAction')}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="product-lab-open-desktop-rail"
+                onClick={() => openDesktopRail()}
+                title={ts('productLab.desktop.openRailHint')}
+              >
+                <PanelRight size={14} strokeWidth={1.75} aria-hidden />
+                {ts('productLab.desktop.openRail')}
+              </Button>
+            )
+          ) : null}
+        </div>
+        {desktopApp ? (
+          <p className={styles.muted} data-testid="product-lab-desktop-rail-status">
+            {desktopRailArmed
+              ? ts('productLab.desktop.railArmed')
+              : ts('productLab.desktop.railDormant')}
+          </p>
+        ) : null}
         {lastJumpDetail ? (
           <p className={styles.muted} data-testid="product-lab-jump-detail">
             {lastJumpDetail}

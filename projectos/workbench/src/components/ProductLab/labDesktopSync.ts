@@ -30,6 +30,9 @@ export type LabDesktopCommand =
   | { type: 'applyAutoExpand' }
   | { type: 'noteStencilExpanded' }
   | { type: 'noteStencilCollapsed' }
+  | { type: 'noteDesktopRailActivity' }
+  | { type: 'setDesktopRailIdleHold'; hold: boolean }
+  | { type: 'dismissDesktopRail' }
   | { type: 'presentRail' }
   | { type: 'hideRail' }
   | { type: 'jumpToDevSurface' }

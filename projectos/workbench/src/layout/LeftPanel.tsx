@@ -138,24 +138,12 @@ export default function LeftPanel({
             </div>
           </>
         ) : showMapNodeDetail ? (
-          <>
-            <div className={styles.header}>
-              <div className={styles.headerTop}>
-                <span className={styles.title}>{ts('map.c4Detail.title')}</span>
-                {drawer && onClose && (
-                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
-                    ×
-                  </Button>
-                )}
-              </div>
+          <div className={styles.body}>
+            <FunctionMapNodeDetailSidebar onClose={drawer ? onClose : undefined} />
+            <div className={styles.codeSections}>
+              <LiveGraphAgentsHud />
             </div>
-            <div className={styles.body}>
-              <FunctionMapNodeDetailSidebar />
-              <div className={styles.codeSections}>
-                <LiveGraphAgentsHud />
-              </div>
-            </div>
-          </>
+          </div>
         ) : showSessionsRail ? (
           <>
             <div className={styles.header}>

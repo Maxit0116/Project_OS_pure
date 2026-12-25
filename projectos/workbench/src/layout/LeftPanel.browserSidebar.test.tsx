@@ -11,5 +11,8 @@ describe('LeftPanel browser sidebar ownership', () => {
     expect(html).not.toContain('data-browser-sidebar')
     expect(html).not.toContain('data-zone="browser-sidebar"')
     expect(html).toContain('data-zone="map-node-detail"')
+    expect(html).toContain('data-testid="function-map-inspector"')
+    expect(html).not.toContain('c4-node-detail-drawer')
+    expect(html).not.toContain('Architecture node details')
   })
 })

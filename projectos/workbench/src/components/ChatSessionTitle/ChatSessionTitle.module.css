@@ -1,7 +1,6 @@
 .root {
-  flex-shrink: 0;
-  padding: var(--space-sm) var(--space-md) var(--space-xs);
-  border-bottom: 1px solid var(--tech-edge);
+  flex: 1;
+  min-width: 0;
 }
 
 .title {

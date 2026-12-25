@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createEmptyLabDocument } from '../../../../services/product-lab/index'
 import {
   applyLabAutoExpandIfPending,
+  armLabDesktopRail,
   queueLabAutoExpand,
   requestLabHoverOpen,
   setLabDesktopPinned,
@@ -37,6 +38,7 @@ describe('labDesktopSync', () => {
       projectId: 'proj_1',
       document,
       sessionActive: true,
+      panel: armLabDesktopRail(emptyLabDesktopSnapshot().panel, 1_000),
       revision: 1,
     })
     let overlay = emptyLabDesktopSnapshot()
@@ -47,7 +49,7 @@ describe('labDesktopSync', () => {
     // Overlay toggles pin → Workbench applies same panel state.
     overlay = {
       ...overlay,
-      panel: setLabDesktopPinned(overlay.panel, true),
+      panel: setLabDesktopPinned(overlay.panel, true, 1_100),
       revision: overlay.revision + 1,
     }
     workbench = syncFromSource(overlay, workbench)
@@ -89,10 +91,14 @@ describe('labDesktopSync', () => {
   })
 
   it('propagates hover reveal and jump auto-expand through the shared snapshot', () => {
-    let workbench = emptyLabDesktopSnapshot({ sessionActive: true, revision: 1 })
+    let workbench = emptyLabDesktopSnapshot({
+      sessionActive: true,
+      panel: armLabDesktopRail(emptyLabDesktopSnapshot().panel, 1_000),
+      revision: 1,
+    })
     workbench = {
       ...workbench,
-      panel: requestLabHoverOpen(workbench.panel),
+      panel: requestLabHoverOpen(workbench.panel, 1_100),
       revision: workbench.revision + 1,
     }
     let overlay = syncFromSource(workbench, emptyLabDesktopSnapshot())

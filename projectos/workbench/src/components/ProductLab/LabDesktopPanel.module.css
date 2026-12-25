@@ -175,6 +175,35 @@
   background: color-mix(in srgb, var(--tech-accent) 12%, var(--tech-bg-muted));
 }
 
+.dismissBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  transition:
+    background 160ms var(--lab-drawer-ease),
+    border-color 160ms var(--lab-drawer-ease),
+    color 160ms var(--lab-drawer-ease);
+}
+
+.dismissBtn:hover {
+  background: var(--tech-bg-elevated);
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
+.dismissBtn:focus-visible {
+  box-shadow: var(--tech-shadow-focus);
+  outline: none;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -231,7 +260,8 @@
 @media (prefers-reduced-motion: reduce) {
   .drawer,
   .edgeGrip,
-  .pinBtn {
+  .pinBtn,
+  .dismissBtn {
     transition: none;
   }
 }

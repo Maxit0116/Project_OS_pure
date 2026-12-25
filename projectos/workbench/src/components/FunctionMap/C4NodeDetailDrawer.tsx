@@ -55,7 +55,7 @@ interface Props {
   fileIndex: FileEntry[]
   fileRelations: FileRelation[]
   durableGraph: ProjectGraph | null
-  onClose: () => void
+  onClose?: () => void
   /** `sidebar` fills the Function Map left panel; `overlay` is the legacy floating card. */
   layout?: 'overlay' | 'sidebar'
 }
@@ -367,30 +367,34 @@ export default function C4NodeDetailDrawer({
       data-testid="c4-node-detail-drawer"
       data-layout={layout}
     >
-      <header className={styles.header}>
-        <div className={styles.heading}>
-          <h2 className={styles.title}>{title}</h2>
-          {metaLine ? <p className={styles.meta}>{metaLine}</p> : null}
-          {understanding.stereotype || understanding.fileType ? (
-            <div className={styles.chips}>
-              {understanding.stereotype ? (
-                <Chip asButton={false}>{understanding.stereotype}</Chip>
-              ) : null}
-              {understanding.fileType ? (
-                <Chip asButton={false}>{ts(`map.fileTypes.${understanding.fileType}`)}</Chip>
-              ) : null}
-            </div>
+      {layout === 'sidebar' ? null : (
+        <header className={styles.header}>
+          <div className={styles.heading}>
+            <h2 className={styles.title}>{title}</h2>
+            {metaLine ? <p className={styles.meta}>{metaLine}</p> : null}
+            {understanding.stereotype || understanding.fileType ? (
+              <div className={styles.chips}>
+                {understanding.stereotype ? (
+                  <Chip asButton={false}>{understanding.stereotype}</Chip>
+                ) : null}
+                {understanding.fileType ? (
+                  <Chip asButton={false}>{ts(`map.fileTypes.${understanding.fileType}`)}</Chip>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {onClose ? (
+            <button
+              type="button"
+              className={`${styles.close} tech-focus`}
+              onClick={onClose}
+              aria-label={ts('map.c4Detail.close')}
+            >
+              <X size={16} aria-hidden />
+            </button>
           ) : null}
-        </div>
-        <button
-          type="button"
-          className={`${styles.close} tech-focus`}
-          onClick={onClose}
-          aria-label={ts('map.c4Detail.close')}
-        >
-          <X size={16} aria-hidden />
-        </button>
-      </header>
+        </header>
+      )}
 
       <div className={styles.tabRail}>
         <TabBar

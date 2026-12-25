@@ -12,6 +12,8 @@
 
 **对标一句话**：架构图回答系统由什么组成；代码索引回答文件、符号和影响面。两者用路径、内容哈希和节点 id 关联。
 
+**后续**：调用图、跨文件调用半径、Ask 图上下文见 [`CodeGraph-Integration-Dev-Plan.md`](CodeGraph-Integration-Dev-Plan.md)。该计划不重开 CI-0–CI-4，也不把符号写进 C4。
+
 ## 0. 现状（2026-10-20）
 
 | 能力 | 现状 | 锚点 |
@@ -112,7 +114,7 @@ v1 只索引 TypeScript 和 JavaScript，包含 JSX/TSX。与 `DependencyImpactS
 
 | 项 | 原因 |
 |----|------|
-| 全语言 LSP 索引、调用图闭包超过直接引用 | v1 会把「未知」说成「没有调用方」 |
+| 全语言 LSP 索引、调用图闭包超过直接引用 | v1 会把「未知」说成「没有调用方」。后续若做，走 [`CodeGraph-Integration-Dev-Plan.md`](CodeGraph-Integration-Dev-Plan.md)，并继续把未知标成 omission |
 | 把符号塞进 C4 节点或结构图边 | 架构视图和代码事实会互相污染 |
 | 语义向量、跨仓库索引 | RAG-5 仍关 |
 | 用索引结果扩大写范围或自动改测试 | 写仍然只走叶子授权 |

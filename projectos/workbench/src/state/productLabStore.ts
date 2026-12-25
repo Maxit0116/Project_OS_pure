@@ -43,6 +43,7 @@ import {
   createLabDesktopPanelState,
   queueLabAutoExpand,
   applyLabAutoExpandIfPending,
+  armLabDesktopRail,
   resetLabDesktopPanelSession,
   type LabDesktopPanelState,
 } from '../components/ProductLab/labDesktopPanelController'
@@ -471,8 +472,8 @@ interface ProductLabStore {
   /** Derived open finding count for the active session (stable primitive). */
   openFindingCount: number
   /**
-   * Desktop right-edge panel chrome (pin / hover). Session-ephemeral — not
-   * written to `.projectos/lab/`.
+   * Desktop right-edge panel chrome (arm / pin / hover / idle). Session-ephemeral
+   * — not written to `.projectos/lab/`. `armed` is independent of Lab session life.
    */
   desktopPanel: LabDesktopPanelState
   /** Last known external host for Space jump (IDE / simulator). */
@@ -501,6 +502,10 @@ interface ProductLabStore {
    * Never reports a Space switch unless an external host was activated.
    */
   jumpToDevSurface: () => Promise<LabJumpOutcome>
+  /** Arm the system right-edge rail without ending or restarting the Lab session. */
+  openDesktopRail: () => void
+  /** Retract the desktop rail; Lab session records stay. */
+  dismissDesktopRail: () => void
 
   /** Top-bar entry: start or focus Lab (zero prompt). */
   toggleOrStartLab: () => Promise<void>
@@ -634,9 +639,6 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       if (target.kind === 'in_process_browser') {
         await get().focusLabSurfaces()
         set({
-          desktopPanel: applyLabAutoExpandIfPending(
-            queueLabAutoExpand(get().desktopPanel),
-          ),
           lastJumpDetail:
             'Focused Browser preview in Workbench (web shell — no desktop Space jump).',
         })
@@ -655,7 +657,6 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
     }
 
     const bridge = window.projectOS.labDesktop
-    void bridge.presentRail()
 
     if (target.kind === 'host_app') {
       const activated = await bridge.activateHostApp({
@@ -685,13 +686,14 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       }
       set({
         desktopPanel: applyLabAutoExpandIfPending(
-          queueLabAutoExpand(get().desktopPanel),
+          queueLabAutoExpand(armLabDesktopRail(get().desktopPanel)),
         ),
         lastJumpDetail: buildLabJumpSuccess({
           target,
           activatedExternal: true,
         }).detail,
       })
+      void bridge.presentRail()
       return buildLabJumpSuccess({ target, activatedExternal: true })
     }
 
@@ -704,11 +706,28 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
     })
     set({
       desktopPanel: applyLabAutoExpandIfPending(
-        queueLabAutoExpand(get().desktopPanel),
+        queueLabAutoExpand(armLabDesktopRail(get().desktopPanel)),
       ),
       lastJumpDetail: outcome.detail,
     })
+    void bridge.presentRail()
     return outcome
+  },
+
+  openDesktopRail: () => {
+    const session = get().activeSession()
+    if (!session || session.status === 'ended') return
+    set({ desktopPanel: armLabDesktopRail(get().desktopPanel) })
+    if (isDesktopApp()) {
+      void window.projectOS?.labDesktop?.presentRail?.()
+    }
+  },
+
+  dismissDesktopRail: () => {
+    set({ desktopPanel: resetLabDesktopPanelSession() })
+    if (isDesktopApp()) {
+      void window.projectOS?.labDesktop?.hideRail?.()
+    }
   },
 
   clear: () =>
@@ -754,7 +773,15 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
           next = await persist(next)
         }
       }
-      set({ ...withDerived(next), launchProfile: profile })
+      set({
+        ...withDerived(next),
+        launchProfile: profile,
+        // Restored Lab sessions stay in Chat; do not re-occupy the system right edge.
+        desktopPanel: resetLabDesktopPanelSession(),
+      })
+      if (isDesktopApp()) {
+        void window.projectOS?.labDesktop?.hideRail?.()
+      }
       const active = getActiveLabSession(get().document)
       if (active && active.status !== 'ended') {
         await healCapabilityBootstrapIfNeeded(active.id, profile)
@@ -882,7 +909,11 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
         noteDraft: '',
         launchProfile: profile,
         draftDebugListIds: [],
+        desktopPanel: resetLabDesktopPanelSession(),
       })
+      if (isDesktopApp()) {
+        void window.projectOS?.labDesktop?.hideRail?.()
+      }
       document = await persist(document)
       set({ ...withDerived(document), launchProfile: profile })
 
@@ -1000,7 +1031,11 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
         findingsOpen: true,
         noteDraft: '',
         draftDebugListIds: [],
+        desktopPanel: resetLabDesktopPanelSession(),
       })
+      if (isDesktopApp()) {
+        void window.projectOS?.labDesktop?.hideRail?.()
+      }
       document = await persist(document)
       set({ ...withDerived(document) })
       await ensureLabChatSession(started.session.id)

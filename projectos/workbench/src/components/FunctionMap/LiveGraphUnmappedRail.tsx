@@ -48,6 +48,8 @@ export default function LiveGraphUnmappedRail() {
     searchRef.current?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
         setAssigningItemId(null)
         setQuery('')
       }
@@ -58,10 +60,10 @@ export default function LiveGraphUnmappedRail() {
         setQuery('')
       }
     }
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('mousedown', onPointerDown)
     return () => {
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('mousedown', onPointerDown)
     }
   }, [assigningItemId])

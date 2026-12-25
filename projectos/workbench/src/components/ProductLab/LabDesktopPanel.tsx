@@ -1,17 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FlaskConical, ListChecks, Pin, PinOff } from 'lucide-react'
+import { FlaskConical, ListChecks, PanelRightClose, Pin, PinOff } from 'lucide-react'
 import { getActiveLabSession } from '../../../../services/product-lab/index'
 import { useI18n } from '../../i18n'
 import {
   applyLabAutoExpandIfPending,
+  isLabDesktopRailLive,
   isLabDesktopRevealed,
+  LAB_DESKTOP_ACTIVITY_HEARTBEAT_MS,
   LAB_DESKTOP_COLLAPSE_DELAY_MS,
   LAB_DESKTOP_EDGE_ZONE_PX,
+  LAB_DESKTOP_IDLE_TICK_MS,
   noteStencilCollapsed,
   noteStencilExpanded,
   requestLabHoverCollapse,
   requestLabHoverOpen,
   setLabDesktopPinned,
+  shouldDismissLabDesktopRail,
   type LabDesktopPanelState,
 } from './labDesktopPanelController'
 import {
@@ -57,6 +61,8 @@ export default function LabDesktopPanel({
     emptyLabDesktopSnapshot(),
   )
   const collapseTimerRef = useRef<number | null>(null)
+  const idleTimerRef = useRef<number | null>(null)
+  const lastActivitySentAtRef = useRef(0)
   const panelRef = useRef(snapshot.panel)
   const captureActiveRef = useRef(captureActive)
   const stencilRevealedRef = useRef(stencilRevealed)
@@ -141,6 +147,7 @@ export default function LabDesktopPanel({
     const next = requestLabHoverOpen(panelRef.current)
     publishPanel(next)
     sendCommand({ type: 'requestHoverOpen' })
+    noteRailActivity(true)
   }
 
   function scheduleCollapse() {
@@ -154,6 +161,28 @@ export default function LabDesktopPanel({
         setOverlayPointerCapture(false)
       }
     }, LAB_DESKTOP_COLLAPSE_DELAY_MS)
+  }
+
+  function noteRailActivity(force = false) {
+    const now = Date.now()
+    if (
+      !force &&
+      now - lastActivitySentAtRef.current < LAB_DESKTOP_ACTIVITY_HEARTBEAT_MS
+    ) {
+      return
+    }
+    lastActivitySentAtRef.current = now
+    sendCommand({ type: 'noteDesktopRailActivity' })
+  }
+
+  function dismissDesktopRail() {
+    clearCollapseTimer()
+    sendCommand({ type: 'dismissDesktopRail' })
+    setOverlayPointerCapture(false)
+  }
+
+  function setIdleHold(hold: boolean) {
+    sendCommand({ type: 'setDesktopRailIdleHold', hold })
   }
 
   useEffect(() => {
@@ -199,7 +228,10 @@ export default function LabDesktopPanel({
     })
 
     void bridge.getSnapshot?.().then((value) => {
-      if (isLabDesktopSnapshot(value) && value.sessionActive) {
+      if (
+        isLabDesktopSnapshot(value) &&
+        isLabDesktopRailLive(value.sessionActive, value.panel)
+      ) {
         setRailActive(true)
         setSnapshot(value)
       }
@@ -210,6 +242,10 @@ export default function LabDesktopPanel({
       snapDisp?.dispose()
       endedDisp?.dispose()
       clearCollapseTimer()
+      if (idleTimerRef.current != null) {
+        window.clearInterval(idleTimerRef.current)
+        idleTimerRef.current = null
+      }
       setOverlayPointerCapture(false)
     }
   }, [])
@@ -222,6 +258,9 @@ export default function LabDesktopPanel({
 
     const onMove = (event: MouseEvent) => {
       syncPointerCaptureFromPoint(event.clientX, event.clientY)
+      if (isLabDesktopHitPoint(event.clientX, event.clientY)) {
+        noteRailActivity()
+      }
     }
 
     window.addEventListener('mousemove', onMove, { passive: true })
@@ -250,6 +289,27 @@ export default function LabDesktopPanel({
     }
   }, [stencilRevealed, railActive, captureActive])
 
+  useEffect(() => {
+    if (!railActive || !snapshot.panel.armed) {
+      if (idleTimerRef.current != null) {
+        window.clearInterval(idleTimerRef.current)
+        idleTimerRef.current = null
+      }
+      return
+    }
+    idleTimerRef.current = window.setInterval(() => {
+      if (shouldDismissLabDesktopRail(panelRef.current, Date.now())) {
+        dismissDesktopRail()
+      }
+    }, LAB_DESKTOP_IDLE_TICK_MS)
+    return () => {
+      if (idleTimerRef.current != null) {
+        window.clearInterval(idleTimerRef.current)
+        idleTimerRef.current = null
+      }
+    }
+  }, [railActive, snapshot.panel.armed])
+
   const revealed = isLabDesktopRevealed(snapshot.panel)
 
   useEffect(() => {
@@ -268,7 +328,12 @@ export default function LabDesktopPanel({
     )
   }, [session, snapshot.document])
 
-  if (!railActive || !snapshot.sessionActive || !session || session.status === 'ended') {
+  if (
+    !railActive ||
+    !isLabDesktopRailLive(snapshot.sessionActive, snapshot.panel) ||
+    !session ||
+    session.status === 'ended'
+  ) {
     return null
   }
 
@@ -310,11 +375,18 @@ export default function LabDesktopPanel({
         aria-hidden={!revealed}
         onPointerEnter={openFromEdge}
         onPointerLeave={scheduleCollapse}
+        onFocusCapture={() => setIdleHold(true)}
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget
+          if (next instanceof Node && event.currentTarget.contains(next)) return
+          setIdleHold(false)
+        }}
         onPointerDown={(event) => {
           event.stopPropagation()
           // Force IPC re-assert in case main flipped click-through under us.
           capturePointerRef.current = false
           setOverlayPointerCapture(true)
+          noteRailActivity(true)
         }}
         {...hitProps}
       >
@@ -360,6 +432,7 @@ export default function LabDesktopPanel({
                 sendCommand({ type: 'setPanelPinned', pinned: !pinned })
                 capturePointerRef.current = false
                 setOverlayPointerCapture(true)
+                noteRailActivity(true)
               }}
             >
               {pinned ? (
@@ -372,6 +445,24 @@ export default function LabDesktopPanel({
                   ? ts('productLab.desktop.unpinAction')
                   : ts('productLab.desktop.pinAction')}
               </span>
+            </button>
+            <button
+              type="button"
+              className={styles.dismissBtn}
+              aria-label={ts('productLab.desktop.dismiss')}
+              title={ts('productLab.desktop.dismiss')}
+              tabIndex={revealed ? 0 : -1}
+              onPointerDown={(event) => {
+                event.stopPropagation()
+                capturePointerRef.current = false
+                setOverlayPointerCapture(true)
+              }}
+              onClick={(event) => {
+                event.stopPropagation()
+                dismissDesktopRail()
+              }}
+            >
+              <PanelRightClose size={14} strokeWidth={2} aria-hidden />
             </button>
           </div>
         </header>

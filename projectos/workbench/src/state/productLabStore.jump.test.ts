@@ -69,6 +69,7 @@ describe('productLabStore jumpToDevSurface', () => {
       expect(outcome.switchedSpace).toBe(false)
       expect(outcome.method).toBe('focus_in_process_browser')
     }
+    expect(useProductLabStore.getState().desktopPanel.armed).toBe(true)
     expect(useProductLabStore.getState().desktopPanel.hoverOpen).toBe(true)
     expect(useProductLabStore.getState().desktopPanel.pendingAutoExpand).toBe(
       false,
@@ -110,6 +111,7 @@ describe('productLabStore jumpToDevSurface', () => {
       expect(outcome.switchedSpace).toBe(true)
       expect(outcome.method).toBe('activate_host_app')
     }
+    expect(useProductLabStore.getState().desktopPanel.armed).toBe(true)
     expect(useProductLabStore.getState().desktopPanel.hoverOpen).toBe(true)
   })
 
@@ -142,5 +144,28 @@ describe('productLabStore jumpToDevSurface', () => {
     if (!outcome.ok) {
       expect(outcome.reason).toBe('permission_denied')
     }
+    expect(useProductLabStore.getState().desktopPanel.armed).toBe(false)
+  })
+
+  it('opens and dismisses the desktop rail without ending the Lab session', () => {
+    const started = startLabSession(createEmptyLabDocument(), {
+      projectId: 'p1',
+    })
+    useProductLabStore.setState({ document: started.document })
+
+    useProductLabStore.getState().openDesktopRail()
+    expect(useProductLabStore.getState().desktopPanel.armed).toBe(true)
+    expect(useProductLabStore.getState().activeSession()?.status).not.toBe(
+      'ended',
+    )
+
+    useProductLabStore.getState().dismissDesktopRail()
+    expect(useProductLabStore.getState().desktopPanel.armed).toBe(false)
+    expect(useProductLabStore.getState().document.findings).toEqual(
+      started.document.findings,
+    )
+    expect(useProductLabStore.getState().activeSession()?.id).toBe(
+      started.session.id,
+    )
   })
 })

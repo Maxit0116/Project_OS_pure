@@ -136,6 +136,8 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
         setDisplayMenuOpen(false)
         setDisplayMenuPosition(null)
       }
@@ -183,7 +185,11 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
   useEffect(() => {
     if (!searchOpen) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSearchOpen(false)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setSearchOpen(false)
+      }
     }
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node

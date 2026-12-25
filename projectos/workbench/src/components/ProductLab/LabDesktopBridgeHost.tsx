@@ -5,12 +5,15 @@ import { useProductLabStore } from '../../state/productLabStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import {
   applyLabAutoExpandIfPending,
+  isLabDesktopRailLive,
+  noteLabDesktopRailActivity,
   noteStencilCollapsed,
   noteStencilExpanded,
   queueLabAutoExpand,
   requestLabHoverCollapse,
   requestLabHoverOpen,
   resetLabDesktopPanelSession,
+  setLabDesktopIdleHold,
   setLabDesktopPinned,
 } from './labDesktopPanelController'
 import type { LabDesktopCommand, LabDesktopSnapshot } from './labDesktopSync'
@@ -36,6 +39,7 @@ export default function LabDesktopBridgeHost() {
 
     const session = getActiveLabSession(document)
     const sessionActive = Boolean(session && session.status !== 'ended')
+    const railLive = isLabDesktopRailLive(sessionActive, desktopPanel)
     revisionRef.current += 1
     const snapshot: LabDesktopSnapshot = {
       projectId,
@@ -51,10 +55,11 @@ export default function LabDesktopBridgeHost() {
 
     // presentRail() re-shows the overlay window. Calling it on every Lab
     // snapshot re-composited the always-on-top rail and made the workbench
-    // flicker after a workspace opened.
-    if (railPresentedRef.current !== sessionActive) {
-      railPresentedRef.current = sessionActive
-      if (sessionActive) {
+    // flicker after a workspace opened. Occupancy follows armed + session,
+    // not Lab session lifetime alone.
+    if (railPresentedRef.current !== railLive) {
+      railPresentedRef.current = railLive
+      if (railLive) {
         void bridge.presentRail()
       } else {
         void bridge.hideRail()
@@ -98,23 +103,30 @@ export default function LabDesktopBridgeHost() {
       switch (command.type) {
         case 'setNoteDraft':
           store.setNoteDraft(command.value)
+          store.setDesktopPanel((panel) => noteLabDesktopRailActivity(panel))
           break
         case 'recordManualFinding':
+          store.setDesktopPanel((panel) => noteLabDesktopRailActivity(panel))
           void store.recordManualFinding()
           break
         case 'toggleAcceptanceItem':
+          store.setDesktopPanel((panel) => noteLabDesktopRailActivity(panel))
           void store.toggleAcceptanceItem(command.itemId, command.done)
           break
         case 'addAcceptanceItem':
+          store.setDesktopPanel((panel) => noteLabDesktopRailActivity(panel))
           void store.addAcceptanceItem(command.text)
           break
         case 'updateAcceptanceItemText':
+          store.setDesktopPanel((panel) => noteLabDesktopRailActivity(panel))
           void store.updateAcceptanceItemText(command.itemId, command.text)
           break
         case 'removeAcceptanceItem':
+          store.setDesktopPanel((panel) => noteLabDesktopRailActivity(panel))
           void store.removeAcceptanceItem(command.itemId)
           break
         case 'dismissFinding':
+          store.setDesktopPanel((panel) => noteLabDesktopRailActivity(panel))
           void store.dismissFinding(command.findingId)
           break
         case 'setPanelPinned':
@@ -136,6 +148,17 @@ export default function LabDesktopBridgeHost() {
           break
         case 'noteStencilCollapsed':
           store.setDesktopPanel((panel) => noteStencilCollapsed(panel))
+          break
+        case 'noteDesktopRailActivity':
+          store.setDesktopPanel((panel) => noteLabDesktopRailActivity(panel))
+          break
+        case 'setDesktopRailIdleHold':
+          store.setDesktopPanel((panel) =>
+            setLabDesktopIdleHold(panel, command.hold),
+          )
+          break
+        case 'dismissDesktopRail':
+          store.dismissDesktopRail()
           break
         case 'presentRail':
           void bridge.presentRail()

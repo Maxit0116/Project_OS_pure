@@ -552,6 +552,17 @@ const en = {
       unpin: 'Unpin — hover the right edge to reveal',
       pinAction: 'Pin',
       unpinAction: 'Unpin',
+      dismiss: 'Hide desktop Lab rail',
+      dismissAction: 'Hide desktop rail',
+      dismissHint:
+        'Retract the system right-edge rail. Lab findings and checklist stay in this session.',
+      openRail: 'Open desktop rail',
+      openRailHint:
+        'Show the desktop right-edge Lab rail without ending this session.',
+      railArmed:
+        'Desktop rail is on. It hides after idle time, or when you hide it here.',
+      railDormant:
+        'Desktop rail is hidden. Findings stay in this Lab session.',
       toolbar: 'Lab panel status',
       statChecklist: 'Checklist {count}',
       statAcceptance: 'Acceptance {count}',
@@ -3941,6 +3952,10 @@ const en = {
       emptySelection: 'Select a node on the Function Map to inspect its details here.',
       emptyGraph: 'Open a project with a Function Map to see node details.',
       close: 'Close details',
+      overviewLevel: 'Level',
+      overviewNodes: 'Nodes',
+      overviewRelations: 'Relations',
+      overviewFiles: 'Files',
       tabsLabel: 'Node detail sections',
       tabs: {
         inspect: 'Inspect',
