@@ -29,6 +29,7 @@ import {
   getSampleSession,
   hasSampleSessions,
   isSampleSession,
+  isSessionGraphSampleActive,
   sampleSessionHeads,
 } from './sampleSessionRegistry'
 import { applyRunEventsToState } from './handleRunEvent'
@@ -1108,7 +1109,13 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     if (loading) return
     if (!client || !project || !activeSessionId) return
     // DEV sample sessions live only in memory — never write them to the project.
-    if (isSampleSession(activeSessionId)) return
+    // Session Graph sample is the exception: persist into the in-memory sandbox client.
+    // Do not persist the previously open project session into that sandbox.
+    if (isSessionGraphSampleActive()) {
+      if (!isSampleSession(activeSessionId)) return
+    } else if (isSampleSession(activeSessionId)) {
+      return
+    }
     if (deletedSessionIds.has(activeSessionId)) return
 
     // Capture id + workbench snapshot synchronously. After the first await the
@@ -1658,6 +1665,16 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 // never heard of them. Keep them listed while the registry holds them.
 useChatSessionStore.subscribe((state) => {
   if (!hasSampleSessions()) return
+  if (isSessionGraphSampleActive()) {
+    const sampleHeads = sampleSessionHeads()
+    const same =
+      state.heads.length === sampleHeads.length &&
+      sampleHeads.every((head, index) => state.heads[index]?.id === head.id)
+    if (!same) {
+      useChatSessionStore.setState({ heads: sampleHeads, pinnedIds: [] })
+    }
+    return
+  }
   const missing = sampleSessionHeads().filter(
     (sample) => !state.heads.some((head) => head.id === sample.id),
   )

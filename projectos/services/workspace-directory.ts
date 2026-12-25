@@ -7,6 +7,7 @@ import {
 } from "../contracts/workspace-directory.js";
 import { ProjectOSError } from "../errors.js";
 import { resolveContainedPath } from "../utils/path-containment.js";
+import { isCodeGraphDirectoryName } from "./code-graph/ignore.js";
 
 const SKIP_ENTRY_NAMES = new Set([
   ".git",
@@ -87,7 +88,7 @@ export function listWorkspaceDirectoryEntries(
 
   const entries: WorkspaceDirectoryEntry[] = [];
   for (const dirent of dirents) {
-    if (SKIP_ENTRY_NAMES.has(dirent.name) || dirent.name.endsWith(".app")) continue;
+    if (SKIP_ENTRY_NAMES.has(dirent.name) || isCodeGraphDirectoryName(dirent.name) || dirent.name.endsWith(".app")) continue;
     if (dirent.isSymbolicLink()) continue;
     const kind = dirent.isDirectory() ? "directory" : dirent.isFile() ? "file" : null;
     if (!kind) continue;

@@ -229,6 +229,10 @@ export const ProjectOSSettingsSchema = z
       externalDocs: z.boolean(),
     }).strict().optional(),
     mirabase: MirabaseSettingsSchema.optional(),
+    /** Read-only CodeGraph backend. Default on for real workspaces. */
+    codeGraph: z.object({
+      enabled: z.boolean(),
+    }).strict().optional(),
   })
   .strict();
 

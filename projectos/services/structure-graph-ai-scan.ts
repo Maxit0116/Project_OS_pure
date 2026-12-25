@@ -52,6 +52,7 @@ import {
   type ScanLanguage,
 } from "./structure-graph-l2.js";
 import { stepEvent } from "./structure-scan-progress-tracker.js";
+import { graphScanEvidence } from "./code-graph/adapter.js";
 
 export const AI_SCAN_GRAPH_GENERATOR_TAG = "ai-scan";
 export const BOOTSTRAP_GRAPH_TAGS = new Set(["heuristic", "bootstrap"]);
@@ -227,7 +228,41 @@ export function buildRepoScanContext(input: {
     "",
     "## Key file snippets",
     ...snippets,
+    ...codeGraphScanEvidenceLines(input.workspaceRoot, input.graph),
   ].join("\n");
+}
+
+function codeGraphScanEvidenceLines(workspaceRoot: string, graph: ProjectGraph): string[] {
+  const evidence = graphScanEvidence({
+    workspaceRoot,
+    mappedPaths: graph.fileIndex.map((entry) => entry.path),
+  });
+  if (!evidence) return [];
+  persistCodeGraphScanEvidence(workspaceRoot, evidence);
+  return ["", evidence.markdown];
+}
+
+function persistCodeGraphScanEvidence(
+  workspaceRoot: string,
+  evidence: { used: string[]; routes: number; dependencies: number; unmappedWidelyCalled: number },
+): void {
+  try {
+    const outDir = join(workspaceRoot, ".projectos", "structure-graph");
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(
+      join(outDir, "code-graph-evidence.json"),
+      `${JSON.stringify({
+        used: evidence.used,
+        routes: evidence.routes,
+        dependencies: evidence.dependencies,
+        unmappedWidelyCalled: evidence.unmappedWidelyCalled,
+        recordedAt: new Date().toISOString(),
+      }, null, 2)}\n`,
+      "utf8",
+    );
+  } catch {
+    /* scan evidence log is best-effort */
+  }
 }
 
 function loadPromptBundle(workspaceRoot: string): string {
@@ -1596,10 +1631,16 @@ export async function runStructureGraphAiScan(
     const contentHash = computeRepoScanContentHash(input.workspaceRoot, files);
     const cachedHash = readScanCacheHash(input.workspaceRoot);
     const hashUnchanged = cachedHash !== null && cachedHash === contentHash;
+    const evidencePreview = graphScanEvidence({
+      workspaceRoot: input.workspaceRoot,
+      mappedPaths: input.graph.fileIndex.map((entry) => entry.path),
+    });
     emitStep(
       "step_completed",
       "index_repo",
-      `${inventory.length} files · ${language === "zh-CN" ? "zh-CN" : "en"}`,
+      evidencePreview
+        ? `${inventory.length} files · ${language === "zh-CN" ? "zh-CN" : "en"} · code graph evidence: ${evidencePreview.used.join(", ")}`
+        : `${inventory.length} files · ${language === "zh-CN" ? "zh-CN" : "en"}`,
     );
 
     if (

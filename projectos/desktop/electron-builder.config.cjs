@@ -18,11 +18,20 @@ module.exports = {
   directories: { output: 'release', buildResources: 'build' },
   // build/icon.* currently mirrors stock Electron until post-MVP Project OS logo.
   // electron-builder picks build/icon.* automatically for mac/win/linux.
-  files: ['out/**/*', 'package.json'],
-  // node-pty ships prebuilt N-API binaries for darwin-arm64 and darwin-x64, so nothing needs compiling
-  // at package time (the rebuild step needs node-gyp, which fails without Python distutils).
+  files: [
+    'out/**/*',
+    'package.json',
+    // Apple silicon only: unused Intel / other-platform node-pty prebuilds trip the
+    // macOS "component will not work with a future release" warning.
+    '!**/node_modules/node-pty/prebuilds/darwin-x64/**',
+    '!**/node_modules/node-pty/prebuilds/win32-*/**',
+    '!**/node_modules/node-pty/prebuilds/linux-*/**',
+  ],
+  // node-pty ships a darwin-arm64 prebuild, so nothing needs compiling at package time
+  // (the rebuild step needs node-gyp, which fails without Python distutils).
   npmRebuild: false,
-  // Ad hoc signing without a Developer ID; with one, a check that the build really carries it.
+  // Copy the arm64 CodeGraph runtime, drop Intel leftovers, then fail if any Mach-O lacks arm64.
+  afterPack: 'scripts/after-pack.cjs',
   afterSign: signing ? 'scripts/verify-signature.cjs' : 'scripts/adhoc-sign.cjs',
   // Files that are spawned or executed cannot run from inside app.asar.
   asarUnpack: [
@@ -30,6 +39,7 @@ module.exports = {
     '**/node_modules/typescript/**',
     '**/node_modules/typescript-language-server/**',
     '**/native/**/*.node',
+    '**/codegraph-runtime/**',
   ],
   extraResources: [
     { from: '../../sample-graph-saas', to: 'sample-graph-saas', filter: ['**/*'] },
@@ -37,15 +47,16 @@ module.exports = {
     { from: 'build/icon.png', to: 'icon.png' },
     { from: 'build/icon.icns', to: 'icon.icns' },
     { from: 'native/build/trackpad_contact.node', to: 'trackpad_contact.node' },
+    { from: 'codegraph-runtime-staging/code-graph', to: 'code-graph' },
+    { from: 'codegraph-runtime-staging/NOTICE-codegraph.md', to: 'NOTICE-codegraph.md' },
   ],
   mac: {
     ...(signing ? {} : { identity: null }),
-    // Apple silicon and Intel: node-pty is the only native module and ships prebuilt binaries for both.
+    // Apple silicon only. Intel Macs are out of scope; shipping x64 would trip the Rosetta warning.
     target: [
-      { target: 'dmg', arch: ['arm64', 'x64'] },
-      { target: 'zip', arch: ['arm64', 'x64'] },
+      { target: 'dmg', arch: ['arm64'] },
+      { target: 'zip', arch: ['arm64'] },
     ],
-    // Name both builds by architecture: Project OS-0.1.0-arm64.dmg, Project OS-0.1.0-x64.dmg.
     artifactName: '${productName}-${version}-${arch}.${ext}',
     category: 'public.app-category.developer-tools',
     hardenedRuntime: signing,

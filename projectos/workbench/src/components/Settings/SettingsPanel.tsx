@@ -14,6 +14,7 @@ import {
   Settings2,
   ShieldCheck,
   Sparkles,
+  Waypoints,
   Wrench,
   X,
   type LucideIcon,
@@ -24,6 +25,7 @@ import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import AgentProfilesSection from './AgentProfilesSection'
+import CodeGraphSettingsSection from './CodeGraphSettingsSection'
 import ConnectorCredentialsSection from './ConnectorCredentialsSection'
 import GeneralSettingsSection from './GeneralSettingsSection'
 import HarnessSettingsSection from './HarnessSettingsSection'
@@ -57,6 +59,7 @@ export type SettingsView =
   | 'spatialPin'
   | 'harness'
   | 'verification'
+  | 'codeGraph'
 
 const SETTINGS_VIEWS = new Set<string>([
   'language',
@@ -73,6 +76,7 @@ const SETTINGS_VIEWS = new Set<string>([
   'spatialPin',
   'harness',
   'verification',
+  'codeGraph',
 ])
 
 const DEFAULT_VIEW: SettingsView = 'project'
@@ -110,6 +114,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'agents', labelKey: 'settings.tabs.agents', icon: Bot },
       { id: 'mcp', labelKey: 'settings.tabs.mcp', icon: Plug },
       { id: 'verification', labelKey: 'settings.tabs.verification', icon: ShieldCheck },
+      { id: 'codeGraph', labelKey: 'settings.tabs.codeGraph', icon: Waypoints },
     ],
   },
   {
@@ -295,6 +300,7 @@ export default function SettingsPanel() {
             {view === 'spatialPin' && <SpatialPinSettingsSection />}
             {view === 'harness' && <HarnessSettingsSection />}
             {view === 'verification' && <VerificationSettingsSection />}
+            {view === 'codeGraph' && <CodeGraphSettingsSection />}
           </div>
         </div>
       </div>

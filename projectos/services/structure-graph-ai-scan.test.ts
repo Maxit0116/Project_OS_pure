@@ -18,6 +18,8 @@ import {
   runStructureGraphAiScan,
 } from "./structure-graph-ai-scan.js";
 import { buildHeuristicProjectGraph } from "./workspace-bootstrap.js";
+import { emptyCodeGraphStatus } from "../contracts/code-graph.js";
+import { installCodeGraphTestBackend } from "./code-graph/adapter.js";
 import type { FunctionalNode } from "../contracts/graph.js";
 import type { ModelGateway } from "./model-gateway/index.js";
 
@@ -363,6 +365,52 @@ describe("structure-graph-ai-scan", () => {
     });
     expect(context).toContain("package.json");
     expect(context).toContain("src/app.ts");
+    expect(context).not.toContain("Code graph evidence");
+  });
+
+  it("attaches read-only code graph evidence to the scan context", () => {
+    const { root, projectId } = makeTempRepo();
+    const graph = buildHeuristicProjectGraph({
+      projectId,
+      projectName: "demo",
+      projectType: "node",
+      workspaceRoot: root,
+    });
+    installCodeGraphTestBackend({
+      status: () => ({
+        ...emptyCodeGraphStatus(null),
+        available: true,
+        backend: "codegraph",
+        indexState: "complete",
+      }),
+      query: (_workspace, method) => {
+        if (method !== "scanEvidence") return null;
+        return {
+          routes: [{
+            url: "/login",
+            handler: "login",
+            handlerFile: "src/auth/login.ts",
+            handlerLine: 2,
+          }],
+          dependencies: [{ from: "src/app.ts", to: "src/auth/login.ts" }],
+          widelyCalled: [{ path: "src/unmapped.ts", dependents: 3 }],
+          cycles: [],
+        };
+      },
+    });
+    try {
+      const context = buildRepoScanContext({
+        workspaceRoot: root,
+        displayName: "demo",
+        graph,
+      });
+      expect(context).toContain("## Code graph evidence (read-only)");
+      expect(context).toContain("src/app.ts → src/auth/login.ts");
+      expect(context).toContain("src/unmapped.ts");
+      expect(context).toContain("Do not emit route or component nodes");
+    } finally {
+      installCodeGraphTestBackend(null);
+    }
   });
 
   it("runs two-round AI scan and mounts files plus code edges", async () => {

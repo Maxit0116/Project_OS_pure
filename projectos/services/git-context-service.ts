@@ -8,6 +8,7 @@ import { ProjectOSError } from "../errors.js";
 import { loadToolPermissionDocument } from "./harness/permissions.js";
 import { evaluateToolCall } from "./harness/tool-policy.js";
 import { deniedToolResult, sealToolResult } from "./harness/tool-result.js";
+import { pathHasCodeGraphComponent } from "./code-graph/ignore.js";
 
 const DEFAULT_MAX_DIFF_CHARS = 32_000;
 /** Keep Electron main responsive — hung `gh` must not beach-ball the UI. */
@@ -223,9 +224,13 @@ export function readGitRepositoryStatus(
     };
   }
 
+  const porcelainLines = porcelain.stdout
+    .split(/\r?\n/u)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0 && !gitStatusLineIsCodeGraph(line));
   const status: GitReadOnlyStatus = {
     branch: branchResult.stdout.trim() || null,
-    dirty: porcelain.stdout.trim().length > 0,
+    dirty: porcelainLines.length > 0,
     diffTruncated: false,
   };
 
@@ -343,6 +348,12 @@ type TryGitOptions = {
   /** When set, injects a one-shot GitHub HTTPS Authorization header (never written to git config). */
   accessToken?: string | undefined;
 };
+
+function gitStatusLineIsCodeGraph(line: string): boolean {
+  const path = line.slice(3).trim().replace(/^"+|"+$/g, "");
+  const renamed = path.includes(" -> ") ? path.split(" -> ").pop() ?? path : path;
+  return pathHasCodeGraphComponent(renamed);
+}
 
 function tryGit(
   cwd: string,

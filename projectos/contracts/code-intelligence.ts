@@ -76,7 +76,7 @@ export const CodeSymbolSchema = z
     name: z.string().min(1).max(512),
     path: z.string().min(1).max(1_024),
     startLine: z.number().int().positive(),
-    exported: z.literal(true),
+    exported: z.boolean(),
     contentHash: z.string().regex(/^[a-f0-9]{24}$/u),
   })
   .strict();
@@ -111,6 +111,8 @@ export const CodeSymbolQueryOmissionReasonSchema = z.enum([
   "unclassified_export",
   "secret",
   "not_indexed",
+  "stale",
+  "pending_sync",
 ]);
 
 export const CodeSymbolQueryOmissionSchema = z
@@ -207,6 +209,30 @@ export const CodeImpactResultSchema = z
           .strict(),
       )
       .max(20_000),
+    /** Call-graph overlay. Import closure stays in `files`. */
+    callers: z.array(z.object({
+      fromPath: z.string().min(1).max(1_024),
+      fromName: z.string().min(1).max(512),
+      fromLine: z.number().int().positive(),
+      toPath: z.string().min(1).max(1_024),
+      toName: z.string().min(1).max(512),
+      toLine: z.number().int().positive(),
+      edgeKind: z.string().min(1).max(64),
+      provenance: z.enum(["tree-sitter", "scip", "heuristic"]),
+      nodeIds: z.array(z.string().min(1)).max(64),
+    }).strict()).max(2_000).optional(),
+    callees: z.array(z.object({
+      fromPath: z.string().min(1).max(1_024),
+      fromName: z.string().min(1).max(512),
+      fromLine: z.number().int().positive(),
+      toPath: z.string().min(1).max(1_024),
+      toName: z.string().min(1).max(512),
+      toLine: z.number().int().positive(),
+      edgeKind: z.string().min(1).max(64),
+      provenance: z.enum(["tree-sitter", "scip", "heuristic"]),
+      nodeIds: z.array(z.string().min(1)).max(64),
+    }).strict()).max(2_000).optional(),
+    impactFiles: z.array(z.string().min(1).max(1_024)).max(2_000).optional(),
   })
   .strict();
 

@@ -15,6 +15,8 @@ export function isStageRailOverlayArmed(flags: {
   agentFlowOpen?: boolean
   spatialCaptureOpen?: boolean
   settingsOpen?: boolean
+  /** Sessions is a center tab, but it uses the same overlay header chrome. */
+  sessionsTabActive?: boolean
 }): boolean {
   return Boolean(
     flags.browserOverlayOpen ||
@@ -24,6 +26,7 @@ export function isStageRailOverlayArmed(flags: {
       flags.marketplaceOpen ||
       flags.agentFlowOpen ||
       flags.spatialCaptureOpen ||
-      flags.settingsOpen,
+      flags.settingsOpen ||
+      flags.sessionsTabActive,
   )
 }

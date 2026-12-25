@@ -324,6 +324,11 @@ export type ChatMode =
   | 'ask'
   | 'plan'
   | 'anchored'
+/** Map / background send can keep Chat chrome closed and leave the Chat draft untouched. */
+export interface SendPromptOptions {
+  revealChat?: boolean
+  preserveComposerDraft?: boolean
+}
 export type AgentFlowSubject = 'ask' | 'run' | 'plan' | 'debug'
 export type LatestAskTrace =
   | { status: 'running'; scope: AgentConversationScope }
@@ -1049,7 +1054,10 @@ export interface WorkbenchState {
   assignFileOwner: (nodeId: string) => Promise<void>
   clearSelection: () => void
   dismissError: () => void
-  sendPrompt: (input: string | ComposerDraft) => Promise<void>
+  sendPrompt: (
+    input: string | ComposerDraft,
+    options?: SendPromptOptions,
+  ) => Promise<void>
   confirmRefinement: (
     alignment?: import('@contracts/index').ConfirmAlignmentRequest,
     onStarted?: (run: AgentRun) => void,
@@ -4298,10 +4306,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       contextLoading: false,
     }),
 
-  sendPrompt: async (input) => {
+  sendPrompt: async (input, options) => {
     const state = get()
     const draft = typeof input === 'string' ? emptyComposerDraft(input) : input
     const rawPrompt = draft.text
+    const revealChat = options?.revealChat !== false
+    const preservedChatDraft = options?.preserveComposerDraft
+      ? state.composerDraft
+      : null
     if (state.createAgentComposerActive && rawPrompt.trim()) {
       set({ composerDraft: emptyComposerDraft() })
       await get().submitCreateAgentPrompt(rawPrompt.trim(), 'chat')
@@ -4342,7 +4354,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       ...(effectiveSkillId ? { invokedSkillId: effectiveSkillId } : {}),
     })
 
-    const clearedDraft = emptyComposerDraft()
+    const clearedDraft = preservedChatDraft ?? emptyComposerDraft()
 
     // Wireframe Pack / Diagram Graph / Function Map routing (before mode-specific agent paths).
     {
@@ -4617,7 +4629,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       get().maybeSuggestFirstPrinciplesAfterAskSend(visiblePrompt)
       const askScope: AgentConversationScope = conversationScopeFromSelection(state)
       const userMsg = buildUserMessage()
-      useChatSessionStore.getState().presentAgentFlow()
+      if (revealChat) useChatSessionStore.getState().presentAgentFlow()
       set((current) => ({
         messages: [...current.messages, userMsg],
         composerDraft: clearedDraft,
@@ -4757,7 +4769,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     if (routedMode === 'plan') {
       const planScope: AgentConversationScope = conversationScopeFromSelection(state)
       const userMsg = buildUserMessage()
-      useChatSessionStore.getState().presentAgentFlow()
+      if (revealChat) useChatSessionStore.getState().presentAgentFlow()
       set((current) => ({
         messages: [...current.messages, userMsg],
         composerDraft: clearedDraft,

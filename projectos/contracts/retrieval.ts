@@ -119,6 +119,16 @@ export const RetrievalSummarySchema = z
     corpora: z.array(RetrievalCorpusSchema),
     omissions: z.array(RetrievalOmissionSchema),
     includesComposedGraph: z.boolean(),
+    /** Replay-only graph backend facts. Scores and raw graph JSON stay out. */
+    codeGraph: z
+      .object({
+        backend: z.enum(["codegraph", "legacy"]),
+        engineVersion: z.string().min(1).max(64).nullable(),
+        pendingCount: z.number().int().nonnegative(),
+        truncated: z.boolean(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

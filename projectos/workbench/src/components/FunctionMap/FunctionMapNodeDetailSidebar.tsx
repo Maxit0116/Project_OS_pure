@@ -7,6 +7,7 @@ import Chip from '../ui/Chip'
 import { hasOpenOverlay } from '../overlays/overlayStack'
 import C4NodeDetailDrawer from './C4NodeDetailDrawer'
 import { FunctionMapContext } from './FunctionMapContext'
+import { useMapNodeComposerStore } from '../../state/mapNodeComposerStore'
 import { buildNodeUnderstanding } from './codeFileUnderstanding'
 import { codeNodeDisplayTitle, isCodeElementNode } from './codeNodeInteraction'
 import styles from './FunctionMapNodeDetailSidebar.module.css'
@@ -43,6 +44,10 @@ export default function FunctionMapNodeDetailSidebar({ onClose }: Props) {
   const settingsOpen = useWorkbenchStore((s) => s.settingsOpen)
   const liveGraphFocusTaskId = useWorkbenchStore((s) => s.liveGraphFocusTaskId)
   const liveGraphFocusRunId = useWorkbenchStore((s) => s.liveGraphFocusRunId)
+  const mapComposerOpen = useMapNodeComposerStore((s) => s.open)
+  const mapComposerCollapsed = useMapNodeComposerStore((s) => s.collapsed)
+  const collapseMapComposer = useMapNodeComposerStore((s) => s.collapse)
+  const closeMapComposer = useMapNodeComposerStore((s) => s.close)
 
   const node =
     map && selectedNodeId
@@ -90,8 +95,14 @@ export default function FunctionMapNodeDetailSidebar({ onClose }: Props) {
       if (isTypingTarget(event.target)) return
       if (settingsOpen || hasOpenOverlay()) return
       if (liveGraphFocusTaskId || liveGraphFocusRunId) return
+      if (mapComposerOpen && !mapComposerCollapsed) {
+        event.preventDefault()
+        collapseMapComposer()
+        return
+      }
       if (selectedNodeId) {
         event.preventDefault()
+        closeMapComposer()
         clearSelection()
         return
       }
@@ -104,8 +115,12 @@ export default function FunctionMapNodeDetailSidebar({ onClose }: Props) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
     clearSelection,
+    closeMapComposer,
+    collapseMapComposer,
     liveGraphFocusRunId,
     liveGraphFocusTaskId,
+    mapComposerCollapsed,
+    mapComposerOpen,
     onClose,
     selectedNodeId,
     settingsOpen,

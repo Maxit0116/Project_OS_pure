@@ -55,6 +55,7 @@ export default function WorkbenchStageRail() {
     agentFlowOpen,
     spatialCaptureOpen,
     settingsOpen,
+    sessionsTabActive: centerTab === 'sessions',
   })
   const toggleBrowserOverlay = useChatSessionStore((s) => s.toggleBrowserOverlay)
   const toggleGithubGraph = useChatSessionStore((s) => s.toggleGithubGraph)

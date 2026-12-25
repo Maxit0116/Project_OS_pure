@@ -9,6 +9,11 @@ projectos/desktop/release/
 .env.local
 .DS_Store
 .projectos/
+.codegraph/
+.codegraph-*/
+projectos/desktop/codegraph-runtime-staging/
+projectos/.tmp-codegraph-runtime/
+projectos/.tmp-codegraph-runtime-*/
 # Nested git created by Team Mode sync for the sample workspace
 sample-graph-saas/.git/
 **/projectos-design/**/.*.projectos-*.tmp

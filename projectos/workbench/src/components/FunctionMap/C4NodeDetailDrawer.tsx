@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type {
   CodeFileUnderstandingEntry,
   FileEntry,
@@ -22,11 +22,6 @@ import { useMergedLiveOverlay } from './useMergedLiveOverlay'
 import { useI18n } from '../../i18n'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
-import { useComposePromptVoice } from '../ChatPanel/composer/useComposePromptVoice'
-import {
-  VoiceInputDock,
-  VoiceInputErrorBanner,
-} from '../ChatPanel/VoiceInputControls'
 import Button from '../ui/Button'
 import Chip from '../ui/Chip'
 import TabBar from '../ui/TabBar'
@@ -38,6 +33,7 @@ import {
   type ChangeRiskLevel,
 } from './codeFileUnderstanding'
 import { codeNodeDisplayTitle, codeNodeFilePath, isCodeElementNode } from './codeNodeInteraction'
+import CodeGraphFactsSection from './CodeGraphFactsSection'
 import NodeLiveActivityCard from './NodeLiveActivityCard'
 import NodeLiveChangeCard from './NodeLiveChangeCard'
 import { nodeDetailCopy } from './nodeCopy'
@@ -91,7 +87,7 @@ export default function C4NodeDetailDrawer({
   onClose,
   layout = 'overlay',
 }: Props) {
-  const { ts, locale } = useI18n()
+  const { ts } = useI18n()
   const client = useWorkbenchStore((s) => s.client)
   const project = useWorkbenchStore((s) => s.project)
   const executionOverlay = useMergedLiveOverlay(false)
@@ -103,8 +99,6 @@ export default function C4NodeDetailDrawer({
   const flowStatus = useWorkbenchStore((s) => s.flowStatus)
   const liveGraphPausedRunId = useWorkbenchStore((s) => s.liveGraphPausedRunId)
   const verificationCommandApproval = useWorkbenchStore((s) => s.verificationCommandApproval)
-  const addGraphContextFromNode = useWorkbenchStore((s) => s.addGraphContextFromNode)
-  const sendGraphInstructionFromNode = useWorkbenchStore((s) => s.sendGraphInstructionFromNode)
   const pauseAgentFromGraph = useWorkbenchStore((s) => s.pauseAgentFromGraph)
   const resumeAgentFromGraph = useWorkbenchStore((s) => s.resumeAgentFromGraph)
   const approveFromGraph = useWorkbenchStore((s) => s.approveFromGraph)
@@ -115,27 +109,9 @@ export default function C4NodeDetailDrawer({
   const [llmLoading, setLlmLoading] = useState(false)
   const [llmError, setLlmError] = useState<string | null>(null)
   const [tab, setTab] = useState<DetailTab>('inspect')
-  const [instruction, setInstruction] = useState('')
   const [completedStackExpanded, setCompletedStackExpanded] = useState(false)
   const [changesStackExpanded, setChangesStackExpanded] = useState(false)
   const [impactDepth, setImpactDepth] = useState<1 | 2>(1)
-  const instructionRef = useRef(instruction)
-  instructionRef.current = instruction
-  const nodeIdRef = useRef(node?.id)
-  nodeIdRef.current = node?.id
-
-  const composeVoice = useComposePromptVoice({
-    locale,
-    disabled: !node,
-    getText: () => instructionRef.current,
-    setText: setInstruction,
-    onSubmit: (text) => {
-      const nodeId = nodeIdRef.current
-      if (!nodeId || !text.trim()) return
-      sendGraphInstructionFromNode(nodeId, text)
-      setInstruction('')
-    },
-  })
 
   const isCodeNode = node ? isCodeElementNode(node) : false
   const filePath = node && isCodeNode ? codeNodeFilePath(node) : null
@@ -261,7 +237,6 @@ export default function C4NodeDetailDrawer({
   }, [executionOverlay?.verificationNarrative, verificationResult?.evidence])
 
   useEffect(() => {
-    setInstruction('')
     setCompletedStackExpanded(false)
     setChangesStackExpanded(false)
     setImpactDepth(1)
@@ -424,6 +399,10 @@ export default function C4NodeDetailDrawer({
                 <h3 className={styles.sectionTitle}>{ts('map.c4Detail.path')}</h3>
                 <p className={styles.pathBlock}>{understanding.filePath}</p>
               </section>
+            ) : null}
+
+            {understanding.isCodeNode && understanding.filePath ? (
+              <CodeGraphFactsSection path={understanding.filePath} />
             ) : null}
 
             <section className={styles.section}>
@@ -902,7 +881,8 @@ export default function C4NodeDetailDrawer({
         ) : null}
       </div>
 
-      <footer className={styles.controls} aria-label={ts('map.c4Detail.controlsLabel')}>
+      {needsApproval || flowStatus === 'running' || liveGraphPausedRunId ? (
+        <footer className={styles.controls} aria-label={ts('map.c4Detail.controlsLabel')}>
         {needsApproval ? (
           <div className={styles.approvalBanner} data-testid="live-graph-approval">
             <p className={styles.approvalTitle}>{ts('map.liveGraph.controlsApproval')}</p>
@@ -925,56 +905,9 @@ export default function C4NodeDetailDrawer({
           </div>
         ) : null}
 
-        <div className={styles.composer}>
-          {composeVoice.voice.state.error ? (
-            <VoiceInputErrorBanner
-              errorKey={composeVoice.voice.state.error}
-              onDismiss={composeVoice.voice.dismissError}
-              labels={composeVoice.voiceLabels}
-            />
-          ) : null}
-          <div className={styles.instructionWrap}>
-            <textarea
-              className={`tech-field ${styles.instructionInput}`}
-              rows={3}
-              value={instruction}
-              onChange={(event) => {
-                const value = event.target.value
-                setInstruction(value)
-                composeVoice.syncBaseFromExternalText(value)
-              }}
-              onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-                if (
-                  event.key === 'Escape' &&
-                  (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing)
-                ) {
-                  event.preventDefault()
-                  composeVoice.cancelVoice()
-                  return
-                }
-                if (
-                  (event.metaKey || event.ctrlKey) &&
-                  event.shiftKey &&
-                  event.code === 'Space'
-                ) {
-                  event.preventDefault()
-                  composeVoice.dockProps.onMicToggle()
-                }
-              }}
-              placeholder={ts('map.liveGraph.instructionPlaceholder')}
-              aria-label={ts('map.liveGraph.controlsInstruction')}
-            />
-            <VoiceInputDock {...composeVoice.dockProps} />
-          </div>
+        {flowStatus === 'running' || liveGraphPausedRunId ? (
           <div className={styles.composerActions}>
             <div className={styles.actionRow}>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => addGraphContextFromNode(node.id)}
-              >
-                {ts('map.liveGraph.addContext')}
-              </Button>
               {flowStatus === 'running' ? (
                 <Button
                   variant="secondary"
@@ -994,23 +927,10 @@ export default function C4NodeDetailDrawer({
                 </Button>
               ) : null}
             </div>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!instruction.trim()}
-              onClick={() => {
-                if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
-                  composeVoice.stopVoice()
-                }
-                sendGraphInstructionFromNode(node.id, instruction)
-                setInstruction('')
-              }}
-            >
-              {ts('map.liveGraph.sendInstruction')}
-            </Button>
           </div>
-        </div>
-      </footer>
+        ) : null}
+        </footer>
+      ) : null}
     </aside>
   )
 }

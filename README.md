@@ -13,7 +13,7 @@ Project OS is a graph-centered AI development environment. It connects product s
 - [Loops Graph · project workflow + task materials](docs/features/Loops-Graph-Project-Workflow-and-Materials-Dev-Plan.md) — project-bound runs and multi-type task inputs (authority plan)
 - [Loops Graph · Gmail connector](docs/features/Loops-Graph-Gmail-Connector-Dev-Plan.md) — read-only phase-1 + send/push boundaries (added 2026-11-10; not part of 5814430)
 - [Loops Graph · gaps closure](docs/features/Loops-Graph-Gaps-Closure-Dev-Plan.md) — control-flow / reliability master plan
-- [CodeGraph integration](docs/features/backend/CodeGraph-Integration-Dev-Plan.md) — draft plan for a read-only code knowledge graph behind code intelligence
+- [CodeGraph integration](docs/features/backend/CodeGraph-Integration-Dev-Plan.md) — read-only code knowledge graph behind code intelligence; Function Map stays the architecture view
 - [Bug register](bugs.md) — includes SSRF lessons for URL/material fetch policy
 
 ## Current branch

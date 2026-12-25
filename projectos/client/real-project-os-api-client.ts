@@ -419,6 +419,21 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.getFileContent(projectId, path);
   }
 
+  getCodeGraphStatus(projectId: string): Promise<import("../contracts/code-graph.js").CodeGraphStatus> {
+    return this.transport.getCodeGraphStatus(projectId);
+  }
+
+  getCodeGraphFileFacts(
+    projectId: string,
+    path: string,
+  ): Promise<import("../contracts/code-graph.js").CodeGraphFileFacts> {
+    return this.transport.getCodeGraphFileFacts(projectId, path);
+  }
+
+  rebuildCodeGraph(projectId: string): Promise<import("../contracts/code-graph.js").CodeGraphStatus> {
+    return this.transport.rebuildCodeGraph(projectId);
+  }
+
   getWorkspaceFileDataUrl(projectId: string, path: string): Promise<string> {
     return this.transport.getWorkspaceFileDataUrl(projectId, path);
   }

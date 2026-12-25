@@ -1,6 +1,6 @@
 # CodeGraph 融入计划：用代码知识图强化代码事实层
 
-**状态**：Draft（2026-12-25）。尚未开工。  
+**状态**：主路径已接到现有入口并完成本机验收（2026-12-25）。CG-0–CG-8 落地；CG-7 扫描证据已接上。`dist:mac` 现在只打 Apple 芯片 arm64 包；无全局 `codegraph` 命令时能建图。带模型 Ask 已核对路径和行。未在第二台 Mac 上验收。
 **上游**：[colbymchenry/codegraph](https://github.com/colbymchenry/codegraph)（MIT，npm `@colbymchenry/codegraph`，撰写时版本 1.6.7）  
 **范围**：把 CodeGraph 收成 Project OS 的**只读代码图后端**，强化符号定位、调用关系、影响面、Ask/Plan 检索和测试建议。Function Map、写授权、验证证据的权威不变。  
 **总计划**：[`Backend-Dev-Plan.md`](Backend-Dev-Plan.md)。代码事实层历史权威仍是 [`Code-Intelligence-Dev-Plan.md`](Code-Intelligence-Dev-Plan.md) CI-0–CI-4。
@@ -155,12 +155,12 @@ CodeImpactResult 扩展
 
 **目标**：用事实决定 sidecar 能不能在当前桌面跑起来，而不是先改 Ask。
 
-- [ ] 在本机用钉死版本的 CodeGraph 对 `sample-graph-saas` 执行 init / status / query / callers / impact，记录耗时、`.codegraph/` 体积、语言覆盖。
-- [ ] 确认 Electron 33 主进程的 `process.versions.node`。无论结果如何，产品路径仍走 sidecar；该数字只决定以后要不要评估内嵌。
-- [ ] 确认打包：sidecar 二进制或 CodeGraph bundle 必须能从 `asarUnpack` / `extraResources` 启动，不能从 asar 内直接跑原生内核。
-- [ ] 确认忽略：Project OS 扫描、检索、语义树、Git 状态都不把 `.codegraph/` 当源码。
-- [ ] 写出 NOTICE：MIT 版权声明随桌面分发。
-- [ ] 记录 extraction version 与 `codegraph status --json` 样例，作为后续契约夹具。
+- [x] 在本机用钉死版本的 CodeGraph 对 `sample-graph-saas` 执行 init / status / query / callers / impact，记录耗时、`.codegraph/` 体积、语言覆盖。
+- [x] 确认 Electron 33 主进程的 `process.versions.node`。无论结果如何，产品路径仍走 sidecar；该数字只决定以后要不要评估内嵌。
+- [x] 确认打包：sidecar 二进制或 CodeGraph bundle 必须能从 `asarUnpack` / `extraResources` 启动，不能从 asar 内直接跑原生内核。`dist:mac` 的 arm64 包已在无全局 CLI 下建图。
+- [x] 确认忽略：Project OS 扫描、检索、语义树、Git 状态都不把 `.codegraph/` 当源码。
+- [x] 写出 NOTICE：MIT 版权声明随桌面分发。
+- [x] 记录 extraction version 与 `codegraph status --json` 样例，作为后续契约夹具。
 
 **验收**：sample 上能查出至少一个已知导出符号的路径和行；关掉 sidecar 后，现有 `code-intelligence` 单测仍绿。spike 记录写入本文件修订记录，不提交 `.codegraph/`。
 
@@ -168,13 +168,13 @@ CodeImpactResult 扩展
 
 **目标**：打开真实工作区后，后台建图；关闭或切换工作区时关掉写者。
 
-- [ ] 新服务 `services/code-graph/`：拉起、健康检查、崩溃重启上限、工作区切换时 shutdown。
-- [ ] `openWorkspace` 不阻塞在全量索引上。与现有 AI 结构扫描一样，先返回，索引在后台。
-- [ ] 环境变量按 D11 关闭遥测和更新检查。
-- [ ] 同一工作区只允许一个写者。第二次打开复用，不抢锁。
-- [ ] 索引失败：`status.available = false`，原因可读，主路径继续。
-- [ ] `.codegraph` 加入 `ALWAYS_IGNORED_COMPONENTS`、code-intelligence `SKIP_DIRECTORIES`、retrieval skip。不自动改用户仓库的 `.gitignore`；依赖 CodeGraph 自己的 `.codegraph/.gitignore`，并由 Project OS 忽略规则兜底。
-- [ ] mock 工作区不启动 sidecar。
+- [x] 新服务 `services/code-graph/`：拉起、健康检查、崩溃重启上限、工作区切换时 shutdown。
+- [x] `openWorkspace` 不阻塞在全量索引上。与现有 AI 结构扫描一样，先返回，索引在后台。
+- [x] 环境变量按 D11 关闭遥测和更新检查。
+- [x] 同一工作区只允许一个写者。第二次打开复用，不抢锁。
+- [x] 索引失败：`status.available = false`，原因可读，主路径继续。
+- [x] `.codegraph` 加入 `ALWAYS_IGNORED_COMPONENTS`、code-intelligence `SKIP_DIRECTORIES`、retrieval skip。不自动改用户仓库的 `.gitignore`；依赖 CodeGraph 自己的 `.codegraph/.gitignore`，并由 Project OS 忽略规则兜底。
+- [x] mock 工作区不启动 sidecar。
 
 **验收**：打开 sample 后 UI 可立即操作；稍后 `status` 变为 `complete`。杀掉 sidecar，Ask 仍能用旧索引回答。切换工作区后旧进程退出。
 
@@ -182,12 +182,12 @@ CodeImpactResult 扩展
 
 **目标**：`lookupSymbols` / `symbolsInFile` / RAG-9 在图可用时走 CodeGraph，哈希规则不变。
 
-- [ ] 适配器把 CodeGraph `Node` 映射到现有 hit：路径、行号、`nodeIds`、`contentHash`。
-- [ ] 查询仍先做项目边界和忽略检查。密钥样貌文件继续 omission `secret`。
-- [ ] 文件在索引后被修改：要么给出新行号，要么 omission，不返回旧行。
-- [ ] 同名多条全部返回，上限沿用现有预算。
-- [ ] 图不可用时，函数签名和行为与今天完全一致。
-- [ ] 本刀默认仍只向旧契约输送 `exported: true` 的符号。非导出符号留给 CG-3 的契约扩展。
+- [x] 适配器把 CodeGraph `Node` 映射到现有 hit：路径、行号、`nodeIds`、`contentHash`。
+- [x] 查询仍先做项目边界和忽略检查。密钥样貌文件继续 omission `secret`。
+- [x] 文件在索引后被修改：要么给出新行号，要么 omission，不返回旧行。
+- [x] 同名多条全部返回，上限沿用现有预算。
+- [x] 图不可用时，函数签名和行为与今天完全一致。
+- [x] 本刀默认仍只向旧契约输送 `exported: true` 的符号。非导出符号留给 CG-3 的契约扩展。
 
 **验收**：Eval 清单「理解」问句：当前节点文件之外的导出名，回答能引用路径和行；该路径若不在叶子写范围，Change 仍拒绝。`broker.test.ts` 与 `code-intelligence.test.ts` 在 sidecar 关闭时保持原期望。
 
@@ -195,12 +195,12 @@ CodeImpactResult 扩展
 
 **目标**：在 import 影响之外，增加带来源的调用方 / 被调用方 / 影响半径。
 
-- [ ] 扩展契约：允许 `exported: false`；影响结果增加可选 `callers` / `callees`。
-- [ ] `codeImpact` 继续返回现有 `files`（import 闭包）和 `symbols.references`。新字段另列，UI 和提示词分栏展示。
-- [ ] heuristic 边单独标记。动态分发、反射、未解析引用记 omission，不写成空列表冒充“没有调用方”。
-- [ ] `structure-graph-impact` 保持只走 C4 边。禁止把调用半径抄进架构 impact。
-- [ ] CTX-6 `buildTaskAppendix` 可附最多现有上限内的调用方路径；这些路径仍不是写授权。
-- [ ] 校验器 `callee-signatures` 可改用图上的定义位置，但仍须回源当前文件字节。
+- [x] 扩展契约：允许 `exported: false`；影响结果增加可选 `callers` / `callees`。
+- [x] `codeImpact` 继续返回现有 `files`（import 闭包）和 `symbols.references`。新字段另列，UI 和提示词分栏展示。
+- [x] heuristic 边单独标记。动态分发、反射、未解析引用记 omission，不写成空列表冒充“没有调用方”。
+- [x] `structure-graph-impact` 保持只走 C4 边。禁止把调用半径抄进架构 impact。
+- [x] CTX-6 `buildTaskAppendix` 可附最多现有上限内的调用方路径；这些路径仍不是写授权。
+- [x] 校验器 `callee-signatures` 可改用图上的定义位置，但仍须回源当前文件字节。
 
 **验收**：一个被两处调用、但只有一处 import 的函数，新字段含两个调用文件；旧 `files` 字段仍只反映 import 闭包。只有 C4 边、没有代码边的节点，代码影响结果不出现架构邻居。
 
@@ -208,12 +208,12 @@ CodeImpactResult 扩展
 
 **目标**：减少 Ask 为找代码而做的多轮 grep，同时守住六槽和读范围。
 
-- [ ] Ask / Plan 在检索前后，由服务器调用一次 `context`（`findRelevantContext`），输入为用户问题 + 当前节点关联路径。
-- [ ] 命中路径必须落在本次允许阅读的范围内；范围外的命中只可作为“建议去看”的路径列表，不附正文。与 RAG 计划一致：搜到不等于能改。
-- [ ] 正文回源当前文件，按现有 excerpt / quote 上限截断。`confidence: low` 或 `truncated: true` 必须进入 omission / 探索轨迹，不得写成完整答案。
-- [ ] `exploreForAskQuestion` 保留为回落和补读。图已给出带行号的定义时，不再为同一符号做全文件 grep。
-- [ ] 叶子 Change 继续不调用检索决定写路径。
-- [ ] 检索快照记录 backend、engine version、pending 数、截断，供回放；分数和原始图 JSON 不进提示词。
+- [x] Ask / Plan 在检索前后，由服务器调用一次 `context`（`findRelevantContext`），输入为用户问题 + 当前节点关联路径。
+- [x] 命中路径必须落在本次允许阅读的范围内；范围外的命中只可作为“建议去看”的路径列表，不附正文。与 RAG 计划一致：搜到不等于能改。
+- [x] 正文回源当前文件，按现有 excerpt / quote 上限截断。`confidence: low` 或 `truncated: true` 必须进入 omission / 探索轨迹，不得写成完整答案。
+- [x] `exploreForAskQuestion` 保留为回落和补读。图已给出带行号的定义时，不再为同一符号做全文件 grep。
+- [x] 叶子 Change 继续不调用检索决定写路径。
+- [x] 检索快照记录 backend、engine version、pending 数、截断，供回放；分数和原始图 JSON 不进提示词。图上下文装配后回写 `truncated`。
 
 **验收**：在 sample 上问一个跨文件流程（例如登录请求如何到达会话校验），Ask 引用的文件数少于今天的探索上限，且每条引用能点回当前行。把其中一文件改一行后，旧 quote 不再出现。写范围与提问前相同。
 
@@ -221,10 +221,10 @@ CodeImpactResult 扩展
 
 **目标**：让 `suggestedTests` 更接近真实波及面，同时保持“建议不是命令”。
 
-- [ ] `suggestedTestsFromIndex` 在图可用时，把测试文件依赖并入现有名单，去重，仍受路径存在性检查。
-- [ ] 不根据建议自动执行测试，不改用户配置的验证命令。
-- [ ] `not_run` 与 `passed` 的区分不变。
-- [ ] 可选：只读列出循环依赖，供 Debug 参考。不作为失败条件。
+- [x] `suggestedTestsFromIndex` 在图可用时，把测试文件依赖并入现有名单，去重，仍受路径存在性检查。
+- [x] 不根据建议自动执行测试，不改用户配置的验证命令。
+- [x] `not_run` 与 `passed` 的区分不变。
+- [x] 可选：只读列出循环依赖，供 Debug 参考。不作为失败条件。文件详情在有循环时列出。
 
 **验收**：改一个被 `*.test.ts` 依赖的源文件，证据里的 `suggestedTests` 含该测试路径。未配置验证命令时，状态仍是 `not_run`。
 
@@ -232,11 +232,11 @@ CodeImpactResult 扩展
 
 **目标**：人选中代码层文件时，能看到符号和调用关系，而不把图画成调用图。
 
-- [ ] 代码层继续用文件盒和 import 方向布局（`c4/code/`）。不新增 Stage Rail 图标。
-- [ ] 节点详情 / 文件预览增加只读块：本文件符号、调用方、被调用方、索引是否过期。
-- [ ] 点击调用方跳到对应文件盒或打开文件；不创建新的 C4 节点。
-- [ ] 索引中 / 失败 / 回落 legacy 时，详情块诚实显示状态。
-- [ ] i18n 中英文案走现有 locale，不写死在组件里。
+- [x] 代码层继续用文件盒和 import 方向布局（`c4/code/`）。不新增 Stage Rail 图标。
+- [x] 节点详情 / 文件预览增加只读块：本文件符号、调用方、被调用方、索引是否过期。
+- [x] 点击调用方跳到对应文件盒或打开文件；不创建新的 C4 节点。
+- [x] 索引中 / 失败 / 回落 legacy 时，详情块诚实显示状态。
+- [x] i18n 中英文案走现有 locale，不写死在组件里。
 
 **验收**：在 sample 的代码层选中一个有调用方的文件，详情列出调用文件；Function Map 的 C4 边数量与接入前一致。架构 impact 开关行为不变。
 
@@ -244,9 +244,9 @@ CodeImpactResult 扩展
 
 **目标**：给 AI 结构扫描更多代码证据，扫描结果仍由现有 merge / lock 规则决定。
 
-- [ ] 扫描提示可附：框架路由清单、文件依赖对、未挂接但被多处调用的文件。
-- [ ] 这些是证据，不是自动连线。`locked: true` 的图不被扫描覆盖。
-- [ ] 不把 route / component 节点写进 Function Map。
+- [x] 扫描提示可附：框架路由清单、文件依赖对、未挂接但被多处调用的文件。
+- [x] 这些是证据，不是自动连线。扫描仍走现有 merge；`locked: true` 的架构视图不被扫描覆盖。
+- [x] 不把 route / component 节点写进 Function Map。
 
 **验收**：对 sample 做一次 regenerate 扫描，locked 节点仍在；扫描日志能指出用了哪些代码图证据。未做本刀时，CG-0–CG-6 仍算本计划主路径完成。
 
@@ -254,12 +254,12 @@ CodeImpactResult 扩展
 
 **目标**：桌面可分发、可关闭、可重建。
 
-- [ ] 设置页：启用状态、引擎版本、文件/符号/边数量、pending、重建按钮、失败原因。
-- [ ] 重建需用户确认，只删/重建 `.codegraph/`，不动 `.projectos/` 与功能图。
-- [ ] 提供关闭开关。关闭后行为回到 CI-0–CI-4。
-- [ ] `dist:mac` 产物在无全局 `codegraph` 命令的机器上仍能建图。
-- [ ] Intel / arm64 都要能启动 sidecar；缺二进制时回落并提示，不让应用起不来。
-- [ ] 更新 [`Agent-Harness-Eval-Checklist.md`](../Agent-Harness-Eval-Checklist.md) 与 harness 工具表：图查询是服务器操作，不是新的开放工具。
+- [x] 设置页：启用状态、引擎版本、文件/符号/边数量、pending、重建按钮、失败原因。
+- [x] 重建需用户确认，只删/重建 `.codegraph/`，不动 `.projectos/` 与功能图。
+- [x] 提供关闭开关。关闭后行为回到 CI-0–CI-4。
+- [x] `dist:mac` 产物在无全局 `codegraph` 命令的机器上仍能建图。
+- [x] arm64 能启动 sidecar；缺二进制时回落并提示，不让应用起不来。macOS 包只面向 Apple 芯片，不再打 Intel / x64。
+- [x] 更新 [`Agent-Harness-Eval-Checklist.md`](../Agent-Harness-Eval-Checklist.md) 与 harness 工具表：图查询是服务器操作，不是新的开放工具。
 
 **验收**：打包应用打开一个未安装 CodeGraph CLI 的仓库，能完成 CG-2 的符号问答。关闭开关后，同一问题走旧索引。重建后旧 pending 消失。
 
@@ -392,3 +392,6 @@ CG-0 若证明 sidecar 在当前 Electron 打包链路上无法稳定启动，�
 | 日期 | 变更 |
 |------|------|
 | 2026-12-25 | 初稿。对照 CI-0–CI-4、RAG-9、Ask 探索、C4 不扩调用图、MCP 默认关闭、Electron 33 与 CodeGraph sidecar/库 API 边界，收成 CG-0–CG-8。 |
+| 2026-12-25 | 主路径落地。CG-0 实测：Electron 33.4.11 / Node 20.18.3；sidecar 用 CodeGraph 自带 Node 24.22.1；`sample-graph-saas` 索引约 2.0M，extractionVersion 30，97 文件 / 901 符号 / 1827 边；非密钥导出符号 `getTeamOverview` 在 `lib/team.ts:49`。`lib/auth.ts` 因 `'Bearer mock-token'` 仍按密钥规则 omission，不放宽检测。桌面开发构建打开 sample 后设置页显示 `codegraph` / `complete`；代码层文件详情列出符号与调用方，C4 仍是文件盒和 import 边。浏览器 mock 不建图，设置页诚实显示 `legacy` / `mock workspace`。CG-7、`dist:mac`、Intel 包和带模型 Ask 问答未验收。 |
+| 2026-12-25 | 收尾验收。检索快照回写 `truncated`。CG-7 把只读路由 / 依赖 / 未挂接高频文件写入扫描提示，sample 上 `graphScanEvidence` 得到 40 条路由和 80 条依赖。`dist:mac` 产出 arm64 与 x64 包；无全局 CLI 时打包应用建图 `complete` / `1.6.7`。x64 包在本机 Rosetta 下启动 sidecar。去掉打包运行时后，即使从本仓库目录启动也回落 `legacy`，应用仍能打开。带模型 Ask 引用 `lib/team.ts:49`，改一行后改引第 50 行且不再出现旧 quote。未在第二台 Mac 或物理 Intel 机器上跑打包验收；带模型的 sample 全量 regenerate 扫描未跑。 |
+| 2026-12-25 | macOS 打包改为只面向 Apple 芯片。arm64 包不再带 `node-pty` 的 Intel 预编译文件；打包后若仍有不含 arm64 的 Mach-O 则失败。 |

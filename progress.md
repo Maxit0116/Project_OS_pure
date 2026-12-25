@@ -1,5 +1,20 @@
 # Progress
 
+## 2026-12-25 - CodeGraph read-only backend
+
+- **Asked:** Implement [`docs/features/backend/CodeGraph-Integration-Dev-Plan.md`](docs/features/backend/CodeGraph-Integration-Dev-Plan.md) against the locked product split: Function Map stays the architecture view; CodeGraph deepens symbol lookup, callers/callees, impact, Ask/Plan retrieval, and test suggestions. Graph hits stay read-only and never enter `allowedWritePaths`. Do not open Route ②, RAG-5, or `codegraph install`.
+- **Landed:** `services/code-graph/` sidecar (bundled Node 24.22.1), adapter hash revalidation, `lookupSymbols` / impact overlay / Ask-Plan bounded context / suggested tests, Settings → Code graph, Function Map file facts. Mock workspaces do not start a sidecar. Missing runtime falls back to `.projectos/code-intelligence/`.
+- **CG-0 facts:** Electron 33.4.11 ships Node 20.18.3, so the product path stays sidecar. Sample index ~2.0M, extractionVersion 30, 97 files / 901 nodes / 1827 edges. Live lookup uses non-secret `getTeamOverview` at `lib/team.ts:49`. `lib/auth.ts` remains omitted because it contains a mock bearer token.
+- **Verified:** adapter/hash/code-intelligence/broker unit tests; live sidecar lookup; LocalApi open of a sample copy; desktop development build Settings `codegraph` / `complete` and file-detail callers; browser mock Settings `legacy` / `mock workspace`. Packaged `dist:mac` arm64 and Rosetta x64 apps index a sample copy with no global `codegraph` CLI (`complete` / `1.6.7`, 97 / 901 / 1827). Removing the packaged runtime falls back to `legacy` and the app still opens. Model-backed Ask cited `lib/team.ts:49`, then line 50 after a one-line edit. CG-7 scan evidence listed 40 routes and 80 file-dependency pairs on the sample.
+- **Not done:** second-Mac packaged acceptance; model-backed sample regenerate scan.
+
+## 2026-12-25 - Apple silicon only macOS package
+
+- **Asked:** Ship Project OS for Apple silicon only, and stop the macOS warning that the app contains a component incompatible with a future macOS release.
+- **Cause:** The arm64 app still packed unused Intel `node-pty` prebuilds (`darwin-x64/pty.node` and `spawn-helper`). macOS 26.4+ flags those files even if they are never loaded.
+- **Landed:** `dist:mac` builds only arm64. Packaging drops non-arm64 `node-pty` prebuilds and fails if any Mach-O in the `.app` has no arm64 slice.
+- **Verified:** rebuilt `release/mac-arm64/Project OS.app` has 27 Mach-O files and 0 Intel-only files; `node-pty` keeps only `darwin-arm64`. The packaged arm64 app still opens.
+
 ## 2026-12-22 - Wave 3D: Graph CI expansion, Electron E2E scaffold, project-memory sync
 
 - **Asked:** Expand Graph CI (#24), add Playwright Electron E2E scaffold for four core flows (#25), and sync `feature-list.md` / `progress.md` / `bugs.md` to `graph` tip `d4b823c` (#26). Stay out of parallel Wave 3A–3C runtime trees (`services/`, `workbench/src/`, `desktop/src/`, `contracts/`).

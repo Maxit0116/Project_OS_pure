@@ -22,6 +22,7 @@ From `projectos/`: `npm run test:unit --` on the files below → **15 files / 85
 | Audit (SEC) | `services/harness/audit.test.ts` |
 | Verification evidence (V) | `services/verification-evidence.test.ts` |
 | Code intelligence (CI) | `services/code-intelligence/code-intelligence.test.ts` |
+| CodeGraph adapter (sidecar off in default unit runs) | `services/code-graph/adapter.test.ts`, `services/code-graph/hash.test.ts` |
 | Retrieval + eval (RAG) | `services/retrieval/broker.test.ts`, `retrieval-eval.test.ts` |
 | Git status (T-1) | `services/git-context-service.test.ts` |
 
@@ -130,6 +131,19 @@ From [`Loops-Graph-Agent-Wiring-Dev-Plan.md`](./Loops-Graph-Agent-Wiring-Dev-Pla
 - [ ] Community / Disabled MCP badges on satellites + Inspector wiring summary; wiring never auto-enables MCP or writes `permissions.json`.
 - [ ] Deleting an Agent / provides edge cascades orphan config satellites.
 - [ ] Compile/Run still uses existing Orchestrator + Workforce light inject (no second runtime).
+
+## CodeGraph（只读代码图）
+
+From [`backend/CodeGraph-Integration-Dev-Plan.md`](backend/CodeGraph-Integration-Dev-Plan.md). Graph lookup is a **server** operation, like `grep_workspace`. It is not a new open model tool. Route ② stays closed.
+
+- [x] Desktop sample open is not blocked on indexing; Settings → Code graph later shows backend `codegraph`, index `complete`, engine `1.6.7`.
+- [x] Selecting a code-layer file shows read-only symbols / callers / callees. Function Map stays file boxes and import edges.
+- [x] Browser mock does not start a sidecar; Settings reports `legacy` / `mock workspace`.
+- [x] Ask cites path + line for a symbol outside the current node file; write scope unchanged. Live sample Ask cited `lib/team.ts` and the current line. Graph hits stay read-only.
+- [x] After editing a cited file, the old quote does not return.
+- [x] Toggle CodeGraph off, or sidecar failure: legacy symbol lookup still answers.
+- [x] Packaged `dist:mac` indexes a repo with no global `codegraph` CLI.
+- [x] Verification with no commands remains `not_run`; `suggestedTests` is only a list.
 
 ## DEFERRED (do not regress by “finishing”)
 

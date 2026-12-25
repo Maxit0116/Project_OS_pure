@@ -34,6 +34,13 @@ import { containsHighConfidenceSecret } from "../high-confidence-secret-patterns
 import { DefaultWorkspaceIgnorePolicy } from "../local-context-assembler.js";
 import type { ModelProfile } from "../../contracts/settings.js";
 import type { ResolvedResponseLanguage } from "../agent-language-policy.js";
+import { isCodeGraphDirectoryName } from "../code-graph/ignore.js";
+import {
+  graphImpactOverlay,
+  graphLookupSymbols,
+  graphSuggestedTests,
+  graphSymbolsInFile,
+} from "../code-graph/adapter.js";
 import { extractDeclaredSymbols } from "./extract-declarations.js";
 import { extractExportedSymbols } from "./extract-exports.js";
 import { buildCodeImpact } from "./impact.js";
@@ -55,6 +62,7 @@ const SKIP_DIRECTORIES = new Set([
   "coverage",
   ".git",
   ".projectos",
+  ".codegraph",
 ]);
 
 /** Same extensions the retrieval broker refuses to read. */
@@ -204,6 +212,12 @@ export function suggestedTestsFromIndex(input: {
       if (!found.includes(test.path)) found.push(test.path);
     }
   }
+  for (const path of graphSuggestedTests({
+    workspaceRoot: input.workspaceRoot,
+    plannedPaths: input.plannedPaths,
+  })) {
+    if (!found.includes(path)) found.push(path);
+  }
   return found;
 }
 
@@ -217,6 +231,14 @@ export function lookupSymbols(input: {
   if (!input.name) return { symbols: [], omissions: [] };
   const prefix = normalizePrefix(input.pathPrefix);
   if (input.pathPrefix && !prefix) return { symbols: [], omissions: [] };
+  const graph = graphLookupSymbols({
+    workspaceRoot: input.workspaceRoot,
+    name: input.name,
+    ...(prefix ? { pathPrefix: prefix } : {}),
+    ...(input.nodeIdsByPath ? { nodeIdsByPath: input.nodeIdsByPath } : {}),
+    exportedOnly: true,
+  });
+  if (graph && graph.symbols.length > 0) return graph;
   const synced = syncCodeIntelligence(input);
   const paths = synced.symbols.files
     .filter((file) => file.symbols.some((symbol) => symbol.name === input.name))
@@ -246,6 +268,13 @@ export function symbolsInFile(input: {
 }): CodeSymbolQueryResult {
   const path = normalizePrefix(input.path);
   if (!path) return { symbols: [], omissions: [] };
+  const graph = graphSymbolsInFile({
+    workspaceRoot: input.workspaceRoot,
+    path,
+    ...(input.nodeIdsByPath ? { nodeIdsByPath: input.nodeIdsByPath } : {}),
+    exportedOnly: true,
+  });
+  if (graph && graph.symbols.length > 0) return graph;
   const synced = syncCodeIntelligence(input);
   const secret = synced.inventory.omissions.find(
     (item) => item.path === path && item.reason === "secret",
@@ -304,7 +333,7 @@ export function codeImpact(input: {
   nodeIdsByPath?: ReadonlyMap<string, readonly string[]>;
 }) {
   const synced = syncCodeIntelligence(input);
-  return buildCodeImpact({
+  const impact = buildCodeImpact({
     workspaceRoot: input.workspaceRoot,
     path: input.path,
     inventory: synced.inventory,
@@ -312,6 +341,19 @@ export function codeImpact(input: {
     ...(input.symbolName ? { symbolName: input.symbolName } : {}),
     ...(input.nodeIdsByPath ? { nodeIdsByPath: input.nodeIdsByPath } : {}),
   });
+  const overlay = graphImpactOverlay({
+    workspaceRoot: input.workspaceRoot,
+    path: input.path,
+    ...(input.symbolName ? { symbolName: input.symbolName } : {}),
+    ...(input.nodeIdsByPath ? { nodeIdsByPath: input.nodeIdsByPath } : {}),
+  });
+  if (!overlay) return impact;
+  return {
+    ...impact,
+    ...(overlay.callers ? { callers: overlay.callers } : {}),
+    ...(overlay.callees ? { callees: overlay.callees } : {}),
+    ...(overlay.impactFiles ? { impactFiles: overlay.impactFiles } : {}),
+  };
 }
 
 export async function refreshStaleCodeFileUnderstandings(input: {
@@ -437,7 +479,7 @@ function discoverFiles(workspaceRoot: string): { files: DiskFile[]; truncated: b
         truncated = true;
         return;
       }
-      if (SKIP_DIRECTORIES.has(entry.name)) continue;
+      if (SKIP_DIRECTORIES.has(entry.name) || isCodeGraphDirectoryName(entry.name)) continue;
       const absolute = join(directory, entry.name);
       let stat;
       try {

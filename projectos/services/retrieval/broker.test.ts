@@ -8,6 +8,7 @@ import type { LoadedProjectOSWorkspace } from "../../persistence/workspace-store
 import { appendRetrievalChangeFeed, indexedChunkIds } from "./code-index.js";
 import {
   renderRetrievalFence,
+  applyCodeGraphContextToRetrievalSummary,
   retrieve,
   retrieveForUtterance,
   writePathsIgnoringSnapshot,
@@ -366,5 +367,14 @@ describe("retrieval broker", () => {
     );
     expect(denied.snapshot.searched).toBe(false);
     expect(denied.snapshot.hits).toEqual([]);
+  });
+
+  it("records graph-context truncation on the retrieval summary", () => {
+    const loaded = workspace();
+    const outcome = retrieveForUtterance(loaded, "InvoiceTotal", "ask");
+    expect(outcome.summary.codeGraph?.truncated).toBe(false);
+    const marked = applyCodeGraphContextToRetrievalSummary(outcome.summary, { truncated: true });
+    expect(marked.codeGraph?.truncated).toBe(true);
+    expect(marked.codeGraph?.backend).toBe(outcome.summary.codeGraph?.backend);
   });
 });

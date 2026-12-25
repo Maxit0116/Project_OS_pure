@@ -54,6 +54,10 @@ Dev resolves `sample-graph-saas/` at repo root. Packaged builds bundle it under 
 
 Override: `PROJECTOS_SAMPLE_WORKSPACE=/path/to/workspace`.
 
+## CodeGraph runtime
+
+Desktop builds stage the CodeGraph sidecar runtime for Apple silicon (`darwin-arm64`). `npm run dist:mac` ships only the arm64 app. The packaged app copies that runtime to `Contents/Resources/codegraph-runtime`. A packaged app uses that bundle only; if it is missing, symbol lookup falls back to `.projectos/code-intelligence/` and the window still opens. The sidecar is read-only and does not replace the Function Map. Packaging also drops unused Intel `node-pty` prebuilds and fails if any Mach-O file in the `.app` has no arm64 slice.
+
 ## Native modules
 
 `node-pty` must match the Electron ABI. After upgrading Electron:

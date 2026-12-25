@@ -7,6 +7,7 @@ import {
   readCodeFileUnderstandingState,
   symbolsInFile,
 } from "./code-intelligence/index.js";
+import { graphCallersForFile } from "./code-graph/adapter.js";
 
 const SYMBOL_INDEX = join(".projectos", "code-intelligence", "symbols.json");
 const MAX_SYMBOLS = 4;
@@ -60,7 +61,12 @@ export function buildTaskAppendix(input: {
     }
     for (const test of impact.tests) pushPath(tests, test.path);
   }
-  const paths = [...referrers, ...tests].slice(0, MAX_PATHS);
+  const callers = graphCallersForFile({
+    workspaceRoot: input.workspaceRoot,
+    path: input.path,
+    limit: MAX_PATHS,
+  });
+  const paths = [...referrers, ...callers, ...tests].slice(0, MAX_PATHS);
   if (paths.length === 0) {
     return { markdown: "", paths: [], omissions: [] };
   }
@@ -82,6 +88,9 @@ export function buildTaskAppendix(input: {
   const lines = ["## Task appendix (read-only, not a write grant)"];
   if (referrers.length > 0) {
     lines.push("Direct referrers:", ...referrers.map((path) => `- ${path}`));
+  }
+  if (callers.length > 0) {
+    lines.push("Callers:", ...callers.map((path) => `- ${path}`));
   }
   if (tests.length > 0) {
     lines.push("Related tests:", ...tests.map((path) => `- ${path}`));

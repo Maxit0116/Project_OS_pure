@@ -31,6 +31,7 @@ import { registerLabDesktop } from './registerLabDesktop.js'
 import { startSpatialPinBridge, stopSpatialPinBridge } from './spatialPinBridge.js'
 import { registerAutoUpdaterIpc } from './registerAutoUpdaterIpc.js'
 import { registerCrashDiagnosticsIpc } from './registerCrashDiagnosticsIpc.js'
+import { stopAllCodeGraphWorkspaces } from '../../../services/code-graph/lifecycle.js'
 
 loadDesktopEnvFiles()
 // Must run before ready / any Chromium persistence so FileSecretStore and
@@ -114,6 +115,7 @@ app.on('before-quit', (event) => {
   unregisterSpatialPinOverlayShortcuts()
   stopSpatialPinBridge()
   stopTrackpadContactMonitor()
+  stopAllCodeGraphWorkspaces()
   quitCoordinator.handleBeforeQuit(event)
 })
 }

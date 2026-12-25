@@ -18,7 +18,7 @@
 | Memory | [`Agent-Memory-Dev-Plan.md`](../Agent-Memory-Dev-Plan.md) MEM-0–MEM-6 | 点名文件且核验哈希冲突的 `project` 笔记不注入。任务进度不属于记忆 |
 | RAG | [`RAG-Dev-Plan.md`](../RAG-Dev-Plan.md) RAG-0–RAG-4、RAG-6–RAG-10 | `symbol` 走 `lookupSymbols` 并回源当前行。检索评估分数不进提示词。**RAG-5 向量仍关** |
 | Code Intelligence | [`Code-Intelligence-Dev-Plan.md`](Code-Intelligence-Dev-Plan.md) CI-0–CI-4 | TS/JS 导出符号、引用影响、描述过期与刷新。不并入 C4 |
-| CodeGraph 融入 | [`CodeGraph-Integration-Dev-Plan.md`](CodeGraph-Integration-Dev-Plan.md) CG-0–CG-8 | Draft（2026-12-25）。只读代码图后端；不替换 Function Map，不打开 Route ② / RAG-5 |
+| CodeGraph 融入 | [`CodeGraph-Integration-Dev-Plan.md`](CodeGraph-Integration-Dev-Plan.md) CG-0–CG-8 | 只读代码图后端已接到现有入口（2026-12-25）。不替换 Function Map，不打开 Route ② / RAG-5。本机已核打包 arm64 / Rosetta x64、缺运行时回落，以及带模型 Ask 的路径和行。第二台 Mac 与物理 Intel 机器未验收 |
 | Tools | [`Tools-Integrations-Dev-Plan.md`](Tools-Integrations-Dev-Plan.md) T-0–T-3 | `ToolResult` 信封；Git 只读 status；写仍只走事务 |
 | Sandbox | [`Sandbox-Runtime-Dev-Plan.md`](Sandbox-Runtime-Dev-Plan.md) SB-0–SB-2 | 并发上限、进程组清理、保护路径监视。仍 `softOnly`，无 OS 隔离 |
 | Planning | [`Planning-Orchestration-Dev-Plan.md`](Planning-Orchestration-Dev-Plan.md) P-0–P-3 | Implement 附着叶子 Run；verify 只认证据；失败才沿 feedback 再开一轮 |
@@ -110,3 +110,5 @@ Policy、六槽、记忆、词法检索、C4、叶子流水线
 | 2026-10-26 | Revised to NH-0–NH-8 after user clarification: both plug-in modes, global discovery, budgets/checkpoints/decisions, explicit graph placement and real cross-block evaluation. No implementation started. |
 | 2026-10-26 | 新增 Hierarchical Agent Protocol 计划入口（§0 表）；默认人工门改为「意图确认」（agent-requirements §2.3）；澄清 §3 多 Agent 条目。 |
 | 2026-12-25 | 增加 CodeGraph 融入计划入口。该计划仍是 Draft，不改变「C4 不扩成调用图」和 CI-0–CI-4 的既有边界。 |
+| 2026-12-25 | CodeGraph 主路径接到现有符号/影响/Ask/Plan/设置入口。Function Map 仍是架构视图；图命中只读。打包与带模型问答未验收。 |
+| 2026-12-25 | CodeGraph 本机验收补齐：`dist:mac` 双架构包、缺运行时回落、扫描证据、带模型 Ask 路径/行。第二台 Mac 与物理 Intel 机器仍未跑。 |

@@ -516,6 +516,17 @@ import { ProjectOSError } from "../errors.js";
 import { assignFileToNode } from "./file-owner-assignment.js";
 import { buildVerificationEvidence } from "./verification-evidence.js";
 import { suggestedTestsFromIndex } from "./code-intelligence/index.js";
+import { graphContextMarkdown, graphFileFacts } from "./code-graph/adapter.js";
+import {
+  getCodeGraphSessionStatus,
+  hookCodeGraphProcessExit,
+  rebuildCodeGraphWorkspace,
+  setCodeGraphWorkspaceEnabled,
+  shouldAutoStartCodeGraph,
+  startCodeGraphWorkspace,
+  stopCodeGraphWorkspace,
+} from "./code-graph/lifecycle.js";
+import { emptyCodeGraphStatus } from "../contracts/code-graph.js";
 import { reconcileInterruptedAgentRuns } from "./harness/interrupted-runs.js";
 import {
   loadPersistedAgentRun,
@@ -559,8 +570,11 @@ import {
 } from "./code-file-understanding-store.js";
 import { GroundedAnswerService } from "./grounded-answer-service.js";
 import { PlanService, buildPromptFromPlan } from "./plan-service.js";
-import { exploreForAskQuestion } from "./ask-exploration-service.js";
-import { retrieveForUtterance } from "./retrieval/broker.js";
+import {
+  exploreForAskQuestion,
+  resolveExplorationAllowList,
+} from "./ask-exploration-service.js";
+import { applyCodeGraphContextToRetrievalSummary, retrieveForUtterance } from "./retrieval/broker.js";
 import {
   compileMirabaseContext,
   hashRetrievalFence,
@@ -1578,6 +1592,20 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           scanMode: "regenerate",
         });
       }
+    }
+
+    if (
+      !workspace.workspaceRoot.startsWith("mock://") &&
+      shouldAutoStartCodeGraph()
+    ) {
+      hookCodeGraphProcessExit();
+      const enabled = workspace.settings.codeGraph?.enabled !== false;
+      queueMicrotask(() => {
+        startCodeGraphWorkspace({
+          workspaceRoot: workspace.workspaceRoot,
+          enabled,
+        });
+      });
     }
 
     // project.json keeps a portable relative root ("."); the client needs the
@@ -2744,6 +2772,50 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     }
   }
 
+  async getCodeGraphStatus(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    if (workspace.workspaceRoot.startsWith("mock://")) {
+      return emptyCodeGraphStatus("mock workspace");
+    }
+    const enabled = workspace.settings.codeGraph?.enabled !== false;
+    if (!enabled) {
+      return { ...emptyCodeGraphStatus("disabled"), enabled: false };
+    }
+    return getCodeGraphSessionStatus(workspace.workspaceRoot);
+  }
+
+  async getCodeGraphFileFacts(projectId: string, path: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const facts = graphFileFacts({
+      workspaceRoot: workspace.workspaceRoot,
+      path,
+      nodeIdsByPath: new Map(
+        workspace.graph.fileIndex.map((entry) => [entry.path, entry.nodeIds]),
+      ),
+    });
+    if (facts) return facts;
+    return {
+      path,
+      status: await this.getCodeGraphStatus(projectId),
+      stale: false,
+      symbols: [],
+      callers: [],
+      callees: [],
+      omissions: [],
+    };
+  }
+
+  async rebuildCodeGraph(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    if (workspace.workspaceRoot.startsWith("mock://")) {
+      return emptyCodeGraphStatus("mock workspace");
+    }
+    if (workspace.settings.codeGraph?.enabled === false) {
+      return { ...emptyCodeGraphStatus("disabled"), enabled: false };
+    }
+    return rebuildCodeGraphWorkspace(workspace.workspaceRoot);
+  }
+
   async getWorkspaceFileDataUrl(projectId: string, path: string): Promise<string> {
     const workspace = this.requireLoadedWorkspace(projectId);
     if (!path) {
@@ -3422,11 +3494,21 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       retrieval.summary.contentHash,
       askAbort.signal,
     );
+    const askCodeGraph = graphContextMarkdown({
+      workspaceRoot: workspace.workspaceRoot,
+      question: parsedRequest.question,
+      allowedReadPaths: resolveExplorationAllowList(
+        workspace,
+        localContext.allowedReadPaths,
+      ),
+    });
+    const askTrace = explorationTraceWithGraphContext(exploration?.trace ?? null, askCodeGraph);
     const supplementalMarkdown = [
       largeFileNote ?? "",
       augmented.supplementalMarkdown,
       sessionContext,
       exploration?.supplementalMarkdown ?? "",
+      askCodeGraph?.markdown ?? "",
       askGraphDiscovery,
       retrievalForAsk.fence,
     ]
@@ -3529,8 +3611,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         ? { diagramProposals: result.diagramProposals }
         : {}),
       ...(memoryTurn.notice ? { memoryWrite: memoryTurn.notice } : {}),
-      ...(exploration ? { explorationTrace: exploration.trace } : {}),
-      ...(retrieval.summary.searched ? { retrievalSummary: retrieval.summary } : {}),
+      ...(askTrace ? { explorationTrace: askTrace } : {}),
+      ...(retrieval.summary.searched
+        ? { retrievalSummary: applyCodeGraphContextToRetrievalSummary(retrieval.summary, askCodeGraph) }
+        : {}),
       responseLanguage: {
         tag: responseLanguage.tag,
         source: responseLanguage.source,
@@ -4511,6 +4595,14 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         "Model request cancelled",
       );
     }
+    const planCodeGraph = graphContextMarkdown({
+      workspaceRoot: workspace.workspaceRoot,
+      question: parsedRequest.objective,
+      allowedReadPaths: resolveExplorationAllowList(
+        workspace,
+        localContext.allowedReadPaths,
+      ),
+    });
     const created = await this.planService.createPlan({
       projectId: parsedRequest.projectId,
       scope: resolvedScope,
@@ -4529,6 +4621,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         augmented.supplementalMarkdown,
         planSession.markdown,
         planExploration.supplementalMarkdown,
+        planCodeGraph?.markdown ?? "",
         planGraphDiscovery,
         planRetrieval.fence,
       ]
@@ -4546,11 +4639,13 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           }
         : {}),
     });
+    const planTrace = explorationTraceWithGraphContext(
+      planExploration.trace.rounds.length > 0 ? planExploration.trace : null,
+      planCodeGraph,
+    );
     const plan = ImplementationPlanSchema.parse({
       ...created,
-      ...(planExploration.trace.rounds.length > 0
-        ? { explorationTrace: planExploration.trace }
-        : {}),
+      ...(planTrace ? { explorationTrace: planTrace } : {}),
       contextAssembly: planAssembly.assembly,
     });
     // Proposals are a one-shot hand-off to the host; never store them or they would be re-delivered.
@@ -13276,6 +13371,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     this.structureScanProgress.clearProject(projectId);
     this.structureScanInflight.delete(projectId);
     this.orchestrator.clearProjectRuns(projectId);
+    const closing = this.workspacesByProjectId.get(projectId);
+    if (closing && !closing.workspaceRoot.startsWith("mock://")) {
+      stopCodeGraphWorkspace(closing.workspaceRoot);
+    }
   }
 
   async getSettings(projectId: string): Promise<ProjectOSSettings> {
@@ -13294,6 +13393,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       updated,
     );
     workspace.settings = persisted;
+    if (!workspace.workspaceRoot.startsWith("mock://") && patch.codeGraph) {
+      setCodeGraphWorkspaceEnabled(
+        workspace.workspaceRoot,
+        persisted.codeGraph?.enabled !== false,
+      );
+    }
     return cloneJson(persisted);
   }
 
@@ -19511,6 +19616,42 @@ function writeMapAsset(
     );
   }
   writeFileSync(absolute, bytes, { flag: "wx" });
+}
+
+function explorationTraceWithGraphContext(
+  trace: {
+    queriedSymbols: string[];
+    hits: Array<{ path: string; line: number; preview: string }>;
+    readPaths: string[];
+    reads?: Array<{ path: string; startLine: number; endLine: number; excerpt: string; truncated: boolean }>;
+    rounds: Array<{
+      index: number;
+      symbols: string[];
+      hits: Array<{ path: string; line: number; preview: string }>;
+      reads: Array<{ path: string; startLine: number; endLine: number; excerpt: string; truncated: boolean }>;
+    }>;
+    truncated: boolean;
+    roundsUsed: number;
+    maxRounds: number;
+    matchingFileCount?: number;
+    unreadMatchingPaths?: string[];
+  } | null,
+  graphContext: { truncated: boolean; lowConfidence: boolean } | null,
+) {
+  const flagged = Boolean(graphContext?.truncated || graphContext?.lowConfidence);
+  if (!trace && !flagged) return null;
+  if (!trace) {
+    return {
+      queriedSymbols: [],
+      hits: [],
+      readPaths: [],
+      rounds: [],
+      truncated: true,
+      roundsUsed: 0,
+      maxRounds: 0,
+    };
+  }
+  return flagged ? { ...trace, truncated: true } : trace;
 }
 
 function deleteMapAsset(workspace: LoadedProjectOSWorkspace, assetPath: string): void {

@@ -43,6 +43,7 @@ describe('WorkbenchStageRail', () => {
     expect(isStageRailOverlayArmed({})).toBe(false)
     expect(isStageRailOverlayArmed({ browserOverlayOpen: true })).toBe(true)
     expect(isStageRailOverlayArmed({ settingsOpen: true })).toBe(true)
+    expect(isStageRailOverlayArmed({ sessionsTabActive: true })).toBe(true)
     expect(
       isStageRailOverlayArmed({
         browserOverlayOpen: false,

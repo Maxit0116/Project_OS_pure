@@ -12,7 +12,7 @@
 
 **对标一句话**：架构图回答系统由什么组成；代码索引回答文件、符号和影响面。两者用路径、内容哈希和节点 id 关联。
 
-**后续**：调用图、跨文件调用半径、Ask 图上下文见 [`CodeGraph-Integration-Dev-Plan.md`](CodeGraph-Integration-Dev-Plan.md)。该计划不重开 CI-0–CI-4，也不把符号写进 C4。
+**后续**：调用图、跨文件调用半径、Ask 图上下文见 [`CodeGraph-Integration-Dev-Plan.md`](CodeGraph-Integration-Dev-Plan.md)。该计划不重开 CI-0–CI-4，也不把符号写进 C4。图不可用时仍走本文件的 JSON 索引。
 
 ## 0. 现状（2026-10-20）
 

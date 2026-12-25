@@ -168,6 +168,10 @@ import SessionTidyReviewSheet from './SessionTidyReviewSheet'
 import { useSessionSweepStore } from '../../state/sessionSweepStore'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
+import SessionGraphSampleToolbar from './sample/SessionGraphSampleToolbar'
+import { sessionGraphSampleLayoutKey } from './sample/sessionGraphSampleData'
+import { useSessionGraphSampleStore } from './sample/sessionGraphSampleStore'
+import { fitSessionGraphSampleViewport } from './sample/sessionGraphSampleViewport'
 import styles from './SessionGraphOverlay.module.css'
 
 const TASK_ICON = {
@@ -247,6 +251,11 @@ export default function SessionGraphOverlay() {
   const openTidyReview = useSessionSweepStore((s) => s.openTidyReview)
   const openPromptHistory = useSessionSweepStore((s) => s.openPromptHistory)
   const { ts } = useI18n()
+  const sampleEnabled = useSessionGraphSampleStore((s) => s.enabled)
+  const sampleSeedEpoch = useSessionGraphSampleStore((s) => s.seedEpoch)
+  const sampleScenario = useSessionGraphSampleStore((s) => s.scenario)
+  const layoutProjectId =
+    sampleEnabled && projectId ? sessionGraphSampleLayoutKey(projectId) : projectId
   const [nodeContextMenu, setNodeContextMenu] = useState<SessionNodeContextMenuState | null>(
     null,
   )
@@ -312,6 +321,8 @@ export default function SessionGraphOverlay() {
   canvasLayoutRef.current = canvasLayout
   const viewportRef = useRef(viewport)
   viewportRef.current = viewport
+  const canvasSurfaceRef = useRef<HTMLDivElement | null>(null)
+  const sampleCameraLockRef = useRef(false)
   const headsRef = useRef(heads)
   headsRef.current = heads
 
@@ -432,31 +443,93 @@ export default function SessionGraphOverlay() {
   useEffect(() => subscribeSessionsWorkingRailHost(setSessionsRailHost), [])
 
   useEffect(() => {
-    if (!projectId) {
+    if (!layoutProjectId) {
       setRailLayout(emptySessionGraphRailLayout())
       setCanvasLayout(emptySessionGraphCanvasLayout())
       return
     }
-    setRailLayout(loadSessionGraphRailLayout(projectId, heads))
-    setCanvasLayout(loadSessionGraphCanvasLayout(projectId))
-    // Only re-load when project changes; heads migration uses current heads once.
+    setRailLayout(loadSessionGraphRailLayout(layoutProjectId, heads))
+    setCanvasLayout(loadSessionGraphCanvasLayout(layoutProjectId))
+    setPreferredGraphId(null)
+    sampleCameraLockRef.current = sampleEnabled
+    // Reload when the project or sample seed changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId])
+  }, [layoutProjectId, sampleSeedEpoch])
+
+  useLayoutEffect(() => {
+    if (!sampleEnabled || !open || !layout || !canvasSurfaceRef.current) return
+    if (!sampleCameraLockRef.current) return
+    const rect = canvasSurfaceRef.current.getBoundingClientRect()
+    const nodeIds = [
+      ...model.nodes.map((node) => node.id),
+      ...(workspaceCanvas?.workspaces.map((node) => node.id) ?? []),
+      ...(workspaceCanvas?.stubs.map((stub) => stub.id) ?? []),
+    ]
+    if (nodeIds.length === 0) return
+    setViewport(
+      fitSessionGraphSampleViewport({
+        layout,
+        canvasWidth: rect.width,
+        canvasHeight: rect.height,
+        nodeIds,
+        edges: [
+          ...model.edges,
+          ...(workspaceCanvas?.workspaceLinks.map((link) => ({
+            source: link.fromWorkspaceId,
+            target: link.toWorkspaceId,
+          })) ?? []),
+        ],
+      }),
+    )
+  }, [
+    layout,
+    model.edges,
+    model.nodes,
+    open,
+    sampleEnabled,
+    sampleScenario,
+    sampleSeedEpoch,
+    workspaceCanvas,
+  ])
+
+  useEffect(() => {
+    if (!sampleEnabled || !open) return undefined
+    const el = canvasSurfaceRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(() => {
+      if (!sampleCameraLockRef.current || !layoutRef.current) return
+      const rect = el.getBoundingClientRect()
+      const currentLayout = layoutRef.current
+      const nodeIds = Object.keys(currentLayout.positions)
+      if (nodeIds.length === 0) return
+      setViewport(
+        fitSessionGraphSampleViewport({
+          layout: currentLayout,
+          canvasWidth: rect.width,
+          canvasHeight: rect.height,
+          nodeIds,
+          edges: model.edges,
+        }),
+      )
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [model.edges, open, sampleEnabled, sampleSeedEpoch])
 
   const persistRail = useCallback(
     (next: SessionGraphRailLayout) => {
       setRailLayout(next)
-      if (projectId) saveSessionGraphRailLayout(projectId, next)
+      if (layoutProjectId) saveSessionGraphRailLayout(layoutProjectId, next)
     },
-    [projectId],
+    [layoutProjectId],
   )
 
   const persistCanvas = useCallback(
     (next: SessionGraphCanvasLayout) => {
       setCanvasLayout(next)
-      if (projectId) saveSessionGraphCanvasLayout(projectId, next)
+      if (layoutProjectId) saveSessionGraphCanvasLayout(layoutProjectId, next)
     },
-    [projectId],
+    [layoutProjectId],
   )
 
   const placeForkedChildOnCanvas = useCallback(
@@ -1204,6 +1277,7 @@ export default function SessionGraphOverlay() {
   // tab switches. `open` still gates Escape and layout work above.
   const onWheel = (event: WheelEvent<HTMLDivElement>) => {
     event.preventDefault()
+    sampleCameraLockRef.current = false
     const nextScale = Math.min(1.8, Math.max(0.45, viewport.scale * (event.deltaY > 0 ? 0.92 : 1.08)))
     setViewport((current) => ({ ...current, scale: nextScale }))
   }
@@ -1383,8 +1457,14 @@ export default function SessionGraphOverlay() {
                 : ts('chat.sessionGraph.title')}
             </h2>
           </GraphOverlayHeaderTitle>
+          {import.meta.env.DEV && sampleEnabled ? (
+            <div className={headerStyles.trailing}>
+              <SessionGraphSampleToolbar />
+            </div>
+          ) : null}
         </header>
         <div
+          ref={canvasSurfaceRef}
           className={`${styles.canvas} ${dragging || nodeCanvasDrag?.mode === 'position' ? styles.canvasDragging : ''} ${
             sessionDrag?.target?.kind === 'canvas' ? styles.canvasDropTarget : ''
           }`}
@@ -1419,6 +1499,7 @@ export default function SessionGraphOverlay() {
               canvasPannedRef.current = true
             }
             if (!canvasPannedRef.current) return
+            sampleCameraLockRef.current = false
             setViewport((current) => ({
               ...current,
               x: drag.x + dx,

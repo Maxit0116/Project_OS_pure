@@ -53,12 +53,12 @@ describe('resolveMapNodeDoubleClickAction', () => {
     ).toBe('drill-in')
   })
 
-  it('opens node agent when there is no child layer', () => {
+  it('keeps the node composer when there is no child layer', () => {
     expect(
       resolveMapNodeDoubleClickAction({
         isCodeFileNode: false,
         canDrill: false,
       }),
-    ).toBe('open-node-agent')
+    ).toBe('focus-node-composer')
   })
 })

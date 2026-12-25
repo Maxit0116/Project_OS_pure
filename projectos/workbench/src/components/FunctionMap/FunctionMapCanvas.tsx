@@ -111,6 +111,8 @@ import styles from './FunctionMap.module.css'
 import FunctionMapContextMenu, {
   type FunctionMapContextMenuState,
 } from './FunctionMapContextMenu'
+import FunctionMapNodeComposer from './FunctionMapNodeComposer'
+import { useMapNodeComposerStore } from '../../state/mapNodeComposerStore'
 import MapArtifactHeaderContextMenu, {
   type MapArtifactHeaderContextMenuState,
 } from './MapArtifactHeaderContextMenu'
@@ -1097,8 +1099,11 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   const teamSnapshot = useWorkbenchStore((s) => s.teamSnapshot)
   const resolvedTheme = useWorkbenchStore((s) => s.resolvedTheme)
   const openNodeAgentChat = useWorkbenchStore((s) => s.openNodeAgentChat)
-  const openGlobalAgentChat = useWorkbenchStore((s) => s.openGlobalAgentChat)
   const openFileAgentChat = useWorkbenchStore((s) => s.openFileAgentChat)
+  const setLeftPanelOpen = useWorkbenchStore((s) => s.setLeftPanelOpen)
+  const clearSelection = useWorkbenchStore((s) => s.clearSelection)
+  const openMapNodeComposer = useMapNodeComposerStore((s) => s.openForNode)
+  const closeMapNodeComposer = useMapNodeComposerStore((s) => s.close)
   const { ts, messages } = useI18n()
   const simpleMap = useWorkbenchStore((s) => s.mapDetail) === 'simple'
   const [contextMenu, setContextMenu] = useState<FunctionMapContextMenuState | null>(null)
@@ -4242,6 +4247,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         if (pendingClickRef.current) clearTimeout(pendingClickRef.current)
         setSelectedWorkGroupId(node.id)
         selectArtifact(null)
+        closeMapNodeComposer()
         return
       }
       if (!isArchitectureFlowNodeType(node.type)) {
@@ -4250,6 +4256,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
           typeof node.data?.artifactId === 'string' ? node.data.artifactId : node.id
         setSelectedWorkGroupId(null)
         selectArtifact(artifactId)
+        closeMapNodeComposer()
         return
       }
       // Single-click selects (opens detail drawer). Double-click opens Code / Diff
@@ -4258,9 +4265,11 @@ function FunctionMapCanvasInner({ bleed }: Props) {
       pendingClickRef.current = setTimeout(() => {
         pendingClickRef.current = null
         void onSelectNode(node.id)
+        setLeftPanelOpen(true)
+        openMapNodeComposer(node.id)
       }, 280)
     },
-    [onSelectNode, selectArtifact],
+    [closeMapNodeComposer, onSelectNode, openMapNodeComposer, selectArtifact, setLeftPanelOpen],
   )
 
   const handleNodeMouseEnter = useCallback(
@@ -4347,17 +4356,21 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         handleNodeMouseLeave()
         selectArtifact(null)
         setSelectedWorkGroupId(null)
-        openGlobalAgentChat()
+        closeMapNodeComposer()
+        clearSelection()
+        setLeftPanelOpen(false)
         setContextMenu(null)
         setHeaderContextMenu(null)
       }, 280)
     },
     [
       cancelPendingPaneClick,
+      clearSelection,
+      closeMapNodeComposer,
       navigateUpFromBlank,
       handleNodeMouseLeave,
       selectArtifact,
-      openGlobalAgentChat,
+      setLeftPanelOpen,
     ],
   )
 
@@ -4444,6 +4457,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         canDrill: canDrillIntoNode(node.id),
       })
       if (action === 'open-code-file' && codeTarget) {
+        closeMapNodeComposer()
         if (onSelectFile) {
           void openCodeNodeInEditor(codeTarget, {
             selectFile: onSelectFile,
@@ -4455,22 +4469,27 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         return
       }
       if (action === 'drill-in') {
+        closeMapNodeComposer()
         drillIntoNode(node.id)
         setHoverPreview(null)
         return
       }
-      void openNodeAgentChat(node.id)
+      void onSelectNode(node.id)
+      setLeftPanelOpen(true)
+      openMapNodeComposer(node.id)
       setHoverPreview(null)
     },
     [
       canDrillIntoNode,
+      closeMapNodeComposer,
       drillIntoNode,
       graphNodes,
       nodes,
       onSelectFile,
       onSelectNode,
-      openNodeAgentChat,
+      openMapNodeComposer,
       setHoverPreview,
+      setLeftPanelOpen,
     ],
   )
 
@@ -4517,6 +4536,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
       >
         <Controls showInteractive={false} fitViewOptions={fitOptions} />
         <MapSnapGuides guides={snapGuides} />
+        <FunctionMapNodeComposer />
       </ReactFlow>
       <FunctionMapContextMenu
         menu={contextMenu}

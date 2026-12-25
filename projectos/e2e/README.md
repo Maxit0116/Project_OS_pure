@@ -28,7 +28,6 @@ npm run build
 # Unpacked / packaged paths after dist:
 #   npm run dist:mac
 #   → release/mac-arm64/Project OS.app/Contents/MacOS/Project OS
-#   → release/mac/Project OS.app/Contents/MacOS/Project OS   (x64)
 ```
 
 For a **dev** electron-vite binary, point `PROJECTOS_ELECTRON_APP` at the Electron executable used by `npm run preview` / `dev` (platform-specific under `node_modules/electron/dist/…`) **and** pass the compiled main entry the same way your local preview does. Prefer a packaged app for stable E2E.

@@ -597,6 +597,21 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("getFileContent", projectId, path);
   }
 
+  getCodeGraphStatus(projectId: string): Promise<import("../../contracts/code-graph.js").CodeGraphStatus> {
+    return this.invoke("getCodeGraphStatus", projectId);
+  }
+
+  getCodeGraphFileFacts(
+    projectId: string,
+    path: string,
+  ): Promise<import("../../contracts/code-graph.js").CodeGraphFileFacts> {
+    return this.invoke("getCodeGraphFileFacts", projectId, path);
+  }
+
+  rebuildCodeGraph(projectId: string): Promise<import("../../contracts/code-graph.js").CodeGraphStatus> {
+    return this.invoke("rebuildCodeGraph", projectId);
+  }
+
   getWorkspaceFileDataUrl(projectId: string, path: string): Promise<string> {
     return this.invoke("getWorkspaceFileDataUrl", projectId, path);
   }

@@ -20,6 +20,7 @@ import {
 } from "../../contracts/retrieval.js";
 import type { LoadedProjectOSWorkspace } from "../../persistence/workspace-store.js";
 import { lookupSymbols } from "../code-intelligence/index.js";
+import { getCodeGraphSessionStatus } from "../code-graph/lifecycle.js";
 import { AgentMemoryStore } from "../harness/memory.js";
 import { containsHighConfidenceSecret } from "../high-confidence-secret-patterns.js";
 import { DefaultWorkspaceIgnorePolicy } from "../local-context-assembler.js";
@@ -40,6 +41,7 @@ const SKIP_DIRECTORIES = new Set([
   "coverage",
   ".git",
   ".projectos",
+  ".codegraph",
 ]);
 
 const SENSITIVE_EXTENSIONS = new Set([
@@ -243,7 +245,7 @@ export function retrieveForUtterance(
       options,
     );
   }
-  return mergeOutcomes(workspace.project.projectId, caller, outcomes);
+  return mergeOutcomes(workspace, caller, outcomes);
 }
 
 export function renderRetrievalFence(snapshot: RetrievalSnapshot): string {
@@ -559,6 +561,7 @@ function finish(
     corpora: [...new Set(snapshot.hits.map((hit) => hit.corpus))],
     omissions: snapshot.omissions,
     includesComposedGraph: snapshot.hits.some((hit) => hit.corpus === "composed_graph"),
+    codeGraph: retrievalCodeGraphSummary(workspace.workspaceRoot),
   };
   return {
     snapshot,
@@ -568,7 +571,7 @@ function finish(
 }
 
 function mergeOutcomes(
-  projectId: string,
+  workspace: LoadedProjectOSWorkspace,
   caller: RetrievalCaller,
   outcomes: RetrievalOutcome[],
 ): RetrievalOutcome {
@@ -587,7 +590,6 @@ function mergeOutcomes(
       hits.push(hit);
     }
   }
-  const workspace = { project: { projectId } } as LoadedProjectOSWorkspace;
   return finish(workspace, caller, "lexical", searched, hits, omissions);
 }
 
@@ -606,7 +608,7 @@ function listProjectFiles(root: string): { paths: string[]; truncated: number } 
         truncated += 1;
         return;
       }
-      if (SKIP_DIRECTORIES.has(entry.name)) continue;
+      if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith(".codegraph")) continue;
       const absolute = join(directory, entry.name);
       let stat;
       try {
@@ -675,6 +677,31 @@ function extractSymbols(utterance: string): string[] {
 
 function graphRevision(nodeId: string, neighbors: readonly string[]): string {
   return `sha256:${sha256(JSON.stringify({ nodeId, neighbors: [...neighbors] }))}`;
+}
+
+function retrievalCodeGraphSummary(workspaceRoot: string | undefined): NonNullable<RetrievalSummary["codeGraph"]> {
+  const status = getCodeGraphSessionStatus(workspaceRoot ?? "");
+  return {
+    backend: status.backend,
+    engineVersion: status.engineVersion,
+    pendingCount: status.pendingPaths.length,
+    truncated: false,
+  };
+}
+
+/** Graph context is assembled after retrieval. Record truncation on the replay summary. */
+export function applyCodeGraphContextToRetrievalSummary(
+  summary: RetrievalSummary,
+  context: { truncated?: boolean; lowConfidence?: boolean } | null | undefined,
+): RetrievalSummary {
+  if (!summary.codeGraph) return summary;
+  return {
+    ...summary,
+    codeGraph: {
+      ...summary.codeGraph,
+      truncated: Boolean(context?.truncated),
+    },
+  };
 }
 
 function sha256(value: string | Buffer): string {

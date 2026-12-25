@@ -1,0 +1,180 @@
+.toolbar {
+  z-index: 32;
+}
+
+.shell {
+  width: min(520px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-radius: 8px;
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  color: var(--tech-text-primary);
+  --tech-bg-muted: var(--tech-float-inset);
+  overflow: visible;
+}
+
+.shell:focus-within {
+  box-shadow: var(--tech-float-shadow-focus);
+}
+
+.scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 0;
+}
+
+.scopeText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.scopeTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scopeMeta {
+  font-size: 11px;
+  color: var(--tech-text-muted);
+  line-height: 1.3;
+}
+
+.scopeActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.iconBtn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.iconBtn:hover {
+  background: var(--tech-float-inset);
+  color: var(--tech-text-primary);
+}
+
+.body {
+  position: relative;
+}
+
+.input {
+  display: block;
+  width: 100%;
+  resize: none;
+  box-sizing: border-box;
+  min-height: 52px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 8px 12px 6px;
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+  font-family: inherit;
+  color: var(--tech-text-primary);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.input::placeholder {
+  color: var(--tech-text-muted);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 8px;
+}
+
+.leftCluster,
+.rightCluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.leftCluster {
+  flex: 1;
+}
+
+.strip {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px;
+}
+
+.stripMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stripMain:hover {
+  background: var(--tech-float-inset);
+}
+
+.stripTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.stripStatus {
+  font-size: 11px;
+  color: var(--tech-text-muted);
+}
+
+.stripPreview {
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-secondary);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.stripActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell {
+    transition: none;
+  }
+}

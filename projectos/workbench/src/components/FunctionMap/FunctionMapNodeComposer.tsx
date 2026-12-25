@@ -1,0 +1,492 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { NodeToolbar, Position } from '@xyflow/react'
+import { MessageSquare, X } from 'lucide-react'
+import type { AgentDefinition, ComposerDraft } from '@contracts/index'
+import { useI18n } from '../../i18n'
+import {
+  mapNodeComposerDraft,
+  useMapNodeComposerStore,
+} from '../../state/mapNodeComposerStore'
+import { useWorkbenchStore, type ChatMode } from '../../state/workbenchStore'
+import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
+import AttachmentChips from '../ChatPanel/composer/AttachmentChips'
+import ComposerModeSwitch from '../ChatPanel/composer/ComposerModeSwitch'
+import ComposerModelThinkingMenu from '../ChatPanel/composer/ComposerModelThinkingMenu'
+import ComposerSendStopButton from '../ChatPanel/composer/ComposerSendStopButton'
+import ComposerTriggerMenu from '../ChatPanel/composer/ComposerTriggerMenu'
+import { handleComposerReactKeyDown } from '../ChatPanel/composer/composerKeyboard'
+import {
+  appendAttachment,
+  detectComposerTrigger,
+  removeAttachment,
+  removeTriggerToken,
+  setComposerText,
+} from '../ChatPanel/composer/composerTokens'
+import {
+  attachmentFromMenuItem,
+  useComposerContextItems,
+} from '../ChatPanel/composer/useComposerContextItems'
+import { useComposePromptVoice } from '../ChatPanel/composer/useComposePromptVoice'
+import {
+  VoiceInputDock,
+  VoiceInputErrorBanner,
+} from '../ChatPanel/VoiceInputControls'
+import Button from '../ui/Button'
+import { useFunctionMap } from './FunctionMapContext'
+import { codeNodeDisplayTitle, isCodeElementNode } from './codeNodeInteraction'
+import styles from './FunctionMapNodeComposer.module.css'
+
+function previewText(content: string, limit = 180): string {
+  const compact = content.replace(/\s+/g, ' ').trim()
+  if (compact.length <= limit) return compact
+  return `${compact.slice(0, limit).trimEnd()}…`
+}
+
+export default function FunctionMapNodeComposer() {
+  const { ts } = useI18n()
+  const map = useFunctionMap()
+  const open = useMapNodeComposerStore((s) => s.open)
+  const collapsed = useMapNodeComposerStore((s) => s.collapsed)
+  const nodeId = useMapNodeComposerStore((s) => s.nodeId)
+  const drafts = useMapNodeComposerStore((s) => s.drafts)
+  const sending = useMapNodeComposerStore((s) => s.sending)
+  const previewFromIndex = useMapNodeComposerStore((s) => s.previewFromIndex)
+  const setDraft = useMapNodeComposerStore((s) => s.setDraft)
+  const send = useMapNodeComposerStore((s) => s.send)
+  const close = useMapNodeComposerStore((s) => s.close)
+  const collapse = useMapNodeComposerStore((s) => s.collapse)
+  const expand = useMapNodeComposerStore((s) => s.expand)
+  const openSessionInChat = useMapNodeComposerStore((s) => s.openSessionInChat)
+
+  const chatMode = useWorkbenchStore((s) => s.chatMode)
+  const setChatMode = useWorkbenchStore((s) => s.setChatMode)
+  const settings = useWorkbenchStore((s) => s.settings)
+  const selectedModelProfileId = useWorkbenchStore((s) => s.selectedModelProfileId)
+  const selectChatModel = useWorkbenchStore((s) => s.selectChatModel)
+  const setThinkingDepth = useWorkbenchStore((s) => s.setThinkingDepth)
+  const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
+  const modelSelectionPending = useWorkbenchStore((s) => s.modelSelectionPending)
+  const executorOptions = useWorkbenchStore((s) => s.executorOptions)
+  const selectedRuntimeId = useWorkbenchStore((s) => s.selectedRuntimeId)
+  const selectRuntimeExecutor = useWorkbenchStore((s) => s.selectRuntimeExecutor)
+  const client = useWorkbenchStore((s) => s.client)
+  const project = useWorkbenchStore((s) => s.project)
+  const activeAgentDefinitionId = useWorkbenchStore((s) => s.activeAgentDefinitionId)
+  const activeAgentDisplayName = useWorkbenchStore((s) => s.activeAgentDisplayName)
+  const setActiveAgentDefinitionId = useWorkbenchStore((s) => s.setActiveAgentDefinitionId)
+  const composerPin = useWorkbenchStore((s) => s.composerPin)
+  const setComposerPin = useWorkbenchStore((s) => s.setComposerPin)
+  const flowStatus = useWorkbenchStore((s) => s.flowStatus)
+  const refineLoading = useWorkbenchStore((s) => s.refineLoading)
+  const stopAgentRun = useWorkbenchStore((s) => s.stopAgentRun)
+  const messages = useWorkbenchStore((s) => s.messages)
+  const pendingIntent = useWorkbenchStore((s) => s.pendingIntent)
+  const pendingRoutingConfirm = useWorkbenchStore((s) => s.pendingRoutingConfirm)
+  const pendingPlan = useWorkbenchStore((s) => s.pendingPlan)
+  const approveRequestIntent = useWorkbenchStore((s) => s.approveRequestIntent)
+  const verificationCommandApproval = useWorkbenchStore((s) => s.verificationCommandApproval)
+  const approveFromGraph = useWorkbenchStore((s) => s.approveFromGraph)
+  const rejectFromGraph = useWorkbenchStore((s) => s.rejectFromGraph)
+  const locale = useWorkbenchStore((s) => s.locale)
+
+  const node =
+    nodeId
+      ? map.nodes.find((candidate) => candidate.id === nodeId) ??
+        map.graphNodes.find((candidate) => candidate.id === nodeId) ??
+        null
+      : null
+
+  const draft = mapNodeComposerDraft(drafts, nodeId)
+  const textareaRef = useAutoResizeTextarea(draft.text, 168, chatMode)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const [trigger, setTrigger] = useState<ReturnType<typeof detectComposerTrigger>>(null)
+  const [workforceAgents, setWorkforceAgents] = useState<AgentDefinition[]>([])
+  const [agentsLoading, setAgentsLoading] = useState(false)
+  const [agentsLoaded, setAgentsLoaded] = useState(false)
+
+  const menuItems = useComposerContextItems({
+    triggerKind: trigger?.kind ?? null,
+    query: trigger?.query ?? '',
+  })
+
+  const updateDraft = useCallback(
+    (next: ComposerDraft) => {
+      if (!nodeId) return
+      setDraft(nodeId, next)
+    },
+    [nodeId, setDraft],
+  )
+
+  const composeVoice = useComposePromptVoice({
+    locale,
+    disabled: !open || collapsed,
+    getText: () => draftRef.current.text,
+    setText: (text) => updateDraft(setComposerText(draftRef.current, text)),
+    onSubmit: () => {
+      void send()
+    },
+  })
+
+  useEffect(() => {
+    if (!open || collapsed) return
+    const frame = requestAnimationFrame(() => textareaRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [collapsed, nodeId, open, textareaRef])
+
+  useEffect(() => {
+    setActiveIndex(0)
+  }, [menuItems.length, trigger?.query])
+
+  const syncTrigger = useCallback(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+    const next = detectComposerTrigger(textarea.value, textarea.selectionStart)
+    setTrigger(next)
+    setMenuOpen(Boolean(next))
+  }, [textareaRef])
+
+  const handleSelect = (item: (typeof menuItems)[number]) => {
+    const result = attachmentFromMenuItem(item)
+    let nextDraft = trigger
+      ? { ...draft, text: removeTriggerToken(draft.text, trigger) }
+      : draft
+    if (result.mode) void setChatMode(result.mode)
+    if (result.invokedSkillId) {
+      nextDraft = { ...nextDraft, invokedSkillId: result.invokedSkillId }
+    }
+    if (result.attachment) {
+      nextDraft = appendAttachment(nextDraft, result.attachment)
+    }
+    updateDraft(nextDraft)
+    setMenuOpen(false)
+    setTrigger(null)
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }
+
+  const running = flowStatus === 'running' || refineLoading || sending
+  const lastAssistant = useMemo(() => {
+    for (let index = messages.length - 1; index >= previewFromIndex; index -= 1) {
+      const message = messages[index]
+      if (message?.role === 'assistant' && message.content.trim()) return message.content
+    }
+    return ''
+  }, [messages, previewFromIndex])
+
+  const canApproveIntent = Boolean(
+    pendingIntent &&
+      pendingIntent.status === 'draft' &&
+      pendingIntent.questions.length === 0,
+  )
+  const needsRunApproval = verificationCommandApproval?.status === 'approval_required'
+
+  const title = node
+    ? isCodeElementNode(node)
+      ? codeNodeDisplayTitle(node)
+      : node.name
+    : nodeId ?? ''
+  const meta = node
+    ? [node.level, node.elementType].filter(Boolean).join(' · ')
+    : ''
+
+  const loadWorkforceAgents = () => {
+    if (!client?.listWorkforceAgents || !project || agentsLoaded || agentsLoading) return
+    setAgentsLoading(true)
+    void client
+      .listWorkforceAgents({ projectId: project.projectId })
+      .then((result) => {
+        setWorkforceAgents(result.agents)
+        setAgentsLoaded(true)
+      })
+      .catch(() => {
+        setWorkforceAgents([])
+        setAgentsLoaded(true)
+      })
+      .finally(() => {
+        setAgentsLoading(false)
+      })
+  }
+
+  if (!open || !nodeId || !node) return null
+
+  const statusLabel = sending || refineLoading
+    ? ts('map.nodeComposer.statusPreparing')
+    : flowStatus === 'running'
+      ? ts('map.nodeComposer.statusRunning')
+      : pendingIntent || pendingRoutingConfirm || pendingPlan?.status === 'needs_clarification'
+        ? ts('map.nodeComposer.statusNeedsConfirm')
+        : ts('map.nodeComposer.statusReady')
+
+  return (
+    <NodeToolbar
+      nodeId={nodeId}
+      isVisible={open}
+      position={Position.Bottom}
+      offset={12}
+      className={styles.toolbar}
+    >
+      <div
+        className={`${styles.shell} nodrag nopan nowheel`}
+        data-testid="function-map-node-composer"
+        onMouseDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {collapsed ? (
+          <div className={styles.strip}>
+            <button
+              type="button"
+              className={`${styles.stripMain} tech-focus`}
+              onClick={() => expand()}
+            >
+              <span className={styles.stripTitle}>{title}</span>
+              <span className={styles.stripStatus}>{statusLabel}</span>
+              {lastAssistant && !running ? (
+                <span className={styles.stripPreview}>{previewText(lastAssistant)}</span>
+              ) : pendingIntent ? (
+                <span className={styles.stripPreview}>{previewText(pendingIntent.goal)}</span>
+              ) : null}
+            </button>
+            <div className={styles.stripActions}>
+              {needsRunApproval ? (
+                <>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => void approveFromGraph()}
+                  >
+                    {ts('map.liveGraph.approve')}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => rejectFromGraph()}
+                  >
+                    {ts('map.liveGraph.reject')}
+                  </Button>
+                </>
+              ) : null}
+              {canApproveIntent ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void approveRequestIntent()}
+                >
+                  {ts('intent.approve')}
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => void openSessionInChat()}
+              >
+                {ts('map.nodeComposer.openInChat')}
+              </Button>
+              {running ? (
+                <ComposerSendStopButton
+                  stopVisible
+                  onStop={() => void stopAgentRun()}
+                />
+              ) : null}
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className={styles.scope}>
+              <div className={styles.scopeText}>
+                <span className={styles.scopeTitle}>{title}</span>
+                {meta ? <span className={styles.scopeMeta}>{meta}</span> : null}
+              </div>
+              <div className={styles.scopeActions}>
+                <button
+                  type="button"
+                  className={`${styles.iconBtn} tech-focus`}
+                  onClick={() => void openSessionInChat()}
+                  aria-label={ts('map.nodeComposer.openInChat')}
+                  title={ts('map.nodeComposer.openInChat')}
+                >
+                  <MessageSquare size={15} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className={`${styles.iconBtn} tech-focus`}
+                  onClick={() => close()}
+                  aria-label={ts('common.close')}
+                  title={ts('common.close')}
+                >
+                  <X size={15} aria-hidden />
+                </button>
+              </div>
+            </div>
+            {composeVoice.voice.state.error ? (
+              <VoiceInputErrorBanner
+                errorKey={composeVoice.voice.state.error}
+                onDismiss={composeVoice.voice.dismissError}
+                labels={composeVoice.voiceLabels}
+              />
+            ) : null}
+            <AttachmentChips
+              attachments={draft.attachments}
+              invokedSkillLabel={draft.invokedSkillId}
+              onRemove={(attachmentId) =>
+                updateDraft(removeAttachment(draft, attachmentId))
+              }
+              onClearSkill={() =>
+                updateDraft({ ...draft, invokedSkillId: undefined })
+              }
+            />
+            <div className={styles.body}>
+              <ComposerTriggerMenu
+                open={menuOpen}
+                items={menuItems}
+                activeIndex={activeIndex}
+                onSelect={handleSelect}
+                onClose={() => {
+                  setMenuOpen(false)
+                  setTrigger(null)
+                }}
+                emptyLabel={ts('composer.empty')}
+              />
+              <textarea
+                ref={textareaRef}
+                className={styles.input}
+                value={draft.text}
+                rows={2}
+                placeholder={ts('map.nodeComposer.placeholder', { name: title })}
+                aria-label={ts('map.nodeComposer.inputLabel', { name: title })}
+                onChange={(event) => {
+                  const next = setComposerText(draft, event.target.value)
+                  updateDraft(next)
+                  composeVoice.syncBaseFromExternalText(event.target.value)
+                  requestAnimationFrame(syncTrigger)
+                }}
+                onKeyDown={(event) => {
+                  if (menuOpen && menuItems.length > 0) {
+                    if (event.key === 'ArrowDown') {
+                      event.preventDefault()
+                      setActiveIndex((index) => (index + 1) % menuItems.length)
+                      return
+                    }
+                    if (event.key === 'ArrowUp') {
+                      event.preventDefault()
+                      setActiveIndex((index) => (index - 1 + menuItems.length) % menuItems.length)
+                      return
+                    }
+                    if (event.key === 'Enter' || event.key === 'Tab') {
+                      event.preventDefault()
+                      const item = menuItems[activeIndex]
+                      if (item && !item.disabled) handleSelect(item)
+                      return
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      setMenuOpen(false)
+                      setTrigger(null)
+                      return
+                    }
+                  }
+                  if (
+                    event.key === 'Escape' &&
+                    (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing)
+                  ) {
+                    event.preventDefault()
+                    composeVoice.cancelVoice()
+                    return
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    collapse()
+                    return
+                  }
+                  handleComposerReactKeyDown(event, {
+                    canSend: Boolean(draft.text.trim()) && !running && !modelSelectionPending,
+                    stopVisible: running,
+                    onSend: () => {
+                      if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
+                        composeVoice.stopVoice()
+                      }
+                      void send()
+                    },
+                    getValue: () => draft.text,
+                    setValue: (next, cursor) => {
+                      updateDraft(setComposerText(draft, next))
+                      requestAnimationFrame(() => {
+                        const el = textareaRef.current
+                        if (!el) return
+                        el.selectionStart = cursor
+                        el.selectionEnd = cursor
+                      })
+                    },
+                    getTextarea: () => textareaRef.current,
+                  })
+                }}
+                onKeyUp={syncTrigger}
+                onClick={syncTrigger}
+              />
+            </div>
+            <div className={styles.footer}>
+              <div className={styles.leftCluster}>
+                <ComposerModeSwitch
+                  compact
+                  mode={chatMode}
+                  agentDefinitionId={activeAgentDefinitionId}
+                  agentDisplayName={activeAgentDisplayName}
+                  composerPin={composerPin}
+                  onComposerPinChange={setComposerPin}
+                  agents={workforceAgents}
+                  agentsLoading={agentsLoading}
+                  onAgentFlyoutOpen={loadWorkforceAgents}
+                  onModeChange={(next) => void setChatMode(next as ChatMode)}
+                  onSelectGeneralAgent={() => setActiveAgentDefinitionId(null)}
+                  onSelectAgent={(definitionId, displayName) => {
+                    setActiveAgentDefinitionId(definitionId, displayName)
+                  }}
+                />
+                <ComposerModelThinkingMenu
+                  compact
+                  modelProfiles={settings?.modelProfiles ?? []}
+                  selectedModelProfileId={selectedModelProfileId}
+                  thinkingDepth={settings?.execution.thinkingDepth ?? 'medium'}
+                  presentationMode={settings?.presentationMode ?? false}
+                  onSelectModel={(profileId) => {
+                    selectRuntimeExecutor(null)
+                    return selectChatModel(profileId)
+                  }}
+                  modelSelectionPending={modelSelectionPending}
+                  runtimes={chatMode === 'change' ? executorOptions : []}
+                  selectedRuntimeId={chatMode === 'change' ? selectedRuntimeId : null}
+                  onSelectRuntime={selectRuntimeExecutor}
+                  onSelectThinkingDepth={(depth) => {
+                    void setThinkingDepth(depth)
+                  }}
+                  onConfigureModels={() => setSettingsOpen(true)}
+                />
+              </div>
+              <div className={styles.rightCluster}>
+                <VoiceInputDock {...composeVoice.dockProps} inline />
+                <ComposerSendStopButton
+                  stopVisible={running}
+                  onStop={() => void stopAgentRun()}
+                  sendDisabled={!draft.text.trim() || modelSelectionPending}
+                  onSend={() => {
+                    if (composeVoice.voice.isRecording || composeVoice.voice.isTranscribing) {
+                      composeVoice.stopVoice()
+                    }
+                    void send()
+                  }}
+                />
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </NodeToolbar>
+  )
+}

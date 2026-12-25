@@ -76,6 +76,7 @@ export * from "./retrieval.js";
 export * from "./project-description.js";
 export * from "./code-file-understanding.js";
 export * from "./code-intelligence.js";
+export * from "./code-graph.js";
 export * from "./prompt-composer.js";
 export * from "./skills.js";
 export * from "./alignment-contract.js";

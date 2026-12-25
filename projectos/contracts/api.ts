@@ -492,6 +492,12 @@ export interface ProjectOSApi {
   ): Promise<RequestIntent>;
   prepareIntentExecution(projectId: string, intentId: string): Promise<PromptRefinement>;
   getFileContent(projectId: string, path: string): Promise<string>;
+  getCodeGraphStatus(projectId: string): Promise<import("./code-graph.js").CodeGraphStatus>;
+  getCodeGraphFileFacts(
+    projectId: string,
+    path: string,
+  ): Promise<import("./code-graph.js").CodeGraphFileFacts>;
+  rebuildCodeGraph(projectId: string): Promise<import("./code-graph.js").CodeGraphStatus>;
   getWorkspaceFileDataUrl(projectId: string, path: string): Promise<string>;
   writeFileContent(projectId: string, path: string, content: string): Promise<void>;
   saveFileWithHistory(projectId: string, path: string, content: string): Promise<SaveFileWithHistoryResult>;

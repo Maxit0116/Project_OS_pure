@@ -453,6 +453,25 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async getCodeGraphStatus(
+    _projectId: string,
+  ): Promise<import("../../contracts/code-graph.js").CodeGraphStatus> {
+    return transportNotConnected();
+  }
+
+  async getCodeGraphFileFacts(
+    _projectId: string,
+    _path: string,
+  ): Promise<import("../../contracts/code-graph.js").CodeGraphFileFacts> {
+    return transportNotConnected();
+  }
+
+  async rebuildCodeGraph(
+    _projectId: string,
+  ): Promise<import("../../contracts/code-graph.js").CodeGraphStatus> {
+    return transportNotConnected();
+  }
+
   async getWorkspaceFileDataUrl(_projectId: string, _path: string): Promise<string> {
     return transportNotConnected();
   }

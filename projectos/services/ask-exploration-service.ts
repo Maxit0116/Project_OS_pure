@@ -10,6 +10,7 @@ import {
   assertToolAllowed,
   readCapabilityContext,
 } from "./harness/tool-policy.js";
+import { graphLookupSymbols } from "./code-graph/adapter.js";
 
 export interface AskExplorationHit {
   path: string;
@@ -144,8 +145,17 @@ export function exploreForAskQuestion(
       if (!queriedSymbols.includes(symbol)) queriedSymbols.push(symbol);
     }
     const roundStart = hits.length;
-    collectHits({
+    const graphResolved = injectGraphDefinitionHits({
+      workspace,
       symbols,
+      allowList,
+      readCached,
+      hits,
+      seenHitKeys,
+      maxHits,
+    });
+    collectHits({
+      symbols: symbols.filter((symbol) => !graphResolved.has(symbol)),
       question,
       allowList,
       readCached,
@@ -269,6 +279,49 @@ interface RankedFile {
  * used to take the first twelve matching lines in index order, so in a large repository the answer
  * came from whichever files sorted first (a debug overlay, a lock file) and never from the code asked about.
  */
+function injectGraphDefinitionHits(input: {
+  workspace: LoadedProjectOSWorkspace;
+  symbols: string[];
+  allowList: string[];
+  readCached: (path: string) => string | undefined;
+  hits: AskExplorationHit[];
+  seenHitKeys: Set<string>;
+  maxHits: number;
+}): Set<string> {
+  const resolved = new Set<string>();
+  const allowed = new Set(input.allowList);
+  for (const symbol of input.symbols) {
+    const found = graphLookupSymbols({
+      workspaceRoot: input.workspace.workspaceRoot,
+      name: symbol,
+      exportedOnly: true,
+    });
+    if (!found || found.symbols.length === 0) continue;
+    let added = false;
+    for (const hit of found.symbols) {
+      if (input.hits.length >= input.maxHits) break;
+      if (!allowed.has(hit.path)) continue;
+      const content = input.readCached(hit.path);
+      if (content === undefined) continue;
+      const key = `${hit.path}:${hit.startLine}`;
+      if (input.seenHitKeys.has(key)) {
+        added = true;
+        continue;
+      }
+      const line = content.split(/\r?\n/u)[hit.startLine - 1] ?? hit.name;
+      input.seenHitKeys.add(key);
+      input.hits.push({
+        path: hit.path,
+        line: hit.startLine,
+        preview: line.trim().slice(0, 240),
+      });
+      added = true;
+    }
+    if (added) resolved.add(symbol);
+  }
+  return resolved;
+}
+
 function collectHits(input: {
   symbols: string[];
   question: string;

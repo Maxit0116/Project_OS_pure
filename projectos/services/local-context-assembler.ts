@@ -84,6 +84,7 @@ const ALWAYS_IGNORED_COMPONENTS = new Set([
   "dist",
   "build",
   "coverage",
+  ".codegraph",
 ]);
 
 const SENSITIVE_EXTENSIONS = new Set([
@@ -1210,7 +1211,9 @@ function targetsProtectedPath(path: string): boolean {
 function hasIgnoredComponent(path: string): boolean {
   return normalizeRelativePath(path)
     .split("/")
-    .some((component) => ALWAYS_IGNORED_COMPONENTS.has(component));
+    .some((component) =>
+      ALWAYS_IGNORED_COMPONENTS.has(component) || component.startsWith(".codegraph-"),
+    );
 }
 
 function isSensitivePath(path: string): boolean {

@@ -1,11 +1,12 @@
+import { sha256Hex } from '../../../services/code-graph/hash'
+
 /**
- * Browser shim for the Node built-ins (`node:fs`, `node:path`, `node:os`) that the
- * backend `projectos` package imports. The workbench only ever exercises the
- * in-memory mock path (`MockProjectOSApiClient` overrides all disk access), so
- * the `node:fs` functions are imported but never called at runtime. They throw
- * loudly so that any accidental real-filesystem access surfaces immediately
- * instead of silently misbehaving. Vite aliases the three `node:` modules to
- * this file.
+ * Browser shim for the Node built-ins that the backend `projectos` package
+ * imports. The workbench only ever exercises the in-memory mock path
+ * (`MockProjectOSApiClient` overrides all disk access), so the `node:fs`
+ * functions are imported but never called at runtime. They throw loudly so
+ * that any accidental real-filesystem access surfaces immediately instead of
+ * silently misbehaving. Vite aliases the `node:` modules to this file.
  *
  * `node:path` is different: it is pure string manipulation with no filesystem
  * access, and backend modules call it while they are being imported (for example
@@ -145,6 +146,24 @@ export const win32 = {
 export function cpSync(): void {
   unavailable('fs.cpSync')
 }
+export function chmodSync(): void {
+  unavailable('fs.chmodSync')
+}
+export function copyFileSync(): void {
+  unavailable('fs.copyFileSync')
+}
+export function accessSync(): void {
+  unavailable('fs.accessSync')
+}
+export function readlinkSync(): string {
+  return unavailable('fs.readlinkSync')
+}
+export const constants = {
+  F_OK: 0,
+  R_OK: 4,
+  W_OK: 2,
+  X_OK: 1,
+}
 export function existsSync(): boolean {
   return unavailable('fs.existsSync')
 }
@@ -225,4 +244,139 @@ export function appendFileSync(): void {
 // write under it still hits the throwing `node:fs` stubs above.
 export function tmpdir(): string {
   return '/tmp'
+}
+
+export function homedir(): string {
+  return '/home/projectos'
+}
+
+// node:crypto — mock LocalApi hashes file contents while assembling fixtures.
+// The digest must match Node's sha256 so content hashes stay comparable.
+export function createHash(algorithm: string): {
+  update(chunk: string | Uint8Array): ReturnType<typeof createHash>
+  digest(encoding?: string): string
+} {
+  if (algorithm !== 'sha256') {
+    throw new Error(`[projectos] node:crypto.createHash(${algorithm}) is not available in the browser workbench.`)
+  }
+  const chunks: string[] = []
+  const hash = {
+    update(chunk: string | Uint8Array) {
+      chunks.push(typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk))
+      return hash
+    },
+    digest(encoding?: string) {
+      const hex = sha256Hex(chunks.join(''))
+      if (encoding && encoding !== 'hex') {
+        throw new Error(`[projectos] node:crypto digest encoding ${encoding} is not available in the browser workbench.`)
+      }
+      return hex
+    },
+  }
+  return hash
+}
+
+export function randomUUID(): string {
+  return globalThis.crypto.randomUUID()
+}
+
+export function randomBytes(size: number): Uint8Array {
+  const bytes = new Uint8Array(size)
+  globalThis.crypto.getRandomValues(bytes)
+  return bytes
+}
+
+export function createHmac(): never {
+  return unavailable('crypto.createHmac')
+}
+
+export function timingSafeEqual(): boolean {
+  return unavailable('crypto.timingSafeEqual')
+}
+
+export function createPublicKey(): never {
+  return unavailable('crypto.createPublicKey')
+}
+
+export function verify(): boolean {
+  return unavailable('crypto.verify')
+}
+
+// node:child_process — mock mode never shells out. Return a failed result so
+// callers that already treat a non-zero status as "unavailable" keep going.
+export function spawnSync(): {
+  status: number
+  stdout: string
+  stderr: string
+  error: Error
+} {
+  return {
+    status: 1,
+    stdout: '',
+    stderr: '',
+    error: new Error('[projectos] node:child_process.spawnSync is not available in the browser workbench.'),
+  }
+}
+
+export function spawn(): never {
+  return unavailable('child_process.spawn')
+}
+export function execFileSync(): never {
+  return unavailable('child_process.execFileSync')
+}
+
+// node:module / node:url / node:worker_threads — imported by the CodeGraph
+// sidecar host. Mock workspaces never start that sidecar.
+export function createRequire(): ((id: string) => never) & { resolve(id: string): string } {
+  const requireFn = ((id: string) => unavailable(`module.require(${id})`)) as ((id: string) => never) & {
+    resolve(id: string): string
+  }
+  requireFn.resolve = (id: string) => id
+  return requireFn
+}
+
+export function fileURLToPath(url: string | URL): string {
+  const value = String(url)
+  if (value.startsWith('file://')) return decodeURIComponent(value.replace(/^file:\/\//, ''))
+  return value
+}
+
+export class Worker {
+  constructor() {
+    unavailable('worker_threads.Worker')
+  }
+}
+
+export class MessageChannel {
+  port1 = { postMessage() {}, on() {} }
+  port2 = { postMessage() {}, on() {} }
+}
+
+export function receiveMessageOnPort(): undefined {
+  return undefined
+}
+
+// node:fs/promises — marketplace caches import these. Mock mode never touches disk.
+export async function readFile(): Promise<string> {
+  return unavailable('fs.promises.readFile')
+}
+export async function writeFile(): Promise<void> {
+  unavailable('fs.promises.writeFile')
+}
+export async function mkdir(): Promise<void> {
+  unavailable('fs.promises.mkdir')
+}
+export async function mkdtemp(): Promise<string> {
+  return unavailable('fs.promises.mkdtemp')
+}
+export async function rm(): Promise<void> {
+  unavailable('fs.promises.rm')
+}
+
+export const promises = {
+  readFile,
+  writeFile,
+  mkdir,
+  mkdtemp,
+  rm,
 }
