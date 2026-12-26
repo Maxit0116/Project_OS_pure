@@ -38,7 +38,7 @@ import { shouldActivateBlankCanvasOnPointerUp } from './sessionGraphCanvasPointe
 import {
   placeForkChildPositionClearOfObstacles,
   resolveSessionForkPlacementForPreview,
-  buildSessionForkEdgePath,
+  routeSessionForkEdges,
   resolveSessionGraphOverlaps,
   type SessionForkPlacement,
   type SessionNodeBounds,
@@ -81,6 +81,7 @@ import {
   SESSION_WORKSPACE_NODE_WIDTH,
   SESSION_WORKSPACE_STUB_HEIGHT,
   SESSION_WORKSPACE_STUB_WIDTH,
+  estimateSessionGraphNodeHeight,
   estimateSessionNodeHeight,
   layoutSessionGraph,
   type SessionGraphLayout,
@@ -117,7 +118,6 @@ import {
   pruneGraphCanvasPositions,
   saveSessionGraphCanvasLayout,
   setSessionCanvasPosition,
-  setSessionCanvasPositions,
   type SessionGraphCanvasLayout,
 } from './sessionGraphCanvasLayout'
 import {
@@ -364,54 +364,91 @@ export default function SessionGraphOverlay() {
     () => getGraphCanvasPositions(canvasLayout, activeGraphId),
     [canvasLayout, activeGraphId],
   )
-  const layout = useMemo(
-    () =>
-      baseLayout
-        ? applyCanvasPositionOverrides(baseLayout, graphCanvasPositions, {
-            liveIds: [
-              ...model.nodes.map((node) => node.id),
-              ...(workspaceCanvas?.workspaces.map((node) => node.id) ?? []),
-              ...(workspaceCanvas?.stubs.map((stub) => stub.id) ?? []),
-            ],
-            fallbackHeights: Object.fromEntries([
-              ...model.nodes.map((node) => [
-                node.id,
-                estimateSessionNodeHeight(
-                  node.stripCount + (node.parentId ? 1 : 0),
-                ),
-              ]),
-              ...(workspaceCanvas?.workspaces.map((node) => [
-                node.id,
-                SESSION_WORKSPACE_NODE_HEIGHT,
-              ]) ?? []),
-              ...(workspaceCanvas?.stubs.map((stub) => [
-                stub.id,
-                SESSION_WORKSPACE_STUB_HEIGHT,
-              ]) ?? []),
-            ]),
-          })
-        : null,
-    [baseLayout, graphCanvasPositions, model.nodes, workspaceCanvas],
-  )
-
-  /** Rendered card heights — edges must track these, not the stale ELK estimate. */
+  /** Rendered card heights — layout, edges, and overlap repair share this box. */
   const liveNodeHeights = useMemo(() => {
     void liveHeightsVersion
-    const next: Record<string, number> = { ...(layout?.heights ?? {}) }
+    const next: Record<string, number> = {}
     for (const node of model.nodes) {
       const live = liveNodeHeightsRef.current[node.id]
-      if (typeof live === 'number' && live > 0) {
-        next[node.id] = live
-      } else if (!(node.id in next)) {
-        next[node.id] = estimateSessionNodeHeight(
-          node.stripCount + (node.parentId ? 1 : 0),
-        )
-      }
+      next[node.id] =
+        typeof live === 'number' && live > 0
+          ? live
+          : estimateSessionGraphNodeHeight(node)
     }
     return next
-  }, [layout?.heights, liveHeightsVersion, model.nodes])
+  }, [liveHeightsVersion, model.nodes])
 
-  /** Grow the pannable world when live cards outgrow the ELK estimate. */
+  const layout = useMemo(() => {
+    if (!baseLayout) return null
+    const overridden = applyCanvasPositionOverrides(baseLayout, graphCanvasPositions, {
+      liveIds: [
+        ...model.nodes.map((node) => node.id),
+        ...(workspaceCanvas?.workspaces.map((node) => node.id) ?? []),
+        ...(workspaceCanvas?.stubs.map((stub) => stub.id) ?? []),
+      ],
+      fallbackHeights: Object.fromEntries([
+        ...model.nodes.map((node) => [
+          node.id,
+          liveNodeHeights[node.id] ?? estimateSessionGraphNodeHeight(node),
+        ]),
+        ...(workspaceCanvas?.workspaces.map((node) => [
+          node.id,
+          SESSION_WORKSPACE_NODE_HEIGHT,
+        ]) ?? []),
+        ...(workspaceCanvas?.stubs.map((stub) => [
+          stub.id,
+          SESSION_WORKSPACE_STUB_HEIGHT,
+        ]) ?? []),
+      ]),
+    })
+    if (nodeCanvasDrag) {
+      return {
+        ...overridden,
+        heights: { ...overridden.heights, ...liveNodeHeights },
+      }
+    }
+    const bounds: SessionNodeBounds[] = []
+    for (const node of model.nodes) {
+      const position = overridden.positions[node.id]
+      if (!position) continue
+      bounds.push({
+        id: node.id,
+        x: position.x,
+        y: position.y,
+        width: SESSION_NODE_WIDTH,
+        height: liveNodeHeights[node.id] ?? estimateSessionGraphNodeHeight(node),
+      })
+    }
+    const resolved = resolveSessionGraphOverlaps(bounds)
+    const positions = resolved.changed
+      ? { ...overridden.positions, ...resolved.positions }
+      : overridden.positions
+    let width = overridden.width
+    let height = overridden.height
+    for (const node of model.nodes) {
+      const position = positions[node.id]
+      if (!position) continue
+      const nodeHeight = liveNodeHeights[node.id] ?? SESSION_NODE_HEIGHT
+      width = Math.max(width, position.x + SESSION_NODE_WIDTH + 40)
+      height = Math.max(height, position.y + nodeHeight + 40)
+    }
+    return {
+      ...overridden,
+      positions,
+      heights: { ...overridden.heights, ...liveNodeHeights },
+      width,
+      height,
+    }
+  }, [
+    baseLayout,
+    graphCanvasPositions,
+    liveNodeHeights,
+    model.nodes,
+    nodeCanvasDrag,
+    workspaceCanvas,
+  ])
+
+  /** Grow the pannable world when live cards outgrow the packed estimate. */
   const worldSize = useMemo(() => {
     if (!layout) return null
     let width = layout.width
@@ -900,13 +937,13 @@ export default function SessionGraphOverlay() {
         height: SESSION_WORKSPACE_STUB_HEIGHT,
       })),
     ]
-    void layoutSessionGraph(model, extras).then((next) => {
+    void layoutSessionGraph(model, extras, { heights: liveNodeHeights }).then((next) => {
       if (!cancelled) setBaseLayout(next)
     })
     return () => {
       cancelled = true
     }
-  }, [open, model, workspaceCanvas])
+  }, [liveHeightsVersion, liveNodeHeights, open, model, workspaceCanvas])
 
   useEffect(() => {
     if (!activeGraphId) return
@@ -938,53 +975,6 @@ export default function SessionGraphOverlay() {
     liveNodeHeightsRef.current[sessionId] = height
     setLiveHeightsVersion((value) => value + 1)
   }, [])
-
-  // When strip growth makes a card taller, push neighbors clear of overlaps.
-  useEffect(() => {
-    if (!open || !layout || !activeGraphId) return
-    if (nodeCanvasDrag) return
-    const bounds: SessionNodeBounds[] = []
-    for (const node of model.nodes) {
-      const position = layout.positions[node.id]
-      if (!position) continue
-      const liveHeight = liveNodeHeightsRef.current[node.id]
-      bounds.push({
-        id: node.id,
-        x: position.x,
-        y: position.y,
-        width: SESSION_NODE_WIDTH,
-        height:
-          typeof liveHeight === 'number' && liveHeight > 0
-            ? liveHeight
-            : estimateSessionNodeHeight(
-                node.stripCount + (node.parentId ? 1 : 0),
-              ),
-      })
-    }
-    const resolved = resolveSessionGraphOverlaps(bounds)
-    if (!resolved.changed) return
-
-    const updates: Record<string, { x: number; y: number }> = {}
-    for (const node of model.nodes) {
-      const next = resolved.positions[node.id]
-      const current = layout.positions[node.id]
-      if (!next || !current) continue
-      if (next.x === current.x && next.y === current.y) continue
-      updates[node.id] = next
-    }
-    if (Object.keys(updates).length === 0) return
-    persistCanvas(
-      setSessionCanvasPositions(canvasLayoutRef.current, activeGraphId, updates),
-    )
-  }, [
-    activeGraphId,
-    layout,
-    liveHeightsVersion,
-    model.nodes,
-    nodeCanvasDrag,
-    open,
-    persistCanvas,
-  ])
 
   const handleDropRef = useRef(handleDrop)
   handleDropRef.current = handleDrop
@@ -1551,45 +1541,70 @@ export default function SessionGraphOverlay() {
                 height={worldSize?.height ?? layout.height}
                 aria-hidden
               >
-                {model.edges.map((edge) => {
-                  const source = layout.positions[edge.source]
-                  const target = layout.positions[edge.target]
-                  if (!source || !target) return null
-                  const sourceHeight =
-                    liveNodeHeights[edge.source] ?? SESSION_NODE_HEIGHT
-                  const targetHeight =
-                    liveNodeHeights[edge.target] ?? SESSION_NODE_HEIGHT
-                  const child = model.nodes.find((node) => node.id === edge.target)
-                  const { path, labelX, labelY } = buildSessionForkEdgePath(
-                    source,
-                    target,
-                    sourceHeight,
-                    targetHeight,
-                    child
+                {(() => {
+                  const edgeObstacles = model.nodes.flatMap((node) => {
+                    const position = layout.positions[node.id]
+                    if (!position) return []
+                    return [
+                      {
+                        id: node.id,
+                        x: position.x,
+                        y: position.y,
+                        width: SESSION_NODE_WIDTH,
+                        height:
+                          liveNodeHeights[node.id] ??
+                          layout.heights[node.id] ??
+                          SESSION_NODE_HEIGHT,
+                      },
+                    ]
+                  })
+                  const requests = model.edges.flatMap((edge) => {
+                    const source = layout.positions[edge.source]
+                    const target = layout.positions[edge.target]
+                    if (!source || !target) return []
+                    const child = model.nodes.find((node) => node.id === edge.target)
+                    const siblings = model.nodes.filter(
+                      (node) => node.parentId === edge.source,
+                    )
+                    const aside = child?.forkLayout === 'aside'
+                    const placement: SessionForkPlacement | null = child
                       ? {
-                          forkLayout: child.forkLayout === 'aside' ? 'aside' : 'below',
+                          forkLayout: aside ? 'aside' : 'below',
                           ...(typeof child.forkAnchorOffsetY === 'number'
                             ? { forkAnchorOffsetY: child.forkAnchorOffsetY }
                             : {}),
                         }
-                      : null,
-                  )
-                  return (
-                    <g key={`${edge.source}-${edge.target}`}>
-                      <path className={`${styles.edge} ${styles.edgeFork}`} d={path} />
-                      <text
-                        className={styles.edgeLabel}
-                        x={labelX}
-                        y={labelY}
-                        textAnchor="middle"
-                        dominantBaseline="middle"
-                      >
-                        {ts('chat.sessionGraph.edgeFork')}
-                        {child?.forkMessageId ? ' ·' : ''}
-                      </text>
-                    </g>
-                  )
-                })}
+                      : null
+                    return [
+                      {
+                        sourceId: edge.source,
+                        targetId: edge.target,
+                        source,
+                        target,
+                        sourceHeight:
+                          liveNodeHeights[edge.source] ??
+                          layout.heights[edge.source] ??
+                          SESSION_NODE_HEIGHT,
+                        targetHeight:
+                          liveNodeHeights[edge.target] ??
+                          layout.heights[edge.target] ??
+                          SESSION_NODE_HEIGHT,
+                        placement,
+                        continuationCount: aside
+                          ? siblings.length
+                          : siblings.filter((node) => node.forkLayout !== 'aside')
+                              .length,
+                      },
+                    ]
+                  })
+                  return routeSessionForkEdges(requests, edgeObstacles).map((edge) => (
+                    <path
+                      key={`${edge.sourceId}-${edge.targetId}`}
+                      className={`${styles.edge} ${styles.edgeFork}`}
+                      d={edge.path}
+                    />
+                  ))
+                })()}
               </svg>
               {(workspaceCanvas?.workspaceLinks ?? []).map((link) => {
                 const source = layout.positions[link.fromWorkspaceId]

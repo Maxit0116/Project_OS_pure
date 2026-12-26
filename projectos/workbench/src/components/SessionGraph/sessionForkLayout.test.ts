@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { SessionGraphStripItem } from '@contracts/index'
 import {
   buildSessionForkEdgePath,
+  routeSessionForkEdges,
+  sessionForkPathHitsBounds,
   placeForkChildPosition,
   placeForkChildPositionClearOfObstacles,
   resolveForkChildClearPosition,
@@ -368,6 +370,24 @@ describe('buildSessionForkEdgePath', () => {
     expect(edge.aside).toBe(false)
     expect(edge.path).toContain(`M ${100 + SESSION_NODE_WIDTH / 2} ${40 + parentH}`)
     expect(edge.path).toContain(`${100 + SESSION_NODE_WIDTH / 2} ${target.y}`)
+    expect(edge.path).toContain('L ')
+    expect(edge.path).not.toContain('C ')
+  })
+
+  it('curves a below edge when the parent has more than one below child', () => {
+    const source = { x: 100, y: 40 }
+    const target = { x: 100, y: 40 + parentH + SESSION_FORK_BELOW_GAP }
+    const edge = buildSessionForkEdgePath(
+      source,
+      target,
+      parentH,
+      childH,
+      { forkLayout: 'below' },
+      [],
+      { continuationCount: 2 },
+    )
+    expect(edge.aside).toBe(false)
+    expect(edge.path).toContain('C ')
   })
 
   it('binds an aside child to parent right edge and child left mid', () => {
@@ -383,6 +403,33 @@ describe('buildSessionForkEdgePath', () => {
     expect(edge.aside).toBe(true)
     expect(edge.path).toContain(`M ${100 + SESSION_NODE_WIDTH} ${40 + 40}`)
     expect(edge.path).toContain(`${target.x} ${60 + childH / 2}`)
+    expect(edge.path).toContain('C ')
+  })
+
+  it('keeps a lone aligned aside continuation straight', () => {
+    const source = { x: 100, y: 40 }
+    const childTop = 40 + 40 - childH / 2
+    const target = {
+      x: 100 + SESSION_NODE_WIDTH + SESSION_FORK_ASIDE_GAP,
+      y: childTop,
+    }
+    const edge = buildSessionForkEdgePath(source, target, parentH, childH, {
+      forkLayout: 'aside',
+      forkAnchorOffsetY: 40,
+    })
+    expect(edge.aside).toBe(true)
+    expect(edge.path).toContain('L ')
+    expect(edge.path).not.toContain('C ')
+  })
+
+  it('keeps a below-tagged child on vertical ports even when it sits slightly right', () => {
+    const source = { x: 100, y: 40 }
+    const target = { x: 108, y: 40 + parentH + SESSION_FORK_BELOW_GAP }
+    const edge = buildSessionForkEdgePath(source, target, parentH, childH, {
+      forkLayout: 'below',
+    })
+    expect(edge.aside).toBe(false)
+    expect(edge.path).toContain(`M ${100 + SESSION_NODE_WIDTH / 2} ${40 + parentH}`)
   })
 
   it('falls back to vertical ports when an aside-tagged child sits below', () => {
@@ -394,5 +441,174 @@ describe('buildSessionForkEdgePath', () => {
     })
     expect(edge.aside).toBe(false)
     expect(edge.path).toContain(`M ${100 + SESSION_NODE_WIDTH / 2} ${40 + parentH}`)
+  })
+
+  it('routes a blocked aside edge through a free channel instead of crossing a card', () => {
+    const source = { x: 24, y: 40 }
+    const blocker = {
+      id: 'layout',
+      x: 24 + SESSION_NODE_WIDTH + SESSION_FORK_ASIDE_GAP,
+      y: 48,
+      width: SESSION_NODE_WIDTH,
+      height: 120,
+    }
+    const target = {
+      x: blocker.x + SESSION_NODE_WIDTH + SESSION_FORK_ASIDE_GAP,
+      y: 180,
+    }
+    const edge = buildSessionForkEdgePath(
+      source,
+      target,
+      220,
+      90,
+      { forkLayout: 'aside', forkAnchorOffsetY: 80 },
+      [
+        {
+          id: 'root',
+          x: source.x,
+          y: source.y,
+          width: SESSION_NODE_WIDTH,
+          height: 220,
+        },
+        blocker,
+        {
+          id: 'copy',
+          x: target.x,
+          y: target.y,
+          width: SESSION_NODE_WIDTH,
+          height: 90,
+        },
+      ],
+    )
+    expect(edge.aside).toBe(true)
+    expect(edge.path).toContain(`M ${source.x + SESSION_NODE_WIDTH} ${source.y + 80}`)
+    expect(edge.path).toContain(`${target.x} ${target.y + 45}`)
+    expect(sessionForkPathHitsBounds(edge.path, [blocker])).toBe(false)
+  })
+
+  it('routes a skip-below edge around intervening mainline cards', () => {
+    const source = { x: 24, y: 40 }
+    const parentH = 160
+    const childH = 90
+    const firstBelow = {
+      id: 'fix',
+      x: 24,
+      y: source.y + parentH + SESSION_FORK_BELOW_GAP,
+      width: SESSION_NODE_WIDTH,
+      height: childH,
+    }
+    const target = {
+      x: 24,
+      y: firstBelow.y + childH + SESSION_FORK_BELOW_GAP,
+    }
+    const edge = buildSessionForkEdgePath(
+      source,
+      target,
+      parentH,
+      childH,
+      { forkLayout: 'below' },
+      [
+        {
+          id: 'root',
+          x: source.x,
+          y: source.y,
+          width: SESSION_NODE_WIDTH,
+          height: parentH,
+        },
+        firstBelow,
+        {
+          id: 'tracking',
+          x: target.x,
+          y: target.y,
+          width: SESSION_NODE_WIDTH,
+          height: childH,
+        },
+      ],
+    )
+    expect(edge.aside).toBe(false)
+    expect(edge.path).toContain(`M ${source.x + SESSION_NODE_WIDTH / 2} ${source.y + parentH}`)
+    expect(edge.path).toContain(`${target.x + SESSION_NODE_WIDTH / 2} ${target.y}`)
+    expect(sessionForkPathHitsBounds(edge.path, [firstBelow])).toBe(false)
+  })
+
+  it('detects a straight stroke that crosses a card between its endpoints', () => {
+    expect(
+      sessionForkPathHitsBounds('M 300 583 L 640 583', [
+        {
+          id: 'empty',
+          x: 332,
+          y: 533,
+          width: SESSION_NODE_WIDTH,
+          height: 112,
+        },
+      ]),
+    ).toBe(true)
+  })
+
+  it('reroutes a later edge so it does not cross an earlier connector', () => {
+    const source = { x: 24, y: 40 }
+    const layout = {
+      id: 'layout',
+      x: 24 + SESSION_NODE_WIDTH + SESSION_FORK_ASIDE_GAP,
+      y: 48,
+      width: SESSION_NODE_WIDTH,
+      height: 120,
+    }
+    const empty = {
+      id: 'empty',
+      x: layout.x,
+      y: layout.y + layout.height + SESSION_FORK_BELOW_GAP,
+      width: SESSION_NODE_WIDTH,
+      height: 90,
+    }
+    const copy = {
+      id: 'copy',
+      x: layout.x + SESSION_NODE_WIDTH + SESSION_FORK_ASIDE_GAP,
+      y: 180,
+      width: SESSION_NODE_WIDTH,
+      height: 90,
+    }
+    const routed = routeSessionForkEdges(
+      [
+        {
+          sourceId: 'layout',
+          targetId: 'empty',
+          source: { x: layout.x, y: layout.y },
+          target: { x: empty.x, y: empty.y },
+          sourceHeight: layout.height,
+          targetHeight: empty.height,
+          placement: { forkLayout: 'below' },
+          continuationCount: 1,
+        },
+        {
+          sourceId: 'root',
+          targetId: 'copy',
+          source,
+          target: { x: copy.x, y: copy.y },
+          sourceHeight: 220,
+          targetHeight: copy.height,
+          placement: { forkLayout: 'aside', forkAnchorOffsetY: 80 },
+          continuationCount: 2,
+        },
+      ],
+      [
+        {
+          id: 'root',
+          x: source.x,
+          y: source.y,
+          width: SESSION_NODE_WIDTH,
+          height: 220,
+        },
+        layout,
+        empty,
+        copy,
+      ],
+    )
+    const emptyEdge = routed.find((edge) => edge.targetId === 'empty')
+    const copyEdge = routed.find((edge) => edge.targetId === 'copy')
+    expect(emptyEdge?.path).toBeTruthy()
+    expect(copyEdge?.path).toBeTruthy()
+    expect(sessionForkPathHitsBounds(copyEdge!.path, [layout, empty])).toBe(false)
+    expect(copyEdge!.path).not.toBe(emptyEdge!.path)
   })
 })

@@ -6,16 +6,16 @@ import {
   SESSION_NODE_FOOT_HEIGHT,
   SESSION_NODE_HEAD_HEIGHT,
   SESSION_NODE_HEIGHT,
-  SESSION_NODE_STRIP_PAD,
+  SESSION_NODE_STRIP_PAD_TOP,
   SESSION_NODE_STRIP_ROW,
   SESSION_NODE_WIDTH,
   estimateSessionNodeHeight,
-} from './layoutSessionGraph'
+} from './sessionGraphNodeMetrics'
 
 /** Gap under the parent card for full-context / latest-turn forks. */
-export const SESSION_FORK_BELOW_GAP = 64
+export const SESSION_FORK_BELOW_GAP = 48
 /** Horizontal gap for mid-turn forks to the parent's right. */
-export const SESSION_FORK_ASIDE_GAP = 72
+export const SESSION_FORK_ASIDE_GAP = 56
 
 export type SessionForkLayoutKind = 'below' | 'aside'
 
@@ -106,7 +106,7 @@ export function resolveSessionForkPlacementFromMessages(
 export function sessionStripRowCenterY(index: number): number {
   return (
     SESSION_NODE_HEAD_HEIGHT +
-    SESSION_NODE_STRIP_PAD / 2 +
+    SESSION_NODE_STRIP_PAD_TOP +
     index * SESSION_NODE_STRIP_ROW +
     SESSION_NODE_STRIP_ROW / 2
   )
@@ -119,9 +119,7 @@ export function placeForkChildPosition(
 ): { x: number; y: number } {
   const childHeight = estimateSessionNodeHeight(childStripCount)
   if (placement.forkLayout === 'aside') {
-    const anchorY =
-      placement.forkAnchorOffsetY ??
-      SESSION_NODE_HEAD_HEIGHT + SESSION_NODE_STRIP_PAD + SESSION_NODE_STRIP_ROW / 2
+    const anchorY = placement.forkAnchorOffsetY ?? sessionStripRowCenterY(0)
     return {
       x: parent.x + SESSION_NODE_WIDTH + SESSION_FORK_ASIDE_GAP,
       y: Math.max(0, parent.y + anchorY - childHeight / 2),
@@ -284,72 +282,15 @@ export function placeForkChildPositionClearOfObstacles(
   )
 }
 
-export interface SessionForkEdgePath {
-  path: string
-  labelX: number
-  labelY: number
-  /** True when the stroke uses the horizontal aside routing. */
-  aside: boolean
-}
-
-/**
- * Build the fork edge against the cards' *rendered* bounds.
- *
- * Declared `forkLayout` is a hint only: after clearance / manual drag a child
- * may sit below while still tagged `aside` (or the reverse). Routing follows
- * where the cards actually are so the stroke stays glued to card edges.
- */
-export function buildSessionForkEdgePath(
-  source: { x: number; y: number },
-  target: { x: number; y: number },
-  sourceHeight: number,
-  targetHeight: number,
-  placement?: Pick<SessionForkPlacement, 'forkLayout' | 'forkAnchorOffsetY'> | null,
-): SessionForkEdgePath {
-  const srcH = Math.max(SESSION_NODE_HEIGHT, sourceHeight)
-  const tgtH = Math.max(SESSION_NODE_HEIGHT, targetHeight)
-  const parentRight = source.x + SESSION_NODE_WIDTH
-  const parentBottom = source.y + srcH
-  const parentCx = source.x + SESSION_NODE_WIDTH / 2
-  const childCx = target.x + SESSION_NODE_WIDTH / 2
-  const dx = childCx - parentCx
-  // Route from where the cards actually sit. A child tagged `aside` that was
-  // later slid under the parent must use vertical ports — otherwise the bezier
-  // bows into empty space and the endpoint looks detached from the card.
-  const useAside =
-    target.x >= source.x + SESSION_NODE_WIDTH * 0.55 && dx > SESSION_NODE_WIDTH * 0.25
-
-  if (useAside) {
-    const rawAnchor =
-      typeof placement?.forkAnchorOffsetY === 'number'
-        ? placement.forkAnchorOffsetY
-        : srcH / 2
-    const anchorY = Math.min(Math.max(8, rawAnchor), Math.max(8, srcH - 8))
-    const x1 = parentRight
-    const y1 = source.y + anchorY
-    const x2 = target.x
-    const y2 = target.y + tgtH / 2
-    const bend = Math.max(28, SESSION_FORK_ASIDE_GAP * 0.55)
-    return {
-      path: `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`,
-      labelX: (x1 + x2) / 2,
-      labelY: (y1 + y2) / 2,
-      aside: true,
-    }
-  }
-
-  const x1 = parentCx
-  const y1 = parentBottom
-  const x2 = childCx
-  const y2 = target.y
-  const mid = (y1 + y2) / 2
-  return {
-    path: `M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`,
-    labelX: (x1 + x2) / 2,
-    labelY: mid,
-    aside: false,
-  }
-}
+export {
+  buildSessionForkEdgePath,
+  routeSessionForkEdges,
+  sampleSessionForkEdgePath,
+  sessionForkPathHitsBounds,
+  type SessionForkEdgePath,
+  type SessionForkEdgeRouteContext,
+  type SessionForkEdgeRouteRequest,
+} from './sessionForkEdgeRouting'
 
 export interface ResolveSessionGraphOverlapsResult {
   /** All node positions after separation (includes unchanged). */

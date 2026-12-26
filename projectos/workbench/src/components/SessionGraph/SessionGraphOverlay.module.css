@@ -359,20 +359,12 @@
 
 .edge {
   fill: none;
-  stroke: var(--tech-border-strong);
-  stroke-width: 1.5;
+  stroke: color-mix(in srgb, var(--tech-text-secondary) 72%, var(--tech-bg-map));
+  stroke-width: 1.75;
 }
 
 .edgeFork {
   stroke-dasharray: 5 4;
-}
-
-.edgeLabel {
-  fill: var(--tech-text-muted);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .node {
