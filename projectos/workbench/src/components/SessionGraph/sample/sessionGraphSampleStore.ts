@@ -26,6 +26,7 @@ import {
   seedSessionGraphSampleSandbox,
   uninstallSessionGraphSampleClient,
 } from './sessionGraphSampleSandbox'
+import { clearNestedSampleState } from '../sessionGraphNestedStorage'
 import {
   emptySessionGraphCanvasLayout,
   saveSessionGraphCanvasLayout,
@@ -95,6 +96,9 @@ async function applySnapshot(snapshot: SessionGraphSampleSnapshot): Promise<void
     const layoutKey = sessionGraphSampleLayoutKey(projectId)
     saveSessionGraphRailLayout(layoutKey, snapshot.railLayout)
     saveSessionGraphCanvasLayout(layoutKey, emptySessionGraphCanvasLayout())
+    clearNestedSampleState(layoutKey)
+    // The previous canvas flushes its state when React unmounts it.
+    window.setTimeout(() => clearNestedSampleState(layoutKey), 0)
   }
 
   useWorkbenchStore.setState({

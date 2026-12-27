@@ -45,6 +45,7 @@ import {
 } from './sessionForkLayout'
 import {
   Archive,
+  ArrowUpRight,
   Box,
   Bug,
   ChevronDown,
@@ -168,6 +169,17 @@ import SessionTidyReviewSheet from './SessionTidyReviewSheet'
 import { useSessionSweepStore } from '../../state/sessionSweepStore'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
+import SessionGraphNestedCanvas, {
+  type NestedLocateRequest,
+} from './SessionGraphNestedCanvas'
+import { nestedStorageKey } from './sessionGraphNestedStorage'
+import {
+  NESTED_TOP,
+  type NestedCardLayout,
+  type NestedContent,
+  type NestedRowLayout,
+} from './sessionGraphNestedLayout'
+import { nestedGapKey } from './sessionGraphNested'
 import SessionGraphSampleToolbar from './sample/SessionGraphSampleToolbar'
 import { sessionGraphSampleLayoutKey } from './sample/sessionGraphSampleData'
 import { useSessionGraphSampleStore } from './sample/sessionGraphSampleStore'
@@ -335,6 +347,21 @@ export default function SessionGraphOverlay() {
     return workspaceDocs[activeGraphId] ?? emptySessionWorkspaceDoc(activeGraphId)
   }, [activeGraphId, workspaceDocs])
   const focusWorkspaceId = activeGraphId ? (focusByGraphId[activeGraphId] ?? null) : null
+  const [classicGraph, setClassicGraph] = useState(false)
+  const [nestedLocate, setNestedLocate] = useState<NestedLocateRequest | null>(null)
+  const [nestedCreatedBranch, setNestedCreatedBranch] = useState<{
+    parentId: string
+    childId: string
+    nonce: number
+  } | null>(null)
+  const nestedNavigationRef = useRef<((sessionId: string) => void) | null>(null)
+  const [nestedSemanticDrag, setNestedSemanticDrag] = useState<{
+    sessionId: string
+    title: string
+    x: number
+    y: number
+    target: SessionDropTarget | null
+  } | null>(null)
   const workspaceCanvas = useMemo<SessionWorkspaceCanvasModel | null>(() => {
     if (!activeGraphId) return null
     return buildSessionWorkspaceCanvas(heads, workspaceDoc, {
@@ -356,6 +383,15 @@ export default function SessionGraphOverlay() {
       edges: workspaceCanvas.sessionEdges,
     }
   }, [fullModel, workspaceCanvas, workspaceDoc.workspaces.length])
+  const headByIdForNested = useMemo(
+    () => new Map(heads.map((head) => [head.id, head])),
+    [heads],
+  )
+  const nestedAvailable =
+    Boolean(activeGraphId) &&
+    workspaceDoc.workspaces.length === 0 &&
+    fullModel.nodes.length > 0
+  const nestedEnabled = nestedAvailable && !classicGraph
   const mergedRail = useMemo(
     () => syncRailLayoutWithGraphs(railLayout, heads),
     [railLayout, heads],
@@ -623,6 +659,16 @@ export default function SessionGraphOverlay() {
       if (!childId) return null
       // Match the store's eager child activation so the new card reads as selected.
       setFocusedSessionId(childId)
+      if (nestedEnabled) {
+        if (activeGraphId) setPreferredGraphId(activeGraphId)
+        setNestedCreatedBranch((prev) => ({
+          parentId: parentSessionId,
+          childId,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }))
+        clearPendingSessionForkPlacement()
+        return childId
+      }
       // Place immediately so aside forks appear to the right without waiting for
       // the next ELK pass / pending effect tick.
       if (placeForkedChildOnCanvas(parentSessionId, childId, placement)) {
@@ -630,10 +676,20 @@ export default function SessionGraphOverlay() {
       }
       return childId
     },
-    [clearPendingSessionForkPlacement, forkSession, placeForkedChildOnCanvas],
+    [activeGraphId, clearPendingSessionForkPlacement, forkSession, nestedEnabled, placeForkedChildOnCanvas],
   )
 
   useEffect(() => {
+    if (nestedEnabled && pendingSessionForkPlacement) {
+      const { parentSessionId, childSessionId } = pendingSessionForkPlacement
+      setNestedCreatedBranch((prev) => ({
+        parentId: parentSessionId,
+        childId: childSessionId,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }))
+      clearPendingSessionForkPlacement()
+      return
+    }
     if (!pendingSessionForkPlacement || !layout) return
     const { parentSessionId, childSessionId, placement } = pendingSessionForkPlacement
     if (!layout.positions[parentSessionId]) return
@@ -642,6 +698,7 @@ export default function SessionGraphOverlay() {
   }, [
     clearPendingSessionForkPlacement,
     layout,
+    nestedEnabled,
     pendingSessionForkPlacement,
     placeForkedChildOnCanvas,
   ])
@@ -923,7 +980,7 @@ export default function SessionGraphOverlay() {
   ])
 
   useEffect(() => {
-    if (!open) return undefined
+    if (!open || nestedEnabled) return undefined
     let cancelled = false
     const extras = [
       ...(workspaceCanvas?.workspaces ?? []).map((node) => ({
@@ -943,7 +1000,7 @@ export default function SessionGraphOverlay() {
     return () => {
       cancelled = true
     }
-  }, [liveHeightsVersion, liveNodeHeights, open, model, workspaceCanvas])
+  }, [liveHeightsVersion, liveNodeHeights, nestedEnabled, open, model, workspaceCanvas])
 
   useEffect(() => {
     if (!activeGraphId) return
@@ -1280,6 +1337,7 @@ export default function SessionGraphOverlay() {
 
   const activeDropTarget =
     sessionDrag?.target ??
+    nestedSemanticDrag?.target ??
     (nodeCanvasDrag?.mode === 'semantic' ? nodeCanvasDrag.target : null)
   const dropHighlight =
     activeDropTarget?.kind === 'rail' ||
@@ -1290,6 +1348,9 @@ export default function SessionGraphOverlay() {
 
   const semanticGhost =
     sessionDrag ??
+    (nestedSemanticDrag
+      ? { ...nestedSemanticDrag, graphId: activeGraphId, folderId: null }
+      : null) ??
     (nodeCanvasDrag?.mode === 'semantic'
       ? {
           sessionId: nodeCanvasDrag.sessionId,
@@ -1318,7 +1379,7 @@ export default function SessionGraphOverlay() {
       heads={heads}
       activeGraphId={activeGraphId}
       forceExpanded={
-        forceRailExpanded || renamingFolderId != null || Boolean(focusWorkspaceId)
+        forceRailExpanded || Boolean(nestedSemanticDrag) || renamingFolderId != null || Boolean(focusWorkspaceId)
       }
       renamingFolderId={renamingFolderId}
       dropHighlight={dropHighlight}
@@ -1447,12 +1508,120 @@ export default function SessionGraphOverlay() {
                 : ts('chat.sessionGraph.title')}
             </h2>
           </GraphOverlayHeaderTitle>
-          {import.meta.env.DEV && sampleEnabled ? (
+          {nestedAvailable || (import.meta.env.DEV && sampleEnabled) ? (
             <div className={headerStyles.trailing}>
-              <SessionGraphSampleToolbar />
+              {nestedAvailable ? (
+                <button
+                  type="button"
+                  className={styles.nestedViewToggle}
+                  onClick={() => setClassicGraph((value) => !value)}
+                  title={ts(classicGraph ? 'chat.sessionGraph.nested.switchNested' : 'chat.sessionGraph.nested.switchClassic')}
+                  aria-label={ts(classicGraph ? 'chat.sessionGraph.nested.switchNested' : 'chat.sessionGraph.nested.switchClassic')}
+                >
+                  {ts(classicGraph ? 'chat.sessionGraph.nested.nested' : 'chat.sessionGraph.nested.classic')}
+                </button>
+              ) : null}
+              {import.meta.env.DEV && sampleEnabled ? <SessionGraphSampleToolbar /> : null}
             </div>
           ) : null}
         </header>
+        {nestedEnabled && activeGraphId ? (
+          <SessionGraphNestedCanvas
+            key={`${layoutProjectId ?? ''}:${activeGraphId}:${sampleSeedEpoch}`}
+            model={fullModel}
+            heads={heads}
+            storageKey={layoutProjectId ? nestedStorageKey(layoutProjectId, activeGraphId) : null}
+            open={open}
+            filterQuery={filterQuery}
+            onClearFilter={() => setFilterQuery('')}
+            dropActive={sessionDrag?.target?.kind === 'canvas'}
+            locateRequest={nestedLocate}
+            createdBranch={nestedCreatedBranch}
+            navigationRef={nestedNavigationRef}
+            onBlankCanvas={() => void activateBlankCanvasSession()}
+            onOpenChat={(id) => void openSessionAtMessage(id)}
+            onHistory={(id) => openPromptHistory(id)}
+            onBranch={(id) => void forkFromNode(id, undefined, { forkLayout: 'below' })}
+            onSemanticDrop={(id, target, railDropIndex) => {
+              void handleDrop(
+                {
+                  sessionId: id,
+                  graphId: activeGraphId,
+                  folderId: null,
+                  title: headByIdForNested.get(id)?.title ?? '',
+                  source: 'canvas',
+                  x: 0,
+                  y: 0,
+                  target,
+                  railDropIndex,
+                },
+                target,
+              )
+            }}
+            onSemanticDrag={setNestedSemanticDrag}
+            renderSession={(render) => {
+              const node = fullModel.nodes.find((item) => item.id === render.node.sessionId)!
+              const head = headByIdForNested.get(node.id)
+              const title = node.title || ts('chat.history.untitled')
+              return (
+                <SessionNode
+                  head={head}
+                  sessionId={node.id}
+                  title={title}
+                  responsibility={node.responsibility}
+                  status={node.status}
+                  previewStrip={node.previewStrip}
+                  messageCount={node.messageCount}
+                  lastUpdatedAt={node.lastUpdatedAt}
+                  forked={Boolean(node.parentId)}
+                  parentTitle={node.parentId ? headByIdForNested.get(node.parentId)?.title || ts('chat.history.untitled') : undefined}
+                  parentSessionId={node.parentId}
+                  active={node.id === activeSessionId}
+                  focused={focusedSessionId === node.id}
+                  dimmed={render.dimmed}
+                  lifted={false}
+                  dragging={render.dragging}
+                  x={0}
+                  y={0}
+                  height={render.card.height}
+                  nested={{
+                    card: render.card,
+                    onEnter: render.node.level === 2 ? render.onEnter : undefined,
+                    onContent: render.onContent,
+                    onScroll: render.onScroll,
+                    onExpand: render.onExpand,
+                    onGapPointerDown: render.onGapPointerDown,
+                    onGapReset: render.onGapReset,
+                    onGapKeyboard: render.onGapKeyboard,
+                  }}
+                  onOpen={(revealMessageId) => {
+                    setPreferredGraphId(activeGraphId)
+                    setFocusedSessionId(node.id)
+                    void openSessionAtMessage(node.id, revealMessageId)
+                  }}
+                  onNeedsYou={() => {
+                    setPreferredGraphId(activeGraphId)
+                    setFocusedSessionId(node.id)
+                    void openSessionAtPendingConfirmation(node.id)
+                  }}
+                  onStripItem={(_item, revealMessageId) => {
+                    setPreferredGraphId(activeGraphId)
+                    setFocusedSessionId(node.id)
+                    void openSessionAtMessage(node.id, revealMessageId)
+                  }}
+                  onOpenParent={(parentId) => nestedNavigationRef.current?.(parentId)}
+                  onBranch={() => forkFromNode(node.id, undefined, { forkLayout: 'below' })}
+                  onBranchFromMessage={(messageId, placement) => forkFromNode(node.id, messageId, placement)}
+                  onMisc={() => void demoteToMisc(node.id)}
+                  onContextMenu={render.onContextMenu}
+                  shouldSuppressClick={render.shouldSuppressClick}
+                  onCardHeightChange={onNodeCardHeightChange}
+                  onPointerDown={render.onPointerDown}
+                />
+              )
+            }}
+          />
+        ) : (
         <div
           ref={canvasSurfaceRef}
           className={`${styles.canvas} ${dragging || nodeCanvasDrag?.mode === 'position' ? styles.canvasDragging : ''} ${
@@ -1802,6 +1971,7 @@ export default function SessionGraphOverlay() {
             </div>
           ) : null}
         </div>
+        )}
         <MiscTray
           items={model.misc}
           activeSessionId={activeSessionId}
@@ -2032,6 +2202,9 @@ export default function SessionGraphOverlay() {
           onLocate={(sessionId) => {
             setFocusedSessionId(sessionId)
             setFilterQuery('')
+            if (nestedEnabled) {
+              setNestedLocate((prev) => ({ sessionId, nonce: (prev?.nonce ?? 0) + 1 }))
+            }
           }}
         />
       ) : null}
@@ -2041,6 +2214,9 @@ export default function SessionGraphOverlay() {
           onLocate={(sessionId) => {
             setFocusedSessionId(sessionId)
             setFilterQuery('')
+            if (nestedEnabled) {
+              setNestedLocate((prev) => ({ sessionId, nonce: (prev?.nonce ?? 0) + 1 }))
+            }
           }}
         />
       ) : null}
@@ -2116,7 +2292,24 @@ function sessionGraphModeMapsEqual(
   return true
 }
 
+export interface SessionNodeNestedProps {
+  card: NestedCardLayout
+  onEnter?: () => void
+  onContent: (sessionId: string, content: NestedContent) => void
+  onScroll: (sessionId: string, scrollTop: number) => void
+  onExpand: () => void
+  onGapPointerDown: (
+    event: ReactPointerEvent,
+    sessionId: string,
+    gapKey: string,
+    currentGap: number,
+  ) => void
+  onGapReset: (sessionId: string, gapKey: string) => void
+  onGapKeyboard: (sessionId: string, gapKey: string, gap: number) => void
+}
+
 function SessionNode({
+  nested,
   head,
   sessionId,
   title,
@@ -2148,6 +2341,7 @@ function SessionNode({
   onCardHeightChange,
   onPointerDown,
 }: {
+  nested?: SessionNodeNestedProps
   head: ChatSessionHead | undefined
   sessionId: string
   title: string
@@ -2271,12 +2465,20 @@ function SessionNode({
     sessionId,
     turnStrip,
   ])
-  const stripScrollable = displayStrip.length > SESSION_GRAPH_STRIP_MAX_ITEMS
-  const cardHeight = estimateSessionNodeHeight(displayStrip.length)
+  const stripScrollable = nested
+    ? nested.card.scrollable
+    : displayStrip.length > SESSION_GRAPH_STRIP_MAX_ITEMS
+  const cardHeight = nested ? nested.card.height : estimateSessionNodeHeight(displayStrip.length)
+  const reportNestedContent = nested?.onContent
+  const [nestedAliases, setNestedAliases] = useState<Record<string, string>>({})
 
   useEffect(() => {
+    if (reportNestedContent) {
+      reportNestedContent(sessionId, { items: displayStrip, aliases: nestedAliases })
+      return
+    }
     onCardHeightChange(sessionId, cardHeight)
-  }, [cardHeight, onCardHeightChange, sessionId])
+  }, [cardHeight, displayStrip, nestedAliases, onCardHeightChange, reportNestedContent, sessionId])
 
   const agentWorking =
     status === 'running' ||
@@ -2342,6 +2544,19 @@ function SessionNode({
 
   const applyTurnsToStrip = useCallback(
     (messages: ChatMessage[], options?: { allowEmpty?: boolean }) => {
+      const aliases: Record<string, string> = {}
+      let lastUser: string | null = null
+      for (const message of messages) {
+        if (message.role === 'user') lastUser = message.id
+        else if (lastUser) aliases[message.id] = lastUser
+      }
+      setNestedAliases((prev) => {
+        const keys = Object.keys(aliases)
+        return keys.length === Object.keys(prev).length &&
+          keys.every((key) => prev[key] === aliases[key])
+          ? prev
+          : aliases
+      })
       const turns = collectUserTurns(messages)
       if (turns.length === 0) {
         // Keep the last stable strip during selection switches / mid-load empties.
@@ -2636,11 +2851,12 @@ function SessionNode({
         style={{
           left: x,
           top: y,
-          width: SESSION_NODE_WIDTH,
+          width: nested ? nested.card.width : SESSION_NODE_WIDTH,
           // Live strip length drives height (grows/shrinks with rows, capped at MAX).
           height: cardHeight,
         }}
         data-session-node={head?.id}
+        data-nested-session={nested ? '' : undefined}
         data-task={task}
         data-strip-scrollable={stripScrollable ? 'true' : undefined}
         onPointerDown={(event) => {
@@ -2705,6 +2921,22 @@ function SessionNode({
             </span>
           )}
           <span className={styles.nodeActions}>
+            {nested?.onEnter ? (
+              <button
+                type="button"
+                className={styles.iconButton}
+                data-session-drag-ignore=""
+                aria-label={ts('chat.sessionGraph.nested.enter', { title })}
+                title={ts('chat.sessionGraph.nested.enterShort')}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  nested.onEnter?.()
+                }}
+              >
+                <ArrowUpRight size={14} aria-hidden />
+              </button>
+            ) : null}
             <button
               type="button"
               className={styles.iconButton}
@@ -2730,8 +2962,10 @@ function SessionNode({
           </span>
         </div>
         <ol
-          className={`${styles.strip} ${stripScrollable ? styles.stripScrollable : ''}`}
+          className={`${styles.strip} ${stripScrollable ? styles.stripScrollable : ''} ${nested ? styles.nestedStrip : ''}`}
           data-session-drag-ignore=""
+          data-nested-strip={nested ? sessionId : undefined}
+          onScroll={nested ? (event) => nested.onScroll(sessionId, event.currentTarget.scrollTop) : undefined}
           onWheel={(event) => {
             // Keep wheel on a scrollable strip from zooming the graph canvas.
             if (stripScrollable) event.stopPropagation()
@@ -2740,7 +2974,26 @@ function SessionNode({
           {displayStrip.length === 0 ? (
             <li className={styles.stripEmpty}>{ts('chat.sessionGraph.stripEmpty')}</li>
           ) : (
-            displayStrip.map((item, index) => {
+            (nested
+              ? nested.card.rows
+              : displayStrip.map((item) => ({ row: { id: item.id, item }, top: 0, height: 22 }))
+            ).map((layoutRow: NestedRowLayout, index: number) => {
+              if (!layoutRow.row.item) {
+                const folded = 'folded' in layoutRow.row ? layoutRow.row.folded : undefined
+                return (
+                  <li
+                    key={layoutRow.row.id}
+                    style={nested ? { marginTop: index === 0
+                      ? layoutRow.top - NESTED_TOP
+                      : layoutRow.top - (nested.card.rows[index - 1]!.top + nested.card.rows[index - 1]!.height) } : undefined}
+                  >
+                    <button type="button" className={styles.nestedFold} onClick={nested?.onExpand}>
+                      {ts('chat.sessionGraph.nested.folded', { count: folded?.length ?? 0 })}
+                    </button>
+                  </li>
+                )
+              }
+              const item = layoutRow.row.item
               const mode = stripModeById[item.id] ?? item.chatMode
               const tone = toneClassForChatMode(mode)
               const toneClass = tone ? styles[tone] : ''
@@ -2748,10 +3001,51 @@ function SessionNode({
               const isLatestOwnTurn =
                 !isParentCite &&
                 item.kind === 'intent' &&
-                index === displayStrip.length - 1
+                item.id === displayStrip[displayStrip.length - 1]?.id
               const showWorking = agentWorking && isLatestOwnTurn
+              const previousRow = nested && index > 0 ? nested.card.rows[index - 1] : undefined
+              const gap = nested
+                ? previousRow
+                  ? layoutRow.top - (previousRow.top + previousRow.height)
+                  : layoutRow.top - NESTED_TOP
+                : 0
+              const gapKey = previousRow ? nestedGapKey(previousRow.row.id, layoutRow.row.id) : ''
               return (
-                <li key={item.id}>
+                <li
+                  key={item.id}
+                  className={nested ? styles.nestedRow : undefined}
+                  style={nested ? { marginTop: Math.max(0, gap) } : undefined}
+                >
+                  {nested && previousRow ? (
+                    <div
+                      className={styles.nestedGap}
+                      role="separator"
+                      aria-orientation="horizontal"
+                      aria-label={ts('chat.sessionGraph.nested.resizeGap')}
+                      aria-valuenow={Math.round(gap)}
+                      aria-valuemin={0}
+                      tabIndex={0}
+                      data-session-drag-ignore=""
+                      data-nested-gap={gapKey}
+                      title={ts('chat.sessionGraph.nested.gapHint')}
+                      style={{
+                        top: -gap / 2 - Math.max(4, Math.min(gap, 12)) / 2,
+                        height: Math.max(4, Math.min(gap, 12)),
+                      }}
+                      onPointerDown={(event) => nested.onGapPointerDown(event, sessionId, gapKey, gap)}
+                      onDoubleClick={() => nested.onGapReset(sessionId, gapKey)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          nested.onGapKeyboard?.(sessionId, gapKey, Math.max(0, gap + (event.key === 'ArrowDown' ? 8 : -8)))
+                        } else if (event.key === 'Home') {
+                          event.preventDefault()
+                          nested.onGapReset(sessionId, gapKey)
+                        }
+                      }}
+                    />
+                  ) : null}
                   <button
                     type="button"
                     className={`${styles.stripItem} ${toneClass}`}

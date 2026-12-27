@@ -60,6 +60,10 @@ export type AppNotification = {
   dueAt?: number
   /** User-pinned; surfaces in Starred view across kinds. */
   starred?: boolean
+  /** Delivered directly to the mailbox without an instant banner. */
+  silent?: boolean
+  /** Session Graph review list associated with this notification. */
+  sessionReview?: 'tidy' | 'sweep'
 }
 
 export type PushAppNotificationInput = {
@@ -82,6 +86,9 @@ export type PushAppNotificationInput = {
   blocking?: boolean
   dueAt?: number
   starred?: boolean
+  /** Store as unread in the mailbox without showing an instant banner. */
+  silent?: boolean
+  sessionReview?: 'tidy' | 'sweep'
 }
 
 /**

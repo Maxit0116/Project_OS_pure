@@ -141,16 +141,26 @@ export function resumeInstantNotificationTimersAfterStorage() {
   }
 }
 
-function isPersistedArchivedRow(value: unknown): value is AppNotification {
+function isPersistedNotificationRow(value: unknown): value is AppNotification {
   if (!value || typeof value !== 'object') return false
   const row = value as AppNotification
   return (
     typeof row.id === 'string' &&
     typeof row.title === 'string' &&
     typeof row.body === 'string' &&
-    row.status === 'archived' &&
+    (row.status === 'archived' || (row.status === 'active' && row.silent === true)) &&
     !row.ephemeral
   )
+}
+
+function persistedNotifications(items: AppNotification[]): AppNotification[] {
+  const unread = items
+    .filter((item) => item.status === 'active' && item.silent && !item.ephemeral)
+    .slice(0, NOTIFICATION_CENTER_MAX_ARCHIVED)
+  const archived = items
+    .filter((item) => item.status === 'archived' && !item.ephemeral)
+    .slice(0, NOTIFICATION_CENTER_MAX_ARCHIVED)
+  return [...unread, ...archived]
 }
 
 function loadArchived(): AppNotification[] {
@@ -159,10 +169,9 @@ function loadArchived(): AppNotification[] {
     if (!raw) return []
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
-    return parsed
-      .filter(isPersistedArchivedRow)
-      .map(ensureNotificationClassification)
-      .slice(0, NOTIFICATION_CENTER_MAX_ARCHIVED)
+    return persistedNotifications(
+      parsed.filter(isPersistedNotificationRow).map(ensureNotificationClassification),
+    )
   } catch {
     return []
   }
@@ -174,11 +183,10 @@ function isDevSampleNotification(item: AppNotification): boolean {
 
 function persistArchived(items: AppNotification[]) {
   try {
-    const archived = items
-      .filter((item) => item.status === 'archived' && !item.ephemeral)
-      // Dev samples must never stick in Notification Center storage across reloads.
-      .filter((item) => !isDevSampleNotification(item))
-      .slice(0, NOTIFICATION_CENTER_MAX_ARCHIVED)
+    // Dev samples must never stick in Notification Center storage across reloads.
+    const archived = persistedNotifications(
+      items.filter((item) => !isDevSampleNotification(item)),
+    )
     localStorage.setItem(STORAGE_KEY, JSON.stringify(archived))
   } catch {
     /* ignore quota / private mode */
@@ -194,6 +202,7 @@ interface NotificationCenterState {
   pushNotification: (input: PushAppNotificationInput) => string
   archiveNotification: (id: string) => void
   archiveActive: () => void
+  markAllRead: () => void
   archiveActiveByDestination: (destination: AppNotificationDestination) => void
   archiveActiveByGroup: (group: NotificationStackGroup) => void
   activateNotification: (id: string) => AppNotification | null
@@ -213,10 +222,20 @@ interface NotificationCenterState {
 }
 
 function withArchivedTrim(items: AppNotification[]): AppNotification[] {
-  const active = items
+  const sortedActive = items
     .filter((item) => item.status === 'active')
     .sort((a, b) => b.createdAt - a.createdAt)
-  const archived = items
+  let silentCount = 0
+  const active: AppNotification[] = []
+  const overflow: AppNotification[] = []
+  for (const item of sortedActive) {
+    if (item.silent && ++silentCount > NOTIFICATION_CENTER_MAX_ARCHIVED) {
+      overflow.push({ ...item, status: 'archived', archivedAt: item.createdAt })
+    } else {
+      active.push(item)
+    }
+  }
+  const archived = [...items, ...overflow]
     .filter((item) => item.status === 'archived' && !item.ephemeral)
     .sort((a, b) => (b.archivedAt ?? b.createdAt) - (a.archivedAt ?? a.createdAt))
     .slice(0, NOTIFICATION_CENTER_MAX_ARCHIVED)
@@ -246,8 +265,9 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
     const ephemeral = Boolean(input.ephemeral)
     const deliveredViaSystem = Boolean(input.deliveredViaSystem)
     // Ephemeral banners never shelve into Notification Center.
+    const silent = Boolean(input.silent) && !ephemeral
     const archiveImmediately =
-      !ephemeral && (Boolean(input.archiveImmediately) || deliveredViaSystem)
+      !ephemeral && !silent && (Boolean(input.archiveImmediately) || deliveredViaSystem)
     const classified = classifyNotification(input, now)
     const next: AppNotification = {
       id,
@@ -270,6 +290,8 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
       ...(classified.blocking ? { blocking: true } : {}),
       ...(typeof input.dueAt === 'number' ? { dueAt: input.dueAt } : {}),
       ...(input.starred ? { starred: true } : {}),
+      ...(silent ? { silent: true } : {}),
+      ...(input.sessionReview ? { sessionReview: input.sessionReview } : {}),
     }
     set((state) => {
       // Replace any prior active ephemeral of the same kind (avoid stacking soft suggests).
@@ -285,12 +307,12 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
       return {
         items,
         // New active item collapses that typed stack so newest sits on top.
-        expandedGroups: archiveImmediately
+        expandedGroups: archiveImmediately || silent
           ? state.expandedGroups
           : { ...state.expandedGroups, [group]: false },
       }
     })
-    if (next.status === 'active') {
+    if (next.status === 'active' && !silent) {
       if (ephemeral && typeof input.autoDismissMs === 'number' && input.autoDismissMs > 0) {
         armAutoDismiss(id, input.autoDismissMs, 'remove')
       } else if (!ephemeral && !archiveImmediately) {
@@ -366,7 +388,22 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
         state.items
           .filter((item) => !(item.status === 'active' && item.ephemeral))
           .map((item) =>
-            item.status === 'active' ? { ...item, status: 'archived', archivedAt: now } : item,
+            item.status === 'active' && !item.silent ? { ...item, status: 'archived', archivedAt: now } : item,
+          ),
+      )
+      persistArchived(items)
+      return { items, expandedGroups: pruneExpandedGroups(state.expandedGroups, items) }
+    })
+  },
+
+  markAllRead: () => {
+    set((state) => {
+      const now = Date.now()
+      const items = withArchivedTrim(
+        state.items
+          .filter((item) => !(item.status === 'active' && item.ephemeral))
+          .map((item) =>
+            item.status === 'active' ? { ...item, status: 'archived' as const, archivedAt: now } : item,
           ),
       )
       persistArchived(items)
@@ -388,7 +425,7 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
               ),
           )
           .map((item) =>
-            item.status === 'active' && item.destination === destination
+            item.status === 'active' && !item.silent && item.destination === destination
               ? { ...item, status: 'archived', archivedAt: now }
               : item,
           ),
@@ -415,7 +452,7 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
               ),
           )
           .map((item) =>
-            item.status === 'active' && stackGroupForKind(item.kind) === group
+            item.status === 'active' && !item.silent && stackGroupForKind(item.kind) === group
               ? { ...item, status: 'archived', archivedAt: now }
               : item,
           ),

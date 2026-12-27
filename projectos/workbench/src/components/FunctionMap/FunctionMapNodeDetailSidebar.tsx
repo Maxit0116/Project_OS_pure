@@ -46,7 +46,6 @@ export default function FunctionMapNodeDetailSidebar({ onClose }: Props) {
   const liveGraphFocusRunId = useWorkbenchStore((s) => s.liveGraphFocusRunId)
   const mapComposerOpen = useMapNodeComposerStore((s) => s.open)
   const mapComposerCollapsed = useMapNodeComposerStore((s) => s.collapsed)
-  const collapseMapComposer = useMapNodeComposerStore((s) => s.collapse)
   const closeMapComposer = useMapNodeComposerStore((s) => s.close)
 
   const node =
@@ -97,7 +96,7 @@ export default function FunctionMapNodeDetailSidebar({ onClose }: Props) {
       if (liveGraphFocusTaskId || liveGraphFocusRunId) return
       if (mapComposerOpen && !mapComposerCollapsed) {
         event.preventDefault()
-        collapseMapComposer()
+        closeMapComposer()
         return
       }
       if (selectedNodeId) {
@@ -116,7 +115,6 @@ export default function FunctionMapNodeDetailSidebar({ onClose }: Props) {
   }, [
     clearSelection,
     closeMapComposer,
-    collapseMapComposer,
     liveGraphFocusRunId,
     liveGraphFocusTaskId,
     mapComposerCollapsed,

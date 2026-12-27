@@ -36,12 +36,13 @@ export function useReminderDigestScheduler() {
 
       runningRef.current = true
       try {
-        await syncNow()
+        await syncNow({ silent: true })
         const document = useReminderGraphStore.getState().document
         const digest = buildReminderDigest(document ?? undefined)
         if (digest.events.length > 0) {
           notifyReminderEvents(digest.events, {
             focusedItemId: useReminderGraphStore.getState().selectedId,
+            silent: true,
           })
         }
         saveReminderDigestLocalDate(projectId, currentLocalDateKey())

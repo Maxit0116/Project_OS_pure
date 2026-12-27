@@ -901,7 +901,7 @@ export interface WorkbenchState {
   /** Fire Reminder Graph due/ready/conflict alerts (system or in-app banner). */
   notifyReminderEvents: (
     events: import('@contracts/index').ReminderNotifyEvent[],
-    opts?: { focusedItemId?: string | null },
+    opts?: { focusedItemId?: string | null; silent?: boolean },
   ) => void
   maybeNotifyAgentComplete: (item: Omit<DiffReadyCompletion, 'context'> & { context?: DiffReadyCompletion['context'] }) => void
   pushToast: (opts: {
@@ -1882,11 +1882,20 @@ async function loadWorkspaceIntoStore(
   // Warm marketplace as soon as the workspace is ready — do not wait on chat/terminal/diagnostics.
   void get().prefetchMarketplaceCatalogs()
   if (graph.analysisStatus === 'partial') {
-    get().pushToast({
-      type: 'info',
-      message: getStoreMessage(locale, 'map.heuristicHint'),
-      autoDismiss: 8000,
-    })
+    const message = getStoreMessage(locale, 'map.heuristicHint')
+    const notifications = useNotificationCenterStore.getState()
+    const alreadyUnread = notifications.items.some(
+      (item) => item.silent && item.status === 'active' && item.body === message,
+    )
+    if (!alreadyUnread) {
+      notifications.pushNotification({
+        kind: 'toast_info',
+        title: getStoreMessage(locale, 'notificationCenter.toastTitle'),
+        body: message,
+        destination: 'none',
+        silent: true,
+      })
+    }
   }
   attachStructureScanSubscription(project.projectId, client, locale, get, set)
   // Do not await post-ready hydrate on the open path — it blocked the main thread
@@ -2534,6 +2543,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const reminderGraphOpen = useChatSessionStore.getState().reminderGraphOpen
     const pending = events.filter(
       (event) =>
+        opts?.silent ||
         !shouldSuppressReminderNotification({
           enabled: true,
           reminderGraphOpen,
@@ -2551,6 +2561,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       reminderGraphOpen,
     })
     const runIds = merged.itemIds.map((id) => `reminder:${id}`)
+
+    if (opts?.silent) {
+      useNotificationCenterStore.getState().pushNotification({
+        kind: 'reminder',
+        title: merged.title,
+        body: merged.body,
+        destination: 'reminder',
+        runIds,
+        silent: true,
+      })
+      return
+    }
 
     const pushCenter = (deliveredViaSystem: boolean) => {
       useNotificationCenterStore.getState().pushNotification({

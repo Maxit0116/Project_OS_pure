@@ -33,6 +33,8 @@ function draftFor(
   return drafts[nodeId] ?? emptyComposerDraft()
 }
 
+let viewRevision = 0
+
 export const useMapNodeComposerStore = create<MapNodeComposerState>((set, get) => ({
   open: false,
   collapsed: false,
@@ -42,6 +44,7 @@ export const useMapNodeComposerStore = create<MapNodeComposerState>((set, get) =
   previewFromIndex: 0,
 
   openForNode: (nodeId) => {
+    viewRevision += 1
     set({
       open: true,
       collapsed: false,
@@ -50,11 +53,11 @@ export const useMapNodeComposerStore = create<MapNodeComposerState>((set, get) =
   },
 
   close: () => {
+    viewRevision += 1
     set({
       open: false,
       collapsed: false,
       nodeId: null,
-      sending: false,
       previewFromIndex: 0,
     })
   },
@@ -83,6 +86,7 @@ export const useMapNodeComposerStore = create<MapNodeComposerState>((set, get) =
 
     const workbench = useWorkbenchStore.getState()
     const messageCount = workbench.messages.length
+    const sendRevision = viewRevision
     set({ sending: true, collapsed: true, previewFromIndex: messageCount })
     workbench.setLeftPanelOpen(false)
 
@@ -100,16 +104,19 @@ export const useMapNodeComposerStore = create<MapNodeComposerState>((set, get) =
         Boolean(after.pendingRoutingConfirm) ||
         after.flowStatus === 'running'
       set((state) => ({
-        drafts: accepted
+        drafts: accepted && state.drafts[nodeId] === drafts[nodeId]
           ? { ...state.drafts, [nodeId]: emptyComposerDraft() }
           : state.drafts,
         sending: false,
-        open: true,
-        collapsed: accepted,
-        nodeId,
+        ...(viewRevision === sendRevision
+          ? { open: true, collapsed: accepted, nodeId }
+          : {}),
       }))
     } catch {
-      set({ sending: false, collapsed: false })
+      set((state) => ({
+        sending: false,
+        collapsed: viewRevision === sendRevision ? false : state.collapsed,
+      }))
     }
   },
 
@@ -145,6 +152,7 @@ export const useMapNodeComposerStore = create<MapNodeComposerState>((set, get) =
     } else {
       workbench.setRightPanelOpen(true)
     }
+    viewRevision += 1
     set({ open: false, collapsed: false })
   },
 }))

@@ -4345,6 +4345,11 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   const handlePaneClick = useCallback(
     (event: React.MouseEvent) => {
       if (event.button !== 0) return
+      if (pendingClickRef.current) {
+        clearTimeout(pendingClickRef.current)
+        pendingClickRef.current = null
+      }
+      closeMapNodeComposer()
       if (event.detail >= 2) {
         navigateUpFromBlank()
         return
@@ -4356,7 +4361,6 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         handleNodeMouseLeave()
         selectArtifact(null)
         setSelectedWorkGroupId(null)
-        closeMapNodeComposer()
         clearSelection()
         setLeftPanelOpen(false)
         setContextMenu(null)

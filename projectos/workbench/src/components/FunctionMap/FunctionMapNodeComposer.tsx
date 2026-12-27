@@ -1,12 +1,13 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
-import { NodeToolbar, Position } from '@xyflow/react'
-import { MessageSquare, X } from 'lucide-react'
+import { NodeToolbar, Position, useStoreApi } from '@xyflow/react'
+import { MessageSquare } from 'lucide-react'
 import type { AgentDefinition, ComposerDraft } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import {
@@ -20,7 +21,7 @@ import ComposerModeSwitch from '../ChatPanel/composer/ComposerModeSwitch'
 import ComposerModelThinkingMenu from '../ChatPanel/composer/ComposerModelThinkingMenu'
 import ComposerSendStopButton from '../ChatPanel/composer/ComposerSendStopButton'
 import ComposerTriggerMenu from '../ChatPanel/composer/ComposerTriggerMenu'
-import { handleComposerReactKeyDown } from '../ChatPanel/composer/composerKeyboard'
+import { handleComposerReactKeyDown, isComposerImeComposing } from '../ChatPanel/composer/composerKeyboard'
 import {
   appendAttachment,
   detectComposerTrigger,
@@ -40,6 +41,7 @@ import {
 import Button from '../ui/Button'
 import { useFunctionMap } from './FunctionMapContext'
 import { codeNodeDisplayTitle, isCodeElementNode } from './codeNodeInteraction'
+import { resolvePreviewViewportBounds } from './mapHoverPreview'
 import styles from './FunctionMapNodeComposer.module.css'
 
 function previewText(content: string, limit = 180): string {
@@ -60,7 +62,6 @@ export default function FunctionMapNodeComposer() {
   const setDraft = useMapNodeComposerStore((s) => s.setDraft)
   const send = useMapNodeComposerStore((s) => s.send)
   const close = useMapNodeComposerStore((s) => s.close)
-  const collapse = useMapNodeComposerStore((s) => s.collapse)
   const expand = useMapNodeComposerStore((s) => s.expand)
   const openSessionInChat = useMapNodeComposerStore((s) => s.openSessionInChat)
 
@@ -138,9 +139,20 @@ export default function FunctionMapNodeComposer() {
 
   useEffect(() => {
     if (!open || collapsed) return
-    const frame = requestAnimationFrame(() => textareaRef.current?.focus())
+    const frame = requestAnimationFrame(() => {
+      const textarea = textareaRef.current
+      if (!textarea) return
+      textarea.focus({ preventScroll: true })
+      const end = textarea.value.length
+      textarea.setSelectionRange(end, end)
+    })
     return () => cancelAnimationFrame(frame)
   }, [collapsed, nodeId, open, textareaRef])
+
+  useEffect(() => {
+    setMenuOpen(false)
+    setTrigger(null)
+  }, [nodeId, open])
 
   useEffect(() => {
     setActiveIndex(0)
@@ -193,9 +205,130 @@ export default function FunctionMapNodeComposer() {
       ? codeNodeDisplayTitle(node)
       : node.name
     : nodeId ?? ''
-  const meta = node
-    ? [node.level, node.elementType].filter(Boolean).join(' · ')
-    : ''
+  const [shell, setShell] = useState<HTMLDivElement | null>(null)
+  const flowStore = useStoreApi()
+  const { viewportChromeRef, chromeInsetsRef } = map
+
+  useLayoutEffect(() => {
+    if (!shell || !nodeId) return
+    const toolbar = shell.parentElement
+    const flow = shell.closest<HTMLElement>('.react-flow')
+    if (!toolbar || !flow) return
+
+    let frame = 0
+    const update = () => {
+      const nodeElement = flow.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="${CSS.escape(nodeId)}"]`,
+      )
+      if (!nodeElement) return
+      const chrome = viewportChromeRef.current
+      const resolved = resolvePreviewViewportBounds({
+        chromeRect: chrome?.getBoundingClientRect(),
+        chromeInsets: chromeInsetsRef.current,
+        flowRect: flow.getBoundingClientRect(),
+      })
+      const margin = 8
+      const left = Math.max(0, resolved.left) + margin
+      const top = Math.max(0, resolved.top) + margin
+      const right = Math.min(window.innerWidth, resolved.right) - margin
+      const bottom = Math.min(window.innerHeight, resolved.bottom) - margin
+      shell.style.setProperty(
+        '--node-composer-available-width',
+        `${Math.max(0, right - left)}px`,
+      )
+
+      const anchor = nodeElement.getBoundingClientRect()
+      const base = toolbar.getBoundingClientRect()
+      const width = shell.offsetWidth
+      const height = shell.offsetHeight
+      const below = anchor.bottom + margin
+      const above = anchor.top - margin - height
+      let nextTop = below
+      if (below + height > bottom) {
+        if (
+          above >= top ||
+          anchor.top - top > bottom - anchor.bottom
+        ) {
+          nextTop = above
+        }
+      }
+      nextTop = Math.max(top, Math.min(nextTop, bottom - height))
+      const centeredLeft = anchor.left + anchor.width / 2 - width / 2
+      let nextLeft = Math.max(left, Math.min(centeredLeft, right - width))
+      for (const control of flow.querySelectorAll<HTMLElement>(
+        '.react-flow__controls, .react-flow__minimap',
+      )) {
+        const obstacle = control.getBoundingClientRect()
+        if (!obstacle.width || !obstacle.height) continue
+        const overlaps =
+          nextLeft < obstacle.right + margin &&
+          nextLeft + width > obstacle.left - margin &&
+          nextTop < obstacle.bottom + margin &&
+          nextTop + height > obstacle.top - margin
+        if (!overlaps) continue
+
+        const candidates = [
+          { x: obstacle.right + margin, y: nextTop },
+          { x: obstacle.left - margin - width, y: nextTop },
+          { x: nextLeft, y: obstacle.top - margin - height },
+          { x: nextLeft, y: obstacle.bottom + margin },
+        ].filter(
+          (candidate) =>
+            candidate.x >= left &&
+            candidate.x + width <= right &&
+            candidate.y >= top &&
+            candidate.y + height <= bottom,
+        )
+        const currentLeft = nextLeft
+        const currentTop = nextTop
+        candidates.sort(
+          (a, b) =>
+            Math.abs(a.x - currentLeft) + Math.abs(a.y - currentTop) -
+            (Math.abs(b.x - currentLeft) + Math.abs(b.y - currentTop)),
+        )
+        if (candidates[0]) {
+          nextLeft = candidates[0].x
+          nextTop = candidates[0].y
+        }
+      }
+      const translate = `${nextLeft - base.left}px ${nextTop - base.top}px`
+      if (shell.style.translate !== translate) shell.style.translate = translate
+    }
+
+    const schedule = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        update()
+      })
+    }
+
+    update()
+    const resizeObserver = new ResizeObserver(schedule)
+    resizeObserver.observe(shell)
+    resizeObserver.observe(flow)
+    if (viewportChromeRef.current) resizeObserver.observe(viewportChromeRef.current)
+    const mutationObserver = new MutationObserver(schedule)
+    mutationObserver.observe(toolbar, { attributes: true, attributeFilter: ['style'] })
+    const unsubscribe = flowStore.subscribe((state, previous) => {
+      if (
+        state.transform !== previous.transform ||
+        state.nodeLookup !== previous.nodeLookup ||
+        state.nodes !== previous.nodes
+      ) schedule()
+    })
+    window.addEventListener('resize', schedule)
+    document.addEventListener('transitionend', schedule, true)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      resizeObserver.disconnect()
+      mutationObserver.disconnect()
+      unsubscribe()
+      window.removeEventListener('resize', schedule)
+      document.removeEventListener('transitionend', schedule, true)
+    }
+  }, [shell, nodeId, flowStore, viewportChromeRef, chromeInsetsRef, map.chromeInsets])
 
   const loadWorkforceAgents = () => {
     if (!client?.listWorkforceAgents || !project || agentsLoaded || agentsLoading) return
@@ -230,11 +363,14 @@ export default function FunctionMapNodeComposer() {
       nodeId={nodeId}
       isVisible={open}
       position={Position.Bottom}
-      offset={12}
+      offset={8}
       className={styles.toolbar}
     >
       <div
-        className={`${styles.shell} nodrag nopan nowheel`}
+        ref={setShell}
+        className={`${styles.shell} ${collapsed ? styles.shellCollapsed : ''} nodrag nopan nowheel`}
+        role="group"
+        aria-label={ts('map.nodeComposer.inputLabel', { name: title })}
         data-testid="function-map-node-composer"
         onMouseDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
@@ -299,32 +435,6 @@ export default function FunctionMapNodeComposer() {
           </div>
         ) : (
           <>
-            <div className={styles.scope}>
-              <div className={styles.scopeText}>
-                <span className={styles.scopeTitle}>{title}</span>
-                {meta ? <span className={styles.scopeMeta}>{meta}</span> : null}
-              </div>
-              <div className={styles.scopeActions}>
-                <button
-                  type="button"
-                  className={`${styles.iconBtn} tech-focus`}
-                  onClick={() => void openSessionInChat()}
-                  aria-label={ts('map.nodeComposer.openInChat')}
-                  title={ts('map.nodeComposer.openInChat')}
-                >
-                  <MessageSquare size={15} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className={`${styles.iconBtn} tech-focus`}
-                  onClick={() => close()}
-                  aria-label={ts('common.close')}
-                  title={ts('common.close')}
-                >
-                  <X size={15} aria-hidden />
-                </button>
-              </div>
-            </div>
             {composeVoice.voice.state.error ? (
               <VoiceInputErrorBanner
                 errorKey={composeVoice.voice.state.error}
@@ -358,9 +468,10 @@ export default function FunctionMapNodeComposer() {
                 ref={textareaRef}
                 className={styles.input}
                 value={draft.text}
-                rows={2}
+                rows={1}
                 placeholder={ts('map.nodeComposer.placeholder', { name: title })}
                 aria-label={ts('map.nodeComposer.inputLabel', { name: title })}
+                title={ts('map.nodeComposer.inputLabel', { name: title })}
                 onChange={(event) => {
                   const next = setComposerText(draft, event.target.value)
                   updateDraft(next)
@@ -368,6 +479,7 @@ export default function FunctionMapNodeComposer() {
                   requestAnimationFrame(syncTrigger)
                 }}
                 onKeyDown={(event) => {
+                  if (event.key === 'Escape' && isComposerImeComposing(event)) return
                   if (menuOpen && menuItems.length > 0) {
                     if (event.key === 'ArrowDown') {
                       event.preventDefault()
@@ -402,7 +514,7 @@ export default function FunctionMapNodeComposer() {
                   }
                   if (event.key === 'Escape') {
                     event.preventDefault()
-                    collapse()
+                    close()
                     return
                   }
                   handleComposerReactKeyDown(event, {
@@ -470,6 +582,15 @@ export default function FunctionMapNodeComposer() {
                 />
               </div>
               <div className={styles.rightCluster}>
+                <button
+                  type="button"
+                  className={`${styles.iconBtn} tech-focus`}
+                  onClick={() => void openSessionInChat()}
+                  aria-label={ts('map.nodeComposer.openInChat')}
+                  title={ts('map.nodeComposer.openInChat')}
+                >
+                  <MessageSquare size={15} aria-hidden />
+                </button>
                 <VoiceInputDock {...composeVoice.dockProps} inline />
                 <ComposerSendStopButton
                   stopVisible={running}

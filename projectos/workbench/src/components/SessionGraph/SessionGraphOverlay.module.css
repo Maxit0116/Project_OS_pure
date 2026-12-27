@@ -1274,3 +1274,126 @@
     transform: translateY(0);
   }
 }
+
+.nestedStrip {
+  padding-top: 2px;
+  padding-bottom: 6px;
+}
+
+.nestedRow {
+  position: relative;
+}
+
+.nestedGap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.nestedGap::after {
+  content: '';
+  position: absolute;
+  left: 20px;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--tech-text-muted);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out);
+}
+
+.nestedGap:hover::after,
+.nestedGap:focus-visible::after {
+  opacity: 1;
+}
+
+.nestedGap:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.nestedFold {
+  width: 100%;
+  height: 22px;
+  padding: 0 0 0 24px;
+  border: 0;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  text-align: left;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.nestedFold:hover {
+  color: var(--tech-text-primary);
+}
+
+.nestedFold:focus-visible,
+.nestedViewToggle:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.nestedViewToggle {
+  height: 26px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.nestedViewToggle:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nestedGap::after {
+    transition: none;
+  }
+}
+
+.node[data-nested-session] .nodeTop {
+  position: relative;
+}
+
+.node[data-nested-session] .nodeActions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 3;
+  background: var(--tech-bg-muted);
+  border-radius: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--ease-out);
+}
+
+.node[data-nested-session]:hover .nodeActions,
+.node[data-nested-session]:focus-within .nodeActions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .node[data-nested-session] .nodeActions {
+    position: static;
+    transform: none;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .node[data-nested-session] .nodeActions {
+    transition: none;
+  }
+}

@@ -1,5 +1,9 @@
 import { useRef } from 'react'
 import { useI18n } from '../../i18n'
+import {
+  openSessionReviewNotification,
+  sessionReviewForNotification,
+} from '../../notifications/sessionReviewNotification'
 import { useNotificationStackMotion } from '../../hooks/useNotificationStackMotion'
 import {
   NOTIFICATION_DEV_SAMPLE_RUN_ID,
@@ -56,6 +60,11 @@ export default function NotificationTypeStack({ bucket, mode = 'instant' }: Prop
       const vision = item.visionText?.trim()
       if (vision) void beginFirstPrinciplesFromVision(vision)
       else setAskSubMode('first_principles')
+      return
+    }
+    const review = sessionReviewForNotification(item)
+    if (review) {
+      void openSessionReviewNotification(review)
       return
     }
     if (item.destination === 'none') return

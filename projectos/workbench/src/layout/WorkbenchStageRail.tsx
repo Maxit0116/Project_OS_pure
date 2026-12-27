@@ -15,6 +15,11 @@ import {
 import { isDesktopApp } from '../data/clientMode'
 import { useI18n } from '../i18n'
 import { useChatSessionStore } from '../state/chatSessionStore'
+import { useNotificationCenterStore } from '../state/notificationCenterStore'
+import {
+  countUnreadNotifications,
+  openReminderNotifications,
+} from '../notifications/openReminderNotifications'
 import { selectDiffReviewAttention } from '../state/pendingChangesDrawer'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import Button from '../components/ui/Button'
@@ -61,6 +66,15 @@ export default function WorkbenchStageRail() {
   const toggleGithubGraph = useChatSessionStore((s) => s.toggleGithubGraph)
   const toggleDiagramGraph = useChatSessionStore((s) => s.toggleDiagramGraph)
   const toggleReminderGraph = useChatSessionStore((s) => s.toggleReminderGraph)
+  const unreadNotifications = useNotificationCenterStore((s) =>
+    countUnreadNotifications(s.items),
+  )
+  const reminderLabel =
+    unreadNotifications > 0
+      ? `${ts('chat.reminderGraph.title')} — ${ts('notificationCenter.unreadEntry', {
+          count: unreadNotifications,
+        })}`
+      : ts('chat.reminderGraph.title')
   const toggleMarketplace = useChatSessionStore((s) => s.toggleMarketplace)
   const toggleAgentFlow = useChatSessionStore((s) => s.toggleAgentFlow)
 
@@ -118,7 +132,10 @@ export default function WorkbenchStageRail() {
           scheduleCollapse()
         }}
       >
-        <span className={styles.peep} aria-hidden />
+        <span
+          className={`${styles.peep}${unreadNotifications > 0 ? ` ${styles.peepUnread}` : ''}`}
+          aria-hidden
+        />
         <div
           className={styles.stack}
           role="toolbar"
@@ -226,13 +243,29 @@ export default function WorkbenchStageRail() {
               variant="ghost"
               size="sm"
               data-chat-tool="reminder-graph"
-              className={reminderGraphOpen ? styles.pressed : undefined}
+              className={`${styles.reminderButton} ${reminderGraphOpen ? styles.pressed : ''}`}
               aria-label={ts('chat.reminderGraph.title')}
+              aria-description={
+                unreadNotifications > 0
+                  ? ts('notificationCenter.unreadEntry', { count: unreadNotifications })
+                  : undefined
+              }
               aria-pressed={reminderGraphOpen}
-              title={ts('chat.reminderGraph.title')}
-              onClick={toggleReminderGraph}
+              title={reminderLabel}
+              onClick={() => {
+                if (!reminderGraphOpen && unreadNotifications > 0) {
+                  void openReminderNotifications()
+                } else {
+                  toggleReminderGraph()
+                }
+              }}
             >
               <CalendarClock size={16} aria-hidden />
+              {unreadNotifications > 0 ? (
+                <span className={styles.unreadBadge} aria-hidden>
+                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                </span>
+              ) : null}
             </Button>
             <Button
               type="button"

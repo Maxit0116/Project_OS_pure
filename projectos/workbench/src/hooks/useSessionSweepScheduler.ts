@@ -18,7 +18,7 @@ export function useSessionSweepScheduler() {
     let cancelled = false
     const tick = () => {
       if (cancelled) return
-      void runHygieneCheck({ notify: true })
+      void runHygieneCheck({ notify: true, silent: true })
     }
 
     tick()

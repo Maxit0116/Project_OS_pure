@@ -92,3 +92,26 @@
   outline: none;
   box-shadow: var(--tech-shadow-focus, var(--glass-focus-ring));
 }
+
+.panelToggle[data-reminder-notifications] {
+  width: auto;
+  gap: 3px;
+  padding: 0 5px;
+}
+
+.notificationBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--tech-accent);
+  color: var(--tech-bg-canvas);
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}

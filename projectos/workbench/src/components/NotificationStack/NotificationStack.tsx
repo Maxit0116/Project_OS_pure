@@ -11,7 +11,10 @@ import styles from './NotificationStack.module.css'
 export default function NotificationStack() {
   const { ts } = useI18n()
   const items = useNotificationCenterStore((s) => s.items)
-  const stacks = useMemo(() => selectNotificationStacks(items), [items])
+  const stacks = useMemo(
+    () => selectNotificationStacks(items.filter((item) => !item.silent)),
+    [items],
+  )
   const liveStacks = stacks.filter((bucket) => bucket.active.length > 0)
   if (liveStacks.length === 0) return null
 

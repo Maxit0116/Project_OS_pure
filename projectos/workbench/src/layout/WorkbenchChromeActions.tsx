@@ -1,4 +1,9 @@
-import { Crosshair, FlaskConical, MessageSquare, PanelLeft, Settings } from 'lucide-react'
+import { Bell, Crosshair, FlaskConical, MessageSquare, PanelLeft, Settings } from 'lucide-react'
+import {
+  countUnreadNotifications,
+  openReminderNotifications,
+} from '../notifications/openReminderNotifications'
+import { useNotificationCenterStore } from '../state/notificationCenterStore'
 import { useState } from 'react'
 import { isDesktopApp } from '../data/clientMode'
 import NotificationSamplePanel from '../dev/NotificationSamplePanel'
@@ -35,6 +40,16 @@ export default function WorkbenchChromeActions({ onOpenSettings, compact = false
   const labActive = Boolean(labActiveSessionId && labActiveStatus && labActiveStatus !== 'ended')
   const { ts } = useI18n()
   const [accountOpen, setAccountOpen] = useState(false)
+  const hasProject = useWorkbenchStore((s) => Boolean(s.project))
+  const unreadNotifications = useNotificationCenterStore((s) =>
+    countUnreadNotifications(s.items),
+  )
+  const notificationLabel =
+    unreadNotifications > 0
+      ? `${ts('diffReadyNotify.openReminderAction')} — ${ts('notificationCenter.unreadEntry', {
+          count: unreadNotifications,
+        })}`
+      : ts('diffReadyNotify.openReminderAction')
 
   const iconSize = compact ? 14 : 16
   const showSpatialPin = isDesktopApp()
@@ -59,6 +74,21 @@ export default function WorkbenchChromeActions({ onOpenSettings, compact = false
         </button>
       )}
       <div className={styles.panelToggles}>
+        {hasProject && unreadNotifications > 0 ? (
+          <button
+            type="button"
+            className={styles.panelToggle}
+            data-reminder-notifications=""
+            onClick={() => void openReminderNotifications()}
+            aria-label={notificationLabel}
+            title={notificationLabel}
+          >
+            <Bell size={iconSize} strokeWidth={1.75} aria-hidden />
+            <span className={styles.notificationBadge} aria-hidden>
+              {unreadNotifications > 99 ? '99+' : unreadNotifications}
+            </span>
+          </button>
+        ) : null}
         <button
           type="button"
           className={`${styles.panelToggle} ${leftPanelOpen ? styles.panelToggleActive : ''}`}

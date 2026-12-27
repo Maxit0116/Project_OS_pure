@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  openSessionReviewNotification,
+  sessionReviewForNotification,
+} from '../../notifications/sessionReviewNotification'
 import {
   AlertTriangle,
   Archive,
@@ -227,9 +231,13 @@ function DetailPane({
         ) : null}
       </div>
       <div className={styles.detailActions}>
-        {item.destination !== 'none' ? (
+        {item.destination !== 'none' || sessionReviewForNotification(item) ? (
           <button type="button" className={styles.detailPrimary} onClick={onOpen}>
-            {ts('notificationCenter.openAction')}
+            {sessionReviewForNotification(item) === 'tidy'
+              ? ts('notificationCenter.openTidyReview')
+              : sessionReviewForNotification(item) === 'sweep'
+                ? ts('notificationCenter.openSweepReview')
+                : ts('notificationCenter.openAction')}
           </button>
         ) : null}
         <button type="button" className={styles.detailPrimary} onClick={onDiscuss}>
@@ -410,9 +418,41 @@ export default function ReminderNotificationCenter() {
   const openWorkThread = useCollaborationChatStore((s) => s.openWorkThread)
   const navigateFromAgentNotification = useWorkbenchStore((s) => s.navigateFromAgentNotification)
   const pushToast = useWorkbenchStore((s) => s.pushToast)
-  const [selectedView, setSelectedView] = useState<MailboxViewId>(DEFAULT_MAILBOX_VIEW)
+  const archiveNotification = useNotificationCenterStore((s) => s.archiveNotification)
+  const markAllRead = useNotificationCenterStore((s) => s.markAllRead)
+  const [selectedView, setSelectedView] = useState<MailboxViewId>(() =>
+    useNotificationCenterStore
+      .getState()
+      .items.some((item) => item.silent && item.status === 'active')
+      ? 'inbox'
+      : DEFAULT_MAILBOX_VIEW,
+  )
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [expandedFamily, setExpandedFamily] = useState<string | null>(null)
+  const userSelectedView = useRef(false)
+  const latestSilentUnreadId = items.find(
+    (item) => item.silent && item.status === 'active',
+  )?.id
+  const previousSilentUnreadId = useRef(latestSilentUnreadId)
+
+  useEffect(() => {
+    if (latestSilentUnreadId && latestSilentUnreadId !== previousSilentUnreadId.current) {
+      if (!userSelectedView.current) setSelectedView('inbox')
+    }
+    previousSilentUnreadId.current = latestSilentUnreadId
+  }, [latestSilentUnreadId])
+
+  const selectView = (view: MailboxViewId) => {
+    userSelectedView.current = true
+    setSelectedView(view)
+    setSelectedId(null)
+  }
+
+  const selectItem = (id: string) => {
+    setSelectedId(id)
+    const item = useNotificationCenterStore.getState().items.find((entry) => entry.id === id)
+    if (item?.silent && item.status === 'active') archiveNotification(id)
+  }
 
   const listItems = useMemo(() => selectMailboxView(items, selectedView), [items, selectedView])
   const listEntries = useMemo(
@@ -424,10 +464,12 @@ export default function ReminderNotificationCenter() {
     [items, selectedView],
   )
 
-  const selectedItem = useMemo(
-    () => listItems.find((item) => item.id === selectedId) ?? null,
-    [listItems, selectedId],
-  )
+  const selectedItem = useMemo(() => {
+    const visible = listItems.find((item) => item.id === selectedId)
+    if (visible) return visible
+    // Keep a silently delivered message open after selecting it marks it as read.
+    return items.find((item) => item.id === selectedId && item.silent) ?? null
+  }, [items, listItems, selectedId])
 
   useEffect(() => {
     setExpandedFamily(null)
@@ -462,7 +504,13 @@ export default function ReminderNotificationCenter() {
 
   const onOpen = (id: string) => {
     const item = activateNotification(id)
-    if (!item || item.destination === 'none') return
+    if (!item) return
+    const review = sessionReviewForNotification(item)
+    if (review) {
+      void openSessionReviewNotification(review)
+      return
+    }
+    if (item.destination === 'none') return
     void navigateFromAgentNotification(item.destination, item.runIds[0], item.decisionId)
   }
 
@@ -536,6 +584,11 @@ export default function ReminderNotificationCenter() {
                 ? ts('notificationCenter.columnUnread', { count: unreadCount })
                 : ts('notificationCenter.columnTotal', { count: listItems.length })}
             </span>
+            {items.some((item) => item.status === 'active' && !item.ephemeral) ? (
+              <button type="button" className={styles.pageClear} onClick={markAllRead}>
+                {ts('notificationCenter.markAllRead')}
+              </button>
+            ) : null}
             <button
               type="button"
               className={styles.pageClear}
@@ -566,28 +619,19 @@ export default function ReminderNotificationCenter() {
             section="attention"
             selectedView={selectedView}
             items={items}
-            onSelect={(view) => {
-              setSelectedView(view)
-              setSelectedId(null)
-            }}
+            onSelect={selectView}
           />
           <SidebarSection
             section="type"
             selectedView={selectedView}
             items={items}
-            onSelect={(view) => {
-              setSelectedView(view)
-              setSelectedId(null)
-            }}
+            onSelect={selectView}
           />
           <SidebarSection
             section="lifecycle"
             selectedView={selectedView}
             items={items}
-            onSelect={(view) => {
-              setSelectedView(view)
-              setSelectedId(null)
-            }}
+            onSelect={selectView}
           />
         </nav>
 
@@ -615,7 +659,7 @@ export default function ReminderNotificationCenter() {
                         current === entry.family ? null : entry.family,
                       )
                     }
-                    onSelect={setSelectedId}
+                    onSelect={selectItem}
                     onOpen={onOpen}
                     onDelete={(id) => {
                       removeNotification(id)
@@ -629,7 +673,7 @@ export default function ReminderNotificationCenter() {
                     key={entry.item.id}
                     item={entry.item}
                     selected={selectedId === entry.item.id}
-                    onSelect={() => setSelectedId(entry.item.id)}
+                    onSelect={() => selectItem(entry.item.id)}
                     onOpen={() => onOpen(entry.item.id)}
                     onDelete={() => {
                       removeNotification(entry.item.id)

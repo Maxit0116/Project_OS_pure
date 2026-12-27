@@ -48,10 +48,14 @@ function emitReminderEvents(
   before: ReminderTimelineDocument | null | undefined,
   after: ReminderTimelineDocument | null | undefined,
   focusedItemId: string | null,
+  silent = false,
 ) {
   const events = collectReminderNotifyEvents(before, after)
   if (events.length === 0) return
-  useWorkbenchStore.getState().notifyReminderEvents(events, { focusedItemId })
+  useWorkbenchStore.getState().notifyReminderEvents(events, {
+    focusedItemId,
+    ...(silent ? { silent: true } : {}),
+  })
 }
 
 export type ReminderFilter =
@@ -120,7 +124,7 @@ interface ReminderGraphStore {
   clearError: () => void
   clear: () => void
   loadForWorkspace: () => Promise<void>
-  syncNow: () => Promise<void>
+  syncNow: (options?: { silent?: boolean }) => Promise<void>
   setComposerMode: (mode: ReminderComposerMode) => Promise<void>
   beginReorderConfirm: (itemId: string, phaseIndex: number, manualOrder: number) => void
   cancelReorderConfirm: () => void
@@ -340,7 +344,7 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
     }
   },
 
-  syncNow: async () => {
+  syncNow: async (options) => {
     if (reminderSampleEnabled()) {
       const scenario = useReminderGraphSampleStore.getState().scenario
       useReminderGraphSampleStore.getState().enable(scenario)
@@ -354,7 +358,7 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
     try {
       const document = await ctx.client.syncReminderTimeline(ctx.projectId)
       set({ document, syncing: false })
-      emitReminderEvents(before, document, get().selectedId)
+      emitReminderEvents(before, document, get().selectedId, options?.silent === true)
     } catch (error) {
       set({
         syncing: false,

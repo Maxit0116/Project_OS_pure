@@ -78,7 +78,7 @@ export function matchesMailboxView(item: AppNotification, view: MailboxViewId): 
     case 'starred':
       return Boolean(row.starred)
     case 'inbox':
-      return isActive(row) && !isLowSignal(row)
+      return isActive(row) && (Boolean(row.silent) || !isLowSignal(row))
     case 'ask':
     case 'diff':
     case 'reminder':

@@ -40,6 +40,7 @@ import {
   type SessionSweepRuntimeState,
 } from '../preferences/sessionSweep'
 import { useChatSessionStore } from './chatSessionStore'
+import { useNotificationCenterStore } from './notificationCenterStore'
 import { useWorkbenchStore } from './workbenchStore'
 
 export type SessionGraphCenterSheet =
@@ -71,7 +72,7 @@ interface SessionSweepStore {
    * Daily hygiene: tidy first, then sweep. Separate notifications.
    * `force` ignores the daily gate.
    */
-  runHygieneCheck: (options?: { force?: boolean; notify?: boolean }) => Promise<{
+  runHygieneCheck: (options?: { force?: boolean; notify?: boolean; silent?: boolean }) => Promise<{
     tidy: SessionTidyPlanWithLlm | null
     sweep: SessionSweepPlanWithLlm | null
   }>
@@ -158,8 +159,22 @@ function notifySeparate(
   kind: 'tidy' | 'sweep',
   title: string,
   body: string,
+  silent = false,
 ) {
   const { pushToast, windowFocused } = useWorkbenchStore.getState()
+  if (silent) {
+    useNotificationCenterStore.getState().pushNotification({
+      kind: 'toast_info',
+      title,
+      body,
+      destination: 'none',
+      sessionReview: kind,
+      silent: true,
+      actionRequired: true,
+      valueDensity: 2,
+    })
+    return
+  }
   pushToast({
     type: 'info',
     message: `${title} — ${body}`,
@@ -333,6 +348,7 @@ export const useSessionSweepStore = create<SessionSweepStore>((set, get) => ({
             count: tidyPlan.clusters.length,
           }),
           getStoreMessage(locale, 'chat.sessionGraph.tidy.notificationBody'),
+          options.silent === true,
         )
       }
       if (shouldNotify && preferences.notifyEnabled && sweepPlan) {
@@ -342,6 +358,7 @@ export const useSessionSweepStore = create<SessionSweepStore>((set, get) => ({
             count: sweepPlan.candidates.length,
           }),
           getStoreMessage(locale, 'chat.sessionGraph.sweep.notificationBody'),
+          options.silent === true,
         )
       }
 

@@ -119,7 +119,7 @@ function buildDigestInputs(): {
   return { threads, messages }
 }
 
-function deliverNewProposals(proposals: BoardDigestProposal[]) {
+function deliverNewProposals(proposals: BoardDigestProposal[], silent = false) {
   if (proposals.length === 0) return
   const chat = useCollaborationChatStore.getState()
   const notifications = useNotificationCenterStore.getState()
@@ -142,6 +142,7 @@ function deliverNewProposals(proposals: BoardDigestProposal[]) {
       actionRequired: true,
       urgency: 1,
       valueDensity: 2,
+      ...(silent ? { silent: true } : {}),
     })
   }
 }
@@ -335,7 +336,7 @@ export const useTeamBoardStore = create<TeamBoardStore>((set, get) => ({
 
       saveLocalBoard(ctx?.projectId, result.document)
       set({ document: result.document, digesting: false })
-      deliverNewProposals(result.newProposals)
+      deliverNewProposals(result.newProposals, source === 'scheduled')
       return result.newProposals
     } catch (err) {
       set({
