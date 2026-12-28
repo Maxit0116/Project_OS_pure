@@ -163,3 +163,84 @@ describe('WorkingSessionRail', () => {
     expect(html).toContain('aria-current="true"')
   })
 })
+
+describe('WorkingSessionRail session hierarchy', () => {
+  const child: ChatSessionHead = { ...head, id: 's2', title: 'Child branch', responsibility: undefined, parentSessionId: 's1', status: 'idle' }
+  const grandchild: ChatSessionHead = { ...child, id: 's3', title: 'Deep branch', parentSessionId: 's2' }
+  const other: ChatSessionHead = { ...head, id: 's4', title: 'Separate graph', responsibility: undefined, graphId: 'graph_b' }
+
+  it('reveals the active session and its ancestors in the docked sidebar', () => {
+    const html = renderToStaticMarkup(
+      <WorkingSessionRail
+        variant="sidebar"
+        layout={{ version: 3, entries: [...layout.entries, { kind: 'graph', graphId: 'graph_b' }] }}
+        heads={[head, child, grandchild, other]}
+        activeGraphId="graph_a"
+        activeSessionId="s3"
+        onOpenSession={noop}
+        {...railProps}
+      />,
+    )
+    expect(html).toContain('data-rail-session="s1"')
+    expect(html).toContain('data-rail-session="s2"')
+    const selected = (html.match(/<button\b[^>]*>/g) ?? []).filter((button) =>
+      button.includes('aria-current="true"'),
+    )
+    expect(selected).toHaveLength(1)
+    expect(selected[0]).toContain('aria-label="Deep branch"')
+    expect(html).not.toContain('data-rail-session="s4"')
+  })
+
+  it('keeps deeper branches collapsed until they are needed', () => {
+    const html = renderToStaticMarkup(
+      <WorkingSessionRail
+        variant="sidebar"
+        layout={layout}
+        heads={[head, child, grandchild]}
+        activeGraphId="graph_a"
+        onOpenSession={noop}
+        {...railProps}
+      />,
+    )
+    expect(html).toContain('data-rail-session="s2"')
+    expect(html).not.toContain('data-rail-session="s3"')
+  })
+
+  it('shows sessions inside their workspaces', () => {
+    const html = renderToStaticMarkup(
+      <WorkingSessionRail
+        variant="sidebar"
+        layout={layout}
+        heads={[head, child, grandchild]}
+        activeGraphId="graph_a"
+        activeSessionId="s3"
+        focusWorkspaceId="ws"
+        onOpenSession={noop}
+        workspaceDocsByGraphId={{
+          graph_a: {
+            version: '0.1.0',
+            graphId: 'graph_a',
+            workspaceSeq: 1,
+            links: [],
+            workspaces: [{
+              id: 'ws',
+              graphId: 'graph_a',
+              title: 'Workspace',
+              colorKey: 'sky',
+              memberSessionIds: ['s2', 's3'],
+              source: 'manual',
+              locked: false,
+              createdAt: head.createdAt,
+              updatedAt: head.lastUpdatedAt,
+            }],
+          },
+        }}
+        {...railProps}
+      />,
+    )
+    expect(html.indexOf('data-rail-session="s2"')).toBeGreaterThan(html.indexOf('aria-label="Workspace"'))
+    expect(html.match(/data-rail-session="s2"/g)).toHaveLength(1)
+    expect(html).toContain('data-rail-session="s1"')
+    expect(html).toContain('data-rail-session="s3"')
+  })
+})

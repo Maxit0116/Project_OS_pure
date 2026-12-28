@@ -41,6 +41,7 @@ export interface SessionGraphNode {
   lastUpdatedAt: string;
   forkMessageId?: string;
   forkLayout?: "below" | "aside";
+  forkDisplayMessageId?: string;
   forkAnchorOffsetY?: number;
   previewStrip: SessionGraphStripItem[];
 }
@@ -686,6 +687,7 @@ export function buildSessionGraph(
       lastUpdatedAt: head.lastUpdatedAt,
       ...(head.forkMessageId ? { forkMessageId: head.forkMessageId } : {}),
       ...(head.forkLayout ? { forkLayout: head.forkLayout } : {}),
+      ...(head.forkDisplayMessageId !== undefined ? { forkDisplayMessageId: head.forkDisplayMessageId } : {}),
       ...(typeof head.forkAnchorOffsetY === "number"
         ? { forkAnchorOffsetY: head.forkAnchorOffsetY }
         : {}),
@@ -766,6 +768,9 @@ export function preserveChatSessionContext(
     }
     if (!head.forkLayout && existing.head.forkLayout) {
       head.forkLayout = existing.head.forkLayout;
+    }
+    if (head.forkDisplayMessageId === undefined && existing.head.forkDisplayMessageId !== undefined) {
+      head.forkDisplayMessageId = existing.head.forkDisplayMessageId;
     }
     if (
       typeof head.forkAnchorOffsetY !== "number" &&

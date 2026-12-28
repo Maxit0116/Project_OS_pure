@@ -7,6 +7,23 @@ import type {
 
 export const NESTED_BRANCH_LIMIT = 6
 export const NESTED_BRANCH_PAGE = 5
+export type NestedDirection = 'below' | 'aside'
+
+export function nestedDirection(node: Pick<SessionGraphNode, 'forkLayout'>): NestedDirection {
+  return node.forkLayout === 'aside' ? 'aside' : 'below'
+}
+
+export function nestedPageKey(parentId: string, direction: NestedDirection): string {
+  return direction === 'below' ? `${parentId}:below` : parentId
+}
+
+export function nestedPageSize(direction: NestedDirection): number {
+  return direction === 'below' ? 3 : NESTED_BRANCH_PAGE
+}
+
+export function nestedPageLimit(direction: NestedDirection): number {
+  return direction === 'below' ? 4 : NESTED_BRANCH_LIMIT
+}
 
 export interface NestedAggregate {
   count: number
@@ -120,6 +137,7 @@ export interface NestedNode {
   level: 0 | 1 | 2 | 3
   parentId: string | null
   forkMessageId?: string
+  direction?: NestedDirection
   preview?: SessionGraphStripItem[]
 }
 
@@ -130,8 +148,8 @@ export interface NestedProjection {
   children: Map<string, NestedNode[]>
 }
 
-export function moreNodeId(parentId: string): string {
-  return `__nested_more__:${parentId}`
+export function moreNodeId(parentId: string, direction: NestedDirection = 'aside'): string {
+  return direction === 'below' ? `__nested_more_below__:${parentId}` : `__nested_more__:${parentId}`
 }
 
 export function selectRootDecisions(
@@ -235,30 +253,42 @@ export function projectNestedGraph(
     for (let q = 0; q < queue.length; q++) {
       const current = queue[q]!
       if (current.level >= 3 || current.kind === 'more') continue
-      const all = index.children.get(current.sessionId) ?? []
-      const paged = all.length > NESTED_BRANCH_LIMIT
-      const pageCount = Math.max(1, Math.ceil(all.length / NESTED_BRANCH_PAGE))
-      const page = Math.min(Math.max(0, pages[current.sessionId] ?? 0), pageCount - 1)
-      const visible = paged
-        ? all.slice(page * NESTED_BRANCH_PAGE, (page + 1) * NESTED_BRANCH_PAGE)
-        : all
+      const allChildren = index.children.get(current.sessionId) ?? []
       const level = (current.level + 1) as 2 | 3
-      const list: NestedNode[] = visible.map((child) => ({
-        id: child.id,
-        sessionId: child.id,
-        kind: level === 3 ? 'summary' : 'session',
-        level,
-        parentId: current.id,
-        ...(child.forkMessageId ? { forkMessageId: child.forkMessageId } : {}),
-      }))
-      if (paged) {
-        list.push({
-          id: moreNodeId(current.id),
-          sessionId: current.id,
-          kind: 'more',
-          level,
-          parentId: current.id,
-        })
+      const list: NestedNode[] = []
+      for (const direction of ['below', 'aside'] as const) {
+        const all = allChildren.filter((child) => nestedDirection(child) === direction)
+        const size = nestedPageSize(direction)
+        const paged = all.length > nestedPageLimit(direction)
+        const pageCount = Math.max(1, Math.ceil(all.length / size))
+        const page = Math.min(
+          Math.max(0, pages[nestedPageKey(current.sessionId, direction)] ?? 0),
+          pageCount - 1,
+        )
+        const visible = paged ? all.slice(page * size, (page + 1) * size) : all
+        for (const child of visible) {
+          list.push({
+            id: child.id,
+            sessionId: child.id,
+            kind: level === 3 ? 'summary' : 'session',
+            level,
+            parentId: current.id,
+            direction,
+            ...(child.forkDisplayMessageId !== undefined
+              ? (child.forkDisplayMessageId ? { forkMessageId: child.forkDisplayMessageId } : {})
+              : child.forkMessageId ? { forkMessageId: child.forkMessageId } : {}),
+          })
+        }
+        if (paged) {
+          list.push({
+            id: moreNodeId(current.id, direction),
+            sessionId: current.id,
+            kind: 'more',
+            level,
+            parentId: current.id,
+            direction,
+          })
+        }
       }
       children.set(current.id, list)
       nodes.push(...list)

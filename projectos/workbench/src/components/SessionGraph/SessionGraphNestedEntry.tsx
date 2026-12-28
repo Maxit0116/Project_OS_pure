@@ -114,7 +114,7 @@ export default function SessionGraphNestedEntry({
       className={`${styles.summary} ${isMore ? styles.more : ''} ${dimmed ? styles.dimmed : ''} ${highlighted ? styles.highlighted : ''}`}
       style={{ left: card.x, top: card.y, width: card.width, height: card.height }}
       aria-label={isMore
-        ? ts('chat.sessionGraph.nested.more', { count: moreCount })
+        ? ts(node.direction === 'below' ? 'chat.sessionGraph.nested.moreCore' : 'chat.sessionGraph.nested.moreRefine', { count: moreCount })
         : ts('chat.sessionGraph.nested.enter', { title: summaryTitle })}
       title={isMore
         ? ts('chat.sessionGraph.nested.moreTitle', { title })
@@ -126,7 +126,7 @@ export default function SessionGraphNestedEntry({
         </span>
       ) : null}
       <span className={styles.summaryTitle}>
-        {isMore ? ts('chat.sessionGraph.nested.more', { count: moreCount }) : summaryTitle}
+        {isMore ? ts(node.direction === 'below' ? 'chat.sessionGraph.nested.moreCore' : 'chat.sessionGraph.nested.moreRefine', { count: moreCount }) : summaryTitle}
       </span>
       <ChevronRight size={14} aria-hidden className={styles.chevron} />
     </button>

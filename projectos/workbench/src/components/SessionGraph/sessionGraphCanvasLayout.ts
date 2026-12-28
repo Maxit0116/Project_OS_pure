@@ -110,7 +110,7 @@ export function setSessionCanvasPositions(
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue
     const prev = next[sessionId]
     if (prev && prev.x === point.x && prev.y === point.y) continue
-    next[sessionId] = { x: Math.max(0, point.x), y: Math.max(0, point.y) }
+    next[sessionId] = { x: point.x, y: point.y }
     changed = true
   }
   if (!changed) return layout
@@ -185,8 +185,8 @@ export function applyCanvasPositionOverrides(
   for (const [id, point] of Object.entries(overrides)) {
     const allowed = live ? live.has(id) : id in positions
     if (!allowed) continue
-    const x = Math.max(0, point.x)
-    const y = Math.max(0, point.y)
+    const x = point.x
+    const y = point.y
     positions[id] = { x, y }
     if (!(id in heights)) {
       heights[id] =

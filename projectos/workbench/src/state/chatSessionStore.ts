@@ -333,6 +333,10 @@ interface ChatSessionStore {
   setArchived: (sessionId: string, archived: boolean) => Promise<void>
   renameSession: (sessionId: string, title: string) => Promise<void>
   deleteSession: (sessionId: string) => Promise<boolean>
+  setSessionForkRelation: (
+    sessionId: string,
+    relation: { forkLayout: 'below' | 'aside'; forkMessageId?: string; forkAnchorOffsetY?: number },
+  ) => Promise<void>
   forkSession: (
     parentSessionId: string,
     forkMessageId?: string,
@@ -1540,6 +1544,27 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     } finally {
       forkSessionInFlight = false
     }
+  },
+
+  setSessionForkRelation: async (sessionId, relation) => {
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project) throw new Error('No project is open')
+    await get().persistActiveSession()
+    const record = await client.getChatSession(project.projectId, sessionId)
+    if (!record || !record.head.parentSessionId) throw new Error('Session branch is unavailable')
+    const head = { ...record.head, forkLayout: relation.forkLayout }
+    if (relation.forkMessageId !== undefined) {
+      head.forkDisplayMessageId = relation.forkMessageId
+    }
+    if (relation.forkLayout === 'aside' && typeof relation.forkAnchorOffsetY === 'number') {
+      head.forkAnchorOffsetY = relation.forkAnchorOffsetY
+    } else {
+      delete head.forkAnchorOffsetY
+    }
+    const saved = await client.upsertChatSession(project.projectId, { ...record, head })
+    if (!saved) throw new Error('Could not save session branch')
+    const index = await client.getChatSessionIndex(project.projectId)
+    set({ heads: index.heads, pinnedIds: index.pinnedIds })
   },
 
   setSessionClassification: async (sessionId, classification) => {

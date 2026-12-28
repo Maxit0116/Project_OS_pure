@@ -598,3 +598,305 @@
     transition: none;
   }
 }
+
+/* Docked Sessions sidebar: folders → graphs → session branches. */
+.railTree .list {
+  gap: 2px;
+}
+
+.railTree .workspaceTree,
+.railTree .workspaceBranch {
+  gap: 1px;
+  min-width: 0;
+}
+
+.railTree .itemWrap {
+  min-width: 0;
+  border-radius: 4px;
+}
+
+.railTree .itemWrap:hover {
+  background: var(--tech-bg-muted);
+}
+
+.railTree.railExpanded .item {
+  min-height: 30px;
+  padding: 3px 6px 3px 2px;
+  gap: 6px;
+  border-radius: 4px;
+  border-color: transparent;
+}
+
+.railTree.railExpanded .icon {
+  width: 18px;
+  height: 20px;
+  background: transparent;
+}
+
+.railTree.railExpanded .icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.railTree .labelTitle {
+  font-weight: 500;
+}
+
+.railTree.railExpanded .itemActive {
+  background: var(--tech-bg-muted);
+  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
+}
+
+.railTree .itemActive .labelTitle {
+  font-weight: 600;
+}
+
+.railTree.railExpanded .treeContainsActive .labelTitle {
+  color: var(--tech-text-primary);
+  font-weight: 600;
+}
+
+.treeToggle,
+.treeTogglePlaceholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+}
+
+.treeToggle {
+  cursor: pointer;
+}
+
+.treeToggle:hover {
+  color: var(--tech-text-primary);
+}
+
+.treeToggle:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.treeToggle:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.treeChevron {
+  transition: transform 150ms var(--ease-out);
+}
+
+.treeChevronOpen {
+  transform: rotate(90deg);
+}
+
+.treeMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.treeCount {
+  flex-shrink: 0;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.railTree.railExpanded .deleteButton {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  bottom: 3px;
+  width: 24px;
+  height: auto;
+  min-height: 0;
+  align-self: center;
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.railTree.railExpanded .itemWrap:hover > .deleteButton,
+.railTree.railExpanded .itemWrap:focus-within > .deleteButton {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.railTree .itemWrap:hover .treeMeta,
+.railTree .itemWrap:focus-within .treeMeta {
+  visibility: hidden;
+}
+
+.treeGraphChildren {
+  margin-left: 10px;
+  padding-left: 5px;
+  border-left: 1px solid var(--tech-border);
+  min-width: 0;
+}
+
+.treeWorkspaceRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 4px;
+}
+
+.treeWorkspaceActive {
+  background: var(--tech-bg-muted);
+  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
+}
+
+.railTree.railExpanded .treeWorkspaceButton {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+}
+
+.treeWorkspaceChildren {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 6px;
+  padding-left: 3px;
+  border-left: 1px solid var(--tech-border);
+  min-width: 0;
+}
+
+.railTree .folderBlockRevealed {
+  background: transparent;
+}
+
+.railTree .folderChildrenInner {
+  gap: 1px;
+  margin-left: 10px;
+  padding-left: 5px;
+  border-left: 1px solid var(--tech-border);
+}
+
+.railTree .folderChildren:not(.folderChildrenOpen) {
+  visibility: hidden;
+  transition:
+    grid-template-rows 200ms var(--ease-out),
+    opacity 150ms var(--ease-out),
+    visibility 0s linear 200ms;
+}
+
+.treeSearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 30px;
+  box-sizing: border-box;
+  margin-bottom: 6px;
+  padding: 0 6px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+}
+
+.treeSearch:focus-within {
+  border-color: var(--tech-border-strong);
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.treeSearch input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  appearance: none;
+}
+
+.treeSearch input::placeholder {
+  color: var(--tech-text-secondary);
+}
+
+.treeSearch input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.treeSearch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.treeSearch button:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.treeEmpty {
+  padding: 12px 8px;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.railTree.railExpanded .footer {
+  flex-direction: row;
+  padding-top: 6px;
+}
+
+.railTree.railExpanded .create {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 6px;
+  gap: 6px;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.railTree.railExpanded .createIcon {
+  width: 16px;
+  height: 20px;
+  background: transparent;
+}
+
+.railTree.railExpanded .createIcon svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (hover: none) {
+  .railTree.railExpanded .deleteButton {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .treeChevron,
+  .railTree .folderChildren:not(.folderChildrenOpen) {
+    transition: none;
+  }
+}

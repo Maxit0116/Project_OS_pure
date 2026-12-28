@@ -122,7 +122,7 @@ export function placeForkChildPosition(
     const anchorY = placement.forkAnchorOffsetY ?? sessionStripRowCenterY(0)
     return {
       x: parent.x + SESSION_NODE_WIDTH + SESSION_FORK_ASIDE_GAP,
-      y: Math.max(0, parent.y + anchorY - childHeight / 2),
+      y: parent.y + anchorY - childHeight / 2,
     }
   }
   return {
@@ -174,15 +174,15 @@ function buildClearanceCandidates(
   gap: number,
   axisLimit = 6,
 ): Array<{ x: number; y: number }> {
-  const originX = Math.max(0, proposed.x)
-  const originY = Math.max(0, proposed.y)
+  const originX = proposed.x
+  const originY = proposed.y
   const stepX = childSize.width + gap
   const stepY = childSize.height + gap
   const candidates: Array<{ x: number; y: number }> = [{ x: originX, y: originY }]
 
   const pushUnique = (x: number, y: number) => {
-    const nextX = Math.max(0, x)
-    const nextY = Math.max(0, y)
+    const nextX = x
+    const nextY = y
     if (candidates.some((item) => item.x === nextX && item.y === nextY)) return
     candidates.push({ x: nextX, y: nextY })
   }
@@ -251,8 +251,8 @@ export function resolveForkChildClearPosition(
 
   // Exhausted the local search grid — park past the farthest obstacle on the
   // preferred axis so the new card is still reachable.
-  let fallbackX = Math.max(0, proposed.x)
-  let fallbackY = Math.max(0, proposed.y)
+  let fallbackX = proposed.x
+  let fallbackY = proposed.y
   for (const obstacle of obstacles) {
     if (preferRight) {
       fallbackX = Math.max(fallbackX, obstacle.x + obstacle.width + gap)
@@ -312,8 +312,8 @@ export function resolveSessionGraphOverlaps(
     .filter((node) => Boolean(node.id))
     .map((node) => ({
       id: node.id as string,
-      x: Math.max(0, node.x),
-      y: Math.max(0, node.y),
+      x: node.x,
+      y: node.y,
       width: node.width,
       height: node.height,
     }))

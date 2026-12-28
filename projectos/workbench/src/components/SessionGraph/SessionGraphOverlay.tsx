@@ -23,10 +23,12 @@ import {
   buildSessionWorkspaceCanvas,
   chatSessionHasUserMessage,
   composerDraftHasContent,
+  descendantWorkspaceIds,
   emptySessionWorkspaceDoc,
   pickGraphRepresentative,
   resolveChatSessionClassification,
   resolveSessionGraphId,
+  resolveSessionWorkspaceId,
   sessionsInGraph,
   shouldHardDeleteInsteadOfMisc,
   SESSION_GRAPH_STRIP_MAX_ITEMS,
@@ -172,7 +174,7 @@ import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import SessionGraphNestedCanvas, {
   type NestedLocateRequest,
 } from './SessionGraphNestedCanvas'
-import { nestedStorageKey } from './sessionGraphNestedStorage'
+import { loadNestedState, nestedStorageKey } from './sessionGraphNestedStorage'
 import {
   NESTED_TOP,
   type NestedCardLayout,
@@ -349,6 +351,18 @@ export default function SessionGraphOverlay() {
   const focusWorkspaceId = activeGraphId ? (focusByGraphId[activeGraphId] ?? null) : null
   const [classicGraph, setClassicGraph] = useState(false)
   const [nestedLocate, setNestedLocate] = useState<NestedLocateRequest | null>(null)
+  const [sidebarNavigation, setSidebarNavigation] = useState<{
+    scope: string
+    target: string | null
+    nonce: number
+  } | null>(null)
+  const sidebarNavigationNonce = useRef(0)
+  const [nestedLocation, setNestedLocation] = useState<{
+    scope: string
+    focus: string | null
+  } | null>(null)
+  const sidebarChatQueue = useRef<Promise<void>>(Promise.resolve())
+  const sidebarChatSequence = useRef(0)
   const [nestedCreatedBranch, setNestedCreatedBranch] = useState<{
     parentId: string
     childId: string
@@ -703,19 +717,116 @@ export default function SessionGraphOverlay() {
     placeForkedChildOnCanvas,
   ])
 
-  const openGraph = useCallback(
-    async (graphId: string) => {
-      setPreferredGraphId(graphId)
-      setFocusWorkspace(graphId, null)
-      void loadWorkspaceGraph(graphId)
-      const rep = pickGraphRepresentative(heads, graphId)
-      if (rep) {
-        await switchSession(rep.id)
-        setRightPanelOpen(true)
-      }
-    },
-    [heads, loadWorkspaceGraph, setFocusWorkspace, setRightPanelOpen, switchSession],
+  const sidebarScope = useCallback(
+    (graphId: string) => `${layoutProjectId ?? ''}:${graphId}:${sampleSeedEpoch}`,
+    [layoutProjectId, sampleSeedEpoch],
   )
+
+  const syncSidebarChat = useCallback(
+    (sessionId: string) => {
+      const sequence = ++sidebarChatSequence.current
+      sidebarChatQueue.current = sidebarChatQueue.current
+        .catch(() => undefined)
+        .then(async () => {
+          if (sequence !== sidebarChatSequence.current) return
+          await switchSession(sessionId)
+          if (sequence === sidebarChatSequence.current) setRightPanelOpen(true)
+        })
+        .catch((error: unknown) => {
+          console.error('[SessionGraph] failed to switch session from sidebar', error)
+        })
+    },
+    [setRightPanelOpen, switchSession],
+  )
+
+  const openSidebarTarget = useCallback(
+    (graphId: string, sessionId: string | null) => {
+      const members = sessionsInGraph(headsRef.current, graphId)
+      const target = sessionId ? members.find((head) => head.id === sessionId) : null
+      if (sessionId && !target) return
+      const doc = useSessionWorkspaceStore.getState().docsByGraphId[graphId]
+      const hasWorkspaces = Boolean(doc?.workspaces.length)
+      const workspaceId = target && doc && hasWorkspaces
+        ? resolveSessionWorkspaceId(doc, target.id)
+        : null
+
+      setPreferredGraphId(graphId)
+      setFocusWorkspace(graphId, workspaceId)
+      void loadWorkspaceGraph(graphId)
+      setFocusedSessionId(target?.id ?? null)
+      setNestedLocate(null)
+      setNestedCreatedBranch(null)
+
+      const scope = sidebarScope(graphId)
+      if (!hasWorkspaces) {
+        setClassicGraph(false)
+        setSidebarNavigation({
+          scope,
+          target: target?.id ?? null,
+          nonce: ++sidebarNavigationNonce.current,
+        })
+        setNestedLocation({ scope, focus: target?.id ?? null })
+      } else {
+        setSidebarNavigation(null)
+      }
+
+      const chat = target ?? pickGraphRepresentative(headsRef.current, graphId)
+      if (chat) syncSidebarChat(chat.id)
+    },
+    [loadWorkspaceGraph, setFocusWorkspace, sidebarScope, syncSidebarChat],
+  )
+
+  const openGraph = useCallback(
+    (graphId: string) => openSidebarTarget(graphId, null),
+    [openSidebarTarget],
+  )
+
+  const activeSidebarScope = activeGraphId ? sidebarScope(activeGraphId) : null
+  const reportNestedFocus = useCallback(
+    (focus: string | null) => {
+      if (!activeSidebarScope) return
+      setNestedLocation((prev) =>
+        prev?.scope === activeSidebarScope && prev.focus === focus
+          ? prev
+          : { scope: activeSidebarScope, focus },
+      )
+    },
+    [activeSidebarScope],
+  )
+  const acknowledgeSidebarNavigation = useCallback((nonce: number) => {
+    setSidebarNavigation((prev) => prev?.nonce === nonce ? null : prev)
+  }, [])
+
+  const sidebarSelectedSession = useMemo(() => {
+    if (!activeGraphId) return null
+    let selected: string | null = null
+    if (nestedEnabled) {
+      if (nestedLocation?.scope === activeSidebarScope) {
+        selected = nestedLocation.focus
+      } else if (layoutProjectId) {
+        const saved = loadNestedState(nestedStorageKey(layoutProjectId, activeGraphId))
+        selected = saved.history.entries[saved.history.index] ?? null
+      }
+    } else if (
+      focusedSessionId &&
+      model.nodes.some((node) => node.id === focusedSessionId)
+    ) {
+      selected = focusedSessionId
+    } else if (nestedAvailable && nestedLocation?.scope === activeSidebarScope) {
+      selected = nestedLocation.focus
+    }
+    return selected && fullModel.nodes.some((node) => node.id === selected) ? selected : null
+  }, [
+    activeGraphId,
+    activeSidebarScope,
+    focusedSessionId,
+    fullModel.nodes,
+    layoutProjectId,
+    model.nodes,
+    nestedAvailable,
+    nestedEnabled,
+    nestedLocation,
+  ])
 
   useEffect(() => {
     if (!open || !activeGraphId) return
@@ -1240,8 +1351,8 @@ export default function SessionGraphOverlay() {
         }
 
         const scale = viewportRef.current.scale || 1
-        const nextX = Math.max(0, drag.ox + dxScreen / scale)
-        const nextY = Math.max(0, drag.oy + dyScreen / scale)
+        const nextX = drag.ox + dxScreen / scale
+        const nextY = drag.oy + dyScreen / scale
         drag.mode = 'position'
         drag.lastCanvasX = nextX
         drag.lastCanvasY = nextY
@@ -1396,15 +1507,36 @@ export default function SessionGraphOverlay() {
         (nodeCanvasDrag?.mode === 'semantic' ? nodeCanvasDrag.railDropIndex : null)
       }
       onOpenGraph={(graphId) => {
-        void openGraph(graphId)
+        openGraph(graphId)
       }}
+      onOpenSession={(graphId, sessionId) => openSidebarTarget(graphId, sessionId)}
+      activeSessionId={sidebarSelectedSession}
+      chatSessionId={activeSessionId}
+      expansionStorageKey={layoutProjectId ? `projectos_session_rail_expansion_${layoutProjectId}` : null}
       workspaceDoc={workspaceDoc}
       workspaceDocsByGraphId={workspaceDocs}
       focusWorkspaceId={focusWorkspaceId}
       onOpenWorkspace={(graphId, workspaceId) => {
         setPreferredGraphId(graphId)
         setFocusWorkspace(graphId, workspaceId)
+        setFocusedSessionId(null)
+        setSidebarNavigation(null)
         void loadWorkspaceGraph(graphId)
+        const doc = useSessionWorkspaceStore.getState().docsByGraphId[graphId]
+        if (doc && workspaceId) {
+          const members = sessionsInGraph(headsRef.current, graphId)
+          const direct = members.filter((head) => resolveSessionWorkspaceId(doc, head.id) === workspaceId)
+          const descendants = new Set([workspaceId, ...descendantWorkspaceIds(doc, workspaceId)])
+          const candidates = direct.length > 0
+            ? direct
+            : members.filter((head) => {
+                const id = resolveSessionWorkspaceId(doc, head.id)
+                return id !== null && descendants.has(id)
+              })
+          const current = candidates.find((head) => head.id === useChatSessionStore.getState().activeSessionId)
+          const target = current ?? [...candidates].sort((a, b) => b.lastUpdatedAt.localeCompare(a.lastUpdatedAt))[0]
+          if (target) syncSidebarChat(target.id)
+        }
       }}
       onCreate={createWorkingSession}
       onCreateFolder={() => {
@@ -1536,12 +1668,33 @@ export default function SessionGraphOverlay() {
             onClearFilter={() => setFilterQuery('')}
             dropActive={sessionDrag?.target?.kind === 'canvas'}
             locateRequest={nestedLocate}
+            sidebarNavigation={sidebarNavigation?.scope === activeSidebarScope ? sidebarNavigation : null}
+            onSidebarNavigationHandled={acknowledgeSidebarNavigation}
+            onFocusChange={reportNestedFocus}
             createdBranch={nestedCreatedBranch}
             navigationRef={nestedNavigationRef}
             onBlankCanvas={() => void activateBlankCanvasSession()}
             onOpenChat={(id) => void openSessionAtMessage(id)}
             onHistory={(id) => openPromptHistory(id)}
-            onBranch={(id) => void forkFromNode(id, undefined, { forkLayout: 'below' })}
+            onBranch={(id) => forkFromNode(id, undefined, { forkLayout: 'below' })}
+            onRefine={async (id, messageId, anchorY) => {
+              const { client, project } = useWorkbenchStore.getState()
+              if (!client || !project) return null
+              const record = await client.getChatSession(project.projectId, id)
+              if (!record) return null
+              const item = fullModel.nodes.find((node) => node.id === id)?.previewStrip.find(
+                (entry) => entry.id === messageId || entry.messageId === messageId,
+              )
+              const direct = record.messages.find((message) => message.id === messageId)
+              const resolved = direct
+                ? direct.id
+                : item
+                  ? resolveSessionNodeStripPromptPreview(item, record.messages).forkMessageId
+                  : null
+              if (!resolved) return null
+              return forkFromNode(id, resolved, { forkLayout: 'aside', forkAnchorOffsetY: anchorY })
+            }}
+            onChangeRelation={(id, relation) => useChatSessionStore.getState().setSessionForkRelation(id, relation)}
             onSemanticDrop={(id, target, railDropIndex) => {
               void handleDrop(
                 {
@@ -1593,6 +1746,7 @@ export default function SessionGraphOverlay() {
                     onGapPointerDown: render.onGapPointerDown,
                     onGapReset: render.onGapReset,
                     onGapKeyboard: render.onGapKeyboard,
+                    onCreateMenu: render.onCreateMenu,
                   }}
                   onOpen={(revealMessageId) => {
                     setPreferredGraphId(activeGraphId)
@@ -1611,7 +1765,10 @@ export default function SessionGraphOverlay() {
                   }}
                   onOpenParent={(parentId) => nestedNavigationRef.current?.(parentId)}
                   onBranch={() => forkFromNode(node.id, undefined, { forkLayout: 'below' })}
-                  onBranchFromMessage={(messageId, placement) => forkFromNode(node.id, messageId, placement)}
+                  onBranchFromMessage={(messageId, placement) => forkFromNode(node.id, messageId, {
+                    ...placement,
+                    forkLayout: 'aside',
+                  })}
                   onMisc={() => void demoteToMisc(node.id)}
                   onContextMenu={render.onContextMenu}
                   shouldSuppressClick={render.shouldSuppressClick}
@@ -2306,6 +2463,7 @@ export interface SessionNodeNestedProps {
   ) => void
   onGapReset: (sessionId: string, gapKey: string) => void
   onGapKeyboard: (sessionId: string, gapKey: string, gap: number) => void
+  onCreateMenu?: (event: ReactMouseEvent<HTMLElement>) => void
 }
 
 function SessionNode({
@@ -2941,9 +3099,15 @@ function SessionNode({
               type="button"
               className={styles.iconButton}
               data-session-drag-ignore=""
-              aria-label={ts('chat.sessionGraph.branch')}
-              title={ts('chat.sessionGraph.branch')}
-              onClick={() => {
+              aria-label={ts(nested ? 'chat.sessionGraph.nested.createChild' : 'chat.sessionGraph.branch')}
+              title={ts(nested ? 'chat.sessionGraph.nested.createChild' : 'chat.sessionGraph.branch')}
+              aria-haspopup={nested?.onCreateMenu ? 'menu' : undefined}
+              onPointerDown={nested ? (event) => event.stopPropagation() : undefined}
+              onClick={(event) => {
+                if (nested?.onCreateMenu) {
+                  nested.onCreateMenu(event)
+                  return
+                }
                 void onBranch()
               }}
             >
@@ -3096,6 +3260,45 @@ function SessionNode({
                       {formatSessionGraphRelativeTime(item.ts)}
                     </time>
                   </button>
+                  {nested && !isParentCite ? (
+                    <button
+                      type="button"
+                      className={styles.nestedRefine}
+                      data-session-drag-ignore=""
+                      disabled={branching}
+                      aria-label={`${ts('chat.sessionGraph.nested.refineHere')}: ${item.title}`}
+                      title={ts('chat.sessionGraph.nested.refineHere')}
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onMouseEnter={clearHideTimer}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        if (shouldSuppressClick() || branching) return
+                        setBranching(true)
+                        void (async () => {
+                          try {
+                            const messages = await loadSessionMessages()
+                            const messageId = resolveSessionNodeStripPromptPreview(item, messages).forkMessageId
+                            if (!messageId) throw new Error('No conversation message')
+                            const result = await onBranchFromMessage(messageId, {
+                              forkLayout: 'aside',
+                              forkAnchorOffsetY: layoutRow.top + layoutRow.height / 2,
+                            })
+                            if (result === null) throw new Error('Could not create branch')
+                          } catch {
+                            const workbench = useWorkbenchStore.getState()
+                            workbench.pushToast({
+                              type: 'warning',
+                              message: ts('chat.sessionGraph.nested.createFailed'),
+                            })
+                          } finally {
+                            setBranching(false)
+                          }
+                        })()
+                      }}
+                    >
+                      <GitBranch size={12} aria-hidden />
+                    </button>
+                  ) : null}
                 </li>
               )
             })
@@ -3224,8 +3427,39 @@ function SessionNode({
                         }}
                       >
                         <GitBranch size={12} aria-hidden />
-                        {ts('chat.sessionGraph.branchFromHere')}
+                        {ts(nested ? 'chat.sessionGraph.nested.refineHere' : 'chat.sessionGraph.branchFromHere')}
                       </button>
+                      {nested ? (
+                        <button
+                          type="button"
+                          className={styles.nodePreviewBranch}
+                          data-session-drag-ignore=""
+                          disabled={branching}
+                          title={ts('chat.sessionGraph.nested.createCoreHint')}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            if (branching) return
+                            setBranching(true)
+                            void (async () => {
+                              try {
+                                const result = await onBranch()
+                                if (result === null) throw new Error('Could not create branch')
+                              } catch {
+                                useWorkbenchStore.getState().pushToast({
+                                  type: 'warning',
+                                  message: ts('chat.sessionGraph.nested.createFailed'),
+                                })
+                              } finally {
+                                closePreview()
+                                setBranching(false)
+                              }
+                            })()
+                          }}
+                        >
+                          <GitBranch size={12} aria-hidden />
+                          {ts('chat.sessionGraph.nested.createCore')}
+                        </button>
+                      ) : null}
                     </div>
                   ) : null}
                 </>

@@ -153,6 +153,9 @@ export function buildChatSessionRecord(
     ...(existingHead?.parentSessionId ? { parentSessionId: existingHead.parentSessionId } : {}),
     ...(existingHead?.forkMessageId ? { forkMessageId: existingHead.forkMessageId } : {}),
     ...(existingHead?.forkLayout ? { forkLayout: existingHead.forkLayout } : {}),
+    ...(existingHead?.forkDisplayMessageId !== undefined
+      ? { forkDisplayMessageId: existingHead.forkDisplayMessageId }
+      : {}),
     ...(typeof existingHead?.forkAnchorOffsetY === 'number'
       ? { forkAnchorOffsetY: existingHead.forkAnchorOffsetY }
       : {}),

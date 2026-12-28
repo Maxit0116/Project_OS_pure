@@ -150,7 +150,7 @@ function clearPackedYDown(
   placed: Record<string, { x: number; y: number }>,
   heights: LayoutHeights,
 ): number {
-  let y = Math.max(0, startY)
+  let y = startY
   for (let pass = 0; pass < 16; pass++) {
     const push = packedOverlapPushDown(packed, dx, y, placed, heights)
     if (push <= 0) break
@@ -167,15 +167,11 @@ function closestClearPackedY(
   heights: LayoutHeights,
 ): number {
   const downY = clearPackedYDown(packed, dx, alignedY, placed, heights)
-  let upY = Math.max(0, alignedY)
+  let upY = alignedY
   for (let pass = 0; pass < 16; pass++) {
     const push = packedOverlapPushUp(packed, dx, upY, placed, heights)
     if (push <= 0) break
     upY -= push
-    if (upY < 0) {
-      upY = 0
-      break
-    }
   }
   if (packedOverlapPushDown(packed, dx, upY, placed, heights) > 0) return downY
   const downDelta = Math.abs(downY - alignedY)
@@ -270,7 +266,7 @@ function placeAsideKids(
       typeof child.forkAnchorOffsetY === 'number'
         ? child.forkAnchorOffsetY
         : parentHeight / 2
-    const alignedY = Math.max(0, parentPos.y + anchor - childHeight / 2)
+    const alignedY = parentPos.y + anchor - childHeight / 2
     const parentRailY = clearPackedYDown(
       packed,
       asideRailX,

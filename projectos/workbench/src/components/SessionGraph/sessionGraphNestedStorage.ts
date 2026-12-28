@@ -7,6 +7,7 @@ export interface NestedHistory {
 
 export interface NestedSavedState {
   version: 1
+  layoutVersion: 2
   history: NestedHistory
   views: Record<string, NestedViewState>
 }
@@ -22,7 +23,7 @@ export function nestedViewKey(focusId: string | null): string {
 }
 
 export function emptyNestedState(): NestedSavedState {
-  return { version: 1, history: { entries: [null], index: 0 }, views: {} }
+  return { version: 1, layoutVersion: 2, history: { entries: [null], index: 0 }, views: {} }
 }
 
 function record(value: unknown): value is Record<string, unknown> {
@@ -90,7 +91,21 @@ export function loadNestedState(key: string | null): NestedSavedState {
             if (finite(page) && page >= 0) view.pages[id] = Math.floor(page)
           }
         }
+        if (parsed.layoutVersion !== 2 && viewKey !== 'overview') {
+          // Old offsets and cameras refer to the previous left-to-right layout.
+          delete view.viewport
+          delete view.pages
+          for (const card of Object.values(view.cards)) delete card.offset
+        }
         result.views[viewKey] = view
+      }
+    }
+    if (parsed.layoutVersion !== 2) {
+      try {
+        const backupKey = `${key}_before_tree`
+        if (localStorage.getItem(backupKey) === null) localStorage.setItem(backupKey, raw)
+      } catch {
+        // Migration can continue in memory if storage is full.
       }
     }
     return result

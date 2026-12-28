@@ -896,6 +896,8 @@
 
 .nodePreviewActions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
   justify-content: flex-end;
   padding-top: 2px;
   flex-shrink: 0;
@@ -1305,7 +1307,6 @@
   transition: opacity 150ms var(--ease-out);
 }
 
-.nestedGap:hover::after,
 .nestedGap:focus-visible::after {
   opacity: 1;
 }
@@ -1394,6 +1395,54 @@
 
 @media (prefers-reduced-motion: reduce) {
   .node[data-nested-session] .nodeActions {
+    transition: none;
+  }
+}
+
+.nestedRefine {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.nestedRow:hover .nestedRefine,
+.nestedRow:focus-within .nestedRefine {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.nestedRefine:hover {
+  color: var(--tech-accent);
+}
+
+.nestedRefine:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.nestedRefine:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nestedRefine {
     transition: none;
   }
 }

@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronRight,
+  LocateFixed,
   Maximize2,
   Minus,
   Plus,
@@ -27,24 +28,27 @@ import SessionGraphNestedEntry from './SessionGraphNestedEntry'
 import {
   buildNestedIndex,
   initialNestedRows,
-  NESTED_BRANCH_LIMIT,
-  NESTED_BRANCH_PAGE,
   nestedAncestors,
+  nestedDirection,
+  nestedPageKey,
+  nestedPageLimit,
+  nestedPageSize,
   projectNestedGraph,
+  type NestedDirection,
   type NestedNode,
 } from './sessionGraphNested'
+import { routeNestedEdge } from './sessionGraphNestedRouting'
 import {
   clamp,
   fitNestedViewport,
   layoutNestedGraph,
-  NESTED_BOTTOM,
-  NESTED_HEADER,
   NESTED_MAX_HEIGHT,
   NESTED_MAX_WIDTH,
   NESTED_MIN_WIDTH,
   type NestedCardLayout,
   type NestedCardSettings,
   type NestedContent,
+  type NestedLayout,
   type NestedViewState,
   type NestedViewport,
 } from './sessionGraphNestedLayout'
@@ -59,8 +63,19 @@ import { readSessionGraphDropTarget, type SessionDropTarget } from './useSession
 import overlayStyles from './SessionGraphOverlay.module.css'
 import styles from './SessionGraphNested.module.css'
 
+export interface NestedRelation {
+  forkLayout: NestedDirection
+  forkMessageId?: string
+  forkAnchorOffsetY?: number
+}
+
 export interface NestedLocateRequest {
   sessionId: string
+  nonce: number
+}
+
+export interface NestedSidebarNavigation {
+  target: string | null
   nonce: number
 }
 
@@ -81,6 +96,7 @@ export interface NestedSessionRender {
   onGapReset: (sessionId: string, gapKey: string) => void
   onGapKeyboard: (sessionId: string, gapKey: string, gap: number) => void
   onContextMenu: (event: React.MouseEvent<HTMLElement>) => void
+  onCreateMenu: (event: React.MouseEvent<HTMLElement>) => void
   dimmed: boolean
   dragging: boolean
   shouldSuppressClick: () => boolean
@@ -95,10 +111,15 @@ interface Props {
   onClearFilter: () => void
   dropActive: boolean
   locateRequest: NestedLocateRequest | null
+  sidebarNavigation?: NestedSidebarNavigation | null
+  onSidebarNavigationHandled?: (nonce: number) => void
+  onFocusChange?: (focus: string | null) => void
   onBlankCanvas: () => void
   onOpenChat: (sessionId: string) => void
   onHistory: (sessionId: string) => void
-  onBranch: (sessionId: string) => void
+  onBranch: (sessionId: string) => void | Promise<unknown>
+  onRefine?: (sessionId: string, messageId: string, anchorY: number) => void | Promise<unknown>
+  onChangeRelation?: (sessionId: string, relation: NestedRelation) => Promise<void>
   onSemanticDrop: (
     sessionId: string,
     target: SessionDropTarget,
@@ -112,7 +133,27 @@ interface Props {
 
 type Direction = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 const DIRECTIONS: Direction[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw']
+const RESIZE_CURSORS: Record<Direction, string> = {
+  n: 'ns-resize',
+  s: 'ns-resize',
+  e: 'ew-resize',
+  w: 'ew-resize',
+  ne: 'nesw-resize',
+  sw: 'nesw-resize',
+  nw: 'nwse-resize',
+  se: 'nwse-resize',
+}
 const EMPTY_VIEW: NestedViewState = { cards: {} }
+
+type UndoEntry =
+  | { kind: 'layout'; cards: Record<string, NestedCardSettings> }
+  | {
+      kind: 'relation'
+      id: string
+      before: NestedRelation
+      after: NestedRelation
+      cards: Record<string, NestedCardSettings>
+    }
 
 interface Gesture {
   kind: 'pan' | 'move' | 'resize' | 'gap'
@@ -166,10 +207,15 @@ export default function SessionGraphNestedCanvas({
   onClearFilter,
   dropActive,
   locateRequest,
+  sidebarNavigation = null,
+  onSidebarNavigationHandled,
+  onFocusChange,
   onBlankCanvas,
   onOpenChat,
   onHistory,
   onBranch,
+  onRefine,
+  onChangeRelation,
   onSemanticDrop,
   onSemanticDrag,
   renderSession,
@@ -190,11 +236,28 @@ export default function SessionGraphNestedCanvas({
   const [gestureKind, setGestureKind] = useState<Gesture['kind'] | null>(null)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [moreParent, setMoreParent] = useState<string | null>(null)
+  const [moreDirection, setMoreDirection] = useState<NestedDirection>('aside')
   const [branchQuery, setBranchQuery] = useState('')
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{
+    id: string
+    x: number
+    y: number
+    mode?: 'create' | 'create-refine' | 'change-refine'
+  } | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [connectionDraft, setConnectionDraft] = useState<{
+    id: string
+    x: number
+    y: number
+  } | null>(null)
+  const connectionCleanup = useRef<(() => void) | null>(null)
+  const creatingRef = useRef(false)
   const [highlighted, setHighlighted] = useState<string | null>(null)
   const [undoVersion, setUndoVersion] = useState(0)
-  const undoRef = useRef<Record<string, Array<Record<string, NestedCardSettings>>>>({})
+  const undoRef = useRef<Record<string, UndoEntry[]>>({})
+  const undoBusy = useRef(false)
+  const revealRef = useRef<string | null>(null)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const gestureRef = useRef<Gesture | null>(null)
@@ -269,20 +332,52 @@ export default function SessionGraphNestedCanvas({
   }, [content, headMap, index, projection])
 
   const overviewWidth = size.width > 0 ? Math.max(360, Math.min(size.width, 1400)) : 1200
+  const previousLayout = useRef<{ key: string; layout: NestedLayout } | null>(null)
   const layout = useMemo(
-    () => layoutNestedGraph(index, projection, view, layoutContent, overviewWidth),
-    [index, projection, view, layoutContent, overviewWidth],
+    () => layoutNestedGraph(index, projection, view, layoutContent, overviewWidth, {
+      viewportWidth: size.width || 1200,
+      viewportHeight: size.height || 800,
+      previous: previousLayout.current?.key === viewKey ? previousLayout.current.layout : null,
+      draggingId,
+    }),
+    [index, projection, view, layoutContent, overviewWidth, size.width, size.height, viewKey, draggingId],
   )
   const layoutRef = useRef(layout)
   layoutRef.current = layout
+  useLayoutEffect(() => {
+    previousLayout.current = { key: viewKey, layout }
+  }, [layout, viewKey])
 
   const fitted = useMemo(
     () => fitNestedViewport(layout, size.width || 1200, size.height || 800),
     [layout, size.height, size.width],
   )
-  const viewport = view.viewport ?? fitted
+  const topology = useMemo(
+    () => projection.nodes.map((node) => `${node.id}:${node.parentId ?? ''}:${node.direction ?? ''}`).join('|'),
+    [projection],
+  )
+  const cameraRef = useRef<{ key: string; topology: string; viewport: NestedViewport } | null>(null)
+  const retained = cameraRef.current?.key === viewKey && cameraRef.current.topology !== topology
+    ? cameraRef.current.viewport
+    : undefined
+  const [stableCamera, setStableCamera] = useState<{ key: string; viewport: NestedViewport } | null>(null)
+  const viewport = view.viewport ??
+    (stableCamera?.key === viewKey ? stableCamera.viewport : undefined) ??
+    retained ??
+    fitted
   const viewportRef = useRef(viewport)
   viewportRef.current = viewport
+
+  useLayoutEffect(() => {
+    if (size.width === 0 || size.height === 0) return
+    const previous = cameraRef.current
+    if (previous && previous.key === viewKey && previous.topology !== topology && !view.viewport) {
+      setStableCamera({ key: viewKey, viewport: previous.viewport })
+    } else if (previous?.key !== viewKey) {
+      setStableCamera(null)
+    }
+    cameraRef.current = { key: viewKey, topology, viewport }
+  }, [size.height, size.width, topology, view.viewport, viewKey, viewport])
 
   useLayoutEffect(() => {
     const el = surfaceRef.current
@@ -388,6 +483,18 @@ export default function SessionGraphNestedCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locateRequest])
 
+  const handledSidebarNavigation = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    if (!sidebarNavigation || handledSidebarNavigation.current === sidebarNavigation.nonce) return
+    handledSidebarNavigation.current = sidebarNavigation.nonce
+    navigate(sidebarNavigation.target)
+    onSidebarNavigationHandled?.(sidebarNavigation.nonce)
+  }, [navigate, onSidebarNavigationHandled, sidebarNavigation])
+
+  useLayoutEffect(() => {
+    onFocusChange?.(focus)
+  }, [focus, onFocusChange])
+
   const handledBranch = useRef<number | null>(null)
   useEffect(() => {
     if (!createdBranch || handledBranch.current === createdBranch.nonce) return
@@ -395,18 +502,25 @@ export default function SessionGraphNestedCanvas({
     if (!index.byId.has(childId) || !index.byId.has(parentId)) return
     handledBranch.current = createdBranch.nonce
 
-    const siblings = index.children.get(parentId) ?? []
+    const direction = nestedDirection(index.byId.get(childId)!)
+    const siblings = (index.children.get(parentId) ?? []).filter(
+      (node) => nestedDirection(node) === direction,
+    )
     const siblingIndex = siblings.findIndex((node) => node.id === childId)
-    const page = siblings.length > NESTED_BRANCH_LIMIT
-      ? Math.floor(Math.max(0, siblingIndex) / NESTED_BRANCH_PAGE)
+    const page = siblings.length > nestedPageLimit(direction)
+      ? Math.floor(Math.max(0, siblingIndex) / nestedPageSize(direction))
       : 0
     let targetFocus = focus
     const parent = projection.byId.get(parentId)
     if (!parent || parent.kind !== 'session') targetFocus = parentId
     if (targetFocus !== focus) navigate(targetFocus)
     const key = nestedViewKey(targetFocus)
-    updateView(key, (v) => ({ ...v, pages: { ...(v.pages ?? {}), [parentId]: page } }))
+    updateView(key, (v) => ({
+      ...v,
+      pages: { ...(v.pages ?? {}), [nestedPageKey(parentId, direction)]: page },
+    }))
     setHighlighted(childId)
+    revealRef.current = childId
   }, [createdBranch, focus, index, navigate, projection, updateView])
 
   useLayoutEffect(() => {
@@ -436,7 +550,7 @@ export default function SessionGraphNestedCanvas({
 
   const pushUndo = useCallback((key: string, cards: Record<string, NestedCardSettings>) => {
     const stack = undoRef.current[key] ?? []
-    undoRef.current[key] = [...stack.slice(-39), cards]
+    undoRef.current[key] = [...stack.slice(-39), { kind: 'layout', cards }]
     setUndoVersion((v) => v + 1)
   }, [])
 
@@ -453,15 +567,28 @@ export default function SessionGraphNestedCanvas({
     [pushUndo, updateView],
   )
 
-  const undo = useCallback(() => {
+  const undo = useCallback(async () => {
+    if (undoBusy.current) return
     const key = viewKeyRef.current
     const stack = undoRef.current[key] ?? []
     const previous = stack[stack.length - 1]
     if (!previous) return
-    undoRef.current[key] = stack.slice(0, -1)
-    updateView(key, (v) => ({ ...v, cards: previous }))
-    setUndoVersion((v) => v + 1)
-  }, [updateView])
+    undoBusy.current = true
+    try {
+      if (previous.kind === 'relation') {
+        if (!onChangeRelation) return
+        await onChangeRelation(previous.id, previous.before)
+      }
+      undoRef.current[key] = (undoRef.current[key] ?? []).filter((entry) => entry !== previous)
+      updateView(key, (v) => ({ ...v, cards: previous.cards }))
+      setActionError(null)
+    } catch {
+      setActionError(n('relationFailed'))
+    } finally {
+      undoBusy.current = false
+      setUndoVersion((v) => v + 1)
+    }
+  }, [n, onChangeRelation, updateView])
 
   const resetCard = useCallback((id: string) => {
     changeCard(id, (card) => card.expanded ? { expanded: true } : {})
@@ -475,8 +602,10 @@ export default function SessionGraphNestedCanvas({
     for (const [id, card] of Object.entries(current.cards)) {
       if (card.expanded) cards[id] = { expanded: true }
     }
+    setStableCamera(null)
+    if (cameraRef.current) cameraRef.current = { ...cameraRef.current, topology }
     updateView(key, (v) => ({ ...v, cards, viewport: undefined }))
-  }, [pushUndo, updateView])
+  }, [pushUndo, topology, updateView])
 
   const callbacks = useRef({ onSemanticDrop, onSemanticDrag, onBlankCanvas })
   callbacks.current = { onSemanticDrop, onSemanticDrag, onBlankCanvas }
@@ -504,6 +633,29 @@ export default function SessionGraphNestedCanvas({
       suppressClickRef.current = false
       let frame = 0
       let pending: PointerEvent | null = null
+      let lastPointer: PointerEvent | null = null
+      let autoFrame = 0
+      let autoTime = 0
+      let panX = 0
+      let panY = 0
+      const initialViewport = gesture.viewport
+      const html = document.documentElement
+      let cursorLocked = false
+      const previousCursor = html.style.getPropertyValue('--nested-gesture-cursor')
+      const lockCursor = () => {
+        if (cursorLocked) return
+        const cursor = kind === 'resize' && gesture.direction
+          ? RESIZE_CURSORS[gesture.direction]
+          : kind === 'gap'
+            ? 'row-resize'
+            : kind === 'move' || kind === 'pan'
+              ? 'grabbing'
+              : ''
+        if (!cursor) return
+        cursorLocked = true
+        html.style.setProperty('--nested-gesture-cursor', cursor)
+        html.setAttribute('data-nested-gesture-cursor', '')
+      }
 
       const apply = (move: PointerEvent) => {
         const g = gestureRef.current
@@ -513,13 +665,14 @@ export default function SessionGraphNestedCanvas({
         if (!g.moved && Math.hypot(dxScreen, dyScreen) < (kind === 'pan' ? 6 : 4)) return
         if (!g.moved) {
           g.moved = true
+          lockCursor()
           setGestureKind(kind)
           if (kind === 'move') setDraggingId(g.id ?? null)
           setMenu(null)
         }
         const scale = g.viewport.scale || 1
-        const dx = dxScreen / scale
-        const dy = dyScreen / scale
+        const dx = (dxScreen - (kind === 'move' ? panX : 0)) / scale
+        const dy = (dyScreen - (kind === 'move' ? panY : 0)) / scale
 
         if (kind === 'pan') {
           updateView(key, (v) => ({
@@ -595,9 +748,49 @@ export default function SessionGraphNestedCanvas({
         updateView(key, (v) => ({ ...v, cards: { ...v.cards, [id]: next } }))
       }
 
+      const autoPan = (time: number) => {
+        autoFrame = 0
+        const g = gestureRef.current
+        if (!g || kind !== 'move') return
+        const elapsed = autoTime ? Math.min(40, time - autoTime) : 16
+        autoTime = time
+        const rect = surfaceRef.current?.getBoundingClientRect()
+        if (g.moved && lastPointer && rect && !g.target) {
+          const margin = 32
+          const speed = (position: number, start: number, end: number) => {
+            if (position < start + margin) return Math.min(1, (start + margin - position) / margin)
+            if (position > end - margin) return -Math.min(1, (position - (end - margin)) / margin)
+            return 0
+          }
+          const vx = speed(lastPointer.clientX, rect.left, rect.right)
+          const vy = speed(lastPointer.clientY, rect.top, rect.bottom)
+          if (vx || vy) {
+            panX += vx * 0.65 * elapsed
+            panY += vy * 0.65 * elapsed
+            const nextViewport = {
+              ...initialViewport,
+              x: initialViewport.x + panX,
+              y: initialViewport.y + panY,
+            }
+            viewportRef.current = nextViewport
+            updateView(key, (v) => ({ ...v, viewport: nextViewport }))
+            apply(lastPointer)
+          }
+        }
+        autoFrame = window.requestAnimationFrame(autoPan)
+      }
+
       const cleanup = () => {
+        if (cursorLocked) {
+          cursorLocked = false
+          html.removeAttribute('data-nested-gesture-cursor')
+          if (previousCursor) html.style.setProperty('--nested-gesture-cursor', previousCursor)
+          else html.style.removeProperty('--nested-gesture-cursor')
+        }
         if (frame) window.cancelAnimationFrame(frame)
+        if (autoFrame) window.cancelAnimationFrame(autoFrame)
         frame = 0
+        autoFrame = 0
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
         window.removeEventListener('pointercancel', onCancel)
@@ -627,7 +820,11 @@ export default function SessionGraphNestedCanvas({
           return
         }
         if (cancel || (g.kind === 'move' && g.target)) {
-          updateView(key, (v) => ({ ...v, cards: g.before.cards }))
+          updateView(key, (v) => ({
+            ...v,
+            cards: g.before.cards,
+            ...(cancel && (panX || panY) ? { viewport: g.before.viewport } : {}),
+          }))
           if (!cancel && g.id && g.target) {
             callbacks.current.onSemanticDrop(g.id, g.target, g.railDropIndex ?? null)
           }
@@ -638,6 +835,7 @@ export default function SessionGraphNestedCanvas({
       const onMove = (move: PointerEvent) => {
         if (move.pointerId !== gesture.pointerId) return
         pending = move
+        lastPointer = move
         if (!frame) {
           frame = window.requestAnimationFrame(() => {
             frame = 0
@@ -665,6 +863,8 @@ export default function SessionGraphNestedCanvas({
         cleanup()
         gestureRef.current = null
       }
+      if (kind === 'resize' || kind === 'gap') lockCursor()
+      if (kind === 'move') autoFrame = window.requestAnimationFrame(autoPan)
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
       window.addEventListener('pointercancel', onCancel)
@@ -786,6 +986,7 @@ export default function SessionGraphNestedCanvas({
 
   useEffect(() => {
     if (!menu) return undefined
+    document.querySelector<HTMLButtonElement>('[data-nested-menu] button:not(:disabled)')?.focus({ preventScroll: true })
     const close = (event: PointerEvent) => {
       if (event.target instanceof Element && event.target.closest('[data-nested-menu]')) return
       setMenu(null)
@@ -795,6 +996,221 @@ export default function SessionGraphNestedCanvas({
   }, [menu])
 
   const shouldSuppressClick = useCallback(() => suppressClickRef.current, [])
+
+  const createBranch = async (
+    id: string,
+    refinement?: { messageId: string; anchorY: number },
+  ): Promise<string | null> => {
+    if (creatingRef.current) return null
+    creatingRef.current = true
+    setActionError(null)
+    setMenu(null)
+    try {
+      const result = refinement && onRefine
+        ? await onRefine(id, refinement.messageId, refinement.anchorY)
+        : await onBranch(id)
+      if (result === null) {
+        setActionError(n('createFailed'))
+        return null
+      }
+      return typeof result === 'string' ? result : null
+    } catch {
+      setActionError(n('createFailed'))
+      return null
+    } finally {
+      creatingRef.current = false
+    }
+  }
+
+  const parentRows = (parentId: string) => {
+    const parent = index.byId.get(parentId)
+    if (!parent) return []
+    const items = content[parentId]?.items ?? parent.previewStrip
+    return items.filter((item) => !item.id.startsWith('note:parent-cite:'))
+  }
+
+  const changeRelation = async (id: string, relation: NestedRelation) => {
+    if (!onChangeRelation || undoBusy.current) return
+    const session = index.byId.get(id)
+    const parentId = index.parent.get(id)
+    if (!session || !parentId) return
+    const key = viewKeyRef.current
+    const before: NestedRelation = {
+      forkLayout: nestedDirection(session),
+      forkMessageId: session.forkDisplayMessageId ?? session.forkMessageId ?? '',
+      ...(typeof session.forkAnchorOffsetY === 'number'
+        ? { forkAnchorOffsetY: session.forkAnchorOffsetY }
+        : {}),
+    }
+    undoBusy.current = true
+    setMenu(null)
+    setActionError(null)
+    try {
+      await onChangeRelation(id, relation)
+      const current = stateRef.current.views[key] ?? EMPTY_VIEW
+      const stack = undoRef.current[key] ?? []
+      undoRef.current[key] = [
+        ...stack.slice(-39),
+        { kind: 'relation', id, before, after: relation, cards: current.cards },
+      ]
+      const siblings = (index.children.get(parentId) ?? []).filter(
+        (child) => child.id !== id && nestedDirection(child) === relation.forkLayout,
+      )
+      const all = index.children.get(parentId) ?? []
+      const ordered = all.filter(
+        (child) => child.id === id || siblings.some((sibling) => sibling.id === child.id),
+      )
+      const position = ordered.findIndex((child) => child.id === id)
+      const direction = relation.forkLayout
+      const page = ordered.length > nestedPageLimit(direction)
+        ? Math.floor(Math.max(0, position) / nestedPageSize(direction))
+        : 0
+      updateView(key, (v) => {
+        const card = { ...(v.cards[id] ?? {}) }
+        delete card.offset
+        return {
+          ...v,
+          cards: { ...v.cards, [id]: card },
+          pages: { ...(v.pages ?? {}), [nestedPageKey(parentId, direction)]: page },
+        }
+      })
+      setHighlighted(id)
+      revealRef.current = id
+      setUndoVersion((v) => v + 1)
+    } catch {
+      setActionError(n('relationFailed'))
+    } finally {
+      undoBusy.current = false
+    }
+  }
+
+  const startConnection = (event: ReactPointerEvent, id: string) => {
+    if (event.button !== 0) return
+    event.stopPropagation()
+    connectionCleanup.current?.()
+    const startX = event.clientX
+    const startY = event.clientY
+    const pointerId = event.pointerId
+    const startKey = viewKeyRef.current
+    let moved = false
+
+    const point = (clientX: number, clientY: number) => {
+      const rect = surfaceRef.current?.getBoundingClientRect()
+      const v = viewportRef.current
+      return {
+        x: (clientX - (rect?.left ?? 0) - v.x) / v.scale,
+        y: (clientY - (rect?.top ?? 0) - v.y) / v.scale,
+      }
+    }
+    const cleanup = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', cancel)
+      window.removeEventListener('keydown', keydown, true)
+      setConnectionDraft(null)
+      connectionCleanup.current = null
+    }
+    const suppress = () => {
+      suppressClickRef.current = true
+      window.setTimeout(() => { suppressClickRef.current = false }, 0)
+    }
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return
+      if (!moved && Math.hypot(e.clientX - startX, e.clientY - startY) < 5) return
+      moved = true
+      setConnectionDraft({ id, ...point(e.clientX, e.clientY) })
+    }
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return
+      cleanup()
+      if (!moved) return
+      suppress()
+      const p = point(e.clientX, e.clientY)
+      const parent = layoutRef.current.cards[id]
+      const element = document.elementFromPoint(e.clientX, e.clientY)
+      if (
+        !parent ||
+        startKey !== viewKeyRef.current ||
+        p.y <= parent.y + parent.height + 24 ||
+        !element ||
+        !surfaceRef.current?.contains(element) ||
+        element.closest('[data-session-node], [data-nested-wrapper], [data-nested-panel]')
+      ) return
+      void createBranch(id)
+    }
+    const cancel = () => {
+      if (moved) suppress()
+      cleanup()
+    }
+    const keydown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      suppress()
+      cleanup()
+    }
+    connectionCleanup.current = cleanup
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+    window.addEventListener('pointercancel', cancel)
+    window.addEventListener('keydown', keydown, true)
+  }
+
+  useEffect(() => () => connectionCleanup.current?.(), [])
+
+  useLayoutEffect(() => {
+    const id = revealRef.current
+    if (!id || !size.width || !size.height) return
+    const card = layout.cards[id]
+    if (!card) return
+    revealRef.current = null
+    const v = viewportRef.current
+    const margin = 32
+    const left = card.x * v.scale + v.x
+    const top = card.y * v.scale + v.y
+    const right = left + card.width * v.scale
+    const bottom = top + card.height * v.scale
+    let dx = 0
+    let dy = 0
+    if (left < margin || card.width * v.scale > size.width - margin * 2) {
+      if (left < margin || right > size.width - margin) dx = margin - left
+    } else if (right > size.width - margin) {
+      dx = size.width - margin - right
+    }
+    if (top < margin || card.height * v.scale > size.height - margin * 2) {
+      if (top < margin || bottom > size.height - margin) dy = margin - top
+    } else if (bottom > size.height - margin) {
+      dy = size.height - margin - bottom
+    }
+    if (dx || dy) {
+      const next = { ...v, x: v.x + dx, y: v.y + dy }
+      viewportRef.current = next
+      updateView(viewKey, (current) => ({ ...current, viewport: next }))
+    }
+  }, [layout, size.height, size.width, updateView, viewKey])
+
+  const fitView = () => {
+    setStableCamera(null)
+    if (cameraRef.current) cameraRef.current = { key: viewKey, topology, viewport: fitted }
+    updateView(viewKey, (v) => ({ ...v, viewport: undefined }))
+  }
+
+  const returnToCore = () => {
+    const core = focus ? layout.cards[focus] : undefined
+    if (!core) {
+      fitView()
+      return
+    }
+    const scale = Math.max(viewport.scale, 0.75)
+    updateView(viewKey, (v) => ({
+      ...v,
+      viewport: {
+        scale,
+        x: size.width / 2 - (core.x + core.width / 2) * scale,
+        y: Math.max(32, size.height * 0.2) - core.y * scale,
+      },
+    }))
+  }
   const path = focus ? nestedAncestors(index, focus) : []
   const compactPath = path.length > 4
     ? [path[0]!, null, ...path.slice(-2)]
@@ -805,13 +1221,18 @@ export default function SessionGraphNestedCanvas({
     return model.nodes.filter((node) => sessionMatchesGraphQuery(filterQuery, node))
   }, [filterQuery, model.nodes])
 
-  const openMenu = (event: React.MouseEvent<HTMLElement>, id: string) => {
+  const openMenu = (event: React.MouseEvent<HTMLElement>, id: string, mode?: 'create') => {
     event.preventDefault()
     event.stopPropagation()
+    const rect = event.currentTarget.getBoundingClientRect()
+    const keyboard = event.clientX === 0 && event.clientY === 0
+    const x = keyboard ? rect.left : event.clientX
+    const y = keyboard ? rect.bottom : event.clientY
     setMenu({
       id,
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 220)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 280)),
+      mode,
+      x: Math.max(8, Math.min(x, window.innerWidth - 280)),
+      y: Math.max(8, Math.min(y, window.innerHeight - 400)),
     })
   }
 
@@ -932,7 +1353,7 @@ export default function SessionGraphNestedCanvas({
           <button
             type="button"
             className={styles.tool}
-            onClick={() => updateView(viewKey, (v) => ({ ...v, viewport: undefined }))}
+            onClick={fitView}
             title={n('fit')}
             aria-label={n('fit')}
           >
@@ -964,32 +1385,65 @@ export default function SessionGraphNestedCanvas({
         ) : (
           <div
             className={overlayStyles.world}
-            style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})` }}
+            style={{
+              transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+              '--nested-zoom': viewport.scale,
+            } as React.CSSProperties}
           >
             <svg className={overlayStyles.edges} aria-hidden>
               {layout.edges.map((edge) => {
-                const source = layout.cards[edge.source]
-                const target = layout.cards[edge.target]
-                if (!source || !target) return null
-                let sourceY = edge.sourceY
-                if (source.scrollable) {
-                  sourceY -= scrolls[edge.source] ?? 0
-                  sourceY = clamp(sourceY, NESTED_HEADER + 8, source.height - NESTED_BOTTOM - 8)
-                }
-                const x1 = source.x + source.width
-                const y1 = source.y + sourceY
-                const x2 = target.x
-                const y2 = target.y + edge.targetY
-                const bend = Math.max(32, Math.abs(x2 - x1) / 2)
+                const route = routeNestedEdge(edge, layout.cards, scrolls[edge.source] ?? 0)
+                if (!route) return null
+                const active = hoveredId !== null && (
+                  hoveredId === edge.source ||
+                  hoveredId === edge.target ||
+                  (index.byId.has(hoveredId) && nestedAncestors(index, hoveredId).includes(edge.target))
+                )
                 return (
-                  <path
-                    key={`${edge.source}-${edge.target}`}
-                    className={styles.edge}
-                    d={`M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`}
-                    data-nested-edge={`${edge.source}->${edge.target}`}
-                  />
+                  <g key={`${edge.source}-${edge.target}`}>
+                    <path
+                      className={`${styles.edge} ${active ? styles.edgeActive : ''}`}
+                      d={route.path}
+                      data-nested-edge={`${edge.source}->${edge.target}`}
+                      data-direction={edge.direction ?? 'aside'}
+                      data-route={route.kind}
+                    />
+                    <path
+                      className={styles.edgeHit}
+                      d={route.path}
+                      onPointerEnter={() => setHoveredId(edge.target)}
+                      onPointerLeave={() => setHoveredId(null)}
+                    >
+                      <title>{n(edge.direction === 'below' ? 'coreRelation' : 'refineRelation')}</title>
+                    </path>
+                  </g>
                 )
               })}
+              {connectionDraft && layout.cards[connectionDraft.id] ? (() => {
+                const source = layout.cards[connectionDraft.id]!
+                const x = source.x + source.width / 2
+                const y = source.y + source.height
+                const valid = connectionDraft.y > y + 24
+                return (
+                  <g className={styles.connectionDraft}>
+                    <path
+                      className={`${styles.edge} ${styles.edgeActive}`}
+                      data-direction="below"
+                      d={`M ${x} ${y} C ${x} ${y + 40}, ${connectionDraft.x} ${connectionDraft.y - 40}, ${connectionDraft.x} ${connectionDraft.y}`}
+                    />
+                    {valid ? (
+                      <rect
+                        className={styles.draftCard}
+                        x={connectionDraft.x - 136}
+                        y={connectionDraft.y}
+                        width={272}
+                        height={90}
+                        rx={8}
+                      />
+                    ) : null}
+                  </g>
+                )
+              })() : null}
             </svg>
             {projection.nodes.map((node) => {
               const card = layout.cards[node.id]
@@ -1004,6 +1458,8 @@ export default function SessionGraphNestedCanvas({
                     style={{ left: card.x, top: card.y, width: card.width, height: card.height }}
                     data-nested-wrapper=""
                     data-nested-level={node.level}
+                    onPointerEnter={() => setHoveredId(node.id)}
+                    onPointerLeave={() => setHoveredId(null)}
                   >
                     {renderSession({
                       node,
@@ -1017,10 +1473,26 @@ export default function SessionGraphNestedCanvas({
                       onGapReset,
                       onGapKeyboard: setGap,
                       onContextMenu: (event) => openMenu(event, node.id),
+                      onCreateMenu: (event) => openMenu(event, node.id, 'create'),
                       dimmed,
                       dragging: draggingId === node.id,
                       shouldSuppressClick,
                     })}
+                    <button
+                      type="button"
+                      className={`${styles.coreConnector} ${connectionDraft?.id === node.id ? styles.connectorActive : ''}`}
+                      data-session-drag-ignore=""
+                      data-nested-create-core={node.id}
+                      aria-label={`${n('createCore')}: ${session.title}`}
+                      title={`${n('createCore')} — ${n('createCoreHint')}`}
+                      onPointerDown={(event) => startConnection(event, node.id)}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        if (!suppressClickRef.current) void createBranch(node.id)
+                      }}
+                    >
+                      <Plus size={13} aria-hidden />
+                    </button>
                     {DIRECTIONS.map((direction) => (
                       <div
                         key={direction}
@@ -1048,15 +1520,13 @@ export default function SessionGraphNestedCanvas({
                         onKeyDown={(event) => resizeByKeyboard(node.id, direction, event)}
                       />
                     ))}
-                    {gestureKind === 'resize' && gestureRef.current?.id === node.id ? (
-                      <span className={styles.sizeLabel}>
-                        {Math.round(card.width)} × {Math.round(card.height)}
-                      </span>
-                    ) : null}
                   </div>
                 )
               }
-              const allChildren = node.kind === 'more' ? index.children.get(node.sessionId) ?? [] : []
+              const direction = node.direction ?? 'aside'
+              const allChildren = node.kind === 'more'
+                ? (index.children.get(node.sessionId) ?? []).filter((child) => nestedDirection(child) === direction)
+                : []
               return (
                 <SessionGraphNestedEntry
                   key={node.id}
@@ -1066,11 +1536,12 @@ export default function SessionGraphNestedCanvas({
                   aggregate={index.aggregates.get(node.sessionId)!}
                   dimmed={dimmed}
                   highlighted={highlighted === node.id}
-                  moreCount={Math.max(0, allChildren.length - NESTED_BRANCH_PAGE)}
+                  moreCount={Math.max(0, allChildren.length - nestedPageSize(direction))}
                   onEnter={() => {
                     if (suppressClickRef.current) return
                     if (node.kind === 'more') {
                       setBranchQuery('')
+                      setMoreDirection(direction)
                       setMoreParent(node.sessionId)
                     } else {
                       navigate(node.sessionId)
@@ -1086,6 +1557,29 @@ export default function SessionGraphNestedCanvas({
             })}
           </div>
         )}
+
+        {size.width > 0 && Object.keys(layout.cards).length > 0 && !gestureKind &&
+        !Object.values(layout.cards).some((card) => {
+          const x = card.x * viewport.scale + viewport.x
+          const y = card.y * viewport.scale + viewport.y
+          return x + card.width * viewport.scale > 0 &&
+            y + card.height * viewport.scale > 0 &&
+            x < size.width && y < size.height
+        }) ? (
+          <button type="button" className={styles.returnCore} data-nested-panel="" onClick={returnToCore}>
+            <LocateFixed size={14} aria-hidden />
+            {n(focus ? 'returnCore' : 'returnOverview')}
+          </button>
+        ) : null}
+
+        {actionError ? (
+          <div className={styles.actionError} role="alert" data-nested-panel="">
+            <span>{actionError}</span>
+            <button type="button" className={styles.tool} onClick={() => setActionError(null)} aria-label={n('close')}>
+              <X size={14} aria-hidden />
+            </button>
+          </div>
+        ) : null}
 
         {filterQuery.trim() ? (
           <div className={styles.searchPanel} data-nested-panel="">
@@ -1116,12 +1610,15 @@ export default function SessionGraphNestedCanvas({
         ) : null}
 
         {moreParent && index.byId.has(moreParent) ? (() => {
-          const branches = index.children.get(moreParent) ?? []
-          const total = Math.max(1, Math.ceil(branches.length / NESTED_BRANCH_PAGE))
-          const page = Math.min(view.pages?.[moreParent] ?? 0, total - 1)
+          const branches = (index.children.get(moreParent) ?? []).filter(
+            (branch) => nestedDirection(branch) === moreDirection,
+          )
+          const pageKey = nestedPageKey(moreParent, moreDirection)
+          const total = Math.max(1, Math.ceil(branches.length / nestedPageSize(moreDirection)))
+          const page = Math.min(view.pages?.[pageKey] ?? 0, total - 1)
           const setPage = (next: number) => updateView(viewKey, (v) => ({
             ...v,
-            pages: { ...(v.pages ?? {}), [moreParent]: clamp(next, 0, total - 1) },
+            pages: { ...(v.pages ?? {}), [pageKey]: clamp(next, 0, total - 1) },
           }))
           return (
             <div className={styles.branchPanel} data-nested-panel="" role="dialog" aria-label={n('moreTitle', { title: index.byId.get(moreParent)!.title })}>
@@ -1162,13 +1659,110 @@ export default function SessionGraphNestedCanvas({
       </div>
 
       {menu ? createPortal(
-        <div className={styles.menu} style={{ left: menu.x, top: menu.y }} role="menu" aria-label={n('actions')} data-nested-menu="">
+        <div
+          className={styles.menu}
+          style={{ left: menu.x, top: menu.y }}
+          role="menu"
+          aria-label={n('actions')}
+          data-nested-menu=""
+          onKeyDown={(event) => {
+            const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+            const current = items.indexOf(document.activeElement as HTMLButtonElement)
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              const delta = event.key === 'ArrowDown' ? 1 : -1
+              items[(current + delta + items.length) % items.length]?.focus()
+            } else if (event.key === 'Escape') {
+              event.preventDefault()
+              event.stopPropagation()
+              setMenu(null)
+              rootRef.current?.focus({ preventScroll: true })
+            } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
+              event.preventDefault()
+              setMenu(null)
+              void undo()
+            }
+          }}
+        >
+          {menu.mode === 'create-refine' || menu.mode === 'change-refine' ? (() => {
+            const changing = menu.mode === 'change-refine'
+            const parentId = changing ? index.parent.get(menu.id) : menu.id
+            const rows = parentId ? parentRows(parentId) : []
+            return (
+              <>
+                <div className={styles.menuLabel}>{n('chooseRecord')}</div>
+                {changing ? <div className={styles.menuHint}>{n('preserveContext')}</div> : null}
+                {rows.map((item, i) => {
+                  const messageId = item.messageId ?? item.id
+                  const parentCard = parentId ? layout.cards[parentId] : undefined
+                  const row = parentCard?.rows.find((r) => r.row.id === item.id)
+                  const anchorY = row ? row.top + row.height / 2 : 48 + i * 22
+                  return (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      key={item.id}
+                      className={styles.menuRecord}
+                      title={item.title}
+                      onClick={() => {
+                        if (changing) {
+                          void changeRelation(menu.id, {
+                            forkLayout: 'aside',
+                            forkMessageId: messageId,
+                            forkAnchorOffsetY: anchorY,
+                          })
+                        } else {
+                          void createBranch(menu.id, { messageId, anchorY })
+                        }
+                      }}
+                    >
+                      {item.title}
+                    </button>
+                  )
+                })}
+                {changing && rows.length === 0 ? (
+                  <button type="button" role="menuitem" onClick={() => void changeRelation(menu.id, { forkLayout: 'aside' })}>
+                    {n('changeToRefine')}
+                  </button>
+                ) : null}
+                {!changing && rows.length === 0 ? <div className={styles.menuHint}>{n('noRecords')}</div> : null}
+                <button type="button" role="menuitem" onClick={() => setMenu({ ...menu, mode: undefined })}>
+                  {n('menuBack')}
+                </button>
+              </>
+            )
+          })() : menu.mode === 'create' ? (
+            <>
+              <div className={styles.menuLabel}>{n('createChild')}</div>
+              <button type="button" role="menuitem" onClick={() => void createBranch(menu.id)}>{n('createCore')}</button>
+              {onRefine ? (
+                <button type="button" role="menuitem" onClick={() => setMenu({ ...menu, mode: 'create-refine' })}>
+                  {n('createRefine')}
+                </button>
+              ) : null}
+            </>
+          ) : (
+          <>
           {menu.id !== focus ? (
             <button type="button" role="menuitem" onClick={() => navigate(menu.id)}>{n('enterShort')}</button>
           ) : null}
           <button type="button" role="menuitem" onClick={() => { onOpenChat(menu.id); setMenu(null) }}>{n('openChat')}</button>
           <button type="button" role="menuitem" onClick={() => { onHistory(menu.id); setMenu(null) }}>{n('history')}</button>
-          <button type="button" role="menuitem" onClick={() => { onBranch(menu.id); setMenu(null) }}>{n('branch')}</button>
+          <button type="button" role="menuitem" title={n('createCoreHint')} onClick={() => void createBranch(menu.id)}>{n('createCore')}</button>
+          {onRefine ? (
+            <button type="button" role="menuitem" onClick={() => setMenu({ ...menu, mode: 'create-refine' })}>{n('createRefine')}</button>
+          ) : null}
+          {onChangeRelation && index.parent.get(menu.id) && index.byId.has(menu.id) ? (
+            nestedDirection(index.byId.get(menu.id)!) === 'aside' ? (
+              <button type="button" role="menuitem" onClick={() => void changeRelation(menu.id, { forkLayout: 'below' })}>
+                {n('changeToCore')}
+              </button>
+            ) : (
+              <button type="button" role="menuitem" onClick={() => setMenu({ ...menu, mode: 'change-refine' })}>
+                {n('changeToRefine')}
+              </button>
+            )
+          ) : null}
           {index.parent.get(menu.id) ? (
             <button type="button" role="menuitem" onClick={() => navigate(index.parent.get(menu.id) ?? null)}>{n('parentGraph')}</button>
           ) : null}
@@ -1179,6 +1773,8 @@ export default function SessionGraphNestedCanvas({
             }}>{n('collapse')}</button>
           ) : null}
           <button type="button" role="menuitem" onClick={() => { resetCard(menu.id); setMenu(null) }}>{n('resetCard')}</button>
+          </>
+          )}
         </div>,
         document.body,
       ) : null}

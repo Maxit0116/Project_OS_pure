@@ -152,6 +152,8 @@ export const ChatSessionHeadSchema = z
      * `aside` = mid-turn fork attached to a strip row on the parent's right.
      */
     forkLayout: z.enum(["below", "aside"]).optional(),
+    /** Display-only anchor for a changed graph relationship; preserves original fork context. */
+    forkDisplayMessageId: z.string().optional(),
     /** Y offset (px) from parent card top for aside-edge attachment. */
     forkAnchorOffsetY: z.number().finite().optional(),
     /** Shared canvas group for topic sessions. Multi-root forests share one graphId. */
