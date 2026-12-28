@@ -7,6 +7,7 @@ import {
   type WheelEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
+import { lockResizeCursor } from '../../hooks/resizeCursor'
 import {
   areRequiredDutiesComplete,
   computeLoopLayerFrameBounds,
@@ -414,7 +415,11 @@ export default function LoopGraphOverlay() {
       }
   >(null)
 
+  const layerCursorReleaseRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => layerCursorReleaseRef.current?.(), [])
+
   const cancelLayerGesture = useCallback(() => {
+    layerCursorReleaseRef.current?.()
     layerGestureRef.current = null
     setLayerMarqueeRect(null)
     setLayerMarqueeArmed(false)
@@ -490,6 +495,7 @@ export default function LoopGraphOverlay() {
     viewportRef.current = next
     if (worldRef.current) {
       worldRef.current.style.transform = formatWorldTransform(next)
+      worldRef.current.style.setProperty('--loop-layer-zoom', String(Math.max(next.scale, 0.01)))
     }
     setViewport(next)
   }, [])
@@ -498,6 +504,7 @@ export default function LoopGraphOverlay() {
     viewportRef.current = next
     if (worldRef.current) {
       worldRef.current.style.transform = formatWorldTransform(next)
+      worldRef.current.style.setProperty('--loop-layer-zoom', String(Math.max(next.scale, 0.01)))
     }
   }, [])
 
@@ -1089,6 +1096,7 @@ export default function LoopGraphOverlay() {
   const commitLayerMarquee = (rect: LoopLayerRect) => {
     const memberIds = pickNodesInMarquee(layerEligibleNodeBounds(), rect)
     const gesture = layerGestureRef.current
+    layerCursorReleaseRef.current?.()
     layerGestureRef.current = null
     setLayerMarqueeRect(null)
     setLayerMarqueeArmed(false)
@@ -1129,6 +1137,27 @@ export default function LoopGraphOverlay() {
     if (!base) return
     const world = clientToWorld(event.clientX, event.clientY)
     layerGestureRef.current = { kind: 'resize', layerId, edge, base }
+    layerCursorReleaseRef.current?.()
+    const cursor =
+      edge === 'n' || edge === 's'
+        ? 'ns-resize'
+        : edge === 'e' || edge === 'w'
+          ? 'ew-resize'
+          : edge === 'ne' || edge === 'sw'
+            ? 'nesw-resize'
+            : 'nwse-resize'
+    const unlock = lockResizeCursor(cursor)
+    const release = () => {
+      unlock()
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', release)
+      window.removeEventListener('blur', release)
+      if (layerCursorReleaseRef.current === release) layerCursorReleaseRef.current = null
+    }
+    layerCursorReleaseRef.current = release
+    window.addEventListener('pointerup', release)
+    window.addEventListener('pointercancel', release)
+    window.addEventListener('blur', release)
     setLayerMarqueeArmed(false)
     setLayerMarqueeRect(resizeRectFromEdge(base, edge, world))
     selectLayer(layerId)
@@ -2413,6 +2442,7 @@ export default function LoopGraphOverlay() {
                       transform: formatWorldTransform(
                         dragging ? viewportRef.current : viewport,
                       ),
+                      ...({ '--loop-layer-zoom': Math.max(viewportRef.current.scale, 0.01) } as import('react').CSSProperties),
                     }}
                   >
                     {!focusedWorkGroupId
@@ -2473,6 +2503,7 @@ export default function LoopGraphOverlay() {
                                   (Boolean(layerMarqueeRect) &&
                                     layerGestureRef.current?.kind === 'create')
                                 }
+                                resizeDisabled={Boolean(connectingFromId)}
                                 onSelect={() => selectLayer(layer.id)}
                                 onRename={(title) => renameLayer(layer.id, title)}
                                 onSetColor={(colorKey) =>
@@ -4803,6 +4834,7 @@ export default function LoopGraphOverlay() {
                           })}
                         </select>
                         <textarea
+                          data-textarea-edge-resize=""
                           className={styles.workGroupPanelTextarea}
                           rows={2}
                           value={staffingReason}

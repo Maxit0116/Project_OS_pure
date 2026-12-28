@@ -183,7 +183,8 @@ import {
 } from './sessionGraphNestedLayout'
 import { nestedGapKey } from './sessionGraphNested'
 import SessionGraphSampleToolbar from './sample/SessionGraphSampleToolbar'
-import { sessionGraphSampleLayoutKey } from './sample/sessionGraphSampleData'
+import { SAMPLE_GRAPH, sessionGraphSampleLayoutKey } from './sample/sessionGraphSampleData'
+import SessionGraphSampleGuide from './sample/SessionGraphSampleGuide'
 import { useSessionGraphSampleStore } from './sample/sessionGraphSampleStore'
 import { fitSessionGraphSampleViewport } from './sample/sessionGraphSampleViewport'
 import styles from './SessionGraphOverlay.module.css'
@@ -268,6 +269,7 @@ export default function SessionGraphOverlay() {
   const sampleEnabled = useSessionGraphSampleStore((s) => s.enabled)
   const sampleSeedEpoch = useSessionGraphSampleStore((s) => s.seedEpoch)
   const sampleScenario = useSessionGraphSampleStore((s) => s.scenario)
+  const sampleInitialFocusId = useSessionGraphSampleStore((s) => s.snapshot.initialNestedFocusId)
   const layoutProjectId =
     sampleEnabled && projectId ? sessionGraphSampleLayoutKey(projectId) : projectId
   const [nodeContextMenu, setNodeContextMenu] = useState<SessionNodeContextMenuState | null>(
@@ -538,6 +540,7 @@ export default function SessionGraphOverlay() {
     setRailLayout(loadSessionGraphRailLayout(layoutProjectId, heads))
     setCanvasLayout(loadSessionGraphCanvasLayout(layoutProjectId))
     setPreferredGraphId(null)
+    if (sampleEnabled) setClassicGraph(false)
     sampleCameraLockRef.current = sampleEnabled
     // Reload when the project or sample seed changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1673,6 +1676,38 @@ export default function SessionGraphOverlay() {
             onFocusChange={reportNestedFocus}
             createdBranch={nestedCreatedBranch}
             navigationRef={nestedNavigationRef}
+            initialFocusId={
+              import.meta.env.DEV && sampleEnabled && activeGraphId === SAMPLE_GRAPH.checkout
+                ? sampleInitialFocusId
+                : null
+            }
+            renderSampleGuide={
+              import.meta.env.DEV && sampleEnabled
+                ? (focus, navigate) => (
+                    <SessionGraphSampleGuide
+                      focus={focus}
+                      activeGraphId={activeGraphId}
+                      onNavigate={(target) => {
+                        setFilterQuery('')
+                        if (activeGraphId === SAMPLE_GRAPH.checkout) {
+                          navigate(target)
+                          return
+                        }
+                        const scope = sidebarScope(SAMPLE_GRAPH.checkout)
+                        setPreferredGraphId(SAMPLE_GRAPH.checkout)
+                        setNestedLocate(null)
+                        setNestedCreatedBranch(null)
+                        setSidebarNavigation({
+                          scope,
+                          target,
+                          nonce: ++sidebarNavigationNonce.current,
+                        })
+                        setNestedLocation({ scope, focus: target })
+                      }}
+                    />
+                  )
+                : undefined
+            }
             onBlankCanvas={() => void activateBlankCanvasSession()}
             onOpenChat={(id) => void openSessionAtMessage(id)}
             onHistory={(id) => openPromptHistory(id)}

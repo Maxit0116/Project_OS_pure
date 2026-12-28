@@ -4,7 +4,6 @@ import {
   CalendarClock,
   Code2,
   GitBranch,
-  GitPullRequest,
   Globe,
   Map,
   Network,
@@ -12,6 +11,7 @@ import {
   Scan,
   Workflow,
 } from 'lucide-react'
+import GithubIcon from '../components/ui/GithubIcon'
 import { isDesktopApp } from '../data/clientMode'
 import { useI18n } from '../i18n'
 import { useChatSessionStore } from '../state/chatSessionStore'
@@ -278,7 +278,7 @@ export default function WorkbenchStageRail() {
               title={ts('chat.githubGraph.title')}
               onClick={toggleGithubGraph}
             >
-              <GitPullRequest size={16} aria-hidden />
+              <GithubIcon size={16} aria-hidden />
             </Button>
             <Button
               type="button"

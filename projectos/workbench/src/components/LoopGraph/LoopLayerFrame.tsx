@@ -29,6 +29,7 @@ interface Props {
    * pointers so nested marquees can start inside a parent layer.
    */
   pointerPassThrough?: boolean
+  resizeDisabled?: boolean
   onSelect: () => void
   onRename: (title: string) => void
   onSetColor: (colorKey: LoopLayerColorKey) => void
@@ -68,6 +69,7 @@ export default function LoopLayerFrame({
   memberCount,
   selected,
   pointerPassThrough = false,
+  resizeDisabled = false,
   onSelect,
   onRename,
   onSetColor,
@@ -268,7 +270,7 @@ export default function LoopLayerFrame({
 
       {/* Interior is pointer-transparent so blank drags pan the canvas. */}
 
-      {selected ? (
+      {!pointerPassThrough && !resizeDisabled ? (
         <>
           <div className={`${styles.handle} ${styles.handleN}`} onPointerDown={edgeDown('n')} />
           <div className={`${styles.handle} ${styles.handleS}`} onPointerDown={edgeDown('s')} />

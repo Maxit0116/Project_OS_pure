@@ -70,6 +70,44 @@ describe('sessionGraphSampleData', () => {
   })
 })
 
+describe('session graph sample consistency', () => {
+  it.each(['zh', 'en'] as const)('keeps branch sources, context, and timelines consistent in %s', (locale) => {
+    const snapshot = buildSessionGraphSampleSnapshot('graph', locale, 'proj_sample', Date.now())
+    const byId = new Map(snapshot.records.map((record) => [record.head.id, record]))
+    expect(snapshot.records.length).toBeLessThanOrEqual(80)
+
+    for (const record of snapshot.records) {
+      expect(ChatSessionRecordSchema.safeParse(record).success).toBe(true)
+      const parentId = record.head.parentSessionId
+      if (!parentId) continue
+      const parent = byId.get(parentId)
+      expect(parent, record.head.id).toBeDefined()
+      const anchor = parent!.messages.find((message) => message.id === record.head.forkMessageId)
+      expect(anchor, record.head.id).toBeDefined()
+      expect(Date.parse(record.head.createdAt)).toBeGreaterThan(Date.parse(anchor!.timestamp))
+      expect(record.head.graphId).toBe(parent!.head.graphId)
+      expect(record.inheritedDigest?.responsibility).toBe(parent!.head.title)
+      const through = parent!.messages.find((message) => message.id === record.inheritedDigest?.throughMessageId)
+      expect(through).toBeDefined()
+      expect(Date.parse(through!.timestamp)).toBeLessThanOrEqual(Date.parse(record.head.createdAt))
+    }
+
+    const workspace = buildSessionGraphSampleSnapshot('workspace', locale, 'proj_sample')
+    const assigned = workspace.workspaceDocs.flatMap((doc) =>
+      doc.workspaces.flatMap((item) => item.memberSessionIds))
+    expect(new Set(assigned).size).toBe(assigned.length)
+  })
+
+  it('opens the main tree for branch scenarios and the root list for overview', () => {
+    const build = (scenario: Parameters<typeof buildSessionGraphSampleSnapshot>[0]) =>
+      buildSessionGraphSampleSnapshot(scenario, 'zh', 'proj_sample')
+    expect(build('graph').initialNestedFocusId).toBe(SAMPLE_SESSION.checkout)
+    expect(build('overview').initialNestedFocusId).toBeNull()
+    expect(build('live').initialNestedFocusId).toBe(SAMPLE_SESSION.payment)
+    expect(build('empty').initialNestedFocusId).toBeNull()
+  })
+})
+
 describe('SessionGraphSampleLauncher', () => {
   it('exposes a labelled chrome entry', () => {
     const html = renderToStaticMarkup(<SessionGraphSampleLauncher compact />)

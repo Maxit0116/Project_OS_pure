@@ -4,7 +4,6 @@ import {
   Bot,
   Crosshair,
   FileText,
-  GitBranch,
   Languages,
   Mic,
   Palette,
@@ -19,6 +18,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
@@ -121,7 +121,7 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'connections',
     labelKey: 'settings.navGroups.connections',
     items: [
-      { id: 'teamGithub', labelKey: 'settings.tabs.teamGithub', icon: GitBranch },
+      { id: 'teamGithub', labelKey: 'settings.tabs.teamGithub', icon: GithubIcon },
       {
         id: 'connectorCredentials',
         labelKey: 'settings.tabs.connectorCredentials',

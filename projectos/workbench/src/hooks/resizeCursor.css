@@ -1,0 +1,8 @@
+html[data-resize-gesture-cursor],
+html[data-resize-gesture-cursor] *,
+html[data-resize-gesture-cursor] *::before,
+html[data-resize-gesture-cursor] *::after {
+  cursor: var(--resize-gesture-cursor) !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}

@@ -30,6 +30,7 @@ import {
   XCircle,
   CheckCircle2,
 } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import { useI18n } from '../../i18n'
 import { QUICK_REACTIONS } from '../../notifications/chatEmoji'
 import {
@@ -822,7 +823,7 @@ export default function ChatTranscript({
           />
           {hasGithubEntities(floatingMessage.body) ? (
             <MenuItem
-              icon={<GitPullRequest size={13} strokeWidth={1.75} aria-hidden />}
+              icon={<GithubIcon size={13} aria-hidden />}
               label={ts('notificationCenter.chat.openGraph')}
               onSelect={() => {
                 onOpenGraph()

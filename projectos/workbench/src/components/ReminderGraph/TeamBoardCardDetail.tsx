@@ -211,7 +211,7 @@ export default function TeamBoardCardDetail() {
 
         <label className={styles.field}>
           <span>{ts('teamBoard.field.what')}</span>
-          <textarea
+          <textarea data-textarea-edge-resize=""
             className={styles.textarea}
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
@@ -221,7 +221,7 @@ export default function TeamBoardCardDetail() {
 
         <label className={styles.field}>
           <span>{ts('teamBoard.field.why')}</span>
-          <textarea
+          <textarea data-textarea-edge-resize=""
             className={`${styles.textarea} ${styles.textareaCompact}`}
             value={why}
             placeholder={ts('teamBoard.field.whyPlaceholder')}
@@ -232,7 +232,7 @@ export default function TeamBoardCardDetail() {
 
         <label className={styles.field}>
           <span>{ts('teamBoard.field.impact')}</span>
-          <textarea
+          <textarea data-textarea-edge-resize=""
             className={`${styles.textarea} ${styles.textareaCompact}`}
             value={impact}
             placeholder={ts('teamBoard.field.impactPlaceholder')}
@@ -243,7 +243,7 @@ export default function TeamBoardCardDetail() {
 
         <label className={styles.field}>
           <span>{ts('teamBoard.field.nextStep')}</span>
-          <textarea
+          <textarea data-textarea-edge-resize=""
             className={`${styles.textarea} ${styles.textareaCompact}`}
             value={nextStep}
             placeholder={ts('teamBoard.field.nextStepPlaceholder')}
@@ -359,7 +359,7 @@ export default function TeamBoardCardDetail() {
           ))}
 
           <div className={styles.commentForm}>
-            <textarea
+            <textarea data-textarea-edge-resize=""
               className={`${styles.textarea} ${styles.textareaCompact}`}
               value={commentDraft}
               placeholder={ts('teamBoard.comments.placeholder')}

@@ -205,7 +205,7 @@
 
 .editTextarea {
   min-height: 48px;
-  resize: vertical;
+  resize: none;
 }
 
 .editRow {

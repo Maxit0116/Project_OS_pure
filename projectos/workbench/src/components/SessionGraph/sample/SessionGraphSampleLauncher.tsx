@@ -30,7 +30,7 @@ export default function SessionGraphSampleLauncher({ compact = false }: Props) {
           void disable()
           return
         }
-        void openSample('overview')
+        void openSample('graph')
       }}
     >
       <GitBranch size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden />

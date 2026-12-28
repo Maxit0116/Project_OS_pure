@@ -3,7 +3,6 @@ import {
   Bot,
   Boxes,
   Folder,
-  GitBranch,
   Layers,
   Link2,
   Plus,
@@ -12,6 +11,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import {
   useCallback,
   useEffect,
@@ -1008,7 +1008,7 @@ export default function SpatialComposeHub({
               side={rectById.get('repo')!.side}
               title={strings.repo}
               tone="repo"
-              icon={GitBranch}
+              icon={GithubIcon}
               delayMs={0}
               reducedMotion={reducedMotion}
               rect={rectById.get('repo')!}

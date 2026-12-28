@@ -11,7 +11,6 @@ import {
   Boxes,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
   FolderTree,
   GitBranch,
   GitCommitHorizontal,
@@ -20,6 +19,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import {
   DEFAULT_GITHUB_GRAPH_NAV,
   EMPTY_GITHUB_GRAPH_STORE,
@@ -2360,7 +2360,7 @@ export default function GithubGraphOverlay() {
               title={ts('chat.githubGraph.openRemote')}
               onClick={openRemote}
             >
-              <ExternalLink size={14} aria-hidden />
+              <GithubIcon size={14} aria-hidden />
             </button>
             <button
               type="button"

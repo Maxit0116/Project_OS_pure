@@ -1,4 +1,5 @@
-import { ExternalLink, GitBranch } from 'lucide-react'
+import { GitBranch } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import { useMemo } from 'react'
 import type { PinComposerHub } from '@contracts/spatial-pin'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -375,7 +376,7 @@ export default function ComposerRepoQuickOps({
               dataSource.openExternalUrl?.(remoteUrlToHttps(url))
             }}
           >
-            <ExternalLink size={11} strokeWidth={2} aria-hidden />
+            <GithubIcon size={11} aria-hidden />
             {strings.repoOpenGithub}
           </button>
         ) : null}

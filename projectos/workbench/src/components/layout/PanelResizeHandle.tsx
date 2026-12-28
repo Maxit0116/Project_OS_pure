@@ -11,6 +11,8 @@ interface Props {
   max: number
   ariaLabel: string
   disabled?: boolean
+  /** Extend the hit area across both sides of an unclipped boundary. */
+  centered?: boolean
 }
 
 const EDGE_CLASS: Record<ResizeEdge, string> = {
@@ -28,6 +30,7 @@ export default function PanelResizeHandle({
   max,
   ariaLabel,
   disabled,
+  centered,
 }: Props) {
   const setPanelResizing = useWorkbenchStore((s) => s.setPanelResizing)
   const effectiveMax = Math.max(min, max)
@@ -57,7 +60,7 @@ export default function PanelResizeHandle({
       aria-valuemin={Math.round(min)}
       aria-valuemax={Math.round(effectiveMax)}
       data-panel-resize-handle
-      className={`${styles.handle} ${EDGE_CLASS[edge]}`}
+      className={`${styles.handle} ${EDGE_CLASS[edge]} ${centered ? styles.centered : ''}`}
       onPointerDown={onPointerDown}
       onKeyDown={(event) => {
         applyPanelResizeArrowKey(event, edge, onDelta)

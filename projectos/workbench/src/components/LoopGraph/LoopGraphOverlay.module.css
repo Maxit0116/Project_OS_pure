@@ -978,7 +978,7 @@
   color: var(--tech-text-primary);
   font: inherit;
   font-size: 12px;
-  resize: vertical;
+  resize: none;
 }
 
 .workGroupPanelTextarea:focus-visible {

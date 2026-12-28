@@ -18,7 +18,7 @@ Fixture screenshots: `fixtures/saas-node-comparison.html` (before Lucide-letter 
 
 | Key | File | Source | Asset license | Trademark |
 |-----|------|--------|---------------|-----------|
-| github | `icons/github.svg` | Simple Icons GitHub path; **light fill `#f0f6fc`** for dark Pure surfaces | CC0 1.0 path packaging | GitHub® trademark of GitHub, Inc. |
+| github | `icons/github.svg` | Official GitHub Octicons `mark-github-24` from primer/octicons; **light fill `#f0f6fc`** for dark Pure surfaces | MIT (see `../../ui/GithubIcon.LICENSE.txt`) | GitHub® trademark of GitHub, Inc. |
 | slack | `icons/slack.svg` | Simple Icons Slack geometry + Slack brand palette fills (E01E5A/36C5F0/2EB67D/ECB22E) | CC0 1.0 path; colors for identification | Slack® trademark of Salesforce, Inc. |
 | feishu | `icons/feishu.svg` | **Typographic “飞书” wordmark tile only** — not an official Feishu glyph (no verified compatible official SVG in-env) | Original Pure-authored | 飞书 / Feishu trademarks of ByteDance — distinct from Lark |
 | lark | `icons/lark.svg` | **Typographic “Lark” wordmark tile only** — not an official Lark glyph | Original Pure-authored | Lark™ trademark of ByteDance — not Feishu host/naming |

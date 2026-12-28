@@ -83,7 +83,7 @@
 
 .textarea {
   min-height: 60px;
-  resize: vertical;
+  resize: none;
   line-height: 1.45;
 }
 

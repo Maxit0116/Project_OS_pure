@@ -106,6 +106,21 @@ export function seedSessionGraphSampleSandbox(input: {
   publishHeads()
 }
 
+export function updateSessionGraphSampleStatuses(
+  changes: ReadonlyArray<{ id: string; status: ChatSessionHead['status'] }>,
+): void {
+  if (!isSessionGraphSampleActive()) return
+  for (const change of changes) {
+    const record = getSampleSession(change.id)
+    if (!record) continue
+    upsertSampleSession({
+      ...record,
+      head: { ...record.head, status: change.status },
+    })
+  }
+  publishHeads()
+}
+
 export function listSessionGraphSampleWorkspaceDocs(): SessionWorkspaceDoc[] {
   return [...workspaceDocs.values()]
 }

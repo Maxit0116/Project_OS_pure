@@ -2,7 +2,7 @@
  * DEV-ONLY chrome entry: open GitHub Graph sample from any repo.
  * Delete with `sample/` before shipping.
  */
-import { GitPullRequest } from 'lucide-react'
+import GithubIcon from '../../ui/GithubIcon'
 import { useI18n } from '../../../i18n'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
 import { useGithubGraphSampleStore } from './githubGraphSampleStore'
@@ -36,7 +36,7 @@ export default function GithubGraphSampleLauncher({ compact = false }: Props) {
         setGithubGraphOpen(true)
       }}
     >
-      <GitPullRequest size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden />
+      <GithubIcon size={compact ? 14 : 16} aria-hidden />
       <span className={styles.mark} aria-hidden>
         S
       </span>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import { Handle, Position } from '@xyflow/react'
 import { Trash2 } from 'lucide-react'
 import type { MapArtifact, MapArtifactType } from '@contracts/index'
@@ -73,7 +73,6 @@ export default function MapArtifactChrome({
   const updateMapArtifact = useWorkbenchStore((s) => s.updateMapArtifact)
   const applyMapWorkGroupMutation = useWorkbenchStore((s) => s.applyMapWorkGroupMutation)
   const { ts } = useI18n()
-  const [isHovered, setIsHovered] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
 
   const untitledLabel = ts('mapArtifacts.untitledTitle')
@@ -151,7 +150,6 @@ export default function MapArtifactChrome({
   }, [shouldAutoFit, tryAutoFit, artifact.size.height])
 
   const minSize = MAP_ARTIFACT_MIN_SIZES[artifactType]
-  const showResize = isSelected || isHovered
   const dropTargetId = stackNodeId ?? artifact.id
   const showTabStrip =
     stackMembers &&
@@ -170,14 +168,8 @@ export default function MapArtifactChrome({
 
   return (
     <div
-      className={`${styles.root} ${showTabStrip ? styles.rootWithTabs : ''} ${showResize ? styles.resizeActive : ''}`}
+      className={`${styles.root} ${showTabStrip ? styles.rootWithTabs : ''}`}
       data-zone-interactive
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={(event) => {
-        const flowNode = event.currentTarget.closest('.react-flow__node')
-        if (flowNode?.classList.contains('dragging')) return
-        setIsHovered(false)
-      }}
     >
       <div
         className={`${styles.node} ${showTabStrip ? styles.nodeWithTabs : ''} ${isSelected ? styles.selected : ''} ${linked ? styles.linked : ''} ${dimmed ? styles.dimmed : ''}`}
@@ -239,6 +231,7 @@ export default function MapArtifactChrome({
 
       <MapArtifactResizer
         flowNodeId={dropTargetId}
+        keepAspectRatio={artifactType === 'image'}
         minWidth={minSize.width}
         minHeight={minSize.height}
         maxWidth={MAP_ARTIFACT_MAX_SIZE.width}

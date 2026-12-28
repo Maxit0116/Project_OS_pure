@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { GitBranch, Copy, Check } from 'lucide-react'
+import { Copy, Check } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import { useI18n } from '../../i18n'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import Button from '../ui/Button'
@@ -158,7 +159,7 @@ export default function TeamGithubSection() {
               />
             ) : (
               <div className={teamStyles.avatarFallback} aria-hidden>
-                <GitBranch size={20} strokeWidth={1.75} />
+                <GithubIcon size={20} />
               </div>
             )}
             <div className={teamStyles.profileText}>
@@ -215,7 +216,7 @@ export default function TeamGithubSection() {
               disabled={busy}
               onClick={() => void handleConnect()}
             >
-              <GitBranch size={14} strokeWidth={1.75} aria-hidden />
+              <GithubIcon size={14} aria-hidden />
               {ts('settings.teamGithub.connect')}
             </Button>
             {!oauthConfigured && !presentationMode && (

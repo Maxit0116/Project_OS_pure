@@ -196,70 +196,75 @@
   box-shadow: var(--tech-shadow-focus);
 }
 
-/* Resize handles — only when selected */
+/* Transparent resize areas available on hover without selecting the layer. */
 .handle {
+  --layer-edge: min(20px, calc(8px / var(--loop-layer-zoom, 1)));
+  --layer-corner: min(28px, calc(12px / var(--loop-layer-zoom, 1)));
   position: absolute;
   pointer-events: auto;
   z-index: 2;
   background: transparent;
+  touch-action: none;
+  user-select: none;
 }
 
 .handleN,
 .handleS {
-  left: 12px;
-  right: 12px;
-  height: 8px;
+  left: calc(var(--layer-corner) / 2);
+  right: calc(var(--layer-corner) / 2);
+  height: var(--layer-edge);
   cursor: ns-resize;
 }
 
 .handleE,
 .handleW {
-  top: 28px;
-  bottom: 8px;
-  width: 8px;
+  top: calc(var(--layer-corner) / 2);
+  bottom: calc(var(--layer-corner) / 2);
+  width: var(--layer-edge);
   cursor: ew-resize;
 }
 
 .handleN {
-  top: 0;
+  top: calc(-1.5px - var(--layer-edge) / 2);
 }
 
 .handleS {
-  bottom: 0;
+  bottom: calc(-1.5px - var(--layer-edge) / 2);
 }
 
 .handleE {
-  right: 0;
+  right: calc(-1.5px - var(--layer-edge) / 2);
 }
 
 .handleW {
-  left: 0;
+  left: calc(-1.5px - var(--layer-edge) / 2);
 }
 
 .handleCorner {
-  width: 10px;
-  height: 10px;
+  z-index: 3;
+  width: var(--layer-corner);
+  height: var(--layer-corner);
   cursor: nwse-resize;
 }
 
 .handleNE,
 .handleNW {
-  top: 0;
+  top: calc(-1.5px - var(--layer-corner) / 2);
 }
 
 .handleSE,
 .handleSW {
-  bottom: 0;
+  bottom: calc(-1.5px - var(--layer-corner) / 2);
 }
 
 .handleNE,
 .handleSE {
-  right: 0;
+  right: calc(-1.5px - var(--layer-corner) / 2);
 }
 
 .handleNW,
 .handleSW {
-  left: 0;
+  left: calc(-1.5px - var(--layer-corner) / 2);
 }
 
 .handleNE,

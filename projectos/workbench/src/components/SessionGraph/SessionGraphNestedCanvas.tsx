@@ -53,6 +53,7 @@ import {
   type NestedViewport,
 } from './sessionGraphNestedLayout'
 import {
+  hasNestedState,
   loadNestedState,
   nestedViewKey,
   saveNestedState,
@@ -129,6 +130,8 @@ interface Props {
   renderSession: (props: NestedSessionRender) => ReactNode
   navigationRef?: React.MutableRefObject<((sessionId: string) => void) | null>
   createdBranch?: { parentId: string; childId: string; nonce: number } | null
+  initialFocusId?: string | null
+  renderSampleGuide?: (focus: string | null, navigate: (target: string | null) => void) => ReactNode
 }
 
 type Direction = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
@@ -221,6 +224,8 @@ export default function SessionGraphNestedCanvas({
   renderSession,
   navigationRef,
   createdBranch,
+  initialFocusId = null,
+  renderSampleGuide,
 }: Props) {
   const { ts } = useI18n()
   const n = useCallback(
@@ -228,7 +233,13 @@ export default function SessionGraphNestedCanvas({
       ts(`chat.sessionGraph.nested.${key}`, params),
     [ts],
   )
-  const [state, setState] = useState<NestedSavedState>(() => loadNestedState(storageKey))
+  const [state, setState] = useState<NestedSavedState>(() => {
+    const loaded = loadNestedState(storageKey)
+    if (initialFocusId && !hasNestedState(storageKey)) {
+      return { ...loaded, history: { entries: [null, initialFocusId], index: 1 } }
+    }
+    return loaded
+  })
   const stateRef = useRef(state)
   const [content, setContent] = useState<Record<string, NestedContent>>({})
   const [scrolls, setScrolls] = useState<Record<string, number>>({})
@@ -1657,6 +1668,8 @@ export default function SessionGraphNestedCanvas({
           )
         })() : null}
       </div>
+
+      {renderSampleGuide?.(focus, navigate)}
 
       {menu ? createPortal(
         <div

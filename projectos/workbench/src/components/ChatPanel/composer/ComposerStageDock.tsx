@@ -2,7 +2,6 @@ import {
   Bookmark,
   Boxes,
   Folder,
-  GitBranch,
   Layers,
   Link2,
   Minus,
@@ -12,6 +11,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from 'lucide-react'
+import GithubIcon from '../../ui/GithubIcon'
 import {
   useCallback,
   useEffect,
@@ -60,7 +60,7 @@ const SLOT_META: Record<
   ComposerStageSlot,
   { icon: LucideIcon; labelKey: ComposerStageSlot }
 > = {
-  repo: { icon: GitBranch, labelKey: 'repo' },
+  repo: { icon: GithubIcon, labelKey: 'repo' },
   scope: { icon: Layers, labelKey: 'scope' },
   mcp: { icon: Plug, labelKey: 'mcp' },
   skills: { icon: Sparkles, labelKey: 'skills' },

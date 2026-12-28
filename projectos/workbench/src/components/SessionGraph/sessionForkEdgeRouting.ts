@@ -147,6 +147,77 @@ export function sampleSessionForkEdgePath(path: string): Point[] {
   return points
 }
 
+interface Bounds {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+}
+
+interface PathChunk extends Bounds {
+  from: number
+  to: number
+}
+
+interface PathGeometry extends Bounds {
+  points: Point[]
+  chunks: PathChunk[]
+  length: number
+}
+
+const geometryCache = new Map<string, PathGeometry>()
+const GEOMETRY_CACHE_LIMIT = 2048
+const CHUNK_SIZE = 16
+
+function boundsOf(points: readonly Point[], from: number, to: number): Bounds {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (let i = from; i <= to; i++) {
+    const point = points[i]!
+    if (point.x < minX) minX = point.x
+    if (point.y < minY) minY = point.y
+    if (point.x > maxX) maxX = point.x
+    if (point.y > maxY) maxY = point.y
+  }
+  return { minX, minY, maxX, maxY }
+}
+
+function pathGeometry(path: string): PathGeometry {
+  const cached = geometryCache.get(path)
+  if (cached) return cached
+  const points = sampleSessionForkEdgePath(path)
+  const chunks: PathChunk[] = []
+  let length = 0
+  for (let i = 1; i < points.length; i++) {
+    length += Math.hypot(points[i]!.x - points[i - 1]!.x, points[i]!.y - points[i - 1]!.y)
+  }
+  for (let from = 0; from < points.length - 1; from += CHUNK_SIZE) {
+    const to = Math.min(points.length - 1, from + CHUNK_SIZE)
+    chunks.push({ ...boundsOf(points, from, to), from, to })
+  }
+  const geometry = { ...boundsOf(points, 0, points.length - 1), points, chunks, length }
+  if (geometryCache.size >= GEOMETRY_CACHE_LIMIT) {
+    const oldest = geometryCache.keys().next().value
+    if (oldest !== undefined) geometryCache.delete(oldest)
+  }
+  geometryCache.set(path, geometry)
+  return geometry
+}
+
+// Axis-aligned overlap detection allows small deviations between segments.
+const SEPARATION_MARGIN = 8
+
+function separated(a: Bounds, b: Bounds): boolean {
+  return (
+    a.maxX + SEPARATION_MARGIN < b.minX ||
+    b.maxX + SEPARATION_MARGIN < a.minX ||
+    a.maxY + SEPARATION_MARGIN < b.minY ||
+    b.maxY + SEPARATION_MARGIN < a.minY
+  )
+}
+
 function pointInBounds(point: Point, bounds: SessionNodeBounds, pad: number): boolean {
   return (
     point.x > bounds.x - pad &&
@@ -165,13 +236,22 @@ export function sessionForkPathHitsBounds(
   obstacles: readonly SessionNodeBounds[],
   pad = 3,
 ): boolean {
-  const points = sampleSessionForkEdgePath(path)
+  const geometry = pathGeometry(path)
+  const points = geometry.points
   if (points.length < 2) return false
   const start = points[0]!
   const end = points[points.length - 1]!
+  const relevant = obstacles.filter(
+    (obstacle) =>
+      geometry.maxX > obstacle.x - pad &&
+      geometry.minX < obstacle.x + obstacle.width + pad &&
+      geometry.maxY > obstacle.y - pad &&
+      geometry.minY < obstacle.y + obstacle.height + pad,
+  )
+  if (relevant.length === 0) return false
   for (const point of points) {
     if (nearPoint(point, start, 12) || nearPoint(point, end, 12)) continue
-    for (const obstacle of obstacles) {
+    for (const obstacle of relevant) {
       if (pointInBounds(point, obstacle, pad)) return true
     }
   }
@@ -238,40 +318,68 @@ function sharedEndpointSlack(
   )
 }
 
-function pathConflictScore(path: string, routedPaths: readonly string[]): number {
+function pathConflictScore(
+  path: string,
+  routedPaths: readonly string[],
+  limit = Number.POSITIVE_INFINITY,
+): number {
   if (routedPaths.length === 0) return 0
-  const points = sampleSessionForkEdgePath(path)
+  const geometry = pathGeometry(path)
+  const points = geometry.points
   if (points.length < 2) return 0
   const start = points[0]!
   const end = points[points.length - 1]!
   let score = 0
 
   for (const otherPath of routedPaths) {
-    const other = sampleSessionForkEdgePath(otherPath)
-    if (other.length < 2) continue
+    const otherGeometry = pathGeometry(otherPath)
+    const other = otherGeometry.points
+    if (other.length < 2 || separated(geometry, otherGeometry)) continue
     const otherStart = other[0]!
     const otherEnd = other[other.length - 1]!
-    for (let i = 0; i < points.length - 1; i++) {
-      const a = points[i]!
-      const b = points[i + 1]!
-      for (let j = 0; j < other.length - 1; j++) {
-        const c = other[j]!
-        const d = other[j + 1]!
-        const overlap = segmentOverlapLength(a, b, c, d)
-        if (overlap > OVERLAP_LIMIT) {
-          const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-          if (!sharedEndpointSlack(mid, start, end, otherStart, otherEnd)) {
-            score += 1000 + overlap
+    for (const chunk of geometry.chunks) {
+      if (separated(chunk, otherGeometry)) continue
+      for (const otherChunk of otherGeometry.chunks) {
+        if (separated(chunk, otherChunk)) continue
+        for (let i = chunk.from; i < chunk.to; i++) {
+          const a = points[i]!
+          const b = points[i + 1]!
+          const minX = Math.min(a.x, b.x) - SEPARATION_MARGIN
+          const maxX = Math.max(a.x, b.x) + SEPARATION_MARGIN
+          const minY = Math.min(a.y, b.y) - SEPARATION_MARGIN
+          const maxY = Math.max(a.y, b.y) + SEPARATION_MARGIN
+          if (
+            maxX < otherChunk.minX ||
+            minX > otherChunk.maxX ||
+            maxY < otherChunk.minY ||
+            minY > otherChunk.maxY
+          ) continue
+          for (let j = otherChunk.from; j < otherChunk.to; j++) {
+            const c = other[j]!
+            const d = other[j + 1]!
+            if (
+              (c.x > maxX && d.x > maxX) ||
+              (c.x < minX && d.x < minX) ||
+              (c.y > maxY && d.y > maxY) ||
+              (c.y < minY && d.y < minY)
+            ) continue
+            const overlap = segmentOverlapLength(a, b, c, d)
+            if (overlap > OVERLAP_LIMIT) {
+              const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+              if (!sharedEndpointSlack(mid, start, end, otherStart, otherEnd)) {
+                score += 1000 + overlap
+              }
+            } else if (segmentsIntersect(a, b, c, d)) {
+              const hit = {
+                x: (a.x + b.x + c.x + d.x) / 4,
+                y: (a.y + b.y + c.y + d.y) / 4,
+              }
+              if (!sharedEndpointSlack(hit, start, end, otherStart, otherEnd)) {
+                score += 5000
+              }
+            }
+            if (score >= limit) return score
           }
-          continue
-        }
-        if (!segmentsIntersect(a, b, c, d)) continue
-        const hit = {
-          x: (a.x + b.x + c.x + d.x) / 4,
-          y: (a.y + b.y + c.y + d.y) / 4,
-        }
-        if (!sharedEndpointSlack(hit, start, end, otherStart, otherEnd)) {
-          score += 5000
         }
       }
     }
@@ -280,14 +388,7 @@ function pathConflictScore(path: string, routedPaths: readonly string[]): number
 }
 
 function pathLength(path: string): number {
-  const points = sampleSessionForkEdgePath(path)
-  let length = 0
-  for (let i = 0; i < points.length - 1; i++) {
-    const from = points[i]!
-    const to = points[i + 1]!
-    length += Math.hypot(to.x - from.x, to.y - from.y)
-  }
-  return length
+  return pathGeometry(path).length
 }
 
 function straightPath(x1: number, y1: number, x2: number, y2: number): string {
@@ -649,15 +750,6 @@ function belowDetourCandidates(
   return paths
 }
 
-function scoreCandidate(
-  path: string,
-  blockers: readonly SessionNodeBounds[],
-  routedPaths: readonly string[],
-): number {
-  const cardHit = sessionForkPathHitsBounds(path, blockers) ? 1_000_000 : 0
-  return cardHit + pathConflictScore(path, routedPaths) + pathLength(path)
-}
-
 function choosePath(
   candidates: string[],
   blockers: readonly SessionNodeBounds[],
@@ -665,9 +757,15 @@ function choosePath(
 ): string {
   let best = candidates[0] ?? ''
   let bestScore = Number.POSITIVE_INFINITY
+  const seen = new Set<string>()
   for (const candidate of candidates) {
-    if (!candidate) continue
-    const score = scoreCandidate(candidate, blockers, routedPaths)
+    if (!candidate || seen.has(candidate)) continue
+    seen.add(candidate)
+    const cardHit = sessionForkPathHitsBounds(candidate, blockers) ? 1_000_000 : 0
+    const base = cardHit + pathLength(candidate)
+    if (base >= bestScore) continue
+    const conflict = pathConflictScore(candidate, routedPaths, bestScore - base + 1)
+    const score = cardHit + conflict + pathLength(candidate)
     if (score < bestScore) {
       best = candidate
       bestScore = score

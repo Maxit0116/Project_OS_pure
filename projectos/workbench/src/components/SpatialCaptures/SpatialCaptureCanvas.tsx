@@ -127,11 +127,13 @@ import {
   REGION_DRAG_THRESHOLD_PX,
   resizedPlacementFree,
   resizedRectFromHandle,
-  RESIZE_HANDLES,
+  resizeHandleCursor,
   resizeHandleScreenPoint,
   STENCIL_DRAG_THRESHOLD_PX,
   type ResizeHandle,
 } from './stencils/regionDrag'
+import SpatialResizeHandles from './stencils/SpatialResizeHandles'
+import { useResizeCursor } from '../../hooks/resizeCursor'
 import ComposeArrowPath from '../../overlay/ComposeArrowPath'
 import { routeComposeArrowCurve } from '../../overlay/composeArrowCurve'
 import '../../overlay/overlay.css'
@@ -188,6 +190,7 @@ type PointerMode =
       kind: 'region-resize'
       regionId: string
       handle: ResizeHandle
+      grabOffset?: { x: number; y: number }
       originRect: ScreenRect
     }
   | {
@@ -196,6 +199,7 @@ type PointerMode =
       placementId: string
       arrowId?: string
       handle: ResizeHandle
+      grabOffset?: { x: number; y: number }
       originLocal: ScreenRect
       originCaptureRect: ScreenRect
     }
@@ -249,6 +253,11 @@ export default function SpatialCaptureCanvas({
   })
   const [draftRect, setDraftRect] = useState<ScreenRect | null>(null)
   const [pointer, setPointer] = useState<PointerMode>({ kind: 'idle' })
+  useResizeCursor(
+    pointer.kind === 'region-resize' || pointer.kind === 'placement-resize'
+      ? resizeHandleCursor(pointer.handle)
+      : null,
+  )
   const [workforceAgents, setWorkforceAgents] = useState<AgentDefinition[]>([])
   const [agentsLoading, setAgentsLoading] = useState(false)
   const [agentsLoaded, setAgentsLoaded] = useState(false)
@@ -1639,11 +1648,13 @@ export default function SpatialCaptureCanvas({
   }
 
   function beginRegionResize(
-    event: React.PointerEvent,
+    event: React.PointerEvent<HTMLElement>,
     region: OverlayRegion,
     handle: ResizeHandle,
   ) {
     event.preventDefault()
+    const start = stagePoint(event)
+    const anchor = resizeHandleScreenPoint(region.captureRect, handle)
     event.stopPropagation()
     setFocusedRegionIds([region.id])
     setPointer({
@@ -1651,13 +1662,14 @@ export default function SpatialCaptureCanvas({
       regionId: region.id,
       handle,
       originRect: region.captureRect,
+      grabOffset: { x: anchor.x - start.x, y: anchor.y - start.y },
     })
     stageRef.current?.setPointerCapture?.(event.pointerId)
-    setStatus('Drag corner to resize region')
+    setStatus('Drag edge or corner to resize region')
   }
 
   function beginPlacementResize(
-    event: React.PointerEvent,
+    event: React.PointerEvent<HTMLElement>,
     region: OverlayRegion,
     placementId: string,
     handle: ResizeHandle,
@@ -1665,9 +1677,11 @@ export default function SpatialCaptureCanvas({
     const placement = (region.stencils ?? []).find((item) => item.id === placementId)
     if (!placement) return
     event.preventDefault()
+    const start = stagePoint(event)
     event.stopPropagation()
     setFocusedRegionIds([region.id])
     if (placement.arrowId) setActiveArrowId(placement.arrowId)
+    const anchor = resizeHandleScreenPoint(stageRectForPlacement(region, placement), handle)
     setPointer({
       kind: 'placement-resize',
       regionId: region.id,
@@ -1676,9 +1690,10 @@ export default function SpatialCaptureCanvas({
       handle,
       originLocal: placement.rect,
       originCaptureRect: region.captureRect,
+      grabOffset: { x: anchor.x - start.x, y: anchor.y - start.y },
     })
     stageRef.current?.setPointerCapture?.(event.pointerId)
-    setStatus('Drag corner to resize stencil')
+    setStatus('Drag edge or corner to resize stencil')
   }
 
   function onPointerDown(event: React.PointerEvent) {
@@ -1971,8 +1986,8 @@ export default function SpatialCaptureCanvas({
       const nextRect = resizedRectFromHandle(
         pointer.originRect,
         pointer.handle,
-        pt.x,
-        pt.y,
+        pt.x + (pointer.grabOffset?.x ?? 0),
+        pt.y + (pointer.grabOffset?.y ?? 0),
         undefined,
         { x: 0, y: 0, width: session.viewport.width, height: session.viewport.height },
       )
@@ -1988,8 +2003,8 @@ export default function SpatialCaptureCanvas({
         pointer.originLocal,
         pointer.originCaptureRect,
         pointer.handle,
-        pt.x,
-        pt.y,
+        pt.x + (pointer.grabOffset?.x ?? 0),
+        pt.y + (pointer.grabOffset?.y ?? 0),
         session.viewport,
       )
       updateRegion(pointer.regionId, (r) => {
@@ -2444,64 +2459,32 @@ export default function SpatialCaptureCanvas({
               const stencilHandles = (region.stencils ?? []).filter(
                 (placement) =>
                   focused ||
-                  (placement.arrowId != null &&
-                    placement.arrowId === activeArrowId) ||
-                  (pointer.kind === 'placement-resize' &&
-                    pointer.placementId === placement.id),
+                  (placement.arrowId != null && placement.arrowId === activeArrowId) ||
+                  (pointer.kind === 'placement-resize' && pointer.placementId === placement.id),
               )
-              if (
-                stencilHandles.length === 0 &&
-                !(focused && !region.hideSelectionChrome)
-              ) {
-                return null
-              }
+              const showRegion = !region.hideSelectionChrome &&
+                (focused || (pointer.kind === 'region-resize' && pointer.regionId === region.id))
+              if (stencilHandles.length === 0 && !showRegion) return null
               return (
                 <div key={`resize-${region.id}`}>
-                  {focused && !region.hideSelectionChrome
-                    ? RESIZE_HANDLES.map((handle) => {
-                        const p = resizeHandleScreenPoint(
-                          region.captureRect,
-                          handle,
-                        )
-                        return (
-                          <button
-                            key={handle}
-                            type="button"
-                            className="overlay-resize-handle"
-                            data-handle={handle}
-                            style={{ left: p.x, top: p.y }}
-                            aria-label={`Resize region ${handle}`}
-                            onPointerDown={(event) =>
-                              beginRegionResize(event, region, handle)
-                            }
-                          />
-                        )
-                      })
-                    : null}
-                  {stencilHandles.map((placement) => {
-                    const box = stageRectForPlacement(region, placement)
-                    return RESIZE_HANDLES.map((handle) => {
-                      const p = resizeHandleScreenPoint(box, handle)
-                      return (
-                        <button
-                          key={`${placement.id}-${handle}`}
-                          type="button"
-                          className="overlay-resize-handle"
-                          data-handle={handle}
-                          style={{ left: p.x, top: p.y }}
-                          aria-label={`Resize stencil ${handle}`}
-                          onPointerDown={(event) =>
-                            beginPlacementResize(
-                              event,
-                              region,
-                              placement.id,
-                              handle,
-                            )
-                          }
-                        />
-                      )
-                    })
-                  })}
+                  {showRegion ? (
+                    <SpatialResizeHandles
+                      rect={region.captureRect}
+                      kind="region"
+                      scale={stageScale}
+                      preserveAnchors={region.showAnchors}
+                      onStart={(event, handle) => beginRegionResize(event, region, handle)}
+                    />
+                  ) : null}
+                  {stencilHandles.map((placement) => (
+                    <SpatialResizeHandles
+                      key={placement.id}
+                      rect={stageRectForPlacement(region, placement)}
+                      kind="stencil"
+                      scale={stageScale}
+                      onStart={(event, handle) => beginPlacementResize(event, region, placement.id, handle)}
+                    />
+                  ))}
                 </div>
               )
             })}

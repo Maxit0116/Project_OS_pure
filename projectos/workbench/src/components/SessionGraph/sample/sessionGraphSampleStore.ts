@@ -15,6 +15,7 @@ import { useWorkbenchStore } from '../../../state/workbenchStore'
 import {
   buildSessionGraphSampleSnapshot,
   SAMPLE_GRAPH,
+  SAMPLE_SESSION,
   sessionGraphSampleLayoutKey,
   type SessionGraphSampleScenario,
   type SessionGraphSampleSnapshot,
@@ -25,8 +26,14 @@ import {
   listSessionGraphSampleWorkspaceDocs,
   seedSessionGraphSampleSandbox,
   uninstallSessionGraphSampleClient,
+  updateSessionGraphSampleStatuses,
 } from './sessionGraphSampleSandbox'
-import { clearNestedSampleState } from '../sessionGraphNestedStorage'
+import {
+  clearNestedSampleState,
+  emptyNestedState,
+  nestedStorageKey,
+  saveNestedState,
+} from '../sessionGraphNestedStorage'
 import {
   emptySessionGraphCanvasLayout,
   saveSessionGraphCanvasLayout,
@@ -53,7 +60,29 @@ interface SessionGraphSampleState {
   setScenario: (scenario: SessionGraphSampleScenario) => Promise<void>
   openSample: (scenario?: SessionGraphSampleScenario) => Promise<void>
   resetScenario: () => Promise<void>
+  demoStep: number
+  advanceDemo: () => Promise<void>
 }
+
+let demoBusy = false
+
+export const SAMPLE_DEMO_STEPS = [
+  [
+    { id: SAMPLE_SESSION.orderSync, status: 'idle' },
+    { id: SAMPLE_SESSION.idempotency, status: 'running' },
+  ],
+  [
+    { id: SAMPLE_SESSION.payFix, status: 'running' },
+  ],
+  [
+    { id: SAMPLE_SESSION.payFix, status: 'idle' },
+    { id: SAMPLE_SESSION.idempotency, status: 'idle' },
+    { id: SAMPLE_SESSION.regression, status: 'running' },
+  ],
+  [
+    { id: SAMPLE_SESSION.regression, status: 'idle' },
+  ],
+] as const
 
 function currentSnapshot(
   scenario: SessionGraphSampleScenario,
@@ -96,9 +125,17 @@ async function applySnapshot(snapshot: SessionGraphSampleSnapshot): Promise<void
     const layoutKey = sessionGraphSampleLayoutKey(projectId)
     saveSessionGraphRailLayout(layoutKey, snapshot.railLayout)
     saveSessionGraphCanvasLayout(layoutKey, emptySessionGraphCanvasLayout())
-    clearNestedSampleState(layoutKey)
+    const initializeNestedView = () => {
+      clearNestedSampleState(layoutKey)
+      if (snapshot.focusGraphId && snapshot.initialNestedFocusId) {
+        const initial = emptyNestedState()
+        initial.history = { entries: [null, snapshot.initialNestedFocusId], index: 1 }
+        saveNestedState(nestedStorageKey(layoutKey, snapshot.focusGraphId), initial)
+      }
+    }
+    initializeNestedView()
     // The previous canvas flushes its state when React unmounts it.
-    window.setTimeout(() => clearNestedSampleState(layoutKey), 0)
+    window.setTimeout(initializeNestedView, 0)
   }
 
   useWorkbenchStore.setState({
@@ -123,8 +160,8 @@ async function applySnapshot(snapshot: SessionGraphSampleSnapshot): Promise<void
 
 export const useSessionGraphSampleStore = create<SessionGraphSampleState>((set, get) => ({
   enabled: false,
-  scenario: 'overview',
-  snapshot: currentSnapshot('overview'),
+  scenario: 'graph',
+  snapshot: currentSnapshot('graph'),
   seedEpoch: 0,
   previous: null,
 
@@ -152,13 +189,14 @@ export const useSessionGraphSampleStore = create<SessionGraphSampleState>((set, 
       scenario,
       snapshot,
       seedEpoch: get().seedEpoch + 1,
+      demoStep: 0,
     })
     await applySnapshot(snapshot)
   },
 
   disable: async () => {
     const previous = get().previous
-    set({ enabled: false, previous: null })
+    set({ enabled: false, previous: null, demoStep: 0 })
     setSessionGraphSampleActive(false)
     uninstallSessionGraphSampleClient()
     clearSessionGraphSampleSandbox()
@@ -200,6 +238,7 @@ export const useSessionGraphSampleStore = create<SessionGraphSampleState>((set, 
       scenario,
       snapshot,
       seedEpoch: get().seedEpoch + 1,
+      demoStep: 0,
     })
     await applySnapshot(snapshot)
   },
@@ -210,6 +249,22 @@ export const useSessionGraphSampleStore = create<SessionGraphSampleState>((set, 
 
   resetScenario: async () => {
     await get().setScenario(get().scenario)
+  },
+
+  demoStep: 0,
+  advanceDemo: async () => {
+    const current = get()
+    if (!current.enabled || current.demoStep >= SAMPLE_DEMO_STEPS.length || demoBusy) return
+    demoBusy = true
+    try {
+      await useChatSessionStore.getState().persistActiveSession()
+      const latest = get()
+      if (!latest.enabled || latest.seedEpoch !== current.seedEpoch) return
+      updateSessionGraphSampleStatuses(SAMPLE_DEMO_STEPS[current.demoStep]!)
+      set({ demoStep: current.demoStep + 1 })
+    } finally {
+      demoBusy = false
+    }
   },
 }))
 

@@ -34,6 +34,15 @@ function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value)
 }
 
+export function hasNestedState(key: string | null): boolean {
+  if (!key || typeof localStorage === 'undefined') return false
+  try {
+    return localStorage.getItem(key) !== null
+  } catch {
+    return false
+  }
+}
+
 export function loadNestedState(key: string | null): NestedSavedState {
   if (!key || typeof localStorage === 'undefined') return emptyNestedState()
   try {

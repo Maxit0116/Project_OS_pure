@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ChevronRight,
   CircleHelp,
-  GitBranch,
   LogOut,
   Monitor,
   Moon,
@@ -10,6 +9,7 @@ import {
   User,
   Users,
 } from 'lucide-react'
+import GithubIcon from '../components/ui/GithubIcon'
 import type { ThemePreference } from '../styles/theme'
 import { useI18n } from '../i18n'
 import { useWorkbenchStore } from '../state/workbenchStore'
@@ -303,7 +303,7 @@ export default function AccountMenu({ open, onOpenChange, compact = false }: Pro
                     className={styles.item}
                     onClick={() => void signInUserAccountWithGitHub()}
                   >
-                    <GitBranch size={15} strokeWidth={1.75} aria-hidden />
+                    <GithubIcon size={15} aria-hidden />
                     <span>{ts('accountMenu.continueGithub')}</span>
                   </button>
                   <div className={styles.divider} />

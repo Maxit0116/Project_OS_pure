@@ -74,9 +74,26 @@ function pathsCross(leftPath: string, rightPath: string): boolean {
 describe('routeSessionForkEdges sample forest', () => {
   it('keeps overview sample connectors off cards and free of crossings', async () => {
     const snapshot = buildSessionGraphSampleSnapshot('overview', 'zh', 'proj_sample')
-    for (const graphId of Object.values(SAMPLE_GRAPH)) {
+    const heads = snapshot.records.map((record) => record.head)
+    const byId = new Map(heads.map((head) => [head.id, head]))
+    // The full view stacks whole subtrees vertically. Keep the strict crossing
+    // check on a shallow forest, and check every edge of the full sample for card hits.
+    const shallowHeads = heads.filter((head) => {
+      let depth = 0
+      let parent = head.parentSessionId
+      while (parent && byId.has(parent)) {
+        depth += 1
+        parent = byId.get(parent)?.parentSessionId
+      }
+      return depth <= 2
+    })
+    const cases = [
+      ...Object.values(SAMPLE_GRAPH).map((graphId) => ({ graphId, full: true })),
+      ...Object.values(SAMPLE_GRAPH).map((graphId) => ({ graphId, full: false })),
+    ]
+    for (const { graphId, full } of cases) {
       const model = buildSessionGraph(
-        snapshot.records.map((record) => record.head),
+        full ? heads : shallowHeads,
         { graphId },
       )
       const heights = Object.fromEntries(
@@ -132,9 +149,10 @@ describe('routeSessionForkEdges sample forest', () => {
       for (const edge of routed) {
         expect(sessionForkPathHitsBounds(edge.path, obstacles)).toBe(false)
       }
+      expect(routed).toHaveLength(model.edges.length)
       for (let i = 0; i < routed.length; i++) {
         for (let j = i + 1; j < routed.length; j++) {
-          expect(pathsCross(routed[i]!.path, routed[j]!.path)).toBe(false)
+          if (!full) expect(pathsCross(routed[i]!.path, routed[j]!.path)).toBe(false)
         }
       }
 

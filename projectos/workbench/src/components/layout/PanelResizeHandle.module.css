@@ -14,8 +14,6 @@
   transition: background var(--duration-fast) var(--ease-out);
 }
 
-.handle:hover::after,
-.handle:active::after,
 .handle:focus-visible::after {
   background: color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
@@ -83,6 +81,34 @@
   left: 0;
   width: 100%;
   height: 2px;
+}
+
+.centered.edgeEast {
+  right: -4px;
+}
+
+.centered.edgeWest {
+  left: -4px;
+}
+
+.centered.edgeNorth {
+  top: -4px;
+}
+
+.centered.edgeSouth {
+  bottom: -4px;
+}
+
+.centered.edgeEast::after,
+.centered.edgeWest::after {
+  left: 3px;
+  right: auto;
+}
+
+.centered.edgeNorth::after,
+.centered.edgeSouth::after {
+  top: 3px;
+  bottom: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {

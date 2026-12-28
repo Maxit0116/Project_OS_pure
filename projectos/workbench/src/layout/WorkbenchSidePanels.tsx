@@ -66,6 +66,7 @@ function SidePanel({
         max={maxPanelWidth(typeof window === 'undefined' ? 1280 : window.innerWidth)}
         ariaLabel={side === 'left' ? ts('resize.tree') : ts('resize.chat')}
         disabled={settingsOpen}
+        centered
       />
     </div>
   )

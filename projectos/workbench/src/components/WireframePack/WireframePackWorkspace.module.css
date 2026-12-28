@@ -514,7 +514,7 @@
 .notes {
   width: 100%;
   min-height: 80px;
-  resize: vertical;
+  resize: none;
   border: 1px solid var(--tech-border);
   border-radius: 4px;
   background: var(--tech-bg-elevated);

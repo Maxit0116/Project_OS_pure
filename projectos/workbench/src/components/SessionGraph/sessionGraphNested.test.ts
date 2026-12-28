@@ -51,7 +51,7 @@ describe('nested session graph', () => {
   it('shows only compact roots in the overview and prioritizes decisions', () => {
     const { index } = fixture()
     const view = projectNestedGraph(index, null)
-    expect(view.nodes).toHaveLength(8)
+    expect(view.nodes).toHaveLength(4)
     expect(view.nodes.every((node) => node.kind === 'root')).toBe(true)
     const checkout = view.byId.get(SAMPLE_SESSION.checkout)!
     expect(checkout.preview?.map((item) => item.kind)).toEqual(['decision'])
@@ -197,6 +197,62 @@ describe('nested session graph', () => {
         } else {
           expect(start).toEqual({ x: source.x + source.width, y: source.y + edge.sourceY })
         }
+      }
+    }
+  })
+})
+
+describe('rich session graph sample', () => {
+  it('shows a connected main tree with full cards and summary nodes', () => {
+    const { index } = fixture()
+    const view = projectNestedGraph(index, SAMPLE_SESSION.checkout)
+    expect(view.nodes.length).toBeGreaterThanOrEqual(14)
+    expect(view.nodes.filter((node) => node.kind === 'session').length).toBeGreaterThanOrEqual(5)
+    expect(view.nodes.filter((node) => node.kind === 'summary').length).toBeGreaterThanOrEqual(8)
+    expect(nestedAncestors(index, SAMPLE_SESSION.regression)).toEqual([
+      SAMPLE_SESSION.checkout,
+      SAMPLE_SESSION.payment,
+      SAMPLE_SESSION.pay500,
+      SAMPLE_SESSION.idempotency,
+      SAMPLE_SESSION.payFix,
+      SAMPLE_SESSION.regression,
+    ])
+    for (const node of view.nodes.filter((item) => item.level === 2)) {
+      expect(index.children.get(node.id)?.length ?? 0).toBeGreaterThan(0)
+    }
+    expect(index.aggregates.get(SAMPLE_SESSION.checkout)).toMatchObject({
+      errors: 1,
+      pending: 1,
+      running: 2,
+    })
+  })
+
+  it('demonstrates pagination in both branch directions', () => {
+    const { index } = fixture()
+    const callbacks = projectNestedGraph(index, SAMPLE_SESSION.pay500)
+    expect(callbacks.nodes.some((node) => node.kind === 'more' && node.direction === 'aside')).toBe(true)
+    const invoices = projectNestedGraph(index, SAMPLE_SESSION.invoiceDownload)
+    expect(invoices.nodes.some((node) => node.kind === 'more' && node.direction === 'below')).toBe(true)
+  })
+
+  it('lays out every branch without overlapping cards or crossing them with edges', () => {
+    const { index, content } = fixture()
+    for (const id of index.byId.keys()) {
+      if (!index.children.get(id)?.length) continue
+      const view = projectNestedGraph(index, id)
+      const layout = layoutNestedGraph(index, view, { cards: {} }, content)
+      const cards = Object.entries(layout.cards)
+      for (let i = 0; i < cards.length; i++) {
+        for (let j = i + 1; j < cards.length; j++) {
+          const a = cards[i]![1]
+          const b = cards[j]![1]
+          const overlap = a.x < b.x + b.width && a.x + a.width > b.x &&
+            a.y < b.y + b.height && a.y + a.height > b.y
+          expect(overlap, `${id}: ${cards[i]![0]} overlaps ${cards[j]![0]}`).toBe(false)
+        }
+      }
+      for (const edge of layout.edges) {
+        expect(routeNestedEdge(edge, layout.cards)?.hits, `${id}: ${edge.source} -> ${edge.target}`).toBe(0)
       }
     }
   })

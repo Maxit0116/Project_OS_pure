@@ -169,6 +169,7 @@ export default function BoardDigestProposalCard({ proposalId }: Props) {
                       aria-label={ts('teamBoard.field.title')}
                     />
                     <textarea
+                      data-textarea-edge-resize=""
                       className={styles.editTextarea}
                       value={editSummary}
                       onChange={(e) => setEditSummary(e.target.value)}

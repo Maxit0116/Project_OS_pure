@@ -76,5 +76,5 @@
 }
 
 .resizeVertical {
-  resize: vertical;
+  resize: none;
 }

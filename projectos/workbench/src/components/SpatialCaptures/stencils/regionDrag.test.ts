@@ -170,3 +170,28 @@ describe('resizedPlacementFree', () => {
     expect(nextLocal.height).toBe(20)
   })
 })
+
+describe('single-edge spatial resizing', () => {
+  const origin = { x: 100, y: 100, width: 200, height: 120 }
+  const bounds = { x: 0, y: 0, width: 800, height: 600 }
+
+  it.each([
+    ['top', { x: 100, y: 80, width: 200, height: 140 }],
+    ['bottom', { x: 100, y: 100, width: 200, height: 100 }],
+    ['left', { x: 80, y: 100, width: 220, height: 120 }],
+    ['right', { x: 100, y: 100, width: 100, height: 120 }],
+  ] as const)('changes only the %s edge', (handle, expected) => {
+    const x = handle === 'right' ? 200 : 80
+    const y = handle === 'bottom' ? 200 : 80
+    expect(resizedRectFromHandle(origin, handle, x, y, 48, bounds)).toEqual(expected)
+  })
+
+  it('keeps the opposite edge fixed at the minimum size', () => {
+    expect(resizedRectFromHandle(origin, 'left', 700, 0, 48, bounds)).toEqual({
+      x: 252, y: 100, width: 48, height: 120,
+    })
+    expect(resizedRectFromHandle(origin, 'bottom', 0, 0, 48, bounds)).toEqual({
+      x: 100, y: 100, width: 200, height: 48,
+    })
+  })
+})

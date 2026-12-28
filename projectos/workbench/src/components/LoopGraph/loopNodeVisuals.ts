@@ -1,4 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import {
   Bell,
   BookOpen,
@@ -14,9 +15,7 @@ import {
   Code2,
   Cpu,
   FlaskConical,
-  GitBranch,
   GitFork,
-  GitPullRequest,
   Hourglass,
   Library,
   Merge,
@@ -197,7 +196,7 @@ const VISUALS: Record<LoopVisualKey, LoopNodeVisual> = {
   'action.github.create_pr': {
     key: 'action.github.create_pr',
     category: 'action',
-    Icon: GitPullRequest,
+    Icon: GithubIcon,
     shortLabel: 'Create PR',
     categoryClass: 'catAction',
     integrationId: 'github',
@@ -208,7 +207,7 @@ const VISUALS: Record<LoopVisualKey, LoopNodeVisual> = {
   'action.github.create_branch': {
     key: 'action.github.create_branch',
     category: 'action',
-    Icon: GitBranch,
+    Icon: GithubIcon,
     shortLabel: 'Branch',
     categoryClass: 'catAction',
     integrationId: 'github',

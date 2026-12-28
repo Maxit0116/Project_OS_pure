@@ -41,6 +41,7 @@ const TextArea = forwardRef<HTMLTextAreaElement, Props>(function TextArea(
           .join(' ')}
         rows={rows}
         {...rest}
+        data-textarea-edge-resize={resize === 'vertical' ? '' : undefined}
       />
     </label>
   )
