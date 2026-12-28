@@ -1,10 +1,8 @@
+import { SkillIcon, AssetIcon, McpIcon } from '../ui/iconRegistry'
 import {
   Bot,
-  Images,
-  Plug,
   ScrollText,
   Shapes,
-  Sparkles,
   Workflow,
   type LucideIcon,
 } from 'lucide-react'
@@ -16,13 +14,13 @@ import styles from './MarketplaceKindRail.module.css'
 export type MarketplaceRailId = MarketplaceTabId | 'assets'
 
 const KIND_ICONS: Record<MarketplaceRailId, LucideIcon> = {
-  mcp: Plug,
-  skills: Sparkles,
+  mcp: McpIcon,
+  skills: SkillIcon,
   rules: ScrollText,
   agents: Bot,
   workflows: Workflow,
   stencils: Shapes,
-  assets: Images,
+  assets: AssetIcon,
 }
 
 interface Props {

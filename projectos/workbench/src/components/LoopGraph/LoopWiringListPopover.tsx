@@ -67,7 +67,7 @@ export default function LoopWiringListPopover({
                 aria-label={ts('chat.loopGraph.wiringListRemove')}
                 onClick={() => onRemove(member.id)}
               >
-                <Trash2 size={13} strokeWidth={1.75} />
+                <Trash2 size={14} strokeWidth={1.75} />
               </button>
             </div>
           ))

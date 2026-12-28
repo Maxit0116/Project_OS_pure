@@ -11,7 +11,7 @@ alwaysApply: false
 - **Workbench**: `projectos/workbench` — Vite + React 18 + TypeScript
 - **State**: Zustand (`src/state/workbenchStore.ts`)
 - **Styling**: CSS Modules + global tokens (`src/styles/tokens.css`)
-- **Icons**: `lucide-react` only — no ad-hoc SVGs in feature code
+- **Icons**: `lucide-react` is the primary library. Shared feature semantics use `components/ui/iconRegistry.ts`, `Icon`, and `IconButton`. Project OS custom icons live in `components/ui/customIcons.ts`; official brand icons and any adapted third-party icons are centralized in `components/ui/` with source and license information. No ad-hoc SVGs in feature code. Use sizes 12 / 14 / 16 / 20 and stroke width 1.75. See `projectos/workbench/ICON_GUIDELINES.md`; run `npm run lint:icons`.
 - **Contracts**: shared types in `projectos/contracts/` — UI must not redefine API shapes
 
 ## Directory Layout

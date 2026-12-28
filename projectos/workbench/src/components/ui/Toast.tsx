@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, Info, AlertTriangle, X, type LucideIcon } from 'lucide-react'
+import { Check, ChevronRight, Info, AlertTriangle, X, type LucideIcon, CircleX } from 'lucide-react'
 import { useNotificationSwipe } from '../../hooks/useNotificationSwipe'
 import { useI18n } from '../../i18n'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -28,7 +28,7 @@ const TYPE_ICON: Record<ToastType, LucideIcon> = {
   success: Check,
   info: Info,
   warning: AlertTriangle,
-  error: AlertTriangle,
+  error: CircleX,
 }
 
 export default function Toast({ toast, onDismiss }: Props) {
@@ -125,7 +125,7 @@ export default function Toast({ toast, onDismiss }: Props) {
         </button>
       ) : null}
       <div className={styles.pressureHint} aria-hidden style={{ opacity: pressureHintOpacity }}>
-        <ChevronRight size={12} strokeWidth={2} />
+        <ChevronRight size={12} strokeWidth={1.75} />
       </div>
       <button
         type="button"

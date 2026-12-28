@@ -1,15 +1,13 @@
+import { SkillIcon, ScopeIcon, McpIcon, AssetIcon } from '../../ui/iconRegistry'
 import {
   Bookmark,
-  Boxes,
   Folder,
-  Layers,
   Link2,
-  Minus,
   Plus,
-  Plug,
   Search,
-  Sparkles,
   type LucideIcon,
+  RefreshCw,
+  ChevronDown,
 } from 'lucide-react'
 import GithubIcon from '../../ui/GithubIcon'
 import {
@@ -61,10 +59,10 @@ const SLOT_META: Record<
   { icon: LucideIcon; labelKey: ComposerStageSlot }
 > = {
   repo: { icon: GithubIcon, labelKey: 'repo' },
-  scope: { icon: Layers, labelKey: 'scope' },
-  mcp: { icon: Plug, labelKey: 'mcp' },
-  skills: { icon: Sparkles, labelKey: 'skills' },
-  assets: { icon: Boxes, labelKey: 'assets' },
+  scope: { icon: ScopeIcon, labelKey: 'scope' },
+  mcp: { icon: McpIcon, labelKey: 'mcp' },
+  skills: { icon: SkillIcon, labelKey: 'skills' },
+  assets: { icon: AssetIcon, labelKey: 'assets' },
   references: { icon: Link2, labelKey: 'references' },
   research: { icon: Bookmark, labelKey: 'research' },
 }
@@ -332,7 +330,7 @@ export default function ComposerStageDock({
                   ctrl.setBranchLocatorOpen((open) => !open)
                 }}
               >
-                <Search size={13} strokeWidth={2} aria-hidden />
+                <Search size={14} strokeWidth={1.75} aria-hidden />
               </button>
             ) : null}
             {dataSource.listRepoCandidates || dataSource.getGitStatus ? (
@@ -346,7 +344,7 @@ export default function ComposerStageDock({
                   void ctrl.openRepoPicker()
                 }}
               >
-                <Plus size={13} strokeWidth={2} aria-hidden />
+                <Plus size={14} strokeWidth={1.75} aria-hidden />
               </button>
             ) : null}
           </>
@@ -365,7 +363,7 @@ export default function ComposerStageDock({
               else void ctrl.openFoldersPicker(ctrl.folderPath || '')
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         ) : null
       case 'mcp':
@@ -380,7 +378,7 @@ export default function ComposerStageDock({
               void ctrl.openMcpPicker()
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
       case 'skills':
@@ -395,7 +393,7 @@ export default function ComposerStageDock({
               void ctrl.openSkillsPicker()
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
       case 'assets':
@@ -410,7 +408,7 @@ export default function ComposerStageDock({
               void ctrl.openAssetsPicker()
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
       case 'references':
@@ -425,7 +423,7 @@ export default function ComposerStageDock({
               ctrl.setReferencePanelOpen((open) => !open)
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
       case 'research':
@@ -437,7 +435,7 @@ export default function ComposerStageDock({
             title={ts('composer.stageResearchRefresh')}
             onClick={() => void ctrl.refreshResearchLines()}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <RefreshCw size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
     }
@@ -506,9 +504,9 @@ export default function ComposerStageDock({
                   >
                     <span className={styles.rowIcon}>
                       {scope.kind === 'folder' ? (
-                        <Folder size={12} strokeWidth={2} aria-hidden />
+                        <Folder size={12} strokeWidth={1.75} aria-hidden />
                       ) : (
-                        <Layers size={12} strokeWidth={2} aria-hidden />
+                        <ScopeIcon size={12} strokeWidth={1.75} aria-hidden />
                       )}
                     </span>
                     <span className={styles.rowLabel}>
@@ -559,7 +557,7 @@ export default function ComposerStageDock({
                   }
                 >
                   <span className={styles.rowIcon}>
-                    <Plug size={12} strokeWidth={2} aria-hidden />
+                    <McpIcon size={12} strokeWidth={1.75} aria-hidden />
                   </span>
                   <span className={styles.rowLabel}>
                     {server?.name ?? serverId}
@@ -609,7 +607,7 @@ export default function ComposerStageDock({
                   }
                 >
                   <span className={styles.rowIcon}>
-                    <Sparkles size={12} strokeWidth={2} aria-hidden />
+                    <SkillIcon size={12} strokeWidth={1.75} aria-hidden />
                   </span>
                   <span className={styles.rowLabel}>
                     {skill?.name ?? skillId}
@@ -661,7 +659,7 @@ export default function ComposerStageDock({
                   }
                 >
                   <span className={styles.rowIcon}>
-                    <Boxes size={12} strokeWidth={2} aria-hidden />
+                    <AssetIcon size={12} strokeWidth={1.75} aria-hidden />
                   </span>
                   <span className={styles.rowLabel}>
                     {pack?.name ?? packId}
@@ -682,7 +680,7 @@ export default function ComposerStageDock({
                 }
               >
                 <span className={styles.rowIcon}>
-                  <Boxes size={12} strokeWidth={2} aria-hidden />
+                  <AssetIcon size={12} strokeWidth={1.75} aria-hidden />
                 </span>
                 <span className={styles.rowLabel}>{itemRef}</span>
               </button>
@@ -763,7 +761,7 @@ export default function ComposerStageDock({
                 {researchLines.slice(0, 6).map((line) => (
                   <div key={line} className={styles.rowItem}>
                     <span className={styles.rowIcon}>
-                      <Bookmark size={12} strokeWidth={2} aria-hidden />
+                      <Bookmark size={12} strokeWidth={1.75} aria-hidden />
                     </span>
                     <span className={styles.rowLabel}>{line}</span>
                   </div>
@@ -924,7 +922,7 @@ export default function ComposerStageDock({
               <div className={styles.panelTitleRow}>
                 {(() => {
                   const Icon = SLOT_META[openSlot].icon
-                  return <Icon size={14} strokeWidth={2} aria-hidden />
+                  return <Icon size={14} strokeWidth={1.75} aria-hidden />
                 })()}
                 <span className={styles.panelTitle}>{slotTitle(openSlot)}</span>
               </div>
@@ -937,7 +935,7 @@ export default function ComposerStageDock({
                   aria-label={ts('context.collapse')}
                   title={ts('context.collapse')}
                 >
-                  <Minus size={14} strokeWidth={2.25} aria-hidden />
+                  <ChevronDown size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               </div>
             </div>
@@ -966,7 +964,7 @@ export default function ComposerStageDock({
                 title={slotTooltip(slot)}
                 onClick={() => toggleSlot(slot)}
               >
-                <Icon size={14} strokeWidth={2} aria-hidden />
+                <Icon size={14} strokeWidth={1.75} aria-hidden />
                 {count > 0 ? (
                   <span
                     className={`${styles.badge}${count === 1 && (slot === 'repo' || slot === 'research') ? ` ${styles.badgeDot}` : ''}`}

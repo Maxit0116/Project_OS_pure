@@ -1,7 +1,7 @@
+import { FunctionMapIcon } from '../ui/customIcons'
 import {
   Bug,
   CheckCircle2,
-  Map as MapIcon,
   XCircle,
 } from 'lucide-react'
 import type { LabFinding, LabSession } from '@contracts/index'
@@ -174,7 +174,7 @@ export default function ProductLabPanelBody({
                           onClick={() => onShowFindingOnMap(finding.id)}
                           title={ts('productLab.showOnMap')}
                         >
-                          <MapIcon size={14} />
+                          <FunctionMapIcon size={14} />
                         </button>
                       ) : null}
                       {showHandoff && onHandoffFinding ? (

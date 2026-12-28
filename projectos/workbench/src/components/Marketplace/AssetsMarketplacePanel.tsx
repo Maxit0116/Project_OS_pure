@@ -6,16 +6,16 @@ import {
   Download,
   FolderGit2,
   Image as ImageIcon,
-  Layers,
   Pencil,
   Plus,
   RefreshCw,
   ScanSearch,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   User,
+  Film,
+  Blocks,
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -77,9 +77,9 @@ function PreviewIcon({ category }: { category: AssetCategory }) {
     case 'visual':
       return <ImageIcon size={20} strokeWidth={1.75} aria-hidden />
     case 'motion_media':
-      return <Sparkles size={20} strokeWidth={1.75} aria-hidden />
+      return <Film size={20} strokeWidth={1.75} aria-hidden />
     case 'ui_system':
-      return <Layers size={20} strokeWidth={1.75} aria-hidden />
+      return <Blocks size={20} strokeWidth={1.75} aria-hidden />
     case 'code_logic':
       return <Code2 size={20} strokeWidth={1.75} aria-hidden />
   }
@@ -560,7 +560,7 @@ export default function AssetsMarketplacePanel() {
               disabled={busyId === 'scan'}
               onClick={() => void handleScanRepo()}
             >
-              <ScanSearch size={13} strokeWidth={2} aria-hidden />
+              <ScanSearch size={14} strokeWidth={1.75} aria-hidden />
               {ts('chat.marketplace.assetsScanBtn')}
             </Button>
           ) : null}
@@ -569,7 +569,7 @@ export default function AssetsMarketplacePanel() {
             variant="secondary"
             onClick={() => setCaptureOpen((v) => !v)}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
             {ts('chat.marketplace.assetsCaptureBtn')}
           </Button>
         </div>
@@ -720,9 +720,9 @@ export default function AssetsMarketplacePanel() {
               <div className={styles.kitTop}>
                 <div className={styles.kitTitleRow}>
                   {pack.isRepo ? (
-                    <FolderGit2 size={14} strokeWidth={2} aria-hidden />
+                    <FolderGit2 size={14} strokeWidth={1.75} aria-hidden />
                   ) : pack.isPersonal ? (
-                    <User size={14} strokeWidth={2} aria-hidden />
+                    <User size={14} strokeWidth={1.75} aria-hidden />
                   ) : null}
                   <h4 className={styles.kitTitle}>{pack.name}</h4>
                   {pack.isRepo || pack.isPersonal ? (
@@ -743,12 +743,12 @@ export default function AssetsMarketplacePanel() {
                 >
                   {equipped ? (
                     <>
-                      <Check size={12} strokeWidth={2.2} aria-hidden />
+                      <Check size={12} strokeWidth={1.75} aria-hidden />
                       {ts('chat.marketplace.assetsEquipped')}
                     </>
                   ) : (
                     <>
-                      <Boxes size={12} strokeWidth={2} aria-hidden />
+                      <Boxes size={12} strokeWidth={1.75} aria-hidden />
                       {ts('chat.marketplace.assetsEquip')}
                     </>
                   )}
@@ -784,7 +784,7 @@ export default function AssetsMarketplacePanel() {
         <div className={styles.searchWrap}>
           <Search
             size={14}
-            strokeWidth={2}
+            strokeWidth={1.75}
             className={styles.searchIcon}
             aria-hidden
           />
@@ -1007,7 +1007,7 @@ export default function AssetsMarketplacePanel() {
                             aria-label={ts('chat.marketplace.assetsCopyImport')}
                             title={item.recipeSummary.importHint || ts('chat.marketplace.assetsCopyImport')}
                           >
-                            <Copy size={12} strokeWidth={2} aria-hidden />
+                            <Copy size={12} strokeWidth={1.75} aria-hidden />
                           </Button>
                         ) : (
                           <Button
@@ -1017,7 +1017,7 @@ export default function AssetsMarketplacePanel() {
                             onClick={() => void handleInstall(item)}
                             aria-label={`Install ${item.name}`}
                           >
-                            <Download size={12} strokeWidth={2} aria-hidden />
+                            <Download size={12} strokeWidth={1.75} aria-hidden />
                           </Button>
                         )}
                         {isRepoItem && health === 'modified' && client?.updatePrivateAsset ? (
@@ -1029,7 +1029,7 @@ export default function AssetsMarketplacePanel() {
                             aria-label={ts('chat.marketplace.assetsRefreshHash')}
                             title={ts('chat.marketplace.assetsRefreshHash')}
                           >
-                            <RefreshCw size={12} strokeWidth={2} aria-hidden />
+                            <RefreshCw size={12} strokeWidth={1.75} aria-hidden />
                           </Button>
                         ) : null}
                         {isRepoItem && client?.updatePrivateAsset ? (
@@ -1039,7 +1039,7 @@ export default function AssetsMarketplacePanel() {
                             onClick={() => startEdit(item)}
                             aria-label={`Edit ${item.name}`}
                           >
-                            <Pencil size={12} strokeWidth={2} aria-hidden />
+                            <Pencil size={12} strokeWidth={1.75} aria-hidden />
                           </Button>
                         ) : null}
                         {isRepoItem && client?.promoteAssetToPersonal ? (
@@ -1051,7 +1051,7 @@ export default function AssetsMarketplacePanel() {
                             aria-label={ts('chat.marketplace.assetsPromoteBtn')}
                             title={ts('chat.marketplace.assetsPromoteBtn')}
                           >
-                            <Upload size={12} strokeWidth={2} aria-hidden />
+                            <Upload size={12} strokeWidth={1.75} aria-hidden />
                           </Button>
                         ) : null}
                         {isRepoItem && client?.deletePrivateAsset ? (
@@ -1063,7 +1063,7 @@ export default function AssetsMarketplacePanel() {
                             aria-label={ts('chat.marketplace.assetsRemoveMeta')}
                             title={ts('chat.marketplace.assetsRemoveMeta')}
                           >
-                            <Trash2 size={12} strokeWidth={2} aria-hidden />
+                            <Trash2 size={12} strokeWidth={1.75} aria-hidden />
                           </Button>
                         ) : null}
                         {isPersonalItem && client?.deletePersonalAsset ? (
@@ -1075,7 +1075,7 @@ export default function AssetsMarketplacePanel() {
                             aria-label={ts('chat.marketplace.assetsRemoveMeta')}
                             title={ts('chat.marketplace.assetsRemoveMeta')}
                           >
-                            <Trash2 size={12} strokeWidth={2} aria-hidden />
+                            <Trash2 size={12} strokeWidth={1.75} aria-hidden />
                           </Button>
                         ) : null}
                       </div>
@@ -1126,7 +1126,7 @@ export default function AssetsMarketplacePanel() {
               variant="secondary"
               onClick={() => void handleClearCache()}
             >
-              <Trash2 size={12} strokeWidth={2} aria-hidden />
+              <Trash2 size={12} strokeWidth={1.75} aria-hidden />
               {ts('chat.marketplace.assetsClearCache')}
             </Button>
           </div>

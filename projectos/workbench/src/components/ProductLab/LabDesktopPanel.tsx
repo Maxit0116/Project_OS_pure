@@ -436,9 +436,9 @@ export default function LabDesktopPanel({
               }}
             >
               {pinned ? (
-                <Pin size={14} strokeWidth={2} aria-hidden />
+                <Pin size={14} strokeWidth={1.75} aria-hidden />
               ) : (
-                <PinOff size={14} strokeWidth={2} aria-hidden />
+                <PinOff size={14} strokeWidth={1.75} aria-hidden />
               )}
               <span>
                 {pinned
@@ -462,14 +462,14 @@ export default function LabDesktopPanel({
                 dismissDesktopRail()
               }}
             >
-              <PanelRightClose size={14} strokeWidth={2} aria-hidden />
+              <PanelRightClose size={14} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
         </header>
 
         <div className={styles.toolbar} aria-label={ts('productLab.desktop.toolbar')}>
           <span className={styles.toolbarStat}>
-            <ListChecks size={12} strokeWidth={2} aria-hidden />
+            <ListChecks size={12} strokeWidth={1.75} aria-hidden />
             {acceptanceMode
               ? ts('productLab.desktop.statAcceptance', { count: checklistCount })
               : ts('productLab.desktop.statChecklist', { count: checklistCount })}

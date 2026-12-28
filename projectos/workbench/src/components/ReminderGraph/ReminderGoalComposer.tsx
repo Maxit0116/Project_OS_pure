@@ -157,7 +157,7 @@ export default function ReminderGoalComposer() {
             onClick={() => toggleComposerSheet('activity')}
           >
             <ChevronUp
-              size={11}
+              size={12}
               aria-hidden
               className={activityOpen ? styles.bookmarkChevronOpen : undefined}
             />
@@ -171,7 +171,7 @@ export default function ReminderGoalComposer() {
             onClick={() => toggleComposerSheet('context')}
           >
             <ChevronUp
-              size={11}
+              size={12}
               aria-hidden
               className={contextOpen ? styles.bookmarkChevronOpen : undefined}
             />
@@ -297,7 +297,7 @@ export default function ReminderGoalComposer() {
                       disabled={working}
                       onClick={() => setModeMenuOpen((open) => !open)}
                     >
-                      <ModeIcon size={14} strokeWidth={2} aria-hidden />
+                      <ModeIcon size={14} strokeWidth={1.75} aria-hidden />
                       <span>{modeLabel}</span>
                       <span aria-hidden>▾</span>
                     </Chip>
@@ -318,7 +318,7 @@ export default function ReminderGoalComposer() {
                                 setModeMenuOpen(false)
                               }}
                             >
-                              <OptionIcon size={15} strokeWidth={2} aria-hidden />
+                              <OptionIcon size={16} strokeWidth={1.75} aria-hidden />
                               {ts(`chat.reminderGraph.mode.${option}`)}
                             </button>
                           )

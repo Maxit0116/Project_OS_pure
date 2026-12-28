@@ -1,3 +1,4 @@
+import { SkillIcon, McpIcon } from '../ui/iconRegistry'
 import type { LucideIcon } from 'lucide-react'
 import GithubIcon from '../ui/GithubIcon'
 import {
@@ -5,7 +6,6 @@ import {
   BookOpen,
   Bot,
   Box,
-  Boxes,
   Brain,
   Bug,
   Building2,
@@ -22,15 +22,14 @@ import {
   MessageSquare,
   MessageSquareWarning,
   Palette,
-  Puzzle,
   RefreshCw,
   Repeat,
   SearchCheck,
-  Server,
   ShieldCheck,
   Terminal,
   TextCursorInput,
   Users,
+  Blocks,
 } from 'lucide-react'
 import {
   withArchitectureDefaults,
@@ -154,7 +153,7 @@ const VISUALS: Record<LoopVisualKey, LoopNodeVisual> = {
   'agent.architect': {
     key: 'agent.architect',
     category: 'agent',
-    Icon: Boxes,
+    Icon: Blocks,
     shortLabel: 'Architect',
     categoryClass: 'catAgent',
   },
@@ -374,28 +373,28 @@ const VISUALS: Record<LoopVisualKey, LoopNodeVisual> = {
   'config.skill': {
     key: 'config.skill',
     category: 'config',
-    Icon: Puzzle,
+    Icon: SkillIcon,
     shortLabel: 'Skill',
     categoryClass: 'catConfig',
   },
   'config.mcp': {
     key: 'config.mcp',
     category: 'config',
-    Icon: Server,
+    Icon: McpIcon,
     shortLabel: 'MCP',
     categoryClass: 'catConfig',
   },
   'config.skill_list': {
     key: 'config.skill_list',
     category: 'config',
-    Icon: Puzzle,
+    Icon: SkillIcon,
     shortLabel: 'Skills',
     categoryClass: 'catConfig',
   },
   'config.mcp_list': {
     key: 'config.mcp_list',
     category: 'config',
-    Icon: Server,
+    Icon: McpIcon,
     shortLabel: 'MCP',
     categoryClass: 'catConfig',
   },

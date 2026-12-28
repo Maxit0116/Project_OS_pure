@@ -609,9 +609,9 @@ export default function GithubHistorySwimlane({
                         </span>
                         {selected ? (
                           expandedVisible ? (
-                            <ChevronDown size={12} strokeWidth={2} aria-hidden />
+                            <ChevronDown size={12} strokeWidth={1.75} aria-hidden />
                           ) : (
-                            <ChevronRight size={12} strokeWidth={2} aria-hidden />
+                            <ChevronRight size={12} strokeWidth={1.75} aria-hidden />
                           )
                         ) : null}
                       </span>

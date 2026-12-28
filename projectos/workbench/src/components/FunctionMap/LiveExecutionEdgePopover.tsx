@@ -85,7 +85,7 @@ export default function LiveExecutionEdgePopover({
           onClick={onClose}
           aria-label={ts('map.c4Detail.close')}
         >
-          <X size={13} aria-hidden />
+          <X size={14} aria-hidden />
         </button>
       </header>
 

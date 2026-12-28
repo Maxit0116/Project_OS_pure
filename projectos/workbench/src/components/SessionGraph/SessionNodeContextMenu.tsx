@@ -1,6 +1,7 @@
+import { SessionForkIcon } from '../ui/customIcons'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { GitBranch, History, MessageSquare } from 'lucide-react'
+import { History, MessageSquare } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import styles from './SessionGraphCenterSheet.module.css'
 
@@ -102,7 +103,7 @@ export default function SessionNodeContextMenu({
           onClose()
         }}
       >
-        <GitBranch size={14} aria-hidden />
+        <SessionForkIcon size={14} aria-hidden />
         {ts('chat.sessionGraph.contextMenu.branch')}
       </button>
       <div className={styles.menuSeparator} role="separator" />

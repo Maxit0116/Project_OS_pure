@@ -128,7 +128,7 @@ export default function LoopNodeDutyChecklist({
               }`.trim()}
               aria-hidden
             >
-              {done ? <Check size={9} strokeWidth={2.5} /> : null}
+              {done ? <Check size={12} strokeWidth={1.75} /> : null}
             </span>
             <span className={`${styles.text} ${done ? styles.textDone : ''}`.trim()}>
               {item.text}

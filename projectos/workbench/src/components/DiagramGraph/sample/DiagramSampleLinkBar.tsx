@@ -2,7 +2,7 @@
  * DEV-ONLY: switch between the sample chat sessions linked to the sample diagrams.
  * Delete with `sample/` before shipping.
  */
-import { Workflow } from 'lucide-react'
+import { AgentFlowIcon } from '../../ui/customIcons'
 import { useI18n } from '../../../i18n'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
 import Button from '../../ui/Button'
@@ -49,7 +49,7 @@ export default function DiagramSampleLinkBar() {
         title={ts('chat.diagramGraph.sample.links.agentFlowTitle')}
         onClick={() => void openAgentFlow()}
       >
-        <Workflow size={14} aria-hidden />
+        <AgentFlowIcon size={14} aria-hidden />
         {ts('chat.diagramGraph.sample.links.agentFlow')}
       </Button>
       <span className={styles.hint}>{ts('chat.diagramGraph.sample.links.hint')}</span>

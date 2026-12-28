@@ -207,7 +207,7 @@ export default function CaptureMiscSidebar() {
                   aria-label={ts('spatialCaptures.moreActions')}
                   onClick={(event) => openFolderMenu(event, folder.id)}
                 >
-                  <MoreHorizontal size={13} aria-hidden />
+                  <MoreHorizontal size={14} aria-hidden />
                 </button>
               </li>
             )

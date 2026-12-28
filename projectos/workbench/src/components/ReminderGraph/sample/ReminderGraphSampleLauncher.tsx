@@ -2,7 +2,7 @@
  * DEV-ONLY chrome entry: open Reminder Graph sample from any repo.
  * Delete with `sample/` before shipping.
  */
-import { CalendarClock } from 'lucide-react'
+import { ReminderGraphIcon } from '../../ui/customIcons'
 import { useI18n } from '../../../i18n'
 import { useReminderGraphSampleStore } from './reminderGraphSampleStore'
 import styles from './ReminderGraphSampleLauncher.module.css'
@@ -33,7 +33,7 @@ export default function ReminderGraphSampleLauncher({ compact = false }: Props) 
         openSample('day')
       }}
     >
-      <CalendarClock size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden />
+      <ReminderGraphIcon size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden />
       <span className={styles.mark} aria-hidden>
         S
       </span>

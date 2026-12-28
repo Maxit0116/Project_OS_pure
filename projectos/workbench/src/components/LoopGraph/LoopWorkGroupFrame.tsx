@@ -215,7 +215,7 @@ export default function LoopWorkGroupFrame({
           onOpenInterior()
         }}
       >
-        <TitleIcon size={13} strokeWidth={1.75} aria-hidden className={styles.titleIcon} />
+        <TitleIcon size={14} strokeWidth={1.75} aria-hidden className={styles.titleIcon} />
         {editing ? (
           <div className={styles.titleEditRow}>
             {departmentName ? (

@@ -352,7 +352,7 @@ function ReviewCarousel({
                   {Array.from({ length: 5 }, (_, i) => (
                     <Star
                       key={i}
-                      size={11}
+                      size={12}
                       aria-hidden
                       className={i < sample.rating ? styles.starOn : styles.starOff}
                       fill={i < sample.rating ? 'currentColor' : 'none'}

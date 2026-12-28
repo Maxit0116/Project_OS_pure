@@ -327,7 +327,7 @@ export default function TeamBoardCardDetail() {
             >
               <div className={styles.commentMeta}>
                 <span className={styles.commentAuthor}>
-                  {cmt.pinned ? <Pin size={10} aria-hidden /> : null}
+                  {cmt.pinned ? <Pin size={12} aria-hidden /> : null}
                   {cmt.authorName}
                   {cmt.pinned ? ` · ${ts('teamBoard.comments.pinned')}` : ''}
                 </span>
@@ -340,7 +340,7 @@ export default function TeamBoardCardDetail() {
                     }
                     onClick={() => void togglePinComment(card.id, cmt.id)}
                   >
-                    <Pin size={10} aria-hidden />
+                    <Pin size={12} aria-hidden />
                   </button>
                   {cmt.authorId === SELF_PERSON_ID ? (
                     <button
@@ -349,7 +349,7 @@ export default function TeamBoardCardDetail() {
                       title={ts('teamBoard.comments.delete')}
                       onClick={() => void deleteComment(card.id, cmt.id)}
                     >
-                      <Trash2 size={10} aria-hidden />
+                      <Trash2 size={12} aria-hidden />
                     </button>
                   ) : null}
                 </span>

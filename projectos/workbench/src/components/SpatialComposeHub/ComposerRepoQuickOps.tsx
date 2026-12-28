@@ -143,7 +143,7 @@ export default function ComposerRepoQuickOps({
           onClick={() => onOpenBranchLocator?.()}
           title={strings.repoLocate}
         >
-          <GitBranch size={10} strokeWidth={2} aria-hidden />
+          <GitBranch size={12} strokeWidth={1.75} aria-hidden />
           {showCheckout && pendingCheckout && workspaceBranch
             ? `${workspaceBranch} → ${pendingCheckout}`
             : (liveGitStatus?.branch ?? hub.repo.branch)}
@@ -376,7 +376,7 @@ export default function ComposerRepoQuickOps({
               dataSource.openExternalUrl?.(remoteUrlToHttps(url))
             }}
           >
-            <GithubIcon size={11} aria-hidden />
+            <GithubIcon size={12} aria-hidden />
             {strings.repoOpenGithub}
           </button>
         ) : null}

@@ -1,5 +1,6 @@
+import { DiagramGraphIcon } from '../ui/customIcons'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Network, X } from 'lucide-react'
+import { ArrowLeft, X } from 'lucide-react'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
@@ -230,7 +231,7 @@ export default function DiagramGraphOverlay() {
             </Button>
           </div>
           <GraphOverlayHeaderTitle label={ts('chat.diagramGraph.title')}>
-            <Network size={16} aria-hidden />
+            <DiagramGraphIcon size={16} aria-hidden />
             <h2 className={styles.title}>{ts('chat.diagramGraph.title')}</h2>
             <span className={styles.statusChip}>{statusLabel}</span>
             <span className={styles.statusChip}>

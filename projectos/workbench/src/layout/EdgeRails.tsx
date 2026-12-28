@@ -31,7 +31,7 @@ export default function EdgeRails({ leftMounted, rightMounted, terminalDocked }:
           aria-label={ts('topBar.toggleTree')}
           title={ts('tree.title')}
         >
-          <PanelLeft size={18} strokeWidth={1.75} aria-hidden />
+          <PanelLeft size={20} strokeWidth={1.75} aria-hidden />
         </button>
       )}
 
@@ -44,7 +44,7 @@ export default function EdgeRails({ leftMounted, rightMounted, terminalDocked }:
           aria-label={ts('topBar.toggleChat')}
           title={ts('rightTabs.chat')}
         >
-          <MessageSquare size={18} strokeWidth={1.75} aria-hidden />
+          <MessageSquare size={20} strokeWidth={1.75} aria-hidden />
         </button>
       )}
     </div>

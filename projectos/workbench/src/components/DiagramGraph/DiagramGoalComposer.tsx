@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { DiagramVisualTypeHint } from '@contracts/index'
-import { ChevronUp, Layers, Pencil } from 'lucide-react'
+import { ChevronUp, Pencil, Shapes } from 'lucide-react'
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
 import { useI18n } from '../../i18n'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
@@ -155,7 +155,7 @@ export default function DiagramGoalComposer() {
             onClick={() => toggleComposerSheet('activity')}
           >
             <ChevronUp
-              size={11}
+              size={12}
               aria-hidden
               className={activityOpen ? styles.bookmarkChevronOpen : undefined}
             />
@@ -169,7 +169,7 @@ export default function DiagramGoalComposer() {
             onClick={() => toggleComposerSheet('details')}
           >
             <ChevronUp
-              size={11}
+              size={12}
               aria-hidden
               className={detailsOpen ? styles.bookmarkChevronOpen : undefined}
             />
@@ -187,7 +187,7 @@ export default function DiagramGoalComposer() {
                 onClick={() => toggleComposerSheet('gaps')}
               >
                 <ChevronUp
-                  size={11}
+                  size={12}
                   aria-hidden
                   className={gapsOpen ? styles.bookmarkChevronOpen : undefined}
                 />
@@ -204,7 +204,7 @@ export default function DiagramGoalComposer() {
                 onClick={() => toggleComposerSheet('actions')}
               >
                 <ChevronUp
-                  size={11}
+                  size={12}
                   aria-hidden
                   className={actionsOpen ? styles.bookmarkChevronOpen : undefined}
                 />
@@ -346,7 +346,7 @@ export default function DiagramGoalComposer() {
                       disabled={working}
                       onClick={() => setTypeMenuOpen((open) => !open)}
                     >
-                      <Layers size={14} strokeWidth={2} aria-hidden />
+                      <Shapes size={14} strokeWidth={1.75} aria-hidden />
                       <span>{ts(`chat.diagramGraph.type.${typeHint}`)}</span>
                       <span aria-hidden>▾</span>
                     </Chip>
@@ -381,7 +381,7 @@ export default function DiagramGoalComposer() {
                       disabled={working}
                       onClick={() => toggleRefineMode()}
                     >
-                      <Pencil size={12} strokeWidth={2} aria-hidden />
+                      <Pencil size={12} strokeWidth={1.75} aria-hidden />
                       <span>{ts('chat.diagramGraph.refineCurrent')}</span>
                     </Chip>
                   ) : null}

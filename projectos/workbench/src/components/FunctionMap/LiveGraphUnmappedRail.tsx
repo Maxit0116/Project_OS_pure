@@ -127,12 +127,12 @@ export default function LiveGraphUnmappedRail() {
                         setQuery('')
                       }}
                     >
-                      <FolderInput size={11} aria-hidden />
+                      <FolderInput size={12} aria-hidden />
                     </button>
                     {isAssigning ? (
                       <div className={styles.assignMenu} role="dialog">
                         <div className={styles.assignSearch}>
-                          <Search size={11} className={styles.searchIcon} aria-hidden />
+                          <Search size={12} className={styles.searchIcon} aria-hidden />
                           <input
                             ref={searchRef}
                             type="text"

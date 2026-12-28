@@ -1,3 +1,4 @@
+import { FeatureIcon } from '../ui/iconRegistry'
 import {
   useCallback,
   useEffect,
@@ -8,7 +9,6 @@ import {
   type WheelEvent,
 } from 'react'
 import {
-  Boxes,
   ChevronLeft,
   ChevronRight,
   FolderTree,
@@ -16,8 +16,8 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   RefreshCw,
-  Sparkles,
   X,
+  FolderGit2,
 } from 'lucide-react'
 import GithubIcon from '../ui/GithubIcon'
 import {
@@ -183,11 +183,11 @@ function kindLabel(
 }
 
 function KindIcon({ kind }: { kind: GithubGraphNode['kind'] }) {
-  if (kind === 'pr') return <GitPullRequest size={12} strokeWidth={2} aria-hidden />
-  if (kind === 'worktree') return <Boxes size={12} strokeWidth={2} aria-hidden />
-  if (kind === 'group') return <FolderTree size={12} strokeWidth={2} aria-hidden />
-  if (kind === 'feature') return <Sparkles size={12} strokeWidth={2} aria-hidden />
-  return <GitBranch size={12} strokeWidth={2} aria-hidden />
+  if (kind === 'pr') return <GitPullRequest size={12} strokeWidth={1.75} aria-hidden />
+  if (kind === 'worktree') return <FolderGit2 size={12} strokeWidth={1.75} aria-hidden />
+  if (kind === 'group') return <FolderTree size={12} strokeWidth={1.75} aria-hidden />
+  if (kind === 'feature') return <FeatureIcon size={12} strokeWidth={1.75} aria-hidden />
+  return <GitBranch size={12} strokeWidth={1.75} aria-hidden />
 }
 
 function canCreateChild(kind: GithubGraphNode['kind']): boolean {
@@ -2209,7 +2209,7 @@ export default function GithubGraphOverlay() {
                   aria-label={ts('chat.githubGraph.navBack')}
                   title={ts('chat.githubGraph.navBack')}
                 >
-                  <ChevronLeft size={14} strokeWidth={2} aria-hidden />
+                  <ChevronLeft size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               ) : null}
               <button
@@ -2219,18 +2219,18 @@ export default function GithubGraphOverlay() {
                   switchMode('partition', { skipFocusResolve: true })
                 }
               >
-                <FolderTree size={11} strokeWidth={2} aria-hidden />
+                <FolderTree size={12} strokeWidth={1.75} aria-hidden />
                 {ts('chat.githubGraph.modePartition')}
               </button>
               {activeMode !== 'partition' ? (
                 <>
-                  <ChevronRight size={10} strokeWidth={2} className={styles.crumbSep} aria-hidden />
+                  <ChevronRight size={12} strokeWidth={1.75} className={styles.crumbSep} aria-hidden />
                   <button
                     type="button"
                     className={`${styles.crumb}${activeMode === 'feature-tree' ? ` ${styles.crumbActive}` : ''}`}
                     onClick={() => switchMode('feature-tree')}
                   >
-                    <Sparkles size={11} strokeWidth={2} aria-hidden />
+                    <FeatureIcon size={12} strokeWidth={1.75} aria-hidden />
                     {ts('chat.githubGraph.modeFeatureTree')}
                     {featureCount > 0 ? (
                       <span className={styles.crumbCount}>{featureCount}</span>
@@ -2240,9 +2240,9 @@ export default function GithubGraphOverlay() {
               ) : null}
               {activeMode === 'git-history' ? (
                 <>
-                  <ChevronRight size={10} strokeWidth={2} className={styles.crumbSep} aria-hidden />
+                  <ChevronRight size={12} strokeWidth={1.75} className={styles.crumbSep} aria-hidden />
                   <span className={`${styles.crumb} ${styles.crumbActive}`}>
-                    <GitCommitHorizontal size={11} strokeWidth={2} aria-hidden />
+                    <GitCommitHorizontal size={12} strokeWidth={1.75} aria-hidden />
                     {ts('chat.githubGraph.modeGitHistory')}
                   </span>
                 </>
@@ -2262,7 +2262,7 @@ export default function GithubGraphOverlay() {
               <div className={styles.statusRow}>
                 {model.currentBranch ? (
                   <span className={`${styles.chip} ${styles.chipCurrent}`}>
-                    <GitBranch size={10} strokeWidth={2} aria-hidden />
+                    <GitBranch size={12} strokeWidth={1.75} aria-hidden />
                     {model.currentBranch}
                   </span>
                 ) : null}

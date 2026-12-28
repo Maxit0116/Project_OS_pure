@@ -1,5 +1,6 @@
+import { SessionForkIcon } from '../ui/customIcons'
 import { useEffect, useState } from 'react'
-import { ChevronRight, GitBranch, X } from 'lucide-react'
+import { ChevronRight, X } from 'lucide-react'
 import { buildSessionPromptHistory, type ChatSessionRecord } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -162,7 +163,7 @@ export default function SessionPromptHistorySheet({ sessionId }: Props) {
                         })
                       }}
                     >
-                      <GitBranch size={12} aria-hidden />
+                      <SessionForkIcon size={12} aria-hidden />
                       {ts('chat.sessionGraph.branchFromHere')}
                     </button>
                   </div>

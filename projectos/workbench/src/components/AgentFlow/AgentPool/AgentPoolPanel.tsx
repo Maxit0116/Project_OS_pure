@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { modelProfileLabel, type AgentDefinition, type ChatMessage } from '@contracts/index'
-import { Layers, Pause, Play } from 'lucide-react'
+import { Pause, Play, Bot } from 'lucide-react'
 import { useI18n } from '../../../i18n'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../../state/workbenchStore'
@@ -358,7 +358,7 @@ export default function AgentPoolPanel() {
   if (tasks.length === 0) {
     return (
       <EmptyState
-        icon={<Layers size={16} />}
+        icon={<Bot size={16} />}
         title={ts('agentFlow.pool.emptyTitle')}
         description={ts('agentFlow.pool.emptyDesc')}
       />

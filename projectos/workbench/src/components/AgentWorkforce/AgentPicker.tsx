@@ -1,4 +1,4 @@
-import { Bot, Library, Plus, Share2, Sparkles, Users } from 'lucide-react'
+import { Bot, Library, Plus, Share2, Users } from 'lucide-react'
 import type { AgentDefinition } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import Checkbox from '../ui/Checkbox'
@@ -62,7 +62,7 @@ export default function AgentPicker({
         className={`${styles.item} ${generalActive ? styles.itemActive : ''}`}
         onClick={onSelectGeneral}
       >
-        <Sparkles size={14} className={styles.itemIcon} aria-hidden />
+        <Bot size={14} className={styles.itemIcon} aria-hidden />
         <span className={styles.itemBody}>
           <span className={styles.itemTitle}>{ts('workforce.generalAgent')}</span>
           <span className={styles.itemMeta}>{ts('workforce.generalAgentHint')}</span>

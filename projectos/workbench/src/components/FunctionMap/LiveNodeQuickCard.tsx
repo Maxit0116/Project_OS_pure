@@ -62,7 +62,7 @@ function StatusGlyph({
   hasConflict?: boolean
   isRunning: boolean
 }) {
-  if (hasConflict) return <AlertTriangle size={12} strokeWidth={2} aria-hidden />
+  if (hasConflict) return <AlertTriangle size={12} strokeWidth={1.75} aria-hidden />
   if (isRunning && (kind === 'editing' || kind === 'creating' || kind === 'running_tests')) {
     return <LiveStatusPulse active className={styles[`pulse_${kind}`] ?? ''} />
   }
@@ -80,11 +80,11 @@ function StatusGlyph({
     case 'waiting':
       return <Clock size={12} strokeWidth={1.75} aria-hidden />
     case 'needs_approval':
-      return <ShieldAlert size={12} strokeWidth={1.9} aria-hidden />
+      return <ShieldAlert size={12} strokeWidth={1.75} aria-hidden />
     case 'completed':
-      return <Check size={12} strokeWidth={2.2} aria-hidden />
+      return <Check size={12} strokeWidth={1.75} aria-hidden />
     case 'failed':
-      return <XCircle size={12} strokeWidth={1.9} aria-hidden />
+      return <XCircle size={12} strokeWidth={1.75} aria-hidden />
     default:
       return null
   }
@@ -393,7 +393,7 @@ function LiveNodeQuickCardBody({
               title={ts('map.liveGraph.verifiedPassed')}
               aria-label={ts('map.liveGraph.verifiedPassed')}
             >
-              <CheckCircle2 size={12} strokeWidth={2} aria-hidden />
+              <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden />
             </span>
           ) : null}
           <button
@@ -403,7 +403,7 @@ function LiveNodeQuickCardBody({
             aria-label={ts('map.liveGraph.quickCardClose')}
             title={ts('map.liveGraph.quickCardClose')}
           >
-            <X size={11} strokeWidth={1.75} aria-hidden />
+            <X size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       </div>
@@ -434,7 +434,7 @@ function LiveNodeQuickCardBody({
                     aria-label={ts('map.liveGraph.hudPauseRun', { agent: agent.label })}
                     title={ts('map.liveGraph.hudPauseRun', { agent: agent.label })}
                   >
-                    <Pause size={10} strokeWidth={2} aria-hidden />
+                    <Pause size={12} strokeWidth={1.75} aria-hidden />
                   </button>
                 ) : agent.runId && rowPaused ? (
                   <button
@@ -444,7 +444,7 @@ function LiveNodeQuickCardBody({
                     aria-label={ts('map.liveGraph.hudResumeRun', { agent: agent.label })}
                     title={ts('map.liveGraph.hudResumeRun', { agent: agent.label })}
                   >
-                    <Play size={10} strokeWidth={2} aria-hidden />
+                    <Play size={12} strokeWidth={1.75} aria-hidden />
                   </button>
                 ) : null}
               </li>
@@ -458,7 +458,7 @@ function LiveNodeQuickCardBody({
                 onClick={handleOpenDetails}
               >
                 <span>{ts('map.liveGraph.quickCardMoreAgents', { count: hiddenAgentCount })}</span>
-                <ChevronRight size={11} strokeWidth={1.75} aria-hidden />
+                <ChevronRight size={12} strokeWidth={1.75} aria-hidden />
               </button>
             </li>
           ) : null}
@@ -483,11 +483,11 @@ function LiveNodeQuickCardBody({
           role={blocker.tone === 'error' ? 'alert' : 'status'}
         >
           {blocker.kind === 'conflict' ? (
-            <AlertTriangle size={12} strokeWidth={1.9} className={styles.noticeIcon} aria-hidden />
+            <AlertTriangle size={12} strokeWidth={1.75} className={styles.noticeIcon} aria-hidden />
           ) : blocker.kind === 'approval' ? (
-            <ShieldAlert size={12} strokeWidth={1.9} className={styles.noticeIcon} aria-hidden />
+            <ShieldAlert size={12} strokeWidth={1.75} className={styles.noticeIcon} aria-hidden />
           ) : (
-            <XCircle size={12} strokeWidth={1.9} className={styles.noticeIcon} aria-hidden />
+            <XCircle size={12} strokeWidth={1.75} className={styles.noticeIcon} aria-hidden />
           )}
           <span className={styles.noticeText} title={blockerText}>
             {blockerText}
@@ -530,14 +530,14 @@ function LiveNodeQuickCardBody({
                 aria-label={ts('map.liveGraph.quickCardOpenDetailsAria')}
               >
                 <span>{ts('map.liveGraph.quickCardMoreFiles', { count: hiddenEditCount })}</span>
-                <ChevronRight size={11} strokeWidth={1.75} aria-hidden />
+                <ChevronRight size={12} strokeWidth={1.75} aria-hidden />
               </button>
             </li>
           ) : null}
         </ul>
       ) : readOnlySummaryText ? (
         <div className={styles.readOnlyRow}>
-          <Eye size={11} strokeWidth={1.75} aria-hidden />
+          <Eye size={12} strokeWidth={1.75} aria-hidden />
           <span>{readOnlySummaryText}</span>
         </div>
       ) : null}

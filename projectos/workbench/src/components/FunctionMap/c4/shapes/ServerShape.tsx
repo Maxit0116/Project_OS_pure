@@ -14,7 +14,7 @@ export default function ServerShape(props: C4ShapeProps) {
       </div>
       <div className={styles.serverBody}>
         <span className={styles.icon}>
-          <Server size={15} strokeWidth={1.75} />
+          <Server size={16} strokeWidth={1.75} />
         </span>
         <C4ShapeMeta {...props} />
       </div>

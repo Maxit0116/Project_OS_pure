@@ -109,7 +109,7 @@ export default function BrowserHtmlDocView() {
   if (!doc) {
     return (
       <EmptyState
-        icon={<FileCode2 size={16} strokeWidth={1.5} aria-hidden />}
+        icon={<FileCode2 size={16} strokeWidth={1.75} aria-hidden />}
         title={ts('browser.sidebar.docsEmptyTitle')}
         description={ts('browser.sidebar.docsEmpty')}
       />

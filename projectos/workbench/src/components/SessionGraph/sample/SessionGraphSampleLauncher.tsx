@@ -2,7 +2,7 @@
  * DEV-ONLY chrome entry: open Session Graph sample from any repo.
  * Delete with `sample/` before shipping.
  */
-import { GitBranch } from 'lucide-react'
+import { SessionGraphIcon } from '../../ui/customIcons'
 import { useI18n } from '../../../i18n'
 import { useSessionGraphSampleStore } from './sessionGraphSampleStore'
 import styles from './SessionGraphSampleLauncher.module.css'
@@ -33,7 +33,7 @@ export default function SessionGraphSampleLauncher({ compact = false }: Props) {
         void openSample('graph')
       }}
     >
-      <GitBranch size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden />
+      <SessionGraphIcon size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden />
       <span className={styles.mark} aria-hidden>
         S
       </span>

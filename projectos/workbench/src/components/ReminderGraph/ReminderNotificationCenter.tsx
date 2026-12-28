@@ -380,7 +380,7 @@ function SidebarSection({
                 aria-current={selected ? 'page' : undefined}
                 onClick={() => onSelect(view.id)}
               >
-                <Icon size={13} strokeWidth={1.75} aria-hidden className={styles.sidebarIcon} />
+                <Icon size={14} strokeWidth={1.75} aria-hidden className={styles.sidebarIcon} />
                 <span className={styles.sidebarLabel}>
                   {ts(`notificationCenter.view.${view.id}`)}
                 </span>

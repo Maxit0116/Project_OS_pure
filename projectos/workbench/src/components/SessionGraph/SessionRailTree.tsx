@@ -91,7 +91,7 @@ export default function SessionRailTree(props: Props) {
                   <span className={styles.title}>{title}</span>
                   {chatOpen ? (
                     <MessageSquare
-                      size={11}
+                      size={12}
                       className={styles.chat}
                       aria-label={ts('chat.sessionGraph.railTree.chatOpen')}
                     />

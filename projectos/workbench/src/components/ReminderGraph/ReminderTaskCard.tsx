@@ -116,7 +116,7 @@ export default function ReminderTaskCard({ item, ts, onAssignAway }: Props) {
                 onAssignAway()
               }}
             >
-              <Trash2 size={13} aria-hidden />
+              <Trash2 size={14} aria-hidden />
             </button>
           </div>
         ) : null}

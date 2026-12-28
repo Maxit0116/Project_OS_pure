@@ -247,7 +247,7 @@ export default function DiagramNotebookRail() {
                             updateBlocks(draftRef.current.filter((item) => item.id !== block.id))
                           }}
                         >
-                          <Trash2 size={13} aria-hidden />
+                          <Trash2 size={14} aria-hidden />
                         </button>
                       </div>
                       <TextArea

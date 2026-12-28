@@ -99,7 +99,7 @@ export default function SessionGraphSampleGuide({ focus, activeGraphId, onNaviga
                 void advanceDemo().catch(() => setError(true))
               }}
             >
-              <SkipForward size={13} aria-hidden />
+              <SkipForward size={14} aria-hidden />
               {label('advance', { step: demoStep, total: SAMPLE_DEMO_STEPS.length })}
             </button>
           </>
@@ -110,7 +110,7 @@ export default function SessionGraphSampleGuide({ focus, activeGraphId, onNaviga
           aria-expanded={helpOpen}
           onClick={() => setHelpOpen((value) => !value)}
         >
-          <CircleHelp size={13} aria-hidden />
+          <CircleHelp size={14} aria-hidden />
           {label('title')}
         </button>
       </div>

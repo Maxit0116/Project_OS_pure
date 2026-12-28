@@ -76,7 +76,7 @@ function CodeEditorTabItem({
           if (showClose) onClose(filePath)
         }}
       >
-        <X size={14} strokeWidth={2} />
+        <X size={14} strokeWidth={1.75} />
       </button>
     </div>
   )

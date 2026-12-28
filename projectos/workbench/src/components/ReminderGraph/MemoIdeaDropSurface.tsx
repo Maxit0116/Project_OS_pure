@@ -54,7 +54,7 @@ export default function MemoIdeaDropSurface({ ghost = false }: Props) {
       <div className={styles.card}>
         {/* `key` replays the one-shot pop whenever the state flips. */}
         <span key={phase} className={styles.icon}>
-          <Icon size={18} strokeWidth={1.75} />
+          <Icon size={20} strokeWidth={1.75} />
         </span>
         <span className={styles.title}>{title}</span>
         <span className={styles.sub}>{sub}</span>

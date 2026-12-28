@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { sessionGraphShieldCssInsets, type ChatSessionHead } from '@contracts/index'
-import { Archive, MoreHorizontal, Pin, PinOff, RotateCcw, Search, Trash2 } from 'lucide-react'
+import { Archive, MoreHorizontal, Pin, PinOff, Search, Trash2, ArchiveRestore } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -229,7 +229,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                               void setPinned(sessionId, !isPinned)
                             }}
                           >
-                            {isPinned ? <PinOff size={13} /> : <Pin size={13} />}
+                            {isPinned ? <PinOff size={14} /> : <Pin size={14} />}
                           </button>
                         )}
                         <button
@@ -250,7 +250,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                             void setArchived(sessionId, !head.isArchived)
                           }}
                         >
-                          {head.isArchived ? <RotateCcw size={13} /> : <Archive size={13} />}
+                          {head.isArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
                         </button>
                         {head.isArchived && (
                           <button
@@ -263,7 +263,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                               void deleteSession(sessionId)
                             }}
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={14} />
                           </button>
                         )}
                         <button
@@ -280,7 +280,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                             })
                           }}
                         >
-                          <MoreHorizontal size={13} />
+                          <MoreHorizontal size={14} />
                         </button>
                       </div>
                     </div>

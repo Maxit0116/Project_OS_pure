@@ -82,7 +82,7 @@ export default function SatelliteCard({
         <div className={styles.satelliteTitleRow}>
           {Icon ? (
             <span className={styles.satelliteIcon} aria-hidden>
-              <Icon size={13} strokeWidth={2} />
+              <Icon size={14} strokeWidth={1.75} />
             </span>
           ) : null}
           <span className={styles.satelliteTitle}>{title}</span>

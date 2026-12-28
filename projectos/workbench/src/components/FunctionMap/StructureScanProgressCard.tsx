@@ -15,15 +15,15 @@ function stepLabelKey(stepId: StructureScanStep['id']): string {
 function StepIcon({ status }: { status: StructureScanStep['status'] }) {
   switch (status) {
     case 'complete':
-      return <Check size={12} strokeWidth={2.25} aria-hidden />
+      return <Check size={12} strokeWidth={1.75} aria-hidden />
     case 'running':
-      return <Loader2 size={12} strokeWidth={2} className={styles.spin} aria-hidden />
+      return <Loader2 size={12} strokeWidth={1.75} className={styles.spin} aria-hidden />
     case 'failed':
-      return <X size={12} strokeWidth={2.25} aria-hidden />
+      return <X size={12} strokeWidth={1.75} aria-hidden />
     case 'skipped':
-      return <Minus size={12} strokeWidth={2} aria-hidden />
+      return <Minus size={12} strokeWidth={1.75} aria-hidden />
     default:
-      return <Circle size={10} strokeWidth={1.75} aria-hidden />
+      return <Circle size={12} strokeWidth={1.75} aria-hidden />
   }
 }
 
@@ -57,7 +57,7 @@ export default function StructureScanProgressCard({ progress }: Props) {
         <div className={styles.headerActions}>
           {running ? (
             <>
-              <Loader2 size={14} strokeWidth={2} className={styles.spin} aria-hidden />
+              <Loader2 size={14} strokeWidth={1.75} className={styles.spin} aria-hidden />
               <button
                 type="button"
                 className={styles.cancelButton}

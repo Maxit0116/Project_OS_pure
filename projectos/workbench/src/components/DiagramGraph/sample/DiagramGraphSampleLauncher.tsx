@@ -2,7 +2,7 @@
  * DEV-ONLY chrome entry: open Diagram Graph sample from any repo.
  * Delete with `sample/` before shipping.
  */
-import { Network } from 'lucide-react'
+import { DiagramGraphIcon } from '../../ui/customIcons'
 import { useI18n } from '../../../i18n'
 import { useDiagramGraphSampleStore } from './diagramGraphSampleStore'
 import styles from './DiagramGraphSampleLauncher.module.css'
@@ -33,7 +33,7 @@ export default function DiagramGraphSampleLauncher({ compact = false }: Props) {
         openSample('gallery')
       }}
     >
-      <Network size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden />
+      <DiagramGraphIcon size={compact ? 14 : 16} strokeWidth={1.75} aria-hidden />
       <span className={styles.mark} aria-hidden>
         S
       </span>

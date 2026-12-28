@@ -82,7 +82,7 @@ export function OverlayArrowPrompt({
             title="Remove"
             onClick={onDelete}
           >
-            <X size={12} strokeWidth={2} aria-hidden />
+            <X size={12} strokeWidth={1.75} aria-hidden />
           </button>
         ) : null}
         <button
@@ -93,7 +93,7 @@ export function OverlayArrowPrompt({
           title="Submit (Enter)"
           onClick={onSubmit}
         >
-          <Send size={13} strokeWidth={2.25} aria-hidden />
+          <Send size={14} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
     </div>

@@ -1,8 +1,8 @@
+import { FeatureIcon } from '../ui/iconRegistry'
 import { useEffect, useState } from 'react'
 import {
   GitBranch,
   GitPullRequest,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
@@ -89,7 +89,7 @@ export default function GithubGraphDetailPanel({
     >
       <div className={styles.header}>
         <div className={styles.kind}>
-          <Sparkles size={12} strokeWidth={2} aria-hidden />
+          <FeatureIcon size={12} strokeWidth={1.75} aria-hidden />
           {ts('chat.githubGraph.kindFeature')}
         </div>
         {onClose ? (
@@ -136,10 +136,10 @@ export default function GithubGraphDetailPanel({
 
           <div className={styles.meta}>
             <span className={styles.badge}>
-              <GitBranch size={10} strokeWidth={2} aria-hidden /> {branchCount}
+              <GitBranch size={12} strokeWidth={1.75} aria-hidden /> {branchCount}
             </span>
             <span className={styles.badge}>
-              <GitPullRequest size={10} strokeWidth={2} aria-hidden /> {prCount}
+              <GitPullRequest size={12} strokeWidth={1.75} aria-hidden /> {prCount}
             </span>
           </div>
 
@@ -225,7 +225,7 @@ export default function GithubGraphDetailPanel({
                     disabled={mutating}
                     onClick={onDeleteFeature}
                   >
-                    <Trash2 size={11} strokeWidth={2} aria-hidden />
+                    <Trash2 size={12} strokeWidth={1.75} aria-hidden />
                     {ts('chat.githubGraph.detailConfirmDeleteFeature')}
                   </button>
                   <button
@@ -244,7 +244,7 @@ export default function GithubGraphDetailPanel({
                   disabled={mutating}
                   onClick={() => setConfirmDelete(true)}
                 >
-                  <Trash2 size={11} strokeWidth={2} aria-hidden />
+                  <Trash2 size={12} strokeWidth={1.75} aria-hidden />
                   {ts('chat.githubGraph.detailDeleteFeature')}
                 </button>
               )
@@ -309,7 +309,7 @@ function FeatureAssociationList({
                     title={ts('chat.githubGraph.detailRemoveAssociation')}
                     onClick={() => onRemove(item.relationId)}
                   >
-                    <X size={11} strokeWidth={2} aria-hidden />
+                    <X size={12} strokeWidth={1.75} aria-hidden />
                   </button>
                 ) : null}
               </li>

@@ -239,9 +239,9 @@ export default function GithubCommitAccordion({
             onClick={() => void copySha()}
           >
             {copied ? (
-              <Check size={12} strokeWidth={2} aria-hidden />
+              <Check size={12} strokeWidth={1.75} aria-hidden />
             ) : (
-              <Copy size={12} strokeWidth={2} aria-hidden />
+              <Copy size={12} strokeWidth={1.75} aria-hidden />
             )}
             <code>{shortSha}</code>
           </button>
@@ -251,7 +251,7 @@ export default function GithubCommitAccordion({
               className={styles.textButton}
               onClick={onSafeRevert}
             >
-              <Undo2 size={12} strokeWidth={2} aria-hidden />
+              <Undo2 size={12} strokeWidth={1.75} aria-hidden />
               {ts('chat.githubGraph.menuSafeRevert')}
             </button>
           ) : null}

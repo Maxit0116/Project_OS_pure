@@ -15,8 +15,8 @@ import {
   CircleX,
   Compass,
   Flag,
-  Layers,
   Wrench,
+  Palette,
 } from 'lucide-react'
 import { useI18n } from '../../../i18n'
 import {
@@ -41,7 +41,7 @@ interface Props {
 
 const SCALE_ICON: Record<DecisionScale, typeof Compass> = {
   direction: Compass,
-  design: Layers,
+  design: Palette,
   implementation: Wrench,
 }
 
@@ -254,7 +254,7 @@ function AgentPoolDecisionTree({ tree }: Props) {
           disabled={keyCount === 0 && !keyOnly}
           onClick={() => setKeyOnly((value) => !value)}
         >
-          <Flag size={11} aria-hidden />
+          <Flag size={12} aria-hidden />
           {ts('agentFlow.pool.decision.keyOnly')}
           <span className={styles.keyOnlyCount}>{keyCount}</span>
         </button>
@@ -341,7 +341,7 @@ function AgentPoolDecisionTree({ tree }: Props) {
                       <span className={styles.chips}>
                         {decision.importance.key ? (
                           <span className={styles.keyBadge}>
-                            <Flag size={10} aria-hidden />
+                            <Flag size={12} aria-hidden />
                             {ts('agentFlow.pool.decision.keyBadge')}
                           </span>
                         ) : null}
@@ -369,7 +369,7 @@ function AgentPoolDecisionTree({ tree }: Props) {
                         decision.status === 'pending' ? (
                           <span className={styles.statusTag} data-status={decision.status}>
                             {decision.status === 'failed' ? (
-                              <CircleAlert size={10} aria-hidden />
+                              <CircleAlert size={12} aria-hidden />
                             ) : null}
                             {ts(`agentFlow.pool.decision.status.${decision.status}`)}
                           </span>

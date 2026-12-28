@@ -234,7 +234,7 @@ export default function ChatComposer({
               aria-label={ts('notificationCenter.chat.cancelReply')}
               onClick={onCancelReply}
             >
-              <X size={13} strokeWidth={1.75} aria-hidden />
+              <X size={14} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
         ) : null}
@@ -247,7 +247,7 @@ export default function ChatComposer({
               title={ts('notificationCenter.chat.toolbarMention')}
               onClick={() => insertAtCaret('@')}
             >
-              <AtSign size={15} strokeWidth={1.75} aria-hidden />
+              <AtSign size={16} strokeWidth={1.75} aria-hidden />
             </button>
             <button
               ref={emojiBtnRef}
@@ -273,7 +273,7 @@ export default function ChatComposer({
               title={ts('notificationCenter.chat.assignTask')}
               onClick={onAssignTask}
             >
-              <ListChecks size={15} strokeWidth={1.75} aria-hidden />
+              <ListChecks size={16} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
           <textarea
@@ -306,7 +306,7 @@ export default function ChatComposer({
             title={ts('notificationCenter.chat.composerHint')}
             disabled={!value.trim()}
           >
-            <Send size={15} strokeWidth={1.75} aria-hidden />
+            <Send size={16} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       </div>

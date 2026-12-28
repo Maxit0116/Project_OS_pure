@@ -58,7 +58,7 @@ export default function ComposerSendStopButton({
       title={resolvedSend}
       onClick={onSend}
     >
-      <ArrowUp size={16} strokeWidth={2.5} aria-hidden />
+      <ArrowUp size={16} strokeWidth={1.75} aria-hidden />
     </button>
   )
 }

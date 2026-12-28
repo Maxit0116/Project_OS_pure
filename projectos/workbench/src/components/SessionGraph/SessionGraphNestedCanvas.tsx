@@ -15,12 +15,13 @@ import {
   ArrowRight,
   ChevronRight,
   LocateFixed,
-  Maximize2,
-  Minus,
   Plus,
   RotateCcw,
   Undo2,
   X,
+  ZoomOut,
+  ZoomIn,
+  Scan,
 } from 'lucide-react'
 import type { ChatSessionHead, SessionGraphModel } from '@contracts/index'
 import { useI18n } from '../../i18n'
@@ -1355,11 +1356,11 @@ export default function SessionGraphNestedCanvas({
             <RotateCcw size={14} aria-hidden />
           </button>
           <button type="button" className={styles.tool} onClick={() => zoomAt(1 / 1.15)} title={n('zoomOut')} aria-label={n('zoomOut')}>
-            <Minus size={14} aria-hidden />
+            <ZoomOut size={14} aria-hidden />
           </button>
           <span className={styles.zoom}>{Math.round(viewport.scale * 100)}%</span>
           <button type="button" className={styles.tool} onClick={() => zoomAt(1.15)} title={n('zoomIn')} aria-label={n('zoomIn')}>
-            <Plus size={14} aria-hidden />
+            <ZoomIn size={14} aria-hidden />
           </button>
           <button
             type="button"
@@ -1368,7 +1369,7 @@ export default function SessionGraphNestedCanvas({
             title={n('fit')}
             aria-label={n('fit')}
           >
-            <Maximize2 size={14} aria-hidden />
+            <Scan size={14} aria-hidden />
           </button>
         </div>
       </div>
@@ -1502,7 +1503,7 @@ export default function SessionGraphNestedCanvas({
                         if (!suppressClickRef.current) void createBranch(node.id)
                       }}
                     >
-                      <Plus size={13} aria-hidden />
+                      <Plus size={14} aria-hidden />
                     </button>
                     {DIRECTIONS.map((direction) => (
                       <div
@@ -1613,7 +1614,7 @@ export default function SessionGraphNestedCanvas({
                   }}
                 >
                   <span>{session.title || ts('chat.history.untitled')}</span>
-                  <ChevronRight size={13} aria-hidden />
+                  <ChevronRight size={14} aria-hidden />
                 </button>
               ))}
             </div>
@@ -1651,7 +1652,7 @@ export default function SessionGraphNestedCanvas({
                 {branches.filter((branch) => sessionMatchesGraphQuery(branchQuery, branch)).map((branch) => (
                   <button type="button" key={branch.id} className={styles.panelItem} onClick={() => navigate(branch.id)}>
                     <span>{branch.responsibility || branch.title || ts('chat.history.untitled')}</span>
-                    <ChevronRight size={13} aria-hidden />
+                    <ChevronRight size={14} aria-hidden />
                   </button>
                 ))}
               </div>

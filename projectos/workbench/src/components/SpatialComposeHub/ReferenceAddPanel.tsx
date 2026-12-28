@@ -223,7 +223,7 @@ export default function ReferenceAddPanel({
           aria-label={strings.referencesClosePanel}
           onClick={onClose}
         >
-          <X size={13} strokeWidth={2} aria-hidden />
+          <X size={14} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
 
@@ -260,7 +260,7 @@ export default function ReferenceAddPanel({
         disabled={!dataSource?.pickReferenceFiles || picking}
         onClick={() => void addFromFinder()}
       >
-        <Plus size={12} strokeWidth={2} aria-hidden />
+        <Plus size={12} strokeWidth={1.75} aria-hidden />
         {picking ? strings.referencesPicking : strings.referencesAddFiles}
       </button>
 
@@ -366,7 +366,7 @@ export default function ReferenceAddPanel({
               onClick={createFolder}
               title={strings.referencesFolderNew}
             >
-              <FolderPlus size={12} strokeWidth={2} aria-hidden />
+              <FolderPlus size={12} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
         </div>

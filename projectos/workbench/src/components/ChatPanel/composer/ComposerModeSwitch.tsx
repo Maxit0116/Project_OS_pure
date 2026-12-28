@@ -183,8 +183,8 @@ export default function ComposerModeSwitch({
         }}
       >
         <CurrentModeIcon
-          size={compact ? 13 : 14}
-          strokeWidth={2}
+          size={compact ? 14 : 14}
+          strokeWidth={1.75}
           className={styles.chipModeIcon}
           aria-hidden
         />
@@ -230,7 +230,7 @@ export default function ComposerModeSwitch({
                   >
                     <ModeIcon
                       size={16}
-                      strokeWidth={2}
+                      strokeWidth={1.75}
                       className={styles.modeIcon}
                       aria-hidden
                     />
@@ -278,7 +278,7 @@ export default function ComposerModeSwitch({
                               title={ts(item.labelKey)}
                               onClick={() => selectPin(item.pin)}
                             >
-                              <PinIcon size={14} strokeWidth={2.25} aria-hidden />
+                              <PinIcon size={14} strokeWidth={1.75} aria-hidden />
                             </button>
                           )
                         })}

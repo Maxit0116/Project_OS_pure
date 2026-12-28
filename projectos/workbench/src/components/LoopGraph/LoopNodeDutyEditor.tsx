@@ -118,7 +118,7 @@ export default function LoopNodeDutyEditor({
                   aria-label={ts('chat.loopGraph.dutyRemove')}
                   onClick={() => removeItem(item.id)}
                 >
-                  <Trash2 size={13} strokeWidth={1.75} />
+                  <Trash2 size={14} strokeWidth={1.75} />
                 </button>
               ) : null}
             </li>

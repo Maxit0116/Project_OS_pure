@@ -1,17 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  Building2,
-  CalendarClock,
-  Code2,
-  GitBranch,
-  Globe,
-  Map,
-  Network,
-  Package,
-  Scan,
-  Workflow,
-} from 'lucide-react'
-import GithubIcon from '../components/ui/GithubIcon'
 import { isDesktopApp } from '../data/clientMode'
 import { useI18n } from '../i18n'
 import { useChatSessionStore } from '../state/chatSessionStore'
@@ -23,6 +10,7 @@ import {
 import { selectDiffReviewAttention } from '../state/pendingChangesDrawer'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import Button from '../components/ui/Button'
+import Icon from '../components/ui/Icon'
 import {
   isStageRailOverlayArmed,
   STAGE_MANAGER_COLLAPSE_DELAY_MS,
@@ -152,7 +140,7 @@ export default function WorkbenchStageRail() {
               title={ts('centerTabs.functionMap')}
               onClick={() => setCenterTab('function-map')}
             >
-              <Map size={16} aria-hidden />
+              <Icon name="view.functionMap" size="md" />
             </Button>
             <Button
               type="button"
@@ -164,7 +152,7 @@ export default function WorkbenchStageRail() {
               title={ts('centerTabs.spatialCaptures')}
               onClick={() => setCenterTab('spatial-captures')}
             >
-              <Scan size={16} aria-hidden />
+              <Icon name="view.spatialCaptures" size="md" />
             </Button>
             <Button
               type="button"
@@ -176,7 +164,7 @@ export default function WorkbenchStageRail() {
               title={ts('centerTabs.codeDiff')}
               onClick={() => setCenterTab('code')}
             >
-              <Code2 size={16} aria-hidden />
+              <Icon name="view.code" size="md" />
               {diffReviewAttention ? <span className={styles.liveDot} aria-hidden /> : null}
             </Button>
             <Button
@@ -189,7 +177,7 @@ export default function WorkbenchStageRail() {
               title={ts('centerTabs.organization')}
               onClick={() => setCenterTab('organization')}
             >
-              <Building2 size={16} aria-hidden />
+              <Icon name="view.organization" size="md" />
             </Button>
             <Button
               type="button"
@@ -201,7 +189,7 @@ export default function WorkbenchStageRail() {
               title={ts('centerTabs.sessions')}
               onClick={() => setCenterTab('sessions')}
             >
-              <GitBranch size={16} aria-hidden />
+              <Icon name="view.sessions" size="md" />
             </Button>
           </div>
 
@@ -222,7 +210,7 @@ export default function WorkbenchStageRail() {
                 title={ts('centerTabs.browser')}
                 onClick={toggleBrowserOverlay}
               >
-                <Globe size={16} aria-hidden />
+                <Icon name="view.browser" size="md" />
               </Button>
             ) : null}
             <Button
@@ -236,7 +224,7 @@ export default function WorkbenchStageRail() {
               title={ts('chat.diagramGraph.title')}
               onClick={toggleDiagramGraph}
             >
-              <Network size={16} aria-hidden />
+              <Icon name="view.diagramGraph" size="md" />
             </Button>
             <Button
               type="button"
@@ -260,7 +248,7 @@ export default function WorkbenchStageRail() {
                 }
               }}
             >
-              <CalendarClock size={16} aria-hidden />
+              <Icon name="view.reminderGraph" size="md" />
               {unreadNotifications > 0 ? (
                 <span className={styles.unreadBadge} aria-hidden>
                   {unreadNotifications > 99 ? '99+' : unreadNotifications}
@@ -278,7 +266,7 @@ export default function WorkbenchStageRail() {
               title={ts('chat.githubGraph.title')}
               onClick={toggleGithubGraph}
             >
-              <GithubIcon size={16} aria-hidden />
+              <Icon name="view.githubGraph" size="md" />
             </Button>
             <Button
               type="button"
@@ -291,7 +279,7 @@ export default function WorkbenchStageRail() {
               title={ts('chat.marketplace.title')}
               onClick={toggleMarketplace}
             >
-              <Package size={16} aria-hidden />
+              <Icon name="view.marketplace" size="md" />
             </Button>
             <Button
               type="button"
@@ -303,7 +291,7 @@ export default function WorkbenchStageRail() {
               title={ts('agentFlow.title')}
               onClick={toggleAgentFlow}
             >
-              <Workflow size={16} aria-hidden />
+              <Icon name="view.agentFlow" size="md" />
               {agentFlowLive ? <span className={styles.liveDot} aria-hidden /> : null}
             </Button>
           </div>

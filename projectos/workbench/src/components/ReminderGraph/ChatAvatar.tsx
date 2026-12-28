@@ -1,4 +1,4 @@
-import { Bot, GitPullRequest, Hash, Inbox, Sparkles, Users } from 'lucide-react'
+import { Bot, GitPullRequest, Hash, Inbox, Users, Monitor } from 'lucide-react'
 import GithubIcon from '../ui/GithubIcon'
 import {
   GITHUB_BOT_ID,
@@ -60,7 +60,7 @@ export default function ChatAvatar({ participant, size = 28, className, status }
         hue={220}
         size={size}
         className={className}
-        icon={<Sparkles size={glyph} strokeWidth={1.75} aria-hidden />}
+        icon={<Monitor size={glyph} strokeWidth={1.75} aria-hidden />}
       />
     )
   }

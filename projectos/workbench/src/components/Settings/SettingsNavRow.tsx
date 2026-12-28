@@ -16,7 +16,7 @@ export default function SettingsNavRow({ label, icon: Icon, active, onClick }: P
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
     >
-      <Icon size={15} strokeWidth={1.75} className={styles.navItemIcon} aria-hidden />
+      <Icon size={16} strokeWidth={1.75} className={styles.navItemIcon} aria-hidden />
       <span className={styles.navItemLabel}>{label}</span>
     </button>
   )

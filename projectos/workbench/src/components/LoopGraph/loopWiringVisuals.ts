@@ -1,10 +1,9 @@
+import { McpIcon, SkillIcon } from '../ui/iconRegistry'
 import type { LucideIcon } from 'lucide-react'
 import {
   Brain,
   Cable,
   Cpu,
-  Puzzle,
-  Server,
   BookMarked,
   Package,
 } from 'lucide-react'
@@ -130,8 +129,8 @@ export type WiringPortDef = {
 
 export const AGENT_WIRING_PORTS: WiringPortDef[] = [
   { id: 'model', label: 'Model', required: true, Icon: Cpu },
-  { id: 'mcp', label: 'MCP', Icon: Server },
-  { id: 'skill', label: 'Skills', Icon: Puzzle },
+  { id: 'mcp', label: 'MCP', Icon: McpIcon },
+  { id: 'skill', label: 'Skills', Icon: SkillIcon },
 ]
 
 /** One bottom-border config handle (hit target; visually hidden in UI). */
@@ -163,12 +162,12 @@ export type AgentWiringLayout = {
 const SATELLITE_ICONS: Record<LoopSatelliteKind, LucideIcon> = {
   model: Cpu,
   memory: Brain,
-  skill: Puzzle,
-  mcp: Server,
-  mcp_list: Server,
+  skill: SkillIcon,
+  mcp: McpIcon,
+  mcp_list: McpIcon,
   rules: BookMarked,
   pack: Package,
-  skill_list: Puzzle,
+  skill_list: SkillIcon,
 }
 
 const ZONE_ORDER: LoopAgentWiringStripPort[] = ['model', 'mcp', 'skill']

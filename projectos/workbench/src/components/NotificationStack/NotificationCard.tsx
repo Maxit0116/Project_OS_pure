@@ -249,7 +249,7 @@ export default function NotificationCard({
           aria-hidden
           style={{ opacity: pressureHintOpacity }}
         >
-          <ChevronRight size={14} strokeWidth={2} />
+          <ChevronRight size={14} strokeWidth={1.75} />
         </div>
 
         {isFpSuggest && !muted ? (

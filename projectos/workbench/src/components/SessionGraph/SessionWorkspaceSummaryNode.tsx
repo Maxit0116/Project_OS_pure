@@ -1,5 +1,5 @@
 import type { SessionWorkspaceCanvasWorkspaceNode } from '@contracts/index'
-import { Layers } from 'lucide-react'
+import { FolderKanban } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import styles from './SessionWorkspaceSummaryNode.module.css'
 
@@ -50,7 +50,7 @@ export default function SessionWorkspaceSummaryNode({
       }}
     >
       <div className={styles.head}>
-        <Layers size={14} strokeWidth={1.75} aria-hidden />
+        <FolderKanban size={14} strokeWidth={1.75} aria-hidden />
         <span className={styles.title}>{node.title}</span>
         <span className={`${styles.status} ${STATUS_CLASS[summary.status]}`} aria-hidden />
       </div>

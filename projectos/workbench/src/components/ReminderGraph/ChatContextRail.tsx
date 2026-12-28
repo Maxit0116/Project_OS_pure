@@ -212,7 +212,7 @@ export default function ChatContextRail({ thread }: { thread: ChatThread | null 
                   })
                 }}
               >
-                <Trash2 size={11} strokeWidth={1.75} aria-hidden />
+                <Trash2 size={12} strokeWidth={1.75} aria-hidden />
                 {ts('notificationCenter.chat.contextRemoveSection')}
               </button>
             ) : null}

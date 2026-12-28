@@ -2,12 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   Eraser,
   LayoutTemplate,
-  Minus,
   Pencil,
-  Plus,
   Send,
   Trash2,
   X,
+  ZoomOut,
+  ZoomIn,
 } from 'lucide-react'
 import type { AgentDefinition, AskSubMode } from '@contracts/index'
 import type { SpatialCaptureSession } from '@contracts/spatial-capture-session'
@@ -2272,7 +2272,7 @@ export default function SpatialCaptureCanvas({
             disabled={zoom <= CAPTURE_ZOOM_MIN + 0.001}
             onClick={() => zoomBy(1 / 1.25)}
           >
-            <Minus size={14} strokeWidth={2} aria-hidden />
+            <ZoomOut size={14} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -2290,7 +2290,7 @@ export default function SpatialCaptureCanvas({
             disabled={zoom >= CAPTURE_ZOOM_MAX - 0.001}
             onClick={() => zoomBy(1.25)}
           >
-            <Plus size={14} strokeWidth={2} aria-hidden />
+            <ZoomIn size={14} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -2306,7 +2306,7 @@ export default function SpatialCaptureCanvas({
               setLibraryOpen(true)
             }}
           >
-            <LayoutTemplate size={14} strokeWidth={2} aria-hidden />
+            <LayoutTemplate size={14} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       </div>
@@ -2399,7 +2399,7 @@ export default function SpatialCaptureCanvas({
               onPointerDown={(event) => event.stopPropagation()}
               onClick={() => onExit()}
             >
-              <X size={14} strokeWidth={2.25} aria-hidden />
+              <X size={14} strokeWidth={1.75} aria-hidden />
               <span>Exit</span>
             </button>
 
@@ -2649,7 +2649,7 @@ export default function SpatialCaptureCanvas({
                       title="Remove arrow"
                       onClick={() => deleteArrow(region.id, arrow.id)}
                     >
-                      <X size={14} strokeWidth={2} aria-hidden />
+                      <X size={14} strokeWidth={1.75} aria-hidden />
                     </button>
                   </div>
 
@@ -2896,7 +2896,7 @@ export default function SpatialCaptureCanvas({
                               void onSubmitArrow(region.id, arrow.id)
                             }
                           >
-                            <Send size={14} strokeWidth={2.25} aria-hidden />
+                            <Send size={14} strokeWidth={1.75} aria-hidden />
                           </button>
                         </div>
                       </div>
@@ -3029,7 +3029,7 @@ function FrozenRegionView({
             aria-label="Draw"
             onClick={() => onSetTool(region.tool === 'draw' ? 'arrow' : 'draw')}
           >
-            <Pencil size={12} strokeWidth={2} aria-hidden />
+            <Pencil size={12} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -3038,7 +3038,7 @@ function FrozenRegionView({
             aria-label="Clear drawings"
             onClick={onClearDraw}
           >
-            <Eraser size={12} strokeWidth={2} aria-hidden />
+            <Eraser size={12} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -3047,7 +3047,7 @@ function FrozenRegionView({
             aria-label="Delete region"
             onClick={onDelete}
           >
-            <Trash2 size={12} strokeWidth={2} aria-hidden />
+            <Trash2 size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       ) : null}

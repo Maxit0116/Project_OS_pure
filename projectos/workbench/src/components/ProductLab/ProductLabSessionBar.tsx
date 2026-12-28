@@ -1,10 +1,10 @@
+import { FunctionMapIcon } from '../ui/customIcons'
 import { useMemo } from 'react'
 import {
   Bug,
   Bot,
   CheckCircle2,
   FlaskConical,
-  Map as MapIcon,
   XCircle,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
@@ -159,7 +159,7 @@ export default function ProductLabSessionBar() {
                         title={ts('productLab.showOnMap')}
                         aria-label={ts('productLab.showOnMap')}
                       >
-                        <MapIcon size={14} strokeWidth={1.75} />
+                        <FunctionMapIcon size={14} strokeWidth={1.75} />
                       </button>
                     ) : null}
                     {finding.status === 'open' ||

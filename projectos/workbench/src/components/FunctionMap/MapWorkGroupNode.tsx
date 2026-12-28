@@ -1,6 +1,6 @@
+import { WorkGroupIcon } from '../ui/iconRegistry'
 import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
-import { Layers2 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { settleWorkGroupTitleEdit } from './workGroupTitleEdit'
 import styles from './MapWorkGroupNode.module.css'
@@ -68,7 +68,7 @@ function MapWorkGroupNode({ data }: NodeProps & { data: MapWorkGroupNodeData }) 
             setIsEditing(true)
           }}
         >
-          <Layers2 size={14} strokeWidth={1.75} aria-hidden />
+          <WorkGroupIcon size={14} strokeWidth={1.75} aria-hidden />
           {isEditing ? (
             <input
               ref={inputRef}

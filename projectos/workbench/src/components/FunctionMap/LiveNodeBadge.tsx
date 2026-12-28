@@ -51,26 +51,26 @@ const HOST_RING_CLASS: Record<LiveNodeActivityKind, string> = {
 }
 
 function KindIcon({ kind, hasConflict }: { kind: LiveNodeActivityKind; hasConflict?: boolean }) {
-  if (hasConflict) return <AlertTriangle size={11} strokeWidth={2.1} aria-hidden />
+  if (hasConflict) return <AlertTriangle size={12} strokeWidth={1.75} aria-hidden />
   switch (kind) {
     case 'planned':
-      return <CircleDashed size={11} strokeWidth={1.9} aria-hidden />
+      return <CircleDashed size={12} strokeWidth={1.75} aria-hidden />
     case 'reading':
-      return <Eye size={11} strokeWidth={1.9} aria-hidden />
+      return <Eye size={12} strokeWidth={1.75} aria-hidden />
     case 'editing':
-      return <Pencil size={11} strokeWidth={1.9} aria-hidden />
+      return <Pencil size={12} strokeWidth={1.75} aria-hidden />
     case 'creating':
-      return <FilePlus2 size={11} strokeWidth={1.9} aria-hidden />
+      return <FilePlus2 size={12} strokeWidth={1.75} aria-hidden />
     case 'running_tests':
-      return <FlaskConical size={11} strokeWidth={1.9} aria-hidden />
+      return <FlaskConical size={12} strokeWidth={1.75} aria-hidden />
     case 'waiting':
-      return <Clock size={11} strokeWidth={1.9} aria-hidden />
+      return <Clock size={12} strokeWidth={1.75} aria-hidden />
     case 'needs_approval':
-      return <ShieldAlert size={11} strokeWidth={2} aria-hidden />
+      return <ShieldAlert size={12} strokeWidth={1.75} aria-hidden />
     case 'completed':
-      return <Check size={11} strokeWidth={2.2} aria-hidden />
+      return <Check size={12} strokeWidth={1.75} aria-hidden />
     case 'failed':
-      return <XCircle size={11} strokeWidth={2} aria-hidden />
+      return <XCircle size={12} strokeWidth={1.75} aria-hidden />
     default:
       return null
   }

@@ -1851,7 +1851,7 @@ export default function MarketplaceOverlay() {
             <>
               {loading && installedEntries.length === 0 ? (
                 <div className={styles.loadingState} role="status" aria-live="polite">
-                  <Loader2 size={18} strokeWidth={2} className={styles.loadingSpin} aria-hidden />
+                  <Loader2 size={20} strokeWidth={1.75} className={styles.loadingSpin} aria-hidden />
                   <div className={styles.loadingCopy}>
                     <p className={styles.loadingTitle}>{ts('chat.marketplace.loadingTitle')}</p>
                   </div>
@@ -1957,7 +1957,7 @@ export default function MarketplaceOverlay() {
               ) : null}
               {loading && !activeView ? (
                 <div className={styles.loadingState} role="status" aria-live="polite">
-                  <Loader2 size={18} strokeWidth={2} className={styles.loadingSpin} aria-hidden />
+                  <Loader2 size={20} strokeWidth={1.75} className={styles.loadingSpin} aria-hidden />
                   <div className={styles.loadingCopy}>
                     <p className={styles.loadingTitle}>{ts('chat.marketplace.loadingTitle')}</p>
                   </div>

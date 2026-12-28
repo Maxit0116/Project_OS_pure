@@ -125,7 +125,7 @@ export default function MarketplaceComposeDock({
           <div className={styles.footer}>
             <div className={styles.leftCluster}>
               <Chip asButton={false} className={styles.modeChip}>
-                <Bot size={14} strokeWidth={2} aria-hidden />
+                <Bot size={14} strokeWidth={1.75} aria-hidden />
                 <span>{ts('chat.marketplace.composeModeChip')}</span>
               </Chip>
             </div>

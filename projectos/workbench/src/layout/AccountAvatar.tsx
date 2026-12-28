@@ -36,7 +36,7 @@ export default function AccountAvatar({
         style={variant === 'menu' ? undefined : { width: size, height: size }}
         aria-hidden
       >
-        <FallbackIcon size={variant === 'menu' ? 18 : Math.max(12, size - 2)} strokeWidth={1.75} />
+        <FallbackIcon size={variant === 'menu' ? 20 : Math.max(12, size - 2)} strokeWidth={1.75} />
       </span>
     )
   }

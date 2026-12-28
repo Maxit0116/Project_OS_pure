@@ -8,7 +8,7 @@ import {
   type LoopPaletteCategory,
   type LoopSatelliteKind,
 } from '@contracts/index'
-import { ChevronLeft, ChevronRight, LayoutTemplate } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Workflow } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useLoopGraphStore } from '../../state/loopGraphStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -304,7 +304,7 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
               aria-expanded={presetsOpen}
               onClick={() => setPresetsOpen((value) => !value)}
             >
-              <LayoutTemplate size={16} aria-hidden />
+              <Workflow size={16} aria-hidden />
             </button>
             {presetsOpen ? (
               <div className={styles.presetPopover} role="menu">

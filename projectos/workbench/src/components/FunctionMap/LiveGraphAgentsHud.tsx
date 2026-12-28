@@ -4,13 +4,13 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Crosshair,
   ExternalLink,
   Pause,
   Play,
   RefreshCw,
   Trash2,
   X,
+  LocateFixed,
 } from 'lucide-react'
 import {
   listActiveRunSummaries,
@@ -103,9 +103,9 @@ export default function LiveGraphAgentsHud() {
           aria-expanded={!collapsed}
         >
           {collapsed ? (
-            <ChevronRight size={13} strokeWidth={1.75} className={styles.chevron} aria-hidden />
+            <ChevronRight size={14} strokeWidth={1.75} className={styles.chevron} aria-hidden />
           ) : (
-            <ChevronDown size={13} strokeWidth={1.75} className={styles.chevron} aria-hidden />
+            <ChevronDown size={14} strokeWidth={1.75} className={styles.chevron} aria-hidden />
           )}
           <span className={styles.title}>{ts('map.liveGraph.hudTitle')}</span>
           {runningCount > 0 ? (
@@ -261,9 +261,9 @@ function AgentRunRow({
       >
         <span className={styles.statusSlot} aria-hidden>
           {isComplete ? (
-            <Check size={11} strokeWidth={2} className={styles.completeIcon} />
+            <Check size={12} strokeWidth={1.75} className={styles.completeIcon} />
           ) : isError ? (
-            <AlertTriangle size={11} strokeWidth={1.75} className={styles.errorIcon} />
+            <AlertTriangle size={12} strokeWidth={1.75} className={styles.errorIcon} />
           ) : (
             <LiveStatusPulse
               active={isRunning}
@@ -276,7 +276,7 @@ function AgentRunRow({
             <span className={styles.label}>{run.label}</span>
             {run.hasConflict ? (
               <AlertTriangle
-                size={11}
+                size={12}
                 strokeWidth={1.75}
                 className={styles.conflictIcon}
                 aria-hidden
@@ -305,7 +305,7 @@ function AgentRunRow({
               aria-label={ts('map.liveGraph.hudLocateRun', { agent: run.label })}
               title={ts('map.liveGraph.hudLocateRun', { agent: run.label })}
             >
-              <Crosshair size={12} strokeWidth={1.75} aria-hidden />
+              <LocateFixed size={12} strokeWidth={1.75} aria-hidden />
             </button>
           ) : null}
           {onOpenSession ? (

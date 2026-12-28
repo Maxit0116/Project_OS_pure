@@ -90,7 +90,7 @@ export default function SpatialCaptureOverlay() {
               title="Exit (Esc)"
               onClick={() => closeSession()}
             >
-              <X size={14} strokeWidth={2.25} aria-hidden />
+              <X size={14} strokeWidth={1.75} aria-hidden />
               <span>Exit</span>
             </button>
           </div>

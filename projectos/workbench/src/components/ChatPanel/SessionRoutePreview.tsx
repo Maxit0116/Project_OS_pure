@@ -50,7 +50,7 @@ export default function SessionRoutePreview({
         </span>
         {isLlmReviewed ? (
           <span className={styles.llmBadge}>
-            <Sparkles size={10} strokeWidth={2} aria-hidden />
+            <Sparkles size={12} strokeWidth={1.75} aria-hidden />
             {ts('chat.sessionGraph.affinity.llmConfirmed')}
           </span>
         ) : null}

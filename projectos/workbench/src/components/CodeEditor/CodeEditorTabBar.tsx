@@ -209,7 +209,7 @@ export default function CodeEditorTabBar({ paneId }: Props) {
               <FileCode size={16} strokeWidth={1.75} className={tabStyles.tabIcon} aria-hidden />
               <span className={tabStyles.tabTitle}>{fileLabel(ghostFilePath)}</span>
               <span className={tabStyles.tabDragGhostClose} aria-hidden>
-                <X size={14} strokeWidth={2} />
+                <X size={14} strokeWidth={1.75} />
               </span>
             </div>,
             document.body,

@@ -129,7 +129,7 @@ export function FeatureNodeCard({
       ) : null}
       <div className={styles.eyebrow}>
         <span className={styles.typeIcon} aria-hidden>
-          <TypeIcon size={12} strokeWidth={1.9} />
+          <TypeIcon size={12} strokeWidth={1.75} />
         </span>
         <span>{data.elementTypeLabel}</span>
         {data.layerLabel && <span className={styles.layerLabel}>· {data.layerLabel}</span>}

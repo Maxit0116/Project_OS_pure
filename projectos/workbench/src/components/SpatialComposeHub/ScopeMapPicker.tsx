@@ -1,4 +1,5 @@
-import { ChevronRight, Layers, X } from 'lucide-react'
+import { ScopeIcon } from '../ui/iconRegistry'
+import { ChevronRight, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type {
@@ -229,7 +230,7 @@ export default function ScopeMapPicker({
       >
         <div className={styles.scopeMapHeader}>
           <span className={styles.scopeMapTitle}>
-            <Layers size={14} strokeWidth={2} aria-hidden />
+            <ScopeIcon size={14} strokeWidth={1.75} aria-hidden />
             {strings.scopeMapTitle}
           </span>
           <button
@@ -239,7 +240,7 @@ export default function ScopeMapPicker({
             title={strings.scopeMapDone}
             onClick={onClose}
           >
-            <X size={14} strokeWidth={2} aria-hidden />
+            <X size={14} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
 
@@ -267,7 +268,7 @@ export default function ScopeMapPicker({
               onClick={() => jumpTo(entry, index)}
             >
               {index > 0 ? (
-                <ChevronRight size={10} strokeWidth={2} aria-hidden />
+                <ChevronRight size={12} strokeWidth={1.75} aria-hidden />
               ) : null}
               <span>{entry.label}</span>
             </button>

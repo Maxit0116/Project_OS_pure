@@ -292,7 +292,7 @@ export default function ChatTranscript({
         aria-label={label}
         title={label}
       >
-        <Icon size={11} strokeWidth={2} aria-hidden />
+        <Icon size={12} strokeWidth={1.75} aria-hidden />
       </span>
     )
   }
@@ -413,7 +413,7 @@ export default function ChatTranscript({
           title={ts('notificationCenter.chat.reply')}
           onClick={() => onReply(message)}
         >
-          <CornerUpLeft size={13} strokeWidth={1.75} aria-hidden />
+          <CornerUpLeft size={14} strokeWidth={1.75} aria-hidden />
         </button>
         <button
           type="button"
@@ -424,7 +424,7 @@ export default function ChatTranscript({
           aria-haspopup="true"
           onClick={(event) => openFromButton(event, message, 'react')}
         >
-          <SmilePlus size={13} strokeWidth={1.75} aria-hidden />
+          <SmilePlus size={14} strokeWidth={1.75} aria-hidden />
         </button>
         <button
           type="button"
@@ -435,7 +435,7 @@ export default function ChatTranscript({
           aria-haspopup="menu"
           onClick={(event) => openFromButton(event, message, 'menu')}
         >
-          <MoreHorizontal size={13} strokeWidth={1.75} aria-hidden />
+          <MoreHorizontal size={14} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
     )
@@ -651,7 +651,7 @@ export default function ChatTranscript({
             )}
             {thread.pinnedMessageId === message.id ? (
               <span className={styles.pinnedMark} title={ts('notificationCenter.chat.pinnedLabel')}>
-                <Pin size={10} strokeWidth={2} aria-hidden />
+                <Pin size={12} strokeWidth={1.75} aria-hidden />
               </span>
             ) : null}
             {renderToolbar(message)}
@@ -678,7 +678,7 @@ export default function ChatTranscript({
       >
         {rows.length === 0 ? (
           <div className={styles.empty}>
-            <MessageSquare size={20} strokeWidth={1.5} aria-hidden />
+            <MessageSquare size={20} strokeWidth={1.75} aria-hidden />
             <p className={styles.emptyTitle}>{ts('notificationCenter.chat.emptyThreadTitle')}</p>
             <p className={styles.emptyHint}>{ts('notificationCenter.chat.emptyThreadHint')}</p>
           </div>
@@ -713,7 +713,7 @@ export default function ChatTranscript({
           aria-label={ts('notificationCenter.chat.jumpToLatestAria')}
           onClick={scrollToBottom}
         >
-          <ArrowDown size={16} strokeWidth={2} aria-hidden />
+          <ArrowDown size={16} strokeWidth={1.75} aria-hidden />
           <span className={styles.jumpCount} aria-hidden>
             {newBelow > 99 ? '99+' : newBelow}
           </span>
@@ -783,7 +783,7 @@ export default function ChatTranscript({
           <MenuItem
             icon={
               copiedId === floatingMessage.id ? (
-                <Check size={13} strokeWidth={2} aria-hidden />
+                <Check size={14} strokeWidth={1.75} aria-hidden />
               ) : (
                 <Copy size={14} strokeWidth={1.75} aria-hidden />
               )
@@ -798,9 +798,9 @@ export default function ChatTranscript({
           <MenuItem
             icon={
               thread.pinnedMessageId === floatingMessage.id ? (
-                <PinOff size={13} strokeWidth={1.75} aria-hidden />
+                <PinOff size={14} strokeWidth={1.75} aria-hidden />
               ) : (
-                <Pin size={13} strokeWidth={1.75} aria-hidden />
+                <Pin size={14} strokeWidth={1.75} aria-hidden />
               )
             }
             label={
@@ -814,7 +814,7 @@ export default function ChatTranscript({
             }}
           />
           <MenuItem
-            icon={<ListChecks size={13} strokeWidth={1.75} aria-hidden />}
+            icon={<ListChecks size={14} strokeWidth={1.75} aria-hidden />}
             label={ts('notificationCenter.chat.makeTask')}
             onSelect={() => {
               onMakeTask(floatingMessage)
@@ -823,7 +823,7 @@ export default function ChatTranscript({
           />
           {hasGithubEntities(floatingMessage.body) ? (
             <MenuItem
-              icon={<GithubIcon size={13} aria-hidden />}
+              icon={<GithubIcon size={14} aria-hidden />}
               label={ts('notificationCenter.chat.openGraph')}
               onSelect={() => {
                 onOpenGraph()

@@ -1,3 +1,4 @@
+import { DataFlowIcon } from '../ui/customIcons'
 import {
   useEffect,
   useRef,
@@ -12,14 +13,13 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  GitBranch,
-  Layers,
   Network,
   Plus,
-  Share2,
   Waypoints,
   Workflow,
-  X,
+  ToggleRight,
+  WandSparkles,
+  Trash2,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import {
@@ -40,9 +40,9 @@ const TYPE_ICON: Record<string, typeof Network> = {
   architecture: Network,
   sequence: Waypoints,
   flowchart: Workflow,
-  'data-flow': Share2,
-  state: GitBranch,
-  auto: Layers,
+  'data-flow': DataFlowIcon,
+  state: ToggleRight,
+  auto: WandSparkles,
 }
 
 function iconForVisualType(visualType: string) {
@@ -249,7 +249,7 @@ export default function DiagramGraphRail({
           onClick={() => onOpen(item.id)}
         >
           <span className={styles.icon}>
-            <TypeIcon size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+            <TypeIcon size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
           </span>
           {isExpanded ? (
             <span className={styles.label}>
@@ -275,7 +275,7 @@ export default function DiagramGraphRail({
             onRemoveDiagram(diagramId)
           }}
         >
-          <X size={12} strokeWidth={2.25} aria-hidden />
+          <Trash2 size={12} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
     )
@@ -371,14 +371,14 @@ export default function DiagramGraphRail({
               <span
                 className={`${styles.folderIcon} ${showOpen ? styles.folderIconHidden : ''}`}
               >
-                <Folder size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+                <Folder size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
               </span>
               <span
                 className={`${styles.folderIcon} ${styles.folderIconOpen} ${
                   showOpen ? '' : styles.folderIconHidden
                 }`}
               >
-                <FolderOpen size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+                <FolderOpen size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
               </span>
             </span>
             {isExpanded ? (
@@ -415,7 +415,7 @@ export default function DiagramGraphRail({
               onRemoveFolder(entry.id)
             }}
           >
-            <X size={12} strokeWidth={2.25} aria-hidden />
+            <Trash2 size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
         {isExpanded ? (
@@ -491,7 +491,7 @@ export default function DiagramGraphRail({
             onClick={onCreateFolder}
           >
             <span className={styles.createIcon}>
-              <FolderPlus size={18} strokeWidth={2} aria-hidden />
+              <FolderPlus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.diagramGraph.createFolder')}</span>
           </button>
@@ -503,7 +503,7 @@ export default function DiagramGraphRail({
             onClick={onCreate}
           >
             <span className={styles.createIcon}>
-              <Plus size={18} strokeWidth={2} aria-hidden />
+              <Plus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.diagramGraph.create')}</span>
           </button>

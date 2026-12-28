@@ -589,7 +589,7 @@ export default function FunctionMapNodeComposer() {
                   aria-label={ts('map.nodeComposer.openInChat')}
                   title={ts('map.nodeComposer.openInChat')}
                 >
-                  <MessageSquare size={15} aria-hidden />
+                  <MessageSquare size={16} aria-hidden />
                 </button>
                 <VoiceInputDock {...composeVoice.dockProps} inline />
                 <ComposerSendStopButton

@@ -371,7 +371,7 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
             aria-haspopup="menu"
             title={ts('map.displayMenuHint')}
           >
-            <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden />
+            <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden />
             {structureRescanLoading
               ? ts('map.regeneratingStructure')
               : ts('map.displayMenu')}
@@ -507,7 +507,7 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
                   >
                     <span className={contextMenuStyles.menuItemCheck} aria-hidden>
                       {confidencePerspective ? (
-                        <Check size={14} strokeWidth={2} />
+                        <Check size={14} strokeWidth={1.75} />
                       ) : null}
                     </span>
                     {ts('map.confidencePerspective')}
@@ -522,7 +522,7 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
                   >
                     <span className={contextMenuStyles.menuItemCheck} aria-hidden>
                       {hideHeuristicNodes ? (
-                        <Check size={14} strokeWidth={2} />
+                        <Check size={14} strokeWidth={1.75} />
                       ) : null}
                     </span>
                     {ts('map.hideHeuristic')}
@@ -559,7 +559,7 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
                   onClick={() => setLiveGraphOption({ [key]: !checked })}
                 >
                   <span className={contextMenuStyles.menuItemCheck} aria-hidden>
-                    {checked ? <Check size={14} strokeWidth={2} /> : null}
+                    {checked ? <Check size={14} strokeWidth={1.75} /> : null}
                   </span>
                   {ts(labelKey)}
                 </button>
@@ -574,7 +574,7 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
           aria-pressed={showArtifacts}
           title={ts('map.artifactsHint')}
         >
-          <StickyNote size={13} strokeWidth={1.75} aria-hidden />
+          <StickyNote size={14} strokeWidth={1.75} aria-hidden />
           {ts('map.artifacts')}
         </Button>
       </div>

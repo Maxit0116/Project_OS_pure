@@ -1,3 +1,4 @@
+import { ModelIcon, McpIcon } from '../ui/iconRegistry'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bell,
@@ -8,11 +9,9 @@ import {
   Mic,
   Palette,
   KeyRound,
-  Plug,
   Search,
   Settings2,
   ShieldCheck,
-  Sparkles,
   Waypoints,
   Wrench,
   X,
@@ -110,9 +109,9 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'intelligence',
     labelKey: 'settings.navGroups.intelligence',
     items: [
-      { id: 'models', labelKey: 'settings.tabs.models', icon: Sparkles },
+      { id: 'models', labelKey: 'settings.tabs.models', icon: ModelIcon },
       { id: 'agents', labelKey: 'settings.tabs.agents', icon: Bot },
-      { id: 'mcp', labelKey: 'settings.tabs.mcp', icon: Plug },
+      { id: 'mcp', labelKey: 'settings.tabs.mcp', icon: McpIcon },
       { id: 'verification', labelKey: 'settings.tabs.verification', icon: ShieldCheck },
       { id: 'codeGraph', labelKey: 'settings.tabs.codeGraph', icon: Waypoints },
     ],

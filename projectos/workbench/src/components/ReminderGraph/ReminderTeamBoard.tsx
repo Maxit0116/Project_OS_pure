@@ -133,11 +133,11 @@ export default function ReminderTeamBoard() {
         <div className={styles.cardMeta}>
           <span className={styles.cardMetaLeft}>
             <span title={ts('teamBoard.card.mentionsTooltip')}>
-              <MessageSquare size={10} aria-hidden /> {card.signals.length}
+              <MessageSquare size={12} aria-hidden /> {card.signals.length}
             </span>
             {commentCount > 0 ? (
               <span title={ts('teamBoard.card.commentsTooltip')}>
-                <MessageCircle size={10} aria-hidden /> {commentCount}
+                <MessageCircle size={12} aria-hidden /> {commentCount}
               </span>
             ) : null}
             {groupBy === 'topic' && card.status !== 'proposed' ? (
@@ -288,7 +288,7 @@ export default function ReminderTeamBoard() {
             title={ts('teamBoard.settings.title')}
             onClick={() => setSettingsOpen(true)}
           >
-            <Settings size={13} aria-hidden />
+            <Settings size={14} aria-hidden />
           </button>
         </div>
       </div>
@@ -402,9 +402,9 @@ export default function ReminderTeamBoard() {
                               })}
                             </span>
                             {doneOpen ? (
-                              <ChevronDown size={11} aria-hidden />
+                              <ChevronDown size={12} aria-hidden />
                             ) : (
-                              <ChevronRight size={11} aria-hidden />
+                              <ChevronRight size={12} aria-hidden />
                             )}
                           </button>
                           {doneOpen ? col.doneCards.map((card) => renderCard(card, true)) : null}

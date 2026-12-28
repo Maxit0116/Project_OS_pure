@@ -78,10 +78,10 @@ function DecisionStack({
     >
       <span className={styles.primary} data-layer="primary">
         {decision?.status === 'failed' ? (
-          <CircleAlert size={11} className={styles.failIcon} aria-hidden />
+          <CircleAlert size={12} className={styles.failIcon} aria-hidden />
         ) : null}
         {decision?.importance.key ? (
-          <Flag size={10} className={styles.keyIcon} aria-hidden />
+          <Flag size={12} className={styles.keyIcon} aria-hidden />
         ) : null}
         <span className={styles.title}>{copy.title}</span>
       </span>

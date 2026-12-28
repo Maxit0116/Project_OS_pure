@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Lightbulb } from 'lucide-react'
+import { ChevronLeft, ChevronRight, MessageSquareText } from 'lucide-react'
 import type { ReminderMemo, ReminderMemoStatus } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import {
@@ -82,7 +82,7 @@ function MemoRow({ memo, busy, onToggleDone, onPromote, onDelete, onExplore }: M
           title={ts('chat.reminderGraph.memoIdea.exploreTitle')}
           onClick={() => onExplore(memo.id)}
         >
-          <Lightbulb size={10} aria-hidden />
+          <MessageSquareText size={12} aria-hidden />
           {hasThread
             ? ts('chat.reminderGraph.memoIdea.resume')
             : ts('chat.reminderGraph.memoIdea.explore')}

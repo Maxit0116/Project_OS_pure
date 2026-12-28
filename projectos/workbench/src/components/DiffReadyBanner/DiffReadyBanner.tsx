@@ -90,7 +90,7 @@ export default function DiffReadyBanner({ title, body, destination, onReview, on
       onPointerCancel={handlePointerUp}
     >
       <button type="button" className={styles.content} onClick={handleReview}>
-        <FileDiff className={styles.icon} size={18} strokeWidth={1.75} aria-hidden />
+        <FileDiff className={styles.icon} size={20} strokeWidth={1.75} aria-hidden />
         <div className={styles.text}>
           <span className={styles.title}>{title}</span>
           <span className={styles.body}>{body}</span>

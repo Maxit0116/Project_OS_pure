@@ -1,3 +1,4 @@
+import { SpatialCaptureIcon } from '../ui/customIcons'
 import {
   useEffect,
   useMemo,
@@ -504,7 +505,7 @@ export default function SpatialCapturesPanel() {
                 }
               }}
             >
-              {selected ? <Check size={12} strokeWidth={2.5} aria-hidden /> : null}
+              {selected ? <Check size={12} strokeWidth={1.75} aria-hidden /> : null}
             </button>
 
             <button
@@ -700,7 +701,7 @@ export default function SpatialCapturesPanel() {
               aria-label={ts('spatialCaptures.moreActions')}
               onClick={(event) => openFolderCardMenu(event, activeFolder.id)}
             >
-              <MoreHorizontal size={15} aria-hidden />
+              <MoreHorizontal size={16} aria-hidden />
             </button>
           ) : (
             <button
@@ -769,7 +770,7 @@ export default function SpatialCapturesPanel() {
         ) : isCompletelyEmpty ? (
           <div className={styles.emptyWrap}>
             <EmptyState
-              icon={<Camera size={16} />}
+              icon={<SpatialCaptureIcon size={16} />}
               title={ts('spatialCaptures.emptyTitle')}
               description={ts('spatialCaptures.emptyDesc')}
             />
@@ -870,7 +871,7 @@ export default function SpatialCapturesPanel() {
                         ).then(reportIfError)
                       }}
                     >
-                      <Folder size={13} aria-hidden />
+                      <Folder size={14} aria-hidden />
                       <span className={styles.movePopoverLabel}>
                         {folder.name}
                       </span>

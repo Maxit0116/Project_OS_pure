@@ -1,4 +1,4 @@
-import { Layers } from 'lucide-react'
+import { CornerDownRight } from 'lucide-react'
 import styles from './FeatureNode.module.css'
 
 interface Props {
@@ -24,7 +24,7 @@ export function OpenGraphButton({ label, active = false, onOpen }: Props) {
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
     >
-      <Layers size={13} strokeWidth={1.75} aria-hidden />
+      <CornerDownRight size={14} strokeWidth={1.75} aria-hidden />
     </button>
   )
 }

@@ -96,7 +96,7 @@ export default function BrowserSidebar() {
             onClick={() => setSidebarMode('pages')}
           >
             <span className={railStyles.icon}>
-              <Globe size={18} strokeWidth={2} aria-hidden />
+              <Globe size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={railStyles.label}>
               <span className={railStyles.labelTitle}>{ts('browser.sidebar.pages')}</span>
@@ -115,7 +115,7 @@ export default function BrowserSidebar() {
             onClick={() => setSidebarMode('docs')}
           >
             <span className={railStyles.icon}>
-              <FileCode2 size={18} strokeWidth={2} aria-hidden />
+              <FileCode2 size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={railStyles.label}>
               <span className={railStyles.labelTitle}>{ts('browser.sidebar.docs')}</span>
@@ -148,7 +148,7 @@ export default function BrowserSidebar() {
                     onClick={() => switchTab(tab.id)}
                   >
                     <span className={railStyles.icon}>
-                      <Globe size={18} strokeWidth={2} aria-hidden />
+                      <Globe size={20} strokeWidth={1.75} aria-hidden />
                     </span>
                     {expanded ? (
                       <span className={railStyles.label}>
@@ -170,7 +170,7 @@ export default function BrowserSidebar() {
                       closeTab(tab.id)
                     }}
                   >
-                    <X size={12} strokeWidth={2.25} aria-hidden />
+                    <X size={12} strokeWidth={1.75} aria-hidden />
                   </button>
                 </div>
               )
@@ -205,7 +205,7 @@ export default function BrowserSidebar() {
                       onClick={() => switchHtmlDoc(doc.id)}
                     >
                       <span className={railStyles.icon}>
-                        <FileCode2 size={18} strokeWidth={2} aria-hidden />
+                        <FileCode2 size={20} strokeWidth={1.75} aria-hidden />
                       </span>
                       {expanded ? (
                         <span className={railStyles.label}>
@@ -224,7 +224,7 @@ export default function BrowserSidebar() {
                         closeHtmlDoc(doc.id)
                       }}
                     >
-                      <X size={12} strokeWidth={2.25} aria-hidden />
+                      <X size={12} strokeWidth={1.75} aria-hidden />
                     </button>
                   </div>
                 )
@@ -242,7 +242,7 @@ export default function BrowserSidebar() {
             onClick={createAction}
           >
             <span className={railStyles.createIcon}>
-              <Plus size={18} strokeWidth={2} aria-hidden />
+              <Plus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={railStyles.createLabel}>{createLabel}</span>
           </button>

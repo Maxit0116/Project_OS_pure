@@ -3,13 +3,13 @@ import { createPortal } from 'react-dom'
 import {
   Bot,
   ClipboardList,
-  GitBranch,
   Layers,
   Plus,
   Save,
   Trash2,
   Upload,
   UserPlus,
+  Spline,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useRovingMenuFocus } from '../FunctionMap/useRovingMenuFocus'
@@ -183,7 +183,7 @@ export default function LoopGraphContextMenu({
               onClose()
             }}
           >
-            <GitBranch className={styles.menuItemIcon} size={14} aria-hidden />
+            <Spline className={styles.menuItemIcon} size={14} aria-hidden />
             {ts('chat.loopGraph.connect')}
           </button>
           <button

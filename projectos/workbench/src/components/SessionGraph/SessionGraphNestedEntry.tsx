@@ -1,5 +1,5 @@
 import type { MouseEvent, PointerEvent } from 'react'
-import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleHelp, GitBranch } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleHelp, MessagesSquare } from 'lucide-react'
 import type { SessionGraphNode } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import type { NestedAggregate, NestedNode } from './sessionGraphNested'
@@ -78,7 +78,7 @@ export default function SessionGraphNestedEntry({
               ? Check
               : item.kind === 'question'
                 ? CircleHelp
-                : GitBranch
+                : MessagesSquare
             return (
               <span className={styles.rootRecord} key={row.id} style={{ height }}>
                 <Icon size={12} aria-hidden className={styles.recordIcon} />

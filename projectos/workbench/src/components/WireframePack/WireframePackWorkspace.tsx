@@ -2,10 +2,10 @@ import { useEffect, useMemo, type ReactNode } from 'react'
 import {
   ChevronDown,
   ChevronRight,
-  Layers,
   NotebookPen,
   Pin,
   PinOff,
+  PanelLeft,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useWireframePackStore } from '../../state/wireframePackStore'
@@ -162,7 +162,7 @@ export default function WireframePackWorkspace() {
                 }
                 onClick={leftRail.togglePin}
               >
-                <Layers size={14} aria-hidden />
+                <PanelLeft size={14} aria-hidden />
               </button>
               <span
                 className={`${styles.dot} ${hasPackActivity ? styles.dotActive : ''}`}

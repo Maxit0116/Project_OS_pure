@@ -1,6 +1,7 @@
+import { ReminderGraphIcon, SessionForkIcon } from '../ui/customIcons'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { GitBranch, History, Lightbulb } from 'lucide-react'
-import { CustomModeIcon } from './customModeIcons'
+import { History } from 'lucide-react'
+import ActiveCustomModeIcon from './ActiveCustomModeIcon'
 import { canSubmitAgentPrompt, useWorkbenchStore } from '../../state/workbenchStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import {
@@ -625,7 +626,7 @@ export default function ChatPanel() {
                     title={ts('chat.reminderGraph.memoIdea.sourceOpen')}
                     onClick={() => useChatSessionStore.getState().setReminderGraphOpen(true)}
                   >
-                    <Lightbulb size={11} aria-hidden />
+                    <ReminderGraphIcon size={12} aria-hidden />
                     {ts('chat.reminderGraph.memoIdea.sourceChip')}
                   </button>
                 ) : null}
@@ -684,7 +685,7 @@ export default function ChatPanel() {
                           void forkSession(activeSessionId!, msg.id, placement)
                         }}
                       >
-                        <GitBranch size={14} aria-hidden />
+                        <SessionForkIcon size={14} aria-hidden />
                       </button>
                     ) : null}
                     {showCopy && <ChatMessageCopyButton content={msg.content} />}
@@ -1006,7 +1007,9 @@ export default function ChatPanel() {
                   : undefined
               }
             >
-              <CustomModeIcon
+              <ActiveCustomModeIcon
+                key={`${project?.projectId ?? ''}:${activeCustomModeSkillId}`}
+                storageId={`${project?.projectId ?? ''}:${activeCustomModeSkillId}`}
                 icon={customModeMeta?.icon}
                 className={styles.customModeIcon}
                 color={customModeMeta?.color}

@@ -187,7 +187,7 @@ export default function AccountMenu({ open, onOpenChange, compact = false }: Pro
                       setView('root')
                     }}
                   >
-                    <Icon size={15} strokeWidth={1.75} aria-hidden />
+                    <Icon size={16} strokeWidth={1.75} aria-hidden />
                     <span>{option.label}</span>
                   </button>
                 )
@@ -303,7 +303,7 @@ export default function AccountMenu({ open, onOpenChange, compact = false }: Pro
                     className={styles.item}
                     onClick={() => void signInUserAccountWithGitHub()}
                   >
-                    <GithubIcon size={15} aria-hidden />
+                    <GithubIcon size={16} aria-hidden />
                     <span>{ts('accountMenu.continueGithub')}</span>
                   </button>
                   <div className={styles.divider} />
@@ -317,7 +317,7 @@ export default function AccountMenu({ open, onOpenChange, compact = false }: Pro
                 disabled={!signedIn}
                 onClick={() => setView('profile')}
               >
-                <User size={15} strokeWidth={1.75} aria-hidden />
+                <User size={16} strokeWidth={1.75} aria-hidden />
                 <span>{ts('accountMenu.profile')}</span>
                 <ChevronRight size={14} className={styles.chevron} aria-hidden />
               </button>
@@ -327,7 +327,7 @@ export default function AccountMenu({ open, onOpenChange, compact = false }: Pro
                 className={styles.item}
                 onClick={() => setView('appearance')}
               >
-                <Monitor size={15} strokeWidth={1.75} aria-hidden />
+                <Monitor size={16} strokeWidth={1.75} aria-hidden />
                 <span>{ts('accountMenu.appearance')}</span>
                 <span className={styles.meta}>
                   {ts(`settings.themeOptions.${themePreference}`)}
@@ -340,7 +340,7 @@ export default function AccountMenu({ open, onOpenChange, compact = false }: Pro
                 className={styles.item}
                 onClick={openHelp}
               >
-                <CircleHelp size={15} strokeWidth={1.75} aria-hidden />
+                <CircleHelp size={16} strokeWidth={1.75} aria-hidden />
                 <span>{ts('accountMenu.help')}</span>
               </button>
 
@@ -353,7 +353,7 @@ export default function AccountMenu({ open, onOpenChange, compact = false }: Pro
                     className={styles.item}
                     onClick={() => void handleSwitchAccount()}
                   >
-                    <Users size={15} strokeWidth={1.75} aria-hidden />
+                    <Users size={16} strokeWidth={1.75} aria-hidden />
                     <span>{ts('accountMenu.switchAccount')}</span>
                   </button>
                   <button
@@ -362,7 +362,7 @@ export default function AccountMenu({ open, onOpenChange, compact = false }: Pro
                     className={styles.item}
                     onClick={() => void handleSignOut()}
                   >
-                    <LogOut size={15} strokeWidth={1.75} aria-hidden />
+                    <LogOut size={16} strokeWidth={1.75} aria-hidden />
                     <span>{ts('accountMenu.signOut')}</span>
                   </button>
                 </>

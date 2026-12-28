@@ -197,7 +197,7 @@ export default function LoopLayerFrame({
           onSelect()
         }}
       >
-        <Layers className={styles.titleIcon} size={13} strokeWidth={1.75} aria-hidden />
+        <Layers className={styles.titleIcon} size={14} strokeWidth={1.75} aria-hidden />
         {editing ? (
           <input
             ref={inputRef}
@@ -247,7 +247,7 @@ export default function LoopLayerFrame({
             requestDissolve()
           }}
         >
-          <Trash2 size={13} strokeWidth={1.75} aria-hidden />
+          <Trash2 size={14} strokeWidth={1.75} aria-hidden />
         </button>
         <div className={styles.menuWrap}>
           <button

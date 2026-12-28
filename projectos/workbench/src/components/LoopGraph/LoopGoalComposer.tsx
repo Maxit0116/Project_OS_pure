@@ -346,7 +346,7 @@ export default function LoopGoalComposer({ dockActions }: Props) {
               onClick={() => toggleComposerSheet('flow')}
             >
               <ChevronUp
-                size={11}
+                size={12}
                 aria-hidden
                 className={flowOpen ? styles.bookmarkChevronOpen : undefined}
               />
@@ -360,7 +360,7 @@ export default function LoopGoalComposer({ dockActions }: Props) {
               onClick={() => toggleComposerSheet('context')}
             >
               <ChevronUp
-                size={11}
+                size={12}
                 aria-hidden
                 className={contextOpen ? styles.bookmarkChevronOpen : undefined}
               />
@@ -377,7 +377,7 @@ export default function LoopGoalComposer({ dockActions }: Props) {
                 onClick={() => toggleComposerSheet('clarify')}
               >
                 <ChevronUp
-                  size={11}
+                  size={12}
                   aria-hidden
                   className={clarifyOpen ? styles.bookmarkChevronOpen : undefined}
                 />
@@ -695,10 +695,10 @@ export default function LoopGoalComposer({ dockActions }: Props) {
       >
         <span className={styles.promptPullGrip} aria-hidden />
         {composerPromptOpen ? (
-          <ChevronDown size={14} strokeWidth={2} aria-hidden />
+          <ChevronDown size={14} strokeWidth={1.75} aria-hidden />
         ) : (
           <>
-            <ChevronUp size={14} strokeWidth={2} aria-hidden />
+            <ChevronUp size={14} strokeWidth={1.75} aria-hidden />
             <span className={styles.promptPullLabel}>
               {composerDraft.trim()
                 ? composerDraft.trim().slice(0, 48)
@@ -764,7 +764,7 @@ export default function LoopGoalComposer({ dockActions }: Props) {
                     setModeMenuOpen((open) => !open)
                   }}
                 >
-                  <ModeIcon size={14} strokeWidth={2} aria-hidden />
+                  <ModeIcon size={14} strokeWidth={1.75} aria-hidden />
                   <span>{modeLabel}</span>
                   <span aria-hidden>▾</span>
                 </Chip>
@@ -793,7 +793,7 @@ export default function LoopGoalComposer({ dockActions }: Props) {
                             setModeMenuOpen(false)
                           }}
                         >
-                          <OptionIcon size={15} strokeWidth={2} aria-hidden />
+                          <OptionIcon size={16} strokeWidth={1.75} aria-hidden />
                           {label}
                         </button>
                       )

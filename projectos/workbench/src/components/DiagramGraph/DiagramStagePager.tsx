@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { ChevronLeft, ChevronRight, Maximize2, Minus, Plus } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ZoomOut, ZoomIn, Scan } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
 import DiagramFallbackMockBanner from './DiagramFallbackMockBanner'
@@ -962,7 +962,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
             disabled={!hasPrev || animating}
             onClick={() => finishCommit(1)}
           >
-            <ChevronLeft size={14} strokeWidth={2} aria-hidden />
+            <ChevronLeft size={14} strokeWidth={1.75} aria-hidden />
           </button>
           <span className={styles.pagerReadout}>
             {neighbors.index >= 0 ? neighbors.index + 1 : 1} / {orderedDiagramIds.length}
@@ -974,7 +974,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
             disabled={!hasNext || animating}
             onClick={() => finishCommit(-1)}
           >
-            <ChevronRight size={14} strokeWidth={2} aria-hidden />
+            <ChevronRight size={14} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       ) : null}
@@ -991,7 +991,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
             disabled={zoom <= MIN_ZOOM}
             onClick={() => commitZoom(clampZoom(zoomRef.current - ZOOM_STEP))}
           >
-            <Minus size={13} strokeWidth={2} aria-hidden />
+            <ZoomOut size={14} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -1008,7 +1008,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
             disabled={zoom >= MAX_ZOOM}
             onClick={() => commitZoom(clampZoom(zoomRef.current + ZOOM_STEP))}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <ZoomIn size={14} strokeWidth={1.75} aria-hidden />
           </button>
           <span className={styles.zoomDivider} aria-hidden />
           <button
@@ -1017,7 +1017,7 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
             aria-label={ts('chat.diagramGraph.zoomFit')}
             onClick={fitZoom}
           >
-            <Maximize2 size={12} strokeWidth={2} aria-hidden />
+            <Scan size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       ) : null}

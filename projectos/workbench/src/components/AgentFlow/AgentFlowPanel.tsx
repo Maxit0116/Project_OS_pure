@@ -1,3 +1,4 @@
+import { AgentFlowIcon } from '../ui/customIcons'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import type {
   AgentActionEvent,
@@ -30,7 +31,6 @@ import TabBar from '../ui/TabBar'
 import Button from '../ui/Button'
 import EmptyState from '../ui/EmptyState'
 import AgentActivityIndicator from '../ui/AgentActivityIndicator'
-import { Workflow } from 'lucide-react'
 import { useAgentFlowSampleStore } from './sample/agentFlowSampleStore'
 import styles from './AgentFlowPanel.module.css'
 
@@ -238,7 +238,7 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
       ts('agentFlow.status.error'),
       <div data-agent-flow-run-missing={activeRunId ?? ''}>
         <EmptyState
-          icon={<Workflow size={16} />}
+          icon={<AgentFlowIcon size={16} />}
           title={ts('agentFlow.runMissingTitle')}
           description={ts('agentFlow.runMissingDesc')}
         />
@@ -251,7 +251,7 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
     return renderShell(
       ts('agentFlow.status.idle'),
       <EmptyState
-        icon={<Workflow size={16} />}
+        icon={<AgentFlowIcon size={16} />}
         title={empty.title}
         description={empty.description}
       />,

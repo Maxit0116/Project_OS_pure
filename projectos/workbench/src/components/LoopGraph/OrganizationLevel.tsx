@@ -6,7 +6,7 @@ import {
   Layers,
   Plus,
   Users,
-  Workflow,
+  Repeat,
 } from 'lucide-react'
 import type { LoopGraphHead } from '@contracts/index'
 import { useI18n } from '../../i18n'
@@ -59,7 +59,7 @@ function LoopRow({
         </span>
         <span className={styles.rowAside}>
           <span className={styles.status}>{statusLabel(ts, loop.status)}</span>
-          <Workflow size={14} aria-hidden />
+          <Repeat size={14} aria-hidden />
         </span>
       </button>
     </li>
@@ -268,7 +268,7 @@ export default function OrganizationLevel({
                           <span className={styles.rowAside}>
                             {instance.supervisorTitle ? (
                               <span className={styles.badge}>
-                                <Crown size={11} aria-hidden />
+                                <Crown size={12} aria-hidden />
                                 {instance.supervisorTitle}
                               </span>
                             ) : null}
@@ -323,7 +323,7 @@ export default function OrganizationLevel({
                     <span className={styles.rowAside}>
                       {group.supervisorTitle ? (
                         <span className={styles.badge}>
-                          <Crown size={11} aria-hidden />
+                          <Crown size={12} aria-hidden />
                           {group.supervisorTitle}
                         </span>
                       ) : null}

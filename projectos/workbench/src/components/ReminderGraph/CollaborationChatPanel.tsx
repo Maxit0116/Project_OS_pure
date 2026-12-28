@@ -379,7 +379,7 @@ export default function CollaborationChatPanel() {
         </div>
         <div className={styles.sidebarTools}>
           <div className={styles.sidebarSearch}>
-            <Search size={13} strokeWidth={1.75} aria-hidden />
+            <Search size={14} strokeWidth={1.75} aria-hidden />
             <input
               className={styles.sidebarSearchInput}
               value={sidebarQuery}
@@ -398,7 +398,7 @@ export default function CollaborationChatPanel() {
             title={ts('notificationCenter.chat.newSquad')}
             onClick={() => setSquadOpen(true)}
           >
-            <Users size={15} strokeWidth={1.75} aria-hidden />
+            <Users size={16} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
         <ul className={styles.sidebarList}>
@@ -560,7 +560,7 @@ export default function CollaborationChatPanel() {
             </header>
             {searchOpen ? (
               <div className={styles.searchBar} role="search">
-                <Search size={13} strokeWidth={1.75} aria-hidden />
+                <Search size={14} strokeWidth={1.75} aria-hidden />
                 <input
                   autoFocus
                   className={styles.searchInput}
@@ -641,7 +641,7 @@ export default function CollaborationChatPanel() {
                   title={ts('notificationCenter.chat.unpin')}
                   onClick={() => pinMessage(activeThread.id, null)}
                 >
-                  <X size={13} strokeWidth={1.75} aria-hidden />
+                  <X size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               </div>
             ) : null}

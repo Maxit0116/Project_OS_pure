@@ -1,3 +1,4 @@
+import { SessionForkIcon } from '../ui/customIcons'
 import {
   useCallback,
   useEffect,
@@ -54,10 +55,8 @@ import {
   FolderInput,
   FolderPlus,
   FolderX,
-  GitBranch,
   GitPullRequest,
   Group,
-  LayoutTemplate,
   ListTodo,
   Map as MapIcon,
   Pencil,
@@ -66,6 +65,8 @@ import {
   Terminal,
   Trash2,
   X,
+  ListPlus,
+  PenTool,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -194,7 +195,7 @@ const TASK_ICON = {
   plan: MapIcon,
   build: Box,
   fix: Bug,
-  design: LayoutTemplate,
+  design: PenTool,
   git: GitPullRequest,
   setup: Terminal,
 } as const
@@ -2375,7 +2376,7 @@ export default function SessionGraphOverlay() {
           data-task={ghostTask ?? undefined}
           aria-hidden
         >
-          {GhostIcon ? <GhostIcon size={16} strokeWidth={2} /> : null}
+          {GhostIcon ? <GhostIcon size={16} strokeWidth={1.75} /> : null}
           <span>{ghostTitle}</span>
         </div>
       ) : null}
@@ -3146,7 +3147,7 @@ function SessionNode({
                 void onBranch()
               }}
             >
-              <GitBranch size={14} aria-hidden />
+              <SessionForkIcon size={14} aria-hidden />
             </button>
             <button
               type="button"
@@ -3331,7 +3332,7 @@ function SessionNode({
                         })()
                       }}
                     >
-                      <GitBranch size={12} aria-hidden />
+                      <SessionForkIcon size={12} aria-hidden />
                     </button>
                   ) : null}
                 </li>
@@ -3461,7 +3462,7 @@ function SessionNode({
                           })()
                         }}
                       >
-                        <GitBranch size={12} aria-hidden />
+                        <SessionForkIcon size={12} aria-hidden />
                         {ts(nested ? 'chat.sessionGraph.nested.refineHere' : 'chat.sessionGraph.branchFromHere')}
                       </button>
                       {nested ? (
@@ -3491,7 +3492,7 @@ function SessionNode({
                             })()
                           }}
                         >
-                          <GitBranch size={12} aria-hidden />
+                          <ListPlus size={12} aria-hidden />
                           {ts('chat.sessionGraph.nested.createCore')}
                         </button>
                       ) : null}
@@ -3790,7 +3791,7 @@ function MiscTray({
                       tabIndex={overflow ? -1 : undefined}
                       onClick={() => onDelete(item.id)}
                     >
-                      <X size={12} strokeWidth={2} aria-hidden />
+                      <X size={12} strokeWidth={1.75} aria-hidden />
                     </button>
                   </div>
                 )
@@ -3815,7 +3816,7 @@ function MiscTray({
                 <div key={item.id} className={styles.miscChip} data-misc-measure-chip="">
                   <span className={styles.miscTitle}>{title}</span>
                   <span className={styles.miscButton}>
-                    <X size={12} strokeWidth={2} aria-hidden />
+                    <X size={12} strokeWidth={1.75} aria-hidden />
                   </span>
                 </div>
               )

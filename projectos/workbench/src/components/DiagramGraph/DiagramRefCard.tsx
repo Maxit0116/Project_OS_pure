@@ -1,4 +1,5 @@
-import { AlertCircle, Network } from 'lucide-react'
+import { DiagramGraphIcon } from '../ui/customIcons'
+import { AlertCircle } from 'lucide-react'
 import type { DiagramRef } from '@contracts/index'
 import { diagramRefIsOpenable } from '@contracts/index'
 import { useI18n } from '../../i18n'
@@ -69,7 +70,7 @@ export default function DiagramRefCard({ diagramRef: ref, from, variant = 'card'
         {ref.status === 'failed' ? (
           <AlertCircle size={16} className={styles.iconError} aria-hidden />
         ) : (
-          <Network size={16} className={styles.icon} aria-hidden />
+          <DiagramGraphIcon size={16} className={styles.icon} aria-hidden />
         )}
         <div className={styles.copy}>
           <strong className={styles.title}>{ref.title}</strong>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Sparkles } from 'lucide-react'
+import { ChevronDown, ChevronRight, UserRound } from 'lucide-react'
 import type {
   SpecialistAutonomy,
   SpecialistLanguage,
@@ -143,7 +143,7 @@ export default function SpecialistPanel() {
     return (
       <div className={styles.cta} data-testid="specialist-cta">
         <div className={styles.ctaHead}>
-          <Sparkles size={14} aria-hidden />
+          <UserRound size={14} aria-hidden />
           <span className={styles.ctaText}>{ts('specialist.ctaTitle')}</span>
         </div>
         <div className={styles.ctaActions}>
@@ -224,7 +224,7 @@ export function SpecialistCoverageView({
         onClick={() => onToggle()}
       >
         {expanded ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
-        <Sparkles size={14} aria-hidden />
+        <UserRound size={14} aria-hidden />
         <span className={styles.title}>{view.playbook.specialistName}</span>
         <span className={styles.coverage}>
           {ts('specialist.coverage', {

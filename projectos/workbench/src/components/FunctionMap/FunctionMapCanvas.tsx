@@ -1,7 +1,7 @@
+import CanvasControls from '../ui/CanvasControls'
 import { useEffect, useLayoutEffect, useMemo, useCallback, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ReactFlow,
-  Controls,
   useReactFlow,
   useNodesState,
   type Node,
@@ -4538,7 +4538,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         proOptions={{ hideAttribution: true }}
         style={{ background: 'transparent' }}
       >
-        <Controls showInteractive={false} fitViewOptions={fitOptions} />
+        <CanvasControls fitViewOptions={fitOptions} />
         <MapSnapGuides guides={snapGuides} />
         <FunctionMapNodeComposer />
       </ReactFlow>

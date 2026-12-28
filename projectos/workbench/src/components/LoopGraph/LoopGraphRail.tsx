@@ -264,7 +264,7 @@ export default function LoopGraphRail({
           onClick={() => onOpen(item.id)}
         >
           <span className={styles.icon}>
-            <StatusIcon size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+            <StatusIcon size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
           </span>
           {isExpanded ? (
             <span className={styles.label}>
@@ -293,7 +293,7 @@ export default function LoopGraphRail({
             onRemoveLoop(loopId)
           }}
         >
-          <X size={12} strokeWidth={2.25} aria-hidden />
+          <X size={12} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
     )
@@ -389,14 +389,14 @@ export default function LoopGraphRail({
               <span
                 className={`${styles.folderIcon} ${showOpen ? styles.folderIconHidden : ''}`}
               >
-                <Folder size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+                <Folder size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
               </span>
               <span
                 className={`${styles.folderIcon} ${styles.folderIconOpen} ${
                   showOpen ? '' : styles.folderIconHidden
                 }`}
               >
-                <FolderOpen size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+                <FolderOpen size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
               </span>
             </span>
             {isExpanded ? (
@@ -433,7 +433,7 @@ export default function LoopGraphRail({
               onRemoveFolder(entry.id)
             }}
           >
-            <X size={12} strokeWidth={2.25} aria-hidden />
+            <X size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
         {isExpanded ? (
@@ -523,7 +523,7 @@ export default function LoopGraphRail({
             onClick={onCreateFolder}
           >
             <span className={styles.createIcon}>
-              <FolderPlus size={18} strokeWidth={2} aria-hidden />
+              <FolderPlus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.loopGraph.createFolder')}</span>
           </button>
@@ -535,7 +535,7 @@ export default function LoopGraphRail({
             onClick={onCreate}
           >
             <span className={styles.createIcon}>
-              <Plus size={18} strokeWidth={2} aria-hidden />
+              <Plus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.loopGraph.create')}</span>
           </button>

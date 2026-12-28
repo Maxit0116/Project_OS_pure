@@ -71,9 +71,9 @@ function CodeBlock({ lang, text, highlight }: { lang?: string; text: string; hig
           aria-label={ts('notificationCenter.chat.copyCode')}
         >
           {copied ? (
-            <Check size={11} strokeWidth={2} aria-hidden />
+            <Check size={12} strokeWidth={1.75} aria-hidden />
           ) : (
-            <Copy size={11} strokeWidth={1.75} aria-hidden />
+            <Copy size={12} strokeWidth={1.75} aria-hidden />
           )}
           {copied ? ts('notificationCenter.chat.codeCopied') : ts('notificationCenter.chat.copyCode')}
         </button>
@@ -159,7 +159,7 @@ export default function ChatRichText({ body, repoKey, highlight }: Props) {
             node.t === 'commit' ? GitCommit : node.kind === 'pull' ? GitPullRequest : CircleDot
           const inner = (
             <>
-              <Icon size={11} strokeWidth={1.75} aria-hidden />
+              <Icon size={12} strokeWidth={1.75} aria-hidden />
               {node.text}
             </>
           )

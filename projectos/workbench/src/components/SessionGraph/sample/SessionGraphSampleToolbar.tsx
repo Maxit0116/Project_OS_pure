@@ -48,7 +48,7 @@ export default function SessionGraphSampleToolbar() {
         aria-label={ts('chat.sessionGraph.sample.reset')}
         onClick={() => void resetScenario()}
       >
-        <RotateCcw size={13} aria-hidden />
+        <RotateCcw size={14} aria-hidden />
       </button>
     </div>
   )

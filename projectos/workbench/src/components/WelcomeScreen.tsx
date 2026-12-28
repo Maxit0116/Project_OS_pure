@@ -155,7 +155,7 @@ export default function WelcomeScreen({
 
         <div className={styles.actions}>
           <button type="button" className={styles.tile} onClick={openProject} disabled={busy}>
-            <FolderOpen size={18} strokeWidth={1.5} aria-hidden />
+            <FolderOpen size={20} strokeWidth={1.75} aria-hidden />
             <span>{ts('welcome.openProject')}</span>
           </button>
           <button
@@ -167,7 +167,7 @@ export default function WelcomeScreen({
             }}
             disabled={busy}
           >
-            <GitBranch size={18} strokeWidth={1.5} aria-hidden />
+            <GitBranch size={20} strokeWidth={1.75} aria-hidden />
             <span>{ts('welcome.cloneRepo')}</span>
           </button>
           <button

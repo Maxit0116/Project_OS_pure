@@ -24,12 +24,12 @@ import {
   FolderOpen,
   FolderPlus,
   GitPullRequest,
-  LayoutTemplate,
   Map as MapIcon,
   Plus,
   Search,
   Terminal,
   X,
+  PenTool,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { classifySessionTask } from './sessionTaskKind'
@@ -68,7 +68,7 @@ const TASK_ICON = {
   plan: MapIcon,
   build: Box,
   fix: Bug,
-  design: LayoutTemplate,
+  design: PenTool,
   git: GitPullRequest,
   setup: Terminal,
 } as const
@@ -429,7 +429,7 @@ export default function WorkingSessionRail({
         }}
       >
         <ChevronRight
-          size={13}
+          size={14}
           aria-hidden
           className={`${styles.treeChevron} ${expanded ? styles.treeChevronOpen : ''}`}
         />
@@ -595,7 +595,7 @@ export default function WorkingSessionRail({
                   onOpenWorkspace?.(graphId, workspace.id)
                 }}
               >
-                <span className={styles.icon}><Box size={14} strokeWidth={2} aria-hidden /></span>
+                <span className={styles.icon}><Box size={14} strokeWidth={1.75} aria-hidden /></span>
                 <span className={styles.label}>
                   <span className={styles.labelTitle}>{workspace.title}</span>
                 </span>
@@ -782,7 +782,7 @@ export default function WorkingSessionRail({
       >
         {treeEnabled && (heads.some((head) => !head.isArchived) && trees.size > 0 || query) ? (
           <div className={styles.treeSearch} data-session-drag-ignore="">
-            <Search size={13} aria-hidden />
+            <Search size={14} aria-hidden />
             <input
               type="search"
               value={query}
@@ -829,7 +829,7 @@ export default function WorkingSessionRail({
             onClick={onCreateFolder}
           >
             <span className={styles.createIcon}>
-              <FolderPlus size={18} strokeWidth={2} aria-hidden />
+              <FolderPlus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.sessionGraph.createFolder')}</span>
           </button>
@@ -841,7 +841,7 @@ export default function WorkingSessionRail({
             onClick={onCreate}
           >
             <span className={styles.createIcon}>
-              <Plus size={18} strokeWidth={2} aria-hidden />
+              <Plus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.history.newChat')}</span>
           </button>
@@ -877,7 +877,7 @@ function WorkspaceRailItem({
         onClick={onOpen}
       >
         <span className={styles.icon}>
-          <Box size={14} strokeWidth={2} aria-hidden />
+          <Box size={14} strokeWidth={1.75} aria-hidden />
         </span>
         {expanded ? (
           <span className={styles.label}>
@@ -965,7 +965,7 @@ function GraphRailItem({
         onPointerCancel={onPointerUp}
       >
         <span className={styles.icon}>
-          <TaskIcon size={nested ? 16 : 18} strokeWidth={2} aria-hidden />
+          <TaskIcon size={nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
         </span>
         {expanded && treeEnabled ? (
           <>
@@ -1014,7 +1014,7 @@ function GraphRailItem({
           onRemove()
         }}
       >
-        <X size={12} strokeWidth={2.25} aria-hidden />
+        <X size={12} strokeWidth={1.75} aria-hidden />
       </button>
     </div>
   )
@@ -1103,14 +1103,14 @@ function FolderRailItem({
         >
           <span className={styles.icon}>
             <span className={`${styles.folderIcon} ${showOpen ? styles.folderIconHidden : ''}`}>
-              <Folder size={nested ? 16 : 18} strokeWidth={2} aria-hidden />
+              <Folder size={nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
             </span>
             <span
               className={`${styles.folderIcon} ${styles.folderIconOpen} ${
                 showOpen ? '' : styles.folderIconHidden
               }`}
             >
-              <FolderOpen size={nested ? 16 : 18} strokeWidth={2} aria-hidden />
+              <FolderOpen size={nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
             </span>
           </span>
           {expanded ? (
@@ -1152,7 +1152,7 @@ function FolderRailItem({
           title={ts('chat.sessionGraph.removeFolder')}
           onClick={onRemoveFolder}
         >
-          <X size={12} strokeWidth={2.25} aria-hidden />
+          <X size={12} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
       {expanded ? (

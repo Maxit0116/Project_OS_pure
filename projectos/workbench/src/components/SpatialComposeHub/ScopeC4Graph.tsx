@@ -1,7 +1,7 @@
+import CanvasControls from '../ui/CanvasControls'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Background,
-  Controls,
   MarkerType,
   ReactFlow,
   ReactFlowProvider,
@@ -518,8 +518,7 @@ function ScopeC4GraphCanvas({
         style={{ background: 'transparent', width: '100%', height: '100%' }}
       >
         <Background gap={22} size={1} color="rgba(255,255,255,0.04)" />
-        <Controls
-          showInteractive={false}
+        <CanvasControls
           position="bottom-right"
           onFitView={() => fitGraphToHost()}
         />

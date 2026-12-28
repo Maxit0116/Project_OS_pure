@@ -1,14 +1,11 @@
+import { SkillIcon, ScopeIcon, McpIcon, AssetIcon } from '../ui/iconRegistry'
 import {
   Bookmark,
   Bot,
-  Boxes,
   Folder,
-  Layers,
   Link2,
   Plus,
-  Plug,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react'
 import GithubIcon from '../ui/GithubIcon'
@@ -1026,7 +1023,7 @@ export default function SpatialComposeHub({
                       title={strings.repoLocate}
                       onClick={() => setBranchLocatorOpen((open) => !open)}
                     >
-                      <Search size={13} strokeWidth={2} aria-hidden />
+                      <Search size={14} strokeWidth={1.75} aria-hidden />
                     </button>
                   ) : null}
                   {dataSource?.listRepoCandidates || dataSource?.getGitStatus ? (
@@ -1037,7 +1034,7 @@ export default function SpatialComposeHub({
                       title={strings.repo}
                       onClick={() => void openRepoPicker()}
                     >
-                      <Plus size={13} strokeWidth={2} aria-hidden />
+                      <Plus size={14} strokeWidth={1.75} aria-hidden />
                     </button>
                   ) : null}
                 </div>
@@ -1077,7 +1074,7 @@ export default function SpatialComposeHub({
               side={rectById.get('scope')!.side}
               title={strings.scope}
               tone="folder"
-              icon={Layers}
+              icon={ScopeIcon}
               delayMs={50}
               reducedMotion={reducedMotion}
               rect={rectById.get('scope')!}
@@ -1098,7 +1095,7 @@ export default function SpatialComposeHub({
                       else void openFoldersPicker(folderPath || '')
                     }}
                   >
-                    <Plus size={13} strokeWidth={2} aria-hidden />
+                    <Plus size={14} strokeWidth={1.75} aria-hidden />
                   </button>
                 ) : null
               }
@@ -1143,9 +1140,9 @@ export default function SpatialComposeHub({
                     >
                       <span className={styles.rowIcon}>
                         {scope.kind === 'folder' ? (
-                          <Folder size={12} strokeWidth={2} aria-hidden />
+                          <Folder size={12} strokeWidth={1.75} aria-hidden />
                         ) : (
-                          <Layers size={12} strokeWidth={2} aria-hidden />
+                          <ScopeIcon size={12} strokeWidth={1.75} aria-hidden />
                         )}
                       </span>
                       <span className={styles.rowLabel}>
@@ -1164,7 +1161,7 @@ export default function SpatialComposeHub({
               side={rectById.get('mcp')!.side}
               title={strings.mcp}
               tone="mcp"
-              icon={Plug}
+              icon={McpIcon}
               delayMs={100}
               reducedMotion={reducedMotion}
               rect={rectById.get('mcp')!}
@@ -1180,7 +1177,7 @@ export default function SpatialComposeHub({
                   title={strings.mcpAdd}
                   onClick={() => void openMcpPicker()}
                 >
-                  <Plus size={13} strokeWidth={2} aria-hidden />
+                  <Plus size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               }
             >
@@ -1221,7 +1218,7 @@ export default function SpatialComposeHub({
                         }
                       >
                         <span className={styles.rowIcon}>
-                          <Plug size={12} strokeWidth={2} aria-hidden />
+                          <McpIcon size={12} strokeWidth={1.75} aria-hidden />
                         </span>
                         <span className={styles.rowLabel}>
                           {server?.name ?? serverId}
@@ -1244,7 +1241,7 @@ export default function SpatialComposeHub({
               side={rectById.get('skills')!.side}
               title={strings.skills}
               tone="skill"
-              icon={Sparkles}
+              icon={SkillIcon}
               delayMs={150}
               reducedMotion={reducedMotion}
               rect={rectById.get('skills')!}
@@ -1260,7 +1257,7 @@ export default function SpatialComposeHub({
                   title={strings.skillsAdd}
                   onClick={() => void openSkillsPicker()}
                 >
-                  <Plus size={13} strokeWidth={2} aria-hidden />
+                  <Plus size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               }
             >
@@ -1300,7 +1297,7 @@ export default function SpatialComposeHub({
                         }
                       >
                         <span className={styles.rowIcon}>
-                          <Sparkles size={12} strokeWidth={2} aria-hidden />
+                          <SkillIcon size={12} strokeWidth={1.75} aria-hidden />
                         </span>
                         <span className={styles.rowLabel}>
                           {skill?.name ?? skillId}
@@ -1318,7 +1315,7 @@ export default function SpatialComposeHub({
               side={rectById.get('assets')!.side}
               title={strings.assets}
               tone="asset"
-              icon={Boxes}
+              icon={AssetIcon}
               delayMs={200}
               reducedMotion={reducedMotion}
               rect={rectById.get('assets')!}
@@ -1334,7 +1331,7 @@ export default function SpatialComposeHub({
                   title={strings.assetsAdd}
                   onClick={() => void openAssetsPicker()}
                 >
-                  <Plus size={13} strokeWidth={2} aria-hidden />
+                  <Plus size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               }
             >
@@ -1376,7 +1373,7 @@ export default function SpatialComposeHub({
                         }
                       >
                         <span className={styles.rowIcon}>
-                          <Boxes size={12} strokeWidth={2} aria-hidden />
+                          <AssetIcon size={12} strokeWidth={1.75} aria-hidden />
                         </span>
                         <span className={styles.rowLabel}>
                           {pack?.name ?? packId}
@@ -1410,7 +1407,7 @@ export default function SpatialComposeHub({
                   title={strings.referencesAddPanel}
                   onClick={() => setReferencePanelOpen((open) => !open)}
                 >
-                  <Plus size={13} strokeWidth={2} aria-hidden />
+                  <Plus size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               }
             >
@@ -1518,7 +1515,7 @@ export default function SpatialComposeHub({
                       })
                     }
                   >
-                    <X size={12} strokeWidth={2} aria-hidden />
+                    <X size={12} strokeWidth={1.75} aria-hidden />
                   </button>
                 }
                 footer={
@@ -1638,7 +1635,7 @@ export default function SpatialComposeHub({
                   })
                 }
               >
-                <Plus size={13} strokeWidth={2} aria-hidden />
+                <Plus size={14} strokeWidth={1.75} aria-hidden />
                 {strings.subagentAdd}
               </button>
             </SatelliteCard>
@@ -1665,7 +1662,7 @@ export default function SpatialComposeHub({
                   title="Refresh research"
                   onClick={() => void refreshResearchLines()}
                 >
-                  <Plus size={13} strokeWidth={2} aria-hidden />
+                  <Plus size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               }
             >
@@ -1676,7 +1673,7 @@ export default function SpatialComposeHub({
                   {researchLines.slice(0, 4).map((line) => (
                     <div key={line} className={styles.rowItem}>
                       <span className={styles.rowIcon}>
-                        <Bookmark size={12} strokeWidth={2} aria-hidden />
+                        <Bookmark size={12} strokeWidth={1.75} aria-hidden />
                       </span>
                       <span className={styles.rowLabel}>{line}</span>
                     </div>

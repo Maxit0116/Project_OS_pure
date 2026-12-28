@@ -181,7 +181,7 @@ export default function CaptureCardContextMenu({
                   {ts('spatialCaptures.mergeIntoFolder')}
                 </span>
                 <ChevronRight
-                  size={13}
+                  size={14}
                   aria-hidden
                   className={`${styles.chevron} ${expanded === 'merge' ? styles.chevronOpen : ''}`}
                 />
@@ -249,7 +249,7 @@ export default function CaptureCardContextMenu({
                   {ts('spatialCaptures.moveToFolder')}
                 </span>
                 <ChevronRight
-                  size={13}
+                  size={14}
                   aria-hidden
                   className={`${styles.chevron} ${expanded === 'move' ? styles.chevronOpen : ''}`}
                 />

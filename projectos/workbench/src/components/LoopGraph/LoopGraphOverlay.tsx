@@ -49,12 +49,12 @@ import {
 import {
   ArrowLeft,
   Crown,
-  LayoutTemplate,
   Link2,
   Play,
   Plus,
   Share2,
   Sparkles,
+  AlignStartVertical,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -3674,7 +3674,7 @@ export default function LoopGraphOverlay() {
                               title={node.title || visual.shortLabel}
                               aria-hidden
                             >
-                              <ConfigIcon size={18} strokeWidth={1.75} />
+                              <ConfigIcon size={20} strokeWidth={1.75} />
                             </span>
                           ) : visual.integrationId && visual.integrationIconKey ? (
                             <LoopSaaSNodeCard
@@ -3718,7 +3718,7 @@ export default function LoopGraphOverlay() {
                                   title={visual.shortLabel}
                                   aria-hidden
                                 >
-                                  <NodeIcon size={15} strokeWidth={1.75} />
+                                  <NodeIcon size={16} strokeWidth={1.75} />
                                 </span>
                                 <span className={styles.nodeTitle}>
                                   {node.title || visual.shortLabel}
@@ -3804,7 +3804,7 @@ export default function LoopGraphOverlay() {
                                     className={styles.nodeWorkGroupSupervisorBadge}
                                     title={ts('chat.loopGraph.workGroup.supervisorHint')}
                                   >
-                                    <Crown size={11} strokeWidth={1.75} aria-hidden />
+                                    <Crown size={12} strokeWidth={1.75} aria-hidden />
                                     <span>
                                       {ts('chat.loopGraph.workGroup.supervisor')}
                                     </span>
@@ -3868,7 +3868,7 @@ export default function LoopGraphOverlay() {
                                   title={visual.shortLabel}
                                   aria-hidden
                                 >
-                                  <NodeIcon size={15} strokeWidth={1.75} />
+                                  <NodeIcon size={16} strokeWidth={1.75} />
                                 </span>
                                 <span className={styles.nodeTitle}>
                                   {node.title || visual.shortLabel}
@@ -4279,7 +4279,7 @@ export default function LoopGraphOverlay() {
                       title={ts('chat.loopGraph.layoutSemantically')}
                       aria-label={ts('chat.loopGraph.layoutSemantically')}
                     >
-                      <LayoutTemplate size={14} aria-hidden />
+                      <AlignStartVertical size={14} aria-hidden />
                     </button>
                     <button
                       type="button"

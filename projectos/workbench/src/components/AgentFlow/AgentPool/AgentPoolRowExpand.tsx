@@ -46,7 +46,7 @@ export default function AgentPoolRowExpand({ task, currentAction, historySlot }:
         <span key={`e-${kpi.errorCount}`} className={styles.kpiValue}>
           {kpi.errorCount > 0 ? (
             <span className={styles.kpiError}>
-              <CircleAlert size={11} aria-hidden />
+              <CircleAlert size={12} aria-hidden />
               {kpi.errorCount}
             </span>
           ) : (

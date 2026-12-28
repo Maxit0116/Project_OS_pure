@@ -247,7 +247,7 @@ export default function LoopConfigAssetPicker({
                     title={ts('chat.loopGraph.wiringPickerConnected')}
                     aria-label={ts('chat.loopGraph.wiringPickerConnected')}
                   >
-                    <Check size={14} strokeWidth={2.25} aria-hidden />
+                    <Check size={14} strokeWidth={1.75} aria-hidden />
                   </span>
                 ) : null}
               </button>

@@ -272,14 +272,14 @@ export default function StencilLibrary({
             aria-label={strings.close}
             onClick={handleDismiss}
           >
-            <X size={14} strokeWidth={2} aria-hidden />
+            <X size={14} strokeWidth={1.75} aria-hidden />
           </button>
         </header>
 
         <div className={styles.searchRow}>
           <Search
             size={14}
-            strokeWidth={2}
+            strokeWidth={1.75}
             className={styles.searchIcon}
             aria-hidden
           />
@@ -374,7 +374,7 @@ export default function StencilLibrary({
                     onExportStencil(previewItem.id)
                   }}
                 >
-                  <Share2 size={14} strokeWidth={2} aria-hidden />
+                  <Share2 size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               ) : null}
             </div>

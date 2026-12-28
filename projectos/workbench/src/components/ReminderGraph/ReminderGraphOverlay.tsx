@@ -1,5 +1,6 @@
+import { ReminderGraphIcon } from '../ui/customIcons'
 import { useEffect } from 'react'
-import { Bell, CalendarClock, KanbanSquare, RefreshCw, X } from 'lucide-react'
+import { Bell, KanbanSquare, RefreshCw, X } from 'lucide-react'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
@@ -209,7 +210,7 @@ export default function ReminderGraphOverlay() {
             </div>
           </div>
           <GraphOverlayHeaderTitle label={ts('chat.reminderGraph.title')}>
-            <CalendarClock size={16} aria-hidden />
+            <ReminderGraphIcon size={16} aria-hidden />
             <h2 className={styles.title}>{ts('chat.reminderGraph.title')}</h2>
             {page === 'timeline' ? (
               <span className={styles.statusChip}>{statusLabelText}</span>

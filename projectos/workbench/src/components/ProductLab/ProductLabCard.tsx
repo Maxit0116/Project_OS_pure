@@ -1,9 +1,9 @@
+import { FunctionMapIcon } from '../ui/customIcons'
 import { useMemo, useState } from 'react'
 import {
   Bug,
   CheckCircle2,
   FlaskConical,
-  Map as MapIcon,
   MonitorSmartphone,
   PanelRight,
   PanelRightClose,
@@ -258,7 +258,7 @@ export default function ProductLabCard() {
                           onClick={() => showFindingOnMap(finding.id)}
                           title={ts('productLab.showOnMap')}
                         >
-                          <MapIcon size={14} />
+                          <FunctionMapIcon size={14} />
                         </button>
                       ) : null}
                       {showHandoff ? (

@@ -207,7 +207,7 @@ export default function ComposerControlBar({
             onClick={() => onRoute?.()}
           >
             <span className={styles.chipMode}>
-              <Route size={14} strokeWidth={2.25} className={styles.routeChipIcon} aria-hidden />
+              <Route size={14} strokeWidth={1.75} className={styles.routeChipIcon} aria-hidden />
               <span className={styles.routeChipLabel}>
                 {routeBusy ? ts('chat.sessionRoute.matching') : ts('chat.sessionRoute.button')}
               </span>

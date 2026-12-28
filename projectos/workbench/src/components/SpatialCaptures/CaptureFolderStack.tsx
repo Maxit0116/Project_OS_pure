@@ -12,8 +12,8 @@ import {
   ChevronUp,
   Folder,
   FolderOpen,
-  Layers,
   MoreHorizontal,
+  Images,
 } from 'lucide-react'
 import type {
   SpatialCaptureFolder,
@@ -280,7 +280,7 @@ export default function CaptureFolderStack({
       >
         <div className={styles.trayHeader} onContextMenu={onContextMenu}>
           <div className={styles.trayHeaderLeft}>
-            <FolderOpen size={15} className={styles.trayIcon} aria-hidden />
+            <FolderOpen size={16} className={styles.trayIcon} aria-hidden />
             <h3
               className={styles.trayTitle}
               onDoubleClick={onRenameFolder}
@@ -304,7 +304,7 @@ export default function CaptureFolderStack({
               onClick={onOpenFolder}
             >
               <span>{ts('spatialCaptures.stackOpenView')}</span>
-              <ArrowUpRight size={13} aria-hidden />
+              <ArrowUpRight size={14} aria-hidden />
             </button>
             <button
               type="button"
@@ -313,7 +313,7 @@ export default function CaptureFolderStack({
               disabled={animating}
               onClick={onToggleExpand}
             >
-              <ChevronUp size={13} aria-hidden />
+              <ChevronUp size={14} aria-hidden />
               <span>{ts('spatialCaptures.stackCollapse')}</span>
             </button>
             <button
@@ -348,7 +348,7 @@ export default function CaptureFolderStack({
               className={styles.overflowCard}
               onClick={onOpenFolder}
             >
-              <Layers size={18} strokeWidth={1.6} aria-hidden />
+              <Images size={20} strokeWidth={1.75} aria-hidden />
               <span className={styles.overflowLabel}>
                 {ts('spatialCaptures.stackViewAll').replace(
                   '{count}',
@@ -395,10 +395,10 @@ export default function CaptureFolderStack({
               }}
             >
               <span className={styles.emptyCover} aria-hidden>
-                <Folder size={28} strokeWidth={1.5} />
+                <Folder size={28} strokeWidth={1.75} />
               </span>
               <span className={styles.stackBadge}>
-                <Layers size={11} aria-hidden />
+                <Images size={12} aria-hidden />
                 0
               </span>
             </button>
@@ -482,7 +482,7 @@ export default function CaptureFolderStack({
                       ) : null}
 
                       <span className={styles.stackBadge}>
-                        <Layers size={11} aria-hidden />
+                        <Images size={12} aria-hidden />
                         {members.length}
                       </span>
 

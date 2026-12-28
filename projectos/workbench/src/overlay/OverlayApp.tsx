@@ -2645,7 +2645,7 @@ export function OverlayApp() {
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => void requestExit()}
         >
-          <X size={14} strokeWidth={2.25} aria-hidden />
+          <X size={14} strokeWidth={1.75} aria-hidden />
           <span>Exit</span>
         </button>
       ) : null}
@@ -2668,7 +2668,7 @@ export function OverlayApp() {
             setLibraryOpen(true)
           }}
         >
-          <LayoutTemplate size={14} strokeWidth={2} aria-hidden />
+          <LayoutTemplate size={14} strokeWidth={1.75} aria-hidden />
           <span>{STENCIL_UI_STRINGS_EN.open}</span>
         </button>
       ) : null}
@@ -2995,7 +2995,7 @@ export function OverlayApp() {
                 title="Remove arrow"
                 onClick={() => deleteArrow(region.id, arrow.id)}
               >
-                <X size={14} strokeWidth={2} aria-hidden />
+                <X size={14} strokeWidth={1.75} aria-hidden />
               </button>
             </div>
 
@@ -3257,7 +3257,7 @@ export function OverlayApp() {
                       title="Submit (⌘↵)"
                       onClick={() => void onSubmitArrow(region.id, arrow.id)}
                     >
-                      <Send size={14} strokeWidth={2.25} aria-hidden />
+                      <Send size={14} strokeWidth={1.75} aria-hidden />
                     </button>
                   </div>
                 </div>
@@ -3428,7 +3428,7 @@ function RegionView({
             aria-label="Draw"
             onClick={() => onSetTool(region.tool === 'draw' ? 'arrow' : 'draw')}
           >
-            <Pencil size={12} strokeWidth={2} aria-hidden />
+            <Pencil size={12} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -3437,7 +3437,7 @@ function RegionView({
             aria-label="Clear drawings"
             onClick={onClearDraw}
           >
-            <Eraser size={12} strokeWidth={2} aria-hidden />
+            <Eraser size={12} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -3446,7 +3446,7 @@ function RegionView({
             aria-label="Delete region"
             onClick={onDelete}
           >
-            <Trash2 size={12} strokeWidth={2} aria-hidden />
+            <Trash2 size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       ) : null}

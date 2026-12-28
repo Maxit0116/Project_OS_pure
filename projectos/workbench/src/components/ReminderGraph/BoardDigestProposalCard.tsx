@@ -55,9 +55,9 @@ export default function BoardDigestProposalCard({ proposalId }: Props) {
   if (proposal.status !== 'pending') {
     const icon =
       proposal.status === 'published' ? (
-        <CheckCircle2 size={13} strokeWidth={1.75} aria-hidden />
+        <CheckCircle2 size={14} strokeWidth={1.75} aria-hidden />
       ) : (
-        <XCircle size={13} strokeWidth={1.75} aria-hidden />
+        <XCircle size={14} strokeWidth={1.75} aria-hidden />
       )
     const label =
       proposal.status === 'published'
@@ -123,7 +123,7 @@ export default function BoardDigestProposalCard({ proposalId }: Props) {
     <div className={styles.card} data-board-proposal-status="pending">
       <div className={styles.header}>
         <span className={styles.headerTitle}>
-          <Sparkles size={13} strokeWidth={1.75} aria-hidden />
+          <Sparkles size={14} strokeWidth={1.75} aria-hidden />
           {ts('teamBoard.proposal.title', { count: String(proposal.candidates.length) })}
         </span>
         <span className={styles.headerMeta}>
@@ -197,13 +197,13 @@ export default function BoardDigestProposalCard({ proposalId }: Props) {
                         aria-label={ts('teamBoard.action.edit')}
                         onClick={() => startEdit(cand)}
                       >
-                        <Pencil size={11} strokeWidth={1.75} aria-hidden />
+                        <Pencil size={12} strokeWidth={1.75} aria-hidden />
                       </button>
                     </div>
                     {cand.summary ? <p className={styles.rowSummary}>{cand.summary}</p> : null}
                     {cand.mergeTargetCardId ? (
                       <div className={styles.mergeHint}>
-                        <GitMerge size={11} strokeWidth={1.75} aria-hidden />
+                        <GitMerge size={12} strokeWidth={1.75} aria-hidden />
                         <span>
                           {ts('teamBoard.proposal.mergeInto', {
                             title: cand.mergeTargetTitle ?? cand.mergeTargetCardId,
@@ -231,9 +231,9 @@ export default function BoardDigestProposalCard({ proposalId }: Props) {
                           onClick={() => toggleExcerpt(cand.id)}
                         >
                           {excerptOpen ? (
-                            <ChevronDown size={11} aria-hidden />
+                            <ChevronDown size={12} aria-hidden />
                           ) : (
-                            <ChevronRight size={11} aria-hidden />
+                            <ChevronRight size={12} aria-hidden />
                           )}
                           {ts('teamBoard.proposal.toggleExcerpt')}
                         </button>
