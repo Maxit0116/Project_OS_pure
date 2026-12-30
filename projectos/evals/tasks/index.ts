@@ -797,11 +797,12 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     category: "bugfix",
     suites: ["realworld"],
     prompt:
-      "Fix the WAL KV store in src/wal.ts, src/store.ts, and src/compact.ts. recover() must drop a " +
-      "torn trailing line; transactions must only apply on commit; compact() must rewrite the log " +
+      "Fix the WAL KV store in src/store.ts and src/compact.ts (src/wal.ts helpers are fine). " +
+      "recover() must drop/truncate a torn trailing line; delete must append+apply; transactions " +
+      "must only apply on commit (rollback discards staged ops); compact() must rewrite the log " +
       "to the current snapshot without losing keys. Grading is behavioral only.",
     grading: {
-      mustTouchPaths: ["src/wal.ts", "src/store.ts", "src/compact.ts"],
+      mustTouchPaths: ["src/store.ts", "src/compact.ts"],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 18,
     },
