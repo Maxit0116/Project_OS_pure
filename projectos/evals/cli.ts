@@ -86,6 +86,7 @@ function parseArgs(argv: string[]): {
   envFile: string | null;
   concurrency: number | null;
   maxTokens: number | null;
+  maxRunTokens: number | null;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -101,6 +102,7 @@ function parseArgs(argv: string[]): {
   let envFile: string | null = null;
   let concurrency: number | null = null;
   let maxTokens: number | null = null;
+  let maxRunTokens: number | null = null;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -147,6 +149,8 @@ function parseArgs(argv: string[]): {
       concurrency = readInt("--concurrency", argv[++i]);
     } else if (arg === "--max-tokens") {
       maxTokens = readInt("--max-tokens", argv[++i]);
+    } else if (arg === "--max-run-tokens") {
+      maxRunTokens = readInt("--max-run-tokens", argv[++i]);
     } else if (arg === "--compare") {
       compare = true;
       const next = argv[i + 1];
@@ -248,6 +252,7 @@ function parseArgs(argv: string[]): {
     envFile,
     concurrency,
     maxTokens,
+    maxRunTokens,
   };
 }
 
@@ -282,7 +287,10 @@ Options:
                          existing process.env entries
   --concurrency N        Max parallel coding tasks (default 1; deepseek
                          defaults to 2 when unset)
-  --max-tokens N         Per-turn max completion tokens for live LLM runners
+  --max-tokens N         Per-response max completion tokens for live LLM
+                         runners (does NOT cap the cumulative run budget)
+  --max-run-tokens N     Cumulative input+output token budget for a whole
+                         AgentToolLoop run (default 150000 for deepseek)
   --compare [LIST]       Run multiple runners and write scorecard diffs.
                          LIST is optional comma-separated runner ids;
                          default compare set is mock,tool-loop,claude-code,codex.
@@ -310,6 +318,7 @@ Examples:
   npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
   npx tsx evals/cli.ts --runner tool-loop --gate-baseline ./baselines/mock.json --gate
   npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2 --max-tokens 2048
+  npx tsx evals/cli.ts --runner deepseek --max-tokens 4096 --max-run-tokens 200000
   DEEPSEEK_API_KEY=… npx tsx evals/cli.ts --runner deepseek --task bugfix-typo-constant
 
 Available suites: ${EVAL_SUITE_IDS.join(", ")}
@@ -446,6 +455,9 @@ async function main(): Promise<void> {
               deepseek: {
                 ...(args.model ? { model: args.model } : {}),
                 ...(args.maxTokens ? { maxOutputTokens: args.maxTokens } : {}),
+                ...(args.maxRunTokens
+                  ? { maxRunTokens: args.maxRunTokens }
+                  : {}),
               },
             }
           : {}),

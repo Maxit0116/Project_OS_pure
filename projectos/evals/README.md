@@ -43,7 +43,9 @@ npx tsx evals/cli.ts --runner codex --task bugfix-typo-constant
 
 # Live DeepSeek / OpenAI-compatible (requires DEEPSEEK_API_KEY; skips gracefully if unset)
 export DEEPSEEK_API_KEY=…   # or --env-file ./path/to/.env.local (not checked in)
+# --max-tokens = per-completion limit; --max-run-tokens = cumulative run budget (default 150000)
 npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2 --max-tokens 2048
+npx tsx evals/cli.ts --runner deepseek --max-tokens 4096 --max-run-tokens 200000
 npx tsx evals/cli.ts --runner deepseek --model deepseek-chat --task bugfix-typo-constant
 
 # Compare mock vs Path A and fail CI on regressions

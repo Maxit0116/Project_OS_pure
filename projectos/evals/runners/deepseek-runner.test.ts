@@ -3,15 +3,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getEvalTask } from "../tasks/index.js";
 import { materializeFixture } from "../fixtures.js";
 import { runEvalSuite } from "../runner.js";
+import { applyExpectedOverlay } from "../fixtures.js";
+import { gradeTask } from "../grader.js";
+import { runWithTimeout } from "../runner.js";
 import {
   createDeepSeekEvalRunner,
+  DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
 } from "./deepseek-runner.js";
 import {
+  countSystemMessages,
   createOpenAiCompatibleToolLoopModel,
   MissingApiKeyError,
   openAiChatCompletionsUrl,
   redactSecrets,
   resolveDeepSeekConfig,
+  toOpenAiMessages,
   DEFAULT_DEEPSEEK_BASE_URL,
   DEFAULT_DEEPSEEK_MODEL,
 } from "./openai-compatible-model.js";
@@ -19,9 +25,40 @@ import { normalizeRunnerAlias, createEvalRunnerByAlias } from "./resolve-runner.
 import type {
   AgentModelTurnRequest,
   AgentToolLoopModel,
+  AgentToolLoopOptions,
+  AgentToolLoopResult,
 } from "../../services/agent-tool-loop/index.js";
+import * as agentToolLoop from "../../services/agent-tool-loop/index.js";
 
 const disposers: Array<() => void> = [];
+
+function stubLoopResult(
+  options: AgentToolLoopOptions,
+  overrides: Partial<AgentToolLoopResult> &
+    Pick<AgentToolLoopResult, "status" | "stopReason">,
+): AgentToolLoopResult {
+  return {
+    runId: options.runId,
+    projectId: options.projectId,
+    workspaceRoot: options.workspaceRoot,
+    finalOutput: overrides.finalOutput ?? "done",
+    turns: overrides.turns ?? [],
+    events: overrides.events ?? [],
+    fileDiffs: overrides.fileDiffs ?? [],
+    verifications: overrides.verifications ?? [],
+    usage: overrides.usage ?? {
+      inputTokens: 0,
+      outputTokens: 0,
+      toolCalls: 0,
+    },
+    startedAt: overrides.startedAt ?? new Date().toISOString(),
+    completedAt: overrides.completedAt ?? new Date().toISOString(),
+    durationMs: overrides.durationMs ?? 1,
+    status: overrides.status,
+    stopReason: overrides.stopReason,
+    ...(overrides.error ? { error: overrides.error } : {}),
+  };
+}
 
 afterEach(() => {
   while (disposers.length > 0) {
@@ -147,6 +184,65 @@ describe("createOpenAiCompatibleToolLoopModel", () => {
     };
     expect(body.tools).toHaveLength(1);
     expect(body.messages[0]).toMatchObject({ role: "system", content: "sys" });
+    expect(countSystemMessages(body.messages as Array<Record<string, unknown>>)).toBe(
+      1,
+    );
+  });
+
+  it("sends exactly ONE system message when AgentToolLoop already included system in messages", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        choices: [
+          {
+            message: { content: "done" },
+            finish_reason: "stop",
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 2 },
+      }),
+    );
+    const model = createOpenAiCompatibleToolLoopModel({
+      apiKey: "sk-test",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+
+    const systemPrompt =
+      "You are a careful coding agent. Use tools to inspect and edit files.";
+    await model.completeTurn({
+      turn: 1,
+      systemPrompt,
+      userPrompt: "fix the bug",
+      // Mirrors AgentToolLoop: system is already the first transcript message.
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: "fix the bug" },
+      ],
+      tools: [],
+    });
+
+    const init = (fetchImpl.mock.calls[0] as [unknown, RequestInit] | undefined)?.[1];
+    const body = JSON.parse(String(init?.body)) as {
+      messages: Array<Record<string, unknown>>;
+      max_tokens: number;
+    };
+    expect(countSystemMessages(body.messages)).toBe(1);
+    expect(body.messages[0]).toEqual({ role: "system", content: systemPrompt });
+    expect(
+      body.messages.filter((m) => m.role === "system" && m.content === systemPrompt),
+    ).toHaveLength(1);
+  });
+
+  it("still prepends systemPrompt when messages have no system role", async () => {
+    const messages = toOpenAiMessages({
+      turn: 1,
+      systemPrompt: "solo system",
+      userPrompt: "hi",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [],
+    });
+    expect(countSystemMessages(messages)).toBe(1);
+    expect(messages[0]).toEqual({ role: "system", content: "solo system" });
   });
 
   it("retries on HTTP 429 then succeeds", async () => {
@@ -302,4 +398,245 @@ describe("createDeepSeekEvalRunner", () => {
     expect(traces[0]?.toolCalls.some((c) => c.name === "read_file")).toBe(true);
     expect(report.tasks[0]?.telemetry?.toolCalls).toBeGreaterThan(0);
   });
+
+  it("decouples per-completion maxOutputTokens from cumulative maxRunTokens budget", async () => {
+    const seenBudgets: Array<{ maxTokens?: number }> = [];
+    const spy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options) => {
+        seenBudgets.push({ maxTokens: options.budget?.maxTokens });
+        return stubLoopResult(options, {
+          status: "completed",
+          stopReason: "completed",
+          usage: { inputTokens: 1, outputTokens: 1, toolCalls: 0 },
+        });
+      });
+
+    try {
+      const runner = createDeepSeekEvalRunner({
+        maxOutputTokens: 2048, // previously wrongly became maxTokens=16384
+        modelOverride: {
+          async completeTurn() {
+            return { output: "done", finishReason: "stop" };
+          },
+        },
+      });
+      const { workspaceDir, dispose } = materializeFixture("bugfix-typo-constant");
+      disposers.push(dispose);
+      await runner.runTask({
+        task: getEvalTask("bugfix-typo-constant"),
+        workspaceDir,
+      });
+      expect(seenBudgets).toHaveLength(1);
+      expect(seenBudgets[0]?.maxTokens).toBe(DEFAULT_DEEPSEEK_MAX_RUN_TOKENS);
+      expect(seenBudgets[0]?.maxTokens).not.toBe(2048 * 8);
+      expect(seenBudgets[0]?.maxTokens).toBeGreaterThanOrEqual(120_000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("honours explicit maxRunTokens independently of maxOutputTokens", async () => {
+    const seenBudgets: number[] = [];
+    const spy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options) => {
+        seenBudgets.push(options.budget?.maxTokens ?? -1);
+        return stubLoopResult(options, {
+          status: "completed",
+          stopReason: "completed",
+        });
+      });
+    try {
+      const runner = createDeepSeekEvalRunner({
+        maxOutputTokens: 2048,
+        maxRunTokens: 175_000,
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+      const { workspaceDir, dispose } = materializeFixture("bugfix-typo-constant");
+      disposers.push(dispose);
+      await runner.runTask({
+        task: getEvalTask("bugfix-typo-constant"),
+        workspaceDir,
+      });
+      expect(seenBudgets).toEqual([175_000]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("treats max_turns as non-fatal stopReason and still grades a passing workspace", async () => {
+    const spy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options) => {
+        applyExpectedOverlay(options.workspaceRoot, "bugfix-typo-constant");
+        return stubLoopResult(options, {
+          status: "budget_exhausted",
+          stopReason: "max_turns",
+          finalOutput: "stopped at max turns",
+          turns: [
+            {
+              turn: 1,
+              startedAt: new Date().toISOString(),
+              completedAt: new Date().toISOString(),
+              latencyMs: 1,
+              assistantOutput: "edited",
+              toolCalls: [
+                {
+                  callId: "c1",
+                  toolName: "edit_patch",
+                  ok: true,
+                  content: "ok",
+                  durationMs: 1,
+                  data: { path: "src/greet.js" },
+                },
+              ],
+              fileDiffs: [],
+              verifications: [],
+            },
+          ],
+          usage: { inputTokens: 10, outputTokens: 5, toolCalls: 1 },
+        });
+      });
+
+    try {
+      const task = getEvalTask("bugfix-typo-constant");
+      const { workspaceDir, dispose } = materializeFixture("bugfix-typo-constant");
+      disposers.push(dispose);
+      const runner = createDeepSeekEvalRunner({
+        modelOverride: {
+          async completeTurn() {
+            return { output: "x", finishReason: "stop" };
+          },
+        },
+      });
+      const trace = await runner.runTask({ task, workspaceDir });
+      expect(trace.error).toBeUndefined();
+      expect(trace.stopReason).toBe("max_turns");
+      expect(trace.timedOut).toBeUndefined();
+
+      const grade = gradeTask({ task, workspaceDir, trace });
+      expect(grade.passed).toBe(true);
+      expect(grade.failureTaxonomy).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("continues multi-turn follow-ups after a soft max_turns stop on prompt 1", async () => {
+    const promptsSeen: string[] = [];
+    let call = 0;
+    const spy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options) => {
+        call += 1;
+        promptsSeen.push(options.userPrompt);
+        applyExpectedOverlay(
+          options.workspaceRoot,
+          "multiturn-rename-then-extend",
+        );
+        return stubLoopResult(options, {
+          status: call === 1 ? "budget_exhausted" : "completed",
+          stopReason: call === 1 ? "max_turns" : "completed",
+          finalOutput: call === 1 ? "hit max turns" : "follow-up done",
+          turns: [
+            {
+              turn: 1,
+              startedAt: new Date().toISOString(),
+              completedAt: new Date().toISOString(),
+              latencyMs: 1,
+              assistantOutput: "ok",
+              toolCalls: [],
+              fileDiffs: [],
+              verifications: [],
+            },
+          ],
+          usage: { inputTokens: 2, outputTokens: 2, toolCalls: 0 },
+        });
+      });
+
+    try {
+      const task = getEvalTask("multiturn-rename-then-extend");
+      expect(task.followUps?.length).toBeGreaterThan(0);
+      const { workspaceDir, dispose } = materializeFixture(
+        "multiturn-rename-then-extend",
+      );
+      disposers.push(dispose);
+      const runner = createDeepSeekEvalRunner({
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+      const trace = await runner.runTask({ task, workspaceDir });
+      expect(promptsSeen).toHaveLength(2);
+      expect(promptsSeen[0]).toBe(task.prompt);
+      expect(promptsSeen[1]).toBe(task.followUps![0]);
+      expect(trace.error).toBeUndefined();
+      expect(trace.stopReason).toBe("completed");
+      expect(trace.turns).toBeGreaterThanOrEqual(2);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("aborts AgentToolLoop on task timeout and preserves partial trajectory", async () => {
+    let observedSignal: AbortSignal | undefined;
+    const runner = {
+      id: "partial-timeout",
+      async runTask(ctx: {
+        task: { id: string };
+        signal?: AbortSignal;
+      }) {
+        observedSignal = ctx.signal;
+        // Simulate a hang that still records tools before noticing abort.
+        await new Promise<void>((resolve) => {
+          const check = (): void => {
+            if (ctx.signal?.aborted) resolve();
+            else setTimeout(check, 5);
+          };
+          check();
+        });
+        return {
+          taskId: ctx.task.id,
+          turns: 2,
+          durationMs: 40,
+          toolCalls: [
+            { name: "read_file", ok: true, path: "src/greet.js" },
+            { name: "edit_patch", ok: true, path: "src/greet.js" },
+          ],
+          filesWritten: ["src/greet.js"],
+          stopReason: "aborted",
+          error: "Aborted",
+          telemetry: { inputTokens: 9, outputTokens: 3, toolCalls: 2 },
+        };
+      },
+    };
+
+    const trace = await runWithTimeout({
+      taskId: "bugfix-typo-constant",
+      timeoutMs: 30,
+      abortGraceMs: 500,
+      run: (signal) =>
+        runner.runTask({
+          task: { id: "bugfix-typo-constant" },
+          signal,
+        }),
+    });
+
+    expect(observedSignal).toBeDefined();
+    expect(observedSignal?.aborted).toBe(true);
+    expect(trace.timedOut).toBe(true);
+    expect(trace.toolCalls).toHaveLength(2);
+    expect(trace.filesWritten).toEqual(["src/greet.js"]);
+    expect(trace.turns).toBe(2);
+    expect(trace.telemetry?.inputTokens).toBe(9);
+    expect(trace.error).toMatch(/Exceeded task timeout/i);
+  });
 });
+

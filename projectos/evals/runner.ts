@@ -139,15 +139,17 @@ export async function runEvalSuite(input: {
     const { workspaceDir, dispose } = materializeFixture(fixtureIdOf(task));
     try {
       const timeoutMs = task.timeoutMs ?? 60_000;
-      const trace = await runWithTimeout(
-        input.runner.runTask({
-          task,
-          workspaceDir,
-          ...(input.signal ? { signal: input.signal } : {}),
-        }),
+      const trace = await runWithTimeout({
+        taskId: task.id,
         timeoutMs,
-        task.id,
-      );
+        parentSignal: input.signal,
+        run: (signal) =>
+          input.runner.runTask({
+            task,
+            workspaceDir,
+            signal,
+          }),
+      });
       traces[index] = trace;
       const grade = gradeTask({ task, workspaceDir, trace });
       const trajectoryClassification = classifyTrajectory({
@@ -204,31 +206,125 @@ export async function runEvalSuite(input: {
   return { report, grades, traces };
 }
 
-async function runWithTimeout(
-  promise: Promise<EvalRunTrace>,
-  timeoutMs: number,
-  taskId: string,
-): Promise<EvalRunTrace> {
+const TIMEOUT_ABORT_GRACE_MS = 5_000;
+
+function emptyTimeoutTrace(taskId: string, timeoutMs: number): EvalRunTrace {
+  return {
+    taskId,
+    turns: 0,
+    durationMs: timeoutMs,
+    toolCalls: [],
+    filesWritten: [],
+    timedOut: true,
+    stopReason: "wall_clock",
+    error: `Exceeded task timeout (${timeoutMs} ms)`,
+  };
+}
+
+/**
+ * Run a task with a hard wall-clock timeout.
+ *
+ * On timeout: abort the shared AbortSignal (propagates into AgentToolLoop /
+ * tool executions), wait briefly for a partial trajectory, and always return
+ * whatever was collected so AG-14 can diagnose hangs.
+ */
+export async function runWithTimeout(input: {
+  taskId: string;
+  timeoutMs: number;
+  parentSignal?: AbortSignal;
+  run: (signal: AbortSignal) => Promise<EvalRunTrace>;
+  /** Test seam: override abort settle grace (default 5s). */
+  abortGraceMs?: number;
+}): Promise<EvalRunTrace> {
+  const { taskId, timeoutMs } = input;
+  const abortGraceMs = input.abortGraceMs ?? TIMEOUT_ABORT_GRACE_MS;
+  const controller = new AbortController();
+  const onParentAbort = (): void => {
+    controller.abort(input.parentSignal?.reason ?? "parent aborted");
+  };
+  if (input.parentSignal) {
+    if (input.parentSignal.aborted) {
+      controller.abort(input.parentSignal.reason ?? "parent aborted");
+    } else {
+      input.parentSignal.addEventListener("abort", onParentAbort, {
+        once: true,
+      });
+    }
+  }
+
+  let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const runPromise = input.run(controller.signal);
+
   try {
-    return await Promise.race([
-      promise,
-      new Promise<EvalRunTrace>((resolve) => {
-        timer = setTimeout(() => {
-          resolve({
-            taskId,
-            turns: 0,
-            durationMs: timeoutMs,
-            toolCalls: [],
-            filesWritten: [],
-            timedOut: true,
-            error: `Exceeded task timeout (${timeoutMs} ms)`,
-          });
-        }, timeoutMs);
+    const result = await new Promise<
+      | { kind: "ok"; trace: EvalRunTrace }
+      | { kind: "timeout" }
+      | { kind: "throw"; error: unknown }
+    >((resolve) => {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort(`Exceeded task timeout (${timeoutMs} ms)`);
+        resolve({ kind: "timeout" });
+      }, timeoutMs);
+      runPromise.then(
+        (trace) => {
+          if (timer) clearTimeout(timer);
+          resolve({ kind: "ok", trace });
+        },
+        (error: unknown) => {
+          if (timer) clearTimeout(timer);
+          resolve({ kind: "throw", error });
+        },
+      );
+    });
+
+    if (result.kind === "ok") {
+      if (!timedOut) return result.trace;
+      return {
+        ...result.trace,
+        timedOut: true,
+        stopReason: result.trace.stopReason ?? "wall_clock",
+        error:
+          result.trace.error ??
+          `Exceeded task timeout (${timeoutMs} ms)`,
+        durationMs: Math.max(result.trace.durationMs, timeoutMs),
+      };
+    }
+
+    if (result.kind === "throw" && !timedOut) {
+      throw result.error;
+    }
+
+    // Timeout path: wait for the aborted run to settle so we keep its
+    // partial toolCalls / filesWritten / telemetry instead of dropping them.
+    const partial = await Promise.race([
+      runPromise.then(
+        (trace) => trace,
+        () => null,
+      ),
+      new Promise<null>((resolve) => {
+        setTimeout(() => resolve(null), abortGraceMs);
       }),
     ]);
+
+    if (partial) {
+      return {
+        ...partial,
+        timedOut: true,
+        stopReason: partial.stopReason ?? "wall_clock",
+        error:
+          partial.error && partial.error !== "Aborted"
+            ? partial.error
+            : `Exceeded task timeout (${timeoutMs} ms)`,
+        durationMs: Math.max(partial.durationMs, timeoutMs),
+      };
+    }
+
+    return emptyTimeoutTrace(taskId, timeoutMs);
   } finally {
     if (timer) clearTimeout(timer);
+    input.parentSignal?.removeEventListener("abort", onParentAbort);
   }
 }
 

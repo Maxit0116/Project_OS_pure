@@ -260,6 +260,26 @@ describe("grader", () => {
     });
     expect(timed.failureTaxonomy).toBe("timeout_or_hang");
   });
+
+  it("does not fail a passing workspace solely for soft max_turns / token_budget stops", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+
+    for (const stopReason of ["max_turns", "token_budget"] as const) {
+      const grade = gradeTask({
+        task,
+        workspaceDir,
+        trace: baseTrace({
+          stopReason,
+          // Legacy traces may have mirrored the soft stop into error.
+          error: stopReason,
+        }),
+      });
+      expect(grade.passed).toBe(true);
+      expect(grade.failureTaxonomy).toBeNull();
+    }
+  });
 });
 
 describe("mock-reference runner + suite", () => {
