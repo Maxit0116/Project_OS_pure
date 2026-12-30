@@ -6,6 +6,7 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 
 - **22 core** isolated mini-repo tasks across **6** categories (bugfix, feature, refactor, self-heal, multi-turn, tool-use) — default CI suite.
 - **3 endurance** multi-file coding tasks (AG-13) via `--suite endurance`.
+- **10 realworld** multi-file TypeScript commit-replay tasks (V7-4) via `--suite realworld`.
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
 - Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `deepseek` (live OpenAI-compatible / DeepSeek).
@@ -31,10 +32,14 @@ npx tsx evals/cli.ts --runner tool-loop --out /tmp/eval-a
 npm run eval:endurance
 npx tsx evals/cli.ts --suite endurance --runner tool-loop
 
+# V7-4 real-world multi-file TypeScript commit-replay suite
+npm run eval:realworld
+npx tsx evals/cli.ts --suite realworld --runner tool-loop
+
 # AG-13 stress harness (checkpoint / watchdog / worktree)
 npm run eval:stress
 
-# Everything (core + endurance + stress)
+# Everything (core + endurance + realworld + stress)
 npm run eval:all
 
 # Path B (requires `claude` / `codex` on PATH)
@@ -58,8 +63,9 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 |---|---|---|
 | `core` | 22 coding tasks | **yes** (`eval:mock`) |
 | `endurance` | 3 long-horizon multi-file coding tasks | no |
+| `realworld` | 10 multi-file TypeScript commit-replay tasks (V7-4) | no |
 | `stress` | 5 deterministic V3/V4 module stress scenarios | no |
-| `all` | core + endurance + stress | no |
+| `all` | core + endurance + realworld + stress | no |
 
 ## Runners
 
@@ -112,7 +118,7 @@ evals/
   runners/            # Path A + Path B EvalAgentRunner implementations
   stress/             # AG-13 fault-injection / watchdog / worktree harness
   tasks/
-    index.ts          # catalog (22 core + 3 endurance)
+    index.ts          # catalog (22 core + 3 endurance + 10 realworld)
     fixtures/<id>/    # starting mini-repos (no network)
     expected/<id>/    # oracle overlays for mock-reference + equals checks
 ```
@@ -138,7 +144,13 @@ Task `grading.maxTurns` is the live-runner turn ceiling (mock / oracle tool-loop
 | Simple bugfix / tool-use | 8–10 |
 | Feature / refactor / self-heal | 10–12 |
 | Multi-file / multi-turn | 12–16 |
+| Realworld (TS commit-replay) | 12–20 (per prompt; follow-ups get a fresh allocation) |
 | Endurance | 24–35 |
+
+### Outcome-first grading (V7-4)
+
+- File-mutation `requiredTools` treat `write_file`, `edit_file`, `edit_patch`, and `apply_multi_file_patch` as equivalents when the required output artifact exists and verification commands pass.
+- `grading.maxTurns` is a **per-prompt** ceiling (matching live runners). The grader allows `maxTurns × (1 + followUps)` total turns so multi-turn tasks are not falsely failed when summed trajectory turns exceed a single-prompt budget.
 
 ## Regression gate
 

@@ -20,7 +20,7 @@ export type EvalCategory =
   | "worktree_stress";
 
 /** Coding-task suite membership. Stress harness scenarios use `--suite stress`. */
-export type EvalTaskSuite = "core" | "endurance";
+export type EvalTaskSuite = "core" | "endurance" | "realworld";
 
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
