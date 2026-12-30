@@ -186,7 +186,7 @@ function isPathLike(arg: string): boolean {
 }
 
 function resolveArgPath(
-  workspaceRoot: string,
+  _workspaceRoot: string,
   cwd: string,
   arg: string,
 ): string {

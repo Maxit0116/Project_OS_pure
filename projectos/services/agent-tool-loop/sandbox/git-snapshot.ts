@@ -9,12 +9,12 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -180,7 +180,8 @@ function walkWorktreeFiles(root: string): string[] {
       const abs = join(absDir, entry.name);
       let stats;
       try {
-        stats = statSync(abs);
+        // lstat: include symlinks without following (node-compat stub + real fs).
+        stats = lstatSync(abs);
       } catch {
         continue;
       }
@@ -197,7 +198,7 @@ function walkWorktreeFiles(root: string): string[] {
   return out.sort();
 }
 
-function withTempIndex<T>(root: string, fn: (indexFile: string) => T): T {
+function withTempIndex<T>(_root: string, fn: (indexFile: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), "atl-snap-idx-"));
   const indexFile = join(dir, "index");
   try {
