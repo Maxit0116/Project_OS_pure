@@ -42,7 +42,10 @@
     "test:e2e": "npm --prefix ./e2e run test",
     "test:e2e:typecheck": "npm --prefix ./e2e run typecheck",
     "ensure:codegraph": "node scripts/ensure-codegraph-runtime.mjs",
-    "eval:mock": "npx --yes tsx@4.19.2 evals/cli.ts --out ./eval-output",
+    "eval:mock": "npx --yes tsx@4.19.2 evals/cli.ts --suite core --out ./eval-output",
+    "eval:endurance": "npx --yes tsx@4.19.2 evals/cli.ts --suite endurance --out ./eval-output-endurance",
+    "eval:stress": "npx --yes tsx@4.19.2 evals/cli.ts --suite stress --out ./eval-output-stress",
+    "eval:all": "npx --yes tsx@4.19.2 evals/cli.ts --suite all --out ./eval-output-all",
     "test:evals": "vitest run evals"
   },
   "dependencies": {

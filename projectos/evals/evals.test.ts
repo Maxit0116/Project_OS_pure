@@ -7,22 +7,29 @@ import {
   applyExpectedOverlay,
   buildReport,
   compareReports,
+  CORE_EVAL_TASKS,
   createAgentToolLoopEvalRunner,
   createCliRuntimeEvalRunner,
   createEvalRunnerByAlias,
   createMockReferenceRunner,
   diffChangedPaths,
+  ENDURANCE_EVAL_TASKS,
   EVAL_TASKS,
   expectedDirFor,
+  filterCodingTasksBySuite,
   fixtureDirFor,
   getEvalTask,
   gradeTask,
   listEvalTaskIds,
   listFilesRecursive,
+  listStressScenarioIds,
   materializeFixture,
   normalizeRunnerAlias,
+  normalizeSuiteId,
   renderMarkdownReport,
   runEvalSuite,
+  runStressSuite,
+  STRESS_SCENARIOS,
   writeReports,
   writeWorkspaceFile,
 } from "./index.js";
@@ -54,22 +61,38 @@ function trackMaterialize(fixtureId: string): string {
 }
 
 describe("eval catalog", () => {
-  it("exposes exactly 22 tasks across 6 categories", () => {
-    expect(EVAL_TASKS).toHaveLength(22);
-    expect(listEvalTaskIds()).toHaveLength(22);
-    const categories = new Set(EVAL_TASKS.map((t) => t.category));
+  it("keeps the core suite at exactly 22 tasks across 6 categories", () => {
+    expect(CORE_EVAL_TASKS).toHaveLength(22);
+    expect(filterCodingTasksBySuite("core")).toHaveLength(22);
+    const categories = new Set(CORE_EVAL_TASKS.map((t) => t.category));
     expect(categories).toEqual(
       new Set(["bugfix", "feature", "refactor", "self_heal", "multi_turn", "tool_use"]),
     );
-    expect(EVAL_TASKS.filter((t) => t.category === "bugfix")).toHaveLength(4);
-    expect(EVAL_TASKS.filter((t) => t.category === "feature")).toHaveLength(5);
-    expect(EVAL_TASKS.filter((t) => t.category === "refactor")).toHaveLength(4);
-    expect(EVAL_TASKS.filter((t) => t.category === "self_heal")).toHaveLength(2);
-    expect(EVAL_TASKS.filter((t) => t.category === "multi_turn")).toHaveLength(4);
-    expect(EVAL_TASKS.filter((t) => t.category === "tool_use")).toHaveLength(3);
+    expect(CORE_EVAL_TASKS.filter((t) => t.category === "bugfix")).toHaveLength(4);
+    expect(CORE_EVAL_TASKS.filter((t) => t.category === "feature")).toHaveLength(5);
+    expect(CORE_EVAL_TASKS.filter((t) => t.category === "refactor")).toHaveLength(4);
+    expect(CORE_EVAL_TASKS.filter((t) => t.category === "self_heal")).toHaveLength(2);
+    expect(CORE_EVAL_TASKS.filter((t) => t.category === "multi_turn")).toHaveLength(4);
+    expect(CORE_EVAL_TASKS.filter((t) => t.category === "tool_use")).toHaveLength(3);
   });
 
-  it("has fixtures and expected overlays for every task", () => {
+  it("adds AG-13 endurance coding tasks outside the default CI suite", () => {
+    expect(ENDURANCE_EVAL_TASKS).toHaveLength(3);
+    expect(filterCodingTasksBySuite("endurance")).toHaveLength(3);
+    expect(EVAL_TASKS.length).toBe(CORE_EVAL_TASKS.length + ENDURANCE_EVAL_TASKS.length);
+    expect(listEvalTaskIds()).toContain("endurance-service-rename");
+    expect(normalizeSuiteId("STRESS")).toBe("stress");
+    expect(STRESS_SCENARIOS).toHaveLength(5);
+    expect(listStressScenarioIds()).toEqual([
+      "stress-long-horizon-30step",
+      "stress-checkpoint-midrun-abort",
+      "stress-stuck-loop-breaker",
+      "stress-hung-subprocess-watchdog",
+      "stress-parallel-worktree-isolation",
+    ]);
+  });
+
+  it("has fixtures and expected overlays for every coding task", () => {
     for (const task of EVAL_TASKS) {
       const fixtureId = task.fixtureId ?? task.id;
       const expectedId = task.expectedId ?? task.id;
@@ -237,16 +260,26 @@ describe("grader", () => {
 });
 
 describe("mock-reference runner + suite", () => {
-  it("passes the full 22-task suite with mock-reference", async () => {
+  it("passes the full 22-task core suite with mock-reference", async () => {
     const { report, grades } = await runEvalSuite({
       runner: createMockReferenceRunner(),
-      tasks: EVAL_TASKS,
+      tasks: CORE_EVAL_TASKS,
     });
     expect(grades).toHaveLength(22);
     expect(report.passed).toBe(22);
     expect(report.failed).toBe(0);
     expect(report.passAt1).toBe(1);
     expect(report.runnerId).toBe("mock-reference");
+  }, 60_000);
+
+  it("passes AG-13 endurance coding tasks with mock-reference", async () => {
+    const { report } = await runEvalSuite({
+      runner: createMockReferenceRunner(),
+      tasks: ENDURANCE_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(ENDURANCE_EVAL_TASKS.length);
+    expect(report.failed).toBe(0);
+    expect(report.passAt1).toBe(1);
   }, 60_000);
 
   it("sabotaged mock runner fails grading", async () => {
@@ -368,14 +401,23 @@ describe("Path A / Path B eval runners", () => {
     expect(report.tasks[0]?.telemetry?.toolCalls).toBeGreaterThan(0);
   }, 60_000);
 
-  it("Path A oracle tool-loop runner passes the full 22-task suite", async () => {
+  it("Path A oracle tool-loop runner passes the full 22-task core suite", async () => {
     const { report } = await runEvalSuite({
       runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
-      tasks: EVAL_TASKS,
+      tasks: CORE_EVAL_TASKS,
     });
     expect(report.passed).toBe(22);
     expect(report.failed).toBe(0);
     expect(report.passAt1).toBe(1);
+  }, 180_000);
+
+  it("Path A oracle tool-loop runner passes AG-13 endurance coding tasks", async () => {
+    const { report } = await runEvalSuite({
+      runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
+      tasks: ENDURANCE_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(ENDURANCE_EVAL_TASKS.length);
+    expect(report.failed).toBe(0);
   }, 180_000);
 
   it("Path B runner reports unavailable when CLI binary is missing", async () => {
@@ -465,4 +507,22 @@ describe("Path A / Path B eval runners", () => {
     expect(traces[0]?.telemetry?.totalCostUsd).toBeCloseTo(0.001);
     expect(traces[0]?.filesWritten).toContain("src/greet.js");
   });
+});
+
+describe("AG-13 stress harness", () => {
+  it("passes the full stress scenario suite", async () => {
+    const { report, results } = await runStressSuite();
+    expect(results).toHaveLength(5);
+    expect(report.passed).toBe(5);
+    expect(report.failed).toBe(0);
+    expect(report.passAt1).toBe(1);
+    expect(report.runnerId).toBe("stress-harness");
+    const longHorizon = results.find((r) => r.scenarioId === "stress-long-horizon-30step");
+    expect(longHorizon?.metrics.steps ?? 0).toBeGreaterThanOrEqual(30);
+    expect(longHorizon?.metrics.compacted).toBe(true);
+    const ckpt = results.find((r) => r.scenarioId === "stress-checkpoint-midrun-abort");
+    expect((ckpt?.metrics.duplicatesAvoided as number) ?? 0).toBeGreaterThanOrEqual(4);
+    const wt = results.find((r) => r.scenarioId === "stress-parallel-worktree-isolation");
+    expect(wt?.metrics.contaminationEvents).toBe(0);
+  }, 120_000);
 });
