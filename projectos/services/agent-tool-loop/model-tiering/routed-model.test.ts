@@ -62,6 +62,36 @@ describe("inferModelPhase", () => {
     ).toBe("planner");
     expect(inferModelPhase({ turn: 2 })).toBe("coder");
   });
+
+  it("routes V5 tools into verifier / planner phases", () => {
+    expect(
+      inferModelPhase({
+        turn: 4,
+        previousToolNames: ["select_impacted_tests"],
+      }),
+    ).toBe("verifier");
+    expect(
+      inferModelPhase({
+        turn: 4,
+        previousToolNames: ["lsp_definition", "lsp_references"],
+      }),
+    ).toBe("verifier");
+    expect(
+      inferModelPhase({
+        turn: 3,
+        planningEnabled: true,
+        hasPlan: true,
+        previousToolNames: ["delegate_subtask"],
+      }),
+    ).toBe("planner");
+    // Multi-file edit / AST rename stay on the coder tier by default.
+    expect(
+      inferModelPhase({
+        turn: 3,
+        previousToolNames: ["apply_multi_file_patch", "refactor_symbol"],
+      }),
+    ).toBe("coder");
+  });
 });
 
 describe("createRoutedAgentToolLoopModel", () => {
