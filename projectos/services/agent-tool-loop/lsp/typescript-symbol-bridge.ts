@@ -7,7 +7,7 @@
  * returns empty/graceful results.
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
 import ts from "typescript";
@@ -260,11 +260,10 @@ export class TypeScriptSymbolBridge {
       getScriptVersion: (fileName: string) => {
         const snap = snapshots.get(fileName);
         if (snap) return String(snap.version);
-        try {
-          return String(statSync(fileName).mtimeMs);
-        } catch {
-          return "0";
-        }
+        // ts.sys (not node:fs stat.mtimeMs) — workbench typecheck uses a
+        // node-compat stub whose Stats type has no mtimeMs.
+        const modified = ts.sys.getModifiedTime?.(fileName);
+        return modified ? String(modified.getTime()) : "0";
       },
       getScriptSnapshot: (fileName: string) => {
         const snap = snapshots.get(fileName);
