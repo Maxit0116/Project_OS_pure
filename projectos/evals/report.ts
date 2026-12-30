@@ -186,6 +186,19 @@ export function renderMarkdownReport(report: EvalReport): string {
     lines.push("");
     lines.push(`- Category: \`${task.category}\``);
     lines.push(`- Turns: ${task.turns}`);
+    if (task.totalTurnsAcrossAttempts !== undefined) {
+      lines.push(
+        `- Total turns across attempts: ${task.totalTurnsAcrossAttempts}`,
+      );
+    }
+    if (task.bestOfN) {
+      const bon = task.bestOfN;
+      lines.push(
+        `- Best-of-N: maxAttempts=${bon.maxAttempts}, attemptsRun=${bon.attemptsRun}, ` +
+          `escalated=${bon.escalated}, winnerIndex=${bon.winnerIndex}, ` +
+          `winnerPassed=${bon.winnerPassed}, rescued=${bon.rescued}`,
+      );
+    }
     lines.push(`- Duration: ${task.durationMs} ms`);
     if (!task.passed) {
       const primary =

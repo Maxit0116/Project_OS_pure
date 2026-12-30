@@ -7,6 +7,7 @@
 
 export type {
   EvalAgentRunner,
+  EvalBestOfNTelemetry,
   EvalCategory,
   EvalCommandSpec,
   EvalFileAssertion,
@@ -86,7 +87,11 @@ export {
   effectiveMaxTurns,
   emptyTaxonomyCounts,
   gradeTask,
+  hasConsecutiveToolErrorLoop,
+  hasIdenticalFailingToolLoop,
   projectosRootDir,
+  shouldFailStuckLoop,
+  toolCallIdentityKey,
   trajectoryHasRequiredTool,
   workspacePath,
 } from "./grader.js";

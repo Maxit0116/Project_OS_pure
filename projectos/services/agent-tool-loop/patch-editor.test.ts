@@ -39,7 +39,13 @@ describe("applyHunksToText — Tier 1 exact", () => {
     const result = applyHunksToText("const x = 1;\n", [
       { oldText: "const x = 1;", newText: "const x = 2;" },
     ]);
-    expect(result).toEqual({ ok: true, next: "const x = 2;\n" });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.next).toBe("const x = 2;\n");
+      expect(result.matchMode).toBe("exact");
+      expect(result.matchTiers).toEqual(["exact"]);
+      expect(result.diffPreview).toMatch(/const x = 2;/u);
+    }
   });
 
   it("rejects ambiguous replacements without replaceAll", () => {
@@ -50,7 +56,9 @@ describe("applyHunksToText — Tier 1 exact", () => {
     if (!result.ok) {
       expect(result.error).toMatch(/edit_mismatch/u);
       expect(result.error).toMatch(/matched 2 times/u);
-      expect(result.error).toMatch(/match at line/u);
+      expect(result.error).toMatch(/at lines 1, 1/u);
+      expect(result.mismatch?.reason).toBe("ambiguous");
+      expect(result.mismatch?.matchLines.length).toBe(2);
     }
   });
 
@@ -63,7 +71,9 @@ describe("applyHunksToText — Tier 1 exact", () => {
       expect(result.error).toMatch(/edit_mismatch/u);
       expect(result.error).toMatch(/oldText not found/u);
       expect(result.error).toMatch(/closest candidate/u);
+      expect(result.error).toMatch(/L\d+:/u);
       expect(result.error).toMatch(/const alpha = 1;/u);
+      expect(result.mismatch?.closestWindows.length).toBeGreaterThan(0);
     }
   });
 
@@ -71,7 +81,11 @@ describe("applyHunksToText — Tier 1 exact", () => {
     const result = applyHunksToText("aa aa", [
       { oldText: "aa", newText: "bb", replaceAll: true },
     ]);
-    expect(result).toEqual({ ok: true, next: "bb bb" });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.next).toBe("bb bb");
+      expect(result.matchMode).toBe("exact");
+    }
   });
 });
 
@@ -87,10 +101,12 @@ describe("applyHunksToText — Tier 2 whitespace / indent", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.next).toContain("return a + b + 0;");
-      expect(locatePatchMatches(file, "function add(a, b) {\n  return a + b;\n}").tier).toBe(
-        "line_trimmed",
-      );
+      expect(result.matchMode).toBe("fuzzy-indent");
+      expect(result.diffPreview).toContain("return a + b + 0;");
     }
+    expect(locatePatchMatches(file, "function add(a, b) {\n  return a + b;\n}").tier).toBe(
+      "line_trimmed",
+    );
   });
 
   it("matches despite CRLF vs LF drift", () => {
@@ -128,6 +144,8 @@ describe("applyHunksToText — Tier 2 whitespace / indent", () => {
       // Must keep the file's 4-space indent (not the needle's 2-space indent).
       expect(result.next).toMatch(/^    const value = 2;$/mu);
       expect(result.next).not.toMatch(/^  const value = 2;$/mu);
+      expect(result.matchMode).toBe("fuzzy-indent");
+      expect(result.matchTiers).toEqual(["indent_normalized"]);
     }
     expect(
       locatePatchMatches(file, "  const value = 1;\n  return value;").tier,
@@ -152,6 +170,8 @@ describe("applyHunksToText — Tier 2 whitespace / indent", () => {
     if (!result.ok) {
       expect(result.error).toMatch(/edit_mismatch/u);
       expect(result.error).toMatch(/matched 2 times/u);
+      expect(result.mismatch?.reason).toBe("ambiguous");
+      expect(result.mismatch?.matchLines).toEqual([2, 5]);
     }
     // File text unchanged by pure function (caller must not write on failure).
     expect(file).toContain("return 1;");
@@ -187,20 +207,28 @@ describe("applyHunksToText — Tier 3 structured failure", () => {
     if (!result.ok) {
       expect(result.error).toMatch(/edit_mismatch/u);
       expect(result.error).toMatch(/closest candidate #1/u);
-      expect(result.error).toMatch(/lines 2-3/u);
+      expect(result.error).toMatch(/L\d+-L\d+/u);
+      expect(result.error).toMatch(/L2:/u);
       expect(result.error).toMatch(/const prefix = 'hi';/u);
       expect(result.error).toMatch(/return prefix \+ name;/u);
+      expect(result.mismatch?.closestWindows.length).toBeGreaterThan(0);
+      const top = result.mismatch!.closestWindows[0]!;
+      expect(top.endLine - top.startLine + 1).toBeGreaterThanOrEqual(5);
+      expect(top.endLine - top.startLine + 1).toBeLessThanOrEqual(8);
     }
   });
 
   it("findClosestPatchCandidates ranks similar windows", () => {
     const closest = findClosestPatchCandidates(
-      "alpha\nbravo\ncharlie\n",
+      "alpha\nbravo\ncharlie\ndelta\necho\nfoxtrot\n",
       "bravo\ncharli",
       2,
     );
     expect(closest.length).toBeGreaterThan(0);
-    expect(closest[0]?.startLine).toBe(2);
+    expect(closest[0]?.startLine).toBeLessThanOrEqual(2);
+    expect(closest[0]!.endLine - closest[0]!.startLine + 1).toBeGreaterThanOrEqual(
+      5,
+    );
   });
 });
 

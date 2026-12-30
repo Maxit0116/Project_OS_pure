@@ -39,15 +39,41 @@ export interface ApplyPatchInput {
   kernel?: RecoverableWriteTransactionKernel;
 }
 
+export interface PatchMismatchDetails {
+  reason: "not_found" | "ambiguous";
+  hunkIndex: number;
+  matchLines: number[];
+  closestWindows: ClosestPatchCandidate[];
+}
+
 export interface ApplyPatchResult {
   ok: boolean;
   content: string;
   fileDiff?: AgentFileDiffRecord;
   isError?: boolean;
+  /** Coarse match mode when hunks applied successfully. */
+  matchMode?: PatchMatchMode;
+  /** Per-hunk locator tiers (exact / line_trimmed / indent_normalized). */
+  matchTiers?: readonly PatchMatchTier[];
+  /** Unified diff preview of the applied change. */
+  diffPreview?: string;
+  /** Structured mismatch payload when oldText could not be uniquely matched. */
+  mismatch?: PatchMismatchDetails;
 }
 
 /** How a search block was located inside the file. */
 export type PatchMatchTier = "exact" | "line_trimmed" | "indent_normalized";
+
+/**
+ * Coarse match mode surfaced to the model / eval telemetry.
+ * Exact stays Priority 1; both trailing-ws and indent-normalized unique
+ * fallbacks report as `fuzzy-indent`.
+ */
+export type PatchMatchMode = "exact" | "fuzzy-indent";
+
+export function matchModeFromTier(tier: PatchMatchTier): PatchMatchMode {
+  return tier === "exact" ? "exact" : "fuzzy-indent";
+}
 
 export interface PatchMatchSpan {
   /** 0-based UTF-16 offset into the (EOL-normalized) haystack. */
@@ -68,6 +94,10 @@ export interface ClosestPatchCandidate {
   score: number;
   lines: string[];
 }
+
+/** Prefer 5–8 line windows for actionable mismatch hints. */
+export const CLOSEST_WINDOW_MIN_LINES = 5;
+export const CLOSEST_WINDOW_MAX_LINES = 8;
 
 function sha256Hex(bytes: Uint8Array | string): string {
   const data = typeof bytes === "string" ? Buffer.from(bytes, "utf8") : bytes;
@@ -102,20 +132,30 @@ export function findOccurrenceLines(haystack: string, needle: string): number[] 
   return lines;
 }
 
+/** Format a line range with exact `L<n>:` prefixes for model re-targeting. */
+export function formatNumberedLines(
+  text: string,
+  startLine: number,
+  endLine: number,
+): string {
+  const lines = text.split("\n");
+  const start = Math.max(1, startLine);
+  const end = Math.min(lines.length, Math.max(start, endLine));
+  const out: string[] = [];
+  for (let line = start; line <= end; line += 1) {
+    out.push(`L${line}:${lines[line - 1] ?? ""}`);
+  }
+  return out.join("\n");
+}
+
 function formatSnippet(
   text: string,
   centerLine: number,
   radius = 2,
 ): string {
-  const lines = text.split("\n");
   const start = Math.max(1, centerLine - radius);
-  const end = Math.min(lines.length, centerLine + radius);
-  const width = String(end).length;
-  const out: string[] = [];
-  for (let line = start; line <= end; line += 1) {
-    out.push(`${String(line).padStart(width, " ")}|${lines[line - 1] ?? ""}`);
-  }
-  return out.join("\n");
+  const end = centerLine + radius;
+  return formatNumberedLines(text, start, end);
 }
 
 function formatExactLines(
@@ -123,15 +163,33 @@ function formatExactLines(
   startLine: number,
   endLine: number,
 ): string {
-  const lines = text.split("\n");
-  const start = Math.max(1, startLine);
-  const end = Math.min(lines.length, endLine);
-  const width = String(end).length;
-  const out: string[] = [];
-  for (let line = start; line <= end; line += 1) {
-    out.push(`${String(line).padStart(width, " ")}|${lines[line - 1] ?? ""}`);
-  }
-  return out.join("\n");
+  return formatNumberedLines(text, startLine, endLine);
+}
+
+/**
+ * Expand a scored candidate window to 5–8 lines (clamped to file bounds)
+ * centered on the original match, keeping the original score.
+ */
+export function expandClosestWindow(
+  text: string,
+  candidate: ClosestPatchCandidate,
+  minLines = CLOSEST_WINDOW_MIN_LINES,
+  maxLines = CLOSEST_WINDOW_MAX_LINES,
+): ClosestPatchCandidate {
+  const fileLines = normalizeNewlines(text).split("\n");
+  const total = Math.max(1, fileLines.length);
+  const rawSpan = Math.max(1, candidate.endLine - candidate.startLine + 1);
+  const targetSpan = Math.min(maxLines, Math.max(minLines, rawSpan));
+  const center = Math.floor((candidate.startLine + candidate.endLine) / 2);
+  let start = Math.max(1, center - Math.floor((targetSpan - 1) / 2));
+  let end = Math.min(total, start + targetSpan - 1);
+  start = Math.max(1, end - targetSpan + 1);
+  return {
+    startLine: start,
+    endLine: end,
+    score: candidate.score,
+    lines: fileLines.slice(start - 1, end),
+  };
 }
 
 /**
@@ -395,7 +453,7 @@ export function findClosestPatchCandidates(
     ) {
       continue;
     }
-    picked.push(candidate);
+    picked.push(expandClosestWindow(text, candidate));
     if (picked.length >= limit) break;
   }
   return picked;
@@ -416,7 +474,7 @@ function formatClosestCandidates(
       );
       return (
         `closest candidate #${index + 1} ` +
-        `(lines ${candidate.startLine}-${candidate.endLine}, ~${pct}% similar):\n` +
+        `(L${candidate.startLine}-L${candidate.endLine}, ~${pct}% similar):\n` +
         body
       );
     })
@@ -473,17 +531,25 @@ function buildMismatchError(input: {
   needle: string;
   matches: readonly PatchMatchSpan[];
   reason: "not_found" | "ambiguous";
-}): string {
+}): { error: string; details: PatchMismatchDetails } {
   const { hunkIndex, haystack, needle, matches, reason } = input;
   const text = normalizeNewlines(haystack);
   if (reason === "ambiguous") {
     const lines = matches.map((match) => match.startLine);
-    return (
-      `edit_mismatch: hunk[${hunkIndex}] oldText matched ${matches.length} times ` +
-      `(tier=${matches[0]?.tier ?? "exact"}); ` +
-      "refuse ambiguous replace (set replaceAll=true to replace every occurrence).\n" +
-      buildMatchContextHint(text, needle, lines)
-    );
+    const closest = findClosestPatchCandidates(text, needle, 3);
+    return {
+      error:
+        `edit_mismatch: hunk[${hunkIndex}] oldText matched ${matches.length} times ` +
+        `(tier=${matches[0]?.tier ?? "exact"}) at lines ${lines.join(", ")}; ` +
+        "refuse ambiguous replace (set replaceAll=true to replace every occurrence).\n" +
+        buildMatchContextHint(text, needle, lines),
+      details: {
+        reason: "ambiguous",
+        hunkIndex,
+        matchLines: lines,
+        closestWindows: closest,
+      },
+    };
   }
 
   const closest = findClosestPatchCandidates(text, needle, 3);
@@ -492,11 +558,18 @@ function buildMismatchError(input: {
       ? `\n${formatClosestCandidates(text, closest)}`
       : `\n${buildMatchContextHint(text, needle, [])}`;
 
-  return (
-    `edit_mismatch: hunk[${hunkIndex}] oldText not found ` +
-    `(tried exact, line-trimmed, and indent-normalized matching).` +
-    closestBlock
-  );
+  return {
+    error:
+      `edit_mismatch: hunk[${hunkIndex}] oldText not found ` +
+      `(tried exact, line-trimmed, and indent-normalized matching).` +
+      closestBlock,
+    details: {
+      reason: "not_found",
+      hunkIndex,
+      matchLines: [],
+      closestWindows: closest,
+    },
+  };
 }
 
 function applySingleMatch(
@@ -544,7 +617,19 @@ function restoreNewlineStyle(text: string, style: "\r\n" | "\n"): string {
 export function applyHunksToText(
   original: string,
   hunks: readonly PatchHunk[],
-): { ok: true; next: string } | { ok: false; error: string } {
+):
+  | {
+      ok: true;
+      next: string;
+      matchMode: PatchMatchMode;
+      matchTiers: PatchMatchTier[];
+      diffPreview: string;
+    }
+  | {
+      ok: false;
+      error: string;
+      mismatch?: PatchMismatchDetails;
+    } {
   if (hunks.length === 0) {
     return { ok: false, error: "edit_patch requires at least one hunk or contents" };
   }
@@ -552,6 +637,7 @@ export function applyHunksToText(
   // then restore the file's original newline style on success.
   const newlineStyle = detectNewlineStyle(original);
   let next = normalizeNewlines(original);
+  const matchTiers: PatchMatchTier[] = [];
   for (const [index, hunk] of hunks.entries()) {
     if (typeof hunk.oldText !== "string" || typeof hunk.newText !== "string") {
       return { ok: false, error: `hunk[${index}] must include oldText and newText strings` };
@@ -566,37 +652,61 @@ export function applyHunksToText(
     const located = locatePatchMatches(next, hunk.oldText);
     const matches = located.matches;
     if (matches.length === 0) {
+      const mismatch = buildMismatchError({
+        hunkIndex: index,
+        haystack: next,
+        needle: hunk.oldText,
+        matches,
+        reason: "not_found",
+      });
       return {
         ok: false,
-        error: buildMismatchError({
-          hunkIndex: index,
-          haystack: next,
-          needle: hunk.oldText,
-          matches,
-          reason: "not_found",
-        }),
+        error: mismatch.error,
+        mismatch: mismatch.details,
       };
     }
     if (!hunk.replaceAll && matches.length !== 1) {
+      const mismatch = buildMismatchError({
+        hunkIndex: index,
+        haystack: next,
+        needle: hunk.oldText,
+        matches,
+        reason: "ambiguous",
+      });
       return {
         ok: false,
-        error: buildMismatchError({
-          hunkIndex: index,
-          haystack: next,
-          needle: hunk.oldText,
-          matches,
-          reason: "ambiguous",
-        }),
+        error: mismatch.error,
+        mismatch: mismatch.details,
       };
     }
 
+    matchTiers.push(located.tier);
     if (hunk.replaceAll) {
       next = applyAllMatches(next, matches, hunk.oldText, hunk.newText);
     } else {
       next = applySingleMatch(next, matches[0]!, hunk.oldText, hunk.newText);
     }
   }
-  return { ok: true, next: restoreNewlineStyle(next, newlineStyle) };
+  const restored = restoreNewlineStyle(next, newlineStyle);
+  const matchMode: PatchMatchMode = matchTiers.some((tier) => tier !== "exact")
+    ? "fuzzy-indent"
+    : "exact";
+  const diffPreview = createTwoFilesPatch(
+    "before",
+    "after",
+    original,
+    restored,
+    "",
+    "",
+    { context: 2 },
+  );
+  return {
+    ok: true,
+    next: restored,
+    matchMode,
+    matchTiers,
+    diffPreview,
+  };
 }
 
 export async function applyWorkspacePatch(
@@ -631,6 +741,13 @@ export async function applyWorkspacePatch(
   }
 
   let afterText: string;
+  let matchMeta:
+    | {
+        matchMode: PatchMatchMode;
+        matchTiers: PatchMatchTier[];
+        diffPreview: string;
+      }
+    | undefined;
   if (input.hunks && input.hunks.length > 0) {
     if (!exists) {
       return {
@@ -641,9 +758,19 @@ export async function applyWorkspacePatch(
     }
     const applied = applyHunksToText(beforeText, input.hunks);
     if (!applied.ok) {
-      return { ok: false, isError: true, content: applied.error };
+      return {
+        ok: false,
+        isError: true,
+        content: applied.error,
+        ...(applied.mismatch ? { mismatch: applied.mismatch } : {}),
+      };
     }
     afterText = applied.next;
+    matchMeta = {
+      matchMode: applied.matchMode,
+      matchTiers: applied.matchTiers,
+      diffPreview: applied.diffPreview,
+    };
   } else if (typeof input.contents === "string") {
     // New files may use full contents. Existing files only when small or explicitly allowed.
     const allowFull =
@@ -677,7 +804,21 @@ export async function applyWorkspacePatch(
         path: relativePath,
         changed: false,
         message: "No content change",
+        ...(matchMeta
+          ? {
+              matchMode: matchMeta.matchMode,
+              matchTiers: matchMeta.matchTiers,
+              diffPreview: matchMeta.diffPreview,
+            }
+          : {}),
       }),
+      ...(matchMeta
+        ? {
+            matchMode: matchMeta.matchMode,
+            matchTiers: matchMeta.matchTiers,
+            diffPreview: matchMeta.diffPreview,
+          }
+        : {}),
     };
   }
 
@@ -765,7 +906,21 @@ export async function applyWorkspacePatch(
       changed: true,
       backupId: result.backupId,
       bytes: afterBytes.byteLength,
+      ...(matchMeta
+        ? {
+            matchMode: matchMeta.matchMode,
+            matchTiers: matchMeta.matchTiers,
+            diffPreview: matchMeta.diffPreview,
+          }
+        : {}),
     }),
     fileDiff,
+    ...(matchMeta
+      ? {
+          matchMode: matchMeta.matchMode,
+          matchTiers: matchMeta.matchTiers,
+          diffPreview: matchMeta.diffPreview,
+        }
+      : {}),
   };
 }

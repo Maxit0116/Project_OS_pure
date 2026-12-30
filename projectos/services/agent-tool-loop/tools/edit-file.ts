@@ -222,15 +222,31 @@ export const editFileTool: AgentToolDefinition = {
         ok: false,
         isError: true,
         content: result.content,
+        data: {
+          ok: false,
+          path: relativePath,
+          ...(result.mismatch
+            ? {
+                mismatch: result.mismatch,
+                closestWindows: result.mismatch.closestWindows,
+              }
+            : {}),
+        },
         ...(result.fileDiff ? { fileDiffs: [result.fileDiff] } : {}),
       };
     }
 
+    const matchMode = result.matchMode ?? "exact";
+    const diffPreview =
+      result.diffPreview ?? result.fileDiff?.diff ?? undefined;
     const summary = {
-      ok: true,
+      ok: true as const,
       path: relativePath,
       hunksApplied: patchHunks.length,
       changed: Boolean(result.fileDiff),
+      matchMode,
+      ...(result.matchTiers ? { matchTiers: result.matchTiers } : {}),
+      ...(diffPreview ? { diffPreview } : {}),
       ...(result.fileDiff
         ? {
             beforeSha256: result.fileDiff.beforeSha256,
