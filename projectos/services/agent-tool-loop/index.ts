@@ -515,6 +515,48 @@ export type {
   ResolvedCodingDiscipline,
 } from "./coding-discipline/index.js";
 
+/** V8-2 Git-Native Independent Clean-Context Verifier (`DiffVerifier`). */
+export {
+  DEFAULT_VERIFICATION_TIMEOUT_MS,
+  DEFAULT_MAX_DIFF_CHARS,
+  DEFAULT_MAX_REPAIR_ROUNDS,
+  DEFAULT_POST_EDIT_TIMEOUT_MS,
+  CLEAN_CONTEXT_SYSTEM_PROMPT,
+  collectDiffSummary,
+  autoDetectTestCommand,
+  defaultVerificationCommandRunner,
+  runWorkspaceVerification,
+  formatVerificationReportSummary,
+  buildDeterministicRepairPrompt,
+  buildCleanContextMessages,
+  parseCleanContextVerdict,
+  buildCleanContextRepairPrompt,
+  CleanContextDiffVerifier,
+  createCleanContextDiffVerifier,
+  cleanContextDiffVerifierFromRouter,
+  resolvePostEditVerifier,
+  createPostEditVerifierState,
+  shouldRunPostEditVerifier,
+  canInjectPostEditRepair,
+} from "./verifier/index.js";
+export type {
+  VerificationTypecheckError,
+  VerificationTestFailure,
+  DiffSummary,
+  VerificationReport,
+  DiffVerifierVerdict,
+  CleanContextDiffVerifierResult,
+  CleanContextDiffVerifierInput,
+  VerificationCommandRunner,
+  RunWorkspaceVerificationOptions,
+  AgentToolLoopPostEditVerifierOptions,
+  ResolvedPostEditVerifier,
+  PostEditVerifierState,
+  PostEditVerifierEventPhase,
+  PostEditVerifierEventDetail,
+  CleanContextDiffVerifierDeps,
+} from "./verifier/index.js";
+
 /** AG-12 Model Tiering Router & Prompt-Cache Stability. */
 export {
   MODEL_PHASES,
