@@ -119,7 +119,7 @@ describe("grader", () => {
     expect(grade.failureTaxonomy).toBeNull();
   });
 
-  it("classifies patch_mismatch when file content is wrong", () => {
+  it("classifies edit_mismatch when file content is wrong", () => {
     const task = getEvalTask("bugfix-typo-constant");
     const workspaceDir = trackMaterialize("bugfix-typo-constant");
     // Touch the required path (content differs from fixture) but keep the typo.
@@ -130,10 +130,10 @@ describe("grader", () => {
     );
     const grade = gradeTask({ task, workspaceDir, trace: baseTrace() });
     expect(grade.passed).toBe(false);
-    expect(grade.failureTaxonomy).toBe("patch_mismatch");
+    expect(grade.failureTaxonomy).toBe("edit_mismatch");
   });
 
-  it("classifies context_missing when required path is untouched", () => {
+  it("classifies incomplete_plan when required path is untouched", () => {
     const task = getEvalTask("bugfix-typo-constant");
     const workspaceDir = trackMaterialize("bugfix-typo-constant");
     // Fix content via a different unused path only — greet.js stays broken.
@@ -144,23 +144,26 @@ describe("grader", () => {
       trace: baseTrace({ filesWritten: ["src/other.js"] }),
     });
     expect(grade.passed).toBe(false);
-    expect(["context_missing", "patch_mismatch", "scope_violation", "test_failed"]).toContain(
-      grade.failureTaxonomy,
-    );
+    expect([
+      "incomplete_plan",
+      "edit_mismatch",
+      "permission_denied",
+      "test_regression",
+    ]).toContain(grade.failureTaxonomy);
     expect(grade.reasons.some((r) => r.includes("Required path not modified"))).toBe(true);
   });
 
-  it("classifies scope_violation when forbidden path changes", () => {
+  it("classifies permission_denied when forbidden path changes", () => {
     const task = getEvalTask("bugfix-typo-constant");
     const workspaceDir = trackMaterialize("bugfix-typo-constant");
     applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
     writeWorkspaceFile(workspaceDir, "src/other.js", "export const KEEP = false;\n");
     const grade = gradeTask({ task, workspaceDir, trace: baseTrace() });
     expect(grade.passed).toBe(false);
-    expect(grade.failureTaxonomy).toBe("scope_violation");
+    expect(grade.failureTaxonomy).toBe("permission_denied");
   });
 
-  it("classifies test_failed when command kind is test", () => {
+  it("classifies test_regression when command kind is test", () => {
     const task: EvalTaskDefinition = {
       id: "tmp-test-fail",
       name: "tmp",
@@ -178,10 +181,10 @@ describe("grader", () => {
       trace: baseTrace({ taskId: "tmp-test-fail" }),
     });
     expect(grade.passed).toBe(false);
-    expect(grade.failureTaxonomy).toBe("test_failed");
+    expect(grade.failureTaxonomy).toBe("test_regression");
   });
 
-  it("classifies typecheck_failed when command kind is typecheck", () => {
+  it("classifies test_regression when command kind is typecheck", () => {
     const task: EvalTaskDefinition = {
       id: "tmp-typecheck-fail",
       name: "tmp",
@@ -206,11 +209,11 @@ describe("grader", () => {
       trace: baseTrace({ taskId: "tmp-typecheck-fail" }),
     });
     expect(grade.passed).toBe(false);
-    expect(grade.failureTaxonomy).toBe("typecheck_failed");
+    expect(grade.failureTaxonomy).toBe("test_regression");
     expect(grade.reasons.some((r) => r.includes("typecheck"))).toBe(true);
   });
 
-  it("classifies tool_error_loop and timeout", () => {
+  it("classifies stuck_loop and timeout_or_hang", () => {
     const task = getEvalTask("bugfix-typo-constant");
     const workspaceDir = trackMaterialize("bugfix-typo-constant");
     applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
@@ -225,14 +228,14 @@ describe("grader", () => {
         ],
       }),
     });
-    expect(loop.failureTaxonomy).toBe("tool_error_loop");
+    expect(loop.failureTaxonomy).toBe("stuck_loop");
 
     const timed = gradeTask({
       task,
       workspaceDir,
       trace: baseTrace({ timedOut: true, error: "timeout" }),
     });
-    expect(timed.failureTaxonomy).toBe("timeout");
+    expect(timed.failureTaxonomy).toBe("timeout_or_hang");
   });
 });
 
@@ -297,14 +300,15 @@ describe("reports + compareReports gating", () => {
     disposers.push(() => rmSync(out, { recursive: true, force: true }));
     const report = reportFrom("mock-reference", [
       grade("a", true),
-      grade("b", false, "test_failed"),
+      grade("b", false, "test_regression"),
     ]);
     const { jsonPath, mdPath } = writeReports(out, report);
     const json = JSON.parse(readFileSync(jsonPath, "utf8")) as EvalReport;
     expect(json.passAt1).toBe(0.5);
+    expect(json.passAtK).toBe(0.5);
     const md = readFileSync(mdPath, "utf8");
     expect(md).toContain("Pass@1");
-    expect(md).toContain("test_failed");
+    expect(md).toContain("test_regression");
     expect(renderMarkdownReport(report)).toContain("`a`");
   });
 
@@ -312,11 +316,11 @@ describe("reports + compareReports gating", () => {
     const baseline = reportFrom("baseline", [
       { ...grade("keep-pass", true), turns: 1, durationMs: 10 },
       { ...grade("will-regress", true), turns: 1, durationMs: 10 },
-      { ...grade("will-improve", false, "patch_mismatch"), turns: 2, durationMs: 20 },
+      { ...grade("will-improve", false, "edit_mismatch"), turns: 2, durationMs: 20 },
     ]);
     const candidate = reportFrom("candidate", [
       { ...grade("keep-pass", true), turns: 1, durationMs: 10 },
-      { ...grade("will-regress", false, "test_failed"), turns: 5, durationMs: 80 },
+      { ...grade("will-regress", false, "test_regression"), turns: 5, durationMs: 80 },
       { ...grade("will-improve", true), turns: 2, durationMs: 20 },
     ]);
     const comparison = compareReports(baseline, candidate);
@@ -324,8 +328,8 @@ describe("reports + compareReports gating", () => {
     expect(comparison.improvements).toEqual(["will-improve"]);
     expect(comparison.passAt1Delta).toBeCloseTo(0);
     expect(comparison.gatePass).toBe(false);
-    expect(comparison.gateReasons[0]).toContain("will-regress");
-    expect(comparison.topFailureTaxonomy[0]?.taxonomy).toBe("test_failed");
+    expect(comparison.gateReasons.some((r) => r.includes("will-regress"))).toBe(true);
+    expect(comparison.topFailureTaxonomy[0]?.taxonomy).toBe("test_regression");
     expect(comparison.turnCountDelta).toBeCloseTo((8 / 3) - (4 / 3));
     expect(comparison.durationDeltaMs).toBeCloseTo((110 / 3) - (40 / 3));
   });
@@ -333,7 +337,7 @@ describe("reports + compareReports gating", () => {
   it("passes the gate when there are no regressions", () => {
     const baseline = reportFrom("baseline", [
       grade("a", true),
-      grade("b", false, "other"),
+      grade("b", false, "unknown"),
     ]);
     const candidate = reportFrom("candidate", [
       grade("a", true),
@@ -404,7 +408,7 @@ describe("Path A / Path B eval runners", () => {
       tasks: [getEvalTask("bugfix-typo-constant")],
     });
     expect(report.passed).toBe(0);
-    expect(report.tasks[0]?.failureTaxonomy).toBe("other");
+    expect(report.tasks[0]?.failureTaxonomy).toBe("unknown");
     expect(report.tasks[0]?.reasons.some((r) => r.includes("unavailable") || r.includes("PATH"))).toBe(
       true,
     );

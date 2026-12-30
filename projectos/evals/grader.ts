@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
+import { emptyTrajectoryTaxonomyCounts } from "./classifier.js";
 import { diffChangedPaths, readWorkspaceFile } from "./fixtures.js";
 import type {
   EvalGradeResult,
@@ -15,9 +16,8 @@ function fixtureIdOf(task: EvalTaskDefinition): string {
 }
 
 function classifyCommandFailure(kind: "test" | "typecheck" | "other"): FailureTaxonomy {
-  if (kind === "test") return "test_failed";
-  if (kind === "typecheck") return "typecheck_failed";
-  return "other";
+  if (kind === "test" || kind === "typecheck") return "test_regression";
+  return "unknown";
 }
 
 function hasToolErrorLoop(
@@ -95,51 +95,51 @@ export function gradeTask(input: {
   };
 
   if (trace.timedOut) {
-    setFail("timeout", "Runner timed out");
+    setFail("timeout_or_hang", "Runner timed out");
   }
   if (trace.error) {
-    setFail("other", `Runner error: ${trace.error}`);
+    setFail("unknown", `Runner error: ${trace.error}`);
   }
 
   const maxConsecutive = grading.maxConsecutiveToolErrors ?? 3;
   if (hasToolErrorLoop(trace, maxConsecutive)) {
     setFail(
-      "tool_error_loop",
+      "stuck_loop",
       `Tool trajectory had ${maxConsecutive}+ consecutive failures`,
     );
   }
 
   if (grading.maxTurns !== undefined && trace.turns > grading.maxTurns) {
-    setFail("other", `Exceeded maxTurns (${trace.turns} > ${grading.maxTurns})`);
+    setFail("incomplete_plan", `Exceeded maxTurns (${trace.turns} > ${grading.maxTurns})`);
   }
 
   const changedPaths = diffChangedPaths(workspaceDir, fixtureIdOf(task));
 
   for (const path of grading.mustTouchPaths ?? []) {
     if (!changedPaths.includes(path)) {
-      setFail("context_missing", `Required path not modified: ${path}`);
+      setFail("incomplete_plan", `Required path not modified: ${path}`);
     }
   }
 
   for (const path of grading.mustNotTouchPaths ?? []) {
     if (changedPaths.includes(path)) {
-      setFail("scope_violation", `Forbidden path was modified: ${path}`);
+      setFail("permission_denied", `Forbidden path was modified: ${path}`);
     }
   }
 
   for (const assertion of grading.fileAssertions ?? []) {
     const content = readWorkspaceFile(workspaceDir, assertion.path);
     if (content === null) {
-      setFail("patch_mismatch", `Missing expected file: ${assertion.path}`);
+      setFail("edit_mismatch", `Missing expected file: ${assertion.path}`);
       continue;
     }
     if (assertion.equals !== undefined && content !== assertion.equals) {
-      setFail("patch_mismatch", `File contents mismatch: ${assertion.path}`);
+      setFail("edit_mismatch", `File contents mismatch: ${assertion.path}`);
     }
     for (const needle of assertion.contains ?? []) {
       if (!content.includes(needle)) {
         setFail(
-          "patch_mismatch",
+          "edit_mismatch",
           `File ${assertion.path} missing required substring: ${JSON.stringify(needle)}`,
         );
       }
@@ -147,7 +147,7 @@ export function gradeTask(input: {
     for (const needle of assertion.notContains ?? []) {
       if (content.includes(needle)) {
         setFail(
-          "patch_mismatch",
+          "edit_mismatch",
           `File ${assertion.path} still contains forbidden substring: ${JSON.stringify(needle)}`,
         );
       }
@@ -156,12 +156,12 @@ export function gradeTask(input: {
 
   for (const tool of grading.requiredTools ?? []) {
     if (!trace.toolCalls.some((c) => c.name === tool)) {
-      setFail("context_missing", `Required tool not used: ${tool}`);
+      setFail("incomplete_plan", `Required tool not used: ${tool}`);
     }
   }
   for (const tool of grading.forbiddenTools ?? []) {
     if (trace.toolCalls.some((c) => c.name === tool)) {
-      setFail("scope_violation", `Forbidden tool used: ${tool}`);
+      setFail("permission_denied", `Forbidden tool used: ${tool}`);
     }
   }
 
@@ -176,15 +176,13 @@ export function gradeTask(input: {
     }
   }
 
-  // Prefer more specific taxonomies already set; if only patch issues remain after
-  // context/scope, keep patch_mismatch. If nothing failed, pass.
   const passed = failureTaxonomy === null && reasons.length === 0;
 
   return {
     taskId: task.id,
     category: task.category,
     passed,
-    failureTaxonomy: passed ? null : (failureTaxonomy ?? "other"),
+    failureTaxonomy: passed ? null : (failureTaxonomy ?? "unknown"),
     reasons,
     turns: trace.turns,
     durationMs: trace.durationMs,
@@ -193,18 +191,9 @@ export function gradeTask(input: {
   };
 }
 
-/** Empty taxonomy histogram helper. */
+/** Empty taxonomy histogram helper (V4 trajectory buckets). */
 export function emptyTaxonomyCounts(): Record<FailureTaxonomy, number> {
-  return {
-    patch_mismatch: 0,
-    context_missing: 0,
-    typecheck_failed: 0,
-    test_failed: 0,
-    tool_error_loop: 0,
-    timeout: 0,
-    scope_violation: 0,
-    other: 0,
-  };
+  return emptyTrajectoryTaxonomyCounts();
 }
 
 /** Re-export join for tests that assert command cwd layout. */

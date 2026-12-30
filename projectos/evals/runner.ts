@@ -1,3 +1,4 @@
+import { classifySuiteTrajectories, classifyTrajectory } from "./classifier.js";
 import {
   applyExpectedOverlay,
   materializeFixture,
@@ -12,6 +13,7 @@ import type {
   EvalTaskContext,
   EvalTaskDefinition,
   EvalToolCallTrace,
+  RegressionGateThresholds,
   ReportComparison,
 } from "./types.js";
 
@@ -143,16 +145,37 @@ export async function runEvalSuite(input: {
         task.id,
       );
       traces.push(trace);
-      grades.push(gradeTask({ task, workspaceDir, trace }));
+      const grade = gradeTask({ task, workspaceDir, trace });
+      const trajectoryClassification = classifyTrajectory({
+        task,
+        trace,
+        grade,
+      });
+      // Prefer classifier primary when it disagrees with the first grader signal.
+      const enriched: EvalGradeResult = {
+        ...grade,
+        trajectoryClassification,
+        failureTaxonomy: grade.passed
+          ? null
+          : (trajectoryClassification?.primary ?? grade.failureTaxonomy),
+      };
+      grades.push(enriched);
     } finally {
       dispose();
     }
   }
 
+  const { distribution } = classifySuiteTrajectories({
+    tasks: input.tasks,
+    traces,
+    grades,
+  });
+
   const report = buildReport({
     runnerId: input.runner.id,
     tasks: input.tasks,
     grades,
+    failureDistribution: distribution,
   });
   return { report, grades, traces };
 }
@@ -189,6 +212,7 @@ async function runWithTimeout(
 export function gateCandidateAgainstBaseline(
   baseline: EvalReport,
   candidate: EvalReport,
+  thresholds?: RegressionGateThresholds,
 ): ReportComparison {
-  return compareReports(baseline, candidate);
+  return compareReports(baseline, candidate, thresholds);
 }
