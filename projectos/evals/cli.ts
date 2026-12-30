@@ -274,7 +274,7 @@ function printHelp(): void {
 Options:
   --out DIR              Output directory (default: ./eval-output)
   --task ID              Run a single coding task (repeatable)
-  --suite NAME           core|endurance|stress|all
+  --suite NAME           core|endurance|realworld|stress|all
                          (default: core — keeps CI fast)
   --runner NAME          mock|tool-loop|claude-code|codex|deepseek
                          (also: mock-reference, path-a-tool-loop,
@@ -312,6 +312,7 @@ Options:
 Examples:
   npx tsx evals/cli.ts --runner mock
   npx tsx evals/cli.ts --suite endurance --runner tool-loop
+  npx tsx evals/cli.ts --suite realworld --runner mock
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp

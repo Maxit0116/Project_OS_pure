@@ -87,6 +87,7 @@ const EXPLORE_ONLY_TOOLS_RE =
 
 const MUTATING_TOOLS_RE =
   /^(write_file|edit_file|edit_patch|edit_file_patch|apply_patch|apply_multi_file_patch|search_replace|refactor_symbol|Edit|Write|StrReplace)$/i;
+
 export function emptyTrajectoryTaxonomyCounts(): Record<FailureTaxonomy, number> {
   return {
     context_overflow: 0,

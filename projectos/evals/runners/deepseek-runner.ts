@@ -114,12 +114,21 @@ function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
           : {}),
         ...(pathArg ? { path: pathArg } : {}),
       });
-      if (call.toolName === "edit_patch" && call.ok && call.isError !== true) {
-        out.push({
-          name: "write_file",
-          ok: true,
-          ...(pathArg ? { path: pathArg } : {}),
-        });
+      // Outcome-first compatibility: any file-mutation tool satisfies write_file.
+      if (
+        /^(edit_patch|edit_file|edit_file_patch|apply_patch|apply_multi_file_patch|write_file)$/i.test(
+          call.toolName,
+        ) &&
+        call.ok &&
+        call.isError !== true
+      ) {
+        if (call.toolName !== "write_file") {
+          out.push({
+            name: "write_file",
+            ok: true,
+            ...(pathArg ? { path: pathArg } : {}),
+          });
+        }
       }
     }
   }
@@ -134,15 +143,13 @@ function collectFilesWritten(
 ): string[] {
   const fromDiffs = result.fileDiffs.map((d) => d.path);
   const fromEvents: string[] = [];
-  const writeTools = new Set([
-    "edit_patch",
-    "edit_file",
-    "edit_file_patch",
-    "write_file",
-    "apply_multi_file_patch",
-  ]);
   for (const event of events) {
-    if (event.kind === "tool_call" && writeTools.has(event.toolName)) {
+    if (
+      event.kind === "tool_call" &&
+      /^(edit_patch|edit_file|edit_file_patch|apply_patch|apply_multi_file_patch|write_file)$/i.test(
+        event.toolName,
+      )
+    ) {
       const path = event.arguments.path;
       if (typeof path === "string") fromEvents.push(path);
     }

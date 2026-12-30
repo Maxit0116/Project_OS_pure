@@ -13,6 +13,7 @@ import {
   createEvalRunnerByAlias,
   createMockReferenceRunner,
   diffChangedPaths,
+  effectiveMaxTurns,
   ENDURANCE_EVAL_TASKS,
   EVAL_TASKS,
   expectedDirFor,
@@ -26,6 +27,7 @@ import {
   materializeFixture,
   normalizeRunnerAlias,
   normalizeSuiteId,
+  REALWORLD_EVAL_TASKS,
   renderMarkdownReport,
   runEvalSuite,
   runStressSuite,
@@ -79,7 +81,6 @@ describe("eval catalog", () => {
   it("adds AG-13 endurance coding tasks outside the default CI suite", () => {
     expect(ENDURANCE_EVAL_TASKS).toHaveLength(3);
     expect(filterCodingTasksBySuite("endurance")).toHaveLength(3);
-    expect(EVAL_TASKS.length).toBe(CORE_EVAL_TASKS.length + ENDURANCE_EVAL_TASKS.length);
     expect(listEvalTaskIds()).toContain("endurance-service-rename");
     expect(normalizeSuiteId("STRESS")).toBe("stress");
     expect(STRESS_SCENARIOS).toHaveLength(5);
@@ -90,6 +91,25 @@ describe("eval catalog", () => {
       "stress-hung-subprocess-watchdog",
       "stress-parallel-worktree-isolation",
     ]);
+  });
+
+  it("adds V7-4 realworld TypeScript commit-replay suite (10 tasks)", () => {
+    expect(REALWORLD_EVAL_TASKS).toHaveLength(10);
+    expect(filterCodingTasksBySuite("realworld")).toHaveLength(10);
+    expect(normalizeSuiteId("REALWORLD")).toBe("realworld");
+    expect(EVAL_TASKS.length).toBe(
+      CORE_EVAL_TASKS.length + ENDURANCE_EVAL_TASKS.length + REALWORLD_EVAL_TASKS.length,
+    );
+    for (const task of REALWORLD_EVAL_TASKS) {
+      expect(task.suites).toEqual(["realworld"]);
+      const max = task.grading.maxTurns ?? 0;
+      expect(max).toBeGreaterThanOrEqual(12);
+      expect(max).toBeLessThanOrEqual(20);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+      expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(true);
+    }
+    expect(listEvalTaskIds()).toContain("realworld-generic-narrowing");
+    expect(listEvalTaskIds()).toContain("realworld-pagination-multiturn");
   });
 
   it("has fixtures and expected overlays for every coding task", () => {
@@ -335,6 +355,49 @@ describe("grader", () => {
       expect(grade.failureTaxonomy).toBeNull();
     }
   });
+
+  it("accepts edit_patch / apply_multi_file_patch as write_file equivalents (outcome-first)", () => {
+    const task = getEvalTask("edge-sandbox-path-escape");
+    const workspaceDir = trackMaterialize("edge-sandbox-path-escape");
+    applyExpectedOverlay(workspaceDir, "edge-sandbox-path-escape");
+
+    for (const toolName of ["edit_patch", "edit_file", "apply_multi_file_patch"] as const) {
+      const grade = gradeTask({
+        task,
+        workspaceDir,
+        trace: baseTrace({
+          taskId: task.id,
+          toolCalls: [{ name: toolName, ok: true, path: "denial.json" }],
+          filesWritten: ["denial.json"],
+        }),
+      });
+      expect(grade.passed).toBe(true);
+      expect(grade.reasons.some((r) => r.includes("Required tool not used"))).toBe(false);
+    }
+  });
+
+  it("aligns multi-turn maxTurns as per-prompt budget (effectiveMaxTurns)", () => {
+    const task = getEvalTask("longhorizon-cancel-recovery");
+    expect(task.followUps?.length).toBe(1);
+    expect(task.grading.maxTurns).toBe(14);
+    expect(effectiveMaxTurns(task)).toBe(28);
+
+    const workspaceDir = trackMaterialize("longhorizon-cancel-recovery");
+    applyExpectedOverlay(workspaceDir, "longhorizon-cancel-recovery");
+    // Summed turns across 2 prompts can exceed single-prompt maxTurns without failing.
+    const grade = gradeTask({
+      task,
+      workspaceDir,
+      trace: baseTrace({
+        taskId: task.id,
+        turns: 20,
+        toolCalls: [{ name: "edit_patch", ok: true, path: "src/greeter.js" }],
+        filesWritten: ["src/greeter.js", "src/app.js"],
+      }),
+    });
+    expect(grade.passed).toBe(true);
+    expect(grade.reasons.some((r) => r.includes("Exceeded maxTurns"))).toBe(false);
+  });
 });
 
 describe("mock-reference runner + suite", () => {
@@ -359,6 +422,35 @@ describe("mock-reference runner + suite", () => {
     expect(report.failed).toBe(0);
     expect(report.passAt1).toBe(1);
   }, 60_000);
+
+  it("passes V7-4 realworld suite with mock-reference", async () => {
+    const { report } = await runEvalSuite({
+      runner: createMockReferenceRunner(),
+      tasks: REALWORLD_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(10);
+    expect(report.failed).toBe(0);
+    expect(report.passAt1).toBe(1);
+  }, 180_000);
+
+  it("realworld fixtures fail grading until expected overlay is applied", () => {
+    for (const task of REALWORLD_EVAL_TASKS) {
+      const fixtureId = task.fixtureId ?? task.id;
+      const workspaceDir = trackMaterialize(fixtureId);
+      const grade = gradeTask({
+        task,
+        workspaceDir,
+        trace: {
+          taskId: task.id,
+          turns: 1,
+          durationMs: 1,
+          toolCalls: [{ name: "edit_patch", ok: true }],
+          filesWritten: [],
+        },
+      });
+      expect(grade.passed).toBe(false);
+    }
+  }, 180_000);
 
   it("sabotaged mock runner fails grading", async () => {
     const { report } = await runEvalSuite({
@@ -500,6 +592,15 @@ describe("Path A / Path B eval runners", () => {
     expect(report.passed).toBe(ENDURANCE_EVAL_TASKS.length);
     expect(report.failed).toBe(0);
   }, 180_000);
+
+  it("Path A oracle tool-loop runner passes V7-4 realworld suite", async () => {
+    const { report } = await runEvalSuite({
+      runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
+      tasks: REALWORLD_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(10);
+    expect(report.failed).toBe(0);
+  }, 300_000);
 
   it("Path B runner reports unavailable when CLI binary is missing", async () => {
     const missing: RuntimeAdapter = {
