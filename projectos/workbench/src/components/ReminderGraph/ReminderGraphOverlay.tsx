@@ -19,6 +19,7 @@ import {
   useTeamBoardStore,
 } from '../../state/teamBoardStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
@@ -67,6 +68,7 @@ export default function ReminderGraphOverlay() {
   const confirmOpen = useReminderGraphStore((s) => s.confirmOpen)
   const dragPreview = useReminderGraphStore((s) => s.dragPreview)
   const loadForWorkspace = useReminderGraphStore((s) => s.loadForWorkspace)
+  const scanDueReminders = useReminderGraphStore((s) => s.scanDueReminders)
   const syncNow = useReminderGraphStore((s) => s.syncNow)
   const clear = useReminderGraphStore((s) => s.clear)
   const setFilter = useReminderGraphStore((s) => s.setFilter)
@@ -110,13 +112,16 @@ export default function ReminderGraphOverlay() {
         error: null,
       })
       applyReminderGraphSampleSession(snapshot)
+      void scanDueReminders()
       return
     }
     restoreReminderGraphSampleSession()
     if (!project) return
-    void loadForWorkspace()
+    void loadForWorkspace().then(() => {
+      void scanDueReminders()
+    })
     void loadTeamBoard()
-  }, [open, project, loadForWorkspace, loadTeamBoard, sampleEnabled, sampleSeedEpoch])
+  }, [open, project, loadForWorkspace, loadTeamBoard, scanDueReminders, sampleEnabled, sampleSeedEpoch])
 
   useEffect(() => {
     if (sampleEnabled) return
@@ -128,6 +133,7 @@ export default function ReminderGraphOverlay() {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (isMainPromptComposerOpen()) return
         if (useReminderGraphStore.getState().detailItemId) {
           useReminderGraphStore.getState().closeDetail()
           return
@@ -168,7 +174,7 @@ export default function ReminderGraphOverlay() {
       resizing={panelResizing}
       label={ts('chat.reminderGraph.title')}
     >
-      <div className={styles.root} data-reminder-graph-overlay="">
+      <div className={styles.root} data-reminder-graph-overlay="" data-prompt-surface="reminder">
         <div className={headerStyles.chrome} data-graph-overlay-chrome="">
           <div className={headerStyles.leading}>
             <div className={styles.pageTabs} role="tablist" aria-label={ts('chat.reminderGraph.pages')}>

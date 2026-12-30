@@ -215,6 +215,11 @@ export default function DiagramStagePager({ orderedDiagramIds }: Props) {
   const canPage = Boolean(canZoom && (hasPrev || hasNext))
 
   const mountedPages = useMemo(() => {
+    // Refine creates a new artifact id. Until the rail syncs, keep the stage on
+    // the current (updated) diagram instead of a stale sibling window.
+    if (currentArtifactId && currentHtml && neighbors.index < 0) {
+      return [{ id: currentArtifactId, index: 0 }]
+    }
     const windowPages = collectMountedWindowIds(orderedDiagramIds, neighbors.index, 1)
     if (windowPages.length > 0) return windowPages
     if (currentArtifactId && currentHtml) {

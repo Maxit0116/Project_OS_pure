@@ -157,7 +157,8 @@ export function routeTurn(signals: RoutingSignals): RoutingDecision {
     answerScore < 3 &&
     planScore < 4 &&
     implementScore < 3 &&
-    debugScore < 3
+    debugScore < 3 &&
+    !/(?:\b(?:fix|add|change|update|rename|delete)\b|修好|改一下|加上|删掉|替换)/iu.test(prompt)
   ) {
     return decision("suggest_deeptalk", "medium", "soft_suggest", reasons, {
       primaryIntent: "answer",

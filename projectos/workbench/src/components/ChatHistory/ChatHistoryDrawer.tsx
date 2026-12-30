@@ -135,6 +135,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
           role="dialog"
           aria-label={ts('chat.history.showHistory')}
           data-chat-history-drawer=""
+          data-prompt-surface="chat-history"
         >
           <div className={styles.searchRow}>
             <input

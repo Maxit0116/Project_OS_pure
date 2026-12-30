@@ -10,7 +10,15 @@ export { renderL1WireframeHtml } from "./render-l1-html.js";
 export {
   buildDraftPackFromInput,
   checksumPack,
+  inferTitle,
+  isWireframePromptClarifyError,
+  WireframePromptClarifyError,
 } from "./generate-pack.js";
+export {
+  interpretWireframePrompt,
+  isExplicitNewWireframePackRequest,
+} from "./prompt-intent.js";
+export { planWireframePackUpdate } from "./prompt-mutate.js";
 export {
   listWireframePacks,
   getWireframePackIndex,

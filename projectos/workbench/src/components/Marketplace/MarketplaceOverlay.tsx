@@ -18,6 +18,7 @@ import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import { useMarketplaceComposeStore } from '../../state/marketplaceComposeStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
@@ -238,7 +239,10 @@ export default function MarketplaceOverlay() {
   const [packImportOpen, setPackImportOpen] = useState(false)
   const [packImportError, setPackImportError] = useState<string | null>(null)
   const [highlightListingId, setHighlightListingId] = useState<string | null>(null)
-  const [composePrompt, setComposePrompt] = useState('')
+  const composePrompt = useMarketplaceComposeStore((s) => s.prompt)
+  const setComposePrompt = useMarketplaceComposeStore((s) => s.setPrompt)
+  const marketplaceFillNonce = useMarketplaceComposeStore((s) => s.fillNonce)
+  const preferInstalledCompose = useMarketplaceComposeStore((s) => s.preferInstalled)
   const [composeConsentOpen, setComposeConsentOpen] = useState(false)
   const [composeMatching, setComposeMatching] = useState(false)
   const [composeBusy, setComposeBusy] = useState(false)
@@ -264,6 +268,11 @@ export default function MarketplaceOverlay() {
       /* ignore */
     }
   }, [viewMode])
+
+  useEffect(() => {
+    if (!preferInstalledCompose) return
+    setViewMode('installed')
+  }, [marketplaceFillNonce, preferInstalledCompose])
 
   /** Deep-link: re-read tab/view when marketplace opens (e.g. talent-library entry). */
   useEffect(() => {
@@ -1685,7 +1694,7 @@ export default function MarketplaceOverlay() {
       resizing={panelResizing}
       label={ts('chat.marketplace.title')}
     >
-      <div className={styles.main} data-marketplace-overlay="">
+      <div className={styles.main} data-marketplace-overlay="" data-prompt-surface="marketplace">
         <header
           className={headerStyles.chrome}
           data-graph-overlay-chrome=""

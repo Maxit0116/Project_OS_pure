@@ -40,6 +40,8 @@ export const KEYBOARD_SHORTCUT_GROUPS: ShortcutCatalogGroup[] = [
     labelKey: 'keyboardShortcuts.groups.view',
     items: [
       { id: 'command-palette', labelKey: 'keyboardShortcuts.commandPalette', keys: { mac: '⌘K', other: 'Ctrl+K' } },
+      { id: 'main-prompt-hold', labelKey: 'keyboardShortcuts.mainPromptHold', keys: { mac: 'Hold Space', other: 'Hold Space' } },
+      { id: 'main-prompt', labelKey: 'keyboardShortcuts.mainPrompt', keys: { mac: '⌘J', other: 'Ctrl+J' } },
       { id: 'sidebar', labelKey: 'keyboardShortcuts.toggleSidebar', keys: { mac: '⌘B', other: 'Ctrl+B' } },
       { id: 'bottom', labelKey: 'keyboardShortcuts.toggleBottomPanel', keys: { mac: '⌘`', other: 'Ctrl+`' } },
       { id: 'activity', labelKey: 'keyboardShortcuts.activity', keys: { mac: '⇧⌘U', other: 'Ctrl+Shift+U' } },

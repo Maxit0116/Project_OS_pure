@@ -120,11 +120,11 @@ import {
   FIRST_PRINCIPLES_SUGGEST_AUTO_DISMISS_MS,
 } from '../notifications/notificationCenterTypes'
 import {
-  createFlowCorrection,
   handleRunEvent,
   settleOpenFlowSteps,
   type FlowCorrection,
 } from './handleRunEvent'
+import { recordFlowStepNoteFromStores } from './recordFlowStepNote'
 import {
   delegatedParentBatchAllowsApply,
   hasAuthorizingParentBatchValid,
@@ -146,12 +146,15 @@ import { withPlanQuestionOptions } from '../components/ChatPanel/planClarificati
 import {
   activeChatSessionId,
   applyFirstPrinciplesAnswer,
+  applyFirstPrinciplesScopeRound,
   assistantReflectMessage,
   confirmThesisOnSession,
   maybeGenerateFirstPrinciplesDiagram,
   persistFirstPrinciplesSession,
   pivotFirstPrinciplesSession,
   runFirstPrinciplesHandoff,
+  settledDeepTalkFromPayload,
+  withSettledDeepTalkPrompt,
   startFirstPrinciplesSession,
 } from './firstPrinciplesWorkbench'
 import { seedDeepSeekDevProfile } from '../dev/seedDeepSeekDevProfile'
@@ -702,6 +705,16 @@ export interface WorkbenchState {
   } | null
   /** Active First Principles / DeepTalk session (in-memory + thesis disk on upsert). */
   pendingFirstPrinciples: FirstPrinciplesSession | null
+  /** Settled DeepTalk brief carried into the next Plan / Agent turn. */
+  settledDeepTalk: {
+    brief: string
+    clarifyingAnswers: Array<{
+      questionId: string
+      answer: string
+      selectedOptionId?: string
+    }>
+    decidedClauses: string[]
+  } | null
   firstPrinciplesBusy: boolean
   /** Soft-suggest dismissed for this chat session. */
   firstPrinciplesSuggestDismissed: boolean
@@ -1017,6 +1030,14 @@ export interface WorkbenchState {
     selectedOptionId?: string
     text?: string
   }) => Promise<void>
+  answerFirstPrinciplesScopeRound: (
+    answers: Array<{
+      questionId: string
+      kind: FirstPrinciplesAnswerKind
+      selectedOptionId?: string
+      text?: string
+    }>,
+  ) => Promise<void>
   confirmFirstPrinciplesThesis: (
     thesis: FirstPrinciplesThesis,
     acknowledgeLowConfidence?: boolean,
@@ -1959,6 +1980,15 @@ const initialTransientState = {
     reasons: string[]
   } | null,
   pendingFirstPrinciples: null as FirstPrinciplesSession | null,
+  settledDeepTalk: null as {
+    brief: string
+    clarifyingAnswers: Array<{
+      questionId: string
+      answer: string
+      selectedOptionId?: string
+    }>
+    decidedClauses: string[]
+  } | null,
   firstPrinciplesBusy: false,
   firstPrinciplesSuggestDismissed: false,
   activeCustomModeSkillId: null as string | null,
@@ -2522,8 +2552,20 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
     if (destination === 'reminder') {
       useChatSessionStore.getState().setReminderGraphOpen(true)
-      const { useReminderGraphStore } = await import('./reminderGraphStore')
-      useReminderGraphStore.getState().setPage('notifications')
+      const { itemDateKey, useReminderGraphStore } = await import('./reminderGraphStore')
+      const reminder = useReminderGraphStore.getState()
+      const itemId = runId?.startsWith('reminder:') ? runId.slice('reminder:'.length) : null
+      if (itemId) {
+        reminder.setPage('timeline')
+        reminder.selectItem(itemId)
+        const item = reminder.document?.items.find((entry) => entry.id === itemId)
+        const dateKey = item
+          ? itemDateKey(item, reminder.document?.sessions ?? [])
+          : null
+        if (dateKey) reminder.setSelectedDate(dateKey)
+      } else {
+        reminder.setPage('notifications')
+      }
       set({ diffReadyBanner: null })
       return
     }
@@ -3160,23 +3202,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   triggerFlash: () => set((s) => ({ flashKey: s.flashKey + 1 })),
 
   injectFlowCorrection: async (stepId, message) => {
-    const { flowSteps, pushToast, locale } = get()
-    const step = flowSteps.find((s) => s.id === stepId)
-    if (!step) return
-
-    const correction = createFlowCorrection(stepId, message.trim())
-    set((s) => ({
-      flowCorrections: [...s.flowCorrections, correction],
-      flowSteps: s.flowSteps.map((item) =>
-        item.id === stepId ? { ...item, status: 'warning' as const } : item,
-      ),
-      selectedFlowStepId: null,
-      selectedActivityId: null,
-      flowInspectorFollowLive: true,
-    }))
-    pushToast({
-      type: 'info',
-      message: `${getStoreMessage(locale, 'agentFlow.correction')}: ${message}`,
+    await recordFlowStepNoteFromStores(stepId, message, get, (correction) => {
+      set((s) => ({
+        flowCorrections: [...s.flowCorrections, correction],
+        flowSteps: s.flowSteps.map((item) =>
+          item.id === correction.stepId ? { ...item, status: 'warning' as const } : item,
+        ),
+        selectedFlowStepId: null,
+        selectedActivityId: null,
+        flowInspectorFollowLive: true,
+      }))
     })
   },
 
@@ -3660,6 +3695,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       askSubMode: 'first_principles',
       firstPrinciplesBusy: true,
       firstPrinciplesSuggestDismissed: true,
+      settledDeepTalk: null,
       rightPanelTab: 'chat',
       ...(showUserNow ? { messages: [...current.messages, userMsg] } : {}),
     }))
@@ -3725,6 +3761,33 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({
         firstPrinciplesBusy: false,
         error: errorMessage(error, 'First Principles answer failed'),
+      })
+    }
+  },
+  answerFirstPrinciplesScopeRound: async (answers) => {
+    const { pendingFirstPrinciples, client, project, locale } = get()
+    if (!pendingFirstPrinciples || !project || !client) return
+    set({ firstPrinciplesBusy: true })
+    try {
+      let session =
+        typeof client.answerFirstPrinciplesTurn === 'function'
+          ? await client.answerFirstPrinciplesTurn({
+              projectId: project.projectId,
+              sessionId: pendingFirstPrinciples.id,
+              roundAnswers: answers,
+            })
+          : applyFirstPrinciplesScopeRound(pendingFirstPrinciples, answers)
+      session = await persistFirstPrinciplesSession(client, project.projectId, session)
+      const assistantMsg = assistantReflectMessage(session, locale)
+      set((current) => ({
+        pendingFirstPrinciples: session,
+        firstPrinciplesBusy: false,
+        messages: [...current.messages, assistantMsg],
+      }))
+    } catch (error) {
+      set({
+        firstPrinciplesBusy: false,
+        error: errorMessage(error, 'First Principles scope answer failed'),
       })
     }
   },
@@ -3844,7 +3907,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     if (!pendingFirstPrinciples) return
     set({ firstPrinciplesBusy: true })
     try {
-      await runFirstPrinciplesHandoff({
+      const payload = await runFirstPrinciplesHandoff({
         session: pendingFirstPrinciples,
         target,
         setAskSubMode,
@@ -3857,7 +3920,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           m.syncMemoOnHandoff(pendingFirstPrinciples, target),
         )
       }
-      set({ firstPrinciplesBusy: false })
+      set({
+        firstPrinciplesBusy: false,
+        ...(target === 'plan' || target === 'agent'
+          ? { settledDeepTalk: settledDeepTalkFromPayload(payload) }
+          : {}),
+      })
     } catch (error) {
       set({
         firstPrinciplesBusy: false,
@@ -4445,12 +4513,30 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         try {
           const diagramStore = useDiagramGraphStore.getState()
           diagramStore.enterWireframeMode()
-          diagramStore.setComposerDraft(visiblePrompt)
           diagramStore.setTypeHint('ui-wireframe')
-          await diagramStore.generate('chat')
+          diagramStore.clearPendingSummary()
+          await diagramStore.generate('chat', {
+            prompt: visiblePrompt,
+            preserveComposerDraft: true,
+          })
           const after = useDiagramGraphStore.getState()
-          const wireframeError = (await import('./wireframePackStore')).useWireframePackStore
-            .getState().error
+          const wireframe = (await import('./wireframePackStore')).useWireframePackStore.getState()
+          const locale = get().locale
+          const clarifyQuestion =
+            wireframe.lastGenerateResult?.kind === 'clarify'
+              ? wireframe.lastGenerateResult.clarifyQuestion ?? wireframe.error
+              : null
+          const content = clarifyQuestion
+            ? getStoreMessage(locale, 'chat.wireframePack.summaryNoticeClarify', {
+                question: clarifyQuestion,
+              })
+            : wireframe.pendingPackUpdate
+              ? getStoreMessage(locale, 'chat.wireframePack.summaryNoticeUpdatePending')
+              : after.pendingSummary
+                ? getStoreMessage(locale, 'chat.wireframePack.summaryNotice')
+                : wireframe.error ??
+                  after.error ??
+                  getStoreMessage(locale, 'chat.wireframePack.generating')
           set((current) => ({
             refineLoading: false,
             messages: [
@@ -4458,11 +4544,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               {
                 id: msgId(),
                 role: 'assistant' as const,
-                content: after.pendingSummary
-                  ? getStoreMessage(get().locale, 'chat.wireframePack.summaryNotice')
-                  : wireframeError ??
-                    after.error ??
-                    getStoreMessage(get().locale, 'chat.wireframePack.generating'),
+                content,
                 format: 'plain' as const,
                 timestamp: new Date().toISOString(),
               },
@@ -4513,8 +4595,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           if (!diagramStore.styleChosen) {
             await diagramStore.ensureUnifiedStyle()
           }
-          diagramStore.setComposerDraft(visiblePrompt)
-          const artifact = await diagramStore.generate('chat')
+          const artifact = await diagramStore.generate('chat', {
+            prompt: visiblePrompt,
+            preserveComposerDraft: true,
+          })
           // Unified chat entry: the diagram hangs off its own reply as a DiagramRef (persisted,
           // shown in Agent Flow) instead of the singleton bottom-of-chat summary card.
           const { readyDiagramRef } = await import('./agentDiagramRunner')
@@ -4526,7 +4610,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                 id: msgId(),
                 role: 'assistant' as const,
                 content: artifact
-                  ? getStoreMessage(get().locale, 'chat.diagramGraph.summaryNotice')
+                  ? getStoreMessage(
+                      get().locale,
+                      artifact.isFallbackMock
+                        ? 'chat.diagramGraph.summaryNoticeFallback'
+                        : 'chat.diagramGraph.summaryNotice',
+                    )
                   : useDiagramGraphStore.getState().error ??
                     getStoreMessage(get().locale, 'chat.diagramGraph.generating'),
                 format: 'plain' as const,
@@ -4572,6 +4661,19 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         pushToast({
           type: 'info',
           message: getStoreMessage(get().locale, 'firstPrinciples.thesis.intro'),
+          autoDismiss: 2800,
+        })
+        return
+      }
+      if (pending.status === 'scope_active' || pending.status === 'conflict') {
+        pushToast({
+          type: 'info',
+          message: getStoreMessage(
+            get().locale,
+            pending.status === 'scope_active'
+              ? 'firstPrinciples.scope.useCard'
+              : 'firstPrinciples.conflict.title',
+          ),
           autoDismiss: 2800,
         })
         return
@@ -4807,11 +4909,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }))
       syncChatSessionHeadNow()
       try {
+        const settledPlan = get().settledDeepTalk
         const { value: plan, proposals: planDiagramProposals } = splitDiagramProposals(
           withPlanQuestionOptions(await client.createPlan({
             projectId: project.projectId,
             scope: planScope,
-            objective: agentPrompt,
+            objective: withSettledDeepTalkPrompt(agentPrompt, settledPlan),
+            ...(settledPlan?.clarifyingAnswers.length
+              ? { clarifyingAnswers: settledPlan.clarifyingAnswers }
+              : {}),
             ...chatSessionRequestFields(),
             ...composerFieldsWithMode,
             ...diagramToolRequestField(),
@@ -4959,7 +5065,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     }
 
     if (routedMode === 'change') {
-      const executorSelection = composerFieldsWithMode.executorSelection
+      const mockWorkspace = project.workspaceRoot.startsWith('mock://')
+      const executorSelection =
+        composerFieldsWithMode.executorSelection ??
+        (mockWorkspace
+          ? { kind: 'model' as const, modelProfileId: 'mock-fixture' }
+          : undefined)
       if (!executorSelection) {
         pushToast({ type: 'warning', message: getStoreMessage(state.locale, 'chat.configureModel') })
         return
@@ -4987,7 +5098,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       try {
         const intent = await client.extractRequestIntent({
           projectId: project.projectId,
-          rawRequest: rawPrompt.trim(),
+          rawRequest: withSettledDeepTalkPrompt(rawPrompt, get().settledDeepTalk),
           ...requestTargetFromSelection(state),
           ...composerFieldsWithMode,
           executorSelection,
@@ -6205,6 +6316,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       const mergedAnswers = new Map(
         priorAnswers.map((answer) => [answer.questionId, answer] as const),
       )
+      for (const answer of get().settledDeepTalk?.clarifyingAnswers ?? []) {
+        if (!mergedAnswers.has(answer.questionId)) {
+          mergedAnswers.set(answer.questionId, answer)
+        }
+      }
       for (const answer of answers) {
         mergedAnswers.set(answer.questionId, answer)
       }
@@ -6212,7 +6328,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         withPlanQuestionOptions(await client.createPlan({
           projectId: project.projectId,
           scope: pendingPlan.scope,
-          objective: pendingPlan.objective,
+          objective: withSettledDeepTalkPrompt(pendingPlan.objective, get().settledDeepTalk),
           existingPlanId: pendingPlan.id,
           clarifyingAnswers: [...mergedAnswers.values()],
           existingQuestions: pendingPlan.clarifyingQuestions,

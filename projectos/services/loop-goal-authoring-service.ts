@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type {
+  IntentGraph,
   LoopAuthoringMessage,
   LoopAuthoringTrace,
   LoopAuthoringTraceStep,
@@ -79,17 +80,106 @@ function defaultClarifyingQuestions(goal: string): LoopOpenQuestion[] {
   ];
 }
 
+export function isLoopDiscussQuery(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (/[？?]$/.test(trimmed)) return true;
+  return /是什么|什么是|完成条件|完成标准|done when|what counts as done|what is the/i.test(
+    trimmed,
+  );
+}
+
+function answerDiscussQuery(input: {
+  userText: string;
+  prior?: LoopGoalContext;
+  confirmed?: LoopGoalContext;
+  draft?: IntentGraph;
+}): string {
+  const context = input.prior ?? input.confirmed;
+  const doneWhen = [
+    ...(context?.doneWhen ?? []),
+    ...(input.draft?.nodes ?? [])
+      .filter(
+        (node) =>
+          node.role === "verify" ||
+          /verify|验收|验证/i.test(`${node.title} ${node.prompt}`),
+      )
+      .map((node) => node.prompt.trim())
+      .filter(Boolean),
+  ];
+  const uniqueDone = [...new Set(doneWhen)];
+  const asksDoneWhen =
+    /完成条件|完成标准|done when|what counts as done/i.test(input.userText);
+
+  if (asksDoneWhen) {
+    if (uniqueDone.length > 0) {
+      return `Done when: ${uniqueDone.join("; ")}.`;
+    }
+    if (context?.goal) {
+      return `This loop’s goal is “${context.goal}”, but no done-when criteria are recorded yet.`;
+    }
+    return "No done-when criteria are recorded for this loop yet. Send a Discuss goal, then confirm the context.";
+  }
+
+  const parts: string[] = [];
+  if (context?.goal) parts.push(`Goal: ${context.goal}`);
+  if (uniqueDone.length > 0) parts.push(`Done when: ${uniqueDone.join("; ")}`);
+  if (context?.constraints.length) {
+    parts.push(`Constraints: ${context.constraints.join("; ")}`);
+  }
+  if (input.draft && input.draft.nodes.length > 0) {
+    parts.push(
+      `Graph: ${input.draft.nodes.length} node(s), ${input.draft.edges.length} edge(s).`,
+    );
+  }
+  if (parts.length === 0) {
+    return "This loop has no confirmed goal context or graph content yet.";
+  }
+  return parts.join(" ");
+}
+
 /** Deterministic Ask stub: refine draft goal context from the latest user turn. */
 export function authorLoopGoalContextHeuristic(input: {
   userText: string;
   threadLength: number;
   prior?: LoopGoalContext;
+  confirmed?: LoopGoalContext;
+  draft?: IntentGraph;
 }): {
   draftGoalContext: LoopGoalContext;
   assistantMessage: string;
   steps: LoopAuthoringTraceStep[];
   needsClarification: boolean;
 } {
+  if (isLoopDiscussQuery(input.userText)) {
+    const steps = [
+      step("thinking", "Reading the current loop"),
+      step("writing_context", "Answering from goal context and graph"),
+    ];
+    const existing = input.prior ?? input.confirmed;
+    const draftGoalContext: LoopGoalContext = existing
+      ? { ...existing, openQuestions: existing.openQuestions.map((q) => ({ ...q })) }
+      : {
+          goal:
+            input.draft?.graphPrompt.trim().slice(0, 1000) ||
+            "Untitled loop goal",
+          constraints: [],
+          doneWhen: [],
+          outOfScope: [],
+          openQuestions: [],
+          status: "draft",
+          revision: 1,
+          updatedAt: nowIso(),
+          sourceThreadLength: input.threadLength + 1,
+        };
+    return {
+      draftGoalContext,
+      assistantMessage: answerDiscussQuery(input),
+      steps,
+      needsClarification: false,
+    };
+  }
+
   const steps = [
     step("thinking", "Understanding the loop goal"),
     step("writing_context", "Updating goal context draft"),

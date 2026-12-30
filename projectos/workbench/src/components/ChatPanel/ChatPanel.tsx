@@ -68,6 +68,7 @@ import {
 } from './conversationNavTurns'
 import FirstPrinciplesConflictCard from './FirstPrinciples/FirstPrinciplesConflictCard'
 import FirstPrinciplesLayerCard from './FirstPrinciples/FirstPrinciplesLayerCard'
+import ScopeRoundCard from './FirstPrinciples/ScopeRoundCard'
 import ThesisHandoffBar from './FirstPrinciples/ThesisHandoffBar'
 import ThesisReviewCard from './FirstPrinciples/ThesisReviewCard'
 import SessionRoutePreview from './SessionRoutePreview'
@@ -186,6 +187,7 @@ export default function ChatPanel() {
   // First DeepTalk turn is being generated (no layer card yet).
   const firstPrinciplesStarting = firstPrinciplesBusy && !pendingFirstPrinciples && chatMode === 'deeptalk'
   const answerFirstPrinciplesQuestion = useWorkbenchStore((s) => s.answerFirstPrinciplesQuestion)
+  const answerFirstPrinciplesScopeRound = useWorkbenchStore((s) => s.answerFirstPrinciplesScopeRound)
   const confirmFirstPrinciplesThesis = useWorkbenchStore((s) => s.confirmFirstPrinciplesThesis)
   const resolveFirstPrinciplesConflict = useWorkbenchStore((s) => s.resolveFirstPrinciplesConflict)
   const pivotFirstPrinciples = useWorkbenchStore((s) => s.pivotFirstPrinciples)
@@ -911,6 +913,16 @@ export default function ChatPanel() {
             session={pendingFirstPrinciples}
             submitting={firstPrinciplesBusy}
             onAnswer={(input) => void answerFirstPrinciplesQuestion(input)}
+          />
+        ) : null}
+        {(chatMode === 'deeptalk' ||
+          (chatMode === 'ask' && askSubMode === 'first_principles')) &&
+        pendingFirstPrinciples?.status === 'scope_active' ? (
+          <ScopeRoundCard
+            key={`${pendingFirstPrinciples.id}-${pendingFirstPrinciples.scopeRoundIndex ?? 0}`}
+            session={pendingFirstPrinciples}
+            submitting={firstPrinciplesBusy}
+            onSubmit={(answers) => void answerFirstPrinciplesScopeRound(answers)}
           />
         ) : null}
         {(chatMode === 'deeptalk' ||

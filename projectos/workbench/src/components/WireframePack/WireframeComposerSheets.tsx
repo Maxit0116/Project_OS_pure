@@ -140,6 +140,9 @@ export function WireframeActionsSheet() {
 
   const currentPack = useWireframePackStore((s) => s.currentPack)
   const currentScreenId = useWireframePackStore((s) => s.currentScreenId)
+  const pendingPackUpdate = useWireframePackStore((s) => s.pendingPackUpdate)
+  const acceptPackUpdate = useWireframePackStore((s) => s.acceptPackUpdate)
+  const dismissPackUpdate = useWireframePackStore((s) => s.dismissPackUpdate)
   const stageMode = useWireframePackStore((s) => s.stageMode)
   const busy = useWireframePackStore((s) => s.busy)
   const setStageMode = useWireframePackStore((s) => s.setStageMode)
@@ -243,6 +246,29 @@ export function WireframeActionsSheet() {
 
   return (
     <div className={styles.toolbar} data-wireframe-actions-sheet="" role="toolbar" aria-label={ts('chat.wireframePack.actionsSheet')}>
+      {pendingPackUpdate ? (
+        <div className={styles.cluster} data-wireframe-pending-update-actions="">
+          <span className={styles.hint}>{pendingPackUpdate.summary}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="primary"
+            disabled={busy}
+            onClick={() => void acceptPackUpdate()}
+          >
+            {ts('chat.wireframePack.acceptPackUpdate')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={dismissPackUpdate}
+          >
+            {ts('chat.wireframePack.dismissPackUpdate')}
+          </Button>
+        </div>
+      ) : null}
       <div className={styles.segment} role="group" aria-label={ts('chat.wireframePack.actionsView')}>
         <button
           type="button"

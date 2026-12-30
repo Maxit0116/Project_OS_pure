@@ -7,6 +7,7 @@
 **Related**:
 - [`Ask-First-Principles-Mode-Dev-Plan.md`](./Ask-First-Principles-Mode-Dev-Plan.md) — Ask · 立论在 L4（可选结构草图）调用本 Graph；Chat 双写仍守 D4。
 - [`UI-Wireframe-Pack-Dev-Plan.md`](./UI-Wireframe-Pack-Dev-Plan.md) — **线稿套装权威扩展计划**；宿主表面 = 本 Graph（`ui-wireframe`），**不是** Design Tab，**不是**独立 Stage Rail。
+- [`Prompt-Surfaces-Authoring-Closure-Dev-Plan.md`](./Prompt-Surfaces-Authoring-Closure-Dev-Plan.md) — Diagram / 线稿固定 Prompt 要能创建并修改当前对象；默认发送与回退文案以该计划为准。
 
 ## Locked decisions
 

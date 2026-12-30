@@ -125,3 +125,4 @@ export * from "./agent-assembly.js";
 export * from "./write-authorization.js";
 export * from "./write-transaction.js";
 export * from "./voice-input.js";
+export * from "./main-prompt.js";

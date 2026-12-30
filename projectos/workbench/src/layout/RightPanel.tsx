@@ -57,6 +57,7 @@ export default function RightPanel({
         ref={panelRef}
         className={`${styles.panel} ${graphBleed ? styles.panelBleed : frostClass} ${motionClass}`}
         data-tour="chat-panel"
+        data-prompt-surface="chat"
         onAnimationEnd={shellMotion ? undefined : onMotionEnd}
       >
         <MemoIdeaDropSurface />

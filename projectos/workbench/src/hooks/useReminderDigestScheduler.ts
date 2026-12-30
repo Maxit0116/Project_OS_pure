@@ -13,6 +13,8 @@ import { useWorkbenchStore } from '../state/workbenchStore'
 
 /** How often to re-check whether today's digest should fire. */
 const DIGEST_POLL_MS = 60 * 60 * 1000
+/** Scan clock-due reminders without waiting for the hourly digest. */
+const DUE_POLL_MS = 30 * 1000
 
 /**
  * Once per local calendar day (on project ready + hourly poll):
@@ -24,6 +26,8 @@ export function useReminderDigestScheduler() {
   const projectId = useWorkbenchStore((s) => s.project?.projectId ?? null)
   const notifyReminderEvents = useWorkbenchStore((s) => s.notifyReminderEvents)
   const syncNow = useReminderGraphStore((s) => s.syncNow)
+  const scanDueReminders = useReminderGraphStore((s) => s.scanDueReminders)
+  const windowFocused = useWorkbenchStore((s) => s.windowFocused)
   const runningRef = useRef(false)
 
   useEffect(() => {
@@ -57,4 +61,13 @@ export function useReminderDigestScheduler() {
     }, DIGEST_POLL_MS)
     return () => window.clearInterval(timer)
   }, [phase, projectId, notifyReminderEvents, syncNow])
+
+  useEffect(() => {
+    if (phase !== 'ready' || !projectId) return undefined
+    void scanDueReminders()
+    const timer = window.setInterval(() => {
+      void scanDueReminders()
+    }, DUE_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [phase, projectId, scanDueReminders, windowFocused])
 }

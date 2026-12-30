@@ -12,6 +12,7 @@ import {
   looksLikeWireframePackRequest,
   notesDocumentHasContent,
 } from '@contracts/index'
+import { looksLikeNewDiagramRequest } from '../../../services/diagram-graph/diagram-prompt-intent'
 import { useChatSessionStore } from './chatSessionStore'
 import { useWorkbenchStore } from './workbenchStore'
 
@@ -25,6 +26,14 @@ export type DiagramPendingSummary = {
   source: 'overlay' | 'chat'
   /** Present when visualType is ui-wireframe. */
   packId?: string
+  /** Previous diagram this artifact was refined from, when generate used baseDiagramId. */
+  basedOnDiagramId?: string
+  basedOnTitle?: string
+}
+
+export type DiagramRefineLineage = {
+  previousId: string
+  previousTitle: string
 }
 
 /** Mutual-exclusive bookmark sheet above the prompt dock (Loop GoalComposer pattern). */
@@ -82,8 +91,18 @@ interface DiagramGraphStore {
   previewCache: Record<string, DiagramPreviewEntry>
   composerDraft: string
   typeHint: DiagramVisualTypeHint
-  /** When true and a diagram is selected, submit refines the current diagram incrementally. */
+  /**
+   * Visible hint that sending will refine the current diagram.
+   * Default generate already modifies the open diagram; this chip is not required.
+   */
   refineMode: boolean
+  /**
+   * Explicit next-send intent. Default is false: an open diagram is refined.
+   * True only after the user chooses New diagram.
+   */
+  createAsNew: boolean
+  /** Lineage for refined artifacts so details can show the previous diagram. */
+  refineLineage: Record<string, DiagramRefineLineage>
   /** diagram = architecture HTML; wireframe = Screen Pack hosted in this overlay */
   surfaceMode: DiagramSurfaceMode
   composerSheet: DiagramComposerSheet
@@ -114,6 +133,7 @@ interface DiagramGraphStore {
   setTypeHint: (hint: DiagramVisualTypeHint) => void
   setRefineMode: (enabled: boolean) => void
   toggleRefineMode: () => void
+  setCreateAsNew: (enabled: boolean) => void
   setSurfaceMode: (mode: DiagramSurfaceMode) => void
   enterWireframeMode: () => void
   toggleComposerSheet: (sheet: Exclude<DiagramComposerSheet, 'none'>) => void
@@ -132,7 +152,20 @@ interface DiagramGraphStore {
   ensureSkill: () => Promise<void>
   /** Ensures the single unified Project OS style (legacy dual-choice removed). */
   ensureUnifiedStyle: () => Promise<void>
-  generate: (source?: 'overlay' | 'chat') => Promise<DiagramArtifact | null>
+  generate: (
+    source?: 'overlay' | 'chat',
+    options?: { prompt?: string; preserveComposerDraft?: boolean; asNew?: boolean },
+  ) => Promise<DiagramArtifact | null>
+  /** PSC-0: diagram-only generate. Wireframe lane must not edit this. */
+  generateDiagramFromComposer: (
+    source: 'overlay' | 'chat',
+    options: { prompt: string; preserveComposerDraft?: boolean; asNew?: boolean },
+  ) => Promise<DiagramArtifact | null>
+  /** PSC-0: wireframe-only generate. Diagram lane must not edit this. */
+  generateWireframeFromComposer: (
+    source: 'overlay' | 'chat',
+    options: { prompt: string; preserveComposerDraft?: boolean },
+  ) => Promise<DiagramArtifact | null>
   /** Soft-cancel in-flight generate: settles busy UI; late results ignored. */
   cancelGenerate: () => void
   /** Opens keep/clear dialog when notes exist; otherwise regenerates immediately. */
@@ -168,6 +201,8 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
   composerDraft: '',
   typeHint: 'auto',
   refineMode: false,
+  createAsNew: false,
+  refineLineage: {},
   surfaceMode: 'diagram',
   composerSheet: 'none',
   busy: false,
@@ -194,8 +229,13 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
     })
   },
   setComposerDraft: (value) => set({ composerDraft: value }),
-  setRefineMode: (enabled) => set({ refineMode: enabled }),
-  toggleRefineMode: () => set((state) => ({ refineMode: !state.refineMode })),
+  setRefineMode: (enabled) => set({ refineMode: enabled, createAsNew: enabled ? false : get().createAsNew }),
+  toggleRefineMode: () =>
+    set((state) => ({
+      refineMode: !state.refineMode,
+      createAsNew: state.refineMode ? state.createAsNew : false,
+    })),
+  setCreateAsNew: (enabled) => set({ createAsNew: enabled, refineMode: enabled ? false : Boolean(get().currentArtifactId) }),
   setTypeHint: (hint) =>
     set((state) => {
       const surfaceMode = hint === 'ui-wireframe' ? 'wireframe' : 'diagram'
@@ -239,6 +279,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       currentNotes: null,
       composerDraft: '',
       refineMode: false,
+      createAsNew: true,
       error: null,
       composerSheet: 'none',
       regenerateConfirm: null,
@@ -263,9 +304,16 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
         visualType: artifact.visualType,
         prompt: artifact.prompt,
         source,
+        ...(get().refineLineage[artifact.id]
+          ? {
+              basedOnDiagramId: get().refineLineage[artifact.id]!.previousId,
+              basedOnTitle: get().refineLineage[artifact.id]!.previousTitle,
+            }
+          : {}),
       },
       error: null,
       regenerateConfirm: null,
+      createAsNew: false,
     })
     useChatSessionStore.getState().setDiagramGraphOpen(true)
   },
@@ -280,6 +328,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
         currentNotes: cached.notes,
         error: null,
         composerSheet: nextSheet,
+        createAsNew: false,
       })
       if (get().sampleMode) return
     }
@@ -307,6 +356,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
         ),
         error: null,
         composerSheet: opts?.preserveComposerSheet ? get().composerSheet : 'details',
+        createAsNew: false,
       })
     } catch (error) {
       set({ error: error instanceof Error ? error.message : String(error) })
@@ -456,7 +506,7 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
     }))
   },
 
-  generate: async (source = 'overlay') => {
+  generate: async (source = 'overlay', options) => {
     const { useDiagramGraphSampleStore } = await import(
       '../components/DiagramGraph/sample/diagramGraphSampleStore'
     )
@@ -468,60 +518,101 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       return null
     }
     const { client, project } = useWorkbenchStore.getState()
-    const draft = get().composerDraft.trim()
+    const preserveComposerDraft = options?.preserveComposerDraft === true
+    const asNew =
+      options?.asNew === true ||
+      ((source ?? 'overlay') === 'overlay' && get().createAsNew)
+    const draft = (options?.prompt ?? get().composerDraft).trim()
     if (!client || !project || !draft) return null
 
-    const epoch = get().generateEpoch
-
     if (shouldGenerateWireframe(get().typeHint, draft)) {
-      set({
-        busy: true,
-        error: null,
-        composerSheet: 'activity',
-        surfaceMode: 'wireframe',
-        typeHint: 'ui-wireframe',
+      return get().generateWireframeFromComposer(source, {
+        prompt: draft,
+        preserveComposerDraft,
       })
-      try {
-        const { useWireframePackStore } = await import('./wireframePackStore')
-        const wireframeStore = useWireframePackStore.getState()
+    }
+    return get().generateDiagramFromComposer(source, {
+      prompt: draft,
+      preserveComposerDraft,
+      asNew,
+    })
+  },
+
+  generateWireframeFromComposer: async (source, options) => {
+    const preserveComposerDraft = options.preserveComposerDraft === true
+    const draft = options.prompt.trim()
+    if (!draft) return null
+    const epoch = get().generateEpoch
+    set({
+      busy: true,
+      error: null,
+      composerSheet: 'activity',
+      surfaceMode: 'wireframe',
+      typeHint: 'ui-wireframe',
+    })
+    const { useWireframePackStore } = await import('./wireframePackStore')
+    const previousWireframeDraft = useWireframePackStore.getState().composerDraft
+    try {
+      const wireframeStore = useWireframePackStore.getState()
+      if (!preserveComposerDraft) {
         wireframeStore.setComposerDraft(draft)
-        const pack = await wireframeStore.generate(source)
-        if (get().generateEpoch !== epoch) return null
-        if (!pack) {
-          set({
-            busy: false,
-            error: wireframeStore.error ?? 'Wireframe pack generation failed',
-            composerSheet: 'activity',
-          })
-          return null
-        }
-        set({
-          composerDraft: '',
-          busy: false,
-          composerSheet: 'details',
-          surfaceMode: 'wireframe',
-          pendingSummary: {
-            artifactId: pack.id,
-            packId: pack.id,
-            title: pack.title,
-            visualType: 'ui-wireframe',
-            prompt: pack.prompt,
-            source,
-          },
-        })
-        useChatSessionStore.getState().setDiagramGraphOpen(true)
-        return null
-      } catch (error) {
-        if (get().generateEpoch !== epoch) return null
+      }
+      const pack = await wireframeStore.generate(source, {
+        prompt: draft,
+        preserveComposerDraft,
+      })
+      if (preserveComposerDraft) {
+        useWireframePackStore.getState().setComposerDraft(previousWireframeDraft)
+      }
+      if (get().generateEpoch !== epoch) return null
+      if (!pack) {
         set({
           busy: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: wireframeStore.error ?? useWireframePackStore.getState().error ?? 'Wireframe pack generation failed',
           composerSheet: 'activity',
         })
         return null
       }
+      set({
+        ...(preserveComposerDraft ? {} : { composerDraft: '' }),
+        busy: false,
+        composerSheet: 'details',
+        surfaceMode: 'wireframe',
+        pendingSummary: {
+          artifactId: pack.id,
+          packId: pack.id,
+          title: pack.title,
+          visualType: 'ui-wireframe',
+          prompt: pack.prompt,
+          source,
+        },
+      })
+      useChatSessionStore.getState().setDiagramGraphOpen(true)
+      return null
+    } catch (error) {
+      if (preserveComposerDraft) {
+        useWireframePackStore.getState().setComposerDraft(previousWireframeDraft)
+      }
+      if (get().generateEpoch !== epoch) return null
+      set({
+        busy: false,
+        error: error instanceof Error ? error.message : String(error),
+        composerSheet: 'activity',
+      })
+      return null
     }
+  },
 
+  generateDiagramFromComposer: async (source, options) => {
+    const { client, project } = useWorkbenchStore.getState()
+    const preserveComposerDraft = options.preserveComposerDraft === true
+    const draft = options.prompt.trim()
+    if (!client || !project || !draft) return null
+    const epoch = get().generateEpoch
+    const currentId = get().currentArtifactId
+    const currentMeta = currentId
+      ? get().artifacts.find((item) => item.id === currentId) ?? null
+      : null
     set({ busy: true, error: null, composerSheet: 'activity', surfaceMode: 'diagram' })
     try {
       await get().ensureSkill()
@@ -536,10 +627,13 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
         recentMessages.length > 0
           ? `Recent chat context:\n${recentMessages.join('\n')}`.slice(0, 2_400)
           : ''
-      const baseDiagramId =
-        source === 'overlay' && get().refineMode && get().currentArtifactId
-          ? get().currentArtifactId
-          : null
+      const overlayOpen = useChatSessionStore.getState().diagramGraphOpen
+      const asNew =
+        options.asNew === true ||
+        (source === 'overlay' && get().createAsNew) ||
+        (source === 'chat' && !overlayOpen) ||
+        looksLikeNewDiagramRequest(draft)
+      const baseDiagramId = currentId && !asNew ? currentId : null
       const artifact = await client.generateDiagram(project.projectId, {
         prompt: draft,
         diagramTypeHint: get().typeHint === 'ui-wireframe' ? 'auto' : get().typeHint,
@@ -554,7 +648,29 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
           .join('\n\n'),
       })
       if (get().generateEpoch !== epoch) return null
-      set({ composerDraft: '', busy: false, composerSheet: 'details', styleChosen: true })
+      if (baseDiagramId) {
+        const previousTitle =
+          currentMeta?.title ??
+          get().artifacts.find((item) => item.id === baseDiagramId)?.title ??
+          baseDiagramId
+        set({
+          refineLineage: {
+            ...get().refineLineage,
+            [artifact.id]: {
+              previousId: baseDiagramId,
+              previousTitle,
+            },
+          },
+        })
+      }
+      set({
+        ...(preserveComposerDraft ? {} : { composerDraft: '' }),
+        busy: false,
+        composerSheet: 'details',
+        styleChosen: true,
+        refineMode: Boolean(baseDiagramId),
+        createAsNew: false,
+      })
       get().presentArtifact(artifact, source)
       return artifact
     } catch (error) {
@@ -710,6 +826,8 @@ export const useDiagramGraphStore = create<DiagramGraphStore>((set, get) => ({
       composerDraft: '',
       typeHint: 'auto',
       refineMode: false,
+      createAsNew: false,
+      refineLineage: {},
       surfaceMode: 'diagram',
       composerSheet: 'none',
       busy: false,

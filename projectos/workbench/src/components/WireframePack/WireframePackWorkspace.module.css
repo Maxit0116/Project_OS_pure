@@ -411,6 +411,8 @@
 }
 
 .errorBanner {
+  position: relative;
+  z-index: 6;
   flex-shrink: 0;
   padding: 8px 12px;
   color: var(--tech-danger, #f87171);

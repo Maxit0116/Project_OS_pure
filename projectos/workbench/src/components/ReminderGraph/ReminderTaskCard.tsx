@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
 import {
   createReminderItemId,
   type ReminderChecklistItem,
@@ -13,6 +13,7 @@ interface Props {
   item: ReminderTimelineItem
   ts: (key: string, vars?: Record<string, string>) => string
   onAssignAway?: () => void
+  preview?: 'added' | 'changed'
 }
 
 /** Prefer persisted checklist; otherwise split summary into checkable requirement lines. */
@@ -32,7 +33,7 @@ function resolveRequirementRows(item: ReminderTimelineItem): ReminderChecklistIt
   }))
 }
 
-export default function ReminderTaskCard({ item, ts, onAssignAway }: Props) {
+export default function ReminderTaskCard({ item, ts, onAssignAway, preview }: Props) {
   const selectedId = useReminderGraphStore((s) => s.selectedId)
   const expandedSummaryIds = useReminderGraphStore((s) => s.expandedSummaryIds)
   const busy = useReminderGraphStore((s) => s.busy)
@@ -40,6 +41,7 @@ export default function ReminderTaskCard({ item, ts, onAssignAway }: Props) {
   const toggleSummaryExpanded = useReminderGraphStore((s) => s.toggleSummaryExpanded)
   const openDetail = useReminderGraphStore((s) => s.openDetail)
   const setChecklist = useReminderGraphStore((s) => s.setChecklist)
+  const completeMilestone = useReminderGraphStore((s) => s.completeMilestone)
 
   const expanded = expandedSummaryIds.includes(item.id)
   const selected = selectedId === item.id
@@ -68,6 +70,8 @@ export default function ReminderTaskCard({ item, ts, onAssignAway }: Props) {
     <div
       className={`${styles.taskCard} ${selected ? styles.taskCardSelected : ''} ${
         expanded ? styles.taskCardExpanded : ''
+      } ${preview === 'added' ? styles.taskCardPreviewAdded : ''} ${
+        preview === 'changed' ? styles.taskCardPreviewChanged : ''
       }`}
       data-reminder-task={item.id}
       onClick={() => selectItem(item.id)}
@@ -103,21 +107,46 @@ export default function ReminderTaskCard({ item, ts, onAssignAway }: Props) {
             <span className={styles.chip}>{ts(`chat.reminderGraph.kind.${item.kind}`)}</span>
           </div>
         </div>
-        {onAssignAway ? (
+        {item.kind === 'milestone' || onAssignAway ? (
           <div className={styles.taskActions}>
-            <button
-              type="button"
-              className={styles.iconButton}
-              aria-label={ts('chat.reminderGraph.removeFromSession')}
-              title={ts('chat.reminderGraph.removeFromSession')}
-              disabled={busy}
-              onClick={(event) => {
-                event.stopPropagation()
-                onAssignAway()
-              }}
-            >
-              <Trash2 size={14} aria-hidden />
-            </button>
+            {item.kind === 'milestone' ? (
+              <button
+                type="button"
+                className={styles.iconButton}
+                aria-label={
+                  item.milestoneStatus === 'passed'
+                    ? ts('chat.reminderGraph.uncompleteMilestone')
+                    : ts('chat.reminderGraph.completeMilestone')
+                }
+                title={
+                  item.milestoneStatus === 'passed'
+                    ? ts('chat.reminderGraph.uncompleteMilestone')
+                    : ts('chat.reminderGraph.completeMilestone')
+                }
+                disabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  void completeMilestone(item.id, item.milestoneStatus !== 'passed')
+                }}
+              >
+                <Check size={14} aria-hidden />
+              </button>
+            ) : null}
+            {onAssignAway ? (
+              <button
+                type="button"
+                className={styles.iconButton}
+                aria-label={ts('chat.reminderGraph.removeFromSession')}
+                title={ts('chat.reminderGraph.removeFromSession')}
+                disabled={busy}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onAssignAway()
+                }}
+              >
+                <Trash2 size={14} aria-hidden />
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>

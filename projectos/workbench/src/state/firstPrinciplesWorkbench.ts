@@ -7,6 +7,7 @@ import type {
   FirstPrinciplesThesis,
 } from '@contracts/index'
 import {
+  answerFirstPrinciplesScopeRound,
   answerFirstPrinciplesTurn,
   buildDiagramPrompt,
   buildHandoffPayload,
@@ -72,6 +73,18 @@ export function applyFirstPrinciplesAnswer(
   })
 }
 
+export function applyFirstPrinciplesScopeRound(
+  session: FirstPrinciplesSession,
+  answers: Array<{
+    questionId: string
+    kind: FirstPrinciplesAnswerKind
+    selectedOptionId?: string
+    text?: string
+  }>,
+): FirstPrinciplesSession {
+  return answerFirstPrinciplesScopeRound(session, answers)
+}
+
 export function confirmThesisOnSession(
   session: FirstPrinciplesSession,
   thesis: FirstPrinciplesThesis,
@@ -116,7 +129,7 @@ export async function maybeGenerateFirstPrinciplesDiagram(
       await diagramStore.ensureUnifiedStyle()
     }
     diagramStore.setComposerDraft(buildDiagramPrompt(session, kind))
-    const artifact = await diagramStore.generate('chat')
+    const artifact = await diagramStore.generate('chat', { asNew: true })
     if (!artifact) return session
     return {
       ...session,
@@ -147,7 +160,15 @@ export function assistantReflectMessage(
       ? getStoreMessage(locale, 'firstPrinciples.thesis.intro')
       : getStoreMessage(locale, 'firstPrinciples.started'))
   const question = session.activeQuestion?.question
-  const body = question ? `${reflect}\n\n**${question}**` : reflect
+  const scopeLead =
+    session.status === 'scope_active'
+      ? session.activeScopeQuestions?.[0]?.reflect || session.activeScopeQuestions?.[0]?.question
+      : undefined
+  const body = question
+    ? `${reflect}\n\n**${question}**`
+    : scopeLead
+      ? `${scopeLead}`
+      : reflect
   // First turn of an inbox idea: say where it came from and what DeepTalk will do with it.
   const isFirstTurn = session.turnCount === 0 && session.status === 'layer_active'
   const content =
@@ -163,6 +184,36 @@ export function assistantReflectMessage(
   }
 }
 
+export type SettledDeepTalk = {
+  brief: string
+  clarifyingAnswers: Array<{
+    questionId: string
+    answer: string
+    selectedOptionId?: string
+  }>
+  decidedClauses: string[]
+}
+
+export function settledDeepTalkFromPayload(
+  payload: ReturnType<typeof buildHandoffPayload>,
+): SettledDeepTalk {
+  return {
+    brief: payload.brief,
+    clarifyingAnswers: payload.clarifyingAnswers,
+    decidedClauses: payload.decidedClauses ?? [],
+  }
+}
+
+export function withSettledDeepTalkPrompt(
+  prompt: string,
+  settled: SettledDeepTalk | null,
+): string {
+  const trimmed = prompt.trim()
+  if (!settled?.brief) return trimmed
+  if (trimmed.includes('# Thesis (First Principles)')) return trimmed
+  return `${settled.brief}\n\nUser request:\n${trimmed}`.trim()
+}
+
 export async function runFirstPrinciplesHandoff(input: {
   session: FirstPrinciplesSession
   target: FirstPrinciplesHandoffTarget
@@ -174,25 +225,26 @@ export async function runFirstPrinciplesHandoff(input: {
   setChatInput: (value: string) => void
   setComposerPin?: (pin: 'auto' | 'answer' | 'plan' | 'build') => void
   sendPrompt?: (text: string) => Promise<void>
-}): Promise<void> {
+}): Promise<ReturnType<typeof buildHandoffPayload>> {
   const payload = buildHandoffPayload(input.session, input.target)
   if (input.target === 'ask_chat') {
     input.setAskSubMode('chat')
     input.setComposerPin?.('answer')
     await input.setChatMode('change', { isolate: false })
-    return
+    return payload
   }
   if (input.target === 'plan') {
     input.setAskSubMode('chat')
     input.setComposerPin?.('plan')
     await input.setChatMode('change', { isolate: false })
     input.setChatInput(payload.brief)
-    return
+    return payload
   }
   input.setAskSubMode('chat')
   input.setComposerPin?.('build')
   await input.setChatMode('change', { isolate: false })
   input.setChatInput(payload.brief)
+  return payload
 }
 
 export function activeChatSessionId(): string | null {

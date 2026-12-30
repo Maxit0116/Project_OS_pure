@@ -35,6 +35,11 @@ export {
   looksLikeFunctionMapRequest,
   UPSTREAM_VISUAL_TYPES,
 } from "./generate-diagram.js";
+export {
+  extractDiagramNodeTitles,
+  looksLikeNewDiagramRequest,
+  namedNodeTitlesMentionedInPrompt,
+} from "./diagram-prompt-intent.js";
 export { collectWorkspaceDiagramContext } from "./project-context.js";
 export {
   diagramHtmlPath,

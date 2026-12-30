@@ -341,5 +341,72 @@ describe("diagram-graph store + generate", () => {
     expect(refined.visualType).toBe("architecture");
     expect(refined.hasNotes).toBe(true);
     expect(refined.notes?.blocks[0]?.body).toBe("Add Redis between API and DB");
+    expect(refined.id).not.toBe(base.id);
+    expect(refined.title).toContain("refined");
+    expect(getDiagramArtifact(root, base.id)?.id).toBe(base.id);
+  });
+
+  it("keeps the sample fallback flag when refining without a live model", async () => {
+    const root = mkdtempSync(join(tmpdir(), "projectos-diagram-refine-fallback-"));
+    roots.push(root);
+    writeMinimalDiagramSkillPack(diagramSkillDir(root));
+
+    const base = await generateDiagramArtifact({
+      workspaceRoot: root,
+      input: { prompt: "Initial architecture" },
+      useSample: true,
+    });
+    const refined = await generateDiagramArtifact({
+      workspaceRoot: root,
+      input: {
+        prompt: "Change the Local API node label",
+        baseDiagramId: base.id,
+      },
+      useSample: true,
+    });
+
+    expect(refined.isFallbackMock).toBe(true);
+    expect(refined.fallbackReason).toBe("use_sample_flag");
+    expect(refined.id).not.toBe(base.id);
+    expect(getDiagramArtifact(root, base.id)?.html).toContain("<svg");
+  });
+
+  it("includes named current-diagram nodes in the refine prompt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "projectos-diagram-named-node-"));
+    const vendor = mkdtempSync(join(tmpdir(), "projectos-diagram-vendor-named-"));
+    roots.push(root, vendor);
+    writeMinimalDiagramSkillPack(vendor);
+
+    const base = await generateDiagramArtifact({
+      workspaceRoot: root,
+      input: { prompt: "Initial architecture" },
+      useSample: true,
+    });
+
+    const calls: Array<{ input: unknown }> = [];
+    const fakeGateway = {
+      complete: async (_profile: unknown, req: { input: unknown }) => {
+        calls.push(req);
+        return {
+          output:
+            '<!DOCTYPE html><html><body><svg viewBox="0 0 720 320" role="img"><rect width="120" height="48" /><text>Local API</text></svg></body></html>',
+        };
+      },
+    };
+
+    await generateDiagramArtifact({
+      workspaceRoot: root,
+      vendorRoot: vendor,
+      input: {
+        prompt: "Rename Local API to Gateway",
+        baseDiagramId: base.id,
+      },
+      gateway: fakeGateway as never,
+      profile: { id: "test-profile" } as never,
+      skipVerification: true,
+    });
+
+    expect(String(calls[0]?.input)).toContain("Named nodes from the current diagram: Local API");
+    expect(String(calls[0]?.input)).toContain(`based on previous diagram id: ${base.id}`);
   });
 });

@@ -9,6 +9,8 @@ interface Props {
   index: number
   draft: PlanQuestionDraft
   disabled: boolean
+  recommendedOptionId?: string
+  recommendedLabel?: string
   onChange: (draft: PlanQuestionDraft) => void
 }
 
@@ -17,6 +19,8 @@ export default function PlanClarificationQuestionItem({
   index,
   draft,
   disabled,
+  recommendedOptionId,
+  recommendedLabel,
   onChange,
 }: Props) {
   const { ts } = useI18n()
@@ -49,7 +53,12 @@ export default function PlanClarificationQuestionItem({
               className={`${styles.optionCard} ${active ? styles.optionCardActive : ''}`}
               onClick={() => onChange({ kind: 'option', optionId: option.id })}
             >
-              <span className={styles.optionLabel}>{option.label}</span>
+              <span className={styles.optionLabel}>
+                {option.label}
+                {recommendedOptionId === option.id && recommendedLabel
+                  ? ` · ${recommendedLabel}`
+                  : ''}
+              </span>
               {option.description ? (
                 <span className={styles.optionDescription}>{option.description}</span>
               ) : null}

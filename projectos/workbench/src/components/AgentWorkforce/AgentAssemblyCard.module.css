@@ -79,6 +79,14 @@
   color: var(--tech-text-secondary);
 }
 
+.matchReason {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  color: var(--tech-text-secondary);
+}
+
 .badges {
   display: flex;
   flex-wrap: wrap;

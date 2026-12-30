@@ -10,6 +10,7 @@ import {
   parseFeaturesFile,
 } from "./features.js";
 import {
+  answerFirstPrinciplesScopeRound,
   confirmFirstPrinciplesThesis,
   createFirstPrinciplesSession,
   answerFirstPrinciplesTurn,
@@ -110,6 +111,17 @@ describe("features.json story-map contract", () => {
         kind: "option",
         selectedOptionId: optionId,
       });
+    }
+    while (session.status === "scope_active") {
+      session = answerFirstPrinciplesScopeRound(
+        session,
+        (session.activeScopeQuestions ?? []).map((question) => ({
+          questionId: question.id,
+          kind: "option" as const,
+          selectedOptionId:
+            question.recommendedOptionId ?? question.options?.[0]?.id,
+        })),
+      );
     }
     session = confirmFirstPrinciplesThesis(session, {
       ...session.thesis!,

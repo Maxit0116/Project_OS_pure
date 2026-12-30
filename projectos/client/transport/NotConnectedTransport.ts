@@ -2136,6 +2136,7 @@ export class NotConnectedTransport implements ProjectOSApi {
     _projectId: string,
     _loopId: string,
     _answers: import("../../contracts/loop-graph.js").LoopGoalClarificationAnswer[],
+    _options?: import("../../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
     return transportNotConnected();
   }

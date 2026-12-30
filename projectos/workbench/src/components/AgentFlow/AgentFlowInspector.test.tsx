@@ -108,6 +108,29 @@ describe('AgentFlowInspector', () => {
     expect(html).toContain('data-agent-flow-follow-live')
   })
 
+  it('uses note-recording copy instead of promising a run correction', () => {
+    const html = renderToStaticMarkup(
+      <AgentFlowInspector
+        step={locateStep}
+        followLive={false}
+        corrections={[]}
+        actions={[]}
+        traces={[]}
+        activities={[]}
+        selectedActivityId={null}
+        onFollowLive={vi.fn()}
+        onClearSelection={vi.fn()}
+      />,
+    )
+
+    expect(html).toContain('为这一步写一条备注…')
+    expect(html).toContain('保存备注')
+    expect(html).toContain('这里只记录一条本地备注，不会把纠正送回这次运行。')
+    expect(html).not.toContain('Describe what to correct')
+    expect(html).not.toContain('Submit correction')
+    expect(html).not.toContain('描述需要纠正的内容')
+  })
+
   it('shows an honest empty reasoning state when the provider supplied none', () => {
     const html = renderToStaticMarkup(
       <AgentFlowInspector

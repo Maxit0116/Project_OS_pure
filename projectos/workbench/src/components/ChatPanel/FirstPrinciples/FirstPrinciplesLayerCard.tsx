@@ -83,6 +83,8 @@ export default function FirstPrinciplesLayerCard({
         index={0}
         draft={draft}
         disabled={submitting}
+        recommendedOptionId={question.recommendedOptionId}
+        recommendedLabel={ts('firstPrinciples.scope.recommended')}
         onChange={setDraft}
       />
 

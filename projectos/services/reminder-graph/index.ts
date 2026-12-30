@@ -32,6 +32,7 @@ export {
 export {
   diffReminderNotifications,
   applyDueMilestoneStatuses,
+  collectDueReminderEvents,
 } from "./notify-diff.js";
 export {
   applyBindingWatch,
@@ -66,6 +67,10 @@ export {
   applyReminderDayMutation,
   itemBelongsToDate,
 } from "./day-plan.js";
+export { runReminderAuthoringTurn } from "./prompt-authoring.js";
+export { parseReminderTime, wallTimeToIso } from "./prompt-time.js";
+export { interpretReminderPromptHeuristic } from "./prompt-intent.js";
+export { evaluateReminderIntent } from "./prompt-intent-llm.js";
 export { readReminderSourceExcerpt } from "./source-excerpt.js";
 export { readTeamBoard, writeTeamBoard } from "./team-board-store.js";
 export {

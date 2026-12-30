@@ -211,6 +211,7 @@ export function updateWireframePackDraft(
       parsedInput.featureId !== undefined
         ? parsedInput.featureId
         : current.featureId,
+    prompt: parsedInput.prompt ?? current.prompt,
     screens: parsedInput.screens ?? current.screens,
     flow: parsedInput.flow ?? current.flow,
   };

@@ -85,5 +85,9 @@ export default defineConfig({
       format: 'es',
     },
     assetsInclude: ['**/*.wasm'],
+    server: {
+      // Bind IPv4 as well as IPv6 so Electron and http://127.0.0.1 can load.
+      host: true,
+    },
   },
 })

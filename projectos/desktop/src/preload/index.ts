@@ -71,6 +71,7 @@ const terminalExitListeners = new Set<TerminalExitListener>()
 const servicesChangedListeners = new Set<ServicesChangedListener>()
 const lspMessageListeners = new Set<LspMessageListener>()
 const focusChangeListeners = new Set<FocusChangeListener>()
+const mainPromptInvokeListeners = new Set<() => void>()
 const diffReadyActivatedListeners = new Set<DiffReadyActivatedListener>()
 const keepAwakeStatusListeners = new Set<KeepAwakeStatusListener>()
 const autoUpdateStatusListeners = new Set<AutoUpdateStatusListener>()
@@ -123,6 +124,12 @@ ipcRenderer.on('lsp:message', (_event, message: string) => {
 ipcRenderer.on('window:focusChange', (_event, focused: boolean) => {
   for (const listener of focusChangeListeners) {
     listener(focused)
+  }
+})
+
+ipcRenderer.on('main-prompt:invoke', () => {
+  for (const listener of mainPromptInvokeListeners) {
+    listener()
   }
 })
 
@@ -316,6 +323,23 @@ const api = {
           focusChangeListeners.delete(listener)
         },
       }
+    },
+    onMainPromptInvoke(listener: () => void): Disposable {
+      mainPromptInvokeListeners.add(listener)
+      return {
+        dispose() {
+          mainPromptInvokeListeners.delete(listener)
+        },
+      }
+    },
+    setMainPromptShortcut(shortcut: {
+      key: string
+      meta: boolean
+      ctrl: boolean
+      shift: boolean
+      alt: boolean
+    }): void {
+      ipcRenderer.send('main-prompt:set-shortcut', shortcut)
     },
   },
   notify: {

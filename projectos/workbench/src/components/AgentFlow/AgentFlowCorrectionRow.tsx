@@ -15,7 +15,7 @@ export default function AgentFlowCorrectionRow({ correction, index }: Props) {
     <div className={styles.wrapper} data-correction style={{ animationDelay: `${index * 50}ms` }}>
       <div className={styles.marker}>
         <MessageSquareWarning size={14} aria-hidden />
-        <span className={styles.badge}>{ts('agentFlow.correctionMarker')}</span>
+        <span className={styles.badge}>{ts('agentFlow.noteMarker')}</span>
       </div>
       <p className={styles.message}>{correction.message}</p>
     </div>

@@ -77,6 +77,15 @@ export default function BottomDockPanel({ centerSideInset, presence }: Props) {
     <div
       className={`${styles.shell} ${styles.expanded} ${phase === 'exit' ? styles.shellExiting : ''} ${centerSideInset && leftPanelOpen ? styles.yieldLeftPanel : ''} ${rightPanelOpen ? styles.yieldRightPanel : ''} ${panelResizing ? styles.shellResizing : ''}`}
       data-bottom-dock
+      data-prompt-surface={
+        activeView === 'activity'
+          ? 'bottom-activity'
+          : activeView === 'services'
+            ? 'bottom-services'
+            : activeView === 'diagnostics'
+              ? 'bottom-diagnostics'
+              : 'bottom-terminal'
+      }
     >
       <div className={`${styles.shellMotion} ${motionClass}`} onAnimationEnd={onAnimationEnd}>
         <div className={`${styles.shellChrome} glass-panel-edge-bottom`}>

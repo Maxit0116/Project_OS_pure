@@ -1,6 +1,9 @@
 import type { ReminderNotifyEvent, ReminderTimelineDocument } from '@contracts/index'
 import type { CenterTab } from '../state/workbenchStore'
-import { diffReminderNotifications } from '../../../services/reminder-graph/notify-diff.js'
+import {
+  collectDueReminderEvents,
+  diffReminderNotifications,
+} from '../../../services/reminder-graph/notify-diff.js'
 
 export type ReminderNotificationChannel = 'system' | 'map_banner' | 'center_banner'
 
@@ -68,6 +71,8 @@ function reminderEventTitle(event: ReminderNotifyEvent): string {
       return 'Milestone due'
     case 'reminder_ready':
       return 'Reminder ready'
+    case 'reminder_due':
+      return 'Reminder due'
     case 'conflict':
       return 'Reminder conflict'
     case 'digest':
@@ -77,9 +82,34 @@ function reminderEventTitle(event: ReminderNotifyEvent): string {
   }
 }
 
+const notifiedDueKeys = new Set<string>()
+
+export function resetReminderDueNotifications(): void {
+  notifiedDueKeys.clear()
+}
+
+export function collectFreshDueReminderEvents(
+  document: ReminderTimelineDocument | null | undefined,
+  nowMs = Date.now(),
+): ReminderNotifyEvent[] {
+  const events = collectDueReminderEvents(document, nowMs)
+  const fresh: ReminderNotifyEvent[] = []
+  for (const event of events) {
+    const item = document?.items.find((entry) => entry.id === event.itemId)
+    const key = `${event.itemId}:${item?.dueAt ?? ''}`
+    if (notifiedDueKeys.has(key)) continue
+    notifiedDueKeys.add(key)
+    fresh.push(event)
+  }
+  return fresh
+}
+
 export function collectReminderNotifyEvents(
   before: ReminderTimelineDocument | null | undefined,
   after: ReminderTimelineDocument | null | undefined,
 ): ReminderNotifyEvent[] {
-  return diffReminderNotifications(before, after)
+  return [
+    ...diffReminderNotifications(before, after),
+    ...collectFreshDueReminderEvents(after),
+  ]
 }

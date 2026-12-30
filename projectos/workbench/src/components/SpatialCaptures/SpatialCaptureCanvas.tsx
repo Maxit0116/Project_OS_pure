@@ -94,6 +94,12 @@ import {
 } from '../ChatPanel/VoiceInputControls'
 import { pinComposerModeFields } from '../../overlay/composerModeFields'
 import {
+  classifySpatialPinSubmitResult,
+  createWorkbenchSpatialPinTransport,
+  isSpatialPinPromptEmpty,
+  submitSpatialArrowPrompt,
+} from '../../state/spatialPinSubmit'
+import {
   CAPTURE_ZOOM_MAX,
   CAPTURE_ZOOM_MIN,
   captureContentSize,
@@ -1470,15 +1476,22 @@ export default function SpatialCaptureCanvas({
     const region = regionsRef.current.find((r) => r.id === regionId)
     const arrow = region?.arrows.find((a) => a.id === arrowId)
     if (!region || !arrow || !client || !project) return
-    const trimmed = arrow.prompt.trim()
-    if (!trimmed) {
+    if (isSpatialPinPromptEmpty(arrow.prompt)) {
       setStatus('Prompt is required')
       return
     }
+    const stencilBrief =
+      stencilBriefByArrow[arrow.id]?.trim() ||
+      combinedBriefForArrow(region, arrow.id)
+    const generationScope =
+      stencilScopeByArrow[arrow.id] ?? DEFAULT_STENCIL_SCOPE
+    const hub = enrichHubForArrow(arrow.id, region)
     updateRegion(regionId, (r) => ({
       ...r,
       arrows: r.arrows.map((a) =>
-        a.id === arrowId ? { ...a, status: 'submitting', prompt: trimmed } : a,
+        a.id === arrowId
+          ? { ...a, status: 'submitting', prompt: arrow.prompt.trim() }
+          : a,
       ),
     }))
     seedFlow(arrowId, {
@@ -1487,34 +1500,28 @@ export default function SpatialCaptureCanvas({
       live: false,
     })
     try {
-      await upsertArrowPin(region, { ...arrow, prompt: trimmed })
-      const pin = await client.getSpatialPin(project.projectId, arrow.pinId)
-      const stencilBrief =
-        stencilBriefByArrow[arrow.id]?.trim() ||
-        combinedBriefForArrow(region, arrow.id)
-      const generationScope =
-        stencilScopeByArrow[arrow.id] ?? DEFAULT_STENCIL_SCOPE
-      const hub = enrichHubForArrow(arrow.id, region)
-      if (pin) {
-        await client.upsertSpatialPin(project.projectId, {
-          ...pin,
-          composer: {
-            ...pin.composer,
-            ...pinComposerModeFields(region),
-            prompt: trimmed,
-            ...(stencilBrief ? { stencilBrief, generationScope } : {}),
-            hub,
-          },
-        })
+      const outcome = await submitSpatialArrowPrompt({
+        projectId: project.projectId,
+        pinId: arrow.pinId,
+        prompt: arrow.prompt,
+        composerFields: region,
+        hub,
+        stencilBrief,
+        generationScope,
+        persistArrowPin: (trimmedPrompt) =>
+          upsertArrowPin(region, { ...arrow, prompt: trimmedPrompt }),
+        transport: createWorkbenchSpatialPinTransport(client),
+      })
+      if (!outcome.ok) {
+        setStatus('Prompt is required')
+        return
       }
-      const result = await client.submitSpatialPin(
-        project.projectId,
-        arrow.pinId,
-      )
-      if (result.pin?.links?.composeSubagents) {
+      const trimmed = outcome.prompt
+      const { result } = outcome
+      if (outcome.composeSubagents) {
         setSubagentLinksByArrow((prev) => ({
           ...prev,
-          [arrow.id]: result.pin.links!.composeSubagents!,
+          [arrow.id]: outcome.composeSubagents!,
         }))
       }
       updateRegion(regionId, (r) => ({
@@ -1530,7 +1537,8 @@ export default function SpatialCaptureCanvas({
             : a,
         ),
       }))
-      if (result.firstPrinciplesSessionId) {
+      const kind = classifySpatialPinSubmitResult(result)
+      if (kind === 'first_principles' && result.firstPrinciplesSessionId) {
         setStatus('First Principles · opening Chat…')
         seedFlow(arrowId, {
           steps: [
@@ -1572,11 +1580,12 @@ export default function SpatialCaptureCanvas({
             steps: [
               {
                 id: 'done',
-                label: result.planId
-                  ? 'Plan ready'
-                  : result.debugSessionId
-                    ? 'Debug started'
-                    : 'Answer ready',
+                label:
+                  kind === 'plan'
+                    ? 'Plan ready'
+                    : kind === 'debug'
+                      ? 'Debug started'
+                      : 'Answer ready',
                 status: 'complete',
               },
             ],

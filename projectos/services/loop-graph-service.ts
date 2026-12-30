@@ -290,12 +290,13 @@ function sendLoopAuthoringTurnHeuristic(
     const result = authorLoopGoalContextHeuristic({
       userText: parsed.text,
       threadLength: doc.authoringThread.length,
+      draft: doc.draft,
       ...(doc.draftGoalContext ? { prior: doc.draftGoalContext } : {}),
+      ...(doc.confirmedGoalContext ? { confirmed: doc.confirmedGoalContext } : {}),
     });
     const assistant = makeAuthoringMessage("assistant", result.assistantMessage);
     return upsertLoopGraph(workspaceRoot, {
       ...doc,
-      composerMode: "ask",
       authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
       draftGoalContext: result.draftGoalContext,
       authoringTrace: buildCompleteTrace(result.steps),
@@ -308,7 +309,19 @@ function sendLoopAuthoringTurnHeuristic(
     prompt: parsed.text,
     draft: doc.draft,
     ...(goalContext ? { goalContext } : {}),
+    ...(parsed.selectedNodeId ? { selectedNodeId: parsed.selectedNodeId } : {}),
+    ...(parsed.selectedEdgeId ? { selectedEdgeId: parsed.selectedEdgeId } : {}),
+    ...(parsed.focus ? { focus: parsed.focus } : {}),
   });
+  if (edit.outcome !== "propose") {
+    const assistant = makeAuthoringMessage("assistant", edit.summary);
+    return upsertLoopGraph(workspaceRoot, {
+      ...doc,
+      authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
+      authoringTrace: buildCompleteTrace(edit.steps),
+      pendingGraphEditOffer: undefined,
+    });
+  }
   const diff = diffIntentGraphs(doc.draft, edit.draft);
   // Propose-before-apply: do not mutate the live draft until Accept.
   // Manual canvas edits remain direct; AI Edit offers a reviewable patch.
@@ -318,7 +331,6 @@ function sendLoopAuthoringTurnHeuristic(
   );
   return upsertLoopGraph(workspaceRoot, {
     ...doc,
-    composerMode: "edit",
     authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
     authoringTrace: buildCompleteTrace(
       edit.steps.filter((step) => step.kind !== "applying_patch"),
@@ -411,7 +423,6 @@ export async function sendLoopAuthoringTurnAsync(
     );
     return upsertLoopGraph(workspaceRoot, {
       ...doc,
-      composerMode: parsed.mode,
       authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
       authoringTrace: buildCompleteTrace(providerResult.steps),
     });
@@ -424,7 +435,6 @@ export async function sendLoopAuthoringTurnAsync(
     );
     return upsertLoopGraph(workspaceRoot, {
       ...doc,
-      composerMode: "ask",
       authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
       ...(providerResult.draftGoalContext
         ? { draftGoalContext: providerResult.draftGoalContext }
@@ -442,7 +452,6 @@ export async function sendLoopAuthoringTurnAsync(
     );
     return upsertLoopGraph(workspaceRoot, {
       ...doc,
-      composerMode: "edit",
       authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
       authoringTrace: buildCompleteTrace(providerResult.steps),
       ...(providerResult.draftGoalContext
@@ -461,7 +470,6 @@ export async function sendLoopAuthoringTurnAsync(
   );
   return upsertLoopGraph(workspaceRoot, {
     ...doc,
-    composerMode: "edit",
     authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
     authoringTrace: buildCompleteTrace(providerResult.steps),
     pendingGraphEditOffer: {
@@ -500,6 +508,60 @@ export function answerLoopGoalClarification(
     draftGoalContext: result.draftGoalContext,
     authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
     authoringTrace: buildCompleteTrace(result.steps),
+  });
+}
+
+/**
+ * Fold answers, then re-run provider Ask so clarification actually updates
+ * the model-authored goal context. Fail closed when complete is missing.
+ */
+export async function answerLoopGoalClarificationAsync(
+  workspaceRoot: string,
+  loopId: string,
+  answers: LoopGoalClarificationAnswer[],
+  options?: SendLoopAuthoringTurnAsyncOptions & { useProvider?: boolean },
+): Promise<LoopGraphDocument> {
+  if (options?.useProvider === true) {
+    const completeReady = options?.complete ?? authoringCompleteOverride;
+    if (!completeReady) {
+      throw new Error(
+        "Provider authoring requested but no model complete is configured (set a model profile in Settings, or inject a loopback complete for tests). Refusing silent heuristic fallback.",
+      );
+    }
+  }
+
+  const folded = answerLoopGoalClarification(workspaceRoot, loopId, answers);
+  if (options?.useProvider !== true) return folded;
+
+  const complete = options?.complete ?? authoringCompleteOverride;
+  if (!complete) {
+    throw new Error(
+      "Provider authoring requested but no model complete is configured (set a model profile in Settings, or inject a loopback complete for tests). Refusing silent heuristic fallback.",
+    );
+  }
+
+  const answerText = answers
+    .map((item) => `${item.questionId}: ${item.answer}`)
+    .join("\n");
+  const providerResult = await runLoopAuthoringProvider({
+    mode: "ask",
+    text: `The user answered clarifying questions:\n${answerText}\nRefresh the goal context from these answers.`,
+    draft: folded.draft,
+    threadLength: folded.authoringThread.length,
+    deps: { complete },
+    ...(folded.draftGoalContext ? { goalContext: folded.draftGoalContext } : {}),
+  });
+  const assistant = makeAuthoringMessage(
+    "assistant",
+    providerResult.assistantMessage,
+  );
+  return upsertLoopGraph(workspaceRoot, {
+    ...folded,
+    authoringThread: [...folded.authoringThread, assistant].slice(-200),
+    ...(providerResult.draftGoalContext
+      ? { draftGoalContext: providerResult.draftGoalContext }
+      : {}),
+    authoringTrace: buildCompleteTrace(providerResult.steps),
   });
 }
 

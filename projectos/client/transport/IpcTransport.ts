@@ -2452,8 +2452,15 @@ export class IpcTransport implements ApiTransport {
     projectId: string,
     loopId: string,
     answers: import("../../contracts/loop-graph.js").LoopGoalClarificationAnswer[],
+    options?: import("../../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
-    return this.invoke("answerLoopGoalClarification", projectId, loopId, answers);
+    return this.invoke(
+      "answerLoopGoalClarification",
+      projectId,
+      loopId,
+      answers,
+      options ?? {},
+    );
   }
 
   cancelLoopGoalClarification(

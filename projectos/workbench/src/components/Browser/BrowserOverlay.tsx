@@ -8,6 +8,7 @@ import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
+import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import BrowserPanel from './BrowserPanel'
@@ -88,6 +89,7 @@ export default function BrowserOverlay() {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      if (isMainPromptComposerOpen()) return
       const target = event.target as HTMLElement | null
       const typing =
         target &&
@@ -115,6 +117,7 @@ export default function BrowserOverlay() {
       className={open ? styles.hostOpen : styles.hostClosed}
       aria-hidden={!open}
       data-browser-overlay={open ? 'open' : 'kept-alive'}
+      data-prompt-surface="browser"
     >
       <GraphOverlayFrame
         shield={shield}

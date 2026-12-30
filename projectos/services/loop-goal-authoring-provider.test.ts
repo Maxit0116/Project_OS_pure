@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   acceptLoopGraphEditOffer,
+  answerLoopGoalClarificationAsync,
   createLoopGraph,
   dismissLoopGraphEditOffer,
+  getLoopGraph,
   sendLoopAuthoringTurnAsync,
   setLoopAuthoringCompleteOverride,
   undoLoopDraft,
@@ -385,5 +387,75 @@ describe("loop authoring provider path (loopback)", () => {
     });
 
     expect(() => acceptLoopGraphEditOffer(root, doc.id)).toThrow(/stale/i);
+  });
+
+  it("re-runs provider Ask after clarification answers", async () => {
+    const root = tempRoot();
+    let doc = createLoopGraph(root, "proj", "Clarify provider");
+    setLoopAuthoringCompleteOverride(
+      createLoopbackAuthoringComplete({
+        kind: "clarify",
+        openQuestions: [{ question: "Done when?" }],
+        assistantMessage: "Need a done-when.",
+      }),
+    );
+    doc = await sendLoopAuthoringTurnAsync(root, doc.id, {
+      mode: "ask",
+      text: "Ship login",
+      useProvider: true,
+    });
+    const question = doc.draftGoalContext?.openQuestions[0];
+    expect(question?.id).toBeTruthy();
+
+    setLoopAuthoringCompleteOverride(
+      createLoopbackAuthoringComplete((user) => {
+        expect(user).toMatch(/Tests pass/);
+        return {
+          kind: "ask",
+          goal: "Ship login",
+          doneWhen: ["Tests pass"],
+          assistantMessage: "Goal context refreshed from the clarification answers.",
+        };
+      }),
+    );
+
+    doc = await answerLoopGoalClarificationAsync(
+      root,
+      doc.id,
+      [{ questionId: question!.id, answer: "Tests pass" }],
+      { useProvider: true },
+    );
+    expect(doc.draftGoalContext?.doneWhen).toEqual(["Tests pass"]);
+    expect(doc.authoringThread.at(-1)?.content).toMatch(/refreshed/i);
+  });
+
+  it("refuses provider clarification when no complete is configured", async () => {
+    const root = tempRoot();
+    let doc = createLoopGraph(root, "proj", "Clarify closed");
+    doc = upsertLoopGraph(root, {
+      ...doc,
+      draftGoalContext: {
+        goal: "Ship login",
+        constraints: [],
+        doneWhen: [],
+        outOfScope: [],
+        openQuestions: [{ id: "q1", question: "Done when?" }],
+        status: "draft",
+        revision: 1,
+        updatedAt: "2026-12-29T00:00:00.000Z",
+        sourceThreadLength: 1,
+      },
+    });
+    await expect(
+      answerLoopGoalClarificationAsync(
+        root,
+        doc.id,
+        [{ questionId: "q1", answer: "Tests pass" }],
+        { useProvider: true },
+      ),
+    ).rejects.toThrow(/Refusing silent heuristic fallback/);
+    expect(
+      getLoopGraph(root, doc.id)?.draftGoalContext?.openQuestions[0]?.answer,
+    ).toBeUndefined();
   });
 });

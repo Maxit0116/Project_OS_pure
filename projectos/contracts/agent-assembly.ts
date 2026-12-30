@@ -27,6 +27,14 @@ export const AssemblyBindingSourceSchema = z.enum([
 
 export const AssemblyBindingRiskSchema = z.enum(["community_mcp"]);
 
+/** Why a binding was recalled. Model rerank is reserved and unused in phase 1. */
+export const AssemblyMatchReasonSchema = z.enum([
+  "name_hit",
+  "catalog_suggestion",
+  "model_rank",
+  "seed",
+]);
+
 export const AssemblyBindingSchema = z
   .object({
     kind: AssemblyBindingKindSchema,
@@ -38,6 +46,7 @@ export const AssemblyBindingSchema = z
     selected: z.boolean(),
     action: AssemblyBindingActionSchema,
     rationale: z.string().max(512).optional(),
+    matchReason: AssemblyMatchReasonSchema.optional(),
     /** Catalog listing id when install is needed (may equal id). */
     listingId: z.string().min(1).max(120).optional(),
     risk: AssemblyBindingRiskSchema.optional(),
@@ -84,6 +93,7 @@ export type AssemblyBindingAction = z.infer<typeof AssemblyBindingActionSchema>;
 export type AssemblyBindingKind = z.infer<typeof AssemblyBindingKindSchema>;
 export type AssemblyBindingSource = z.infer<typeof AssemblyBindingSourceSchema>;
 export type AssemblyBindingRisk = z.infer<typeof AssemblyBindingRiskSchema>;
+export type AssemblyMatchReason = z.infer<typeof AssemblyMatchReasonSchema>;
 export type AssemblyBinding = z.infer<typeof AssemblyBindingSchema>;
 export type AssembleWorkforceAgentRequest = z.infer<
   typeof AssembleWorkforceAgentRequestSchema

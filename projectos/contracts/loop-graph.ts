@@ -1175,6 +1175,16 @@ export const LoopGoalClarificationAnswerSchema = z
   })
   .strict();
 
+export const LoopGoalClarificationOptionsSchema = z
+  .object({
+    /**
+     * When true, after folding answers the provider Ask path runs again.
+     * Rules/heuristic callers omit this or pass false.
+     */
+    useProvider: z.boolean().optional(),
+  })
+  .strict();
+
 export type IntentNodeRole = z.infer<typeof IntentNodeRoleSchema>;
 export type IntentEdgeKind = z.infer<typeof IntentEdgeKindSchema>;
 export type IntentEdgePort = z.infer<typeof IntentEdgePortSchema>;
@@ -1230,6 +1240,7 @@ export type LoopPendingGraphEditOffer = z.infer<typeof LoopPendingGraphEditOffer
 export type LoopAuthoringTurnRequest = z.infer<typeof LoopAuthoringTurnRequestSchema>;
 export type LoopAuthoringFocus = z.infer<typeof LoopAuthoringFocusSchema>;
 export type LoopGoalClarificationAnswer = z.infer<typeof LoopGoalClarificationAnswerSchema>;
+export type LoopGoalClarificationOptions = z.infer<typeof LoopGoalClarificationOptionsSchema>;
 
 /**
  * Keep the newest events, and always retain the earliest `started` marker

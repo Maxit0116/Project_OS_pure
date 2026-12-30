@@ -288,4 +288,82 @@ describe('loopGraphStore authoring actions', () => {
     expect(useLoopGraphStore.getState().composerSheet).toBe('none')
     expect(useLoopGraphStore.getState().document?.draftGoalContext).toBeUndefined()
   })
+
+  it('explicit prompt does not clear composerDraft; one-shot mode does not persist', async () => {
+    const send = vi.fn(async () =>
+      normalizeLoopGraphDocument({
+        ...baseDoc,
+        composerMode: 'ask',
+      }),
+    )
+    useLoopGraphStore.setState({
+      document: { ...baseDoc, composerMode: 'ask', draftGoalContext: undefined },
+      composerDraft: 'keep this draft',
+      composerSheet: 'none',
+      authoringEngine: 'rules',
+      activeLoopId: 'loop_store',
+    })
+    useWorkbenchStore.setState({
+      client: {
+        sendLoopAuthoringTurn: send,
+        listLoopGraphs: vi.fn(async () => []),
+      } as never,
+      project: { projectId: 'proj' } as never,
+    })
+
+    await useLoopGraphStore.getState().sendAuthoringTurn({
+      prompt: 'one shot prompt',
+      mode: 'edit',
+    })
+
+    expect(send.mock.calls[0]?.[2]).toMatchObject({
+      text: 'one shot prompt',
+      mode: 'edit',
+      useProvider: false,
+    })
+    expect(useLoopGraphStore.getState().composerDraft).toBe('keep this draft')
+    expect(useLoopGraphStore.getState().document?.composerMode).toBe('ask')
+  })
+
+  it('answerGoalClarification asks the provider path unless rules engine is selected', async () => {
+    const answer = vi.fn(async () =>
+      normalizeLoopGraphDocument({
+        ...baseDoc,
+        composerMode: 'ask',
+      }),
+    )
+    useLoopGraphStore.setState({
+      document: {
+        ...baseDoc,
+        composerMode: 'ask',
+        draftGoalContext: {
+          goal: 'Ship login',
+          constraints: [],
+          doneWhen: [],
+          outOfScope: [],
+          openQuestions: [{ id: 'q1', question: 'Done when?' }],
+          status: 'draft',
+          revision: 1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          sourceThreadLength: 1,
+        },
+      },
+      authoringEngine: 'provider',
+      activeLoopId: 'loop_store',
+    })
+    useWorkbenchStore.setState({
+      client: { answerLoopGoalClarification: answer } as never,
+      project: { projectId: 'proj' } as never,
+    })
+
+    await useLoopGraphStore.getState().answerGoalClarification([
+      { questionId: 'q1', answer: 'Tests pass' },
+    ])
+    expect(answer).toHaveBeenCalledWith(
+      'proj',
+      'loop_store',
+      [{ questionId: 'q1', answer: 'Tests pass' }],
+      { useProvider: true },
+    )
+  })
 })

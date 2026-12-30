@@ -6,6 +6,7 @@ import {
   datesWithReminderLoad,
   localDateKey,
   shiftMonth,
+  reminderDocumentForDisplay,
   useReminderGraphStore,
 } from '../../state/reminderGraphStore'
 import { memoHasThread, openMemoInDeepTalk } from '../../state/reminderMemoIdea'
@@ -135,7 +136,8 @@ function daysInMonthGrid(monthKey: string): Array<{ dateKey: string; inMonth: bo
 
 export default function ReminderCalendarSidebar() {
   const { ts } = useI18n()
-  const document = useReminderGraphStore((s) => s.document)
+  const storedDocument = useReminderGraphStore((s) => s.document)
+  const document = reminderDocumentForDisplay(storedDocument)
   const selectedDate = useReminderGraphStore((s) => s.selectedDate)
   const calendarMonth = useReminderGraphStore((s) => s.calendarMonth)
   const busy = useReminderGraphStore((s) => s.busy)

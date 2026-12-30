@@ -77,6 +77,14 @@ export interface ProjectOSBridge {
     openWorkspaceInNewWindow(path: string): Promise<void>;
     onFullScreenChange(listener: (isFullScreen: boolean) => void): Disposable;
     onFocusChange(listener: (focused: boolean) => void): Disposable;
+    onMainPromptInvoke?(listener: () => void): Disposable;
+    setMainPromptShortcut?(shortcut: {
+      key: string;
+      meta: boolean;
+      ctrl: boolean;
+      shift: boolean;
+      alt: boolean;
+    }): void;
   };
   notify: {
     showDiffReady(payload: {

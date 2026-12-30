@@ -5,6 +5,8 @@ import {
   sessionsForDate,
   undatedBacklogItems,
   unscheduledForDate,
+  reminderDocumentForDisplay,
+  reminderOfferPreview,
   useReminderGraphStore,
 } from '../../state/reminderGraphStore'
 import ReminderTaskCard from './ReminderTaskCard'
@@ -15,7 +17,9 @@ interface Props {
 }
 
 export default function ReminderDayView({ ts }: Props) {
-  const document = useReminderGraphStore((s) => s.document)
+  const storedDocument = useReminderGraphStore((s) => s.document)
+  const document = reminderDocumentForDisplay(storedDocument)
+  const preview = reminderOfferPreview(storedDocument)
   const selectedDate = useReminderGraphStore((s) => s.selectedDate)
   const filter = useReminderGraphStore((s) => s.filter)
   const busy = useReminderGraphStore((s) => s.busy)
@@ -140,7 +144,12 @@ export default function ReminderDayView({ ts }: Props) {
       {sessions.map((session) => {
         const items = itemsForSession(document, session.id, filter)
         return (
-          <section key={session.id} className={styles.session}>
+          <section
+            key={session.id}
+            className={`${styles.session} ${
+              preview.addedSessionIds.has(session.id) ? styles.sessionPreviewAdded : ''
+            } ${preview.changedSessionIds.has(session.id) ? styles.sessionPreviewChanged : ''}`}
+          >
             <div className={styles.sessionHeader}>
               <div className={styles.sessionTitleBlock}>
                 <h4 className={styles.sessionTitle}>
@@ -169,6 +178,13 @@ export default function ReminderDayView({ ts }: Props) {
                     key={item.id}
                     item={item}
                     ts={ts}
+                    preview={
+                      preview.addedItemIds.has(item.id)
+                        ? 'added'
+                        : preview.changedItemIds.has(item.id)
+                          ? 'changed'
+                          : undefined
+                    }
                     onAssignAway={() =>
                       void assignItemToSession(item.id, null, selectedDate)
                     }
@@ -208,7 +224,18 @@ export default function ReminderDayView({ ts }: Props) {
           <p className={styles.sectionLabel}>{ts('chat.reminderGraph.unscheduled')}</p>
           <div className={styles.sessionBody}>
             {unscheduled.map((item) => (
-              <ReminderTaskCard key={item.id} item={item} ts={ts} />
+              <ReminderTaskCard
+                key={item.id}
+                item={item}
+                ts={ts}
+                preview={
+                  preview.addedItemIds.has(item.id)
+                    ? 'added'
+                    : preview.changedItemIds.has(item.id)
+                      ? 'changed'
+                      : undefined
+                }
+              />
             ))}
           </div>
         </section>
@@ -219,7 +246,18 @@ export default function ReminderDayView({ ts }: Props) {
           <p className={styles.sectionLabel}>{ts('chat.reminderGraph.backlog')}</p>
           <div className={styles.sessionBody}>
             {backlog.map((item) => (
-              <ReminderTaskCard key={item.id} item={item} ts={ts} />
+              <ReminderTaskCard
+                key={item.id}
+                item={item}
+                ts={ts}
+                preview={
+                  preview.addedItemIds.has(item.id)
+                    ? 'added'
+                    : preview.changedItemIds.has(item.id)
+                      ? 'changed'
+                      : undefined
+                }
+              />
             ))}
           </div>
         </section>

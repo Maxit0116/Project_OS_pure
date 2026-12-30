@@ -26,6 +26,7 @@ import {
   UNIFIED_DIAGRAM_STYLE_PROFILE,
 } from "./unified-style-guide.js";
 import { verifyDiagramHtml } from "./verify-diagram.js";
+import { namedNodeTitlesMentionedInPrompt } from "./diagram-prompt-intent.js";
 
 const SAMPLE_HTML = `<!DOCTYPE html>
 <html lang="en">
@@ -498,6 +499,9 @@ export async function generateDiagramArtifact(
       ?.filter((b) => b.title.trim() || b.body.trim())
       .map((b) => `- ${b.title.trim() ? `${b.title.trim()}: ` : ""}${b.body.trim()}`)
       .join("\n");
+    const namedNodes = baseArtifact
+      ? namedNodeTitlesMentionedInPrompt(input.prompt, baseArtifact.html)
+      : [];
 
     const systemPrompt = buildSystemPrompt(skillDir, plan);
     const baseUserPrompt = [
@@ -511,6 +515,10 @@ export async function generateDiagramArtifact(
         ? [
             "MODE: INCREMENTAL REFINE — Update the existing diagram below according to the user's request.",
             "Preserve the overall visual hierarchy, Project OS palette, and unchanged nodes/layout wherever possible. Only change what the user asked for (and fix any obvious defects).",
+            `This refinement is based on previous diagram id: ${baseArtifact.id} (title: ${baseArtifact.title}).`,
+            namedNodes.length
+              ? `Named nodes from the current diagram: ${namedNodes.join(", ")}`
+              : "",
             baseNotesText ? `## Existing notebook annotations on this diagram\n${baseNotesText}` : "",
             `## Existing HTML to refine (id: ${baseArtifact.id})\n${baseArtifact.html.slice(0, 48_000)}`,
           ]
