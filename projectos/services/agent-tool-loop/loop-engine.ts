@@ -14,6 +14,11 @@ import {
 } from "./context/loop-hooks.js";
 import type { CompactionSessionState } from "./compaction/types.js";
 import {
+  createDelegationTools,
+  resolveDelegationConfig,
+  SubagentWorktreeCoordinator,
+} from "./delegation/index.js";
+import {
   appendCheckpointStep,
   createDurabilityRuntime,
   filterToolCallsForResume,
@@ -141,6 +146,47 @@ export class AgentToolLoopEngine {
     }
     if (hooks.codeGraphTools.enabled) {
       hookTools.push(...createCodeGraphHookTools(hooks.codeGraphTools));
+    }
+
+    const delegationConfig = resolveDelegationConfig(options.delegation);
+    if (delegationConfig.enabled && delegationConfig.depth < delegationConfig.maxDepth) {
+      const runChild =
+        delegationConfig.runChild ??
+        ((childOptions: AgentToolLoopOptions) => this.run(childOptions));
+      const coordinator = new SubagentWorktreeCoordinator({
+        parent: {
+          workspaceRoot: options.workspaceRoot,
+          projectId: options.projectId,
+          runId: options.runId,
+          model: options.model,
+          policy: options.policy,
+          budget: options.budget,
+          ...(options.nodeId ? { nodeId: options.nodeId } : {}),
+          ...(options.projectOSRoot ? { projectOSRoot: options.projectOSRoot } : {}),
+          ...(options.permissionRules
+            ? { permissionRules: options.permissionRules }
+            : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+          ...(options.sandboxApprovalResolved !== undefined
+            ? { sandboxApprovalResolved: options.sandboxApprovalResolved }
+            : {}),
+          ...(options.policyAskResolved !== undefined
+            ? { policyAskResolved: options.policyAskResolved }
+            : {}),
+        },
+        config: {
+          ...delegationConfig,
+          ...(options.delegation &&
+          typeof options.delegation === "object" &&
+          options.delegation.resolveChildModel
+            ? { resolveChildModel: options.delegation.resolveChildModel }
+            : {}),
+        },
+        runChild,
+        onEvent: (event) => trajectory.emit(event),
+      });
+      hookTools.push(...createDelegationTools(coordinator));
     }
 
     const tools = mergeToolDefinitions(
