@@ -160,7 +160,7 @@ function sheetAfterAskTurn(document: LoopGraphDocument): LoopComposerSheet {
   const needsClarify = document.draftGoalContext?.openQuestions.some(
     (question) => !question.answer?.trim(),
   )
-  return needsClarify ? 'clarify' : 'context'
+  return needsClarify ? 'clarify' : 'flow'
 }
 
 export type LoopDeleteTarget =
@@ -398,7 +398,10 @@ interface LoopGraphStore {
   toggleComposerSheet: (sheet: Exclude<LoopComposerSheet, 'none'>) => void
   setComposerSheet: (sheet: LoopComposerSheet) => void
   setComposerMode: (mode: LoopComposerMode) => Promise<void>
-  sendAuthoringTurn: () => Promise<void>
+  sendAuthoringTurn: (options?: {
+    prompt?: string
+    mode?: LoopComposerMode
+  }) => Promise<void>
   /** Soft-cancel in-flight authoring: settles busy UI; late responses are ignored. */
   cancelAuthoring: () => void
   answerGoalClarification: (answers: LoopGoalClarificationAnswer[]) => Promise<void>
@@ -2253,15 +2256,17 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
     }))
   },
 
-  sendAuthoringTurn: async () => {
+  sendAuthoringTurn: async (options) => {
     const { client, project } = useWorkbenchStore.getState()
     const loopId = get().activeLoopId
-    const text = get().composerDraft.trim()
+    const fromComposer = options?.prompt == null
+    const text = (options?.prompt ?? get().composerDraft).trim()
     const document = get().document
     if (!client || !project || !loopId || !document || !text) return
 
+    const turnMode = options?.mode ?? document.composerMode ?? 'ask'
     const unanswered = document.draftGoalContext?.openQuestions.some((q) => !q.answer?.trim())
-    if (document.composerMode === 'ask' && unanswered) {
+    if (turnMode === 'ask' && unanswered) {
       set({ error: 'Answer clarifying questions before sending another Ask turn' })
       return
     }
@@ -2282,7 +2287,7 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
       // Rules mode is explicit user choice (heuristic); never silent fallback.
       const useProvider = get().authoringEngine !== 'rules'
       const next = await client.sendLoopAuthoringTurn(project.projectId, loopId, {
-        mode: document.composerMode ?? 'ask',
+        mode: turnMode,
         text,
         ...(focus ? { focus } : {}),
         ...(selectedNodeId ? { selectedNodeId } : {}),
@@ -2295,9 +2300,10 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
       set({
         document: next,
         heads,
-        composerDraft: '',
+        // Explicit prompt is a one-shot submit; keep the composer draft.
+        composerDraft: fromComposer ? '' : get().composerDraft,
         authoringBusy: false,
-        composerSheet: next.composerMode === 'ask' ? sheetAfterAskTurn(next) : 'flow',
+        composerSheet: turnMode === 'ask' ? sheetAfterAskTurn(next) : 'flow',
       })
     } catch (error) {
       if (get().authoringEpoch !== epoch) return
@@ -2318,6 +2324,7 @@ export const useLoopGraphStore = create<LoopGraphStore>((set, get) => ({
         project.projectId,
         loopId,
         answers,
+        { useProvider: get().authoringEngine !== 'rules' },
       )
       set({ document: next, authoringBusy: false, composerSheet: 'context' })
     } catch (error) {

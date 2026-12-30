@@ -4,6 +4,7 @@ import { ChevronUp, Pencil, Shapes } from 'lucide-react'
 import { useAutoResizeTextarea } from '../../hooks/useAutoResizeTextarea'
 import { useI18n } from '../../i18n'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
+import { looksLikeNewDiagramRequest } from '../../../../services/diagram-graph/diagram-prompt-intent'
 import { useWireframePackStore } from '../../state/wireframePackStore'
 import ComposerSendStopButton from '../ChatPanel/composer/ComposerSendStopButton'
 import { handleComposerReactKeyDown } from '../ChatPanel/composer/composerKeyboard'
@@ -36,6 +37,8 @@ export default function DiagramGoalComposer() {
   const composerDraft = useDiagramGraphStore((s) => s.composerDraft)
   const typeHint = useDiagramGraphStore((s) => s.typeHint)
   const refineMode = useDiagramGraphStore((s) => s.refineMode)
+  const createAsNew = useDiagramGraphStore((s) => s.createAsNew)
+  const refineLineage = useDiagramGraphStore((s) => s.refineLineage)
   const surfaceMode = useDiagramGraphStore((s) => s.surfaceMode)
   const composerSheet = useDiagramGraphStore((s) => s.composerSheet)
   const busy = useDiagramGraphStore((s) => s.busy)
@@ -45,7 +48,7 @@ export default function DiagramGoalComposer() {
   const currentArtifactId = useDiagramGraphStore((s) => s.currentArtifactId)
   const setComposerDraft = useDiagramGraphStore((s) => s.setComposerDraft)
   const setTypeHint = useDiagramGraphStore((s) => s.setTypeHint)
-  const toggleRefineMode = useDiagramGraphStore((s) => s.toggleRefineMode)
+  const setCreateAsNew = useDiagramGraphStore((s) => s.setCreateAsNew)
   const toggleComposerSheet = useDiagramGraphStore((s) => s.toggleComposerSheet)
   const generate = useDiagramGraphStore((s) => s.generate)
   const cancelGenerate = useDiagramGraphStore((s) => s.cancelGenerate)
@@ -59,6 +62,11 @@ export default function DiagramGoalComposer() {
   const wireframeBusy = useWireframePackStore((s) => s.busy)
 
   const current = artifacts.find((item) => item.id === currentArtifactId) ?? null
+  const defaultRefineCurrent =
+    Boolean(currentArtifactId) &&
+    !createAsNew &&
+    !looksLikeNewDiagramRequest(composerDraft)
+  const currentLineage = currentArtifactId ? refineLineage[currentArtifactId] : undefined
   const activityOpen = composerSheet === 'activity'
   const detailsOpen = composerSheet === 'details'
   const gapsOpen = composerSheet === 'gaps'
@@ -261,6 +269,12 @@ export default function DiagramGoalComposer() {
                 <div className={styles.contextBlock}>
                   <h3 className={styles.contextTitle}>{current.title}</h3>
                   <p className={styles.contextMeta}>{current.visualType}</p>
+                  {currentLineage ? (
+                    <p className={styles.contextSection} data-diagram-refined-from="">
+                      <strong>{ts('chat.diagramGraph.refinedFrom')}</strong>:{' '}
+                      {currentLineage.previousTitle}
+                    </p>
+                  ) : null}
                   <p className={styles.contextSection}>
                     <strong>{ts('chat.diagramGraph.detailsPrompt')}</strong>: {current.prompt}
                   </p>
@@ -316,7 +330,7 @@ export default function DiagramGoalComposer() {
                   placeholder={
                     wireframeMode
                       ? ts('chat.wireframePack.composerPlaceholder')
-                      : refineMode && currentArtifactId
+                      : defaultRefineCurrent
                         ? ts('chat.diagramGraph.composerRefinePlaceholder')
                         : ts('chat.diagramGraph.composerPlaceholder')
                   }
@@ -374,16 +388,27 @@ export default function DiagramGoalComposer() {
                     ) : null}
                   </div>
                   {!wireframeMode && currentArtifactId ? (
-                    <Chip
-                      active={refineMode}
-                      className={styles.modeChip}
-                      aria-pressed={refineMode}
-                      disabled={working}
-                      onClick={() => toggleRefineMode()}
-                    >
-                      <Pencil size={12} strokeWidth={1.75} aria-hidden />
-                      <span>{ts('chat.diagramGraph.refineCurrent')}</span>
-                    </Chip>
+                    <>
+                      <Chip
+                        active={defaultRefineCurrent || refineMode}
+                        className={styles.modeChip}
+                        aria-pressed={defaultRefineCurrent || refineMode}
+                        disabled={working}
+                        onClick={() => setCreateAsNew(false)}
+                      >
+                        <Pencil size={12} strokeWidth={1.75} aria-hidden />
+                        <span>{ts('chat.diagramGraph.refineCurrent')}</span>
+                      </Chip>
+                      <Chip
+                        active={createAsNew || looksLikeNewDiagramRequest(composerDraft)}
+                        className={styles.modeChip}
+                        aria-pressed={createAsNew || looksLikeNewDiagramRequest(composerDraft)}
+                        disabled={working}
+                        onClick={() => setCreateAsNew(true)}
+                      >
+                        <span>{ts('chat.diagramGraph.create')}</span>
+                      </Chip>
+                    </>
                   ) : null}
                 </div>
                 <div className={styles.rightCluster}>
@@ -393,7 +418,11 @@ export default function DiagramGoalComposer() {
                     onStop={() => cancelGenerate()}
                     sendDisabled={!canSend}
                     onSend={onSend}
-                    sendLabel={ts('chat.diagramGraph.send')}
+                    sendLabel={
+                      defaultRefineCurrent
+                        ? ts('chat.diagramGraph.sendRefine')
+                        : ts('chat.diagramGraph.send')
+                    }
                   />
                 </div>
               </div>

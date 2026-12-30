@@ -40,6 +40,7 @@ import {
   type WorkspaceGitCommitDetail,
 } from '@contracts/index'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
+import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import Checkbox from '../ui/Checkbox'
 import TextInput from '../ui/TextInput'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -871,6 +872,7 @@ export default function GithubGraphOverlay() {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      if (isMainPromptComposerOpen()) return
       if (focusPicker) {
         setFocusPicker(null)
         return
@@ -2194,6 +2196,7 @@ export default function GithubGraphOverlay() {
       <div
         className={styles.main}
         data-github-graph-sample={sampleEnabled ? 'on' : 'off'}
+        data-prompt-surface="github"
       >
         <header
           className={headerStyles.chrome}

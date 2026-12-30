@@ -1,4 +1,4 @@
-import { Bell, Crosshair, FlaskConical, MessageSquare, PanelLeft, Settings } from 'lucide-react'
+import { Bell, Crosshair, FlaskConical, MessageSquare, PanelLeft, Settings, SquarePen } from 'lucide-react'
 import {
   countUnreadNotifications,
   openReminderNotifications,
@@ -16,6 +16,7 @@ import { useWorkbenchStore } from '../state/workbenchStore'
 import { useProductLabStore } from '../state/productLabStore'
 import { useI18n } from '../i18n'
 import AccountMenu from './AccountMenu'
+import { invokeMainPrompt } from '../components/MainPrompt/invokeMainPrompt'
 import styles from './WorkbenchChromeActions.module.css'
 
 interface Props {
@@ -73,6 +74,15 @@ export default function WorkbenchChromeActions({ onOpenSettings, compact = false
           <Crosshair size={iconSize} strokeWidth={1.75} aria-hidden />
         </button>
       )}
+      <button
+        type="button"
+        className={styles.panelToggle}
+        onClick={() => invokeMainPrompt()}
+        aria-label={ts('topBar.mainPrompt')}
+        title={ts('topBar.mainPrompt')}
+      >
+        <SquarePen size={iconSize} strokeWidth={1.75} aria-hidden />
+      </button>
       <div className={styles.panelToggles}>
         {hasProject && unreadNotifications > 0 ? (
           <button

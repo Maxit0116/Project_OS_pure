@@ -1491,6 +1491,7 @@ export interface ProjectOSApi {
     projectId: string,
     loopId: string,
     answers: import("./loop-graph.js").LoopGoalClarificationAnswer[],
+    options?: import("./loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<LoopGraphDocument>;
   cancelLoopGoalClarification(projectId: string, loopId: string): Promise<LoopGraphDocument>;
   confirmLoopGoalContext(projectId: string, loopId: string): Promise<LoopGraphDocument>;

@@ -1,0 +1,278 @@
+/* Top-most floating Stage Radial dial — solid tech surfaces only (no glass). */
+
+.overlayHost {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-stage-radial-overlay, 1000);
+  pointer-events: none;
+}
+
+.interactive {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  transform: translate(-50%, -50%);
+  will-change: transform, left, top;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 12px 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.18));
+  color: var(--tech-text-primary);
+  cursor: grab;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.pill:active {
+  cursor: grabbing;
+}
+
+.pill:focus-visible {
+  outline: 2px solid var(--tech-accent);
+  outline-offset: 2px;
+}
+
+.pillLabel {
+  font-size: var(--font-size-sm, 12px);
+  font-weight: 550;
+  letter-spacing: 0.01em;
+  color: var(--tech-text-secondary);
+}
+
+.pillIconWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--tech-text-primary);
+}
+
+.liveDot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--tech-accent);
+  pointer-events: none;
+}
+
+.unreadBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--tech-accent);
+  color: var(--tech-accent-foreground);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.dial {
+  position: relative;
+  width: 320px;
+  height: 320px;
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+}
+
+.dialSvg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.dashTrack {
+  fill: none;
+  stroke: color-mix(in srgb, var(--tech-text-muted) 45%, transparent);
+  stroke-width: 1;
+  stroke-dasharray: 2.5 4.5;
+  opacity: 0.7;
+}
+
+.sectorPath {
+  fill: var(--tech-bg-elevated);
+  stroke: var(--tech-border);
+  stroke-width: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: fill 120ms var(--ease-out, ease-out);
+}
+
+.sectorPathActive {
+  fill: var(--tech-text-primary);
+  stroke: var(--tech-text-primary);
+}
+
+.sectorIcon {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+  color: var(--tech-text-secondary);
+  pointer-events: none;
+}
+
+.sectorIconActive {
+  color: var(--tech-bg-canvas, var(--tech-bg-elevated));
+}
+
+.sectorLabel {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tech-bg-elevated);
+  border: 1px solid var(--tech-border);
+  color: var(--tech-text-primary);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--tech-shadow-sm, none);
+}
+
+.centerHub {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 104px;
+  height: 104px;
+  margin: -52px 0 0 -52px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.18));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 12px;
+  box-sizing: border-box;
+  cursor: grab;
+  overflow: hidden;
+  color: var(--tech-text-primary);
+}
+
+.centerHub:active {
+  cursor: grabbing;
+}
+
+.centerHub:focus-visible {
+  outline: 2px solid var(--tech-accent);
+  outline-offset: 2px;
+}
+
+.previewStack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.previewCopy {
+  position: absolute;
+  inset: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.previewTitle {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--tech-text-primary);
+}
+
+.previewDetail {
+  font-size: 10px;
+  line-height: 1.3;
+  color: var(--tech-text-muted);
+  max-width: 88px;
+}
+
+.secondaryLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.secondaryPill {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transform: translate(-50%, -50%);
+  box-shadow: var(--tech-shadow-sm, none);
+}
+
+.secondaryPill:focus-visible {
+  outline: 2px solid var(--tech-accent);
+  outline-offset: 2px;
+}
+
+.secondaryPillActive {
+  background: var(--tech-text-primary);
+  border-color: var(--tech-text-primary);
+  color: var(--tech-bg-canvas, var(--tech-accent-foreground));
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sectorPath {
+    transition: none;
+  }
+}

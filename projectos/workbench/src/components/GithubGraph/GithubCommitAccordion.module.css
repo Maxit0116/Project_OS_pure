@@ -11,7 +11,7 @@
   margin: 0 12px 10px 0;
   padding: 10px 12px;
   border: 1px solid var(--tech-border);
-  border-left: 2px solid var(--accordion-lane, var(--tech-accent));
+  border-left: 2px solid var(--accordion-lane, var(--tech-accent)); /* accent-bar-ok: commit lane */
   border-radius: 6px;
   background: var(--tech-bg-elevated, var(--tech-bg-muted));
   white-space: normal;

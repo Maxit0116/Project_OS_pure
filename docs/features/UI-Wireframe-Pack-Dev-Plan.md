@@ -144,7 +144,7 @@ Pack / Screen / Region / Flow / FreezeMeta（`full` \| `main_path`）/ Gap / Imp
 |----|--------|--------|
 | DG-WF-0 | 文档对齐（本文 + Diagram-Graph-Dev-Plan）；废案 Design Tab 引用清除 | Done |
 | DG-WF-1 | `DiagramVisualTypeHint` + `ui-wireframe`；composer / Chat 路由进 **同一** Diagram overlay | Done |
-| DG-WF-2 | Pack 生成与 `.projectos/wireframes` 落盘；rail 展示 pack/screens | Done |
+| DG-WF-2 | Pack 生成与 `.projectos/wireframes` 落盘；rail 展示 pack/screens | Done（落盘与 rail）。按 Prompt 条件生成多屏见 [`Prompt-Surfaces-Authoring-Closure-Dev-Plan.md`](./Prompt-Surfaces-Authoring-Closure-Dev-Plan.md) PSC-W |
 | DG-WF-3 | Freeze / Implement brief / Gaps / Accept（折叠既有服务，去掉独立 Stage Rail） | Done |
 | DG-WF-4 | Split 对照 + Agent handoff；Feature 绑定徽章 | Done |
 | DG-WF-5 | 移除/折叠独立 `WireframePackOverlay` 与独立 Stage Rail 入口；测试 + 验收 | Done |

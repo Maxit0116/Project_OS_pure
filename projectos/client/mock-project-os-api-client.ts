@@ -18,6 +18,14 @@ import {
 import { ProjectOSSettingsSchema } from "../contracts/settings.js";
 import { SemanticTreeSchema } from "../contracts/semantic-tree.js";
 import { MapContentDocumentSchema } from "../contracts/map-content.js";
+import type { WorkspaceGitStatus } from "../contracts/workspace-git.js";
+import type { ListSkillsResult } from "../contracts/skills.js";
+import type { AgentCatalogView } from "../contracts/agent-marketplace.js";
+import type { SkillCatalogView } from "../contracts/skill-marketplace.js";
+import type { McpCatalogView } from "../contracts/mcp-catalog.js";
+import type { RulesCatalogView } from "../contracts/rules-marketplace.js";
+import type { WorkflowCatalogView } from "../contracts/workflow-marketplace.js";
+import type { StencilCatalogView } from "../contracts/stencil-marketplace.js";
 import type { DemoScenario } from "../validation/index.js";
 import {
   DemoResetSchema,
@@ -27,10 +35,18 @@ import {
   type LoadedProjectOSWorkspace,
   ProjectOSWorkspaceStore,
 } from "../persistence/index.js";
-import type {
-  AgentAnswerResult,
-  AgentAskRequest,
+import {
+  AgentAnswerResultSchema,
+  AgentAskRequestSchema,
+  type AgentAnswerResult,
+  type AgentAskRequest,
 } from "../contracts/agent-conversation.js";
+import {
+  RequestIntentSchema,
+  type ExtractRequestIntentRequest,
+  type RequestIntent,
+} from "../contracts/request-intent.js";
+import type { PromptRefinement } from "../contracts/prompt-refinement.js";
 import type { RestoreApplyResult } from "../contracts/diff.js";
 import type { VerificationRunResult } from "../contracts/exec-command.js";
 import type { ModelGateway } from "../services/model-gateway/index.js";
@@ -133,6 +149,20 @@ import {
   mockUnlinkLoopGraphFromSession,
   mockUpsertLoopGraph,
 } from "./mock-loop-graph-store.js";
+import {
+  mockAcceptReminderEditOffer,
+  mockDismissReminderEditOffer,
+  mockGetReminderTimeline,
+  mockSendReminderAuthoringTurn,
+  mockSetReminderComposerMode,
+  mockSyncReminderTimeline,
+} from "./mock-reminder-graph-store.js";
+import type {
+  ReminderAuthoringTurnRequest,
+  ReminderAuthoringTurnResult,
+  ReminderComposerMode,
+  ReminderTimelineDocument,
+} from "../contracts/reminder-graph.js";
 import type {
   LoopAuthoringTurnRequest,
   LoopCompileResult,
@@ -164,6 +194,8 @@ import {
 import { summarizeChatSessionContextForRecord } from "../services/chat-session-title-summarize.js";
 
 export const MOCK_SAMPLE_WORKSPACE_ROOT = "mock://sample-graph-saas";
+export const MOCK_FIXTURE_MODEL_PROFILE_ID = "mock-fixture";
+const MOCK_CONTEXT_HASH = `sha256:${"0".repeat(64)}`;
 
 export interface MockProjectOSApiClientOptions {
   workspace?: LoadedProjectOSWorkspace;
@@ -174,6 +206,8 @@ export interface MockProjectOSApiClientOptions {
 }
 
 export class MockProjectOSApiClient extends ProjectOSLocalApi {
+  private readonly mockIntents = new Map<string, RequestIntent>();
+
   constructor(options: MockProjectOSApiClientOptions = {}) {
     super({
       sampleWorkspaceRoot: options.workspace?.workspaceRoot ?? MOCK_SAMPLE_WORKSPACE_ROOT,
@@ -190,6 +224,81 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     });
   }
 
+  override async getWorkspaceGitStatus(_projectId: string): Promise<WorkspaceGitStatus> {
+    return {
+      branch: null,
+      dirty: false,
+      error: "Git status is unavailable in the browser mock workspace.",
+    };
+  }
+
+  override async listSkills(projectId: string): Promise<ListSkillsResult> {
+    this.requireLoadedWorkspace(projectId);
+    return {
+      skills: [
+        {
+          id: "payment-reconciliation",
+          name: "支付对账",
+          description: "核对支付流水与订单金额是否一致。",
+          rootPath: `${MOCK_SAMPLE_WORKSPACE_ROOT}/.projectos/skills/payment-reconciliation`,
+          skillFilePath: `${MOCK_SAMPLE_WORKSPACE_ROOT}/.projectos/skills/payment-reconciliation/SKILL.md`,
+        },
+        {
+          id: "docs-search",
+          name: "文档检索",
+          description: "检索项目文档并返回相关段落。",
+          rootPath: `${MOCK_SAMPLE_WORKSPACE_ROOT}/.projectos/skills/docs-search`,
+          skillFilePath: `${MOCK_SAMPLE_WORKSPACE_ROOT}/.projectos/skills/docs-search/SKILL.md`,
+        },
+      ],
+    };
+  }
+
+  override async listAgentCatalog(projectId: string): Promise<AgentCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listSkillCatalog(projectId: string): Promise<SkillCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listMcpCatalog(projectId: string): Promise<McpCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listRulesCatalog(projectId: string): Promise<RulesCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listWorkflowCatalog(projectId: string): Promise<WorkflowCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listStencilCatalog(projectId: string): Promise<StencilCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listInstalledRulesPackIds(projectId: string): Promise<string[]> {
+    this.requireLoadedWorkspace(projectId);
+    return [];
+  }
+
+  override async listInstalledWorkflowListingIds(projectId: string): Promise<string[]> {
+    this.requireLoadedWorkspace(projectId);
+    return [];
+  }
+
+  override async listInstalledStencilListingIds(projectId: string): Promise<string[]> {
+    this.requireLoadedWorkspace(projectId);
+    return [];
+  }
+
   override async getFileContent(_projectId: string, path: string): Promise<string> {
     return getSampleFileContent(path);
   }
@@ -199,8 +308,140 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     void content
   }
 
-  override askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
-    return super.askAgent(request);
+  override async askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
+    const parsed = AgentAskRequestSchema.parse(request);
+    if (await this.mockHasConfiguredModel(parsed.projectId)) {
+      return super.askAgent(parsed);
+    }
+    const graph = await this.getProjectGraph(parsed.projectId);
+    const zh = /[\u3400-\u9fff]/u.test(parsed.question);
+    let answer: string;
+    if (parsed.scope.kind === "node" || parsed.scope.kind === "file") {
+      const nodeId = parsed.scope.nodeId;
+      const node = graph.nodes.find((item) => item.id === nodeId);
+      const name = node?.name ?? nodeId;
+      const summary =
+        node?.summary?.trim() ||
+        node?.description?.trim() ||
+        node?.responsibility?.trim() ||
+        (zh ? "这个节点还没有摘要。" : "This node has no summary yet.");
+      const summaryText = summary.replace(/[。.]$/u, "");
+      answer = zh
+        ? `「${name}」：${summaryText}。这是浏览器 mock 根据当前节点写出的说明，不是实时模型回答。地图节点字段没有被改动。`
+        : `"${name}": ${summaryText}. This browser mock described the current node; it is not a live model answer. Map node fields were not changed.`;
+    } else {
+      answer = zh
+        ? `当前是整个项目范围。这是浏览器 mock 的回答，不是实时模型。问题：${parsed.question}`
+        : `This is a whole-project mock answer, not a live model. Question: ${parsed.question}`;
+    }
+    return AgentAnswerResultSchema.parse({
+      id: `mock_ask_${Date.now().toString(36)}`,
+      projectId: parsed.projectId,
+      scope: parsed.scope,
+      answer,
+      backend: "model",
+      modelProfileId: MOCK_FIXTURE_MODEL_PROFILE_ID,
+      contextBundleHash: MOCK_CONTEXT_HASH,
+      contextSummary: {
+        files: [],
+        synopsisPresent: true,
+        bundleHash: MOCK_CONTEXT_HASH,
+      },
+      responseLanguage: {
+        tag: zh ? "zh" : "en",
+        source: "detected",
+        validation: "not_checkable",
+      },
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  override async extractRequestIntent(
+    request: ExtractRequestIntentRequest,
+  ): Promise<RequestIntent> {
+    if (await this.mockHasConfiguredModel(request.projectId)) {
+      return super.extractRequestIntent(request);
+    }
+    const graph = await this.getProjectGraph(request.projectId);
+    const nodeId = request.nodeId ?? graph.nodes[0]?.id ?? "project";
+    const node = graph.nodes.find((item) => item.id === nodeId);
+    const intent = RequestIntentSchema.parse({
+      version: "0.1.0",
+      id: `mock_intent_${Date.now().toString(36)}`,
+      projectId: request.projectId,
+      rawRequest: request.rawRequest,
+      goal: request.rawRequest,
+      kind: "change",
+      entryNodeId: nodeId,
+      touches: [
+        {
+          nodeId,
+          reason: node
+            ? `Apply the requested change on ${node.name}`
+            : "Apply the requested change on the selected node",
+          allow: { editExisting: true, addParts: true, deletePartIds: [] },
+        },
+      ],
+      structuralEffects: [],
+      assumptions: [
+        "Browser mock drafted this intent without a live model.",
+      ],
+      outOfScope: ["Live model planning"],
+      acceptance: ["The selected node change is confirmed before any write."],
+      questions: [],
+      executorSelection: request.executorSelection ?? {
+        kind: "model",
+        modelProfileId: MOCK_FIXTURE_MODEL_PROFILE_ID,
+      },
+      baseGraphHash: "sha256:mock-graph",
+      revision: 1,
+      status: "draft",
+    });
+    this.mockIntents.set(intent.id, intent);
+    return intent;
+  }
+
+  override async approveRequestIntent(
+    projectId: string,
+    intentId: string,
+    expectedRevision: number,
+    answers: Array<{ questionId: string; answer: string; selectedOptionId?: string }> = [],
+  ): Promise<RequestIntent> {
+    const current = this.mockIntents.get(intentId);
+    if (!current) {
+      return super.approveRequestIntent(projectId, intentId, expectedRevision, answers);
+    }
+    if (current.projectId !== projectId || current.revision !== expectedRevision) {
+      throw new Error("Intent changed before approval");
+    }
+    const approved = RequestIntentSchema.parse({
+      ...current,
+      status: "approved",
+      approvalHash: `sha256:${"1".repeat(64)}`,
+      approvedAt: new Date().toISOString(),
+    });
+    this.mockIntents.set(intentId, approved);
+    return approved;
+  }
+
+  override async prepareIntentExecution(
+    projectId: string,
+    intentId: string,
+  ): Promise<PromptRefinement> {
+    const intent = this.mockIntents.get(intentId);
+    if (!intent) {
+      return super.prepareIntentExecution(projectId, intentId);
+    }
+    return this.refinePrompt({
+      projectId,
+      ...(intent.entryNodeId ? { nodeId: intent.entryNodeId } : {}),
+      rawPrompt: intent.rawRequest,
+    });
+  }
+
+  private async mockHasConfiguredModel(projectId: string): Promise<boolean> {
+    const settings = await this.getSettings(projectId);
+    return settings.modelProfiles.some((profile) => profile.id.trim().length > 0);
   }
 
   override getCurrentWork(projectId: string): Promise<CurrentWorkState> {
@@ -436,6 +677,36 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
 
   override getLoopGraphIndex(projectId: string): Promise<LoopGraphIndex> {
     return Promise.resolve(mockGetLoopGraphIndex(projectId));
+  }
+
+  override getReminderTimeline(projectId: string): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockGetReminderTimeline(projectId));
+  }
+
+  override syncReminderTimeline(projectId: string): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockSyncReminderTimeline(projectId));
+  }
+
+  override sendReminderAuthoringTurn(
+    projectId: string,
+    request: ReminderAuthoringTurnRequest,
+  ): Promise<ReminderAuthoringTurnResult> {
+    return mockSendReminderAuthoringTurn(projectId, request);
+  }
+
+  override acceptReminderEditOffer(projectId: string): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockAcceptReminderEditOffer(projectId));
+  }
+
+  override dismissReminderEditOffer(projectId: string): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockDismissReminderEditOffer(projectId));
+  }
+
+  override setReminderComposerMode(
+    projectId: string,
+    mode: ReminderComposerMode,
+  ): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockSetReminderComposerMode(projectId, mode));
   }
 
   override getLoopGraph(
@@ -846,7 +1117,15 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     projectId: string,
     loopId: string,
     answers: LoopGoalClarificationAnswer[],
+    options?: import("../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<LoopGraphDocument> {
+    if (options?.useProvider === true) {
+      return Promise.reject(
+        new Error(
+          "Provider authoring is not available in the browser mock without a LocalApi ModelGateway / loopback complete. Refusing silent heuristic fallback. Use Electron LocalApi or omit useProvider for honest heuristics.",
+        ),
+      );
+    }
     return Promise.resolve(mockAnswerLoopGoalClarification(projectId, loopId, answers));
   }
 
@@ -1190,6 +1469,18 @@ class InMemoryProjectOSWorkspaceStore extends ProjectOSWorkspaceStore {
     return cloneJson(parsed);
   }
 
+}
+
+function mockEmptyCatalogView(): {
+  document: { version: string; listings: [] };
+  source: "bundled";
+  fetchedAt: string;
+} {
+  return {
+    document: { version: "0.0.0", listings: [] },
+    source: "bundled",
+    fetchedAt: "2026-01-01T00:00:00.000Z",
+  };
 }
 
 function cloneWorkspace(

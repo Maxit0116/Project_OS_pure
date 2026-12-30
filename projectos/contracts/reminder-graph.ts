@@ -241,10 +241,21 @@ export type ReminderTimelineSnapshot = z.infer<
   typeof ReminderTimelineSnapshotSchema
 >;
 
+export const ReminderOfferChangeSchema = z
+  .object({
+    action: z.string().min(1).max(80),
+    title: z.string().min(1).max(240),
+    detail: z.string().max(500).optional(),
+  })
+  .strict();
+export type ReminderOfferChange = z.infer<typeof ReminderOfferChangeSchema>;
+
 export const ReminderEditOfferSchema = z
   .object({
     id: z.string().min(1).max(120),
     reason: z.string().min(1).max(500),
+    summary: z.string().max(1_000).optional(),
+    changes: z.array(ReminderOfferChangeSchema).max(32).default([]),
     createdAt: z.string().min(1).max(64),
     timelineBefore: ReminderTimelineSnapshotSchema,
     timelineAfter: ReminderTimelineSnapshotSchema,
@@ -295,20 +306,47 @@ export type ReminderMilestoneCompleteInput = z.infer<
   typeof ReminderMilestoneCompleteInputSchema
 >;
 
+export const ReminderPromptRefSchema = z
+  .object({
+    kind: z.enum(["diagram", "file", "feature", "node"]),
+    id: z.string().min(1).max(120).optional(),
+    path: z.string().min(1).max(512).optional(),
+    title: z.string().max(240).optional(),
+  })
+  .strict();
+export type ReminderPromptRef = z.infer<typeof ReminderPromptRefSchema>;
+
 export const ReminderAuthoringTurnRequestSchema = z
   .object({
     mode: ReminderComposerModeSchema,
     prompt: z.string().min(1).max(8_000),
+    locale: z.enum(["zh", "en"]).optional(),
+    timeZone: z.string().min(1).max(80).optional(),
+    nowIso: z.string().min(1).max(64).optional(),
+    selectedDate: ReminderDateKeySchema.optional(),
+    selectedItemId: z.string().min(1).max(120).nullable().optional(),
+    refs: z.array(ReminderPromptRefSchema).max(16).optional(),
   })
   .strict();
 export type ReminderAuthoringTurnRequest = z.infer<
   typeof ReminderAuthoringTurnRequestSchema
 >;
 
+export const ReminderAuthoringDispositionSchema = z.enum([
+  "query",
+  "clarify",
+  "offer",
+  "blocked",
+]);
+export type ReminderAuthoringDisposition = z.infer<
+  typeof ReminderAuthoringDispositionSchema
+>;
+
 export const ReminderAuthoringTurnResultSchema = z
   .object({
     document: ReminderTimelineDocumentSchema,
     reply: z.string().max(8_000).optional(),
+    disposition: ReminderAuthoringDispositionSchema.optional(),
   })
   .strict();
 export type ReminderAuthoringTurnResult = z.infer<
@@ -319,6 +357,7 @@ export const ReminderNotifyKindSchema = z.enum([
   "milestone_due",
   "milestone_passed",
   "reminder_ready",
+  "reminder_due",
   "conflict",
   "digest",
 ]);

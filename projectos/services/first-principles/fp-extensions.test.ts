@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  answerFirstPrinciplesScopeRound,
   confirmFirstPrinciplesThesis,
   createFirstPrinciplesSession,
   resolveFirstPrinciplesConflict,
@@ -69,6 +70,17 @@ describe("first principles conflict + features", () => {
         kind: "option",
         selectedOptionId: optionId,
       });
+    }
+    while (session.status === "scope_active") {
+      session = answerFirstPrinciplesScopeRound(
+        session,
+        (session.activeScopeQuestions ?? []).map((question) => ({
+          questionId: question.id,
+          kind: "option" as const,
+          selectedOptionId:
+            question.recommendedOptionId ?? question.options?.[0]?.id,
+        })),
+      );
     }
     session = confirmFirstPrinciplesThesis(session, {
       ...session.thesis!,

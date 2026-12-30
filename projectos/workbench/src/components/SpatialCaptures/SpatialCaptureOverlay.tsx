@@ -69,7 +69,7 @@ export default function SpatialCaptureOverlay() {
       resizing={panelResizing}
       label={ts('spatialCaptures.title')}
     >
-      <div className={styles.root}>
+      <div className={styles.root} data-prompt-surface="spatial">
         <div
           className={`${headerStyles.chrome} ${styles.toolbar}`}
           data-graph-overlay-chrome=""

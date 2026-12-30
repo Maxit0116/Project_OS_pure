@@ -1,16 +1,16 @@
 import { looksLikeVisionPrompt } from "../../contracts/first-principles.js";
 
 const PLAN_HINT =
-  /\b(implement|architecture|design|refactor|migrate|multi[- ]?file|plan|方案|架构|实现|重构|迁移)\b/iu;
+  /(?:\b(?:implement|architecture|design|refactor|migrate|multi[- ]?file|plan)\b|方案|架构|实现|重构|迁移)/iu;
 
 const ANSWER_HINT =
-  /\b(what is|what's|how does|where is|why does|explain|什么是|怎么回事|为什么|在哪|如何理解|这个函数|这个文件)\b/iu;
+  /(?:\b(?:what is|what's|how does|where is|why does|explain)\b|什么是|怎么回事|为什么|在哪|如何理解|这个函数|这个文件|做什么)/iu;
 
 const IMPLEMENT_HINT =
-  /\b(fix|add|change|update|rename|delete|wire|hook up|修好|改一下|加上|删掉|替换)\b/iu;
+  /(?:\b(?:fix|add|change|update|rename|delete|wire|hook up)\b|修好|改一下|加上|删掉|替换)/iu;
 
 const DEBUG_HINT =
-  /\b(bug|crash|error|stack|repro|reproduce|still broken|验收|复现|报错|挂了|无法通过)\b/iu;
+  /(?:\b(?:bug|crash|error|stack|repro|reproduce|still broken)\b|验收|复现|报错|挂了|无法通过)/iu;
 
 const QUESTION_MARK = /[?？]\s*$/u;
 
@@ -47,11 +47,13 @@ export function scoreImplementLikelihood(text: string): number {
   let score = 0;
   if (IMPLEMENT_HINT.test(trimmed)) score += 2;
   if (PLAN_HINT.test(trimmed) && trimmed.length < 120) score += 1;
-  // Short imperative without question mark leans implement
+  // Short imperative without question mark leans implement.
+  // Keep the bonus when a change verb is present, even if the sentence is short
+  // enough to look like a vision prompt.
   if (
     trimmed.length < 100 &&
     !QUESTION_MARK.test(trimmed) &&
-    !looksLikeVisionPrompt(trimmed)
+    (!looksLikeVisionPrompt(trimmed) || IMPLEMENT_HINT.test(trimmed))
   ) {
     score += 1;
   }

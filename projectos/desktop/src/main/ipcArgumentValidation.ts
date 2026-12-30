@@ -324,7 +324,7 @@ const PROJECTOS_IPC_SIGNATURES = {
   sendLoopAuthoringTurn: ['string', 'string', 'record'],
   setLoopAuthoringLoopbackMode: ['string'],
   setLoopExecutionLoopbackMode: ['string'],
-  answerLoopGoalClarification: ['string', 'string', 'array'],
+  answerLoopGoalClarification: ['string', 'string', 'array', 'record'],
   cancelLoopGoalClarification: ['string', 'string'],
   confirmLoopGoalContext: ['string', 'string'],
   acceptLoopGraphEditOffer: ['string', 'string'],

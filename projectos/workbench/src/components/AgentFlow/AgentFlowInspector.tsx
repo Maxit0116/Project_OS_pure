@@ -14,7 +14,6 @@ import Button from '../ui/Button'
 import TextArea from '../ui/TextArea'
 import AgentActionRow from './AgentActionRow'
 import AgentActivityDetails from './AgentActivityDetails'
-import { useAgentFlowSampleStore } from './sample/agentFlowSampleStore'
 import styles from './AgentFlowInspector.module.css'
 
 interface Props {
@@ -44,9 +43,6 @@ export default function AgentFlowInspector({
 }: Props) {
   const selectFile = useWorkbenchStore((s) => s.selectFile)
   const injectFlowCorrection = useWorkbenchStore((s) => s.injectFlowCorrection)
-  const pushToast = useWorkbenchStore((s) => s.pushToast)
-  const sampleEnabled = useAgentFlowSampleStore((s) => s.enabled)
-  const addLocalCorrection = useAgentFlowSampleStore((s) => s.addLocalCorrection)
   const { ts } = useI18n()
   const [correction, setCorrection] = useState('')
   const activityAnchorRef = useRef<HTMLElement | null>(null)
@@ -62,15 +58,6 @@ export default function AgentFlowInspector({
 
   const handleSubmitCorrection = () => {
     if (!step || !correction.trim()) return
-    if (sampleEnabled) {
-      addLocalCorrection(step.id, correction.trim())
-      pushToast({
-        type: 'info',
-        message: `${ts('agentFlow.correction')}: ${correction.trim()}`,
-      })
-      setCorrection('')
-      return
-    }
     void injectFlowCorrection(step.id, correction.trim())
     setCorrection('')
   }
@@ -197,11 +184,11 @@ export default function AgentFlowInspector({
               </InspectorSection>
             ) : null}
 
-            <InspectorSection title={ts('agentFlow.inspector.corrections')}>
+            <InspectorSection title={ts('agentFlow.inspector.notes')}>
               {corrections.length > 0 ? (
                 <div className={styles.correctionHistory}>
                   <span className={styles.correctionLabel}>
-                    {ts('agentFlow.correctionHistory')}
+                    {ts('agentFlow.noteHistory')}
                   </span>
                   <ul>
                     {corrections.map((item) => (
@@ -211,17 +198,18 @@ export default function AgentFlowInspector({
                 </div>
               ) : null}
               <div className={styles.correction}>
+                <p className={styles.correctionLabel}>{ts('agentFlow.noteHint')}</p>
                 <TextArea
-                  label={ts('agentFlow.correction')}
+                  label={ts('agentFlow.note')}
                   className={styles.correctionInput}
                   resize="vertical"
                   value={correction}
                   onChange={(event) => setCorrection(event.target.value)}
-                  placeholder={ts('agentFlow.correctionPlaceholder')}
+                  placeholder={ts('agentFlow.notePlaceholder')}
                   rows={2}
                 />
                 <Button size="sm" onClick={handleSubmitCorrection}>
-                  {ts('agentFlow.submitCorrection')}
+                  {ts('agentFlow.submitNote')}
                 </Button>
               </div>
             </InspectorSection>

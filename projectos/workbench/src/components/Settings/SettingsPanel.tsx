@@ -23,6 +23,7 @@ import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
+import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import AgentProfilesSection from './AgentProfilesSection'
 import CodeGraphSettingsSection from './CodeGraphSettingsSection'
 import ConnectorCredentialsSection from './ConnectorCredentialsSection'
@@ -174,6 +175,7 @@ export default function SettingsPanel() {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (isMainPromptComposerOpen()) return
         event.preventDefault()
         setSettingsOpen(false)
         return
@@ -221,7 +223,7 @@ export default function SettingsPanel() {
       resizing={panelResizing}
       label={ts('settings.title')}
     >
-      <div className={styles.shell} data-settings-overlay="">
+      <div className={styles.shell} data-settings-overlay="" data-prompt-surface="settings">
         <aside className={styles.sidebar}>
           <div className={styles.sidebarHeader}>
             <h2 className={styles.sidebarTitle}>{ts('settings.title')}</h2>

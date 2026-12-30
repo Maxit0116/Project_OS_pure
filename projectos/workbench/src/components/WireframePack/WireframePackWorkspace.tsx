@@ -10,6 +10,7 @@ import {
 import { useI18n } from '../../i18n'
 import { useWireframePackStore } from '../../state/wireframePackStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import Button from '../ui/Button'
 import { useRevealRail } from './useRevealRail'
 import styles from './WireframePackWorkspace.module.css'
 
@@ -64,6 +65,9 @@ export default function WireframePackWorkspace() {
   const implementBrief = useWireframePackStore((s) => s.implementBrief)
   const busy = useWireframePackStore((s) => s.busy)
   const error = useWireframePackStore((s) => s.error)
+  const pendingPackUpdate = useWireframePackStore((s) => s.pendingPackUpdate)
+  const acceptPackUpdate = useWireframePackStore((s) => s.acceptPackUpdate)
+  const dismissPackUpdate = useWireframePackStore((s) => s.dismissPackUpdate)
   const collapsedNotebookSections = useWireframePackStore((s) => s.collapsedNotebookSections)
   const setPreviewHtml = useWireframePackStore((s) => s.setPreviewHtml)
   const loadForWorkspace = useWireframePackStore((s) => s.loadForWorkspace)
@@ -93,21 +97,23 @@ export default function WireframePackWorkspace() {
     clear()
   }, [project?.projectId, clear])
 
+  const stagePack = pendingPackUpdate?.proposedPack ?? currentPack
+
   const currentScreen = useMemo(
-    () => currentPack?.screens.find((screen) => screen.id === currentScreenId) ?? null,
-    [currentPack, currentScreenId],
+    () => stagePack?.screens.find((screen) => screen.id === currentScreenId) ?? null,
+    [stagePack, currentScreenId],
   )
 
   const packFocused = Boolean(currentPack) && currentScreenId === null
 
   const visibleFlow = useMemo(() => {
-    if (!currentPack) return []
-    if (!currentScreenId) return currentPack.flow
-    return currentPack.flow.filter(
+    if (!stagePack) return []
+    if (!currentScreenId) return stagePack.flow
+    return stagePack.flow.filter(
       (edge) =>
         edge.fromScreenId === currentScreenId || edge.toScreenId === currentScreenId,
     )
-  }, [currentPack, currentScreenId])
+  }, [stagePack, currentScreenId])
 
   const regionsOpen = !collapsedNotebookSections.includes('regions')
   const nonGoalsOpen = !collapsedNotebookSections.includes('nonGoals')
@@ -205,7 +211,7 @@ export default function WireframePackWorkspace() {
                     const packActive = currentPack?.id === pack.id && packFocused
                     const packCurrent = currentPack?.id === pack.id
                     const screens =
-                      packCurrent && currentPack ? currentPack.screens : []
+                      packCurrent && stagePack ? stagePack.screens : []
                     return (
                       <div key={pack.id} className={styles.railTree}>
                         <div
@@ -282,6 +288,32 @@ export default function WireframePackWorkspace() {
 
         <div className={styles.main}>
           {error ? <div className={styles.errorBanner}>{error}</div> : null}
+          {pendingPackUpdate ? (
+            <div className={styles.errorBanner} data-wireframe-pending-update="">
+              <div>{ts('chat.wireframePack.pendingUpdateReview')}</div>
+              <div>{pendingPackUpdate.summary}</div>
+              <div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  onClick={() => void acceptPackUpdate()}
+                >
+                  {ts('chat.wireframePack.acceptPackUpdate')}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  onClick={dismissPackUpdate}
+                >
+                  {ts('chat.wireframePack.dismissPackUpdate')}
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {busy && !currentPack ? (
             <div className={styles.loading}>{ts('chat.wireframePack.generating')}</div>
           ) : !currentPack ? (
@@ -289,26 +321,31 @@ export default function WireframePackWorkspace() {
           ) : packFocused ? (
             <div className={styles.stage}>
               <div className={styles.pane}>
-                {currentPack.coverHtml ? (
+                {(stagePack ?? currentPack).coverHtml ? (
                   <iframe
                     className={styles.frame}
                     title={ts('chat.wireframePack.coverPreview')}
                     sandbox=""
-                    srcDoc={currentPack.coverHtml}
+                    srcDoc={(stagePack ?? currentPack).coverHtml}
                   />
                 ) : (
                   <div className={styles.introCard}>
-                    <h2 className={styles.introTitle}>{currentPack.title}</h2>
-                    <p className={styles.introBody}>{currentPack.prompt}</p>
+                    <h2 className={styles.introTitle}>{(stagePack ?? currentPack).title}</h2>
+                    <p className={styles.introBody}>{(stagePack ?? currentPack).prompt}</p>
                     <div className={styles.introMeta}>
                       <span className={styles.statusChip}>
-                        {currentPack.status}
-                        {currentPack.version > 0 ? ` v${currentPack.version}` : ''}
+                        {(stagePack ?? currentPack).status}
+                        {(stagePack ?? currentPack).version > 0
+                          ? ` v${(stagePack ?? currentPack).version}`
+                          : ''}
                       </span>
                       <span className={styles.statusChip}>
-                        {currentPack.screens.length} {ts('chat.wireframePack.screens')}
+                        {(stagePack ?? currentPack).screens.length}{' '}
+                        {ts('chat.wireframePack.screens')}
                       </span>
-                      <span className={styles.statusChip}>{currentPack.fidelity}</span>
+                      <span className={styles.statusChip}>
+                        {(stagePack ?? currentPack).fidelity}
+                      </span>
                     </div>
                   </div>
                 )}
@@ -436,10 +473,10 @@ export default function WireframePackWorkspace() {
                     <ul className={styles.flowList}>
                       {visibleFlow.map((edge) => {
                         const from =
-                          currentPack.screens.find((s) => s.id === edge.fromScreenId)
+                          (stagePack ?? currentPack).screens.find((s) => s.id === edge.fromScreenId)
                             ?.title ?? edge.fromScreenId
                         const to =
-                          currentPack.screens.find((s) => s.id === edge.toScreenId)?.title ??
+                          (stagePack ?? currentPack).screens.find((s) => s.id === edge.toScreenId)?.title ??
                           edge.toScreenId
                         const jumpTarget =
                           currentScreenId && edge.fromScreenId === currentScreenId

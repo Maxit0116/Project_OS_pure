@@ -10,6 +10,7 @@ import { returnFromDiagram } from '../../state/diagramNavigation'
 import { useWireframePackStore } from '../../state/wireframePackStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
+import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import Button from '../ui/Button'
 import WireframePackWorkspace from '../WireframePack/WireframePackWorkspace'
 import DiagramGoalComposer from './DiagramGoalComposer'
@@ -144,6 +145,7 @@ export default function DiagramGraphOverlay() {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (isMainPromptComposerOpen()) return
         if (renamingFolderId) {
           setRenamingFolderId(null)
           return
@@ -189,6 +191,7 @@ export default function DiagramGraphOverlay() {
       <div
         className={styles.root}
         data-diagram-graph-overlay=""
+        data-prompt-surface={surfaceMode === 'wireframe' ? 'wireframe' : 'diagram'}
         data-diagram-graph-sample={sampleEnabled ? 'on' : 'off'}
       >
         <div

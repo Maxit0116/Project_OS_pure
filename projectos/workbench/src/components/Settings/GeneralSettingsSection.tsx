@@ -11,6 +11,7 @@ import {
 import type { KeepAwakeMode } from '@contracts/keep-awake'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
+import MainPromptSettingsRows from './MainPromptSettingsRows'
 import PresentationModeToggle from './PresentationModeToggle'
 import SettingsGroup from './SettingsGroup'
 import SettingsRow from './SettingsRow'
@@ -84,6 +85,8 @@ export default function GeneralSettingsSection() {
           onChange={(checked) => void updateSettings({ presentationMode: checked })}
         />
       </SettingsGroup>
+
+      <MainPromptSettingsRows />
 
       <SettingsGroup label={ts('settings.groups.execution')}>
         <SettingsRow title={ts('settings.executionMode')}>

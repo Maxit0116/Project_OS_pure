@@ -2017,8 +2017,14 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     projectId: string,
     loopId: string,
     answers: import("../contracts/loop-graph.js").LoopGoalClarificationAnswer[],
+    options?: import("../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ) {
-    return this.transport.answerLoopGoalClarification(projectId, loopId, answers);
+    return this.transport.answerLoopGoalClarification(
+      projectId,
+      loopId,
+      answers,
+      options,
+    );
   }
 
   cancelLoopGoalClarification(projectId: string, loopId: string) {

@@ -9,6 +9,7 @@ import WelcomeScreen from '../components/WelcomeScreen'
 import WorkbenchErrorDialog from '../components/ui/WorkbenchErrorDialog'
 import NotificationHost from '../components/NotificationStack/NotificationHost'
 import CommandPalette from '../components/CommandPalette/CommandPalette'
+import MainPromptHost from '../components/MainPrompt/MainPromptHost'
 import VoiceAssistantHost from '../components/VoiceAssistant/VoiceAssistantHost'
 import AppMenuBridge from '../appMenu/AppMenuBridge'
 import SettingsPanel from '../components/Settings/SettingsPanel'
@@ -133,7 +134,10 @@ export default function AppShell() {
     return (
       <div className={styles.shell}>
         <DesktopTitleBar variant="welcome" />
-        <div className={styles.welcomeHost}>
+        <div
+          className={styles.welcomeHost}
+          data-prompt-surface={phase === 'loading' ? 'loading' : 'welcome'}
+        >
           <WelcomeScreen
             loading={phase === 'loading'}
             loadingMessage={loadingMessage}
@@ -143,6 +147,7 @@ export default function AppShell() {
         </div>
         <NotificationHost showStack={false} />
         <CommandPalette />
+        <MainPromptHost />
         <VoiceAssistantHost />
         <AppMenuBridge />
       </div>
@@ -198,6 +203,7 @@ export default function AppShell() {
 
         <NotificationHost />
         <CommandPalette />
+        <MainPromptHost />
         <VoiceAssistantHost />
         <AppMenuBridge />
       </div>

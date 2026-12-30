@@ -233,7 +233,17 @@ export default function ReminderGoalComposer() {
 
           {offer ? (
             <div className={styles.offerCard} data-reminder-edit-offer="">
-              <p>{offer.reason}</p>
+              <p>{offer.summary || offer.reason}</p>
+              {(offer.changes ?? []).length > 0 ? (
+                <ul className={styles.offerChanges}>
+                  {(offer.changes ?? []).map((change, index) => (
+                    <li key={`${change.action}-${change.title}-${index}`}>
+                      {change.title}
+                      {change.detail ? ` · ${change.detail}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <div className={styles.offerActions}>
                 <button
                   type="button"

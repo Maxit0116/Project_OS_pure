@@ -6290,8 +6290,16 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         : {}),
     }));
 
-    const agentCatalogView = await this.listAgentCatalog(parsed.projectId);
-    const agentCatalog = agentCatalogView.document.listings;
+    let agentCatalog: import("../contracts/agent-marketplace.js").AgentCatalogListing[] =
+      [];
+    try {
+      const agentCatalogView = await this.listAgentCatalog(parsed.projectId);
+      agentCatalog = agentCatalogView.document.listings;
+    } catch (error) {
+      // Local assembly matches installed inventory. Catalog templates are optional
+      // and must not block a local-only proposal when catalog verify is unavailable.
+      if (parsed.scope !== "local") throw error;
+    }
 
     if (parsed.scope === "local") {
       return assembleWorkforceAgentFromPrompt({
@@ -11947,12 +11955,50 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     projectId: string,
     loopId: string,
     answers: import("../contracts/loop-graph.js").LoopGoalClarificationAnswer[],
+    options?: import("../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
     const workspace = this.requireLoadedWorkspace(projectId);
-    const { answerLoopGoalClarification } = await import("./loop-graph-service.js");
+    const {
+      answerLoopGoalClarification,
+      answerLoopGoalClarificationAsync,
+      getLoopAuthoringCompleteOverride,
+    } = await import("./loop-graph-service.js");
+    const { createGatewayAuthoringComplete } = await import(
+      "./loop-goal-authoring-provider.js"
+    );
     try {
-      return answerLoopGoalClarification(workspace.workspaceRoot, loopId, answers);
+      const wantProvider = options?.useProvider === true;
+      if (!wantProvider) {
+        return answerLoopGoalClarification(workspace.workspaceRoot, loopId, answers);
+      }
+      const override = getLoopAuthoringCompleteOverride();
+      let complete = override ?? undefined;
+      if (!complete) {
+        const profile = this.settingsService.resolveModelProfile(
+          workspace.settings,
+        );
+        if (!profile) {
+          throw new ProjectOSError(
+            "model_connection_failed",
+            "No model profile configured for Loop authoring. Configure a model in Settings. Refusing silent heuristic fallback.",
+          );
+        }
+        if (!this.settingsService.hasConfiguredModel(workspace.settings)) {
+          throw new ProjectOSError(
+            "model_connection_failed",
+            "Model profile has no API key ref configured for Loop authoring. Refusing silent heuristic fallback.",
+          );
+        }
+        complete = createGatewayAuthoringComplete(this.modelGateway, profile);
+      }
+      return await answerLoopGoalClarificationAsync(
+        workspace.workspaceRoot,
+        loopId,
+        answers,
+        { useProvider: true, complete },
+      );
     } catch (error) {
+      if (error instanceof ProjectOSError) throw error;
       throw new ProjectOSError(
         "loop_graph_invalid",
         error instanceof Error ? error.message : "Failed to answer clarification",
@@ -12634,11 +12680,19 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       throw new ProjectOSError("plan_not_found", "First Principles session not found");
     }
     const profile = this.settingsService.resolveModelProfile(workspace.settings);
+    const { answerFirstPrinciplesScopeRound } = await import(
+      "./first-principles/index.js"
+    );
     const next = workspace.workspaceRoot.startsWith("mock://")
-      ? answerLocal(existing, parsed.answer)
+      ? parsed.roundAnswers?.length
+        ? answerFirstPrinciplesScopeRound(existing, parsed.roundAnswers)
+        : answerLocal(existing, parsed.answer!)
       : await advanceFirstPrinciplesWithIntelligence({
           session: existing,
-          answer: parsed.answer,
+          ...(parsed.answer ? { answer: parsed.answer } : {}),
+          ...(parsed.roundAnswers?.length
+            ? { roundAnswers: parsed.roundAnswers }
+            : {}),
           workspace,
           profile,
           thinkingDepth: workspace.settings.execution.thinkingDepth,

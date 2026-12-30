@@ -118,6 +118,7 @@ export default function LeftPanel({
       ref={panelRef}
       className={`${styles.panel} ${graphBleed ? styles.panelBleed : frostClass} ${motionClass}`}
       data-zone={zone}
+      data-prompt-surface="left"
       onAnimationEnd={shellMotion ? undefined : onMotionEnd}
     >
       <div className={styles.inner}>

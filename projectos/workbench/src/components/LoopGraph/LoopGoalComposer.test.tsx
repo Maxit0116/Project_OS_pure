@@ -307,4 +307,43 @@ describe('LoopGoalComposer', () => {
     expect(html).toContain('data-loop-composer-prompt="open"')
     expect(html).toContain('chat.loopGraph.composerInput')
   })
+
+  it('gold: Discuss answer is visible in the activity/flow sheet', () => {
+    mockStore({
+      composerSheet: 'flow',
+      document: {
+        ...sampleDoc,
+        composerMode: 'ask',
+        authoringThread: [
+          {
+            id: 'msg_user',
+            role: 'user',
+            content: '这个流程的完成条件是什么？',
+            timestamp: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            id: 'msg_assistant',
+            role: 'assistant',
+            content: 'Done when: 测试通过.',
+            timestamp: '2026-01-01T00:00:01.000Z',
+          },
+        ],
+      },
+    })
+    const html = renderToStaticMarkup(<LoopGoalComposer />)
+    expect(html).toContain('data-loop-sheet="flow"')
+    expect(html).toContain('data-testid="loop-authoring-thread"')
+    expect(html).toContain('这个流程的完成条件是什么？')
+    expect(html).toContain('Done when: 测试通过.')
+  })
+
+  it('uses rules-mode placeholder keys when the rules engine is selected', () => {
+    mockStore({
+      authoringEngine: 'rules',
+      document: { ...sampleDoc, composerMode: 'edit' },
+    })
+    const html = renderToStaticMarkup(<LoopGoalComposer />)
+    expect(html).toContain('chat.loopGraph.editPlaceholderRules')
+    expect(html).not.toContain('chat.loopGraph.editPlaceholder"')
+  })
 })

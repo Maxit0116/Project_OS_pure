@@ -84,7 +84,7 @@ export default function AgentFlowStepRow({
                   {agentFlowStepLabel(step, messages.agentFlow.stepKind)}
                 </LiveStatusPulse>
                 {hasCorrection && (
-                  <span className={styles.correctionBadge}>{ts('agentFlow.correctionMarker')}</span>
+                  <span className={styles.correctionBadge}>{ts('agentFlow.noteMarker')}</span>
                 )}
               </div>
               <div className={styles.kind}>{step.kind.replace(/_/g, ' ')}</div>

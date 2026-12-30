@@ -42,18 +42,76 @@ function inferRoleLabel(prompt: string): string | undefined {
   return undefined;
 }
 
+const MATCH_STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "that",
+  "this",
+  "from",
+  "your",
+  "you",
+  "are",
+  "was",
+  "agent",
+  "skill",
+  "skills",
+  "mcp",
+  "tool",
+  "tools",
+  "create",
+  "uses",
+  "using",
+  "use",
+  "need",
+  "specialist",
+  "specialized",
+  "make",
+  "does",
+  "will",
+  "have",
+  "has",
+]);
+
+function cjkChars(text: string): string[] {
+  return [...text].filter((ch) => /[\u4e00-\u9fff]/u.test(ch));
+}
+
+function cjkGrams(text: string, minLen: number, maxLen: number): string[] {
+  const chars = cjkChars(text);
+  const grams: string[] = [];
+  for (let n = minLen; n <= maxLen; n += 1) {
+    for (let i = 0; i + n <= chars.length; i += 1) {
+      grams.push(chars.slice(i, i + n).join(""));
+    }
+  }
+  return grams;
+}
+
+function fieldNameHit(promptLower: string, field: string | undefined): boolean {
+  if (!field) return false;
+  const lower = field.toLowerCase();
+  if (!lower) return false;
+  if (promptLower.includes(lower)) return true;
+  const tokens = lower
+    .split(/[\s/_.:-]+/)
+    .filter((t) => t.length >= 3 && !MATCH_STOPWORDS.has(t));
+  if (tokens.some((t) => promptLower.includes(t))) return true;
+  return cjkGrams(lower, 2, 4).some((gram) => promptLower.includes(gram));
+}
+
 function matchSkillIds(prompt: string, skills: SkillDescriptor[]): string[] {
   const lower = prompt.toLowerCase();
   const matched: string[] = [];
   for (const skill of skills) {
-    const id = skill.id.toLowerCase();
-    const name = skill.name.toLowerCase();
-    if (lower.includes(id) || lower.includes(name)) {
+    if (
+      fieldNameHit(lower, skill.id) ||
+      fieldNameHit(lower, skill.name) ||
+      fieldNameHit(lower, skill.description)
+    ) {
       matched.push(skill.id);
-      continue;
     }
-    const tokens = name.split(/[\s/_-]+/).filter((t) => t.length >= 3);
-    if (tokens.some((t) => lower.includes(t))) matched.push(skill.id);
   }
   return [...new Set(matched)].slice(0, 16);
 }
@@ -65,10 +123,8 @@ function matchMcpServerIds(
   const lower = prompt.toLowerCase();
   const matched: string[] = [];
   for (const server of servers) {
-    const id = server.id.toLowerCase();
-    const name = server.name.toLowerCase();
-    if (lower.includes(id) || lower.includes(name) || lower.includes("mcp")) {
-      if (lower.includes(id) || lower.includes(name)) matched.push(server.id);
+    if (fieldNameHit(lower, server.id) || fieldNameHit(lower, server.name)) {
+      matched.push(server.id);
     }
   }
   // If user said "MCP" generically but no id matched, leave empty — card can add.

@@ -68,6 +68,7 @@ export default function CenterPanel({ mapBleed }: Props) {
       <div
         className={showOrganization ? styles.tabPane : styles.slotHidden}
         data-center-tab-slot="organization"
+        data-prompt-surface="organization"
         aria-hidden={!showOrganization}
       >
         <LoopGraphOverlay />
@@ -75,6 +76,7 @@ export default function CenterPanel({ mapBleed }: Props) {
       <div
         className={showSessions ? styles.tabPane : styles.slotHidden}
         data-center-tab-slot="sessions"
+        data-prompt-surface="sessions"
         aria-hidden={!showSessions}
       >
         <SessionGraphOverlay />
@@ -83,7 +85,7 @@ export default function CenterPanel({ mapBleed }: Props) {
       {showStandard && (
         <div className={`${styles.body} tab-content-fade`} key={centerTab}>
           {centerTab === 'function-map' && graph && (
-            <div className={styles.tabPane} data-tour="function-map">
+            <div className={styles.tabPane} data-tour="function-map" data-prompt-surface="function-map">
               {mapBleedActive ? (
                 <MapChromeAnchor />
               ) : (
@@ -110,6 +112,7 @@ export default function CenterPanel({ mapBleed }: Props) {
               className={`${styles.codePanel} ${
                 centerTab === 'code' ? styles.tabPane : styles.codePanelHidden
               }`}
+              data-prompt-surface="code"
             >
               {generatedDiff && (
                 <TabBar
@@ -146,7 +149,7 @@ export default function CenterPanel({ mapBleed }: Props) {
             </div>
           )}
           {centerTab === 'spatial-captures' && (
-            <div className={styles.tabPane} data-tour="spatial-captures">
+            <div className={styles.tabPane} data-tour="spatial-captures" data-prompt-surface="spatial-captures">
               <SpatialCapturesPanel />
             </div>
           )}

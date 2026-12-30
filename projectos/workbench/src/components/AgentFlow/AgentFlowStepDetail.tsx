@@ -83,7 +83,7 @@ export default function AgentFlowStepDetail({ step, corrections, onClose }: Prop
         )}
         {corrections.length > 0 && (
           <div className={styles.correctionHistory}>
-            <span className={styles.correctionLabel}>{ts('agentFlow.correctionHistory')}</span>
+            <span className={styles.correctionLabel}>{ts('agentFlow.noteHistory')}</span>
             <ul>
               {corrections.map((c) => (
                 <li key={c.id}>{c.message}</li>
@@ -92,7 +92,8 @@ export default function AgentFlowStepDetail({ step, corrections, onClose }: Prop
           </div>
         )}
         <div className={styles.correction}>
-          <label className={styles.correctionLabel}>{ts('agentFlow.correction')}</label>
+          <label className={styles.correctionLabel}>{ts('agentFlow.note')}</label>
+          <p className={styles.correctionLabel}>{ts('agentFlow.noteHint')}</p>
           {composeVoice.voice.state.error ? (
             <VoiceInputErrorBanner
               errorKey={composeVoice.voice.state.error}
@@ -110,13 +111,13 @@ export default function AgentFlowStepDetail({ step, corrections, onClose }: Prop
                 composeVoice.syncBaseFromExternalText(value)
               }}
               onKeyDown={onKeyDown}
-              placeholder={ts('agentFlow.correctionPlaceholder')}
+              placeholder={ts('agentFlow.notePlaceholder')}
               rows={2}
             />
             <VoiceInputDock {...composeVoice.dockProps} />
           </div>
           <Button size="sm" onClick={handleSubmitCorrection}>
-            {ts('agentFlow.submitCorrection')}
+            {ts('agentFlow.submitNote')}
           </Button>
         </div>
       </div>

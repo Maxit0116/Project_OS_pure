@@ -106,6 +106,17 @@ export default function ThesisReviewCard({
         ),
       )}
 
+      {(thesis.decidedClauses?.length ?? 0) > 0 ? (
+        <div className={styles.thesisField}>
+          <span>{ts('firstPrinciples.thesis.decidedClauses')}</span>
+          <ul className={styles.clauseList}>
+            {thesis.decidedClauses!.map((clause) => (
+              <li key={clause}>{clause}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
       <TextArea
         fieldClassName={styles.thesisField}
         id="fp-thesis-nongoals"

@@ -49,6 +49,12 @@ import {
 import type { ProjectGraph } from '@contracts/index'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { pinComposerModeFields } from './composerModeFields'
+import {
+  classifySpatialPinSubmitResult,
+  createOverlaySpatialPinTransport,
+  isSpatialPinPromptEmpty,
+  submitSpatialArrowPrompt,
+} from '../state/spatialPinSubmit'
 import type { RepoDesignSystemSnapshot } from '@contracts/repo-design-system'
 import {
   MAX_STENCILS_PER_REGION,
@@ -58,6 +64,7 @@ import {
 } from '@contracts/ui-stencil'
 import type { ExportCapabilityPackResult } from '@contracts/index'
 import LabDesktopPanel from '../components/ProductLab/LabDesktopPanel'
+import MainPromptHost from '../components/MainPrompt/MainPromptHost'
 import StencilLibrary from '../components/SpatialCaptures/stencils/StencilLibrary'
 import StencilComposeExtras from '../components/SpatialCaptures/stencils/StencilComposeExtras'
 import StencilLiveStub from '../components/SpatialCaptures/stencils/StencilLiveStub'
@@ -2326,9 +2333,9 @@ export function OverlayApp() {
   async function onSubmitArrow(regionId: string, arrowId: string) {
     const region = regionsRef.current.find((r) => r.id === regionId)
     const arrow = region?.arrows.find((a) => a.id === arrowId)
-    if (!region || !arrow || !window.projectOS) return
-    const trimmed = arrow.prompt.trim()
-    if (!trimmed) {
+    const bridge = window.projectOS
+    if (!region || !arrow || !bridge) return
+    if (isSpatialPinPromptEmpty(arrow.prompt)) {
       setStatus('Prompt is required for this arrow')
       return
     }
@@ -2368,12 +2375,6 @@ export function OverlayApp() {
           region.snapshotAssetPath ??
           snapshotByRegionRef.current.get(regionId),
       }
-      await upsertArrowPin(withSnapshot, { ...arrow, prompt: trimmed })
-      const pin = (await window.projectOS.invoke(
-        'getSpatialPin',
-        pid,
-        arrow.pinId,
-      )) as SpatialPin | null
       const stencilBrief =
         stencilBriefByArrow[arrow.id]?.trim() ||
         combinedBriefForArrow(region, arrow.id)
@@ -2384,34 +2385,28 @@ export function OverlayApp() {
           candidates.find((item) => item.projectId === pid)?.displayName ??
           pid,
       })
-      if (pin) {
-        await window.projectOS.invoke('upsertSpatialPin', pid, {
-          ...pin,
-          composer: {
-            ...pin.composer,
-            ...pinComposerModeFields(region),
-            prompt: trimmed,
-            ...(stencilBrief ? { stencilBrief, generationScope } : {}),
-            hub,
-          },
-        })
+      const outcome = await submitSpatialArrowPrompt({
+        projectId: pid,
+        pinId: arrow.pinId,
+        prompt: arrow.prompt,
+        composerFields: region,
+        hub,
+        stencilBrief,
+        generationScope,
+        persistArrowPin: (trimmedPrompt) =>
+          upsertArrowPin(withSnapshot, { ...arrow, prompt: trimmedPrompt }),
+        transport: createOverlaySpatialPinTransport(bridge),
+      })
+      if (!outcome.ok) {
+        setStatus('Prompt is required for this arrow')
+        return
       }
-      const result = (await window.projectOS.invoke(
-        'submitSpatialPin',
-        pid,
-        arrow.pinId,
-      )) as {
-        runId?: string
-        chatSessionId: string
-        planId?: string
-        debugSessionId?: string
-        firstPrinciplesSessionId?: string
-        pin?: SpatialPin
-      }
-      if (result.pin?.links?.composeSubagents) {
+      const trimmed = outcome.prompt
+      const { result } = outcome
+      if (outcome.composeSubagents) {
         setSubagentLinksByArrow((prev) => ({
           ...prev,
-          [arrow.id]: result.pin!.links!.composeSubagents!,
+          [arrow.id]: outcome.composeSubagents!,
         }))
       }
 
@@ -2429,7 +2424,8 @@ export function OverlayApp() {
         ),
       }))
 
-      if (result.firstPrinciplesSessionId) {
+      const kind = classifySpatialPinSubmitResult(result)
+      if (kind === 'first_principles' && result.firstPrinciplesSessionId) {
         setFlowSteps([
           {
             id: 'fp',
@@ -2445,17 +2441,17 @@ export function OverlayApp() {
           firstPrinciplesSessionId: result.firstPrinciplesSessionId,
         })
         void window.projectOS?.spatialPin?.hideOverlay?.()
-      } else if (result.runId) {
+      } else if (kind === 'agent_run' && result.runId) {
         setActiveRunId(result.runId)
         setFlow('thinking')
         setStatus('Agent running…')
-      } else if (result.planId) {
+      } else if (kind === 'plan' && result.planId) {
         setFlowSteps([
           { id: 'plan', label: 'Plan ready for review', status: 'complete' },
         ])
         setFlow('done')
         setStatus(`Plan · ${result.planId.slice(0, 8)}`)
-      } else if (result.debugSessionId) {
+      } else if (kind === 'debug' && result.debugSessionId) {
         setFlowSteps([
           { id: 'debug', label: 'Debug session started', status: 'complete' },
         ])
@@ -2626,6 +2622,7 @@ export function OverlayApp() {
       className={`overlay-root${pointer.kind === 'compose-drag' ? ' overlay-root-dragging' : ''}${
         labRailOnly ? ' overlay-root-lab-rail' : ''
       }`}
+      data-prompt-surface="spatial"
       onPointerDown={(event) => {
         if (labRailOnly || savePromptOpen) return
         onPointerDown(event)
@@ -3314,6 +3311,7 @@ export function OverlayApp() {
           </div>
         )
       })}
+      <MainPromptHost />
     </div>
   )
 }

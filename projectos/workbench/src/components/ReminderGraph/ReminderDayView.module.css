@@ -120,6 +120,17 @@
   border-color: var(--tech-border-strong);
 }
 
+.taskCardPreviewAdded,
+.sessionPreviewAdded {
+  border-color: var(--tech-accent, var(--tech-border-strong));
+  box-shadow: inset 2px 0 0 var(--tech-accent, var(--tech-border-strong));
+}
+
+.taskCardPreviewChanged,
+.sessionPreviewChanged {
+  border-style: dashed;
+}
+
 .taskCardExpanded {
   background: var(--tech-bg-muted);
 }

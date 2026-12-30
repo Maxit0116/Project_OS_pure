@@ -3,6 +3,7 @@ import { Search, CornerDownLeft } from 'lucide-react'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useNotificationCenterStore } from '../../state/notificationCenterStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import { useMainPromptStore } from '../../state/mainPromptStore'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useTerminalStore } from '../../state/terminalStore'
 import { isDesktopApp } from '../../data/clientMode'
@@ -76,6 +77,7 @@ export default function CommandPalette() {
 
   useEffect(() => {
     if (!open) return
+    useMainPromptStore.getState().close()
     return registerOverlay(overlayTokenRef.current)
   }, [open])
 
@@ -92,6 +94,8 @@ export default function CommandPalette() {
       if (action === 'open-files') {
         setMode('files')
         setOpen(true)
+      } else if (action === 'close') {
+        setOpen(false)
       } else {
         setMode('all')
         setOpen((current) => !current)
@@ -113,6 +117,14 @@ export default function CommandPalette() {
   const commands = useMemo(() => {
     const cmds: Command[] = [
       {
+        id: 'main-prompt',
+        label: ts('commandPalette.invokeMainPrompt'),
+        group: 'Navigation',
+        action: () => {
+          window.dispatchEvent(new Event('projectos:main-prompt-invoke'))
+        },
+      },
+      {
         id: 'go-map',
         label: ts('commandPalette.goFunctionMap'),
         group: 'Navigation',
@@ -129,6 +141,30 @@ export default function CommandPalette() {
         label: ts('commandPalette.goCode'),
         group: 'Navigation',
         action: () => setCenterTab('code'),
+      },
+      {
+        id: 'go-reminder',
+        label: ts('commandPalette.openReminder'),
+        group: 'Navigation',
+        action: () => useChatSessionStore.getState().setReminderGraphOpen(true),
+      },
+      {
+        id: 'go-diagram',
+        label: ts('commandPalette.openDiagram'),
+        group: 'Navigation',
+        action: () => useChatSessionStore.getState().setDiagramGraphOpen(true),
+      },
+      {
+        id: 'go-loops',
+        label: ts('commandPalette.openLoops'),
+        group: 'Navigation',
+        action: () => useChatSessionStore.getState().setLoopGraphOpen(true),
+      },
+      {
+        id: 'go-settings',
+        label: ts('commandPalette.openSettings'),
+        group: 'Navigation',
+        action: () => useWorkbenchStore.getState().setSettingsOpen(true),
       },
       {
         id: 'toggle-notification-center',

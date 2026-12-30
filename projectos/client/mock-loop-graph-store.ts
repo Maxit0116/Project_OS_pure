@@ -735,7 +735,20 @@ export function mockSendLoopAuthoringTurn(
     prompt: parsed.text,
     draft: doc.draft,
     ...(goalContext ? { goalContext } : {}),
+    ...(parsed.selectedNodeId ? { selectedNodeId: parsed.selectedNodeId } : {}),
+    ...(parsed.selectedEdgeId ? { selectedEdgeId: parsed.selectedEdgeId } : {}),
+    ...(parsed.focus ? { focus: parsed.focus } : {}),
   });
+  if (edit.outcome !== "propose") {
+    const assistant = makeAuthoringMessage("assistant", edit.summary);
+    return mockUpsertLoopGraph(projectId, {
+      ...doc,
+      composerMode: "edit",
+      authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
+      authoringTrace: buildCompleteTrace(edit.steps),
+      pendingGraphEditOffer: undefined,
+    });
+  }
   const assistant = makeAuthoringMessage(
     "assistant",
     `${edit.summary} Review the proposed graph edit, then Accept or Dismiss.`,

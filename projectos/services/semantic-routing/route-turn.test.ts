@@ -97,6 +97,18 @@ describe("routeTurn", () => {
     expect(d.intent).toBe("implement");
     expect(d.envelope).toBe("write_scoped");
   });
+
+  it("routes the Function Map login failure-hint gold sentence to implement", () => {
+    const d = routeTurn(base("给登录加上失败提示", { hasSelectedNode: true }));
+    expect(d.intent).toBe("implement");
+    expect(d.envelope).toBe("write_scoped");
+  });
+
+  it("still answers the Function Map node question gold sentence", () => {
+    const d = routeTurn(base("这个节点做什么？", { hasSelectedNode: true }));
+    expect(d.intent).toBe("answer");
+    expect(d.envelope).toBe("readonly");
+  });
 });
 
 describe("stanceFromChatMode", () => {

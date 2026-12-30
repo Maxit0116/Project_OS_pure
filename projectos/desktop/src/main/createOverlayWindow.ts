@@ -10,6 +10,10 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { installTrustedHostRendererAuthority } from './ipcSenderTrust.js'
 import {
+  forwardMainPromptShortcutFromContents,
+  installMainPromptShortcutIpc,
+} from './mainPromptShortcutState.js'
+import {
   MAC_LAB_RAIL_WORKSPACES_OPTIONS,
   MAC_OVERLAY_ALL_WORKSPACES_OPTIONS,
   markMacDockIconNeedsRestore,
@@ -471,6 +475,8 @@ export function createOrShowOverlayWindow(_opts?: {
   const existing = getOverlayWindow()
 
   if (existing) {
+    installMainPromptShortcutIpc()
+    forwardMainPromptShortcutFromContents(existing, existing.webContents)
     if (labRailOnly) {
       return existing
     }
@@ -539,6 +545,8 @@ export function createOrShowOverlayWindow(_opts?: {
   })
 
   overlayWindow = win
+  installMainPromptShortcutIpc()
+  forwardMainPromptShortcutFromContents(win, win.webContents)
   win.setOpacity(0)
   win.setVisibleOnAllWorkspaces(
     true,

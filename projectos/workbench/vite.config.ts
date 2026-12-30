@@ -68,6 +68,8 @@ if (typeof globalThis.Buffer === "undefined") {
   }
 }
 
+const isVitest = process.env.VITEST === 'true'
+
 export default defineConfig({
   plugins: [mockWorkbenchClientPlugin(), mockBrowserProcessPlugin(), react(), offlineSpeechAssets(), offlineKwsAssets()],
   optimizeDeps: {
@@ -83,29 +85,34 @@ export default defineConfig({
     alias: [
       { find: '@contracts', replacement: path.resolve(__dirname, '../contracts') },
       { find: '@client', replacement: path.resolve(__dirname, '../client') },
-      // The backend package imports these Node built-ins for its disk-backed
-      // persistence. The workbench only uses the in-memory mock path, so we map
-      // them to a browser shim (see src/data/nodeBrowserShim.ts).
-      { find: 'node:fs/promises', replacement: nodeBrowserShim },
-      { find: 'node:fs', replacement: nodeBrowserShim },
-      { find: 'node:path', replacement: nodePathBrowserShim },
-      { find: 'node:os', replacement: nodeOsBrowserShim },
-      { find: 'node:crypto', replacement: nodeBrowserShim },
-      { find: 'node:child_process', replacement: nodeBrowserShim },
-      { find: 'node:module', replacement: nodeBrowserShim },
-      { find: 'node:url', replacement: nodeBrowserShim },
-      { find: 'node:worker_threads', replacement: nodeBrowserShim },
-      { find: 'node:dns/promises', replacement: nodeDnsBrowserShim },
-      { find: 'node:net', replacement: nodeNetBrowserShim },
-      { find: 'node:http', replacement: nodeHttpBrowserShim },
-      { find: 'node:https', replacement: nodeHttpsBrowserShim },
-      { find: 'node:zlib', replacement: nodeZlibBrowserShim },
-      { find: 'node:process', replacement: nodeProcessBrowserShim },
+      // Browser mock only. Vitest runs in Node and must keep real fs/path so
+      // source-inspection tests can read files from disk.
+      ...(isVitest
+        ? []
+        : [
+            { find: 'node:fs/promises', replacement: nodeBrowserShim },
+            { find: 'node:fs', replacement: nodeBrowserShim },
+            { find: 'node:path', replacement: nodePathBrowserShim },
+            { find: 'node:os', replacement: nodeOsBrowserShim },
+            { find: 'node:crypto', replacement: nodeBrowserShim },
+            { find: 'node:child_process', replacement: nodeBrowserShim },
+            { find: 'node:module', replacement: nodeBrowserShim },
+            { find: 'node:url', replacement: nodeBrowserShim },
+            { find: 'node:worker_threads', replacement: nodeBrowserShim },
+            { find: 'node:dns/promises', replacement: nodeDnsBrowserShim },
+            { find: 'node:net', replacement: nodeNetBrowserShim },
+            { find: 'node:http', replacement: nodeHttpBrowserShim },
+            { find: 'node:https', replacement: nodeHttpsBrowserShim },
+            { find: 'node:zlib', replacement: nodeZlibBrowserShim },
+            { find: 'node:process', replacement: nodeProcessBrowserShim },
+          ]),
       // CJS picomatch has no ESM default; @moeru/eventa (via @sherpaw/kws) needs one.
       { find: 'picomatch', replacement: picomatchEsmShim },
     ],
   },
   server: {
     port: 5173,
+    // Bind IPv4 as well as IPv6 so http://127.0.0.1 works for local UI checks.
+    host: true,
   },
 })

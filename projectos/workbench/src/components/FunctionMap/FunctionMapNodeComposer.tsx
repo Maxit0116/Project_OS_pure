@@ -12,6 +12,10 @@ import type { AgentDefinition, ComposerDraft } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import {
   mapNodeComposerDraft,
+  mapNodeTurnGateFromWorkbench,
+  mapNodeTurnHasMapConfirmableGate,
+  mapNodeTurnNeedsConfirmation,
+  resolveMapNodeComposerStatus,
   useMapNodeComposerStore,
 } from '../../state/mapNodeComposerStore'
 import { useWorkbenchStore, type ChatMode } from '../../state/workbenchStore'
@@ -40,6 +44,7 @@ import {
 } from '../ChatPanel/VoiceInputControls'
 import Button from '../ui/Button'
 import { useFunctionMap } from './FunctionMapContext'
+import FunctionMapNodeConfirmHost from './FunctionMapNodeConfirmHost'
 import { codeNodeDisplayTitle, isCodeElementNode } from './codeNodeInteraction'
 import { resolvePreviewViewportBounds } from './mapHoverPreview'
 import styles from './FunctionMapNodeComposer.module.css'
@@ -59,11 +64,13 @@ export default function FunctionMapNodeComposer() {
   const drafts = useMapNodeComposerStore((s) => s.drafts)
   const sending = useMapNodeComposerStore((s) => s.sending)
   const previewFromIndex = useMapNodeComposerStore((s) => s.previewFromIndex)
+  const mapTurnActive = useMapNodeComposerStore((s) => s.mapTurnActive)
   const setDraft = useMapNodeComposerStore((s) => s.setDraft)
   const send = useMapNodeComposerStore((s) => s.send)
   const close = useMapNodeComposerStore((s) => s.close)
   const expand = useMapNodeComposerStore((s) => s.expand)
   const openSessionInChat = useMapNodeComposerStore((s) => s.openSessionInChat)
+  const syncMapTurnConfirmation = useMapNodeComposerStore((s) => s.syncMapTurnConfirmation)
 
   const chatMode = useWorkbenchStore((s) => s.chatMode)
   const setChatMode = useWorkbenchStore((s) => s.setChatMode)
@@ -90,6 +97,16 @@ export default function FunctionMapNodeComposer() {
   const pendingIntent = useWorkbenchStore((s) => s.pendingIntent)
   const pendingRoutingConfirm = useWorkbenchStore((s) => s.pendingRoutingConfirm)
   const pendingPlan = useWorkbenchStore((s) => s.pendingPlan)
+  const planConfirmed = useWorkbenchStore((s) => s.planConfirmed)
+  const pendingRefinement = useWorkbenchStore((s) => s.pendingRefinement)
+  const refinementConfirmed = useWorkbenchStore((s) => s.refinementConfirmed)
+  const runDecisions = useWorkbenchStore((s) => s.runDecisions)
+  const generatedDiff = useWorkbenchStore((s) => s.generatedDiff)
+  const activeRunId = useWorkbenchStore((s) => s.activeRunId)
+  const applyResult = useWorkbenchStore((s) => s.applyResult)
+  const pendingChangesDrawerDismissedRunId = useWorkbenchStore(
+    (s) => s.pendingChangesDrawerDismissedRunId,
+  )
   const approveRequestIntent = useWorkbenchStore((s) => s.approveRequestIntent)
   const verificationCommandApproval = useWorkbenchStore((s) => s.verificationCommandApproval)
   const approveFromGraph = useWorkbenchStore((s) => s.approveFromGraph)
@@ -199,6 +216,46 @@ export default function FunctionMapNodeComposer() {
       pendingIntent.questions.length === 0,
   )
   const needsRunApproval = verificationCommandApproval?.status === 'approval_required'
+  const turnGate = mapNodeTurnGateFromWorkbench({
+    pendingRoutingConfirm,
+    pendingIntent,
+    pendingPlan,
+    planConfirmed,
+    pendingRefinement,
+    refinementConfirmed,
+    runDecisions,
+    verificationCommandApproval,
+    chatMode,
+    generatedDiff,
+    activeRunId,
+    pendingChangesDrawerDismissedRunId,
+    applyResult,
+    settings,
+  })
+  const needsConfirm = mapNodeTurnNeedsConfirmation(turnGate)
+  const mapConfirmable = mapNodeTurnHasMapConfirmableGate(turnGate)
+  const confirmSyncKey = [
+    pendingIntent?.id ?? '',
+    pendingPlan?.id ?? '',
+    pendingRoutingConfirm?.prompt ?? '',
+    pendingRefinement?.id ?? '',
+    activeRunId ?? '',
+    String(generatedDiff?.files.length ?? 0),
+  ].join(':')
+
+  useEffect(() => {
+    if (!open || !mapTurnActive || !needsConfirm) return
+    if (mapConfirmable) expand()
+    void syncMapTurnConfirmation()
+  }, [
+    confirmSyncKey,
+    expand,
+    mapConfirmable,
+    mapTurnActive,
+    needsConfirm,
+    open,
+    syncMapTurnConfirmation,
+  ])
 
   const title = node
     ? isCodeElementNode(node)
@@ -350,13 +407,23 @@ export default function FunctionMapNodeComposer() {
 
   if (!open || !nodeId || !node) return null
 
-  const statusLabel = sending || refineLoading
-    ? ts('map.nodeComposer.statusPreparing')
-    : flowStatus === 'running'
-      ? ts('map.nodeComposer.statusRunning')
-      : pendingIntent || pendingRoutingConfirm || pendingPlan?.status === 'needs_clarification'
-        ? ts('map.nodeComposer.statusNeedsConfirm')
-        : ts('map.nodeComposer.statusReady')
+  const statusKind = resolveMapNodeComposerStatus({
+    sending,
+    refineLoading,
+    flowStatus,
+    lastAssistant,
+    needsConfirm,
+  })
+  const statusLabel =
+    statusKind === 'preparing'
+      ? ts('map.nodeComposer.statusPreparing')
+      : statusKind === 'changingCode'
+        ? ts('map.nodeComposer.statusChangingCode')
+        : statusKind === 'needsConfirm'
+          ? ts('map.nodeComposer.statusNeedsConfirm')
+          : statusKind === 'answered'
+            ? ts('map.nodeComposer.statusAnswered')
+            : ts('map.nodeComposer.statusReady')
 
   return (
     <NodeToolbar
@@ -435,6 +502,7 @@ export default function FunctionMapNodeComposer() {
           </div>
         ) : (
           <>
+            <FunctionMapNodeConfirmHost />
             {composeVoice.voice.state.error ? (
               <VoiceInputErrorBanner
                 errorKey={composeVoice.voice.state.error}

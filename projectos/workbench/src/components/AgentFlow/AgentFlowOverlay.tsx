@@ -6,6 +6,7 @@ import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
+import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import AgentFlowPanel from './AgentFlowPanel'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
@@ -38,7 +39,10 @@ export default function AgentFlowOverlay() {
   useEffect(() => {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeAgentFlow()
+      if (event.key === 'Escape') {
+        if (isMainPromptComposerOpen()) return
+        closeAgentFlow()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -61,6 +65,7 @@ export default function AgentFlowOverlay() {
       <div
         className={styles.root}
         data-tour="agent-flow"
+        data-prompt-surface="agent-flow"
         data-agent-flow-active-run={panelActiveRunId ?? ''}
         data-agent-flow-sample={sampleEnabled ? 'on' : 'off'}
       >

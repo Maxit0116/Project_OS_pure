@@ -462,6 +462,29 @@ export default function LoopGoalComposer({ dockActions }: Props) {
                   ))}
                 </ul>
               ) : null}
+              {(loopDocument.authoringThread?.length ?? 0) > 0 ? (
+                <ol
+                  className={styles.contextBlock}
+                  data-testid="loop-authoring-thread"
+                  data-loop-authoring-thread=""
+                >
+                  {loopDocument.authoringThread.slice(-12).map((message) => (
+                    <li
+                      key={message.id}
+                      className={styles.contextSection}
+                      data-loop-authoring-role={message.role}
+                    >
+                      <strong>
+                        {message.role === 'user'
+                          ? ts('chat.loopGraph.authoringThreadYou')
+                          : ts('chat.loopGraph.authoringThreadAssistant')}
+                      </strong>
+                      {': '}
+                      {message.content}
+                    </li>
+                  ))}
+                </ol>
+              ) : null}
             </div>
           </div>
         ) : null}
@@ -731,12 +754,28 @@ export default function LoopGoalComposer({ dockActions }: Props) {
                 mode === 'create_agent'
                   ? ts('workforce.createAgentPlaceholder')
                   : mode === 'ask'
-                    ? ts('chat.loopGraph.askPlaceholder')
+                    ? ts(
+                        authoringEngine === 'rules'
+                          ? 'chat.loopGraph.askPlaceholderRules'
+                          : 'chat.loopGraph.askPlaceholder',
+                      )
                     : authoringFocus?.type === 'node'
-                      ? ts('chat.loopGraph.editNodePlaceholder')
+                      ? ts(
+                          authoringEngine === 'rules'
+                            ? 'chat.loopGraph.editNodePlaceholderRules'
+                            : 'chat.loopGraph.editNodePlaceholder',
+                        )
                       : authoringFocus?.type === 'edge'
-                        ? ts('chat.loopGraph.editEdgePlaceholder')
-                        : ts('chat.loopGraph.editPlaceholder')
+                        ? ts(
+                            authoringEngine === 'rules'
+                              ? 'chat.loopGraph.editEdgePlaceholderRules'
+                              : 'chat.loopGraph.editEdgePlaceholder',
+                          )
+                        : ts(
+                            authoringEngine === 'rules'
+                              ? 'chat.loopGraph.editPlaceholderRules'
+                              : 'chat.loopGraph.editPlaceholder',
+                          )
               }
               disabled={mode === 'ask' && needsClarification}
               onChange={(event) => {

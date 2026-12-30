@@ -171,7 +171,7 @@ export function fallbackQuestionForLayer(
           {
             id: "l4_skip_diagram",
             label: "先不画图，直接结案",
-            description: "跳过可视化，进入 Thesis",
+            description: "跳过可视化，进入范围谈清或结案",
           },
         ],
         graphHint: { diagramKind: "causal" },

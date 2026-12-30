@@ -33,6 +33,63 @@ function toggleBinding(
   )
 }
 
+type Translate = (key: string, vars?: Record<string, string | number>) => string
+
+function localizeAssemblyGap(gap: string, ts: Translate): string {
+  switch (gap) {
+    case 'No matching installed capabilities':
+      return ts('workforce.assemblyGapNone')
+    case 'No matching installed capabilities: no skills installed':
+      return ts('workforce.assemblyGapNoSkills')
+    case 'No installed skills matched this prompt':
+      return ts('workforce.assemblyGapNoSkillMatch')
+    case 'No matching installed capabilities: no MCP servers installed':
+      return ts('workforce.assemblyGapNoMcp')
+    case 'No installed MCP servers matched this prompt':
+      return ts('workforce.assemblyGapNoMcpMatch')
+    case 'Catalog search found no additional matching capabilities':
+      return ts('workforce.assemblyGapCatalogNone')
+    default:
+      return gap
+  }
+}
+
+function localizeAssemblyReason(binding: AssemblyBinding, ts: Translate): string | null {
+  const evidence = binding.name
+  const kind =
+    binding.kind === 'mcp'
+      ? ts('workforce.assemblyReasonKindMcp')
+      : ts('workforce.assemblyReasonKindSkill')
+  if (binding.matchReason === 'seed') return ts('workforce.assemblyReasonSeed')
+  if (binding.matchReason === 'catalog_suggestion') {
+    return binding.selected
+      ? ts('workforce.assemblyReasonCatalog', { evidence })
+      : ts('workforce.assemblyReasonCatalogUnselected', { evidence })
+  }
+  if (binding.matchReason === 'name_hit' || binding.rationale) {
+    return binding.selected
+      ? ts('workforce.assemblyReasonNameHit', { kind, evidence })
+      : ts('workforce.assemblyReasonNameHitUnselected', { kind, evidence })
+  }
+  return binding.rationale ?? null
+}
+
+function localizeAssemblyRationale(
+  result: AssembleWorkforceAgentResult,
+  ts: Translate,
+): string {
+  const selected = result.bindings.filter((binding) => binding.selected)
+  const scope =
+    result.scope === 'local'
+      ? ts('workforce.assemblyRationaleLocal')
+      : ts('workforce.assemblyRationaleCatalog')
+  const selection =
+    selected.length > 0
+      ? ts('workforce.assemblyRationaleSelected', { count: selected.length })
+      : ts('workforce.assemblyRationaleNone')
+  return `${scope} ${selection}`
+}
+
 export default function AgentAssemblyCard({
   result,
   busy = false,
@@ -47,7 +104,7 @@ export default function AgentAssemblyCard({
   onDismissSuccess,
 }: AgentAssemblyCardProps) {
   const { ts } = useI18n()
-  const { draft, bindings, rationale, gaps, suggestedAgentTemplates } = result
+  const { draft, bindings, gaps, suggestedAgentTemplates } = result
 
   const bindRows = bindings.filter(
     (b) => b.action === 'bind' || b.action === 'install_then_bind',
@@ -91,10 +148,10 @@ export default function AgentAssemblyCard({
     <section className={styles.card} aria-label={ts('workforce.assemblyTitle')} data-zone-interactive>
       <header className={styles.header}>
         <h3 className={styles.title}>{ts('workforce.assemblyTitle')}</h3>
-        {rationale ? <p className={styles.rationale}>{rationale}</p> : null}
+        <p className={styles.rationale}>{localizeAssemblyRationale(result, ts)}</p>
         {gaps?.map((gap) => (
           <p key={gap} className={styles.gap}>
-            {gap}
+            {localizeAssemblyGap(gap, ts)}
           </p>
         ))}
       </header>
@@ -189,8 +246,13 @@ export default function AgentAssemblyCard({
                       </span>
                     ) : null}
                   </div>
-                  {binding.rationale ? (
-                    <span className={styles.bindingHint}>{binding.rationale}</span>
+                  {localizeAssemblyReason(binding, ts) ? (
+                    <span
+                      className={styles.matchReason}
+                      data-assembly-match-reason={binding.matchReason ?? 'rationale'}
+                    >
+                      {localizeAssemblyReason(binding, ts)}
+                    </span>
                   ) : null}
                 </div>
               </label>
@@ -223,8 +285,13 @@ export default function AgentAssemblyCard({
                       {ts('workforce.assemblySuggestInstall')}
                     </span>
                   </div>
-                  {binding.rationale ? (
-                    <span className={styles.bindingHint}>{binding.rationale}</span>
+                  {localizeAssemblyReason(binding, ts) ? (
+                    <span
+                      className={styles.matchReason}
+                      data-assembly-match-reason={binding.matchReason ?? 'rationale'}
+                    >
+                      {localizeAssemblyReason(binding, ts)}
+                    </span>
                   ) : null}
                 </div>
               </label>

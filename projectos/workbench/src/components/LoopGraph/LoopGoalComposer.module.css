@@ -95,7 +95,7 @@
   left: 12px;
   right: 12px;
   bottom: 100%;
-  z-index: 8;
+  z-index: 24;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -203,7 +203,8 @@
 .sheetCard {
   position: absolute;
   left: 50%;
-  bottom: calc(100% + 8px);
+  /* Sit above the bookmark tab row so Agent 流程 / focus chips stay clickable. */
+  bottom: calc(100% + 44px);
   z-index: 20;
   display: flex;
   flex-direction: column;

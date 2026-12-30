@@ -14,14 +14,19 @@ import {
 import { fallbackQuestionForLayer } from "./fallback-questions.js";
 import {
   generateFirstPrinciplesLlmTurn,
+  generateFirstPrinciplesScopeTurn,
   questionFromLlmTurn,
+  questionsFromScopeTurn,
   resolveQuestionWithFallback,
 } from "./llm-turn.js";
 import {
+  answerFirstPrinciplesScopeRound,
   answerFirstPrinciplesTurn,
   attachActiveQuestion,
+  beginScopePhase,
   buildThesisDraft,
   createFirstPrinciplesSession,
+  replaceActiveScopeQuestions,
 } from "./session-ops.js";
 import { FirstPrinciplesSessionSchema } from "../../contracts/first-principles.js";
 
@@ -111,18 +116,108 @@ export async function startFirstPrinciplesWithIntelligence(input: {
   return attachActiveQuestion(session, question);
 }
 
+async function refineScopeRoundWithModel(input: {
+  session: FirstPrinciplesSession;
+  workspace: LoadedProjectOSWorkspace;
+  profile: ModelProfile | null | undefined;
+  thinkingDepth: ThinkingDepth;
+  gateway: ModelGateway;
+  explorationMarkdown: string;
+}): Promise<FirstPrinciplesSession> {
+  if (input.session.status !== "scope_active" || !input.profile) {
+    return input.session;
+  }
+  const turn = await generateFirstPrinciplesScopeTurn({
+    session: input.session,
+    profile: input.profile,
+    thinkingDepth: input.thinkingDepth,
+    gateway: input.gateway,
+    explorationMarkdown: input.explorationMarkdown,
+  });
+  if (turn?.kind === "conflict" && turn.conflict) {
+    return FirstPrinciplesSessionSchema.parse({
+      ...input.session,
+      status: "conflict",
+      pendingConflict: conflictFromLlm(input.session, turn.conflict),
+      activeQuestion: null,
+    });
+  }
+  if (turn?.kind === "scope_done") {
+    const answeredRound = (input.session.scopeRounds ?? []).some(
+      (round) => round.answers.length > 0,
+    );
+    if (answeredRound) {
+      return FirstPrinciplesSessionSchema.parse({
+        ...input.session,
+        status: "thesis_review",
+        thesis: buildThesisDraft(input.session),
+        activeQuestion: null,
+        activeScopeQuestions: [],
+        pendingConflict: null,
+      });
+    }
+  }
+  const questions = turn ? questionsFromScopeTurn(input.session, turn) : [];
+  if (questions.length >= 2) {
+    return replaceActiveScopeQuestions(
+      input.session,
+      questions,
+      turn?.facts,
+    );
+  }
+  return input.session;
+}
+
 export async function advanceFirstPrinciplesWithIntelligence(input: {
   session: FirstPrinciplesSession;
-  answer: Omit<FirstPrinciplesAnswer, "answeredAt"> & {
+  answer?: Omit<FirstPrinciplesAnswer, "answeredAt"> & {
     answeredAt?: string | undefined;
     text?: string | undefined;
     selectedOptionId?: string | undefined;
   };
+  roundAnswers?: Array<
+    Omit<FirstPrinciplesAnswer, "answeredAt"> & {
+      answeredAt?: string | undefined;
+      text?: string | undefined;
+      selectedOptionId?: string | undefined;
+    }
+  >;
   workspace: LoadedProjectOSWorkspace;
   profile: ModelProfile | null | undefined;
   thinkingDepth: ThinkingDepth;
   gateway: ModelGateway;
 }): Promise<FirstPrinciplesSession> {
+  if (input.session.status === "scope_active") {
+    const explored = applyExplorationToSession(input.session, input.workspace);
+    let working = explored.session;
+    if (explored.conflict) {
+      return FirstPrinciplesSessionSchema.parse({
+        ...working,
+        status: "conflict",
+        pendingConflict: explored.conflict,
+        activeQuestion: null,
+      });
+    }
+    const answers = input.roundAnswers?.length
+      ? input.roundAnswers
+      : input.answer
+        ? [input.answer]
+        : [];
+    let advanced = answerFirstPrinciplesScopeRound(working, answers);
+    if (advanced.status !== "scope_active") return advanced;
+    return refineScopeRoundWithModel({
+      session: advanced,
+      workspace: input.workspace,
+      profile: input.profile,
+      thinkingDepth: input.thinkingDepth,
+      gateway: input.gateway,
+      explorationMarkdown: explored.explorationMarkdown || working.explorationSummary || "",
+    });
+  }
+
+  if (!input.answer) {
+    throw new Error("Stance answers require a single answer");
+  }
   // Pre-generate next question for wrong_question / next layer using current session context.
   let explorationMarkdown = input.session.explorationSummary ?? "";
   let preConflict: FirstPrinciplesConflict | null = null;
@@ -179,6 +274,16 @@ export async function advanceFirstPrinciplesWithIntelligence(input: {
   // questionFromLlmTurn ids the next layer. Simpler: if LLM returned a question
   // for current layer mid-flight, use fallback advance then overwrite.
   let advanced = answerFirstPrinciplesTurn(working, input.answer, {});
+  if (advanced.status === "scope_active") {
+    return refineScopeRoundWithModel({
+      session: advanced.status === "scope_active" ? advanced : beginScopePhase(advanced),
+      workspace: input.workspace,
+      profile: input.profile,
+      thinkingDepth: input.thinkingDepth,
+      gateway: input.gateway,
+      explorationMarkdown,
+    });
+  }
 
   if (advanced.status === "layer_active" && nextQuestion) {
     // Re-ask LLM keyed to the new layer for a better question when the prior

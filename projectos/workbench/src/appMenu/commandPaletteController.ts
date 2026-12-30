@@ -1,4 +1,4 @@
-export type CommandPaletteAction = 'toggle' | 'open-files'
+export type CommandPaletteAction = 'toggle' | 'open-files' | 'close'
 
 type CommandPaletteListener = (action: CommandPaletteAction) => void
 
