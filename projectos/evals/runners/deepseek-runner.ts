@@ -16,12 +16,13 @@ import {
   type AgentToolLoopResult,
 } from "../../services/agent-tool-loop/index.js";
 import { diffChangedPaths } from "../fixtures.js";
-import type {
-  EvalAgentRunner,
-  EvalRunTelemetry,
-  EvalRunTrace,
-  EvalTaskContext,
-  EvalToolCallTrace,
+import {
+  isNonFatalEvalStopReason,
+  type EvalAgentRunner,
+  type EvalRunTelemetry,
+  type EvalRunTrace,
+  type EvalTaskContext,
+  type EvalToolCallTrace,
 } from "../types.js";
 import {
   createOpenAiCompatibleToolLoopModel,
@@ -32,13 +33,22 @@ import {
   DEFAULT_DEEPSEEK_MODEL,
 } from "./openai-compatible-model.js";
 
+/** Generous default cumulative input+output budget for multi-turn coding runs. */
+export const DEFAULT_DEEPSEEK_MAX_RUN_TOKENS = 150_000;
+
 export interface DeepSeekEvalRunnerOptions {
   id?: string;
   apiKey?: string;
   baseUrl?: string;
   model?: string;
-  /** Per-turn max completion tokens (default 4096). */
+  /** Per-completion max output tokens (default 4096). Independent of run budget. */
   maxOutputTokens?: number;
+  /**
+   * Cumulative input+output token budget for the whole AgentToolLoop run
+   * (default {@link DEFAULT_DEEPSEEK_MAX_RUN_TOKENS}). Must NOT be derived
+   * from `--max-tokens` / `maxOutputTokens`.
+   */
+  maxRunTokens?: number;
   /** Per HTTP request timeout (default 90s). */
   requestTimeoutMs?: number;
   /** Max tool-loop turns per prompt (default 12). */
@@ -167,6 +177,10 @@ function resolveModel(
   return { model };
 }
 
+function isWallClockStop(stopReason: string): boolean {
+  return /wall.?clock|timeout/i.test(stopReason);
+}
+
 /**
  * Path A live runner backed by DeepSeek (or any OpenAI-compatible endpoint).
  */
@@ -175,6 +189,8 @@ export function createDeepSeekEvalRunner(
 ): EvalAgentRunner {
   const id = options.id ?? "deepseek";
   const resolved = resolveModel(options);
+  const maxRunTokens =
+    options.maxRunTokens ?? DEFAULT_DEEPSEEK_MAX_RUN_TOKENS;
 
   return {
     id,
@@ -198,6 +214,7 @@ export function createDeepSeekEvalRunner(
       let totalTurns = 0;
       let timedOut = false;
       let error: string | undefined;
+      let stopReason: string | undefined;
       let telemetry: EvalRunTelemetry = {
         inputTokens: 0,
         outputTokens: 0,
@@ -217,7 +234,9 @@ export function createDeepSeekEvalRunner(
 
         for (let i = 0; i < prompts.length; i += 1) {
           if (ctx.signal?.aborted) {
-            error = "Aborted";
+            // Preserve partial trajectory; suite timeout overlay may set timedOut.
+            error = error ?? "Aborted";
+            stopReason = stopReason ?? "aborted";
             break;
           }
           const prompt = prompts[i]!;
@@ -236,12 +255,12 @@ export function createDeepSeekEvalRunner(
             sandboxApprovalResolved: true,
             policyAskResolved: true,
             budget: {
+              // Fresh per-prompt step allocation for multi-turn follow-ups.
               maxTurns:
                 options.maxTurns ?? ctx.task.grading.maxTurns ?? 12,
               maxWallClockMs: ctx.task.timeoutMs ?? 120_000,
-              ...(options.maxOutputTokens
-                ? { maxTokens: options.maxOutputTokens * 8 }
-                : {}),
+              // Cumulative run budget — decoupled from per-completion max_tokens.
+              maxTokens: maxRunTokens,
             },
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             onEvent: (event) => events.push(event),
@@ -264,14 +283,24 @@ export function createDeepSeekEvalRunner(
               (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
             toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
           };
+          stopReason = result.stopReason;
 
           if (result.status === "aborted") {
             error = redactSecrets(result.error ?? result.stopReason ?? "aborted");
             break;
           }
           if (result.status === "budget_exhausted") {
-            if (/wall.?clock|timeout/i.test(result.stopReason)) {
+            if (isWallClockStop(result.stopReason)) {
               timedOut = true;
+              error = redactSecrets(
+                result.error ?? result.stopReason ?? "budget",
+              );
+              break;
+            }
+            // Soft stops: grade the workspace and continue follow-up prompts
+            // with a fresh per-prompt turn allocation.
+            if (isNonFatalEvalStopReason(result.stopReason)) {
+              continue;
             }
             error = redactSecrets(result.error ?? result.stopReason ?? "budget");
             break;
@@ -286,6 +315,13 @@ export function createDeepSeekEvalRunner(
       } catch (err) {
         if (err instanceof MissingApiKeyError) {
           error = err.message;
+        } else if (
+          ctx.signal?.aborted &&
+          err instanceof Error &&
+          /abort/i.test(err.message)
+        ) {
+          error = error ?? "Aborted";
+          stopReason = stopReason ?? "aborted";
         } else {
           error = redactSecrets(
             err instanceof Error ? err.message : String(err),
@@ -301,6 +337,7 @@ export function createDeepSeekEvalRunner(
         filesWritten: [...allFilesWritten].sort(),
         ...(timedOut ? { timedOut: true } : {}),
         ...(error ? { error } : {}),
+        ...(stopReason ? { stopReason } : {}),
         telemetry,
         notes: `live DeepSeek / OpenAI-compatible AgentToolLoop (${
           options.model?.trim() ||

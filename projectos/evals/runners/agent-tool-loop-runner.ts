@@ -16,12 +16,13 @@ import {
   type AgentToolLoopResult,
 } from "../../services/agent-tool-loop/index.js";
 import { diffChangedPaths } from "../fixtures.js";
-import type {
-  EvalAgentRunner,
-  EvalRunTelemetry,
-  EvalRunTrace,
-  EvalTaskContext,
-  EvalToolCallTrace,
+import {
+  isNonFatalEvalStopReason,
+  type EvalAgentRunner,
+  type EvalRunTelemetry,
+  type EvalRunTrace,
+  type EvalTaskContext,
+  type EvalToolCallTrace,
 } from "../types.js";
 import { createOracleToolLoopModel } from "./oracle-model.js";
 
@@ -182,6 +183,7 @@ export function createAgentToolLoopEvalRunner(
       let totalTurns = 0;
       let timedOut = false;
       let error: string | undefined;
+      let stopReason: string | undefined;
       let telemetry: EvalRunTelemetry = {
         inputTokens: 0,
         outputTokens: 0,
@@ -202,7 +204,8 @@ export function createAgentToolLoopEvalRunner(
 
         for (let i = 0; i < prompts.length; i += 1) {
           if (ctx.signal?.aborted) {
-            error = "Aborted";
+            error = error ?? "Aborted";
+            stopReason = stopReason ?? "aborted";
             break;
           }
           const prompt = prompts[i]!;
@@ -221,6 +224,7 @@ export function createAgentToolLoopEvalRunner(
             sandboxApprovalResolved: true,
             policyAskResolved: true,
             budget: {
+              // Fresh per-prompt allocation so follow-ups are not starved.
               maxTurns: ctx.task.grading.maxTurns ?? 12,
               maxWallClockMs: ctx.task.timeoutMs ?? 60_000,
             },
@@ -245,6 +249,7 @@ export function createAgentToolLoopEvalRunner(
               (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
             toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
           };
+          stopReason = result.stopReason;
 
           if (result.status === "aborted") {
             error = result.error ?? result.stopReason ?? "aborted";
@@ -253,6 +258,12 @@ export function createAgentToolLoopEvalRunner(
           if (result.status === "budget_exhausted") {
             if (/wall.?clock|timeout/i.test(result.stopReason)) {
               timedOut = true;
+              error = result.error ?? result.stopReason;
+              break;
+            }
+            // Soft stops: keep grading + continue multi-turn follow-ups.
+            if (isNonFatalEvalStopReason(result.stopReason)) {
+              continue;
             }
             error = result.error ?? result.stopReason;
             break;
@@ -274,6 +285,7 @@ export function createAgentToolLoopEvalRunner(
         filesWritten: [...allFilesWritten].sort(),
         ...(timedOut ? { timedOut: true } : {}),
         ...(error ? { error } : {}),
+        ...(stopReason ? { stopReason } : {}),
         telemetry,
         notes: `path-a AgentToolLoop (${options.modelMode ?? "oracle"})`,
       };

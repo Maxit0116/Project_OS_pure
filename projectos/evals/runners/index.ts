@@ -13,6 +13,7 @@ export {
 } from "./cli-runtime-runner.js";
 export {
   createDeepSeekEvalRunner,
+  DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
   type DeepSeekEvalRunnerOptions,
 } from "./deepseek-runner.js";
 export {
@@ -20,6 +21,8 @@ export {
   resolveDeepSeekConfig,
   redactSecrets,
   openAiChatCompletionsUrl,
+  toOpenAiMessages,
+  countSystemMessages,
   MissingApiKeyError,
   DEFAULT_DEEPSEEK_BASE_URL,
   DEFAULT_DEEPSEEK_MODEL,

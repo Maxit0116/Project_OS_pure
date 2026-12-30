@@ -118,6 +118,27 @@ export interface EvalRunTelemetry {
   toolCalls?: number;
 }
 
+/**
+ * Soft / structured stop reasons that must NOT fail grading by themselves.
+ * Workspace assertions still decide Pass@1 (live DeepSeek false-failure fix).
+ */
+export const NON_FATAL_EVAL_STOP_REASONS = [
+  "max_turns",
+  "token_budget",
+] as const;
+
+export type NonFatalEvalStopReason =
+  (typeof NON_FATAL_EVAL_STOP_REASONS)[number];
+
+export function isNonFatalEvalStopReason(
+  reason: string | undefined | null,
+): reason is NonFatalEvalStopReason {
+  return (
+    typeof reason === "string" &&
+    (NON_FATAL_EVAL_STOP_REASONS as readonly string[]).includes(reason)
+  );
+}
+
 export interface EvalRunTrace {
   taskId: string;
   turns: number;
@@ -127,6 +148,12 @@ export interface EvalRunTrace {
   filesWritten: readonly string[];
   timedOut?: boolean;
   error?: string;
+  /**
+   * Structured AgentToolLoop / runner stop reason (e.g. `max_turns`,
+   * `token_budget`, `wall_clock`, `completed`). Soft budget stops are
+   * recorded here without setting `error`.
+   */
+  stopReason?: string;
   /** Optional free-form notes for reports. */
   notes?: string;
   /** Optional usage / cost telemetry from live engines. */
