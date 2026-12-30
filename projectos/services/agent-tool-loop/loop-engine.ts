@@ -1,0 +1,550 @@
+import { join } from "node:path";
+
+import type { AgentRunEvent } from "../../contracts/events.js";
+import { createBuiltinTools, createBuiltinToolsWithMcp } from "./builtins.js";
+import {
+  AgentToolRegistry,
+  mergeToolDefinitions,
+} from "./tool-registry.js";
+import {
+  TrajectoryRecorder,
+  summarizeToolResultForModel,
+} from "./trajectory.js";
+import type {
+  AgentFileDiffRecord,
+  AgentLoopMessage,
+  AgentToolCallRequest,
+  AgentToolCallResult,
+  AgentToolExecutionContext,
+  AgentToolLoopOptions,
+  AgentToolLoopResult,
+  AgentToolLoopTurnRecord,
+  AgentVerificationRecord,
+} from "./types.js";
+
+const DEFAULT_MAX_TURNS = 24;
+const DEFAULT_MAX_WALL_MS = 180_000;
+const DEFAULT_MAX_TOOL_CALLS = 64;
+const DEFAULT_SYSTEM_PROMPT =
+  "You are an autonomous coding and general-task agent. " +
+  "Use tools to explore, edit, run checks, and self-correct from structured tool errors. " +
+  "Prefer targeted edit_patch hunks over full-file rewrites. " +
+  "When finished, respond with a concise final summary and no further tool calls.";
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function newEventId(runId: string, seq: number): string {
+  return `evt_${runId}_${seq}`;
+}
+
+export class AgentToolLoopEngine {
+  async run(options: AgentToolLoopOptions): Promise<AgentToolLoopResult> {
+    const startedAt = nowIso();
+    const startedMs = Date.now();
+    const trajectory = new TrajectoryRecorder(options.onEvent);
+    const maxTurns = options.budget?.maxTurns ?? DEFAULT_MAX_TURNS;
+    const maxWallClockMs = options.budget?.maxWallClockMs ?? DEFAULT_MAX_WALL_MS;
+    const maxTokens = options.budget?.maxTokens;
+    const maxToolCalls = options.budget?.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
+    const projectOSRoot =
+      options.projectOSRoot ?? join(options.workspaceRoot, ".projectos");
+    const nodeId = options.nodeId ?? "agent_tool_loop";
+    const permissionRules = options.permissionRules ?? [];
+    const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
+
+    const includeBuiltins = options.includeBuiltins !== false;
+    const builtinTools = includeBuiltins
+      ? options.mcpBridge
+        ? await createBuiltinToolsWithMcp(options.mcpBridge)
+        : createBuiltinTools()
+      : [];
+    const tools = mergeToolDefinitions(builtinTools, options.tools ?? []);
+    const registry = new AgentToolRegistry();
+    registry.registerAll(tools);
+
+    const execCtx: AgentToolExecutionContext = {
+      workspaceRoot: options.workspaceRoot,
+      projectId: options.projectId,
+      runId: options.runId,
+      nodeId,
+      projectOSRoot,
+      policy: options.policy,
+      permissionRules,
+      ...(options.signal ? { signal: options.signal } : {}),
+      ...(options.sandboxApprovalResolved !== undefined
+        ? { sandboxApprovalResolved: options.sandboxApprovalResolved }
+        : {}),
+      ...(options.policyAskResolved !== undefined
+        ? { policyAskResolved: options.policyAskResolved }
+        : {}),
+      ...(options.auditDirectory
+        ? { auditDirectory: options.auditDirectory }
+        : {}),
+      ...(options.lspDiagnostics
+        ? { lspDiagnostics: options.lspDiagnostics }
+        : {}),
+      ...(options.mcpBridge ? { mcpBridge: options.mcpBridge } : {}),
+      ...(options.codeGraph ? { codeGraph: options.codeGraph } : {}),
+    };
+
+    const messages: AgentLoopMessage[] = [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: options.userPrompt },
+    ];
+    const modelTools = registry.toModelTools();
+    let finalOutput = "";
+    let eventSeq = 0;
+    let stopReason = "completed";
+    let status: AgentToolLoopResult["status"] = "completed";
+    let error: string | undefined;
+
+    const emitRunEvent = (partial: Omit<AgentRunEvent, "eventId" | "runId" | "timestamp"> & {
+      type: AgentRunEvent["type"];
+    }): void => {
+      eventSeq += 1;
+      const event = {
+        ...partial,
+        eventId: newEventId(options.runId, eventSeq),
+        runId: options.runId,
+        timestamp: nowIso(),
+        runSequence: eventSeq,
+      } as AgentRunEvent;
+      trajectory.emit({ kind: "run_event", event });
+    };
+
+    emitRunEvent({
+      type: "run_started",
+      payload: { engine: "agent-tool-loop", maxTurns },
+    });
+
+    try {
+      for (let turn = 1; turn <= maxTurns; turn += 1) {
+        if (options.signal?.aborted) {
+          status = "aborted";
+          stopReason = "aborted";
+          trajectory.emit({
+            kind: "budget",
+            reason: "aborted",
+            detail: "AbortSignal aborted before turn",
+            timestamp: nowIso(),
+          });
+          break;
+        }
+        if (Date.now() - startedMs >= maxWallClockMs) {
+          status = "budget_exhausted";
+          stopReason = "wall_clock";
+          trajectory.emit({
+            kind: "budget",
+            reason: "wall_clock",
+            detail: `Exceeded ${maxWallClockMs}ms wall-clock budget`,
+            timestamp: nowIso(),
+          });
+          break;
+        }
+        if (maxTokens !== undefined && trajectory.totalTokens() >= maxTokens) {
+          status = "budget_exhausted";
+          stopReason = "token_budget";
+          trajectory.emit({
+            kind: "budget",
+            reason: "token_budget",
+            detail: `Exceeded ${maxTokens} token budget`,
+            timestamp: nowIso(),
+          });
+          break;
+        }
+        if (trajectory.toolCallCount() >= maxToolCalls) {
+          status = "budget_exhausted";
+          stopReason = "max_tool_calls";
+          trajectory.emit({
+            kind: "budget",
+            reason: "max_turns",
+            detail: `Exceeded ${maxToolCalls} tool-call budget`,
+            timestamp: nowIso(),
+          });
+          break;
+        }
+
+        const turnStartedAt = nowIso();
+        const turnStartedMs = Date.now();
+        trajectory.emit({
+          kind: "turn_started",
+          turn,
+          timestamp: turnStartedAt,
+        });
+        emitRunEvent({
+          type: "step_started",
+          step: {
+            id: `turn_${turn}`,
+            label: `AgentToolLoop turn ${turn}`,
+            kind: "plan",
+            status: "running",
+            relatedNodeIds: [],
+            relatedFiles: [],
+          },
+        });
+
+        const modelResponse = await options.model.completeTurn({
+          turn,
+          systemPrompt,
+          userPrompt: options.userPrompt,
+          messages: [...messages],
+          tools: modelTools,
+          ...(options.signal ? { signal: options.signal } : {}),
+        });
+        trajectory.addUsage(modelResponse.usage);
+        finalOutput = modelResponse.output ?? "";
+
+        const toolCalls = modelResponse.toolCalls ?? [];
+        messages.push({
+          role: "assistant",
+          content: finalOutput,
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        });
+
+        const turnToolResults: AgentToolCallResult[] = [];
+        const turnDiffs: AgentFileDiffRecord[] = [];
+        const turnVerifications: AgentVerificationRecord[] = [];
+
+        if (toolCalls.length > 0) {
+          const executed = await this.executeToolCalls(
+            toolCalls,
+            registry,
+            execCtx,
+            turn,
+            trajectory,
+            emitRunEvent,
+          );
+          for (const result of executed) {
+            turnToolResults.push(result);
+            if (result.fileDiffs) turnDiffs.push(...result.fileDiffs);
+            if (result.verification) turnVerifications.push(result.verification);
+            messages.push({
+              role: "tool",
+              toolCallId: result.callId,
+              content: summarizeToolResultForModel(result),
+              ...(result.isError ? { isError: true } : {}),
+            });
+          }
+        }
+
+        const turnCompletedAt = nowIso();
+        const turnRecord: AgentToolLoopTurnRecord = {
+          turn,
+          startedAt: turnStartedAt,
+          completedAt: turnCompletedAt,
+          latencyMs: Date.now() - turnStartedMs,
+          assistantOutput: finalOutput,
+          ...(modelResponse.finishReason
+            ? { finishReason: modelResponse.finishReason }
+            : {}),
+          ...(modelResponse.usage ? { usage: modelResponse.usage } : {}),
+          toolCalls: turnToolResults,
+          fileDiffs: turnDiffs,
+          verifications: turnVerifications,
+        };
+        trajectory.recordTurn(turnRecord);
+        trajectory.emit({
+          kind: "turn_completed",
+          turn,
+          timestamp: turnCompletedAt,
+          latencyMs: turnRecord.latencyMs,
+          ...(modelResponse.finishReason
+            ? { finishReason: modelResponse.finishReason }
+            : {}),
+        });
+        emitRunEvent({
+          type: "step_completed",
+          step: {
+            id: `turn_${turn}`,
+            label: `AgentToolLoop turn ${turn}`,
+            kind: toolCalls.length > 0 ? "inspect_files" : "plan",
+            status: "complete",
+            relatedNodeIds: [],
+            relatedFiles: turnDiffs.map((diff) => diff.path),
+            outputSummary: finalOutput.slice(0, 500),
+          },
+        });
+
+        if (toolCalls.length === 0) {
+          stopReason = "completed";
+          status = "completed";
+          trajectory.emit({
+            kind: "budget",
+            reason: "completed",
+            detail: "Model returned final answer without tool calls",
+            timestamp: nowIso(),
+          });
+          break;
+        }
+
+        if (turn === maxTurns) {
+          status = "budget_exhausted";
+          stopReason = "max_turns";
+          trajectory.emit({
+            kind: "budget",
+            reason: "max_turns",
+            detail: `Reached maxTurns=${maxTurns}`,
+            timestamp: nowIso(),
+          });
+        }
+      }
+    } catch (err) {
+      status = options.signal?.aborted ? "aborted" : "failed";
+      stopReason = status;
+      error = err instanceof Error ? err.message : String(err);
+      emitRunEvent({
+        type: "step_failed",
+        payload: { error },
+      });
+    }
+
+    const completedAt = nowIso();
+    emitRunEvent({
+      type: status === "completed" ? "run_completed" : "run_cancelled",
+      payload: { status, stopReason, ...(error ? { error } : {}) },
+    });
+
+    return trajectory.buildResult({
+      runId: options.runId,
+      projectId: options.projectId,
+      workspaceRoot: options.workspaceRoot,
+      status,
+      finalOutput,
+      startedAt,
+      completedAt,
+      stopReason,
+      ...(error ? { error } : {}),
+    });
+  }
+
+  private async executeToolCalls(
+    toolCalls: readonly AgentToolCallRequest[],
+    registry: AgentToolRegistry,
+    ctx: AgentToolExecutionContext,
+    turn: number,
+    trajectory: TrajectoryRecorder,
+    emitRunEvent: (partial: Omit<AgentRunEvent, "eventId" | "runId" | "timestamp"> & {
+      type: AgentRunEvent["type"];
+    }) => void,
+  ): Promise<AgentToolCallResult[]> {
+    const readOnly = toolCalls.filter((call) => registry.isReadOnly(call.name));
+    const mutating = toolCalls.filter((call) => !registry.isReadOnly(call.name));
+    const results: AgentToolCallResult[] = [];
+
+    // Parallelize read-only tools; keep mutating tools sequential for safety.
+    if (readOnly.length > 0) {
+      const parallel = await Promise.all(
+        readOnly.map((call) =>
+          this.executeOne(call, registry, ctx, turn, trajectory, emitRunEvent),
+        ),
+      );
+      results.push(...parallel);
+    }
+    for (const call of mutating) {
+      results.push(
+        await this.executeOne(call, registry, ctx, turn, trajectory, emitRunEvent),
+      );
+    }
+
+    // Preserve original call order for the model transcript.
+    const byId = new Map(results.map((result) => [result.callId, result]));
+    return toolCalls.map((call) => {
+      const found = byId.get(call.id);
+      if (found) return found;
+      return {
+        callId: call.id,
+        toolName: call.name,
+        ok: false,
+        isError: true,
+        content: "Tool call was not executed",
+        durationMs: 0,
+      };
+    });
+  }
+
+  private async executeOne(
+    call: AgentToolCallRequest,
+    registry: AgentToolRegistry,
+    ctx: AgentToolExecutionContext,
+    turn: number,
+    trajectory: TrajectoryRecorder,
+    emitRunEvent: (partial: Omit<AgentRunEvent, "eventId" | "runId" | "timestamp"> & {
+      type: AgentRunEvent["type"];
+    }) => void,
+  ): Promise<AgentToolCallResult> {
+    const started = Date.now();
+    const timestamp = nowIso();
+    trajectory.emit({
+      kind: "tool_call",
+      turn,
+      callId: call.id,
+      toolName: call.name,
+      arguments: call.arguments,
+      timestamp,
+    });
+
+    let output;
+    try {
+      if (ctx.signal?.aborted) {
+        throw new Error("Tool call aborted");
+      }
+      // MCP qualified names may arrive without a pre-registered expansion.
+      if (!registry.has(call.name) && call.name.startsWith("mcp:")) {
+        const { executeMcpTool } = await import("./tools/mcp-tools.js");
+        output = await executeMcpTool(call.name, call.arguments, ctx);
+      } else {
+        output = await registry.execute(call.name, call.arguments, ctx);
+      }
+    } catch (error) {
+      output = {
+        ok: false,
+        isError: true,
+        content: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    const durationMs = Date.now() - started;
+    const result: AgentToolCallResult = {
+      callId: call.id,
+      toolName: call.name,
+      ok: output.ok !== false && !output.isError,
+      content: output.content,
+      durationMs,
+      ...(output.isError ? { isError: true } : {}),
+      ...(output.data ? { data: output.data } : {}),
+      ...(output.fileDiffs ? { fileDiffs: output.fileDiffs } : {}),
+      ...(output.verification ? { verification: output.verification } : {}),
+    };
+
+    trajectory.emit({
+      kind: "tool_result",
+      turn,
+      callId: call.id,
+      toolName: call.name,
+      ok: result.ok,
+      durationMs,
+      content: result.content,
+      timestamp: nowIso(),
+      ...(result.isError ? { isError: true } : {}),
+      ...(result.data ? { data: result.data } : {}),
+    });
+
+    if (call.name === "read_file" && result.data?.path) {
+      emitRunEvent({
+        type: "file_read",
+        payload: {
+          path: String(result.data.path),
+          byteLength: Number(result.data.byteLength ?? 0),
+          status: result.ok ? "ok" : "failed",
+          ...(typeof result.data.startLine === "number"
+            ? { startLine: result.data.startLine }
+            : {}),
+          ...(typeof result.data.endLine === "number"
+            ? { endLine: result.data.endLine }
+            : {}),
+          ...(typeof result.data.truncated === "boolean"
+            ? { truncated: result.data.truncated }
+            : {}),
+        },
+      });
+    }
+
+    if (call.name.startsWith("mcp:") || call.name === "mcp_tools") {
+      const serverId =
+        typeof result.data?.serverId === "string" ? result.data.serverId : "unknown";
+      const toolName =
+        typeof result.data?.toolName === "string"
+          ? result.data.toolName
+          : call.name;
+      emitRunEvent({
+        type: "mcp_tool_call",
+        payload: {
+          serverId,
+          toolName,
+          callId: call.id,
+          status: result.ok ? "completed" : "failed",
+          durationMs,
+          resultBytes: Buffer.byteLength(result.content, "utf8"),
+          ...(result.isError ? { error: result.content.slice(0, 2_048) } : {}),
+        },
+      });
+    }
+
+    for (const diff of result.fileDiffs ?? []) {
+      trajectory.emit({
+        kind: "file_diff",
+        turn,
+        callId: call.id,
+        path: diff.path,
+        diff: diff.diff,
+        timestamp: nowIso(),
+        ...(diff.beforeSha256 ? { beforeSha256: diff.beforeSha256 } : {}),
+        ...(diff.afterSha256 ? { afterSha256: diff.afterSha256 } : {}),
+        ...(diff.backupId ? { backupId: diff.backupId } : {}),
+      });
+      emitRunEvent({
+        type: "diff_ready",
+        payload: {
+          path: diff.path,
+          backupId: diff.backupId,
+          afterSha256: diff.afterSha256,
+        },
+      });
+      emitRunEvent({
+        type: "apply_result",
+        payload: {
+          filesWritten: [diff.path],
+          outcome: result.ok ? "applied" : "recovery_required",
+          ...(diff.backupId ? { backupId: diff.backupId } : {}),
+        },
+      });
+    }
+
+    if (result.verification) {
+      trajectory.emit({
+        kind: "verification",
+        turn,
+        callId: call.id,
+        ok: result.verification.ok,
+        summary: result.verification.summary,
+        timestamp: nowIso(),
+        ...(result.verification.exitCode !== undefined
+          ? { exitCode: result.verification.exitCode }
+          : {}),
+        ...(result.verification.durationMs !== undefined
+          ? { durationMs: result.verification.durationMs }
+          : {}),
+      });
+      emitRunEvent({
+        type: "verification_result",
+        payload: {
+          status: result.verification.ok ? "passed" : "failed",
+          reason: result.verification.ok ? "commands_passed" : "command_failed",
+          ok: result.verification.ok,
+          summary: result.verification.summary.slice(0, 400),
+          exitCode: result.verification.exitCode ?? null,
+          ...(result.verification.durationMs !== undefined
+            ? { durationMs: result.verification.durationMs }
+            : {}),
+          ...(result.verification.stdout
+            ? { stdout: result.verification.stdout.slice(0, 12_000) }
+            : {}),
+          ...(result.verification.stderr
+            ? { stderr: result.verification.stderr.slice(0, 12_000) }
+            : {}),
+        },
+      });
+    }
+
+    return result;
+  }
+}
+
+/** Convenience entry: run a standalone autonomous AgentToolLoop. */
+export async function runAgentToolLoop(
+  options: AgentToolLoopOptions,
+): Promise<AgentToolLoopResult> {
+  return new AgentToolLoopEngine().run(options);
+}
