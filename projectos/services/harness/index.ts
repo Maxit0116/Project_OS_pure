@@ -83,14 +83,22 @@ export {
   networkPolicyFromConfig,
   resetSandboxCapabilityCache,
   resolveSandboxCapability,
+  resolveBwrapPath,
+  canonicalizeIsolationMode,
   wrapSpawnForSeatbelt,
+  wrapSpawnForOsSandbox,
+  buildBwrapArgv,
   SANDBOX_EXEC_PATH,
+  BWRAP_CANDIDATE_PATHS,
   SYSTEM_READ_PREFIXES,
+  SENSITIVE_HOME_SUFFIXES,
 } from "./seatbelt-profile.js";
 export type {
   SandboxCapability,
   SandboxNetworkPolicy,
   SeatbeltProfileInput,
+  BuildBwrapArgvInput,
+  WrapSpawnForOsSandboxInput,
 } from "./seatbelt-profile.js";
 export {
   projectNodeContextForTask,

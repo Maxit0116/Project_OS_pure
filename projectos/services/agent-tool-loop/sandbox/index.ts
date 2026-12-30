@@ -51,3 +51,23 @@ export type {
   CommandPolicyInput,
   CommandPolicyDecision,
 } from "./command-policy.js";
+
+export {
+  OsSandboxWrapper,
+  createOsSandboxWrapper,
+  resolveOsSandboxCapability,
+  getOsSandboxCapability,
+  resetOsSandboxCapabilityCache,
+  evaluateSoftPolicy,
+  buildBwrapArgv,
+  generateSeatbeltProfile,
+  wrapSpawnForSeatbelt,
+  wrapSpawnForOsSandbox,
+} from "./os-sandbox-wrapper.js";
+export type {
+  OsSandboxMode,
+  OsSandboxCapability,
+  OsSandboxWrapperOptions,
+  OsSandboxWrapInput,
+  OsSandboxWrapResult,
+} from "./os-sandbox-wrapper.js";

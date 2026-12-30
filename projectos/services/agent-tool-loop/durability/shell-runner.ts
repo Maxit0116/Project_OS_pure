@@ -1,7 +1,10 @@
 /**
  * Watchdog-backed shell runner for AgentToolLoop run_shell / run_diagnostics.
  *
- * Flow: ToolPolicy → optional CommandSandbox → SubprocessWatchdog spawn.
+ * Flow: ToolPolicy → optional CommandSandbox → OsSandboxWrapper → SubprocessWatchdog.
+ *
+ * V7-3: OS-native confinement (Seatbelt / bwrap) when available; soft-policy
+ * argv allowlist otherwise. Sandbox mode is always reported in result metadata.
  */
 
 import { isAbsolute, resolve } from "node:path";
@@ -15,7 +18,11 @@ import {
 } from "../../harness/audit.js";
 import { loadToolPermissionDocument } from "../../harness/permissions.js";
 import { evaluateToolCall } from "../../harness/tool-policy.js";
-import { getSandboxCapability } from "../../harness/seatbelt-profile.js";
+import {
+  createOsSandboxWrapper,
+  type OsSandboxMode,
+  type OsSandboxWrapper,
+} from "../sandbox/os-sandbox-wrapper.js";
 import { runWatchedProcess } from "../watchdog/process-watchdog.js";
 import type { AgentToolExecutionContext } from "../types.js";
 import type { CommandSandbox } from "./command-sandbox.js";
@@ -31,6 +38,13 @@ export interface DurabilityShellRunInput {
   ctx: AgentToolExecutionContext;
   /** When provided, apply AG-11 command classification before spawn. */
   commandSandbox?: CommandSandbox;
+  /**
+   * Optional pre-built OS sandbox wrapper. When omitted, one is created from
+   * the workspace root (and optional network approval from ctx).
+   */
+  osSandbox?: OsSandboxWrapper;
+  /** Override network for OS sandbox (default false). */
+  allowNetwork?: boolean;
   watchdog: ResolvedDurabilityHooks["subprocessWatchdog"];
 }
 
@@ -46,12 +60,13 @@ export interface DurabilityShellRunResult {
   stderr: string;
   output: string;
   sandbox?: {
-    decision: "allow" | "ask" | "deny";
+    decision: "allow" | "ask" | "deny" | "sandboxed";
     reasons: string[];
     softOnly: boolean;
-    isolationMode: string;
+    isolationMode: OsSandboxMode | string;
     platform: string;
     fallbackReason?: string;
+    wrapped?: boolean;
   };
   processCleanup?: string;
   watchdogReason?: string;
@@ -66,8 +81,16 @@ function resolveCwd(
   return isAbsolute(trimmed) ? trimmed : resolve(workspaceRoot, trimmed);
 }
 
+function platformLabel(): "darwin" | "linux" | "win32" | "other" {
+  if (process.platform === "darwin") return "darwin";
+  if (process.platform === "linux") return "linux";
+  if (process.platform === "win32") return "win32";
+  return "other";
+}
+
 /**
- * Run a shell command with ToolPolicy + optional CommandSandbox + watchdog.
+ * Run a shell command with ToolPolicy + optional CommandSandbox +
+ * OsSandboxWrapper + watchdog.
  */
 export async function runShellWithDurability(
   input: DurabilityShellRunInput,
@@ -88,6 +111,14 @@ export async function runShellWithDurability(
     args: [...input.args],
     timeoutMs: input.timeoutMs,
   });
+
+  const osSandbox =
+    input.osSandbox ??
+    createOsSandboxWrapper({
+      workspaceRoot: input.workspaceRoot,
+      allowNetwork: input.allowNetwork === true,
+    });
+  const osMeta = osSandbox.metadata();
 
   if (decision.decision === "deny") {
     if (input.ctx.auditDirectory) {
@@ -113,7 +144,6 @@ export async function runShellWithDurability(
   const verificationApproved =
     policyTool === "run_verification" && input.ctx.policyAskResolved === true;
   if (decision.decision === "ask" && !shellApproved && !verificationApproved) {
-    const capability = getSandboxCapability();
     const reason = `tool_policy_ask: ${decision.reason}`;
     return {
       status: "failed",
@@ -127,18 +157,11 @@ export async function runShellWithDurability(
       sandbox: {
         decision: "ask",
         reasons: ["tool_policy_ask", decision.reason],
-        softOnly: capability.softOnly,
-        isolationMode: capability.isolationMode,
-        platform:
-          process.platform === "darwin"
-            ? "darwin"
-            : process.platform === "linux"
-              ? "linux"
-              : process.platform === "win32"
-                ? "win32"
-                : "other",
-        ...(capability.fallbackReason
-          ? { fallbackReason: capability.fallbackReason }
+        softOnly: osMeta.softOnly,
+        isolationMode: osMeta.isolationMode,
+        platform: osMeta.platform,
+        ...(osMeta.fallbackReason
+          ? { fallbackReason: osMeta.fallbackReason }
           : {}),
       },
     };
@@ -168,17 +191,50 @@ export async function runShellWithDurability(
           reasons: verdict.decision.reasons,
           softOnly: true,
           isolationMode: "command-sandbox",
-          platform:
-            process.platform === "darwin"
-              ? "darwin"
-              : process.platform === "linux"
-                ? "linux"
-                : process.platform === "win32"
-                  ? "win32"
-                  : "other",
+          platform: platformLabel(),
         },
       };
     }
+  }
+
+  const approved =
+    shellApproved ||
+    verificationApproved ||
+    input.ctx.sandboxApprovalResolved === true ||
+    input.ctx.policyAskResolved === true;
+
+  const wrapped = osSandbox.wrap({
+    command: input.command,
+    args: input.args,
+    approved,
+    ...(input.cwd ? { cwd: input.cwd } : {}),
+  });
+
+  if (wrapped.blocked) {
+    const reason =
+      wrapped.blockReason ??
+      `os_sandbox_${wrapped.policy.decision}: ${wrapped.policy.reasons.join("; ")}`;
+    return {
+      status: "failed",
+      exitCode: null,
+      durationMs: 0,
+      timedOut: false,
+      blocked: true,
+      stdout: "",
+      stderr: reason,
+      output: reason,
+      sandbox: {
+        decision: wrapped.policy.decision,
+        reasons: wrapped.policy.reasons,
+        softOnly: wrapped.softOnly,
+        isolationMode: wrapped.isolationMode,
+        platform: osMeta.platform,
+        wrapped: false,
+        ...(wrapped.fallbackReason
+          ? { fallbackReason: wrapped.fallbackReason }
+          : {}),
+      },
+    };
   }
 
   if (input.ctx.signal?.aborted) {
@@ -192,6 +248,16 @@ export async function runShellWithDurability(
       stdout: "",
       stderr: "shell_cancelled: command was not run",
       output: "shell_cancelled: command was not run",
+      sandbox: {
+        decision: "sandboxed",
+        reasons: ["cancelled_before_spawn"],
+        softOnly: wrapped.softOnly,
+        isolationMode: wrapped.isolationMode,
+        platform: osMeta.platform,
+        ...(wrapped.fallbackReason
+          ? { fallbackReason: wrapped.fallbackReason }
+          : {}),
+      },
     };
   }
 
@@ -204,8 +270,8 @@ export async function runShellWithDurability(
   );
 
   const watched = await runWatchedProcess({
-    command: input.command,
-    args: [...input.args],
+    command: wrapped.command,
+    args: wrapped.args,
     cwd,
     mode: "foreground",
     wallClockTimeoutMs,
@@ -251,6 +317,21 @@ export async function runShellWithDurability(
     stdout,
     stderr,
     output,
+    sandbox: {
+      decision: "sandboxed",
+      reasons: [
+        `os_sandbox:${wrapped.isolationMode}`,
+        ...(wrapped.wrapped ? ["argv_wrapped"] : ["soft_policy_passthrough"]),
+        ...wrapped.policy.reasons,
+      ],
+      softOnly: wrapped.softOnly,
+      isolationMode: wrapped.isolationMode,
+      platform: osMeta.platform,
+      wrapped: wrapped.wrapped,
+      ...(wrapped.fallbackReason
+        ? { fallbackReason: wrapped.fallbackReason }
+        : {}),
+    },
     processCleanup: watched.processCleanup,
     watchdogReason: watched.reason,
   };
