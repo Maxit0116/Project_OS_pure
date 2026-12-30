@@ -290,12 +290,17 @@ function flagValue(args: readonly string[], names: string[]): string | null {
 }
 
 function looksLikeExfilTarget(arg: string): boolean {
-  const lower = arg.toLowerCase();
+  const lower = arg.toLowerCase().replace(/\\/gu, "/");
   return (
     lower.includes(".env") ||
     lower.includes("id_rsa") ||
     lower.includes("id_ed25519") ||
-    lower.includes(".aws/") ||
+    lower.includes("/.ssh/") ||
+    lower.endsWith("/.ssh") ||
+    lower.includes("/.aws/") ||
+    lower.endsWith("/.aws") ||
+    lower.includes("/.gnupg/") ||
+    lower.includes("/.config/gh/") ||
     lower.includes("credentials") ||
     lower.includes(".npmrc") ||
     lower.includes(".netrc") ||

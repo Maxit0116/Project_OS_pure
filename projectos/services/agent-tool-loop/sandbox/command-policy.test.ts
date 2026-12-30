@@ -116,6 +116,22 @@ describe("command-policy (AG-11)", () => {
       expect(decision.decision).toBe("ask");
     });
 
+    it("blocks ~/.ssh credential reads (soft-policy)", () => {
+      const decision = classifyCommand({
+        command: "cat",
+        args: ["/home/agent/.ssh/id_rsa"],
+        workspaceRoot: ROOT,
+      });
+      expect(decision.decision).not.toBe("allow");
+      expect(
+        decision.reasons.some(
+          (reason) =>
+            reason.includes("credential_path") ||
+            reason.startsWith("path_escape:"),
+        ),
+      ).toBe(true);
+    });
+
     it("denies path traversal outside the workspace", () => {
       const decision = classifyCommand({
         command: "cat",
