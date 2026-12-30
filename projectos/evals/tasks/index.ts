@@ -5,7 +5,7 @@ import type { EvalTaskDefinition } from "../types.js";
  *
  * - **core** (22): original V2/V3 Pass@1 suite — default CI / `npm run eval:mock`
  * - **endurance** (3): AG-13 long-horizon multi-file coding tasks (`--suite endurance`)
- * - **realworld** (10): V7-4 multi-file TypeScript commit-replay tasks (`--suite realworld`)
+ * - **realworld** (16): V7-4 + V8-4 multi-file TypeScript commit-replay tasks (`--suite realworld`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -552,15 +552,12 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     prompt:
       "This TypeScript package has broken Result/User narrowing. " +
       "Make isOk and isAuthed real type predicates in src/types.ts, " +
-      "fix authorize() so guests are rejected, and update src/parse.ts / src/handlers.ts " +
+      "fix authorize() so guests are rejected (Result error path), and update src/parse.ts / src/handlers.ts " +
       "to use narrowed fields without casts. Keep public exports in src/index.ts. " +
-      "tsc --noEmit and node --test must pass.",
+      "Grading is behavioral: tsc --noEmit and node --test must pass (no required error-string literals).",
     grading: {
       mustTouchPaths: ["src/types.ts", "src/parse.ts", "src/handlers.ts"],
-      fileAssertions: [
-        { path: "src/types.ts", contains: ["r is Ok", "user is AuthedUser"] },
-        { path: "src/handlers.ts", contains: ["not_authed"], notContains: ["as AuthedUser"] },
-      ],
+      // V8-4: behavioral grading only — no brittle error-code / cast substrings.
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -575,13 +572,10 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "createDedupingClient races and leaks AbortSignals. " +
       "Fix src/inflight.ts so clearInflight actually deletes entries, and fix src/service.ts so " +
       "concurrent identical URLs share one upstream fetch, settled entries are cleared, and " +
-      "aborting a waiter aborts/cleans inflight without leaking. Keep exports stable.",
+      "aborting a waiter aborts/cleans inflight without leaking. Keep exports stable. " +
+      "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
       mustTouchPaths: ["src/inflight.ts", "src/service.ts"],
-      fileAssertions: [
-        { path: "src/inflight.ts", contains: ["inflight.delete"] },
-        { path: "src/service.ts", contains: ["AbortController"] },
-      ],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -596,13 +590,11 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "The order event-sourcing reducer/store is wrong: out-of-order events, duplicate replay, " +
       "illegal paid-from-draft, and snapshot re-application. Fix src/reduce.ts and src/store.ts so " +
       "events sort by `at`, duplicates are idempotent, illegal transitions are ignored, and " +
-      "rehydrate skips events at/before snapshot.watermarkAt.",
+      "rehydrate skips events at/before snapshot.watermarkAt. " +
+      "Snapshot is defined/exported from src/store.ts (starter index.ts already re-exports it); " +
+      "you should not need to edit src/index.ts or src/types.ts. Grading is behavioral only.",
     grading: {
       mustTouchPaths: ["src/reduce.ts", "src/store.ts"],
-      fileAssertions: [
-        { path: "src/reduce.ts", contains: ["seenEventKeys.has"] },
-        { path: "src/store.ts", contains: ["watermarkAt", "sort"] },
-      ],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 18,
     },
@@ -616,13 +608,10 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     prompt:
       "Fix the dependency graph scheduler. src/topo.ts must return dependencies-before-dependents " +
       "order and detect cycles. src/scheduler.ts invalidate() must mark the changed node and all " +
-      "reverse-transitive dependents; schedule() returns dirty nodes in topo order.",
+      "reverse-transitive dependents; schedule() returns dirty nodes in topo order. " +
+      "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
       mustTouchPaths: ["src/topo.ts", "src/scheduler.ts"],
-      fileAssertions: [
-        { path: "src/topo.ts", contains: ["cycle"] },
-        { path: "src/scheduler.ts", contains: ["reverse"] },
-      ],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -637,13 +626,9 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "Fix the NDJSON streaming parser. decodeChunk must retain partial lines; createNdjsonParser " +
       "must decode UTF-8 with stream:true (multi-byte splits), parse complete lines only, and " +
       "apply backpressure so push() waits for async handlers (serial chain). " +
-      "Touch src/decoder.ts and src/parser.ts.",
+      "Touch src/decoder.ts and src/parser.ts. Grading is behavioral only.",
     grading: {
       mustTouchPaths: ["src/decoder.ts", "src/parser.ts"],
-      fileAssertions: [
-        { path: "src/decoder.ts", contains: ["parts.pop"] },
-        { path: "src/parser.ts", contains: ["stream: true"] },
-      ],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -657,13 +642,10 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     prompt:
       "Implement strict Config v1→v2 migration. validate ports (1..65535) and non-empty names, " +
       "map v1.features string[] to {id, enabled:true}, accept valid v2 as-is, and reject unknown " +
-      "versions with ConfigValidationError. Fix src/validate.ts and src/migrate.ts.",
+      "versions with ConfigValidationError. Fix src/validate.ts and src/migrate.ts. " +
+      "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
       mustTouchPaths: ["src/validate.ts", "src/migrate.ts"],
-      fileAssertions: [
-        { path: "src/validate.ts", contains: ["65535"] },
-        { path: "src/migrate.ts", contains: ["enabled: true", "unknown version"] },
-      ],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 14,
     },
@@ -676,12 +658,10 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     suites: ["realworld"],
     prompt:
       "Fix createCache in src/cache.ts: honor TTL via the injected clock, evict LRU on capacity, " +
-      "and dedupe in-flight loads for the same key (stampede protection). Keep src/lru.ts / clock APIs.",
+      "and dedupe in-flight loads for the same key (stampede protection). Keep src/lru.ts / clock APIs. " +
+      "Grading is behavioral only — private variable names are not checked.",
     grading: {
       mustTouchPaths: ["src/cache.ts"],
-      fileAssertions: [
-        { path: "src/cache.ts", contains: ["expiresAt", "inflight"] },
-      ],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 14,
     },
@@ -695,14 +675,11 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     prompt:
       "Fix the CLI across src/tokens.ts and src/parse.ts without breaking exports in src/index.ts / schema. " +
       "tokenize must parse --flag=value without retaining '='. parseArgv must enforce required flags, " +
-      "and boolean flags must not consume the next positional argument.",
+      "and boolean flags must not consume the next positional argument. Leave src/schema.ts unchanged. " +
+      "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
       mustTouchPaths: ["src/tokens.ts", "src/parse.ts"],
       mustNotTouchPaths: ["src/schema.ts"],
-      fileAssertions: [
-        { path: "src/tokens.ts", contains: ["slice(eq + 1)"] },
-        { path: "src/parse.ts", contains: ["missing required flag"] },
-      ],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 14,
     },
@@ -716,13 +693,10 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     prompt:
       "Eliminate the user↔billing↔plan import cycle. Extract formatMoney into src/money.ts, " +
       "stop plan.ts from importing user.ts (planLabel should return 'plan:<id>'), " +
-      "and keep describeUser/invoice/formatMoney exports working from src/index.ts.",
+      "and keep describeUser/invoice/formatMoney exports working from src/index.ts. " +
+      "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
       mustTouchPaths: ["src/money.ts", "src/plan.ts", "src/user.ts", "src/billing.ts"],
-      fileAssertions: [
-        { path: "src/money.ts", contains: ["export function formatMoney"] },
-        { path: "src/plan.ts", contains: ["plan:${plan.id}"], notContains: ["user.js", "user.ts"] },
-      ],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 18,
     },
@@ -738,14 +712,118 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "return nextCursor when more items remain, and support tag filtering over seedItems().",
     followUps: [
       "Harden cursor stability: encode cursors by item id (not raw indexes), handle limit<=0 as empty, " +
-        "and treat unknown cursors as end-of-list. Do not regress first-page / tag-filter behavior from turn 1.",
+        "and treat unknown cursors as end-of-list. Do not regress first-page / tag-filter behavior from turn 1. " +
+        "Grading is behavioral only.",
     ],
     grading: {
       mustTouchPaths: ["src/paginate.ts", "src/cursor.ts"],
-      fileAssertions: [
-        { path: "src/paginate.ts", contains: ["tag", "nextCursor"] },
-        { path: "src/cursor.ts", notContains: ["String(index)"] },
-      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+
+  // ── V8-4: six additional hard multi-file TypeScript commit-replay tasks ──
+  {
+    id: "realworld-patch-applier",
+    name: "Unified diff hunk applier with drift + fuzzy context",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "Fix the unified-diff patch applier across src/parse.ts, src/match.ts, and src/apply.ts. " +
+      "parseUnifiedDiff must honor omitted hunk counts as 1. applyPatch must accumulate line-offset " +
+      "drift across multi-hunk patches and use fuzzy context matching (±fuzz, default 2). " +
+      "Fail with a clear context-mismatch error when no match exists. Grading is behavioral only.",
+    grading: {
+      mustTouchPaths: ["src/parse.ts", "src/match.ts", "src/apply.ts"],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 18,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-worker-pool",
+    name: "Bounded concurrency pool with priority, abort, drain",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "Fix createPool in src/pool.ts / src/queue.ts: honor concurrency exactly, dequeue higher " +
+      "priority first (FIFO within equal priority), reject AbortSignal before start, forward abort " +
+      "to the running worker signal, and make drain() wait until pending+running settle. " +
+      "Grading is behavioral only.",
+    grading: {
+      mustTouchPaths: ["src/queue.ts", "src/pool.ts"],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-reactive-graph",
+    name: "Reactive graph memoizer with glitch freedom + cycles",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "Fix the reactive dependency graph in src/memo.ts / src/graph.ts. Computeds must memoize " +
+      "until deps change, diamond dependencies must be glitch-free (one D recompute per A set), " +
+      "and cycles must throw an error mentioning 'cycle'. Grading is behavioral only.",
+    grading: {
+      mustTouchPaths: ["src/graph.ts", "src/memo.ts"],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-jsonrpc-framer",
+    name: "JSON-RPC 2.0 Content-Length / NDJSON framer + session",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "Fix the JSON-RPC framer/session in src/framing.ts and src/session.ts. Content-Length must " +
+      "count UTF-8 bytes; push() must buffer partial chunks; auto mode falls back to NDJSON when " +
+      "the stream starts with '{'. createRpcSession must correlate request ids and clean pending " +
+      "entries on timeout. Grading is behavioral only.",
+    grading: {
+      mustTouchPaths: ["src/framing.ts", "src/session.ts"],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 18,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-wal-kv",
+    name: "Transactional WAL key-value store with crash recovery",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "Fix the WAL KV store in src/wal.ts, src/store.ts, and src/compact.ts. recover() must drop a " +
+      "torn trailing line; transactions must only apply on commit; compact() must rewrite the log " +
+      "to the current snapshot without losing keys. Grading is behavioral only.",
+    grading: {
+      mustTouchPaths: ["src/wal.ts", "src/store.ts", "src/compact.ts"],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 18,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-retry-circuit-multiturn",
+    name: "Retry-After client then per-host circuit breaker",
+    category: "multi_turn",
+    suites: ["realworld"],
+    prompt:
+      "Implement createRetryClient in src/retry.ts / src/client.ts: on 429/503 retry with Retry-After " +
+      "(seconds) when present, else exponential backoff; support full jitter via opts.random. " +
+      "Keep exports stable from src/index.ts.",
+    followUps: [
+      "Add withCircuitBreaker in src/breaker.ts: per-host open after failureThreshold consecutive " +
+        "failures, fail-fast with an error mentioning 'circuit', cool down into half-open with a " +
+        "single probe, and close on probe success. Do not regress turn-1 retry behavior. " +
+        "Grading is behavioral only.",
+    ],
+    grading: {
+      mustTouchPaths: ["src/retry.ts", "src/client.ts", "src/breaker.ts"],
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },

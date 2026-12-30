@@ -454,6 +454,57 @@ describe("multi-failure prioritization", () => {
     expect(result?.allBuckets[0]).toBe("timeout_or_hang");
   });
 
+  it("V8-4: recovered mid-run tool timeout yields to final grader test_regression", () => {
+    // Live DeepSeek pathology: an earlier bash/tool timeout was recovered from,
+    // then the agent finished but failed tsc/unit tests — must NOT be timeout_or_hang.
+    const result = classifyTrajectory({
+      task: task("realworld-generic-narrowing"),
+      trace: trace({
+        taskId: "realworld-generic-narrowing",
+        timedOut: false,
+        turns: 10,
+        toolCalls: [
+          { name: "read_file", ok: true, path: "src/handlers.ts" },
+          {
+            name: "bash",
+            ok: false,
+            error: "Command timed out after 30000ms",
+          },
+          { name: "edit_file", ok: true, path: "src/handlers.ts" },
+          { name: "bash", ok: false, error: "tsc exit 2: type error" },
+        ],
+        filesWritten: ["src/handlers.ts", "src/types.ts"],
+      }),
+      grade: failedGrade("test_regression", [
+        "Command failed (typecheck): tsc --noEmit -p . — exit 2",
+        "Command failed (test): node --test test.ts — exit 1",
+      ]),
+    });
+    expect(result?.primary).toBe("test_regression");
+    expect(result?.allBuckets).not.toContain("timeout_or_hang");
+  });
+
+  it("V8-4: recovered tool timeout yields to incomplete_plan when must-touch unmet", () => {
+    const result = classifyTrajectory({
+      task: task("realworld-lru-ttl-cache"),
+      trace: trace({
+        taskId: "realworld-lru-ttl-cache",
+        timedOut: false,
+        toolCalls: [
+          { name: "bash", ok: false, error: "watchdog soft timeout on diagnostics" },
+          { name: "read_file", ok: true, path: "src/cache.ts" },
+        ],
+        filesWritten: [],
+      }),
+      grade: failedGrade("incomplete_plan", [
+        "Required path not modified: src/cache.ts",
+        "Command failed (test): node --test test.ts — exit 1",
+      ]),
+    });
+    expect(result?.primary).toBe("incomplete_plan");
+    expect(result?.allBuckets).not.toContain("timeout_or_hang");
+  });
+
   it("every bucket has a non-empty fix hint", () => {
     for (const bucket of TRAJECTORY_FAILURE_PRIORITY) {
       expect(fixHintFor(bucket).length).toBeGreaterThan(10);
