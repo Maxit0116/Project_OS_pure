@@ -14,8 +14,9 @@
   left: 0;
   pointer-events: auto;
   -webkit-app-region: no-drag;
-  transform: translate(-50%, -50%);
-  will-change: transform, left, top;
+  /* Position via GPU translate3d only — never left/top during drag. */
+  will-change: transform;
+  touch-action: none;
 }
 
 /*
@@ -42,10 +43,12 @@
   white-space: nowrap;
   opacity: 1;
   visibility: visible;
+  transition: transform 120ms var(--ease-out, ease-out);
 }
 
 .pill:active {
   cursor: grabbing;
+  transform: scale(0.98);
 }
 
 .pill:focus-visible {
@@ -121,6 +124,9 @@
   height: 320px;
   pointer-events: auto;
   -webkit-app-region: no-drag;
+  /* Promote dial to its own layer for scale/opacity expand. */
+  will-change: transform, opacity;
+  transform: translateZ(0);
 }
 
 .dialSvg {
@@ -146,7 +152,7 @@
   stroke-width: 1;
   cursor: pointer;
   pointer-events: auto;
-  transition: fill 120ms var(--ease-out, ease-out);
+  transition: fill 100ms var(--ease-out, ease-out), stroke 100ms var(--ease-out, ease-out);
 }
 
 .sectorPathActive {
@@ -164,6 +170,7 @@
   margin: -14px 0 0 -14px;
   color: var(--tech-text-secondary);
   pointer-events: none;
+  transition: color 100ms var(--ease-out, ease-out);
 }
 
 .sectorIconActive {
@@ -205,6 +212,7 @@
   cursor: grab;
   overflow: hidden;
   color: var(--tech-text-primary);
+  touch-action: none;
 }
 
 .centerHub:active {
@@ -300,7 +308,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sectorPath {
+  .sectorPath,
+  .sectorIcon,
+  .pill {
     transition: none;
+  }
+
+  .interactive,
+  .dial {
+    will-change: auto;
   }
 }

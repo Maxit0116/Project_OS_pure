@@ -36,10 +36,20 @@ vi.mock('motion/react', () => {
     for (const [key, value] of Object.entries(rest)) {
       if (key === 'initial' || key === 'animate' || key === 'exit' || key === 'transition') continue
       if (key === 'variants' || key === 'layout' || key === 'layoutId') continue
+      if (key === 'transformTemplate') continue
       if (typeof value === 'function') continue
       safe[key] = value
     }
     return React.createElement('div', { className, ...safe }, children)
+  }
+  const motionValue = (initial: number) => {
+    let current = initial
+    return {
+      get: () => current,
+      set: (next: number) => {
+        current = next
+      },
+    }
   }
   return {
     motion: {
@@ -84,6 +94,22 @@ vi.mock('motion/react', () => {
     },
     AnimatePresence: ({ children }: { children?: ReactNode }) => children ?? null,
     useReducedMotion: () => true,
+    useMotionValue: motionValue,
+    useMotionTemplate: (
+      strings: TemplateStringsArray,
+      ...values: Array<{ get: () => number } | number | string>
+    ) => {
+      return strings.reduce((acc, part, index) => {
+        const value = values[index - 1]
+        if (index === 0) return part
+        const rendered =
+          value && typeof value === 'object' && 'get' in value
+            ? String(value.get())
+            : String(value ?? '')
+        return acc + rendered + part
+      }, '')
+    },
+    animate: () => ({ stop: () => {} }),
   }
 })
 
@@ -141,6 +167,30 @@ describe('WorkbenchStageRail', () => {
     expect(css).toMatch(/\.pill\s*\{[^}]*opacity:\s*1/s)
     expect(css).toMatch(/\.pill\s*\{[^}]*visibility:\s*visible/s)
     expect(css).toMatch(/\.pillLabel\s*\{[^}]*text-overflow:\s*ellipsis/s)
+  })
+
+  it('positions the dial with GPU transform (no left/top drag thrash)', () => {
+    const cssPath = join(
+      dirname(fileURLToPath(import.meta.url)),
+      'stageRadial/StageRadialMenu.module.css',
+    )
+    const css = readFileSync(cssPath, 'utf8')
+    expect(css).toMatch(/\.interactive\s*\{[^}]*will-change:\s*transform/s)
+    expect(css).toMatch(/\.interactive\s*\{[^}]*touch-action:\s*none/s)
+    // Must not animate layout via left/top on the shell.
+    expect(css).not.toMatch(/\.interactive\s*\{[^}]*will-change:[^;]*left/s)
+    expect(css).not.toMatch(/\.interactive\s*\{[^}]*will-change:[^;]*top/s)
+  })
+
+  it('wires interaction constants for hover grace, drag threshold, and post-drag suppress', async () => {
+    const {
+      STAGE_RADIAL_COLLAPSE_DELAY_MS,
+      STAGE_RADIAL_DRAG_THRESHOLD_PX,
+      STAGE_RADIAL_POST_DRAG_SUPPRESS_MS,
+    } = await import('./stageRadial/stageRadialInteraction')
+    expect(STAGE_RADIAL_COLLAPSE_DELAY_MS).toBeGreaterThanOrEqual(450)
+    expect(STAGE_RADIAL_DRAG_THRESHOLD_PX).toBeGreaterThanOrEqual(6)
+    expect(STAGE_RADIAL_POST_DRAG_SUPPRESS_MS).toBeGreaterThanOrEqual(200)
   })
 
   it('updates the collapsed pill label when the active page changes', async () => {
