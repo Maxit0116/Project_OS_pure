@@ -206,6 +206,11 @@ export interface MockProjectOSApiClientOptions {
   /** Opt-in Path A AgentToolLoop executor (AG-02). */
   enableToolLoop?: boolean;
   toolLoopResolveModel?: import("../services/project-os-local-api.js").ProjectOSLocalApiOptions["toolLoopResolveModel"];
+  /** Opt-in Path C Dual-Engine executors (V8-3). */
+  enableCodingEngines?: boolean;
+  codingEngineSelector?: import("../services/project-os-local-api.js").ProjectOSLocalApiOptions["codingEngineSelector"];
+  codingEngineSessions?: import("../services/project-os-local-api.js").ProjectOSLocalApiOptions["codingEngineSessions"];
+  codingApprovalTimeoutMs?: number;
 }
 
 export class MockProjectOSApiClient extends ProjectOSLocalApi {
@@ -227,6 +232,16 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
       ...(options.enableToolLoop ? { enableToolLoop: true } : {}),
       ...(options.toolLoopResolveModel
         ? { toolLoopResolveModel: options.toolLoopResolveModel }
+        : {}),
+      ...(options.enableCodingEngines ? { enableCodingEngines: true } : {}),
+      ...(options.codingEngineSelector
+        ? { codingEngineSelector: options.codingEngineSelector }
+        : {}),
+      ...(options.codingEngineSessions
+        ? { codingEngineSessions: options.codingEngineSessions }
+        : {}),
+      ...(options.codingApprovalTimeoutMs !== undefined
+        ? { codingApprovalTimeoutMs: options.codingApprovalTimeoutMs }
         : {}),
     });
   }

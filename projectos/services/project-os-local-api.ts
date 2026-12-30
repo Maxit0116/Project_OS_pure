@@ -555,8 +555,31 @@ import {
   registerToolLoopExecutor,
   TOOL_LOOP_EXECUTOR_ID,
 } from "./agent-orchestrator/register-tool-loop-executor.js";
+import {
+  codingCheckpointId,
+  parseCodingAdapterCheckpoint,
+  type CodingAdapterCheckpoint,
+} from "./agent-orchestrator/coding-adapter-checkpoint.js";
+import { CodingApprovalRegistry } from "./agent-orchestrator/coding-approval-registry.js";
+import {
+  registerCodingEngineExecutors,
+  type RegisterCodingEngineExecutorsOptions,
+} from "./agent-orchestrator/register-coding-engine-executors.js";
+import { createGoldenBuiltinRunner } from "./agent-orchestrator/golden-builtin-runner.js";
 import type { AgentToolLoopExecutorResolveModelInput } from "./agent-orchestrator/tool-loop-executor.js";
 import type { AgentToolLoopModel } from "./agent-tool-loop/types.js";
+import {
+  probeAvailableRuntimes as probeCodingRuntimes,
+  selectCodingEngineId,
+  type CodingEngineSelectorOptions,
+} from "./harness/runtime-adapters/coding-engine-selector.js";
+import {
+  CodingRuntimeProbeSnapshotSchema,
+  ResolveCodingApprovalRequestSchema,
+  type CodingRuntimeProbeSnapshot,
+  type ResolveCodingApprovalRequest,
+  type ResolveCodingApprovalResult,
+} from "../contracts/coding-runtime.js";
 import {
   pickRefinementBackend,
   agentRunUsesModel,
@@ -693,6 +716,18 @@ export interface ProjectOSLocalApiOptions {
    * Desktop enables this so coding runs can select Agent Tool Loop.
    */
   enableToolLoop?: boolean;
+  /**
+   * Opt-in Path C Dual-Engine executors (`claude-code` / `codex` / `acp` /
+   * `builtin-tool-loop` / `auto`). Default false so existing LocalApi tests
+   * stay on model/runtime only. Desktop enables this.
+   */
+  enableCodingEngines?: boolean;
+  /** Selector / probe hooks for Path C (tests inject which / forceRegister / sessions). */
+  codingEngineSelector?: CodingEngineSelectorOptions;
+  /** Replace selector sessions (tests inject mock native CLIs). */
+  codingEngineSessions?: RegisterCodingEngineExecutorsOptions["sessions"];
+  /** Approval wait timeout for coding-engine permission prompts (tests). */
+  codingApprovalTimeoutMs?: number;
   /**
    * Tests inject a deterministic AgentToolLoop model. Production uses the
    * configured model profile via model-gateway `completeStream`.
@@ -1116,6 +1151,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   /** In-flight Diff/API verification aborts keyed by runId (cancelAgentRun clears wait). */
   private readonly verificationAbortByRunId = new Map<string, AbortController>();
   private readonly orchestrator: AgentOrchestrator;
+  /** Path C Dual-Engine mid-run approval park/resume. */
+  private readonly codingApprovals: CodingApprovalRegistry;
+  private readonly codingEngineSelectorOptions: CodingEngineSelectorOptions;
   /** Agent Pool index context keyed by runId (definition / pool / session). */
   private readonly agentPoolRunContextByRunId = new Map<
     string,
@@ -1202,6 +1240,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     this.secretStore = options.secretStore ?? new InMemorySecretStore();
     this.settingsService = new SettingsService(this.secretStore);
     this.modelGateway = options.modelGateway ?? new ModelGateway({ secretStore: this.secretStore });
+    this.codingEngineSelectorOptions = options.codingEngineSelector ?? {};
+    this.codingApprovals = new CodingApprovalRegistry({
+      ...(options.codingApprovalTimeoutMs !== undefined
+        ? { timeoutMs: options.codingApprovalTimeoutMs }
+        : {}),
+    });
     if (options.enableToolLoop) {
       registerToolLoopExecutor({
         registry: this.executors,
@@ -1226,6 +1270,65 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         ...(options.auditDirectory
           ? { auditDirectory: options.auditDirectory }
           : {}),
+      });
+    }
+    if (options.enableCodingEngines) {
+      const hasCustomBuiltinRunner =
+        Boolean(this.codingEngineSelectorOptions.builtin?.runner) ||
+        Boolean(options.codingEngineSessions);
+      const selectorOptions: CodingEngineSelectorOptions = {
+        ...this.codingEngineSelectorOptions,
+        ...(!hasCustomBuiltinRunner
+          ? {
+              builtin: {
+                ...(this.codingEngineSelectorOptions.builtin ?? {}),
+                runner: createGoldenBuiltinRunner({
+                  secretStore: this.secretStore,
+                  resolveModelProfile: ({ projectId }) => {
+                    if (!projectId) return undefined;
+                    const workspace = this.workspacesByProjectId.get(projectId);
+                    if (!workspace) return undefined;
+                    return resolveModelExecution(workspace.settings)?.profile;
+                  },
+                  resolveProjectId: (cwd) => {
+                    for (const workspace of this.workspacesByProjectId.values()) {
+                      if (workspace.workspaceRoot === cwd) {
+                        return workspace.project.projectId;
+                      }
+                    }
+                    return undefined;
+                  },
+                  resolveProjectOSRoot: (cwd) => {
+                    for (const workspace of this.workspacesByProjectId.values()) {
+                      if (workspace.workspaceRoot === cwd) {
+                        return workspace.projectOSRoot;
+                      }
+                    }
+                    return undefined;
+                  },
+                  ...(options.auditDirectory
+                    ? { auditDirectory: options.auditDirectory }
+                    : {}),
+                }),
+              },
+            }
+          : {}),
+      };
+      registerCodingEngineExecutors({
+        registry: this.executors,
+        selector: selectorOptions,
+        ...(options.codingEngineSessions
+          ? { sessions: options.codingEngineSessions }
+          : {}),
+        approvalRegistry: this.codingApprovals,
+        ...(options.codingApprovalTimeoutMs !== undefined
+          ? { approvalTimeoutMs: options.codingApprovalTimeoutMs }
+          : {}),
+        resolveWorkspaceRoot: (task) =>
+          this.workspacesByProjectId.get(task.projectId)?.workspaceRoot,
+        loadCodingCheckpoint: (task) => this.loadCodingCheckpointForTask(task),
+        persistCodingCheckpoint: (task, checkpoint) =>
+          this.persistCodingCheckpointForTask(task, checkpoint),
       });
     }
     this.refinementService = new PromptRefinementService(this.modelGateway);
@@ -3974,6 +4077,112 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           devOnly: adapter.devOnly === true,
         };
       });
+  }
+
+  /**
+   * Path C Dual-Engine health probe. Builtin tool-loop is always available;
+   * `recommendedDefault` follows the same auto preference order as the selector.
+   */
+  async probeAvailableRuntimes(
+    projectId: string,
+  ): Promise<CodingRuntimeProbeSnapshot> {
+    this.requireLoadedWorkspace(projectId);
+    const which = this.codingEngineSelectorOptions.which;
+    const acpCommand =
+      this.codingEngineSelectorOptions.acpCommand ??
+      this.codingEngineSelectorOptions.acp?.command;
+    const runtimes = probeCodingRuntimes(which, {
+      ...(acpCommand ? { acpCommand } : {}),
+    });
+    const availableIds = (
+      Object.entries(runtimes) as Array<
+        [keyof typeof runtimes, (typeof runtimes)[keyof typeof runtimes]]
+      >
+    )
+      .filter(([, probe]) => probe.available)
+      .map(([id]) => id);
+    const recommendedDefault =
+      selectCodingEngineId(availableIds, "auto") ?? "builtin-tool-loop";
+    return CodingRuntimeProbeSnapshotSchema.parse({
+      runtimes,
+      recommendedDefault,
+    });
+  }
+
+  /**
+   * Resolve a pending Path C `approval_request` for an in-flight coding run.
+   */
+  async resolveCodingApproval(
+    projectId: string,
+    input: ResolveCodingApprovalRequest,
+  ): Promise<ResolveCodingApprovalResult> {
+    this.requireLoadedWorkspace(projectId);
+    const parsed = ResolveCodingApprovalRequestSchema.parse(input);
+    const run = this.orchestrator.getRun(parsed.runId);
+    if (run && run.run.projectId !== projectId) {
+      throw new ProjectOSError(
+        "run_not_found",
+        `Agent run '${parsed.runId}' was not found for this project`,
+      );
+    }
+    const resolved = this.codingApprovals.resolve(
+      parsed.runId,
+      parsed.approvalId,
+      parsed.decision,
+    );
+    return { resolved };
+  }
+
+  private loadCodingCheckpointForTask(task: {
+    projectId: string;
+    runId: string;
+  }): CodingAdapterCheckpoint | undefined {
+    const workspace = this.workspacesByProjectId.get(task.projectId);
+    if (!workspace) return undefined;
+    const stored = this.durableRunStateFor(workspace).loadCheckpoint(
+      codingCheckpointId(task.runId),
+    );
+    return parseCodingAdapterCheckpoint(stored?.adapterCheckpoint);
+  }
+
+  private persistCodingCheckpointForTask(
+    task: { projectId: string; runId: string; rootRunId?: string },
+    checkpoint: CodingAdapterCheckpoint,
+  ): void {
+    const workspace = this.workspacesByProjectId.get(task.projectId);
+    if (!workspace) return;
+    const store = this.durableRunStateFor(workspace);
+    const checkpointId = codingCheckpointId(task.runId);
+    const existing = store.loadCheckpoint(checkpointId);
+    const rootRunId = task.rootRunId ?? existing?.rootRunId ?? task.runId;
+    const next: RunCheckpoint = {
+      version: "0.1.0",
+      id: checkpointId,
+      projectId: task.projectId,
+      rootRunId,
+      taskIds: existing?.taskIds?.length
+        ? existing.taskIds
+        : [`task_coding_${task.runId}`],
+      completedTaskIds: existing?.completedTaskIds ?? [],
+      executorSelections: existing?.executorSelections ?? {},
+      pendingDecisionIds: existing?.pendingDecisionIds ?? [],
+      budgetUsage: existing?.budgetUsage ?? {
+        activeTimeMs: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        spendCents: 0,
+        reservedActiveTimeMs: 0,
+        reservedInputTokens: 0,
+        reservedOutputTokens: 0,
+        reservedSpendCents: 0,
+        reservedConcurrency: 0,
+      },
+      publication: existing?.publication ?? "not_applied",
+      transactionReceiptIds: existing?.transactionReceiptIds ?? [],
+      adapterCheckpoint: checkpoint,
+      updatedAt: new Date().toISOString(),
+    };
+    store.saveCheckpoint(next);
   }
 
   /**
