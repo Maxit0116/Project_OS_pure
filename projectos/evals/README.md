@@ -4,7 +4,9 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 
 ## What this is
 
-- **22** isolated mini-repo tasks across **6** categories (bugfix, feature, refactor, self-heal, multi-turn, tool-use).
+- **22 core** isolated mini-repo tasks across **6** categories (bugfix, feature, refactor, self-heal, multi-turn, tool-use) — default CI suite.
+- **3 endurance** multi-file coding tasks (AG-13) via `--suite endurance`.
+- **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
 - Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B).
 - Deterministic grading via file assertions, touch/scope constraints, local commands, and tool-trajectory checks.
@@ -19,10 +21,20 @@ Scores are **offline only** — they never become user-task acceptance (same inv
 # From projectos/
 npm run eval:mock
 # or
-npx tsx evals/cli.ts --out /tmp/projectos-eval-out
+npx tsx evals/cli.ts --suite core --out /tmp/projectos-eval-out
 
 # Path A (AgentToolLoop oracle model — no LLM key required)
 npx tsx evals/cli.ts --runner tool-loop --out /tmp/eval-a
+
+# AG-13 endurance coding tasks
+npm run eval:endurance
+npx tsx evals/cli.ts --suite endurance --runner tool-loop
+
+# AG-13 stress harness (checkpoint / watchdog / worktree)
+npm run eval:stress
+
+# Everything (core + endurance + stress)
+npm run eval:all
 
 # Path B (requires `claude` / `codex` on PATH)
 npx tsx evals/cli.ts --runner claude-code --task bugfix-typo-constant
@@ -31,6 +43,15 @@ npx tsx evals/cli.ts --runner codex --task bugfix-typo-constant
 # Compare mock vs Path A vs Path B on the same fixtures
 npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
 ```
+
+## Suites
+
+| `--suite` | Contents | Default CI |
+|---|---|---|
+| `core` | 22 coding tasks | **yes** (`eval:mock`) |
+| `endurance` | 3 long-horizon multi-file coding tasks | no |
+| `stress` | 5 deterministic V3 module stress scenarios | no |
+| `all` | core + endurance + stress | no |
 
 ## Runners
 
@@ -45,7 +66,7 @@ npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
 
 ```ts
 import type { EvalAgentRunner } from "./evals/index.js";
-import { EVAL_TASKS, runEvalSuite, writeReports } from "./evals/index.js";
+import { CORE_EVAL_TASKS, runEvalSuite, writeReports } from "./evals/index.js";
 
 const myRunner: EvalAgentRunner = {
   id: "path-a-tool-loop",
@@ -61,17 +82,18 @@ const myRunner: EvalAgentRunner = {
   },
 };
 
-const { report } = await runEvalSuite({ runner: myRunner, tasks: EVAL_TASKS });
+const { report } = await runEvalSuite({ runner: myRunner, tasks: CORE_EVAL_TASKS });
 ```
 
 ## Layout
 
 ```
 evals/
-  types.ts / runner.ts / grader.ts / report.ts / fixtures.ts / cli.ts
+  types.ts / runner.ts / grader.ts / report.ts / fixtures.ts / cli.ts / suites.ts
   runners/            # Path A + Path B EvalAgentRunner implementations
+  stress/             # AG-13 fault-injection / watchdog / worktree harness
   tasks/
-    index.ts          # catalog (22 tasks)
+    index.ts          # catalog (22 core + 3 endurance)
     fixtures/<id>/    # starting mini-repos (no network)
     expected/<id>/    # oracle overlays for mock-reference + equals checks
 ```

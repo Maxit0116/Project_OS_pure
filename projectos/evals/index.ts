@@ -17,6 +17,7 @@ export type {
   EvalTaskContext,
   EvalTaskDefinition,
   EvalTaskReport,
+  EvalTaskSuite,
   EvalToolCallTrace,
   FailureTaxonomy,
   ReportComparison,
@@ -24,9 +25,37 @@ export type {
 
 export {
   EVAL_TASKS,
+  CORE_EVAL_TASKS,
+  ENDURANCE_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
+
+export {
+  DEFAULT_EVAL_SUITE,
+  EVAL_SUITE_IDS,
+  filterCodingTasksBySuite,
+  normalizeSuiteId,
+  suiteIncludesCodingTasks,
+  suiteIncludesStress,
+  taskSuitesOf,
+} from "./suites.js";
+export type { EvalSuiteId } from "./suites.js";
+
+export {
+  STRESS_SCENARIOS,
+  getStressScenario,
+  listStressScenarioIds,
+  runStressSuite,
+  stressCategoryToEval,
+} from "./stress/index.js";
+export type {
+  RunStressSuiteResult,
+  StressScenario,
+  StressScenarioCategory,
+  StressScenarioMetrics,
+  StressScenarioResult,
+} from "./stress/index.js";
 
 export {
   applyExpectedOverlay,
