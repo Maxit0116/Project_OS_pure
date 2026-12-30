@@ -155,6 +155,71 @@ describe("trajectory failure classifier — every taxonomy bucket", () => {
     expect(result?.primary).toBe("permission_denied");
   });
 
+  it("V9-4 AG-14: linux-bwrap isolationMode metadata is NOT permission_denied", () => {
+    // Live DeepSeek false positive: every bash tool result embeds
+    // `"isolationMode":"linux-bwrap"` (and often `"sandbox":…`) while the
+    // real failure is failing unit tests after a partial patch.
+    const result = classifyTrajectory({
+      task: task("realworld-patch-applier"),
+      trace: trace({
+        taskId: "realworld-patch-applier",
+        turns: 8,
+        toolCalls: [
+          { name: "read_file", ok: true, path: "src/apply.ts" },
+          { name: "edit_patch", ok: true, path: "src/apply.ts" },
+          {
+            name: "bash",
+            ok: false,
+            error:
+              'Command failed (test): node --test test.ts — exit 1\n' +
+              '{"ok":false,"stdout":"not ok 1 …","stderr":"","isolationMode":"linux-bwrap","sandbox":{"enabled":true},"exitCode":1}\n' +
+              "AssertionError: Expected 4 tests to pass, received 1",
+          },
+        ],
+        filesWritten: ["src/apply.ts", "src/match.ts"],
+      }),
+      grade: failedGrade("test_regression", [
+        "Command failed (test): node --experimental-strip-types --test test.ts — exit 1",
+        "Command failed (typecheck): tsc --noEmit -p . — exit 0",
+      ]),
+    });
+    expect(result?.primary).toBe("test_regression");
+    expect(result?.allBuckets).not.toContain("permission_denied");
+  });
+
+  it("V9-4 AG-14: genuine EACCES / blocked-by-sandbox-policy still permission_denied", () => {
+    const eacces = classifyTrajectory({
+      task: task(),
+      trace: trace({
+        toolCalls: [
+          {
+            name: "bash",
+            ok: false,
+            error:
+              'EACCES: permission denied, open \'/etc/shadow\'\n{"isolationMode":"linux-bwrap"}',
+          },
+        ],
+      }),
+      grade: failedGrade("permission_denied", ["EACCES"]),
+    });
+    expect(eacces?.primary).toBe("permission_denied");
+
+    const policy = classifyTrajectory({
+      task: task(),
+      trace: trace({
+        toolCalls: [
+          {
+            name: "bash",
+            ok: false,
+            error: "blocked by sandbox policy: write outside workspace",
+          },
+        ],
+      }),
+      grade: failedGrade("permission_denied", ["Forbidden path was modified"]),
+    });
+    expect(policy?.primary).toBe("permission_denied");
+  });
+
   it("classifies timeout_or_hang", () => {
     const result = classifyTrajectory({
       task: task(),
@@ -593,5 +658,77 @@ describe("suite distribution + report rendering", () => {
     expect(md).toContain("Fix hint");
     expect(report.schemaVersion).toBe(2);
     expect(report.passAtK).toBeCloseTo(report.passAt1);
+  });
+
+  it("V9-4: persists promptCacheHitTokens, cacheHitRate, and verifierMetrics in reports", () => {
+    const tasks = [task("cache-a"), task("cache-b")];
+    const grades: EvalGradeResult[] = [
+      {
+        taskId: "cache-a",
+        category: "bugfix",
+        passed: true,
+        failureTaxonomy: null,
+        reasons: [],
+        turns: 2,
+        durationMs: 10,
+        changedPaths: [],
+        telemetry: {
+          inputTokens: 100,
+          outputTokens: 20,
+          toolCalls: 1,
+          promptCacheHitTokens: 40,
+          cacheHitRate: 0.4,
+          verifierMetrics: {
+            checksRun: 2,
+            failuresCaught: 1,
+            repairsSucceeded: 1,
+            tscSkippedCount: 0,
+            triggered: 2,
+            repaired: 1,
+            tscSkipped: 0,
+          },
+        },
+      },
+      {
+        taskId: "cache-b",
+        category: "bugfix",
+        passed: true,
+        failureTaxonomy: null,
+        reasons: [],
+        turns: 1,
+        durationMs: 5,
+        changedPaths: [],
+        telemetry: {
+          inputTokens: 50,
+          outputTokens: 10,
+          toolCalls: 0,
+          promptCacheHitTokens: 10,
+          cacheHitRate: 0.2,
+          verifierMetrics: {
+            checksRun: 1,
+            failuresCaught: 0,
+            repairsSucceeded: 0,
+            tscSkippedCount: 1,
+            triggered: 1,
+            repaired: 0,
+            tscSkipped: 1,
+            skippedReason: "typecheck skipped",
+          },
+        },
+      },
+    ];
+    const report = buildReport({ runnerId: "deepseek", tasks, grades });
+    expect(report.telemetryTotals?.promptCacheHitTokens).toBe(50);
+    expect(report.telemetryTotals?.cacheHitRate).toBeCloseTo(50 / 150);
+    expect(report.telemetryTotals?.verifierMetrics).toMatchObject({
+      checksRun: 3,
+      failuresCaught: 1,
+      repairsSucceeded: 1,
+      tscSkippedCount: 1,
+    });
+    const md = renderMarkdownReport(report);
+    expect(md).toContain("Prompt cache");
+    expect(md).toContain("Verifier");
+    expect(md).toContain("tscSkipped=1");
   });
 });

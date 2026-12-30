@@ -274,7 +274,7 @@ function printHelp(): void {
 Options:
   --out DIR              Output directory (default: ./eval-output)
   --task ID              Run a single coding task (repeatable)
-  --suite NAME           core|endurance|realworld|stress|all
+  --suite NAME           core|endurance|realworld|self-repo|stress|all
                          (default: core — keeps CI fast)
   --runner NAME          mock|tool-loop|claude-code|codex|deepseek
                          (also: mock-reference, path-a-tool-loop,
@@ -313,6 +313,7 @@ Examples:
   npx tsx evals/cli.ts --runner mock
   npx tsx evals/cli.ts --suite endurance --runner tool-loop
   npx tsx evals/cli.ts --suite realworld --runner mock
+  npx tsx evals/cli.ts --suite self-repo --runner mock
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
@@ -366,8 +367,17 @@ function printScorecard(report: EvalReport): void {
     const t = report.telemetryTotals;
     console.log(
       `Telemetry: ${t.inputTokens} in / ${t.outputTokens} out` +
-        (t.totalCostUsd > 0 ? ` / $${t.totalCostUsd.toFixed(4)}` : ""),
+        (t.totalCostUsd > 0 ? ` / $${t.totalCostUsd.toFixed(4)}` : "") +
+        ` | cache hits ${t.promptCacheHitTokens ?? 0}` +
+        ` (${(((t.cacheHitRate ?? 0) as number) * 100).toFixed(1)}%)`,
     );
+    const vm = t.verifierMetrics;
+    if (vm && (vm.checksRun > 0 || vm.repaired > 0 || vm.tscSkippedCount > 0)) {
+      console.log(
+        `Verifier: checks=${vm.checksRun} failures=${vm.failuresCaught}` +
+          ` repairsOk=${vm.repairsSucceeded} tscSkipped=${vm.tscSkippedCount}`,
+      );
+    }
   }
   const taxonomy = Object.entries(report.failureTaxonomyCounts)
     .filter(([, n]) => n > 0)

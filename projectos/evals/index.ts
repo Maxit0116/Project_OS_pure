@@ -38,6 +38,7 @@ export {
   CORE_EVAL_TASKS,
   ENDURANCE_EVAL_TASKS,
   REALWORLD_EVAL_TASKS,
+  SELF_REPO_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
@@ -99,6 +100,7 @@ export {
   isFatalTimeoutOrHang,
   normalizeFailureTaxonomy,
   pickPrimaryBucket,
+  stripBenignSandboxMetadata,
 } from "./classifier.js";
 
 export {
@@ -136,6 +138,7 @@ export {
   createDeepSeekEvalRunner,
   createOpenAiCompatibleToolLoopModel,
   createOracleToolLoopModel,
+  extractPromptCacheHitTokens,
   resolveDeepSeekConfig,
   redactSecrets,
   toOpenAiMessages,
@@ -160,4 +163,17 @@ export type {
   CreateEvalRunnerByAliasOptions,
 } from "./runners/index.js";
 
-export type { EvalRunTelemetry, EvalReportTelemetryTotals } from "./types.js";
+export type {
+  EvalRunTelemetry,
+  EvalReportTelemetryTotals,
+  EvalVerifierMetrics,
+} from "./types.js";
+
+export {
+  cacheHitRate,
+  emptyVerifierMetrics,
+  mergeRunTelemetry,
+  mergeVerifierMetrics,
+  telemetryFromToolLoopResult,
+  verifierMetricsFromEvents,
+} from "./telemetry.js";

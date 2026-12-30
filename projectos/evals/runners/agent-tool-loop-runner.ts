@@ -40,6 +40,10 @@ import {
   type EvalTaskContext,
   type EvalToolCallTrace,
 } from "../types.js";
+import {
+  mergeRunTelemetry,
+  telemetryFromToolLoopResult,
+} from "../telemetry.js";
 import { createOracleToolLoopModel } from "./oracle-model.js";
 
 export type ToolLoopEvalModelMode = "oracle" | "injected";
@@ -187,14 +191,6 @@ function collectFilesWritten(
   return [...new Set([...fromDiffs, ...fromEvents, ...changed])].sort();
 }
 
-function telemetryFromResult(result: AgentToolLoopResult): EvalRunTelemetry {
-  return {
-    inputTokens: result.usage.inputTokens,
-    outputTokens: result.usage.outputTokens,
-    toolCalls: result.usage.toolCalls,
-  };
-}
-
 /**
  * Path A — standalone AgentToolLoop coding engine as an eval runner.
  */
@@ -289,13 +285,12 @@ export function createAgentToolLoopEvalRunner(
           )) {
             allFilesWritten.add(path);
           }
-          const tel = telemetryFromResult(result);
-          telemetry = {
-            inputTokens: (telemetry.inputTokens ?? 0) + (tel.inputTokens ?? 0),
-            outputTokens:
-              (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
-            toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
-          };
+          const tel = telemetryFromToolLoopResult(
+            result,
+            events.length > 0 ? events : result.events,
+          );
+          telemetry = mergeRunTelemetry(telemetry, tel);
+          events.length = 0;
           stopReason = result.stopReason;
 
           if (result.status === "aborted") {
