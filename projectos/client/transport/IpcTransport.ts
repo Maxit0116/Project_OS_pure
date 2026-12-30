@@ -9,6 +9,7 @@ import type { ApplyResult, GeneratedDiff, RestoreApplyResult } from "../../contr
 import type { VerificationRunResult } from "../../contracts/exec-command.js";
 import type { VerificationCommandApprovalStatus } from "../../contracts/verification-command-approval.js";
 import type { AgentRunEvent, AgentTransientTrace } from "../../contracts/events.js";
+import type { StreamingDeltaEvent } from "../../contracts/run-state.js";
 import type { ProjectGraph, StructureScanOptions } from "../../contracts/graph.js";
 import type {
   StructureScanProgress,
@@ -1277,13 +1278,13 @@ export class IpcTransport implements ApiTransport {
 
   streamAgentRun(
     runId: string,
-    cb: (event: AgentRunEvent) => void,
+    cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,
     transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable {
     const bridge = getBridge();
     let disposed = false;
 
-    const listener = (eventRunId: string, event: AgentRunEvent) => {
+    const listener = (eventRunId: string, event: AgentRunEvent | StreamingDeltaEvent) => {
       if (!disposed && eventRunId === runId) {
         cb(event);
       }

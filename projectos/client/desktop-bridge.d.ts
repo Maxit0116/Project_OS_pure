@@ -1,6 +1,10 @@
 import type { AgentRunEvent, AgentTransientTrace } from "../contracts/events.js";
+import type { StreamingDeltaEvent } from "../contracts/run-state.js";
 import type { StructureScanProgressEvent } from "../contracts/structure-scan-progress.js";
 import type { Disposable } from "../contracts/api.js";
+
+/** Durable run events plus ephemeral token/reasoning deltas on the same IPC channel. */
+export type ProjectOSRunStreamEvent = AgentRunEvent | StreamingDeltaEvent;
 import type {
   AgentAnswerResult,
   AgentAskRequest,
@@ -32,7 +36,7 @@ export interface ProjectOSBridge {
   ): Promise<VerificationCommandApprovalStatus>;
   restoreApplyBackup(projectId: string, backupId: string): Promise<RestoreApplyResult>;
   undoGreenfieldInitialization(projectId: string, runId: string): Promise<RestoreApplyResult>;
-  onRunEvent(listener: (runId: string, event: AgentRunEvent) => void): Disposable;
+  onRunEvent(listener: (runId: string, event: ProjectOSRunStreamEvent) => void): Disposable;
   onRunTransientTrace(
     listener: (runId: string, trace: AgentTransientTrace) => void,
   ): Disposable;

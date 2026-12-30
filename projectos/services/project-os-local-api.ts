@@ -6453,7 +6453,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
 
   streamAgentRun(
     runId: string,
-    cb: (event: AgentRunEvent) => void,
+    cb: (event: AgentRunEvent | import("../contracts/run-state.js").StreamingDeltaEvent) => void,
     transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable {
     const orchestratorRun = this.orchestrator.getRun(runId);

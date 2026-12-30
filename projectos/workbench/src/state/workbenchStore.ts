@@ -11,6 +11,7 @@ import type {
   AgentRunScope,
   AgentRunEvent,
   AgentTransientTrace,
+  StreamingDeltaEvent,
   ApplyResult,
   ComposerDraft,
   ContextPayload,
@@ -125,6 +126,15 @@ import {
   settleOpenFlowSteps,
   type FlowCorrection,
 } from './handleRunEvent'
+import { applyStreamingDeltaToMessages } from './applyStreamingDelta'
+import {
+  dequeuePrompt,
+  draftFromQueuedItem,
+  enqueuePrompt,
+  isAgentTurnBusy,
+  removeQueuedPrompt as removeQueuedPromptItem,
+} from './midRunPromptQueue'
+import { isStreamingDeltaEvent } from '@contracts/index'
 import {
   delegatedParentBatchAllowsApply,
   hasAuthorizingParentBatchValid,
@@ -392,6 +402,10 @@ export interface ChatMessage {
    * Persisted turns can carry the stored session mode, including `team_memory`.
    */
   chatMode?: import('@contracts/index').ChatSessionMode
+  /** True while token-level deltas are still arriving for this assistant turn. */
+  streaming?: boolean
+  /** Accumulated provider reasoning while streaming (ephemeral UI). */
+  streamingReasoning?: string
 }
 
 /** No node/file selection ⇒ whole-project (global) agent scope. */
@@ -1058,6 +1072,12 @@ export interface WorkbenchState {
     input: string | ComposerDraft,
     options?: SendPromptOptions,
   ) => Promise<void>
+  /** Mid-run follow-ups waiting for the active turn to finish. */
+  queuedPrompts: import('./midRunPromptQueue').QueuedPromptItem[]
+  removeQueuedPrompt: (id: string) => void
+  clearQueuedPrompts: () => void
+  /** Internal: dispatch the next queued prompt once the active turn is idle. */
+  flushQueuedPromptIfIdle: () => void
   confirmRefinement: (
     alignment?: import('@contracts/index').ConfirmAlignmentRequest,
     onStarted?: (run: AgentRun) => void,
@@ -1948,6 +1968,7 @@ const initialTransientState = {
   planConfirmed: false,
   debugSession: null as import('@contracts/index').DebugSession | null,
   composerDraft: emptyComposerDraft(),
+  queuedPrompts: [] as import('./midRunPromptQueue').QueuedPromptItem[],
   composerHub: emptyPinComposerHub(),
   composerHubRepoPackInitializedProjectId: null as string | null,
   chatMode: 'change' as ChatMode,
@@ -3028,8 +3049,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         ) {
           return
         }
+        if (isStreamingDeltaEvent(event)) {
+          set((current) => ({
+            messages: applyStreamingDeltaToMessages(current.messages, event),
+          }))
+          return
+        }
         handleRunEvent(event, set, get)
         scheduleChatSessionPersist()
+        if (
+          event.type === 'run_completed' ||
+          event.type === 'run_cancelled' ||
+          event.type === 'run_interrupted'
+        ) {
+          queueMicrotask(() => get().flushQueuedPromptIfIdle())
+        }
       })
       set({ runDisposable: disposable })
       pushToast({
@@ -3550,6 +3584,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({ composerDraft: draft })
     scheduleChatSessionPersist()
   },
+  removeQueuedPrompt: (id) => {
+    set((state) => ({
+      queuedPrompts: removeQueuedPromptItem(state.queuedPrompts, id),
+    }))
+  },
+  clearQueuedPrompts: () => {
+    set({ queuedPrompts: [] })
+  },
+  flushQueuedPromptIfIdle: () => {
+    const state = get()
+    if (isAgentTurnBusy(state)) return
+    const dequeued = dequeuePrompt(state.queuedPrompts)
+    if (!dequeued) return
+    set({ queuedPrompts: dequeued.rest })
+    void get().sendPrompt(draftFromQueuedItem(dequeued.next))
+  },
   setComposerHub: (hub) => {
     set((state) => ({
       composerHub: hub,
@@ -4022,6 +4072,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }))
     }
     scheduleChatSessionPersist()
+    queueMicrotask(() => get().flushQueuedPromptIfIdle())
   },
 
   dismissError: () => set({ error: null }),
@@ -4339,6 +4390,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     if (state.createAgentComposerActive && rawPrompt.trim()) {
       set({ composerDraft: emptyComposerDraft() })
       await get().submitCreateAgentPrompt(rawPrompt.trim(), 'chat')
+      return
+    }
+    // Mid-run steer: queue follow-ups instead of silently dropping Enter.
+    if (rawPrompt.trim() && isAgentTurnBusy(state) && !options?.preserveComposerDraft) {
+      set((current) => ({
+        queuedPrompts: enqueuePrompt(current.queuedPrompts, draft),
+        composerDraft: emptyComposerDraft(),
+      }))
       return
     }
     const composerFields = buildPromptComposerFields(draft)
@@ -4731,12 +4790,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           completedAt: Date.now(),
         })
         notifyMemoryWrite(pushToast, get().locale, answer.memoryWrite)
+        get().flushQueuedPromptIfIdle()
       } catch (error) {
         if (isOperationCancelled(error) || get().latestAskTrace?.status === 'cancelled') {
           set({
             refineLoading: false,
             latestAskTrace: { status: 'cancelled', scope: askScope },
           })
+          get().flushQueuedPromptIfIdle()
           return
         }
         const ownershipFailure = readFileOwnershipFailure(error)
@@ -4783,6 +4844,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             messages: [...current.messages, failureMessage],
           }
         })
+        get().flushQueuedPromptIfIdle()
       }
       scheduleChatSessionPersist()
       return
@@ -4849,6 +4911,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               },
             ],
           }))
+          get().flushQueuedPromptIfIdle()
         } else {
           set({
             refineLoading: false,
@@ -4861,6 +4924,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             latestContextAssembly: plan.contextAssembly ?? null,
           })
           dispatchHostDiagrams({ kind: 'plan', planId: plan.id }, planDiagramProposals)
+          get().flushQueuedPromptIfIdle()
         }
       } catch (error) {
         if (
@@ -5183,10 +5247,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         void get().loadRunDecisions(rootRunId)
       }
       const applyRunEvent = (
-        event: AgentRunEvent,
+        event: AgentRunEvent | StreamingDeltaEvent,
         options?: { fromSnapshot?: boolean },
       ) => {
         if (!isCurrentRunSubscription()) return
+        if (isStreamingDeltaEvent(event)) {
+          set((current) => ({
+            messages: applyStreamingDeltaToMessages(current.messages, event),
+          }))
+          return
+        }
         if (handledRunEventIds.has(event.eventId)) return
         // Live-only filter (Agent-Pool §7.4): after a snapshot is applied, ignore
         // overlapping live deliveries. Snapshot events themselves must still apply.
@@ -5209,6 +5279,13 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         refreshRunDecisionsIfDue()
         if (event.type === 'task_delegated') {
           ensureChildSubscription(event, run.runId, run.runId)
+        }
+        if (
+          event.type === 'run_completed' ||
+          event.type === 'run_cancelled' ||
+          event.type === 'run_interrupted'
+        ) {
+          queueMicrotask(() => get().flushQueuedPromptIfIdle())
         }
       }
 
@@ -5303,6 +5380,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           childRunId,
           (childEvent) => {
             if (!isCurrentRunSubscription()) return
+            if (isStreamingDeltaEvent(childEvent)) {
+              set((current) => ({
+                messages: applyStreamingDeltaToMessages(current.messages, childEvent),
+              }))
+              return
+            }
             set((current) => {
               const trace = current.delegatedRunTraces[childRunId]
               if (!trace || trace.events.some((item) => item.eventId === childEvent.eventId)) {
@@ -6379,8 +6462,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         ],
       }))
       const disposable = client.streamAgentRun(run.runId, (event) => {
+        if (isStreamingDeltaEvent(event)) {
+          set((current) => ({
+            messages: applyStreamingDeltaToMessages(current.messages, event),
+          }))
+          return
+        }
         handleRunEvent(event, set, get)
         scheduleChatSessionPersist()
+        if (
+          event.type === 'run_completed' ||
+          event.type === 'run_cancelled' ||
+          event.type === 'run_interrupted'
+        ) {
+          queueMicrotask(() => get().flushQueuedPromptIfIdle())
+        }
       })
       set({ runDisposable: disposable })
     } catch (error) {
@@ -7050,8 +7146,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           get().activeRunId !== run.runId ||
           get().project?.projectId !== project.projectId
         ) return
+        if (isStreamingDeltaEvent(event)) {
+          set((current) => ({
+            messages: applyStreamingDeltaToMessages(current.messages, event),
+          }))
+          return
+        }
         handleRunEvent(event, set, get)
         scheduleChatSessionPersist()
+        if (
+          event.type === 'run_completed' ||
+          event.type === 'run_cancelled' ||
+          event.type === 'run_interrupted'
+        ) {
+          queueMicrotask(() => get().flushQueuedPromptIfIdle())
+        }
       })
       set({ runDisposable: disposable })
     } catch (err) {

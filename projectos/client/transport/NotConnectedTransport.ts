@@ -19,6 +19,7 @@ import type {
 import type { VerificationRunResult } from "../../contracts/exec-command.js";
 import type { VerificationCommandApprovalStatus } from "../../contracts/verification-command-approval.js";
 import type { AgentRunEvent, AgentTransientTrace } from "../../contracts/events.js";
+import type { StreamingDeltaEvent } from "../../contracts/run-state.js";
 import type { ProjectGraph, StructureScanOptions } from "../../contracts/graph.js";
 import type {
   StructureScanProgress,
@@ -1045,7 +1046,7 @@ export class NotConnectedTransport implements ProjectOSApi {
 
   streamAgentRun(
     _runId: string,
-    _cb: (event: AgentRunEvent) => void,
+    _cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,
     _transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable {
     transportNotConnected();

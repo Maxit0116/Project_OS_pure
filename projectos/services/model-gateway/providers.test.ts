@@ -9,7 +9,9 @@ import {
   anthropicThinkingBudget,
   apiKeyRequired,
   buildAnthropicMessagesBody,
+  buildAnthropicMessagesStreamBody,
   buildOpenAiChatBody,
+  buildOpenAiChatStreamBody,
   createProviderAdapter,
   extractOpenAiMessageParts,
   isDeepSeekEndpoint,
@@ -385,6 +387,37 @@ describe("thinking depth body mapping", () => {
       type: "enabled",
       budget_tokens: anthropicThinkingBudget("low"),
     });
+  });
+
+  it("marks stable Anthropic system prompts with ephemeral cache_control", () => {
+    const body = buildAnthropicMessagesBody(anthropicProfile, {
+      systemPrompt: "You are a careful coding agent.",
+      userPrompt: "hello",
+    });
+    expect(body.system).toEqual([
+      {
+        type: "text",
+        text: "You are a careful coding agent.",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    const streamBody = buildAnthropicMessagesStreamBody(anthropicProfile, {
+      systemPrompt: "You are a careful coding agent.",
+      userPrompt: "hello",
+    });
+    expect(streamBody.stream).toBe(true);
+    expect(streamBody.system).toEqual(body.system);
+  });
+
+  it("enables OpenAI stream with include_usage (prefix caching stays automatic)", () => {
+    const body = buildOpenAiChatStreamBody(openAiProfile, {
+      systemPrompt: "stable prefix",
+      userPrompt: "hello",
+    });
+    expect(body.stream).toBe(true);
+    expect(body.stream_options).toEqual({ include_usage: true });
+    const messages = body.messages as Array<{ role: string; content: string }>;
+    expect(messages[0]).toEqual({ role: "system", content: "stable prefix" });
   });
 
   it("omits reasoning_effort for non-reasoning OpenAI models", () => {

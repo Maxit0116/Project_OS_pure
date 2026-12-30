@@ -420,3 +420,81 @@
   justify-content: space-between;
   gap: 8px;
 }
+
+.queuedPrompts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--tech-border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--tech-bg-elevated);
+}
+
+.queuedPromptsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.queuedPromptsTitle {
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-secondary);
+}
+
+.queuedPromptsClear {
+  border: 0;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  padding: 0;
+}
+
+.queuedPromptsClear:hover {
+  color: var(--tech-text-primary);
+}
+
+.queuedPromptList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.queuedPromptItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.queuedPromptText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-primary);
+}
+
+.queuedPromptRemove {
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.queuedPromptRemove:hover {
+  color: var(--tech-text-primary);
+}

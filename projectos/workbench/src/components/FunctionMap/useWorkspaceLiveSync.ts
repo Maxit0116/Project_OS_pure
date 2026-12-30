@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { isStreamingDeltaEvent } from '@contracts/index'
 import {
   buildWorktreeOverlay,
   rebuildExecutionOverlay,
@@ -94,6 +95,8 @@ export function useWorkspaceLiveSync(): void {
             ) {
               const disposable = client.streamAgentRun(runId, (event) => {
                 if (cancelled) return
+                // Token deltas are chat UI only — Live Graph overlays need durable run events.
+                if (isStreamingDeltaEvent(event)) return
                 useWorkbenchStore
                   .getState()
                   .applyBackgroundRunEventToLiveGraph(runId, event)

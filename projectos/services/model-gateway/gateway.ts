@@ -20,6 +20,7 @@ import {
   type ProviderCompleteInput,
   type ProviderImagePart,
   type ProviderMessage,
+  type ProviderStreamCompleteInput,
 } from "./providers.js";
 import type { OutboundBudgetGate } from "./outbound-budget.js";
 import {
@@ -37,12 +38,22 @@ export interface ModelGatewaySettledEvent {
   usageStatus: "reported" | "missing";
   inputTokens: number;
   outputTokens: number;
+  /** Anthropic prompt-cache telemetry when reported by the provider. */
+  cacheReadInputTokens?: number;
+  cacheCreationInputTokens?: number;
   provider?: string;
   model?: string;
   /** Safe kind label from the request (never prompts/secrets/paths). */
   requestKind?: string;
   /** Present when an opt-in outbound budget reservation was consumed for this call. */
   reservationId?: string;
+}
+
+export interface ModelGatewayStreamOptions {
+  signal?: AbortSignal;
+  maxTotalDurationMs?: number;
+  /** Fired for each text / reasoning / usage / finish delta from the provider. */
+  onDelta?: import("./streaming.js").ProviderStreamHandler;
 }
 
 export interface ModelGatewayOptions {
@@ -219,6 +230,12 @@ export class ModelGateway {
       usageStatus: usageReported ? "reported" : "missing",
       inputTokens,
       outputTokens,
+      ...(result.cacheReadInputTokens !== undefined
+        ? { cacheReadInputTokens: result.cacheReadInputTokens }
+        : {}),
+      ...(result.cacheCreationInputTokens !== undefined
+        ? { cacheCreationInputTokens: result.cacheCreationInputTokens }
+        : {}),
       provider: modelProfileLabel(profile),
       model: profile.model,
       requestKind: request.requestKind,
@@ -245,7 +262,153 @@ export class ModelGateway {
       ...(structuredCall ? { toolName: structuredCall.name } : {}),
       ...(reasoning ? { reasoning } : {}),
       ...(result.finishReason ? { finishReason: result.finishReason } : {}),
-      usage: { inputTokens, outputTokens },
+      usage: {
+        inputTokens,
+        outputTokens,
+        ...(result.cacheReadInputTokens !== undefined
+          ? { cacheReadInputTokens: result.cacheReadInputTokens }
+          : {}),
+        ...(result.cacheCreationInputTokens !== undefined
+          ? { cacheCreationInputTokens: result.cacheCreationInputTokens }
+          : {}),
+      },
+      usageStatus: usageReported ? "reported" : "missing",
+      latencyMs: Date.now() - started,
+    };
+  }
+
+  /**
+   * Token-level streaming complete. Falls back to non-streaming `complete()` when
+   * the adapter has no `completeStream` (should not happen for built-in providers).
+   */
+  async completeStream(
+    profile: ModelProfile,
+    request: ModelGatewayRequest,
+    options?: ModelGatewayStreamOptions,
+  ): Promise<ModelGatewayResponse> {
+    const started = Date.now();
+    const resolved = resolveProfileForGateway(profile);
+    const adapter = createProviderAdapter(resolved.apiFormat);
+    const apiKey = await resolveApiKey(this.secretStore, resolved);
+    if (!apiKey && apiKeyRequired(resolved.apiFormat)) {
+      throw new ProjectOSError(
+        "model_connection_failed",
+        `Model profile '${profile.id}' is missing an API key`,
+      );
+    }
+
+    if (options?.signal?.aborted) {
+      const requestId = newModelRequestId();
+      throw new ProjectOSError(
+        "operation_cancelled",
+        "Model request cancelled",
+        { details: { requestId } },
+      );
+    }
+
+    const requestId = newModelRequestId();
+    throwIfCallerBudgetSpent(requestId, started, options?.maxTotalDurationMs);
+    const deadline = budgetAbortSignal(options?.signal, options?.maxTotalDurationMs, started);
+    const input: ProviderStreamCompleteInput = {
+      ...this.buildProviderInput(request),
+      ...(deadline.signal ? { signal: deadline.signal } : {}),
+      ...this.outboundBudgetFields(profile, request),
+      ...(options?.onDelta ? { onDelta: options.onDelta } : {}),
+    };
+
+    const runStream =
+      typeof adapter.completeStream === "function"
+        ? adapter.completeStream.bind(adapter)
+        : adapter.complete.bind(adapter);
+
+    let result;
+    try {
+      result = await runStream(resolved, apiKey, input);
+    } catch (error) {
+      const cancelled = Boolean(options?.signal?.aborted);
+      this.settle({
+        requestId,
+        status: cancelled ? "cancelled" : "failed",
+        usageStatus: "missing",
+        inputTokens: 0,
+        outputTokens: 0,
+        provider: modelProfileLabel(profile),
+        model: profile.model,
+        requestKind: request.requestKind,
+      });
+      if (cancelled) {
+        throw new ProjectOSError(
+          "operation_cancelled",
+          "Model request cancelled",
+          { cause: error, details: { requestId } },
+        );
+      }
+      throwIfCallerBudgetSpent(requestId, started, options?.maxTotalDurationMs);
+      throw attachModelRequestId(requestId, error);
+    } finally {
+      deadline.stop();
+    }
+
+    const structuredCall = request.structured ? result.toolCalls?.[0] : undefined;
+    const output = redactText(
+      structuredCall ? structuredCall.arguments : result.output,
+      request.redactionPolicy,
+    );
+    const reasoning = result.reasoning
+      ? redactText(result.reasoning, request.redactionPolicy)
+      : undefined;
+    const usageReported = result.usageReported !== false;
+    const inputTokens = usageReported ? result.inputTokens : 0;
+    const outputTokens = usageReported ? result.outputTokens : 0;
+
+    this.settle({
+      requestId,
+      status: "ok",
+      usageStatus: usageReported ? "reported" : "missing",
+      inputTokens,
+      outputTokens,
+      ...(result.cacheReadInputTokens !== undefined
+        ? { cacheReadInputTokens: result.cacheReadInputTokens }
+        : {}),
+      ...(result.cacheCreationInputTokens !== undefined
+        ? { cacheCreationInputTokens: result.cacheCreationInputTokens }
+        : {}),
+      provider: modelProfileLabel(profile),
+      model: profile.model,
+      requestKind: request.requestKind,
+      ...(result.outboundReservationId
+        ? { reservationId: result.outboundReservationId }
+        : {}),
+    });
+    if (
+      usageReported &&
+      this.outboundBudget &&
+      result.outboundReservationId
+    ) {
+      this.outboundBudget.annotateReservationUsage(result.outboundReservationId, {
+        inputTokens,
+        outputTokens,
+      });
+    }
+
+    return {
+      requestId,
+      provider: modelProfileLabel(profile),
+      model: profile.model,
+      output,
+      ...(structuredCall ? { toolName: structuredCall.name } : {}),
+      ...(reasoning ? { reasoning } : {}),
+      ...(result.finishReason ? { finishReason: result.finishReason } : {}),
+      usage: {
+        inputTokens,
+        outputTokens,
+        ...(result.cacheReadInputTokens !== undefined
+          ? { cacheReadInputTokens: result.cacheReadInputTokens }
+          : {}),
+        ...(result.cacheCreationInputTokens !== undefined
+          ? { cacheCreationInputTokens: result.cacheCreationInputTokens }
+          : {}),
+      },
       usageStatus: usageReported ? "reported" : "missing",
       latencyMs: Date.now() - started,
     };

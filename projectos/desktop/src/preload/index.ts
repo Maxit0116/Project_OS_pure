@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentRunEvent, AgentTransientTrace } from '../../../contracts/events.js'
+import type { StreamingDeltaEvent } from '../../../contracts/run-state.js'
 import type { StructureScanProgressEvent } from '../../../contracts/structure-scan-progress.js'
 import type { Disposable } from '../../../contracts/api.js'
 import type {
@@ -14,7 +15,8 @@ import type { VerificationCommandApprovalStatus } from '../../../contracts/verif
 import type { ProjectDescription } from '../../../contracts/project-description.js'
 import type { AppMenuState } from '../../../contracts/app-menu.js'
 import type { KeepAwakeMode, KeepAwakeStatus } from '../../../contracts/keep-awake.js'
-type RunEventListener = (runId: string, event: AgentRunEvent) => void
+type ProjectOSRunStreamEvent = AgentRunEvent | StreamingDeltaEvent
+type RunEventListener = (runId: string, event: ProjectOSRunStreamEvent) => void
 type KeepAwakeStatusListener = (status: KeepAwakeStatus) => void
 type AutoUpdateStatus =
   | 'idle'
@@ -75,7 +77,7 @@ const diffReadyActivatedListeners = new Set<DiffReadyActivatedListener>()
 const keepAwakeStatusListeners = new Set<KeepAwakeStatusListener>()
 const autoUpdateStatusListeners = new Set<AutoUpdateStatusListener>()
 const trackpadContactListeners = new Set<TrackpadContactListener>()
-ipcRenderer.on('projectos:runEvent', (_event, runId: string, agentEvent: AgentRunEvent) => {
+ipcRenderer.on('projectos:runEvent', (_event, runId: string, agentEvent: ProjectOSRunStreamEvent) => {
   for (const listener of runEventListeners) {
     listener(runId, agentEvent)
   }

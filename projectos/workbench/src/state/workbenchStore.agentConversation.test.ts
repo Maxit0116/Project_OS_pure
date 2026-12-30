@@ -38,6 +38,8 @@ afterEach(() => {
     pendingRefinement: null,
     refinementConfirmed: false,
     refineLoading: false,
+    flowStatus: 'idle',
+    queuedPrompts: [],
     composerDraft: emptyComposerDraft(),
     activeRunId: null,
     decisionRootRunId: null,
@@ -58,6 +60,7 @@ afterEach(() => {
     projectDescription: null,
     projectDescriptionSaving: false,
     latestAskTrace: null,
+    latestPlanTrace: null,
     agentFlowSubject: 'run',
     flowActions: [],
     flowDelegationEvents: [],
@@ -98,6 +101,9 @@ function setReadyScope(client: ProjectOSApi, mode: 'ask' | 'change' | 'plan' | '
     ...(settings ? { settings, selectedModelProfileId: 'model-1' } : {}),
     messages: [],
     locale: 'en',
+    refineLoading: false,
+    flowStatus: 'idle',
+    queuedPrompts: [],
   })
 }
 
