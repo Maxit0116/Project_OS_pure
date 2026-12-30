@@ -219,3 +219,26 @@ export {
   runExecutorMetadata,
 } from "./executor-selection.js";
 export type { ModelExecutionSnapshot } from "./executor-selection.js";
+export {
+  queryTypeScriptProject,
+  runTsQueryCli,
+  formatTsQueryUsage,
+  tsQueryHintWhenRelevant,
+  TS_QUERY_CLI_HINT,
+} from "./ts-query-cli.js";
+export type {
+  TsQueryCommand,
+  TsQueryOptions,
+  TsQueryResult,
+  TsSymbolInfo,
+  TsRefSite,
+  TsDiagnosticInfo,
+} from "./ts-query-cli.js";
+export {
+  analyzeCommandTimeout,
+  withNodeTestTimeout,
+} from "./hang-diagnostics.js";
+export type {
+  HangDiagnosticReport,
+  TestRunnerKind,
+} from "./hang-diagnostics.js";
