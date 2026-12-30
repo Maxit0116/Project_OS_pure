@@ -14,7 +14,14 @@ describe("run-state IPC validation", () => {
       "resolveRunDecision",
       "getDelegateLiveWaitSnapshot",
       "getRunCheckpoint",
+      "probeAvailableRuntimes",
+      "resolveCodingApproval",
     ]));
+    expect(() => assertProjectOsIpcArgs("probeAvailableRuntimes", ["project"])).not.toThrow();
+    expect(() => assertProjectOsIpcArgs("resolveCodingApproval", [
+      "project",
+      { runId: "run_1", approvalId: "appr_1", decision: "allow" },
+    ])).not.toThrow();
     expect(() => assertProjectOsIpcArgs("getGlobalAgentContext", ["project", "en"])).not.toThrow();
     expect(() => assertProjectOsIpcArgs("inspectAgentNode", ["project", "node", "en"])).not.toThrow();
     expect(() => assertProjectOsIpcArgs("listRunDecisions", ["project", "run"])).not.toThrow();

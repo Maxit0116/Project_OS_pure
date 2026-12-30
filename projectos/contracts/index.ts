@@ -3,6 +3,7 @@ export * from "./agent-activity.js";
 export * from "./agent-run.js";
 export * from "./executor-selection.js";
 export * from "./executor-adapter.js";
+export * from "./coding-runtime.js";
 export * from "./run-state.js";
 export * from "./delegate-live-wait.js";
 export * from "./request-intent.js";

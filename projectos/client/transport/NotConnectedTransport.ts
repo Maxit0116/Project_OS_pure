@@ -766,6 +766,17 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async probeAvailableRuntimes(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async resolveCodingApproval(
+    _projectId: string,
+    _input: import("../../contracts/coding-runtime.js").ResolveCodingApprovalRequest,
+  ) {
+    return transportNotConnected();
+  }
+
   async getComposerMentions(_projectId: string, _query: string) {
     return transportNotConnected();
   }
