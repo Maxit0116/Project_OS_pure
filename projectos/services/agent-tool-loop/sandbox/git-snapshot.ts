@@ -12,9 +12,9 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  lstatSync,
   readdirSync,
   rmSync,
-  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -180,15 +180,16 @@ function walkWorktreeFiles(root: string): string[] {
       const abs = join(absDir, entry.name);
       let stats;
       try {
-        stats = statSync(abs);
+        stats = lstatSync(abs);
       } catch {
         continue;
       }
+      if (stats.isSymbolicLink()) continue;
       if (stats.isDirectory()) {
         visit(abs);
         continue;
       }
-      if (stats.isFile() || stats.isSymbolicLink()) {
+      if (stats.isFile()) {
         out.push(relative(root, abs).replace(/\\/gu, "/"));
       }
     }
@@ -197,7 +198,7 @@ function walkWorktreeFiles(root: string): string[] {
   return out.sort();
 }
 
-function withTempIndex<T>(root: string, fn: (indexFile: string) => T): T {
+function withTempIndex<T>(fn: (indexFile: string) => T): T {
   const dir = mkdtempSync(join(tmpdir(), "atl-snap-idx-"));
   const indexFile = join(dir, "index");
   try {
@@ -233,7 +234,7 @@ export function captureGitSnapshot(
   const message =
     options.message ?? `agent-tool-loop snapshot ${id}`;
 
-  const commitSha = withTempIndex(root, (indexFile) => {
+  const commitSha = withTempIndex((indexFile) => {
     const env = { GIT_INDEX_FILE: indexFile };
     if (headAtCapture !== "UNBORN") {
       runGit(root, ["read-tree", "HEAD"], env);
@@ -315,7 +316,7 @@ export function diffSinceSnapshot(
   const root = ensureGitRepo(workspaceRoot);
   const snapshot = getGitSnapshot(root, snapshotId);
 
-  const currentSha = withTempIndex(root, (indexFile) => {
+  const currentSha = withTempIndex((indexFile) => {
     const env = { GIT_INDEX_FILE: indexFile };
     if (snapshot.headAtCapture !== "UNBORN" && gitOk(root, ["rev-parse", "--verify", "HEAD"])) {
       runGit(root, ["read-tree", "HEAD"], env);
@@ -399,7 +400,7 @@ export function rollbackToSnapshot(
   const restoredFiles: string[] = [];
   const removedFiles: string[] = [];
 
-  withTempIndex(root, (indexFile) => {
+  withTempIndex((indexFile) => {
     const env = { GIT_INDEX_FILE: indexFile };
     runGit(root, ["read-tree", snapshot.commitSha], env);
     // Force-write every blob from the shadow tree into the worktree only.

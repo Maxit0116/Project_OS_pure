@@ -185,11 +185,7 @@ function isPathLike(arg: string): boolean {
   );
 }
 
-function resolveArgPath(
-  workspaceRoot: string,
-  cwd: string,
-  arg: string,
-): string {
+function resolveArgPath(cwd: string, arg: string): string {
   if (isAbsolute(arg) || /^[A-Za-z]:[\\/]/u.test(arg)) {
     return normalize(arg);
   }
@@ -242,7 +238,7 @@ function anyPathEscapes(
       : resolve(workspaceRoot, cwd)
     : workspaceRoot;
   for (const arg of collectPathArgs(args)) {
-    const abs = resolveArgPath(workspaceRoot, base, arg);
+    const abs = resolveArgPath(base, arg);
     if (pathEscapesWorkspace(workspaceRoot, abs)) {
       return arg;
     }
@@ -251,7 +247,7 @@ function anyPathEscapes(
   for (const arg of args) {
     if (!arg || arg.startsWith("-")) continue;
     if (arg.split(/[\\/]/u).includes("..")) {
-      const abs = resolveArgPath(workspaceRoot, base, arg);
+      const abs = resolveArgPath(base, arg);
       if (pathEscapesWorkspace(workspaceRoot, abs)) return arg;
     }
   }

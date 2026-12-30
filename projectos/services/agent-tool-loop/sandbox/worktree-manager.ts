@@ -483,11 +483,17 @@ export function mergeWorktreeBack(
     runGit(root, ["checkout", sandboxTip, "--", ...mergedFiles]);
   }
 
-  const { conflictFiles: _conflictFiles, ...rest } = record;
   const merged: WorktreeSandbox = {
-    ...rest,
+    id: record.id,
+    branch: record.branch,
+    path: record.path,
+    relativePath: record.relativePath,
+    ownedPaths: record.ownedPaths,
+    baseCommit: record.baseCommit,
+    createdAt: record.createdAt,
     status: "merged",
     mergedAt: new Date().toISOString(),
+    ...(record.removedAt ? { removedAt: record.removedAt } : {}),
   };
   saveManifest(root, {
     version: "0.1.0",
