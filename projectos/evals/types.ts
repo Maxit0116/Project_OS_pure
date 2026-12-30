@@ -9,7 +9,18 @@ export type EvalCategory =
   | "refactor"
   | "self_heal"
   | "multi_turn"
-  | "tool_use";
+  | "tool_use"
+  /** Long-horizon multi-file endurance (AG-13). */
+  | "endurance"
+  /** Crash / checkpoint resume fault-injection (AG-13). */
+  | "fault_injection"
+  /** Stuck-loop / hung-subprocess adversarial (AG-13). */
+  | "adversarial"
+  /** Parallel worktree isolation + rollback stress (AG-13). */
+  | "worktree_stress";
+
+/** Coding-task suite membership. Stress harness scenarios use `--suite stress`. */
+export type EvalTaskSuite = "core" | "endurance";
 
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
@@ -61,6 +72,11 @@ export interface EvalTaskDefinition {
   id: string;
   name: string;
   category: EvalCategory;
+  /**
+   * Suite membership for CLI `--suite` filtering.
+   * Defaults to `["core"]` when omitted (keeps CI on the fast 22-task set).
+   */
+  suites?: readonly EvalTaskSuite[];
   /** Primary user prompt for turn 1. */
   prompt: string;
   /** Additional prompts for multi-turn tasks (applied after turn 1). */

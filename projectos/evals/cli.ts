@@ -4,6 +4,9 @@
  *
  *   npx tsx evals/cli.ts
  *   npx tsx evals/cli.ts --runner tool-loop
+ *   npx tsx evals/cli.ts --suite endurance
+ *   npx tsx evals/cli.ts --suite stress
+ *   npx tsx evals/cli.ts --suite all --runner mock
  *   npx tsx evals/cli.ts --runner claude-code --task bugfix-typo-constant
  *   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-out
  *   npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
@@ -28,6 +31,16 @@ import {
   normalizeRunnerAlias,
   type EvalRunnerAlias,
 } from "./runners/index.js";
+import {
+  DEFAULT_EVAL_SUITE,
+  EVAL_SUITE_IDS,
+  filterCodingTasksBySuite,
+  normalizeSuiteId,
+  suiteIncludesCodingTasks,
+  suiteIncludesStress,
+  type EvalSuiteId,
+} from "./suites.js";
+import { runStressSuite } from "./stress/index.js";
 import type {
   EvalReport,
   FailureTaxonomy,
@@ -40,6 +53,7 @@ function parseArgs(argv: string[]): {
   taskIds: string[] | null;
   runners: EvalRunnerAlias[];
   compare: boolean;
+  suite: EvalSuiteId;
   gate: boolean;
   gateBaselinePath: string | null;
   thresholds: RegressionGateThresholds;
@@ -50,6 +64,7 @@ function parseArgs(argv: string[]): {
   const taskIds: string[] = [];
   const runners: EvalRunnerAlias[] = [];
   let compare = false;
+  let suite: EvalSuiteId = DEFAULT_EVAL_SUITE;
   let gate = false;
   let gateBaselinePath: string | null = null;
   const thresholds: RegressionGateThresholds = {};
@@ -77,6 +92,10 @@ function parseArgs(argv: string[]): {
       const next = argv[++i];
       if (!next) throw new Error("--runner requires an id");
       runners.push(normalizeRunnerAlias(next));
+    } else if (arg === "--suite") {
+      const next = argv[++i];
+      if (!next) throw new Error("--suite requires an id");
+      suite = normalizeSuiteId(next);
     } else if (arg === "--compare") {
       compare = true;
       const next = argv[i + 1];
@@ -168,6 +187,7 @@ function parseArgs(argv: string[]): {
     taskIds: taskIds.length > 0 ? taskIds : null,
     runners: dedupeRunners(runners),
     compare: compare || runners.length > 1 || Boolean(gateBaselinePath),
+    suite,
     gate: gate || Boolean(gateBaselinePath),
     gateBaselinePath,
     thresholds,
@@ -193,7 +213,9 @@ function printHelp(): void {
 
 Options:
   --out DIR              Output directory (default: ./eval-output)
-  --task ID              Run a single task (repeatable)
+  --task ID              Run a single coding task (repeatable)
+  --suite NAME           core|endurance|stress|all
+                         (default: core — keeps CI fast)
   --runner NAME          mock|tool-loop|claude-code|codex
                          (also: mock-reference, path-a-tool-loop,
                           path-b-claude-code, path-b-codex)
@@ -217,11 +239,14 @@ Options:
 
 Examples:
   npx tsx evals/cli.ts --runner mock
-  npx tsx evals/cli.ts --runner tool-loop --out /tmp/eval-a
+  npx tsx evals/cli.ts --suite endurance --runner tool-loop
+  npx tsx evals/cli.ts --suite stress
+  npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
   npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
   npx tsx evals/cli.ts --runner tool-loop --gate-baseline ./baselines/mock.json --gate
 
+Available suites: ${EVAL_SUITE_IDS.join(", ")}
 Available runners: ${EVAL_RUNNER_ALIASES.join(", ")}
 `);
 }
@@ -290,54 +315,92 @@ function ensureParentDir(path: string): void {
   mkdirSync(dirname(path), { recursive: true });
 }
 
+function resolveCodingTasks(args: {
+  suite: EvalSuiteId;
+  taskIds: string[] | null;
+}): ReturnType<typeof filterCodingTasksBySuite> {
+  if (args.taskIds !== null) {
+    return args.taskIds.map((id) => getEvalTask(id));
+  }
+  if (!suiteIncludesCodingTasks(args.suite)) {
+    return [];
+  }
+  return filterCodingTasksBySuite(args.suite, EVAL_TASKS);
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  const tasks =
-    args.taskIds === null
-      ? [...EVAL_TASKS]
-      : args.taskIds.map((id) => getEvalTask(id));
+  const codingTasks = resolveCodingTasks(args);
 
   mkdirSync(args.outDir, { recursive: true });
   const reports: EvalReport[] = [];
   const thresholdOpts =
     Object.keys(args.thresholds).length > 0 ? args.thresholds : undefined;
 
-  for (const alias of args.runners) {
-    const runner = createEvalRunnerByAlias(alias);
-    const runnerOut = join(
+  // Stress harness is runner-agnostic (deterministic V3/V4 module scenarios).
+  if (suiteIncludesStress(args.suite) && args.taskIds === null) {
+    const stressOut = join(
       args.outDir,
-      args.runners.length > 1 ? runner.id : ".",
+      args.runners.length > 1 || suiteIncludesCodingTasks(args.suite)
+        ? "stress-harness"
+        : ".",
     );
-    mkdirSync(runnerOut, { recursive: true });
-    const { report } = await runEvalSuite({ runner, tasks });
+    mkdirSync(stressOut, { recursive: true });
+    const { report } = await runStressSuite({ runnerId: "stress-harness" });
     reports.push(report);
-    const { jsonPath, mdPath } = writeReports(
-      args.runners.length > 1 ? runnerOut : args.outDir,
-      report,
-    );
-    console.log(`\n=== ${report.runnerId} ===`);
+    const { jsonPath, mdPath } = writeReports(stressOut, report);
+    console.log(`\n=== ${report.runnerId} (suite=${args.suite}) ===`);
     printScorecard(report);
     console.log(`Wrote ${jsonPath}`);
     console.log(`Wrote ${mdPath}`);
     if (report.failed > 0 && !args.compare && !args.gate) process.exitCode = 1;
   }
 
+  if (codingTasks.length > 0) {
+    for (const alias of args.runners) {
+      const runner = createEvalRunnerByAlias(alias);
+      const runnerOut = join(
+        args.outDir,
+        args.runners.length > 1 || suiteIncludesStress(args.suite)
+          ? runner.id
+          : ".",
+      );
+      mkdirSync(runnerOut, { recursive: true });
+      const { report } = await runEvalSuite({ runner, tasks: codingTasks });
+      reports.push(report);
+      const { jsonPath, mdPath } = writeReports(runnerOut, report);
+      console.log(
+        `\n=== ${report.runnerId} (suite=${args.suite}, tasks=${codingTasks.length}) ===`,
+      );
+      printScorecard(report);
+      console.log(`Wrote ${jsonPath}`);
+      console.log(`Wrote ${mdPath}`);
+      if (report.failed > 0 && !args.compare && !args.gate) process.exitCode = 1;
+    }
+  } else if (!suiteIncludesStress(args.suite)) {
+    throw new Error(
+      `No coding tasks selected for suite "${args.suite}". ` +
+        `Use --suite core|endurance|all or --task <id>.`,
+    );
+  }
+
+  const codingReports = reports.filter((r) => r.runnerId !== "stress-harness");
   let comparisons: ReportComparison[] = [];
   let pairs: Array<{ baseline: EvalReport; candidate: EvalReport }> = [];
 
   if (args.gateBaselinePath) {
     const baseline = loadBaselineReport(args.gateBaselinePath);
-    for (const candidate of reports) {
+    for (const candidate of codingReports) {
       const comparison = compareReports(baseline, candidate, thresholdOpts);
       comparisons.push(comparison);
       pairs.push({ baseline, candidate });
     }
-  } else if (args.compare && reports.length >= 2) {
-    const baseline = reports[0]!;
-    comparisons = reports.slice(1).map((candidate) =>
+  } else if (args.compare && codingReports.length >= 2) {
+    const baseline = codingReports[0]!;
+    comparisons = codingReports.slice(1).map((candidate) =>
       compareReports(baseline, candidate, thresholdOpts),
     );
-    pairs = reports.slice(1).map((candidate) => ({ baseline, candidate }));
+    pairs = codingReports.slice(1).map((candidate) => ({ baseline, candidate }));
   }
 
   if (comparisons.length > 0) {
@@ -400,7 +463,7 @@ async function main(): Promise<void> {
     }
   } else {
     // Single-runner explicit report paths.
-    const report = reports[0];
+    const report = codingReports[0] ?? reports[0];
     if (report && args.reportMd !== null) {
       const mdTarget =
         args.reportMd === true
