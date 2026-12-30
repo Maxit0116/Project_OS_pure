@@ -9,9 +9,11 @@ export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
   "glob_files",
   "grep_search",
   "edit_patch",
+  "edit_file_patch",
   "run_shell",
   "codegraph_query",
   "lsp_diagnostics",
+  "run_diagnostics",
 ] as const;
 
 export type AgentToolLoopBuiltinName = (typeof AGENT_TOOL_LOOP_BUILTIN_NAMES)[number];
