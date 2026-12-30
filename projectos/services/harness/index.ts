@@ -164,6 +164,26 @@ export {
   removeAgentWorktree,
 } from "./worktree.js";
 export {
+  BestOfNWorktreeRunner,
+  buildPriorFailureBrief,
+  countDiffLinePenalty,
+  createBestOfNWorktreeRunner,
+  createIsolatedAttemptWorkspace,
+  formatPriorFailureBriefForPrompt,
+  isGitRepository,
+  promoteCandidateToTarget,
+  removeIsolatedAttemptWorkspace,
+  scoreBestOfNCandidate,
+} from "./best-of-n-worktree-runner.js";
+export type {
+  BestOfNAttemptContext,
+  BestOfNCandidateSummary,
+  BestOfNMode,
+  BestOfNResult,
+  BestOfNWorktreeRunnerOptions,
+  PriorFailureBrief,
+} from "./best-of-n-worktree-runner.js";
+export {
   CLAUDE_CODE_COMMAND,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_COMMAND,

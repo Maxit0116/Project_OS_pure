@@ -585,6 +585,109 @@ describe("createDeepSeekEvalRunner", () => {
     }
   });
 
+  it("wraps tasks in BestOfNWorktreeRunner when bestOfN >= 2", async () => {
+    const { BestOfNWorktreeRunner } = await import(
+      "../../services/harness/best-of-n-worktree-runner.js"
+    );
+    const bonSpy = vi
+      .spyOn(BestOfNWorktreeRunner.prototype, "run")
+      .mockResolvedValue({
+        winnerIndex: 0,
+        attemptsRun: 1,
+        escalated: false,
+        promoted: true,
+        candidates: [
+          {
+            attempt: 1,
+            passed: true,
+            tscClean: true,
+            score: 1210,
+            durationMs: 12,
+            summary: "PASSED files=0 12ms",
+          },
+        ],
+      });
+    const loopSpy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options: AgentToolLoopOptions) =>
+        stubLoopResult(options, {
+          status: "completed",
+          stopReason: "completed",
+        }),
+      );
+
+    try {
+      const task = getEvalTask("bugfix-typo-constant");
+      const { workspaceDir, dispose } = materializeFixture(
+        task.fixtureId ?? task.id,
+      );
+      disposers.push(dispose);
+      const runner = createDeepSeekEvalRunner({
+        bestOfN: 2,
+        bestOfNMode: "conditional",
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+      const trace = await runner.runTask({ task, workspaceDir });
+      expect(bonSpy).toHaveBeenCalledTimes(1);
+      expect(bonSpy.mock.calls[0]?.[0]).toEqual(
+        expect.objectContaining({
+          targetWorkspace: workspaceDir,
+          maxAttempts: 2,
+          mode: "conditional",
+        }),
+      );
+      expect(trace.notes).toMatch(/best-of-n=2/);
+      expect(trace.notes).toMatch(/mode=conditional/);
+      expect(trace.notes).toMatch(/promoted=true/);
+      // Inner loop runs only when BestOfN invokes runAttempt — mocked BonN
+      // short-circuits, so AgentToolLoop stays unused.
+      expect(loopSpy).not.toHaveBeenCalled();
+    } finally {
+      bonSpy.mockRestore();
+      loopSpy.mockRestore();
+    }
+  });
+
+  it("keeps single-shot path when bestOfN is 1 (default)", async () => {
+    const { BestOfNWorktreeRunner } = await import(
+      "../../services/harness/best-of-n-worktree-runner.js"
+    );
+    const bonSpy = vi.spyOn(BestOfNWorktreeRunner.prototype, "run");
+    const loopSpy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options: AgentToolLoopOptions) =>
+        stubLoopResult(options, {
+          status: "completed",
+          stopReason: "completed",
+        }),
+      );
+
+    try {
+      const task = getEvalTask("bugfix-typo-constant");
+      const { workspaceDir, dispose } = materializeFixture(
+        task.fixtureId ?? task.id,
+      );
+      disposers.push(dispose);
+      const runner = createDeepSeekEvalRunner({
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+      await runner.runTask({ task, workspaceDir });
+      expect(bonSpy).not.toHaveBeenCalled();
+      expect(loopSpy).toHaveBeenCalled();
+    } finally {
+      bonSpy.mockRestore();
+      loopSpy.mockRestore();
+    }
+  });
+
   it("aborts AgentToolLoop on task timeout and preserves partial trajectory", async () => {
     let observedSignal: AbortSignal | undefined;
     const runner = {
