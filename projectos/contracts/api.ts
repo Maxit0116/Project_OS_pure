@@ -16,6 +16,11 @@ import type { ContextPayload, CurrentWorkState } from "./context.js";
 import type { ApplyResult, GeneratedDiff, RestoreApplyResult } from "./diff.js";
 import type { VerificationRunResult } from "./exec-command.js";
 import type { VerificationCommandApprovalStatus } from "./verification-command-approval.js";
+import type {
+  CodingRuntimeProbeSnapshot,
+  ResolveCodingApprovalRequest,
+  ResolveCodingApprovalResult,
+} from "./coding-runtime.js";
 import type { AgentRunEvent, AgentTransientTrace } from "./events.js";
 import type { ProjectGraph, StructureScanOptions } from "./graph.js";
 import type {
@@ -665,6 +670,18 @@ export interface ProjectOSApi {
   generateAssetCredits?: (projectId: string) => Promise<string>;
   /** Agent runtimes registered in this build that a request may choose instead of a model profile. */
   listExecutors(projectId: string): Promise<ExecutorOption[]>;
+  /**
+   * Path C Dual-Engine: probe Claude Code / Codex / ACP / built-in tool-loop
+   * availability and return the recommended default engine id.
+   */
+  probeAvailableRuntimes(projectId: string): Promise<CodingRuntimeProbeSnapshot>;
+  /**
+   * Resolve a pending coding-engine `approval_request` for an in-flight run.
+   */
+  resolveCodingApproval(
+    projectId: string,
+    input: ResolveCodingApprovalRequest,
+  ): Promise<ResolveCodingApprovalResult>;
   getComposerMentions(
     projectId: string,
     query: string,

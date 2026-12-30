@@ -790,6 +790,19 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.listExecutors(projectId);
   }
 
+  probeAvailableRuntimes(
+    projectId: string,
+  ): Promise<import("../contracts/coding-runtime.js").CodingRuntimeProbeSnapshot> {
+    return this.transport.probeAvailableRuntimes(projectId);
+  }
+
+  resolveCodingApproval(
+    projectId: string,
+    input: import("../contracts/coding-runtime.js").ResolveCodingApprovalRequest,
+  ): Promise<import("../contracts/coding-runtime.js").ResolveCodingApprovalResult> {
+    return this.transport.resolveCodingApproval(projectId, input);
+  }
+
   getComposerMentions(
     projectId: string,
     query: string,

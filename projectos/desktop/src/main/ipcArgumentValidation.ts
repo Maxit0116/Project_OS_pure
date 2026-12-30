@@ -120,6 +120,8 @@ const PROJECTOS_IPC_SIGNATURES = {
   clearAssetCache: ['string'],
   generateAssetCredits: ['string'],
   listExecutors: ['string'],
+  probeAvailableRuntimes: ['string'],
+  resolveCodingApproval: ['string', 'record'],
   getComposerMentions: ['string', 'string'],
   getSkill: ['string', 'string'],
   listAgentWorktrees: ['string'],
