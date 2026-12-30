@@ -9,17 +9,32 @@ export type EvalCategory =
   | "refactor"
   | "self_heal"
   | "multi_turn"
-  | "tool_use";
+  | "tool_use"
+  /** Long-horizon multi-file endurance (AG-13). */
+  | "endurance"
+  /** Crash / checkpoint resume fault-injection (AG-13). */
+  | "fault_injection"
+  /** Stuck-loop / hung-subprocess adversarial (AG-13). */
+  | "adversarial"
+  /** Parallel worktree isolation + rollback stress (AG-13). */
+  | "worktree_stress";
 
+/** Coding-task suite membership. Stress harness scenarios use `--suite stress`. */
+export type EvalTaskSuite = "core" | "endurance";
+
+/**
+ * V4 / AG-14 trajectory failure taxonomy buckets.
+ * Deterministic classifier + grader share this vocabulary.
+ */
 export type FailureTaxonomy =
-  | "patch_mismatch"
-  | "context_missing"
-  | "typecheck_failed"
-  | "test_failed"
-  | "tool_error_loop"
-  | "timeout"
-  | "scope_violation"
-  | "other";
+  | "context_overflow"
+  | "edit_mismatch"
+  | "stuck_loop"
+  | "test_regression"
+  | "permission_denied"
+  | "timeout_or_hang"
+  | "incomplete_plan"
+  | "unknown";
 
 export interface EvalFileAssertion {
   /** Workspace-relative path. */
@@ -49,7 +64,7 @@ export interface EvalGradingSpec {
   requiredTools?: readonly string[];
   forbiddenTools?: readonly string[];
   maxTurns?: number;
-  /** Consecutive tool failures before classifying tool_error_loop. */
+  /** Consecutive tool failures before classifying stuck_loop. */
   maxConsecutiveToolErrors?: number;
 }
 
@@ -57,6 +72,11 @@ export interface EvalTaskDefinition {
   id: string;
   name: string;
   category: EvalCategory;
+  /**
+   * Suite membership for CLI `--suite` filtering.
+   * Defaults to `["core"]` when omitted (keeps CI on the fast 22-task set).
+   */
+  suites?: readonly EvalTaskSuite[];
   /** Primary user prompt for turn 1. */
   prompt: string;
   /** Additional prompts for multi-turn tasks (applied after turn 1). */
@@ -113,6 +133,24 @@ export interface EvalRunTrace {
   telemetry?: EvalRunTelemetry;
 }
 
+/** Per-task trajectory classification produced by the AG-14 classifier. */
+export interface TrajectoryClassification {
+  primary: FailureTaxonomy;
+  /** All matched buckets, ordered by TRAJECTORY_FAILURE_PRIORITY. */
+  allBuckets: readonly FailureTaxonomy[];
+  confidence: "high" | "medium" | "low";
+  evidence: readonly string[];
+  diagnosticExcerpt: string;
+  fixHint: string;
+}
+
+export interface TrajectoryFailureDistribution {
+  totalClassified: number;
+  counts: Readonly<Record<FailureTaxonomy, number>>;
+  topBuckets: readonly { bucket: FailureTaxonomy; count: number }[];
+  fixHints: Readonly<Partial<Record<FailureTaxonomy, string>>>;
+}
+
 export interface EvalGradeResult {
   taskId: string;
   category: EvalCategory;
@@ -123,6 +161,8 @@ export interface EvalGradeResult {
   durationMs: number;
   changedPaths: readonly string[];
   telemetry?: EvalRunTelemetry;
+  /** Rich trajectory classification (null when passed). */
+  trajectoryClassification?: TrajectoryClassification | null;
 }
 
 export interface EvalTaskReport extends EvalGradeResult {
@@ -138,13 +178,20 @@ export interface EvalReportTelemetryTotals {
 }
 
 export interface EvalReport {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   generatedAt: string;
   runnerId: string;
   total: number;
   passed: number;
   failed: number;
   passAt1: number;
+  /**
+   * Pass@k for the configured k (defaults to k=1 → same as Pass@1 for
+   * single-attempt suites).
+   */
+  passAtK: number;
+  /** k used for passAtK (default 1). */
+  passAtKValue: number;
   totalTurns: number;
   totalDurationMs: number;
   avgTurns: number;
@@ -153,6 +200,44 @@ export interface EvalReport {
   tasks: readonly EvalTaskReport[];
   /** Aggregated token/cost telemetry when runners report it. */
   telemetryTotals?: EvalReportTelemetryTotals;
+  /** Suite-level trajectory failure distribution (AG-14). */
+  failureDistribution?: TrajectoryFailureDistribution;
+}
+
+/** Configurable thresholds for the AG-14 regression gate. */
+export interface RegressionGateThresholds {
+  /** Max allowed absolute Pass@1 drop (fraction, e.g. 0.05 = 5pp). Default 0. */
+  maxPassAt1Drop?: number;
+  /** Max allowed absolute Pass@k drop (fraction). Default 0. */
+  maxPassAtKDrop?: number;
+  /** Max allowed increase in average turns. Default +Infinity (disabled). */
+  maxAvgTurnsIncrease?: number;
+  /** Max candidate/baseline total-token ratio. Default +Infinity (disabled). */
+  maxTokenIncreaseRatio?: number;
+  /** Max candidate/baseline cost ratio. Default +Infinity (disabled). */
+  maxCostIncreaseRatio?: number;
+  /** Fail when any previously-passing task now fails. Default true. */
+  requireNoTaskRegressions?: boolean;
+  /**
+   * Buckets that fail the gate when they appear in the candidate but were
+   * zero in the baseline.
+   */
+  criticalBuckets?: readonly FailureTaxonomy[];
+  /** Per-bucket cap on count growth (candidate − baseline). */
+  maxNewFailuresPerBucket?: Readonly<Partial<Record<FailureTaxonomy, number>>>;
+}
+
+export interface RegressionGateResult {
+  passed: boolean;
+  reasons: readonly string[];
+  thresholds: RegressionGateThresholds;
+  passAt1Drop: number;
+  passAtKDrop: number;
+  turnCountDelta: number;
+  tokenRatio: number;
+  costRatio: number;
+  failureTaxonomyDelta: Readonly<Record<FailureTaxonomy, number>>;
+  newCriticalBuckets: readonly FailureTaxonomy[];
 }
 
 export interface ReportComparison {
@@ -161,14 +246,19 @@ export interface ReportComparison {
   baselinePassAt1: number;
   candidatePassAt1: number;
   passAt1Delta: number;
+  baselinePassAtK: number;
+  candidatePassAtK: number;
+  passAtKDelta: number;
   regressions: readonly string[];
   improvements: readonly string[];
   turnCountDelta: number;
   durationDeltaMs: number;
   topFailureTaxonomy: readonly { taxonomy: FailureTaxonomy; count: number }[];
-  /** True when candidate has zero regressions vs baseline. */
+  failureTaxonomyDelta: Readonly<Record<FailureTaxonomy, number>>;
+  /** True when candidate satisfies the applied regression-gate thresholds. */
   gatePass: boolean;
   gateReasons: readonly string[];
+  gate?: RegressionGateResult;
 }
 
 export interface EvalAgentRunner {

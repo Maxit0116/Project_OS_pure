@@ -22,8 +22,13 @@ import {
   runAgentToolLoop,
   type AgentToolDefinition,
   type AgentToolLoopBudget,
+  type AgentToolLoopCheckpointOptions,
+  type AgentToolLoopCommandSandboxOptions,
   type AgentToolLoopEvent,
+  type AgentToolLoopGitSnapshotOptions,
   type AgentToolLoopModel,
+  type AgentToolLoopStuckLoopOptions,
+  type AgentToolLoopSubprocessWatchdogOptions,
   type PatchHunk,
 } from "../agent-tool-loop/index.js";
 import type { ProviderStreamDelta } from "../model-gateway/streaming.js";
@@ -41,6 +46,33 @@ export interface AgentToolLoopExecutorResolveModelInput {
   task: ExecutorTask;
   signal: AbortSignal;
   onDelta?: (delta: ProviderStreamDelta) => void;
+}
+
+export interface AgentToolLoopExecutorDurabilityOptions {
+  /**
+   * When true (default), arm AG-07 checkpoint journal for the run and resume
+   * from an existing verified checkpoint when one is present.
+   */
+  checkpoint?: boolean | AgentToolLoopCheckpointOptions;
+  /** AG-08 stuck-loop breaker (default true for live Path A runs). */
+  stuckLoop?: boolean | AgentToolLoopStuckLoopOptions;
+  /** AG-08 hung subprocess watchdog (default true for live Path A runs). */
+  subprocessWatchdog?: boolean | AgentToolLoopSubprocessWatchdogOptions;
+  /**
+   * AG-11 command sandbox. Default `soft` strictness — non-breaking for
+   * typical eval shells while still hard-denying catastrophic argv.
+   */
+  commandSandbox?: boolean | AgentToolLoopCommandSandboxOptions;
+  /**
+   * AG-11 git snapshot guard. Default captures a pre-edit snapshot and
+   * exposes the ref on failure (no auto-rollback unless configured).
+   */
+  gitSnapshot?: boolean | AgentToolLoopGitSnapshotOptions;
+  /**
+   * When false, leave all durability hooks off (unit-test / oracle path).
+   * Default true so production Agent Tool Loop runs are durable.
+   */
+  enabled?: boolean;
 }
 
 export interface AgentToolLoopExecutorOptions {
@@ -66,6 +98,14 @@ export interface AgentToolLoopExecutorOptions {
   onAgentRunEvent?: (event: AgentRunEvent) => void;
   budget?: AgentToolLoopBudget;
   auditDirectory?: string;
+  /**
+   * Live durability / safety wiring (AG-07/08/09/11). Enabled by default so
+   * Path A runs checkpoint, break stuck loops, watchdog hung commands, and
+   * enforce soft command sandbox + git snapshot capture.
+   *
+   * Pass `{ enabled: false }` to keep the legacy non-durable loop (tests).
+   */
+  durability?: AgentToolLoopExecutorDurabilityOptions;
 }
 
 const FORWARDED_RUN_EVENT_TYPES = new Set<AgentRunEvent["type"]>([
@@ -107,6 +147,7 @@ export class AgentToolLoopExecutorAdapter implements NodeExecutorAdapter {
   }
 
   describe() {
+    const durabilityEnabled = this.options.durability?.enabled !== false;
     return ExecutorCapabilitiesSchema.parse({
       modes: ["change", "debug"],
       roles: ["leaf"],
@@ -114,7 +155,8 @@ export class AgentToolLoopExecutorAdapter implements NodeExecutorAdapter {
       proposalExport: true,
       mediatedTools: true,
       cancellation: true,
-      nativeResume: false,
+      // AG-07 native resume is supported when durability checkpointing is armed.
+      nativeResume: durabilityEnabled,
       usage: "reported",
       thinkingDepths: ["off", "low", "medium", "high"],
     });
@@ -217,6 +259,8 @@ export class AgentToolLoopExecutorAdapter implements NodeExecutorAdapter {
         timestamp: now(),
       });
 
+      const durabilityOpts = resolveExecutorDurability(this.options.durability);
+
       const loopResult = await runAgentToolLoop({
         workspaceRoot,
         projectId: task.projectId,
@@ -234,6 +278,7 @@ export class AgentToolLoopExecutorAdapter implements NodeExecutorAdapter {
           ? { auditDirectory: this.options.auditDirectory }
           : {}),
         ...(this.options.budget ? { budget: this.options.budget } : {}),
+        ...durabilityOpts,
         onEvent: (event) => this.handleLoopEvent(task, queue, event),
       });
 
@@ -339,6 +384,37 @@ export class AgentToolLoopExecutorAdapter implements NodeExecutorAdapter {
           timestamp: event.timestamp,
         });
         break;
+      case "checkpoint":
+        queue.push({
+          type: "progress",
+          taskId: task.taskId,
+          message: event.resumed
+            ? `resumed from checkpoint step ${event.step}`
+            : `checkpoint step ${event.step}`,
+          timestamp: event.timestamp,
+        });
+        break;
+      case "stuck_loop":
+        queue.push({
+          type: "progress",
+          taskId: task.taskId,
+          message:
+            event.intervention.kind === "halt"
+              ? "stuck_loop halt"
+              : "stuck_loop recovery hint",
+          timestamp: event.timestamp,
+        });
+        break;
+      case "git_snapshot":
+        queue.push({
+          type: "progress",
+          taskId: task.taskId,
+          message: event.snapshotId
+            ? `git snapshot ${event.action}: ${event.snapshotId}`
+            : `git snapshot ${event.action}`,
+          timestamp: event.timestamp,
+        });
+        break;
       case "run_event":
         if (FORWARDED_RUN_EVENT_TYPES.has(event.event.type)) {
           this.runSinks.onAgentRunEvent?.(event.event);
@@ -349,6 +425,61 @@ export class AgentToolLoopExecutorAdapter implements NodeExecutorAdapter {
         break;
     }
   }
+}
+
+/**
+ * Map executor durability config → AgentToolLoop options.
+ * Default: all V4-1 hooks armed with safe (non-breaking) sandbox strictness.
+ */
+function resolveExecutorDurability(
+  durability: AgentToolLoopExecutorDurabilityOptions | undefined,
+): {
+  checkpoint?: boolean | AgentToolLoopCheckpointOptions;
+  stuckLoop?: boolean | AgentToolLoopStuckLoopOptions;
+  subprocessWatchdog?: boolean | AgentToolLoopSubprocessWatchdogOptions;
+  commandSandbox?: boolean | AgentToolLoopCommandSandboxOptions;
+  gitSnapshot?: boolean | AgentToolLoopGitSnapshotOptions;
+} {
+  if (durability?.enabled === false) {
+    return {};
+  }
+
+  const checkpoint: boolean | AgentToolLoopCheckpointOptions =
+    durability?.checkpoint === undefined
+      ? { enabled: true, resume: true }
+      : durability.checkpoint === true
+        ? { enabled: true, resume: true }
+        : durability.checkpoint === false
+          ? false
+          : {
+              enabled: durability.checkpoint.enabled !== false,
+              resume: durability.checkpoint.resume !== false,
+              ...(durability.checkpoint.stateDirectory
+                ? { stateDirectory: durability.checkpoint.stateDirectory }
+                : {}),
+              ...(durability.checkpoint.store
+                ? { store: durability.checkpoint.store }
+                : {}),
+              ...(durability.checkpoint.rollbackToStep !== undefined
+                ? { rollbackToStep: durability.checkpoint.rollbackToStep }
+                : {}),
+            };
+
+  return {
+    checkpoint,
+    stuckLoop: durability?.stuckLoop ?? true,
+    subprocessWatchdog: durability?.subprocessWatchdog ?? true,
+    commandSandbox:
+      durability?.commandSandbox ??
+      ({ enabled: true, strictness: "soft" } satisfies AgentToolLoopCommandSandboxOptions),
+    gitSnapshot:
+      durability?.gitSnapshot ??
+      ({
+        enabled: true,
+        captureOnStart: true,
+        rollbackOnFailure: false,
+      } satisfies AgentToolLoopGitSnapshotOptions),
+  };
 }
 
 function defaultPolicyForTask(task: ExecutorTask): CapabilityContext {

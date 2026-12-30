@@ -2,7 +2,7 @@
  * Deterministic Agent Eval benchmark suite.
  *
  * Plug any engine in via `EvalAgentRunner`, grade with file/command/trajectory
- * assertions, and compare Pass@1 across V1→V2→V3 iterations.
+ * assertions, and compare Pass@1 across V1→V2→V3→V4 iterations.
  */
 
 export type {
@@ -17,16 +17,49 @@ export type {
   EvalTaskContext,
   EvalTaskDefinition,
   EvalTaskReport,
+  EvalTaskSuite,
   EvalToolCallTrace,
   FailureTaxonomy,
+  RegressionGateResult,
+  RegressionGateThresholds,
   ReportComparison,
+  TrajectoryClassification,
+  TrajectoryFailureDistribution,
 } from "./types.js";
 
 export {
   EVAL_TASKS,
+  CORE_EVAL_TASKS,
+  ENDURANCE_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
+
+export {
+  DEFAULT_EVAL_SUITE,
+  EVAL_SUITE_IDS,
+  filterCodingTasksBySuite,
+  normalizeSuiteId,
+  suiteIncludesCodingTasks,
+  suiteIncludesStress,
+  taskSuitesOf,
+} from "./suites.js";
+export type { EvalSuiteId } from "./suites.js";
+
+export {
+  STRESS_SCENARIOS,
+  getStressScenario,
+  listStressScenarioIds,
+  runStressSuite,
+  stressCategoryToEval,
+} from "./stress/index.js";
+export type {
+  RunStressSuiteResult,
+  StressScenario,
+  StressScenarioCategory,
+  StressScenarioMetrics,
+  StressScenarioResult,
+} from "./stress/index.js";
 
 export {
   applyExpectedOverlay,
@@ -43,10 +76,30 @@ export {
 export { emptyTaxonomyCounts, gradeTask } from "./grader.js";
 
 export {
+  TRAJECTORY_FAILURE_PRIORITY,
+  classifySuiteTrajectories,
+  classifyTrajectory,
+  emptyTrajectoryTaxonomyCounts,
+  fixHintFor,
+  normalizeFailureTaxonomy,
+  pickPrimaryBucket,
+} from "./classifier.js";
+
+export {
+  DEFAULT_REGRESSION_GATE_THRESHOLDS,
+  evaluateRegressionGate,
+  renderFailureDistributionMarkdown,
+  renderRegressionGateMarkdown,
+} from "./gate.js";
+
+export {
   buildReport,
   compareReports,
   renderComparisonMarkdown,
+  renderGateReportMarkdown,
   renderMarkdownReport,
+  writeJsonReport,
+  writeMarkdownReport,
   writeReports,
 } from "./report.js";
 

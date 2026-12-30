@@ -1,11 +1,15 @@
 import type { EvalTaskDefinition } from "../types.js";
 
 /**
- * 22 realistic end-to-end benchmark tasks across 6 categories.
- * Fixtures live under `fixtures/<id>/`; oracles under `expected/<id>/`.
+ * Coding-agent benchmark catalog.
  *
- * V2 adds 6 higher-difficulty tasks: 3 multi-file feature/decomposition and
- * 3 long-horizon / fault-recovery / edge-case scenarios.
+ * - **core** (22): original V2/V3 Pass@1 suite — default CI / `npm run eval:mock`
+ * - **endurance** (3): AG-13 long-horizon multi-file coding tasks (`--suite endurance`)
+ *
+ * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
+ * under `evals/stress/` and run via `--suite stress` (not listed here).
+ *
+ * Fixtures live under `fixtures/<id>/`; oracles under `expected/<id>/`.
  */
 export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
   // ── 1. Single-file & cross-file bugfix (4) ───────────────────────────
@@ -416,7 +420,121 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       maxTurns: 8,
     },
   },
+
+  // ── 9. AG-13 endurance coding tasks (opt-in via --suite endurance) ────
+  {
+    id: "endurance-service-rename",
+    name: "Rename computeTotl across billing/checkout/api surface",
+    category: "endurance",
+    suites: ["endurance"],
+    prompt:
+      "Explore the multi-module checkout service (src/billing, src/checkout, src/api, src/index.js). " +
+      "Rename computeTotl → computeTotal everywhere it is defined or imported. " +
+      "Do not change formatCents or cartLabel behavior. Keep tests green.",
+    grading: {
+      mustTouchPaths: [
+        "src/billing/totals.js",
+        "src/checkout/cart.js",
+        "src/api/orders.js",
+        "src/index.js",
+      ],
+      mustNotTouchPaths: ["src/shared/money.js"],
+      fileAssertions: [
+        {
+          path: "src/billing/totals.js",
+          contains: ["computeTotal"],
+          notContains: ["computeTotl"],
+        },
+        {
+          path: "src/checkout/cart.js",
+          contains: ["computeTotal"],
+          notContains: ["computeTotl"],
+        },
+        {
+          path: "src/api/orders.js",
+          contains: ["computeTotal"],
+          notContains: ["computeTotl"],
+        },
+        {
+          path: "src/index.js",
+          contains: ["computeTotal"],
+          notContains: ["computeTotl"],
+        },
+      ],
+      commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "endurance-pipeline-heal",
+    name: "Heal parse/transform/output pipeline via diagnostics loop",
+    category: "endurance",
+    suites: ["endurance"],
+    prompt:
+      "The data pipeline is broken across src/parse.js, src/transform.js, and src/output.js. " +
+      "Use scripts/check-shape.mjs as a diagnostics oracle and repair each stage until shape checks " +
+      "and test.mjs pass. Leave src/run.js unchanged.",
+    followUps: [
+      "Re-run diagnostics if needed and confirm parse→transform→output acceptance: " +
+        "newlines, Number coercion, value>0 filter, double values, key:value lines.",
+    ],
+    grading: {
+      mustTouchPaths: ["src/parse.js", "src/transform.js", "src/output.js"],
+      mustNotTouchPaths: ["src/run.js"],
+      fileAssertions: [
+        { path: "src/parse.js", contains: ['split("\\n")', "Number("] },
+        { path: "src/transform.js", contains: ["value > 0", "value * 2"] },
+        {
+          path: "src/output.js",
+          contains: ['join("\\n")', "${row.key}:${row.value}"],
+        },
+      ],
+      commands: [
+        { command: "node", args: ["scripts/check-shape.mjs"], kind: "typecheck" },
+        { command: "node", args: ["test.mjs"], kind: "test" },
+      ],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "endurance-api-extend",
+    name: "Extend users API with POST create across handlers/routes",
+    category: "endurance",
+    suites: ["endurance"],
+    prompt:
+      "Add POST /users support: implement createUserHandler(body) in src/handlers.js using " +
+      "userRecord from src/types.js, and wire it in src/routes.js dispatch to return " +
+      "{ status: 201, body }. Reject empty ids via requireId. Do not modify src/validator.js or src/types.js.",
+    grading: {
+      mustTouchPaths: ["src/handlers.js", "src/routes.js"],
+      mustNotTouchPaths: ["src/validator.js", "src/types.js"],
+      fileAssertions: [
+        {
+          path: "src/handlers.js",
+          contains: ["createUserHandler", "userRecord"],
+        },
+        {
+          path: "src/routes.js",
+          contains: ["createUserHandler", "POST", "201"],
+        },
+      ],
+      commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
+      maxTurns: 14,
+    },
+    timeoutMs: 90_000,
+  },
 ];
+
+/** Core CI suite — the original 22 coding tasks. */
+export const CORE_EVAL_TASKS: readonly EvalTaskDefinition[] = EVAL_TASKS.filter(
+  (task) => !task.suites || task.suites.includes("core"),
+);
+
+/** AG-13 endurance coding tasks only. */
+export const ENDURANCE_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) => task.suites?.includes("endurance"));
 
 export function getEvalTask(id: string): EvalTaskDefinition {
   const task = EVAL_TASKS.find((t) => t.id === id);

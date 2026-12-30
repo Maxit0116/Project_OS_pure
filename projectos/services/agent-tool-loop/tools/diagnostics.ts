@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { runHarnessShell } from "../../harness/run-shell.js";
+import { runShellWithDurability } from "../durability/shell-runner.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
 import type {
@@ -319,6 +320,32 @@ export const defaultDiagnosticsCommandRunner: DiagnosticsCommandRunner = async (
   signal,
   ctx,
 }) => {
+  // Prefer AG-08 subprocess watchdog when the live loop armed it.
+  if (ctx.durability?.subprocessWatchdog?.enabled) {
+    const result = await runShellWithDurability({
+      workspaceRoot,
+      command,
+      args: [...args],
+      timeoutMs,
+      policyTool: "run_verification",
+      ctx: signal ? { ...ctx, signal } : ctx,
+      ...(ctx.durability.commandSandbox
+        ? { commandSandbox: ctx.durability.commandSandbox }
+        : {}),
+      watchdog: ctx.durability.subprocessWatchdog,
+    });
+    return {
+      command,
+      args: [...args],
+      exitCode: result.exitCode,
+      stdout: result.stdout ?? "",
+      stderr: result.stderr ?? "",
+      durationMs: result.durationMs,
+      ...(result.timedOut ? { timedOut: true } : {}),
+      ...(result.blocked ? { blocked: true } : {}),
+    };
+  }
+
   const result = await runHarnessShell({
     workspaceRoot,
     command: {
