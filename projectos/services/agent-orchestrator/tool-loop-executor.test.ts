@@ -62,6 +62,29 @@ function hostFor(path: string, content: string): HarnessHost & {
 }
 
 describe("AgentToolLoopExecutorAdapter", () => {
+  it("advertises nativeResume when durability is armed (default)", () => {
+    const adapter = new AgentToolLoopExecutorAdapter({
+      resolveWorkspaceRoot: () => "/tmp",
+      resolveModel: async () => ({
+        async completeTurn() {
+          return { output: "done", finishReason: "stop" };
+        },
+      }),
+    });
+    expect(adapter.describe().nativeResume).toBe(true);
+
+    const legacy = new AgentToolLoopExecutorAdapter({
+      resolveWorkspaceRoot: () => "/tmp",
+      resolveModel: async () => ({
+        async completeTurn() {
+          return { output: "done", finishReason: "stop" };
+        },
+      }),
+      durability: { enabled: false },
+    });
+    expect(legacy.describe().nativeResume).toBe(false);
+  });
+
   it("registers as tool-loop and stages a mediated proposal", async () => {
     const root = mkdtempSync(join(tmpdir(), "tool-loop-exec-"));
     roots.push(root);
@@ -73,6 +96,8 @@ describe("AgentToolLoopExecutorAdapter", () => {
     const deltas: StreamingDeltaEvent[] = [];
     const runEvents: AgentRunEvent[] = [];
     const adapter = new AgentToolLoopExecutorAdapter({
+      // Keep unit path free of git-snapshot / watchdog side effects.
+      durability: { enabled: false },
       resolveWorkspaceRoot: () => root,
       resolveModel: async ({ onDelta }) => {
         const model = new ScriptedModel([
@@ -156,6 +181,7 @@ describe("AgentToolLoopExecutorAdapter", () => {
       enteredTurn = resolve;
     });
     const adapter = new AgentToolLoopExecutorAdapter({
+      durability: { enabled: false },
       resolveWorkspaceRoot: () => root,
       resolveModel: async () => ({
         async completeTurn(request) {
@@ -203,5 +229,76 @@ describe("AgentToolLoopExecutorAdapter", () => {
     const result = await handle.result;
     expect(result.outcome).toBe("cancelled");
     expect(aborted).toBe(true);
+  });
+
+  it("arms checkpoint journal on live durability path", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tool-loop-durability-"));
+    roots.push(root);
+    mkdirSync(join(root, "src"), { recursive: true });
+    const path = "src/a.ts";
+    const before = "export const n = 1;\n";
+    writeFileSync(join(root, path), before);
+
+    const progress: string[] = [];
+    const adapter = new AgentToolLoopExecutorAdapter({
+      resolveWorkspaceRoot: () => root,
+      durability: {
+        checkpoint: { enabled: true, resume: true },
+        stuckLoop: false,
+        subprocessWatchdog: false,
+        commandSandbox: false,
+        gitSnapshot: false,
+      },
+      resolveModel: async () =>
+        new ScriptedModel([
+          {
+            output: "edit",
+            toolCalls: [{
+              id: "c1",
+              name: "edit_patch",
+              arguments: {
+                path,
+                hunks: [{ oldText: "n = 1", newText: "n = 2" }],
+              },
+            }],
+          },
+          { output: "done", finishReason: "stop" },
+        ]),
+    });
+
+    const task = ExecutorTaskSchema.parse({
+      taskId: "task_dur",
+      runId: "run_dur",
+      rootRunId: "run_dur",
+      projectId: "project_1",
+      executorBindingId: "runtime:tool-loop",
+      scope: { kind: "leaf-file", nodeId: "n1", filePath: path },
+      mode: "change",
+      role: "leaf",
+      objective: "Bump n",
+      dependencyTaskIds: [],
+      acceptanceCriteria: ["n becomes 2"],
+      interfaceContractIds: [],
+      interfaceContracts: [],
+      contextBundleHash: "hash",
+      allowedReadPaths: [path],
+      allowedWritePaths: [path],
+    });
+
+    const handle = await adapter.start(task, hostFor(path, before));
+    for await (const event of handle.events) {
+      if (event.type === "progress") progress.push(event.message);
+    }
+    const result = await handle.result;
+    expect(result.outcome).toBe("completed");
+    expect(progress.some((message) => message.includes("checkpoint"))).toBe(
+      true,
+    );
+    expect(
+      readFileSync(
+        join(root, ".projectos", "runs", "run_dur", "latest-snapshot.json"),
+        "utf8",
+      ),
+    ).toMatch(/lastVerifiedStep/);
   });
 });

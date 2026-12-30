@@ -14,6 +14,16 @@ import {
 } from "./context/loop-hooks.js";
 import type { CompactionSessionState } from "./compaction/types.js";
 import {
+  appendCheckpointStep,
+  createDurabilityRuntime,
+  filterToolCallsForResume,
+  resolveDurabilityHooks,
+  sideEffectIdForToolCall,
+  tryHydrateFromCheckpoint,
+  type DurabilityRuntime,
+} from "./durability/index.js";
+import type { AgentToolLoopDurabilityMeta } from "./durability/types.js";
+import {
   AgentToolRegistry,
   mergeToolDefinitions,
 } from "./tool-registry.js";
@@ -52,6 +62,16 @@ function newEventId(runId: string, seq: number): string {
   return `evt_${runId}_${seq}`;
 }
 
+function isDurabilityArmed(runtime: DurabilityRuntime): boolean {
+  return (
+    runtime.hooks.checkpoint.enabled ||
+    runtime.hooks.stuckLoop.enabled ||
+    runtime.hooks.subprocessWatchdog.enabled ||
+    runtime.hooks.commandSandbox.enabled ||
+    runtime.hooks.gitSnapshot.enabled
+  );
+}
+
 export class AgentToolLoopEngine {
   async run(options: AgentToolLoopOptions): Promise<AgentToolLoopResult> {
     const startedAt = nowIso();
@@ -68,6 +88,12 @@ export class AgentToolLoopEngine {
     const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
 
     const hooks = resolveLoopHooks(options);
+    const durabilityHooks = resolveDurabilityHooks(options);
+    const durability = createDurabilityRuntime({
+      options,
+      hooks: durabilityHooks,
+    });
+    const durabilityMeta: AgentToolLoopDurabilityMeta = {};
 
     const includeBuiltins = options.includeBuiltins !== false;
     const builtinTools = includeBuiltins
@@ -123,6 +149,30 @@ export class AgentToolLoopEngine {
       ...(options.codeGraph ? { codeGraph: options.codeGraph } : {}),
     };
 
+    if (
+      durability.commandSandbox ||
+      durability.hooks.subprocessWatchdog.enabled
+    ) {
+      execCtx.durability = {
+        ...(durability.commandSandbox
+          ? { commandSandbox: durability.commandSandbox }
+          : {}),
+        ...(durability.hooks.subprocessWatchdog.enabled
+          ? { subprocessWatchdog: durability.hooks.subprocessWatchdog }
+          : {}),
+        onCommandSandboxDecision: (input) => {
+          durabilityMeta.lastCommandSandboxDecision = input.decision;
+          trajectory.emit({
+            kind: "command_sandbox",
+            decision: input.decision,
+            blocked: input.blocked,
+            command: input.command,
+            timestamp: nowIso(),
+          });
+        },
+      };
+    }
+
     let effectiveSystemPrompt = systemPrompt;
     if (hooks.repoMap.enabled && hooks.repoMap.injectOnFirstTurn !== false) {
       const repoMap = buildInjectedRepoMap({
@@ -155,12 +205,60 @@ export class AgentToolLoopEngine {
       { role: "system", content: effectiveSystemPrompt },
       { role: "user", content: options.userPrompt },
     ];
+
+    // Resume: rehydrate prior turns without re-running completed side effects.
+    const hydration = tryHydrateFromCheckpoint(durability, options);
+    if (hydration) {
+      messages = hydration.messages;
+      trajectory.seedUsage(hydration.tokenUsage);
+      durabilityMeta.resumedFromStep = hydration.resumeAfterStep;
+      durabilityMeta.checkpointLastStep = hydration.resumeAfterStep;
+      if (hydration.taskPlan && planningMachine) {
+        // Planning machine starts empty; resume keeps plan in checkpoint meta
+        // for subsequent checkpoints. Full plan machine rehydrate is best-effort.
+      }
+      trajectory.emit({
+        kind: "checkpoint",
+        step: hydration.resumeAfterStep,
+        turn: 0,
+        timestamp: nowIso(),
+        completedSideEffectIds: [...hydration.completedSideEffectIds],
+        resumed: true,
+      });
+    }
+
+    if (
+      durability.gitSnapshotGuard &&
+      durability.hooks.gitSnapshot.captureOnStart
+    ) {
+      const snapshot = durability.gitSnapshotGuard.capture();
+      if (snapshot) {
+        durabilityMeta.gitSnapshot = snapshot;
+        trajectory.emit({
+          kind: "git_snapshot",
+          action: "captured",
+          timestamp: nowIso(),
+          snapshotId: snapshot.id,
+          commitSha: snapshot.commitSha,
+        });
+      } else {
+        trajectory.emit({
+          kind: "git_snapshot",
+          action: "skipped",
+          timestamp: nowIso(),
+          detail: "workspace is not a git repository",
+        });
+      }
+    }
+
     const modelTools = registry.toModelTools();
     let finalOutput = "";
     let eventSeq = 0;
     let stopReason = "completed";
     let status: AgentToolLoopResult["status"] = "completed";
     let error: string | undefined;
+    let pendingStuckHint: string | null = null;
+    let startTurn = 1;
 
     const emitRunEvent = (partial: Omit<AgentRunEvent, "eventId" | "runId" | "timestamp"> & {
       type: AgentRunEvent["type"];
@@ -178,11 +276,17 @@ export class AgentToolLoopEngine {
 
     emitRunEvent({
       type: "run_started",
-      payload: { engine: "agent-tool-loop", maxTurns },
+      payload: {
+        engine: "agent-tool-loop",
+        maxTurns,
+        ...(hydration
+          ? { resumedFromStep: hydration.resumeAfterStep }
+          : {}),
+      },
     });
 
     try {
-      for (let turn = 1; turn <= maxTurns; turn += 1) {
+      for (let turn = startTurn; turn <= maxTurns; turn += 1) {
         if (options.signal?.aborted) {
           status = "aborted";
           stopReason = "aborted";
@@ -228,6 +332,11 @@ export class AgentToolLoopEngine {
           break;
         }
 
+        if (pendingStuckHint) {
+          messages.push({ role: "system", content: pendingStuckHint });
+          pendingStuckHint = null;
+        }
+
         const turnStartedAt = nowIso();
         const turnStartedMs = Date.now();
         trajectory.emit({
@@ -268,26 +377,113 @@ export class AgentToolLoopEngine {
         const turnToolResults: AgentToolCallResult[] = [];
         const turnDiffs: AgentFileDiffRecord[] = [];
         const turnVerifications: AgentVerificationRecord[] = [];
+        const stepSideEffectIds: string[] = [];
+        let haltStuckLoop = false;
 
         if (toolCalls.length > 0) {
-          const executed = await this.executeToolCalls(
+          const { toExecute, skipped } = filterToolCallsForResume(
             toolCalls,
-            registry,
-            execCtx,
-            turn,
-            trajectory,
-            emitRunEvent,
+            durability.completedSideEffectIds,
+            (name) => registry.isReadOnly(name),
           );
-          for (const result of executed) {
-            turnToolResults.push(result);
-            if (result.fileDiffs) turnDiffs.push(...result.fileDiffs);
-            if (result.verification) turnVerifications.push(result.verification);
+
+          for (const skippedCall of skipped) {
+            const skippedResult: AgentToolCallResult = {
+              callId: skippedCall.id,
+              toolName: skippedCall.name,
+              ok: true,
+              content: JSON.stringify({
+                ok: true,
+                skipped: true,
+                reason: "already_completed_in_checkpoint",
+                sideEffectId: sideEffectIdForToolCall(skippedCall),
+              }),
+              durationMs: 0,
+              data: {
+                skipped: true,
+                sideEffectId: sideEffectIdForToolCall(skippedCall),
+              },
+            };
+            turnToolResults.push(skippedResult);
             messages.push({
               role: "tool",
-              toolCallId: result.callId,
-              content: summarizeToolResultForModel(result),
-              ...(result.isError ? { isError: true } : {}),
+              toolCallId: skippedResult.callId,
+              content: summarizeToolResultForModel(skippedResult),
             });
+          }
+
+          if (toExecute.length > 0) {
+            const executed = await this.executeToolCalls(
+              toExecute,
+              registry,
+              execCtx,
+              turn,
+              trajectory,
+              emitRunEvent,
+            );
+            for (const result of executed) {
+              turnToolResults.push(result);
+              if (result.fileDiffs) turnDiffs.push(...result.fileDiffs);
+              if (result.verification) {
+                turnVerifications.push(result.verification);
+              }
+              messages.push({
+                role: "tool",
+                toolCallId: result.callId,
+                content: summarizeToolResultForModel(result),
+                ...(result.isError ? { isError: true } : {}),
+              });
+
+              const call = toExecute.find((item) => item.id === result.callId);
+              if (call && !registry.isReadOnly(call.name) && result.ok) {
+                const sideId = sideEffectIdForToolCall(call);
+                stepSideEffectIds.push(sideId);
+                durability.completedSideEffectIds.add(sideId);
+              }
+
+              if (durability.stuckLoop) {
+                const intervention = durability.stuckLoop.observe({
+                  turn,
+                  toolName: result.toolName,
+                  arguments: call?.arguments ?? {},
+                  ok: result.ok,
+                  content: result.content,
+                  ...(result.isError ? { isError: true } : {}),
+                  ...(result.verification?.ok === true
+                    ? { testProgress: true }
+                    : {}),
+                  ...(result.fileDiffs && result.fileDiffs.length > 0
+                    ? {
+                        modifiedFiles: result.fileDiffs.map((d) => d.path),
+                      }
+                    : {}),
+                });
+                if (intervention.kind !== "none") {
+                  trajectory.emit({
+                    kind: "stuck_loop",
+                    intervention,
+                    turn,
+                    timestamp: nowIso(),
+                  });
+                }
+                if (intervention.kind === "reflect" && intervention.systemMessage) {
+                  pendingStuckHint = intervention.systemMessage;
+                }
+                if (intervention.kind === "halt") {
+                  haltStuckLoop = true;
+                  if (intervention.diagnosticReport) {
+                    durabilityMeta.stuckLoopReport =
+                      intervention.diagnosticReport;
+                  }
+                  status = "failed";
+                  stopReason = "stuck_loop";
+                  error =
+                    intervention.diagnosticReport?.summary ??
+                    "Stuck-loop breaker halted the run";
+                  finalOutput = error;
+                }
+              }
+            }
           }
         }
 
@@ -322,7 +518,7 @@ export class AgentToolLoopEngine {
             id: `turn_${turn}`,
             label: `AgentToolLoop turn ${turn}`,
             kind: toolCalls.length > 0 ? "inspect_files" : "plan",
-            status: "complete",
+            status: haltStuckLoop ? "error" : "complete",
             relatedNodeIds: [],
             relatedFiles: turnDiffs.map((diff) => diff.path),
             outputSummary: finalOutput.slice(0, 500),
@@ -391,6 +587,63 @@ export class AgentToolLoopEngine {
           }
         }
 
+        if (durability.checkpointStore) {
+          const usage = trajectory.usageSnapshot();
+          const gitAnchor = durabilityMeta.gitSnapshot
+            ? {
+                headSha: durabilityMeta.gitSnapshot.headAtCapture,
+                stashRef: durabilityMeta.gitSnapshot.id,
+              }
+            : undefined;
+          const stepRecord = appendCheckpointStep({
+            store: durability.checkpointStore,
+            step: durability.nextStep,
+            messages,
+            toolCalls,
+            toolResults: turnToolResults,
+            tokenUsage: usage,
+            workspaceRoot: options.workspaceRoot,
+            priorCompletedSideEffectIds: [
+              ...durability.completedSideEffectIds,
+            ].filter((id) => !stepSideEffectIds.includes(id)),
+            ...(stepSideEffectIds.length > 0
+              ? { completedSideEffectIds: stepSideEffectIds }
+              : {}),
+            ...(planningMachine
+              ? { taskPlan: planningMachine.getPlan() }
+              : {}),
+            ...(compactionState?.priorSummaries &&
+            compactionState.priorSummaries.length > 0
+              ? {
+                  compactionSummary:
+                    compactionState.priorSummaries[
+                      compactionState.priorSummaries.length - 1
+                    ],
+                }
+              : {}),
+            ...(gitAnchor ? { gitAnchor } : {}),
+            status: haltStuckLoop ? "failed" : "running",
+            ...(haltStuckLoop ? { stopReason: "stuck_loop" } : {}),
+            meta: {
+              turn,
+              finishReason: modelResponse.finishReason,
+            },
+          });
+          durabilityMeta.checkpointLastStep = stepRecord.step;
+          durability.nextStep = stepRecord.step + 1;
+          trajectory.emit({
+            kind: "checkpoint",
+            step: stepRecord.step,
+            turn,
+            timestamp: nowIso(),
+            completedSideEffectIds: stepSideEffectIds,
+          });
+        }
+
+        if (haltStuckLoop) {
+          break;
+        }
+
         if (toolCalls.length === 0) {
           stopReason = "completed";
           status = "completed";
@@ -424,6 +677,46 @@ export class AgentToolLoopEngine {
       });
     }
 
+    // Optional rollback on failed / stuck / aborted coding runs.
+    if (
+      durability.gitSnapshotGuard &&
+      durability.hooks.gitSnapshot.rollbackOnFailure &&
+      (status === "failed" || status === "aborted")
+    ) {
+      try {
+        const rollback = durability.gitSnapshotGuard.rollbackIfNeeded(true);
+        if (rollback) {
+          durabilityMeta.rollback = rollback;
+          trajectory.emit({
+            kind: "git_snapshot",
+            action: "rollback",
+            timestamp: nowIso(),
+            snapshotId: rollback.snapshotId,
+            detail: `restored ${rollback.restoredFiles.length} file(s), removed ${rollback.removedFiles.length}`,
+          });
+        }
+      } catch (rollbackError) {
+        trajectory.emit({
+          kind: "git_snapshot",
+          action: "rollback",
+          timestamp: nowIso(),
+          detail:
+            rollbackError instanceof Error
+              ? rollbackError.message
+              : String(rollbackError),
+        });
+      }
+    }
+
+    if (durability.checkpointStore) {
+      const terminalStatus =
+        status === "budget_exhausted" ? "failed" : status;
+      durability.checkpointStore.markStatus({
+        status: terminalStatus,
+        stopReason,
+      });
+    }
+
     const completedAt = nowIso();
     emitRunEvent({
       type: status === "completed" ? "run_completed" : "run_cancelled",
@@ -440,6 +733,7 @@ export class AgentToolLoopEngine {
       completedAt,
       stopReason,
       ...(error ? { error } : {}),
+      ...(isDurabilityArmed(durability) ? { durability: durabilityMeta } : {}),
     });
   }
 

@@ -4,6 +4,20 @@ import type { ModelToolCall, ModelToolDefinition } from "../../contracts/model-g
 import type { CompactOptions, TokenBudgetConfig } from "./compaction/types.js";
 import type { PlanEvent, ReplanPolicy } from "./planning/types.js";
 import type { CodeGraphContextToolOptions } from "./context/code-graph-tools.js";
+import type {
+  AgentToolLoopCheckpointOptions,
+  AgentToolLoopCommandSandboxOptions,
+  AgentToolLoopDurabilityMeta,
+  AgentToolLoopGitSnapshotOptions,
+  AgentToolLoopStuckLoopOptions,
+  AgentToolLoopSubprocessWatchdogOptions,
+  CommandSandboxStrictness,
+  ResolvedDurabilityHooks,
+} from "./durability/types.js";
+import type { CommandSandbox } from "./durability/command-sandbox.js";
+import type { CommandPolicyDecision } from "./sandbox/command-policy.js";
+import type { StuckLoopDiagnosticReport, StuckLoopIntervention } from "./watchdog/types.js";
+import type { GitSnapshot, RollbackResult } from "./sandbox/git-snapshot.js";
 
 /** Built-in coding / general-task tool names. */
 export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
@@ -110,6 +124,35 @@ export type AgentToolLoopEvent =
       fileCount: number;
       directoryCount: number;
       timestamp: string;
+    }
+  | {
+      kind: "checkpoint";
+      step: number;
+      turn: number;
+      timestamp: string;
+      completedSideEffectIds?: string[];
+      resumed?: boolean;
+    }
+  | {
+      kind: "stuck_loop";
+      intervention: StuckLoopIntervention;
+      turn: number;
+      timestamp: string;
+    }
+  | {
+      kind: "command_sandbox";
+      decision: CommandPolicyDecision;
+      blocked: boolean;
+      command: string;
+      timestamp: string;
+    }
+  | {
+      kind: "git_snapshot";
+      action: "captured" | "rollback" | "skipped";
+      timestamp: string;
+      snapshotId?: string;
+      commitSha?: string;
+      detail?: string;
     };
 
 export interface AgentToolCallRequest {
@@ -184,6 +227,19 @@ export interface AgentToolExecutionContext {
   lspDiagnostics?: LspDiagnosticsProvider;
   mcpBridge?: McpToolBridge;
   codeGraph?: CodeGraphQueryProvider;
+  /**
+   * Live durability hooks attached by AgentToolLoopEngine when configured.
+   * Tools (run_shell / run_diagnostics) consult these for sandbox + watchdog.
+   */
+  durability?: {
+    commandSandbox?: CommandSandbox;
+    subprocessWatchdog?: ResolvedDurabilityHooks["subprocessWatchdog"];
+    onCommandSandboxDecision?: (input: {
+      decision: CommandPolicyDecision;
+      blocked: boolean;
+      command: string;
+    }) => void;
+  };
 }
 
 export interface LspDiagnostic {
@@ -333,6 +389,31 @@ export interface AgentToolLoopOptions {
    * Off by default so existing tests stay unchanged.
    */
   codeGraphTools?: boolean | AgentToolLoopCodeGraphToolsOptions;
+  /**
+   * Opt-in AG-07 durable checkpoint journal + resume.
+   * Off by default so existing tests stay unchanged.
+   */
+  checkpoint?: boolean | AgentToolLoopCheckpointOptions;
+  /**
+   * Opt-in AG-08 stuck-loop breaker (reflect then halt with stuck_loop).
+   * Off by default so existing tests stay unchanged.
+   */
+  stuckLoop?: boolean | AgentToolLoopStuckLoopOptions;
+  /**
+   * Opt-in AG-08 subprocess watchdog for run_shell / run_diagnostics.
+   * Off by default so existing tests stay unchanged.
+   */
+  subprocessWatchdog?: boolean | AgentToolLoopSubprocessWatchdogOptions;
+  /**
+   * Opt-in AG-11 tiered command sandbox for shell tools.
+   * Default strictness when enabled: `soft` (non-breaking for typical evals).
+   */
+  commandSandbox?: boolean | AgentToolLoopCommandSandboxOptions;
+  /**
+   * Opt-in AG-11 git shadow snapshot + optional rollback-on-failure.
+   * Off by default so existing tests stay unchanged.
+   */
+  gitSnapshot?: boolean | AgentToolLoopGitSnapshotOptions;
 }
 
 export interface AgentToolLoopTurnRecord {
@@ -364,6 +445,25 @@ export interface AgentToolLoopResult {
   durationMs: number;
   stopReason: string;
   error?: string;
+  /** Present when durability hooks were armed for this run. */
+  durability?: AgentToolLoopDurabilityMeta;
 }
 
-export type { ModelToolCall, ModelToolDefinition, CapabilityContext, ToolPermissionRule };
+export type {
+  ModelToolCall,
+  ModelToolDefinition,
+  CapabilityContext,
+  ToolPermissionRule,
+  AgentToolLoopCheckpointOptions,
+  AgentToolLoopStuckLoopOptions,
+  AgentToolLoopSubprocessWatchdogOptions,
+  AgentToolLoopCommandSandboxOptions,
+  AgentToolLoopGitSnapshotOptions,
+  AgentToolLoopDurabilityMeta,
+  CommandSandboxStrictness,
+  CommandPolicyDecision,
+  StuckLoopDiagnosticReport,
+  StuckLoopIntervention,
+  GitSnapshot,
+  RollbackResult,
+};
