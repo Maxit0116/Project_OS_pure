@@ -309,7 +309,7 @@ export const checkpointFaultScenario: StressScenario = {
       return failResult(
         started,
         [err instanceof Error ? err.message : String(err)],
-        "other",
+        "unknown",
       );
     } finally {
       rmSync(root, { recursive: true, force: true });

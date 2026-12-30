@@ -287,7 +287,7 @@ export const longHorizonEnduranceScenario: StressScenario = {
       };
     } catch (err) {
       return fail(
-        "other",
+        "unknown",
         started,
         err instanceof Error ? err.message : String(err),
       );
