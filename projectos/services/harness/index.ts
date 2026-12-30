@@ -169,6 +169,13 @@ export {
   whichOnPath,
 } from "./runtime-adapters/index.js";
 export type {
+  ApprovalDecision,
+  ApprovalRequest,
+  CodingEngineId,
+  CodingEnginePreference,
+  CodingRuntimeRunInput,
+  CodingRuntimeSession,
+  CodingRuntimeStreamEvent,
   RuntimeAdapter,
   RuntimePreference,
   RuntimeProbeResult,
@@ -177,6 +184,16 @@ export type {
   RuntimeRunResult,
   RuntimeStreamEvent,
   RuntimeUsage,
+  WorktreeBinding,
+} from "./runtime-adapters/index.js";
+export {
+  AcpJsonRpcAdapter,
+  AgentToolLoopAdapter,
+  CodingEngineSelector,
+  DEFAULT_CODING_ENGINE_ORDER,
+  probeAvailableRuntimes,
+  selectCodingEngine,
+  selectCodingEngineId,
 } from "./runtime-adapters/index.js";
 export { createExecutorRegistry } from "./default-executors.js";
 export type { CreateExecutorRegistryOptions } from "./default-executors.js";

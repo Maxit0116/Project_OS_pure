@@ -32,8 +32,14 @@ function progressFromEvent(event: RuntimeStreamEvent): string | undefined {
       return event.isError
         ? `tool ${event.name ?? event.toolCallId} failed`
         : `tool ${event.name ?? event.toolCallId} finished`;
+    case "diff_preview":
+      return `diff ${event.kind} ${event.path}`;
     case "file_change":
       return `${event.kind} ${event.path}`;
+    case "approval_request":
+      return `approval ${event.toolName}`;
+    case "session_id":
+      return `session ${event.sessionId}`;
     case "error":
       return event.message.slice(0, 240);
     default:
@@ -76,7 +82,7 @@ export class ExternalCliExecutorAdapter implements NodeExecutorAdapter {
       proposalExport: true,
       mediatedTools: true,
       cancellation: true,
-      nativeResume: false,
+      nativeResume: typeof this.runtime.resumeSession === "function",
       usage: "reported",
       thinkingDepths: ["off", "low", "medium", "high"],
     });
