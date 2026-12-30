@@ -1,6 +1,7 @@
 import type { AgentToolDefinition, McpToolBridge } from "./types.js";
 import {
   codegraphQueryTool,
+  editFilePatchTool,
   editPatchTool,
   globFilesTool,
   grepSearchTool,
@@ -8,6 +9,7 @@ import {
   lspDiagnosticsTool,
   mcpDispatchTool,
   readFileTool,
+  runDiagnosticsTool,
   runShellTool,
   buildMcpBridgeTools,
 } from "./tools/index.js";
@@ -20,9 +22,11 @@ export function createBuiltinTools(): AgentToolDefinition[] {
     globFilesTool,
     grepSearchTool,
     editPatchTool,
+    editFilePatchTool,
     runShellTool,
     codegraphQueryTool,
     lspDiagnosticsTool,
+    runDiagnosticsTool,
     mcpDispatchTool,
   ];
 }

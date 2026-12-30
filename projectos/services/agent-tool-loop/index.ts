@@ -21,6 +21,8 @@ export {
 export {
   applyHunksToText,
   applyWorkspacePatch,
+  buildMatchContextHint,
+  findOccurrenceLines,
   SMALL_FILE_FULL_WRITE_BYTES,
 } from "./patch-editor.js";
 export type { ApplyPatchInput, ApplyPatchResult, PatchHunk } from "./patch-editor.js";
@@ -49,9 +51,21 @@ export {
   globFilesTool,
   grepSearchTool,
   editPatchTool,
+  editFilePatchTool,
+  resolveEditFilePatchHunks,
+  runDiagnosticsTool,
+  parseTscDiagnostics,
+  parseVitestDiagnostics,
+  summarizeDiagnostics,
+  runIncrementalDiagnostics,
   runShellTool,
   codegraphQueryTool,
   lspDiagnosticsTool,
+} from "./tools/index.js";
+export type {
+  StructuredDiagnostic,
+  DiagnosticsCommandResult,
+  DiagnosticsCommandRunner,
 } from "./tools/index.js";
 export { AGENT_TOOL_LOOP_BUILTIN_NAMES } from "./types.js";
 export type {
