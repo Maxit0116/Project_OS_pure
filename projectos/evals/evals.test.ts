@@ -172,14 +172,19 @@ describe("grader", () => {
       name: "tmp",
       category: "self_heal",
       prompt: "x",
-      fixtureId: "heal-syntax-error",
+      fixtureId: "heal-type-mismatch",
       grading: {
         commands: [
-          { command: "node", args: ["--check", "src/broken.js"], kind: "typecheck" },
+          {
+            command: "node",
+            args: ["scripts/check-shape.mjs"],
+            kind: "typecheck",
+          },
         ],
       },
     };
-    const workspaceDir = trackMaterialize("heal-syntax-error");
+    const workspaceDir = trackMaterialize("heal-type-mismatch");
+    // Fixture ships a broken shape; do not apply the expected overlay.
     const grade = gradeTask({
       task,
       workspaceDir,
@@ -187,6 +192,7 @@ describe("grader", () => {
     });
     expect(grade.passed).toBe(false);
     expect(grade.failureTaxonomy).toBe("typecheck_failed");
+    expect(grade.reasons.some((r) => r.includes("typecheck"))).toBe(true);
   });
 
   it("classifies tool_error_loop and timeout", () => {

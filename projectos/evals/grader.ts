@@ -36,16 +36,24 @@ function hasToolErrorLoop(
   return false;
 }
 
+function resolveCommand(command: string): string {
+  // Prefer the same Node binary as the Vitest worker. A bare `node` on PATH can
+  // resolve differently under CI runners / npm scripts and hide real exit codes.
+  if (command === "node" || command === "nodejs") return process.execPath;
+  return command;
+}
+
 function runCommand(
   workspaceDir: string,
   command: string,
   args: readonly string[],
   timeoutMs: number,
 ): { ok: boolean; detail: string } {
-  const result = spawnSync(command, [...args], {
+  const result = spawnSync(resolveCommand(command), [...args], {
     cwd: workspaceDir,
     encoding: "utf8",
     timeout: timeoutMs,
+    shell: false,
     env: {
       ...process.env,
       // Keep graders offline / deterministic.

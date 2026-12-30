@@ -199,15 +199,23 @@ export function acceptReminderEditOffer(
     offer.featuresTouched ?? [],
     offer.reason,
   );
+  // Accept against the timeline's authored clock (lastSyncedAt) so a just-applied
+  // snooze computed from the authoring turn's nowIso is not immediately expired by
+  // wall-clock normalize during the same accept.
+  const acceptNow = current.lastSyncedAt ?? new Date().toISOString();
   return writeReminderTimeline(
     workspaceRoot,
-    normalizeTimeline({
-      ...current,
-      items: offer.timelineAfter.items,
-      sessions: offer.timelineAfter.sessions ?? current.sessions,
-      memos: offer.timelineAfter.memos ?? current.memos,
-      pendingEditOffer: null,
-    }),
+    normalizeTimeline(
+      {
+        ...current,
+        items: offer.timelineAfter.items,
+        sessions: offer.timelineAfter.sessions ?? current.sessions,
+        memos: offer.timelineAfter.memos ?? current.memos,
+        pendingEditOffer: null,
+      },
+      acceptNow,
+    ),
+    acceptNow,
   );
 }
 

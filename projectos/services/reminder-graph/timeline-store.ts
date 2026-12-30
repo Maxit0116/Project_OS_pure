@@ -26,9 +26,11 @@ export function readReminderTimeline(
 export function writeReminderTimeline(
   workspaceRoot: string,
   document: ReminderTimelineDocument,
+  nowIso?: string,
 ): ReminderTimelineDocument {
   const normalized = normalizeTimeline(
     ReminderTimelineDocumentSchema.parse(document),
+    nowIso ?? new Date().toISOString(),
   );
   const path = reminderTimelinePath(workspaceRoot);
   mkdirSync(dirname(path), { recursive: true });
@@ -38,10 +40,11 @@ export function writeReminderTimeline(
 
 export function normalizeTimeline(
   document: ReminderTimelineDocument,
-  nowIso = new Date().toISOString(),
+  nowIso?: string,
 ): ReminderTimelineDocument {
+  const now = nowIso ?? new Date().toISOString();
   const items = sortReminderItems(
-    propagateReminderReadiness(document.items, nowIso),
+    propagateReminderReadiness(document.items, now),
   );
   const sessionIds = new Set((document.sessions ?? []).map((s) => s.id));
   const cleanedItems = items.map((item) => {
