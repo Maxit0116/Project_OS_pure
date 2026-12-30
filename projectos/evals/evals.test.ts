@@ -27,6 +27,7 @@ import {
   materializeFixture,
   normalizeRunnerAlias,
   normalizeSuiteId,
+  LARGE_REPO_EVAL_TASKS,
   REALWORLD_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   renderMarkdownReport,
@@ -102,7 +103,8 @@ describe("eval catalog", () => {
       CORE_EVAL_TASKS.length +
         ENDURANCE_EVAL_TASKS.length +
         REALWORLD_EVAL_TASKS.length +
-        SELF_REPO_EVAL_TASKS.length,
+        SELF_REPO_EVAL_TASKS.length +
+        LARGE_REPO_EVAL_TASKS.length,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -135,6 +137,30 @@ describe("eval catalog", () => {
     }
     expect(listEvalTaskIds()).toContain("self-repo-dag-cycle-scheduler");
     expect(listEvalTaskIds()).toContain("self-repo-token-budget-compactor");
+  });
+
+  it("adds V10-1 large-repo blind-discovery suite (6 tasks, zero path hints)", () => {
+    expect(LARGE_REPO_EVAL_TASKS).toHaveLength(6);
+    expect(filterCodingTasksBySuite("large-repo")).toHaveLength(6);
+    expect(normalizeSuiteId("LARGE-REPO")).toBe("large-repo");
+    for (const task of LARGE_REPO_EVAL_TASKS) {
+      expect(task.suites).toEqual(["large-repo"]);
+      const max = task.grading.maxTurns ?? 0;
+      expect(max).toBeGreaterThanOrEqual(20);
+      expect(max).toBeLessThanOrEqual(30);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+      expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(true);
+      expect(task.grading.fileAssertions ?? []).toEqual([]);
+      // Blind discovery: prompts must not mention workspace file paths.
+      expect(task.prompt).not.toMatch(/\bpackages\/[a-z]+\//i);
+      expect(task.prompt).not.toMatch(/\bsrc\/[A-Za-z0-9_./-]+\.ts\b/);
+      expect(task.prompt).not.toMatch(/\b[\w-]+\.(ts|js|mjs)\b/);
+      const touch = task.grading.mustTouchPaths ?? [];
+      expect(touch.length).toBeGreaterThanOrEqual(3);
+      expect(touch.length).toBeLessThanOrEqual(6);
+    }
+    expect(listEvalTaskIds()).toContain("large-repo-tenant-isolation-leak");
+    expect(listEvalTaskIds()).toContain("large-repo-structured-audit-redaction");
   });
 
   it("has fixtures and expected overlays for every coding task", () => {
@@ -570,6 +596,16 @@ describe("mock-reference runner + suite", () => {
     expect(report.passAt1).toBe(1);
   }, 180_000);
 
+  it("passes V10-1 large-repo suite with mock-reference", async () => {
+    const { report } = await runEvalSuite({
+      runner: createMockReferenceRunner(),
+      tasks: LARGE_REPO_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(6);
+    expect(report.failed).toBe(0);
+    expect(report.passAt1).toBe(1);
+  }, 300_000);
+
   it("realworld fixtures fail grading until expected overlay is applied", () => {
     for (const task of REALWORLD_EVAL_TASKS) {
       const fixtureId = task.fixtureId ?? task.id;
@@ -607,6 +643,25 @@ describe("mock-reference runner + suite", () => {
       expect(grade.passed).toBe(false);
     }
   }, 120_000);
+
+  it("large-repo fixtures fail grading until expected overlay is applied", () => {
+    for (const task of LARGE_REPO_EVAL_TASKS) {
+      const fixtureId = task.fixtureId ?? task.id;
+      const workspaceDir = trackMaterialize(fixtureId);
+      const grade = gradeTask({
+        task,
+        workspaceDir,
+        trace: {
+          taskId: task.id,
+          turns: 1,
+          durationMs: 1,
+          toolCalls: [{ name: "edit_patch", ok: true }],
+          filesWritten: [],
+        },
+      });
+      expect(grade.passed).toBe(false);
+    }
+  }, 300_000);
 
   it("sabotaged mock runner fails grading", async () => {
     const { report } = await runEvalSuite({
@@ -766,6 +821,15 @@ describe("Path A / Path B eval runners", () => {
     expect(report.passed).toBe(6);
     expect(report.failed).toBe(0);
   }, 240_000);
+
+  it("Path A oracle tool-loop runner passes V10-1 large-repo suite", async () => {
+    const { report } = await runEvalSuite({
+      runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
+      tasks: LARGE_REPO_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(6);
+    expect(report.failed).toBe(0);
+  }, 420_000);
 
   it("Path B runner reports unavailable when CLI binary is missing", async () => {
     const missing: RuntimeAdapter = {

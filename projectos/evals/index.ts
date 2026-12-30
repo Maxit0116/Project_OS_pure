@@ -40,6 +40,7 @@ export {
   ENDURANCE_EVAL_TASKS,
   REALWORLD_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
+  LARGE_REPO_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
