@@ -86,6 +86,7 @@ export {
   wrapSpawnForOsSandbox,
   resolveHostProjectOsBinDir,
   discoverToolchainBinDirs,
+  expandToolchainReadOnlyRoots,
   buildSandboxToolchainEnv,
   resolveProjectOsPackageRoot,
 } from "./os-sandbox-wrapper.js";

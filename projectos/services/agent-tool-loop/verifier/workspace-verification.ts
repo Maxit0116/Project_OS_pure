@@ -1,5 +1,5 @@
 /**
- * Deterministic Verification Gate (`runWorkspaceVerification`).
+ * Deterministic Verification Gate (`runWorkspaceVerification` / DiffVerifier).
  *
  * Fast, bounded post-edit checks:
  * - git diff / changed-file summary (workspace file-diff fallback)
@@ -7,12 +7,18 @@
  * - targeted/project tests when configured or auto-detected
  *
  * Zero LLM cost. Strict timeouts. Never falls back to `npx` (hang risk).
+ *
+ * V9-1: resolve `tsc` from workspace → explicit `tscBinPath` →
+ * `extraReadOnlyBinDirs` → host Project OS `node_modules`, and inject
+ * `--test-timeout` for `node --test` so unsettled promises fail fast.
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
+import { resolveProjectOsPackageRoot } from "../../harness/sandbox-toolchain.js";
 import {
   hasWorkspaceTsconfig,
   parseTscDiagnostics,
@@ -30,6 +36,8 @@ import type {
 
 export const DEFAULT_VERIFICATION_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_DIFF_CHARS = 48_000;
+/** Default `node --test` per-test timeout injected by the verifier (V9-1). */
+export const DEFAULT_NODE_TEST_TIMEOUT_MS = 15_000;
 
 function truncate(text: string, maxChars: number): {
   text: string;
@@ -170,21 +178,111 @@ export function collectDiffSummary(input: {
   };
 }
 
-function resolveLocalTsc(workspaceRoot: string): {
+function isUsableTscPath(path: string): boolean {
+  try {
+    // existsSync + stat follow symlinks; accept real files and resolved shims.
+    return existsSync(path) && statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function tscInvocationForPath(tscPath: string): {
   command: string;
   prefixArgs: string[];
-} | null {
-  const candidates = [
-    join(workspaceRoot, "node_modules", "typescript", "bin", "tsc"),
-    join(workspaceRoot, "..", "node_modules", "typescript", "bin", "tsc"),
-    // Project OS monorepo: workspace fixtures often sit under evals/tasks/…
-    // while typescript is installed at projectos/node_modules.
-    join(workspaceRoot, "..", "..", "..", "node_modules", "typescript", "bin", "tsc"),
-    join(workspaceRoot, "..", "..", "..", "..", "node_modules", "typescript", "bin", "tsc"),
+} {
+  // Prefer `node <tsc.js>` so shebang / Windows shims are irrelevant.
+  return { command: process.execPath, prefixArgs: [resolve(tscPath)] };
+}
+
+function collectTscCandidatesFromBinDir(binDir: string): string[] {
+  const absolute = resolve(binDir);
+  return [
+    join(absolute, "tsc"),
+    join(absolute, "..", "typescript", "bin", "tsc"),
   ];
-  for (const localTsc of candidates) {
-    if (existsSync(localTsc)) {
-      return { command: process.execPath, prefixArgs: [localTsc] };
+}
+
+/**
+ * Resolve an offline-local `tsc` for DiffVerifier.
+ *
+ * Order (V9-1):
+ * (a) workspace `node_modules` (`.bin/tsc` + `typescript/bin/tsc`)
+ * (b) explicit `tscBinPath`
+ * (c) `tsc` inside any `extraReadOnlyBinDirs`
+ * (d) host Project OS package `node_modules` resolved from this module
+ */
+export function resolveVerificationTsc(
+  workspaceRoot: string,
+  options: {
+    tscBinPath?: string;
+    extraReadOnlyBinDirs?: readonly string[];
+  } = {},
+): { command: string; prefixArgs: string[] } | null {
+  const candidates: string[] = [];
+
+  // (a) workspace-local
+  candidates.push(
+    join(workspaceRoot, "node_modules", "typescript", "bin", "tsc"),
+    join(workspaceRoot, "node_modules", ".bin", "tsc"),
+    join(workspaceRoot, "..", "node_modules", "typescript", "bin", "tsc"),
+    // Project OS monorepo fixtures under evals/tasks/…
+    join(
+      workspaceRoot,
+      "..",
+      "..",
+      "..",
+      "node_modules",
+      "typescript",
+      "bin",
+      "tsc",
+    ),
+    join(
+      workspaceRoot,
+      "..",
+      "..",
+      "..",
+      "..",
+      "node_modules",
+      "typescript",
+      "bin",
+      "tsc",
+    ),
+  );
+
+  // (b) explicit override
+  if (options.tscBinPath?.trim()) {
+    candidates.push(resolve(options.tscBinPath.trim()));
+  }
+
+  // (c) extra host bin dirs
+  for (const dir of options.extraReadOnlyBinDirs ?? []) {
+    if (!dir?.trim()) continue;
+    candidates.push(...collectTscCandidatesFromBinDir(dir.trim()));
+  }
+
+  // (d) Project OS package toolchain from harness module path
+  const packageRoot = resolveProjectOsPackageRoot({
+    startDirs: [
+      workspaceRoot,
+      process.cwd(),
+      dirname(fileURLToPath(import.meta.url)),
+    ],
+  });
+  if (packageRoot) {
+    candidates.push(
+      join(packageRoot, "node_modules", "typescript", "bin", "tsc"),
+      join(packageRoot, "node_modules", ".bin", "tsc"),
+    );
+  }
+
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const absolute = resolve(candidate);
+    if (seen.has(absolute)) continue;
+    seen.add(absolute);
+    if (isUsableTscPath(absolute)) {
+      return tscInvocationForPath(absolute);
     }
   }
   return null;
@@ -198,22 +296,55 @@ function resolveTsconfigArg(workspaceRoot: string): string {
   return ".";
 }
 
+/**
+ * Ensure `node --test` argv includes `--test-timeout=<ms>` so unsettled
+ * promises fail fast instead of hanging until the outer wall-clock kill.
+ */
+export function ensureNodeTestTimeout(
+  argv: readonly string[],
+  timeoutMs: number = DEFAULT_NODE_TEST_TIMEOUT_MS,
+): string[] {
+  const out = [...argv];
+  const testIdx = out.indexOf("--test");
+  if (testIdx < 0) return out;
+  if (
+    out.some(
+      (arg) => arg === "--test-timeout" || arg.startsWith("--test-timeout="),
+    )
+  ) {
+    return out;
+  }
+  out.splice(testIdx + 1, 0, `--test-timeout=${Math.max(1, timeoutMs)}`);
+  return out;
+}
+
 export function autoDetectTestCommand(
   workspaceRoot: string,
+  options: { testTimeoutMs?: number } = {},
 ): string[] | null {
+  const testTimeoutMs = options.testTimeoutMs ?? DEFAULT_NODE_TEST_TIMEOUT_MS;
   if (existsSync(join(workspaceRoot, "test.ts"))) {
-    return [
-      process.execPath,
-      "--experimental-strip-types",
-      "--test",
-      "test.ts",
-    ];
+    return ensureNodeTestTimeout(
+      [
+        process.execPath,
+        "--experimental-strip-types",
+        "--test",
+        "test.ts",
+      ],
+      testTimeoutMs,
+    );
   }
   if (existsSync(join(workspaceRoot, "test.mjs"))) {
-    return [process.execPath, "--test", "test.mjs"];
+    return ensureNodeTestTimeout(
+      [process.execPath, "--test", "test.mjs"],
+      testTimeoutMs,
+    );
   }
   if (existsSync(join(workspaceRoot, "test.js"))) {
-    return [process.execPath, "--test", "test.js"];
+    return ensureNodeTestTimeout(
+      [process.execPath, "--test", "test.js"],
+      testTimeoutMs,
+    );
   }
 
   const pkgPath = join(workspaceRoot, "package.json");
@@ -393,7 +524,12 @@ export async function runWorkspaceVerification(
     // runners may still receive a synthetic `tsc` argv when no local binary
     // exists so unit tests can stub compiler output.
     const tsc =
-      resolveLocalTsc(options.workspaceRoot) ??
+      resolveVerificationTsc(options.workspaceRoot, {
+        ...(options.tscBinPath ? { tscBinPath: options.tscBinPath } : {}),
+        ...(options.extraReadOnlyBinDirs
+          ? { extraReadOnlyBinDirs: options.extraReadOnlyBinDirs }
+          : {}),
+      }) ??
       (options.runner
         ? { command: "tsc", prefixArgs: [] as string[] }
         : null);
@@ -413,7 +549,9 @@ export async function runWorkspaceVerification(
       });
       const combined = [result.stdout, result.stderr].filter(Boolean).join("\n");
       if (result.timedOut) {
-        notes.push(`tsc timed out after ${timeoutMs}ms`);
+        notes.push(
+          `tsc timed out after ${timeoutMs}ms; partial output:\n${combined.slice(0, 800)}`,
+        );
         typecheckErrors.push({
           path: project,
           line: 1,
@@ -445,12 +583,21 @@ export async function runWorkspaceVerification(
   }
 
   const wantTests = options.runTests !== false;
-  const testArgv =
+  const rawTestArgv =
     options.testCommand && options.testCommand.length > 0
       ? [...options.testCommand]
       : wantTests
-        ? autoDetectTestCommand(options.workspaceRoot)
+        ? autoDetectTestCommand(options.workspaceRoot, {
+            testTimeoutMs: Math.min(timeoutMs, DEFAULT_NODE_TEST_TIMEOUT_MS),
+          })
         : null;
+  const testArgv =
+    rawTestArgv && rawTestArgv.length > 0
+      ? ensureNodeTestTimeout(
+          rawTestArgv,
+          Math.min(timeoutMs, DEFAULT_NODE_TEST_TIMEOUT_MS),
+        )
+      : null;
 
   if (wantTests && testArgv && testArgv.length > 0) {
     const [command, ...args] = testArgv;
@@ -463,10 +610,14 @@ export async function runWorkspaceVerification(
     });
     const combined = [result.stdout, result.stderr].filter(Boolean).join("\n");
     if (result.timedOut) {
-      notes.push(`tests timed out after ${timeoutMs}ms`);
+      const partial = combined.trim().slice(0, 1_500);
+      notes.push(
+        `tests timed out after ${timeoutMs}ms` +
+          (partial ? `; partial output:\n${partial}` : ""),
+      );
       testFailures.push({
         message: `tests timed out after ${timeoutMs}ms`,
-        raw: combined.slice(0, 800),
+        raw: partial || combined.slice(0, 800),
       });
     } else if ((result.exitCode ?? 1) !== 0) {
       testFailures.push(...toTestFailures(combined, options.workspaceRoot));

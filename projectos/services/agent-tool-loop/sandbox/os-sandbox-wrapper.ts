@@ -37,6 +37,7 @@ import {
 import {
   buildSandboxToolchainEnv,
   discoverToolchainBinDirs,
+  expandToolchainReadOnlyRoots,
   resolveProjectOsPackageRoot,
 } from "../../harness/sandbox-toolchain.js";
 import {
@@ -472,7 +473,7 @@ export class OsSandboxWrapper {
       writableRoots: this.writableRoots,
       network: networkPolicy(this.allowNetwork),
       homeDir: this.homeDir,
-      extraReadOnlyRoots: this.binDirs,
+      extraReadOnlyRoots: expandToolchainReadOnlyRoots(this.binDirs),
       ...overrides,
     });
   }
@@ -484,7 +485,7 @@ export class OsSandboxWrapper {
       writableRoots: this.writableRoots,
       network: networkPolicy(this.allowNetwork),
       homeDir: this.homeDir,
-      extraReadOnlyRoots: this.binDirs,
+      extraReadOnlyRoots: expandToolchainReadOnlyRoots(this.binDirs),
     });
   }
 }
@@ -524,6 +525,7 @@ export {
   wrapSpawnForSeatbelt,
   wrapSpawnForOsSandbox,
   discoverToolchainBinDirs,
+  expandToolchainReadOnlyRoots,
   buildSandboxToolchainEnv,
   resolveProjectOsPackageRoot,
 };

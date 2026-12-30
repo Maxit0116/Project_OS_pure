@@ -23,8 +23,11 @@ export type {
 export {
   DEFAULT_VERIFICATION_TIMEOUT_MS,
   DEFAULT_MAX_DIFF_CHARS,
+  DEFAULT_NODE_TEST_TIMEOUT_MS,
   collectDiffSummary,
   autoDetectTestCommand,
+  ensureNodeTestTimeout,
+  resolveVerificationTsc,
   defaultVerificationCommandRunner,
   runWorkspaceVerification,
   formatVerificationReportSummary,

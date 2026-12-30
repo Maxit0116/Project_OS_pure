@@ -102,12 +102,14 @@ export type {
 } from "./seatbelt-profile.js";
 export {
   discoverToolchainBinDirs,
+  expandToolchainReadOnlyRoots,
   buildSandboxToolchainEnv,
   offlineNpmEnvVars,
   resolveProjectOsPackageRoot,
   toolchainDirsNeedingRoBind,
   isUnderSystemBinPrefix,
   SYSTEM_BIN_PREFIXES,
+  DEFAULT_MAX_TOOLCHAIN_SYMLINK_ENTRIES,
 } from "./sandbox-toolchain.js";
 export type {
   DiscoverToolchainBinDirsInput,
