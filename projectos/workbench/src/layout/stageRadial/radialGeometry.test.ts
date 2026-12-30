@@ -12,6 +12,7 @@ import {
   pointFromAnchorRatios,
   polarToCartesian,
   secondaryActionAngle,
+  secondarySubArcRange,
   sectorAngleRange,
   sectorMidAngle,
   STAGE_RADIAL_R_CENTER,
@@ -19,6 +20,12 @@ import {
   STAGE_RADIAL_R_SECONDARY_OUTER,
   STAGE_RADIAL_SECTOR_COUNT,
 } from './radialGeometry'
+
+function normalizeAngle(deg: number): number {
+  let value = deg % 360
+  if (value < 0) value += 360
+  return value
+}
 
 describe('radialGeometry', () => {
   it('converts polar ↔ cartesian with 0° at top', () => {
@@ -73,13 +80,49 @@ describe('radialGeometry', () => {
     expect(hitPrimarySector(gapAngle, 1)).toBe(1)
   })
 
-  it('places secondary actions along a concentric arc', () => {
+  it('subdivides secondary sub-arcs so combined span equals parent [start, end]', () => {
+    for (const sectorIndex of [0, 1, 4, 5]) {
+      for (const count of [2, 3, 4]) {
+        const parent = sectorAngleRange(sectorIndex)
+        const parentSpan = normalizeAngle(parent.end - parent.start)
+        const first = secondarySubArcRange(sectorIndex, 0, count)!
+        const last = secondarySubArcRange(sectorIndex, count - 1, count)!
+
+        expect(first.start).toBeCloseTo(parent.start, 5)
+        expect(last.end).toBeCloseTo(parent.end, 5)
+
+        // Gaps between adjacent sub-arcs are positive but tiny; total covered
+        // angles + gaps reconstruct the parent span.
+        let covered = 0
+        for (let i = 0; i < count; i += 1) {
+          const range = secondarySubArcRange(sectorIndex, i, count)!
+          covered += normalizeAngle(range.end - range.start)
+          if (i < count - 1) {
+            const next = secondarySubArcRange(sectorIndex, i + 1, count)!
+            const gap = normalizeAngle(next.start - range.end)
+            expect(gap).toBeGreaterThan(0)
+            covered += gap
+          }
+        }
+        expect(covered).toBeCloseTo(parentSpan, 5)
+      }
+    }
+  })
+
+  it('places / hits secondary actions inside the parent sector angle', () => {
     expect(hitSecondaryAction(0, 0, 1)).toBe(0)
+    // Mid of sector 0 → middle of three sub-arcs
     expect(hitSecondaryAction(0, 0, 3)).toBe(1)
-    // First secondary sits left of mid (angle wraps near 360).
-    expect(secondaryActionAngle(0, 0, 3)).toBeGreaterThan(300)
-    expect(secondaryActionAngle(0, 2, 3)).toBeGreaterThan(0)
-    expect(secondaryActionAngle(0, 2, 3)).toBeLessThan(40)
+
+    const firstAngle = secondaryActionAngle(0, 0, 3)
+    const lastAngle = secondaryActionAngle(0, 2, 3)
+    expect(firstAngle).toBeGreaterThan(300)
+    expect(lastAngle).toBeGreaterThan(0)
+    expect(lastAngle).toBeLessThan(40)
+
+    expect(hitSecondaryAction(firstAngle, 0, 3)).toBe(0)
+    expect(hitSecondaryAction(lastAngle, 0, 3)).toBe(2)
+    // Far outside the parent sector → null
     expect(hitSecondaryAction(180, 0, 3)).toBeNull()
   })
 

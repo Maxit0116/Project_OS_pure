@@ -6,7 +6,6 @@
 
 import {
   anchorRatiosFromPoint,
-  clampExpandedDialCenter,
   clampHubPoint,
   type AnchorRatios,
   type Point,
@@ -171,31 +170,44 @@ export function isCollapsedPillVisible(state: StageRadialUiState): boolean {
 }
 
 /**
- * Shared visual center for collapsed pill + expanded hub.
- * Near viewport edges the expanded dial needs more clearance; commit that
- * clamped center as the hub so expand/collapse stay aligned (no snap-back).
+ * Shared visual center for collapsed pill + expanded dial.
+ * Position is immutable across hover expand / leave collapse — only a real
+ * center-hub drag (or double-click reset / resize reclamp) may move the hub.
+ * `expanded` / `outerRadius` are accepted for call-site compatibility but do
+ * not affect the returned point.
  */
 export function alignedDialCenter(
   hubPoint: Point,
   viewport: ViewportSize,
-  expanded: boolean,
-  outerRadius: number,
+  _expanded = false,
+  _outerRadius = 0,
 ): Point {
-  if (!expanded) return clampHubPoint(hubPoint, viewport)
-  return clampExpandedDialCenter(hubPoint, viewport, outerRadius)
+  void _expanded
+  void _outerRadius
+  return clampHubPoint(hubPoint, viewport)
 }
 
-/** True when expand clamp would move the hub (edge proximity). */
+/**
+ * Expand/collapse must never shift the docked hub — always returns a zero delta.
+ * Kept so callers can assert immutability without reaching into clamp helpers.
+ */
 export function expandClampDelta(
   hubPoint: Point,
-  viewport: ViewportSize,
-  outerRadius: number,
+  _viewport: ViewportSize,
+  _outerRadius: number,
 ): Point {
-  const clamped = clampExpandedDialCenter(hubPoint, viewport, outerRadius)
-  return {
-    x: clamped.x - hubPoint.x,
-    y: clamped.y - hubPoint.y,
-  }
+  void hubPoint
+  void _viewport
+  void _outerRadius
+  return { x: 0, y: 0 }
+}
+
+/** Expand / leave-collapse must leave hubPoint bitwise-identical. */
+export function hubPointUnchangedOnPhaseToggle(
+  before: Point,
+  after: Point,
+): boolean {
+  return before.x === after.x && before.y === after.y
 }
 
 export function shouldSuppressExpand(state: StageRadialUiState, nowMs: number): boolean {

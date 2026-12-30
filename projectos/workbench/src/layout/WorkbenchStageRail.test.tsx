@@ -334,4 +334,77 @@ describe('WorkbenchStageRail', () => {
       }).sectorId,
     ).toBe('code')
   })
+
+  it('never mutates hubPoint on expand/collapse in StageRadialMenu source', () => {
+    const menuPath = join(
+      dirname(fileURLToPath(import.meta.url)),
+      'stageRadial/StageRadialMenu.tsx',
+    )
+    const source = readFileSync(menuPath, 'utf8')
+    // Expand-edge settle used to animate + commit hubPoint — that caused leave flicker.
+    expect(source).not.toContain('clampExpandedDialCenter')
+    expect(source).not.toMatch(/animate\(\s*posX/)
+    expect(source).not.toMatch(/animate\(\s*posY/)
+    // setHubPoint may only appear on drag end, double-click reset, and resize reclamp.
+    const setHubMatches = source.match(/setHubPoint\(/g) ?? []
+    expect(setHubMatches.length).toBeLessThanOrEqual(4)
+    expect(source).toContain('onPointerLeave')
+    expect(source).toContain('scheduleCollapse')
+  })
+
+  it('secondary sub-arcs for multi-subpage sectors span the parent angle exactly', async () => {
+    const {
+      secondarySubArcRange,
+      sectorAngleRange,
+    } = await import('./stageRadial/radialGeometry')
+    const sectors = buildStageRadialSectors()
+    const multi = sectors
+      .map((sector, index) => ({ sector, index }))
+      .filter(({ sector }) => sector.secondary.length > 1)
+
+    expect(multi.length).toBeGreaterThan(0)
+
+    for (const { sector, index } of multi) {
+      const parent = sectorAngleRange(index)
+      const count = sector.secondary.length
+      const first = secondarySubArcRange(index, 0, count)!
+      const last = secondarySubArcRange(index, count - 1, count)!
+      expect(first.start).toBeCloseTo(parent.start, 5)
+      expect(last.end).toBeCloseTo(parent.end, 5)
+    }
+  })
+
+  it('clicking a secondary sub-arc navigates to that real sub-page', async () => {
+    const { useWorkbenchStore } = await import('../state/workbenchStore')
+    const { useChatSessionStore } = await import('../state/chatSessionStore')
+    const sectors = buildStageRadialSectors()
+
+    const graphs = sectors.find((s) => s.id === 'graphs')!
+    graphs.secondary.find((a) => a.id === 'github-graph')!.run()
+    expect(useChatSessionStore.getState().githubGraphOpen).toBe(true)
+
+    graphs.secondary.find((a) => a.id === 'spatial-captures')!.run()
+    expect(useWorkbenchStore.getState().centerTab).toBe('spatial-captures')
+
+    const reminders = sectors.find((s) => s.id === 'reminders')!
+    reminders.secondary.find((a) => a.id === 'reminder-graph')!.run()
+    expect(useChatSessionStore.getState().reminderGraphOpen).toBe(true)
+
+    const tools = sectors.find((s) => s.id === 'tools')!
+    tools.secondary.find((a) => a.id === 'marketplace')!.run()
+    expect(useChatSessionStore.getState().marketplaceOpen).toBe(true)
+  })
+
+  it('renders secondary arc styles (not floating pills) for the outer ring', () => {
+    expect(radialStyles.secondaryArc).toBeTruthy()
+    expect(radialStyles.secondaryArcActive).toBeTruthy()
+    expect(radialStyles.secondaryArcIcon).toBeTruthy()
+    const cssPath = join(
+      dirname(fileURLToPath(import.meta.url)),
+      'stageRadial/StageRadialMenu.module.css',
+    )
+    const css = readFileSync(cssPath, 'utf8')
+    expect(css).toContain('.secondaryArc')
+    expect(css).not.toContain('.secondaryPill')
+  })
 })

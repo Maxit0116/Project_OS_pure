@@ -177,21 +177,6 @@
   color: var(--tech-bg-canvas, var(--tech-bg-elevated));
 }
 
-.sectorLabel {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--tech-bg-elevated);
-  border: 1px solid var(--tech-border);
-  color: var(--tech-text-primary);
-  font-size: 11px;
-  font-weight: 550;
-  white-space: nowrap;
-  pointer-events: none;
-  box-shadow: var(--tech-shadow-sm, none);
-}
-
 .centerHub {
   position: absolute;
   left: 50%;
@@ -258,41 +243,33 @@
   max-width: 88px;
 }
 
-.secondaryLayer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.secondaryPill {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 4px 10px 4px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--tech-border);
-  background: var(--tech-bg-elevated);
-  color: var(--tech-text-secondary);
-  font-size: 11px;
-  font-weight: 550;
-  white-space: nowrap;
+.secondaryArc {
+  fill: var(--tech-bg-elevated);
+  stroke: var(--tech-border);
+  stroke-width: 1;
   cursor: pointer;
   pointer-events: auto;
-  transform: translate(-50%, -50%);
-  box-shadow: var(--tech-shadow-sm, none);
+  transition: fill 100ms var(--ease-out, ease-out), stroke 100ms var(--ease-out, ease-out);
 }
 
-.secondaryPill:focus-visible {
-  outline: 2px solid var(--tech-accent);
-  outline-offset: 2px;
+.secondaryArcActive {
+  fill: var(--tech-text-primary);
+  stroke: var(--tech-text-primary);
 }
 
-.secondaryPillActive {
-  background: var(--tech-text-primary);
-  border-color: var(--tech-text-primary);
-  color: var(--tech-bg-canvas, var(--tech-accent-foreground));
+.secondaryArcIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--tech-text-secondary);
+  pointer-events: none;
+  transition: color 100ms var(--ease-out, ease-out);
+}
+
+.secondaryArcIconActive {
+  color: var(--tech-bg-canvas, var(--tech-bg-elevated));
 }
 
 .srOnly {
@@ -310,6 +287,8 @@
 @media (prefers-reduced-motion: reduce) {
   .sectorPath,
   .sectorIcon,
+  .secondaryArc,
+  .secondaryArcIcon,
   .pill {
     transition: none;
   }

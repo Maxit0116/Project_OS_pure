@@ -22,6 +22,11 @@ export const STAGE_RADIAL_R_PRIMARY_OUTER = 108
 export const STAGE_RADIAL_R_DASH_TRACK = 118
 export const STAGE_RADIAL_R_SECONDARY_INNER = 118
 export const STAGE_RADIAL_R_SECONDARY_OUTER = 158
+/**
+ * Half-gap between adjacent secondary sub-arcs (degrees).
+ * Sub-arcs still span the parent sector's full [start, end] after gaps.
+ */
+export const STAGE_RADIAL_SECONDARY_GAP_HALF_DEG = 0.9
 /** Keep expanded dial this far inside the viewport edge. */
 export const STAGE_RADIAL_EDGE_MARGIN = 16
 
@@ -229,36 +234,85 @@ export function hitPrimarySector(
   return best
 }
 
-/** Secondary sub-action index along a bloom arc centered on the primary mid-angle. */
+/**
+ * Angular span of one secondary sub-arc inside a parent primary sector.
+ * Combined spans of all N sub-arcs (including inter-arc gaps) equal the parent's
+ * exact [start, end]. First sub-arc starts at parent.start; last ends at parent.end.
+ */
+export function secondarySubArcRange(
+  sectorIndex: number,
+  actionIndex: number,
+  actionCount: number,
+  gapHalfDeg = STAGE_RADIAL_SECONDARY_GAP_HALF_DEG,
+): { start: number; end: number } | null {
+  if (actionCount <= 0 || actionIndex < 0 || actionIndex >= actionCount) return null
+  const parent = sectorAngleRange(sectorIndex)
+  const parentSpan = normalizeAngle(parent.end - parent.start)
+  if (actionCount === 1) {
+    return { start: parent.start, end: parent.end }
+  }
+
+  const gapFull = gapHalfDeg * 2
+  const usable = Math.max(0, parentSpan - gapFull * (actionCount - 1))
+  const slice = usable / actionCount
+  const offset = actionIndex * (slice + gapFull)
+  return {
+    start: normalizeAngle(parent.start + offset),
+    end: normalizeAngle(parent.start + offset + slice),
+  }
+}
+
+/**
+ * Secondary sub-action under the pointer, constrained to the parent sector's
+ * exact angular span (subdivided evenly among N actions).
+ */
 export function hitSecondaryAction(
   thetaDeg: number,
   sectorIndex: number,
   actionCount: number,
-  arcSpanDeg = 56,
 ): number | null {
   if (actionCount <= 0) return null
-  if (actionCount === 1) return 0
-  const mid = sectorMidAngle(sectorIndex)
-  const half = arcSpanDeg / 2
-  const delta = shortestAngleDelta(mid, thetaDeg)
-  if (Math.abs(delta) > half + STAGE_RADIAL_ANGULAR_HYSTERESIS_DEG) return null
-  const t = (delta + half) / (arcSpanDeg || 1)
-  const index = Math.round(t * (actionCount - 1))
-  return Math.max(0, Math.min(actionCount - 1, index))
+  if (actionCount === 1) {
+    return angleInSector(thetaDeg, sectorIndex) ? 0 : null
+  }
+
+  const t = normalizeAngle(thetaDeg)
+  for (let i = 0; i < actionCount; i += 1) {
+    const range = secondarySubArcRange(sectorIndex, i, actionCount)
+    if (!range) continue
+    const { start, end } = range
+    if (start <= end) {
+      if (t >= start && t < end) return i
+    } else if (t >= start || t < end) {
+      return i
+    }
+  }
+
+  // Pointer in a secondary gap — snap to nearest mid while still inside parent.
+  if (!angleInSector(thetaDeg, sectorIndex)) return null
+  let best = 0
+  let bestDist = Infinity
+  for (let i = 0; i < actionCount; i += 1) {
+    const dist = Math.abs(shortestAngleDelta(secondaryActionAngle(sectorIndex, i, actionCount), t))
+    if (dist < bestDist) {
+      bestDist = dist
+      best = i
+    }
+  }
+  return best
 }
 
-/** Secondary action mid-angle for layout. */
+/** Mid-angle of a secondary sub-arc (for icon placement). */
 export function secondaryActionAngle(
   sectorIndex: number,
   actionIndex: number,
   actionCount: number,
-  arcSpanDeg = 56,
 ): number {
   if (actionCount <= 1) return sectorMidAngle(sectorIndex)
-  const mid = sectorMidAngle(sectorIndex)
-  const half = arcSpanDeg / 2
-  const t = actionIndex / (actionCount - 1)
-  return normalizeAngle(mid - half + t * arcSpanDeg)
+  const range = secondarySubArcRange(sectorIndex, actionIndex, actionCount)
+  if (!range) return sectorMidAngle(sectorIndex)
+  const span = normalizeAngle(range.end - range.start)
+  return normalizeAngle(range.start + span / 2)
 }
 
 /**
