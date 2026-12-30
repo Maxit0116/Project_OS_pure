@@ -1,9 +1,16 @@
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { expandToolchainReadOnlyRoots } from "../../harness/sandbox-toolchain.js";
 import { runWatchedProcess } from "../watchdog/process-watchdog.js";
 import {
   buildBwrapArgv,
@@ -182,9 +189,10 @@ describe("buildBwrapArgv", () => {
     ]);
   });
 
-  it("injects extraReadOnlyBinDirs onto PATH and --ro-bind", () => {
+  it("injects extraReadOnlyBinDirs onto PATH and --ro-bind (incl. parent node_modules)", () => {
     const host = mkdtempSync(join(tmpdir(), "pos-bwrap-bin-"));
-    const hostBin = join(host, "node_modules", ".bin");
+    const hostNodeModules = join(host, "node_modules");
+    const hostBin = join(hostNodeModules, ".bin");
     mkdirSync(hostBin, { recursive: true });
     writeFileSync(join(hostBin, "tsc"), "#!/bin/sh\necho 1\n", {
       mode: 0o755,
@@ -207,18 +215,15 @@ describe("buildBwrapArgv", () => {
     expect(result.args[pathSetIdx - 1]).toBe("--setenv");
     expect(result.args[pathSetIdx + 1]).toContain(hostBin);
     // Explicit RO bind for host toolchain outside system prefixes.
-    let foundRo = false;
+    const roPairs: string[] = [];
     for (let i = 0; i < result.args.length - 2; i += 1) {
-      if (
-        result.args[i] === "--ro-bind" &&
-        result.args[i + 1] === hostBin &&
-        result.args[i + 2] === hostBin
-      ) {
-        foundRo = true;
-        break;
+      if (result.args[i] === "--ro-bind") {
+        roPairs.push(result.args[i + 1]!);
       }
     }
-    expect(foundRo).toBe(true);
+    expect(roPairs).toContain(hostBin);
+    // V9-1: parent node_modules is also --ro-bind so .bin symlinks resolve.
+    expect(roPairs).toContain(hostNodeModules);
   });
 
   it("overlays existing credential dirs with --tmpfs", () => {
@@ -406,6 +411,8 @@ describe("OsSandboxWrapper wrap modes", () => {
 
     const profile = wrapper.generateSeatbeltProfile();
     expect(profile).toContain(`(subpath "${hostBin}")`);
+    // V9-1: parent node_modules is also readable so .bin symlinks resolve.
+    expect(profile).toContain(`(subpath "${join(host, "node_modules")}")`);
   });
 
   it("soft-policy still injects PATH + offline npm env", () => {
@@ -637,5 +644,152 @@ describe("OS sandbox smoke (host-dependent)", () => {
     expect(`${writeResult.stderr}${writeResult.stdout}`).toMatch(
       /read-only|Read-only|Permission denied|EROFS/iu,
     );
+  });
+});
+
+describe("V9-1 bwrap tsc + node_modules RO bind (host-dependent)", () => {
+  it("expands host .bin symlink roots before --ro-bind", () => {
+    expect(existsSync(join(HOST_BIN, "tsc"))).toBe(true);
+    const expanded = expandToolchainReadOnlyRoots([HOST_BIN]);
+    expect(expanded).toContain(HOST_BIN);
+    expect(expanded).toContain(join(PROJECTOS_ROOT, "node_modules"));
+    const tsBin = join(PROJECTOS_ROOT, "node_modules", "typescript", "bin");
+    expect(expanded).toContain(tsBin);
+  });
+
+  it("runs tsc --noEmit under linux-bwrap in a temp workspace without node_modules", async () => {
+    const cap = resolveOsSandboxCapability();
+    if (cap.mode !== "linux-bwrap" || !cap.bwrapPath) {
+      // Auto-skip only when bwrap binary / mode is unavailable.
+      expect(["soft-policy", "macos-seatbelt"]).toContain(cap.mode);
+      return;
+    }
+    expect(existsSync(join(HOST_BIN, "tsc"))).toBe(true);
+
+    const root = mkdtempSync(join(tmpdir(), "pos-v9-tsc-noemit-"));
+    // No local node_modules — toolchain comes from host RO bind + PATH.
+    writeFileSync(
+      join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          exactOptionalPropertyTypes: true,
+          noEmit: true,
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          skipLibCheck: true,
+        },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(
+      join(root, "src", "index.ts"),
+      "export type Opts = { flag?: boolean };\nexport const o: Opts = { flag: undefined };\n",
+    );
+
+    const wrapper = createOsSandboxWrapper({
+      workspaceRoot: root,
+      capability: cap,
+      allowNetwork: false,
+      extraReadOnlyBinDirs: [HOST_BIN],
+      projectOsPackageRoot: PROJECTOS_ROOT,
+    });
+
+    const version = wrapper.wrap({ command: "tsc", args: ["--version"] });
+    expect(version.blocked).toBe(false);
+    const versionRun = await runWatchedProcess({
+      command: version.command,
+      args: version.args,
+      cwd: root,
+      env: version.env,
+      mode: "foreground",
+      wallClockTimeoutMs: 5_000,
+      idleTimeoutMs: 3_000,
+    });
+    if (
+      versionRun.spawnError ||
+      (versionRun.exitCode !== 0 && versionRun.exitCode !== null)
+    ) {
+      const combined = `${versionRun.stdout}\n${versionRun.stderr}\n${versionRun.spawnError ?? ""}`;
+      if (
+        /operation not permitted|user namespace|ENOSYS|No new privileges/iu.test(
+          combined,
+        )
+      ) {
+        return;
+      }
+    }
+    expect(versionRun.exitCode).toBe(0);
+    expect(versionRun.stdout).toMatch(/Version/iu);
+
+    const noEmit = wrapper.wrap({
+      command: "tsc",
+      args: ["--noEmit", "--pretty", "false", "-p", "tsconfig.json"],
+    });
+    const started = Date.now();
+    const noEmitRun = await runWatchedProcess({
+      command: noEmit.command,
+      args: noEmit.args,
+      cwd: root,
+      env: noEmit.env,
+      mode: "foreground",
+      wallClockTimeoutMs: 10_000,
+      idleTimeoutMs: 5_000,
+    });
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(5_000);
+    expect(noEmitRun.exitCode).not.toBe(0);
+    const combined = `${noEmitRun.stdout}\n${noEmitRun.stderr}`;
+    expect(combined).toMatch(/TS2375|exactOptionalPropertyTypes/i);
+
+    // Write isolation still holds.
+    const blockedWrite = wrapper.wrap({
+      command: "/bin/sh",
+      args: ["-c", "echo pwned > /etc/projectos-bwrap-v9-should-fail"],
+    });
+    const writeResult = await runWatchedProcess({
+      command: blockedWrite.command,
+      args: blockedWrite.args,
+      cwd: root,
+      env: blockedWrite.env,
+      mode: "foreground",
+      wallClockTimeoutMs: 5_000,
+      idleTimeoutMs: 3_000,
+    });
+    expect(writeResult.exitCode).not.toBe(0);
+  });
+
+  it("keeps .bin→typescript symlink resolvable when only .bin is requested", () => {
+    const host = mkdtempSync(join(tmpdir(), "pos-v9-symlink-"));
+    const nodeModules = join(host, "node_modules");
+    const bin = join(nodeModules, ".bin");
+    const tsBin = join(nodeModules, "typescript", "bin");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(tsBin, { recursive: true });
+    writeFileSync(
+      join(tsBin, "tsc"),
+      "#!/usr/bin/env node\nconsole.log('Version 0.0.0-test')\n",
+      { mode: 0o755 },
+    );
+    symlinkSync(join("..", "typescript", "bin", "tsc"), join(bin, "tsc"));
+
+    const result = buildBwrapArgv({
+      command: "tsc",
+      args: ["--version"],
+      workspaceRoot: "/workspace/proj",
+      bwrapPath: "/usr/bin/bwrap",
+      allowNetwork: false,
+      extraReadOnlyBinDirs: [bin],
+      env: { PATH: "/usr/bin" },
+    });
+    const roDirs: string[] = [];
+    for (let i = 0; i < result.args.length - 2; i += 1) {
+      if (result.args[i] === "--ro-bind") roDirs.push(result.args[i + 1]!);
+    }
+    expect(roDirs).toContain(bin);
+    expect(roDirs).toContain(nodeModules);
+    expect(roDirs).toContain(tsBin);
   });
 });

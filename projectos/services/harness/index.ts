@@ -102,12 +102,14 @@ export type {
 } from "./seatbelt-profile.js";
 export {
   discoverToolchainBinDirs,
+  expandToolchainReadOnlyRoots,
   buildSandboxToolchainEnv,
   offlineNpmEnvVars,
   resolveProjectOsPackageRoot,
   toolchainDirsNeedingRoBind,
   isUnderSystemBinPrefix,
   SYSTEM_BIN_PREFIXES,
+  DEFAULT_MAX_TOOLCHAIN_SYMLINK_ENTRIES,
 } from "./sandbox-toolchain.js";
 export type {
   DiscoverToolchainBinDirsInput,
@@ -164,6 +166,26 @@ export {
   removeAgentWorktree,
 } from "./worktree.js";
 export {
+  BestOfNWorktreeRunner,
+  buildPriorFailureBrief,
+  countDiffLinePenalty,
+  createBestOfNWorktreeRunner,
+  createIsolatedAttemptWorkspace,
+  formatPriorFailureBriefForPrompt,
+  isGitRepository,
+  promoteCandidateToTarget,
+  removeIsolatedAttemptWorkspace,
+  scoreBestOfNCandidate,
+} from "./best-of-n-worktree-runner.js";
+export type {
+  BestOfNAttemptContext,
+  BestOfNCandidateSummary,
+  BestOfNMode,
+  BestOfNResult,
+  BestOfNWorktreeRunnerOptions,
+  PriorFailureBrief,
+} from "./best-of-n-worktree-runner.js";
+export {
   CLAUDE_CODE_COMMAND,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_COMMAND,
@@ -217,3 +239,26 @@ export {
   runExecutorMetadata,
 } from "./executor-selection.js";
 export type { ModelExecutionSnapshot } from "./executor-selection.js";
+export {
+  queryTypeScriptProject,
+  runTsQueryCli,
+  formatTsQueryUsage,
+  tsQueryHintWhenRelevant,
+  TS_QUERY_CLI_HINT,
+} from "./ts-query-cli.js";
+export type {
+  TsQueryCommand,
+  TsQueryOptions,
+  TsQueryResult,
+  TsSymbolInfo,
+  TsRefSite,
+  TsDiagnosticInfo,
+} from "./ts-query-cli.js";
+export {
+  analyzeCommandTimeout,
+  withNodeTestTimeout,
+} from "./hang-diagnostics.js";
+export type {
+  HangDiagnosticReport,
+  TestRunnerKind,
+} from "./hang-diagnostics.js";

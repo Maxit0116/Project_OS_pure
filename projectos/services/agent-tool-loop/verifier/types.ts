@@ -109,6 +109,16 @@ export interface RunWorkspaceVerificationOptions {
    * When omitted, auto-detect `test.ts` / package.json / vitest.
    */
   testCommand?: readonly string[];
+  /**
+   * Explicit absolute path to a `tsc` binary / JS entry (V9-1).
+   * Preferred after the workspace-local `node_modules` candidates.
+   */
+  tscBinPath?: string;
+  /**
+   * Extra host toolchain `node_modules/.bin` dirs to search for `tsc`
+   * when the temp workspace has no local install (V9-1).
+   */
+  extraReadOnlyBinDirs?: readonly string[];
   /** Wall-clock budget for each subprocess (default 15s). */
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -132,6 +142,16 @@ export interface AgentToolLoopPostEditVerifierOptions {
   runTests?: boolean;
   /** Explicit test argv when auto-detect is insufficient. */
   testCommand?: readonly string[];
+  /**
+   * Explicit absolute `tsc` path for temp workspaces without local
+   * `node_modules` (V9-1). Forwarded to {@link runWorkspaceVerification}.
+   */
+  tscBinPath?: string;
+  /**
+   * Extra host `node_modules/.bin` dirs searched for `tsc` (V9-1).
+   * Merged with AgentToolLoopOptions.extraReadOnlyBinDirs at call sites.
+   */
+  extraReadOnlyBinDirs?: readonly string[];
   /**
    * Optional LLM clean-context critic after a green deterministic gate.
    * Default false (zero extra LLM cost when types+tests are clean).
@@ -169,6 +189,8 @@ export interface ResolvedPostEditVerifier {
   typecheck: boolean;
   runTests: boolean;
   testCommand?: readonly string[];
+  tscBinPath?: string;
+  extraReadOnlyBinDirs?: readonly string[];
   cleanContextCritic: boolean;
   timeoutMs: number;
   criticModel?: AgentToolLoopModel;

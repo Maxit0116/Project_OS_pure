@@ -18,6 +18,7 @@ export {
 } from "./deepseek-runner.js";
 export {
   createOpenAiCompatibleToolLoopModel,
+  extractPromptCacheHitTokens,
   resolveDeepSeekConfig,
   redactSecrets,
   openAiChatCompletionsUrl,

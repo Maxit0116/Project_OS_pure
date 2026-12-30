@@ -13,6 +13,7 @@ import {
 import {
   countSystemMessages,
   createOpenAiCompatibleToolLoopModel,
+  extractPromptCacheHitTokens,
   MissingApiKeyError,
   openAiChatCompletionsUrl,
   redactSecrets,
@@ -187,6 +188,60 @@ describe("createOpenAiCompatibleToolLoopModel", () => {
     expect(countSystemMessages(body.messages as Array<Record<string, unknown>>)).toBe(
       1,
     );
+  });
+
+  it("maps DeepSeek prompt_cache_hit_tokens and OpenAI cached_tokens into cacheReadInputTokens", async () => {
+    expect(
+      extractPromptCacheHitTokens({
+        prompt_tokens: 100,
+        prompt_cache_hit_tokens: 64,
+        prompt_cache_miss_tokens: 36,
+      }),
+    ).toBe(64);
+    expect(
+      extractPromptCacheHitTokens({
+        prompt_tokens: 100,
+        prompt_tokens_details: { cached_tokens: 40 },
+      }),
+    ).toBe(40);
+    // DeepSeek top-level wins when both are present.
+    expect(
+      extractPromptCacheHitTokens({
+        prompt_tokens: 100,
+        prompt_cache_hit_tokens: 70,
+        prompt_tokens_details: { cached_tokens: 40 },
+      }),
+    ).toBe(70);
+
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 5,
+          prompt_cache_hit_tokens: 64,
+          prompt_cache_miss_tokens: 36,
+          prompt_tokens_details: { cached_tokens: 64 },
+        },
+      }),
+    );
+    const model = createOpenAiCompatibleToolLoopModel({
+      apiKey: "sk-test",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+    const response = await model.completeTurn({
+      turn: 1,
+      systemPrompt: "sys",
+      userPrompt: "hi",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [],
+    });
+    expect(response.usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 5,
+      cacheReadInputTokens: 64,
+    });
   });
 
   it("sends exactly ONE system message when AgentToolLoop already included system in messages", async () => {
@@ -582,6 +637,109 @@ describe("createDeepSeekEvalRunner", () => {
       expect(trace.turns).toBeGreaterThanOrEqual(2);
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  it("wraps tasks in BestOfNWorktreeRunner when bestOfN >= 2", async () => {
+    const { BestOfNWorktreeRunner } = await import(
+      "../../services/harness/best-of-n-worktree-runner.js"
+    );
+    const bonSpy = vi
+      .spyOn(BestOfNWorktreeRunner.prototype, "run")
+      .mockResolvedValue({
+        winnerIndex: 0,
+        attemptsRun: 1,
+        escalated: false,
+        promoted: true,
+        candidates: [
+          {
+            attempt: 1,
+            passed: true,
+            tscClean: true,
+            score: 1210,
+            durationMs: 12,
+            summary: "PASSED files=0 12ms",
+          },
+        ],
+      });
+    const loopSpy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options: AgentToolLoopOptions) =>
+        stubLoopResult(options, {
+          status: "completed",
+          stopReason: "completed",
+        }),
+      );
+
+    try {
+      const task = getEvalTask("bugfix-typo-constant");
+      const { workspaceDir, dispose } = materializeFixture(
+        task.fixtureId ?? task.id,
+      );
+      disposers.push(dispose);
+      const runner = createDeepSeekEvalRunner({
+        bestOfN: 2,
+        bestOfNMode: "conditional",
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+      const trace = await runner.runTask({ task, workspaceDir });
+      expect(bonSpy).toHaveBeenCalledTimes(1);
+      expect(bonSpy.mock.calls[0]?.[0]).toEqual(
+        expect.objectContaining({
+          targetWorkspace: workspaceDir,
+          maxAttempts: 2,
+          mode: "conditional",
+        }),
+      );
+      expect(trace.notes).toMatch(/best-of-n=2/);
+      expect(trace.notes).toMatch(/mode=conditional/);
+      expect(trace.notes).toMatch(/promoted=true/);
+      // Inner loop runs only when BestOfN invokes runAttempt — mocked BonN
+      // short-circuits, so AgentToolLoop stays unused.
+      expect(loopSpy).not.toHaveBeenCalled();
+    } finally {
+      bonSpy.mockRestore();
+      loopSpy.mockRestore();
+    }
+  });
+
+  it("keeps single-shot path when bestOfN is 1 (default)", async () => {
+    const { BestOfNWorktreeRunner } = await import(
+      "../../services/harness/best-of-n-worktree-runner.js"
+    );
+    const bonSpy = vi.spyOn(BestOfNWorktreeRunner.prototype, "run");
+    const loopSpy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options: AgentToolLoopOptions) =>
+        stubLoopResult(options, {
+          status: "completed",
+          stopReason: "completed",
+        }),
+      );
+
+    try {
+      const task = getEvalTask("bugfix-typo-constant");
+      const { workspaceDir, dispose } = materializeFixture(
+        task.fixtureId ?? task.id,
+      );
+      disposers.push(dispose);
+      const runner = createDeepSeekEvalRunner({
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+      await runner.runTask({ task, workspaceDir });
+      expect(bonSpy).not.toHaveBeenCalled();
+      expect(loopSpy).toHaveBeenCalled();
+    } finally {
+      bonSpy.mockRestore();
+      loopSpy.mockRestore();
     }
   });
 

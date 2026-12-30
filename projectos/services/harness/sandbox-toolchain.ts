@@ -5,11 +5,33 @@
  * hangs ~60s trying to reach the registry. Prepending host/workspace
  * `node_modules/.bin` onto PATH and setting npm offline knobs makes `tsc`,
  * `tsx`, `vitest`, and `npx --no-install …` resolve locally and fail fast.
+ *
+ * V9-1: When binding/allowing a `node_modules/.bin` dir read-only, also expand
+ * to the parent `node_modules` and realpath parents of symlink targets so
+ * shims like `.bin/tsc → ../typescript/bin/tsc` are not dangling inside
+ * Seatbelt / bwrap confinement.
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, delimiter, isAbsolute, join, resolve } from "node:path";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import {
+  basename,
+  dirname,
+  delimiter,
+  isAbsolute,
+  join,
+  resolve,
+} from "node:path";
 import { fileURLToPath } from "node:url";
+
+/** Cap how many `.bin` symlink entries we realpath per directory. */
+export const DEFAULT_MAX_TOOLCHAIN_SYMLINK_ENTRIES = 64;
 
 /** Standard prefixes already covered by Seatbelt / system RO mounts. */
 export const SYSTEM_BIN_PREFIXES = [
@@ -201,16 +223,98 @@ export function buildSandboxToolchainEnv(
 }
 
 /**
+ * Expand toolchain bin dirs into the full set of read-only roots needed so
+ * symlink shims inside `node_modules/.bin` resolve offline inside sandboxes:
+ * 1. the directory itself
+ * 2. its parent `node_modules` when basename is `.bin`
+ * 3. `realpath` parent dirs of symlink targets inside it (capped)
+ */
+export function expandToolchainReadOnlyRoots(
+  dirs: readonly string[],
+  options: { maxSymlinkEntries?: number } = {},
+): string[] {
+  const maxSymlinks =
+    options.maxSymlinkEntries ?? DEFAULT_MAX_TOOLCHAIN_SYMLINK_ENTRIES;
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  const add = (dir: string): void => {
+    const absolute = resolve(dir);
+    if (seen.has(absolute)) return;
+    seen.add(absolute);
+    if (!isExistingDirectory(absolute)) return;
+    out.push(absolute);
+  };
+
+  for (const dir of dirs) {
+    if (!dir?.trim()) continue;
+    const absolute = resolve(dir.trim());
+    add(absolute);
+
+    if (basename(absolute) === ".bin") {
+      const parent = dirname(absolute);
+      if (basename(parent) === "node_modules") {
+        add(parent);
+      }
+    }
+
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(absolute);
+    } catch {
+      continue;
+    }
+
+    let scanned = 0;
+    for (const name of entries) {
+      if (scanned >= maxSymlinks) break;
+      const entryPath = join(absolute, name);
+      let isLink = false;
+      try {
+        isLink = lstatSync(entryPath).isSymbolicLink();
+      } catch {
+        continue;
+      }
+      if (!isLink) continue;
+      scanned += 1;
+      try {
+        const real = realpathSync(entryPath);
+        add(dirname(real));
+        // Walk up a few levels so package roots under node_modules are covered
+        // (e.g. typescript/bin → typescript → node_modules).
+        let cur = dirname(real);
+        for (let i = 0; i < 4; i += 1) {
+          if (basename(cur) === "node_modules") {
+            add(cur);
+            break;
+          }
+          const next = dirname(cur);
+          if (next === cur) break;
+          cur = next;
+        }
+      } catch {
+        // Dangling / unreadable symlink — skip.
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
  * Filter toolchain dirs that need an explicit bwrap `--ro-bind` (outside
  * standard system prefixes). With `--ro-bind / /` they are already readable;
  * the explicit bind documents intent and survives mount-policy changes.
+ *
+ * Automatically expands `.bin` → parent `node_modules` + symlink targets.
  */
 export function toolchainDirsNeedingRoBind(
   binDirs: readonly string[],
 ): string[] {
+  const expanded = expandToolchainReadOnlyRoots(binDirs);
   const out: string[] = [];
   const seen = new Set<string>();
-  for (const dir of binDirs) {
+  for (const dir of expanded) {
     const absolute = resolve(dir);
     if (seen.has(absolute)) continue;
     seen.add(absolute);

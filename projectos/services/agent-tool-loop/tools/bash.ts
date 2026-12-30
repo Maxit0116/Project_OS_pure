@@ -10,6 +10,7 @@
 
 import { ProjectOSError } from "../../../errors.js";
 import { runHarnessShell } from "../../harness/run-shell.js";
+import { analyzeCommandTimeout } from "../../harness/hang-diagnostics.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { resolveHostProjectOsBinDir } from "../sandbox/os-sandbox-wrapper.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
@@ -27,6 +28,37 @@ function resolveExtraBinDirs(
     ...(hostBin ? [hostBin] : []),
   ];
   return dirs.length > 0 ? dirs : undefined;
+}
+
+/**
+ * V9-3 glue: when a shell command times out, append a compact hang diagnostic
+ * so the model immediately sees WHICH test case hung (if partial TAP/vitest/
+ * jest/pytest output named one).
+ */
+function withTimeoutHangDiagnostic(input: {
+  command: string;
+  stdout: string;
+  stderr: string;
+  elapsedMs: number;
+  output: string;
+}): { output: string; hangDiagnostic?: string } {
+  const report = analyzeCommandTimeout(
+    input.command,
+    input.stdout,
+    input.stderr,
+    input.elapsedMs,
+  );
+  const useful =
+    Boolean(report.unfinishedTest) ||
+    Boolean(report.lastStartedTest) ||
+    (report.runner !== "unknown" &&
+      (report.passedCount !== null || report.failedCount !== null));
+  if (!useful) return { output: input.output };
+  const hangDiagnostic = report.diagnosticBlock;
+  const output = input.output
+    ? `${input.output}\n\n${hangDiagnostic}`
+    : hangDiagnostic;
+  return { output, hangDiagnostic };
 }
 
 function resolveShellBinary(): string {
@@ -161,11 +193,23 @@ export const bashTool: AgentToolDefinition = {
 
         const stdout = result.stdout ?? "";
         const stderr = result.stderr ?? "";
-        const combined =
+        let combined =
           result.output ||
           [stdout && `stdout:\n${stdout}`, stderr && `stderr:\n${stderr}`]
             .filter(Boolean)
             .join("\n\n");
+        let hangDiagnostic: string | undefined;
+        if (result.timedOut || result.idleTimedOut) {
+          const enriched = withTimeoutHangDiagnostic({
+            command,
+            stdout,
+            stderr,
+            elapsedMs: result.durationMs,
+            output: combined,
+          });
+          combined = enriched.output;
+          hangDiagnostic = enriched.hangDiagnostic;
+        }
         const ok = result.status === "passed" && !result.blocked;
         const payload = {
           ok,
@@ -178,6 +222,7 @@ export const bashTool: AgentToolDefinition = {
           stdout,
           stderr,
           output: combined,
+          ...(hangDiagnostic ? { hangDiagnostic } : {}),
           ...(result.watchdogReason
             ? { watchdogReason: result.watchdogReason }
             : {}),
@@ -234,11 +279,23 @@ export const bashTool: AgentToolDefinition = {
 
       const stdout = result.stdout ?? "";
       const stderr = result.stderr ?? "";
-      const combined =
+      let combined =
         result.output ??
         [stdout && `stdout:\n${stdout}`, stderr && `stderr:\n${stderr}`]
           .filter(Boolean)
           .join("\n\n");
+      let hangDiagnostic: string | undefined;
+      if (result.timedOut) {
+        const enriched = withTimeoutHangDiagnostic({
+          command,
+          stdout,
+          stderr,
+          elapsedMs: result.durationMs,
+          output: combined,
+        });
+        combined = enriched.output;
+        hangDiagnostic = enriched.hangDiagnostic;
+      }
       const ok = result.status === "passed" && !result.blocked;
       const payload = {
         ok,
@@ -250,6 +307,7 @@ export const bashTool: AgentToolDefinition = {
         stdout,
         stderr,
         output: combined,
+        ...(hangDiagnostic ? { hangDiagnostic } : {}),
       };
       return {
         ok,

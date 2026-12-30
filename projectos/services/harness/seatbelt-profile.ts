@@ -10,6 +10,7 @@ import type {
 import {
   buildSandboxToolchainEnv,
   discoverToolchainBinDirs,
+  expandToolchainReadOnlyRoots,
   offlineNpmEnvVars,
   toolchainDirsNeedingRoBind,
 } from "./sandbox-toolchain.js";
@@ -669,7 +670,8 @@ export function wrapSpawnForOsSandbox(input: WrapSpawnForOsSandboxInput): {
       writableRoots: input.writableRoots,
       network: input.network,
       ...(input.homeDir ? { homeDir: input.homeDir } : {}),
-      extraReadOnlyRoots: binDirs,
+      // Expand .bin → parent node_modules + symlink targets so tsc shims resolve.
+      extraReadOnlyRoots: expandToolchainReadOnlyRoots(binDirs),
     });
     const wrapped = wrapSpawnForSeatbelt({
       command: input.command,

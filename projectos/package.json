@@ -45,10 +45,12 @@
     "eval:mock": "npx --yes tsx@4.19.2 evals/cli.ts --suite core --out ./eval-output",
     "eval:endurance": "npx --yes tsx@4.19.2 evals/cli.ts --suite endurance --out ./eval-output-endurance",
     "eval:realworld": "npx --yes tsx@4.19.2 evals/cli.ts --suite realworld --out ./eval-output-realworld",
+    "eval:self-repo": "npx --yes tsx@4.19.2 evals/cli.ts --suite self-repo --out ./eval-output-self-repo",
     "eval:stress": "npx --yes tsx@4.19.2 evals/cli.ts --suite stress --out ./eval-output-stress",
     "eval:all": "npx --yes tsx@4.19.2 evals/cli.ts --suite all --out ./eval-output-all",
     "eval:deepseek": "npx --yes tsx@4.19.2 evals/cli.ts --runner deepseek --suite core --concurrency 2 --out ./eval-output-deepseek",
-    "test:evals": "vitest run evals"
+    "test:evals": "vitest run evals",
+    "ts-query": "npx --yes tsx@4.19.2 services/harness/ts-query-cli.ts"
   },
   "dependencies": {
     "@colbymchenry/codegraph": "1.6.7",

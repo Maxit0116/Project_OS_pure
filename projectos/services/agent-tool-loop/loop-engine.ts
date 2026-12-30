@@ -1074,6 +1074,10 @@ export class AgentToolLoopEngine {
             }));
             const runVerification =
               postEditVerifier.runVerification ?? runWorkspaceVerification;
+            const mergedExtraBinDirs = [
+              ...(options.extraReadOnlyBinDirs ?? []),
+              ...(postEditVerifier.extraReadOnlyBinDirs ?? []),
+            ];
             const report = await runVerification({
               workspaceRoot: options.workspaceRoot,
               fallbackDiffs,
@@ -1081,6 +1085,12 @@ export class AgentToolLoopEngine {
               runTests: postEditVerifier.runTests,
               ...(postEditVerifier.testCommand
                 ? { testCommand: postEditVerifier.testCommand }
+                : {}),
+              ...(postEditVerifier.tscBinPath
+                ? { tscBinPath: postEditVerifier.tscBinPath }
+                : {}),
+              ...(mergedExtraBinDirs.length > 0
+                ? { extraReadOnlyBinDirs: mergedExtraBinDirs }
                 : {}),
               timeoutMs: postEditVerifier.timeoutMs,
               ...(options.signal ? { signal: options.signal } : {}),

@@ -69,8 +69,28 @@ const STUCK_LOOP_RE =
 const TEST_REGRESSION_RE =
   /typecheck|tsc\b|test_failed|tests?\s*failed|assert(ion)?\s*fail|AssertionError|Expected\b|received\b|compile\s*error|vitest|jest|mocha|node:assert|exit\s*[1-9]|Command failed \((test|typecheck)\)/i;
 
+/**
+ * Genuine OS / sandbox denial signals only.
+ *
+ * Intentionally excludes bare `sandbox` / `isolationMode` metadata that
+ * appears in every bash tool result under linux-bwrap soft-policy wrappers
+ * (AG-14 / V9-4 false-positive: realworld-patch-applier → permission_denied).
+ */
 const PERMISSION_RE =
-  /permission\s*denied|EACCES|EPERM|sandbox|path\s*(escape|acl|policy)|command\s*(denied|blocked|not\s*allowed)|scope_violation|forbidden\s*(path|tool)|Forbidden path was modified|Forbidden tool used/i;
+  /permission\s*denied|EACCES|EPERM|Read-only file system|Operation not permitted|blocked by sandbox policy|sandbox\s*(policy|denied|block|reject|acl)|path\s*(escape|acl|policy)|command\s*(denied|blocked|not\s*allowed)|scope_violation|forbidden\s*(path|tool)|Forbidden path was modified|Forbidden tool used/i;
+
+/**
+ * Strip benign JSON metadata that embeds the substring "sandbox" / isolation
+ * mode labels without indicating an ACL denial (e.g.
+ * `"isolationMode":"linux-bwrap"`, `"sandbox":true`, `"sandbox":{...}`).
+ */
+export function stripBenignSandboxMetadata(text: string): string {
+  return text
+    .replace(/"isolationMode"\s*:\s*"[^"]*"/gi, '"isolationMode":"<redacted>"')
+    .replace(/"sandbox"\s*:\s*(?:true|false|null)/gi, '"sandbox":null')
+    .replace(/"sandbox"\s*:\s*\{[^{}]*\}/gi, '"sandbox":{}')
+    .replace(/"sandbox"\s*:\s*"[^"]*"/gi, '"sandbox":"<redacted>"');
+}
 
 /** Fatal run-abort timeout / hang signals (not mid-tool recoveries). */
 const FATAL_TIMEOUT_RE =
@@ -249,7 +269,10 @@ export function classifyTrajectory(input: {
     );
   }
 
-  if (PERMISSION_RE.test(text)) {
+  // Strip bash soft-policy metadata before permission matching so
+  // `"isolationMode":"linux-bwrap"` / `"sandbox":…` never flip the primary.
+  const permissionText = stripBenignSandboxMetadata(text);
+  if (PERMISSION_RE.test(permissionText)) {
     pushUnique(buckets, "permission_denied");
     evidence.push("Sandbox / path / command permission signal");
   }

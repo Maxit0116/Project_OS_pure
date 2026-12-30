@@ -7,6 +7,7 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - **22 core** isolated mini-repo tasks across **6** categories (bugfix, feature, refactor, self-heal, multi-turn, tool-use) — default CI suite.
 - **3 endurance** multi-file coding tasks (AG-13) via `--suite endurance`.
 - **16 realworld** multi-file TypeScript commit-replay tasks (V7-4 + V8-4) via `--suite realworld`.
+- **6 self-repo** Path C multi-file TypeScript tasks (V9-4) via `--suite self-repo`.
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
 - Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `deepseek` (live OpenAI-compatible / DeepSeek).
@@ -35,6 +36,10 @@ npx tsx evals/cli.ts --suite endurance --runner tool-loop
 # V7-4 real-world multi-file TypeScript commit-replay suite
 npm run eval:realworld
 npx tsx evals/cli.ts --suite realworld --runner tool-loop
+
+# V9-4 self-repo suite (harness / NDJSON / jail / diff / compaction patterns)
+npm run eval:self-repo
+npx tsx evals/cli.ts --suite self-repo --runner tool-loop
 
 # AG-13 stress harness (checkpoint / watchdog / worktree)
 npm run eval:stress

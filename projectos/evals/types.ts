@@ -20,7 +20,7 @@ export type EvalCategory =
   | "worktree_stress";
 
 /** Coding-task suite membership. Stress harness scenarios use `--suite stress`. */
-export type EvalTaskSuite = "core" | "endurance" | "realworld";
+export type EvalTaskSuite = "core" | "endurance" | "realworld" | "self-repo";
 
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
@@ -110,12 +110,45 @@ export interface EvalToolCallTrace {
   path?: string;
 }
 
+/**
+ * Post-edit DiffVerifier counters captured from AgentToolLoop
+ * `post_edit_verifier` events (V9-4 eval telemetry).
+ */
+export interface EvalVerifierMetrics {
+  /** Deterministic / clean-context verification invocations. */
+  checksRun: number;
+  /** Verifications that reported failure (needs repair). */
+  failuresCaught: number;
+  /** Repair rounds that later reached `approved`. */
+  repairsSucceeded: number;
+  /** Typecheck steps skipped (no tsconfig / unavailable). */
+  tscSkippedCount: number;
+  /** Alias: verifier was armed and at least one check ran. */
+  triggered: number;
+  /** Alias: repair_injected event count. */
+  repaired: number;
+  /** Alias of tscSkippedCount for report consumers. */
+  tscSkipped: number;
+  /** Last skipped-reason note when typecheck was skipped. */
+  skippedReason?: string;
+}
+
 /** Optional token / cost telemetry captured from live Path A / Path B runners. */
 export interface EvalRunTelemetry {
   inputTokens?: number;
   outputTokens?: number;
   totalCostUsd?: number;
   toolCalls?: number;
+  /**
+   * Prompt-cache hit tokens aggregated across turns
+   * (DeepSeek `usage.prompt_cache_hit_tokens` or OpenAI
+   * `usage.prompt_tokens_details.cached_tokens`).
+   */
+  promptCacheHitTokens?: number;
+  /** Hit rate = promptCacheHitTokens / inputTokens (0..1) when inputTokens > 0. */
+  cacheHitRate?: number;
+  /** Post-edit verifier counters for this task run. */
+  verifierMetrics?: EvalVerifierMetrics;
 }
 
 /**
@@ -202,6 +235,12 @@ export interface EvalReportTelemetryTotals {
   outputTokens: number;
   totalCostUsd: number;
   tasksWithTelemetry: number;
+  /** Suite-level sum of prompt-cache hit tokens. */
+  promptCacheHitTokens: number;
+  /** Suite-level cache hit rate (promptCacheHitTokens / inputTokens). */
+  cacheHitRate: number;
+  /** Suite-level DiffVerifier counters. */
+  verifierMetrics: EvalVerifierMetrics;
 }
 
 export interface EvalReport {

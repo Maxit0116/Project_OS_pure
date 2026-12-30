@@ -60,6 +60,10 @@ export function resolvePostEditVerifier(
     typecheck: opts.typecheck !== false,
     runTests: opts.runTests !== false,
     ...(opts.testCommand ? { testCommand: opts.testCommand } : {}),
+    ...(opts.tscBinPath ? { tscBinPath: opts.tscBinPath } : {}),
+    ...(opts.extraReadOnlyBinDirs && opts.extraReadOnlyBinDirs.length > 0
+      ? { extraReadOnlyBinDirs: opts.extraReadOnlyBinDirs }
+      : {}),
     cleanContextCritic: opts.cleanContextCritic === true,
     timeoutMs: opts.timeoutMs ?? DEFAULT_POST_EDIT_TIMEOUT_MS,
     ...(opts.criticModel ? { criticModel: opts.criticModel } : {}),

@@ -4,18 +4,35 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { resolveProjectOsPackageRoot } from "../../harness/sandbox-toolchain.js";
 import {
   autoDetectTestCommand,
   buildDeterministicRepairPrompt,
   collectDiffSummary,
+  ensureNodeTestTimeout,
   formatVerificationReportSummary,
+  resolveVerificationTsc,
   runWorkspaceVerification,
 } from "./workspace-verification.js";
 import type { VerificationCommandRunner } from "./types.js";
+
+const PROJECTOS_ROOT =
+  resolveProjectOsPackageRoot({
+    startDirs: [dirname(fileURLToPath(import.meta.url))],
+  }) ?? join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const HOST_TSC = join(
+  PROJECTOS_ROOT,
+  "node_modules",
+  "typescript",
+  "bin",
+  "tsc",
+);
+const HOST_BIN = join(PROJECTOS_ROOT, "node_modules", ".bin");
 
 const roots: string[] = [];
 
@@ -51,16 +68,64 @@ describe("collectDiffSummary", () => {
 });
 
 describe("autoDetectTestCommand", () => {
-  it("detects test.ts with node --test strip-types", () => {
+  it("detects test.ts with node --test strip-types and --test-timeout", () => {
     const root = tempWorkspace();
     writeFileSync(join(root, "test.ts"), "import 'node:test';\n");
     const cmd = autoDetectTestCommand(root);
     expect(cmd).not.toBeNull();
-    expect(cmd!.slice(-3)).toEqual([
-      "--experimental-strip-types",
+    expect(cmd).toContain("--experimental-strip-types");
+    expect(cmd).toContain("--test");
+    expect(cmd).toContain("--test-timeout=15000");
+    expect(cmd!.at(-1)).toBe("test.ts");
+  });
+});
+
+describe("ensureNodeTestTimeout", () => {
+  it("injects --test-timeout after --test when missing", () => {
+    expect(
+      ensureNodeTestTimeout([process.execPath, "--test", "test.js"], 12_000),
+    ).toEqual([
+      process.execPath,
       "--test",
-      "test.ts",
+      "--test-timeout=12000",
+      "test.js",
     ]);
+  });
+
+  it("leaves argv unchanged when --test-timeout already present", () => {
+    const argv = [process.execPath, "--test", "--test-timeout=5000", "a.js"];
+    expect(ensureNodeTestTimeout(argv, 15_000)).toEqual(argv);
+  });
+});
+
+describe("resolveVerificationTsc (V9-1)", () => {
+  it("resolves host projectos tsc when workspace has no node_modules", () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "tsconfig.json"), "{}");
+    const resolved = resolveVerificationTsc(root);
+    expect(resolved).not.toBeNull();
+    expect(resolved!.command).toBe(process.execPath);
+    expect(resolved!.prefixArgs[0]).toBeTruthy();
+    expect(resolved!.prefixArgs[0]!.includes("typescript") || resolved!.prefixArgs[0]!.endsWith("tsc")).toBe(
+      true,
+    );
+  });
+
+  it("prefers explicit tscBinPath over host discovery", () => {
+    const root = tempWorkspace();
+    expect(resolveVerificationTsc(root, { tscBinPath: HOST_TSC })).toEqual({
+      command: process.execPath,
+      prefixArgs: [HOST_TSC],
+    });
+  });
+
+  it("finds tsc inside extraReadOnlyBinDirs", () => {
+    const root = tempWorkspace();
+    const resolved = resolveVerificationTsc(root, {
+      extraReadOnlyBinDirs: [HOST_BIN],
+    });
+    expect(resolved).not.toBeNull();
+    expect(resolved!.prefixArgs[0]).toBeTruthy();
   });
 });
 
@@ -152,6 +217,7 @@ describe("runWorkspaceVerification", () => {
     writeFileSync(join(root, "test.ts"), "");
     const runner: VerificationCommandRunner = async ({ args }) => {
       if (args.includes("--test") || args.includes("test.ts")) {
+        expect(args).toContain("--test-timeout=15000");
         return {
           exitCode: 1,
           stdout: "not ok 1 - preserves barrel export\n",
@@ -170,5 +236,75 @@ describe("runWorkspaceVerification", () => {
     expect(report.passed).toBe(false);
     expect(report.testFailures.length).toBeGreaterThan(0);
     expect(report.testFailures[0]?.message).toMatch(/barrel|preserves|test/i);
+  });
+
+  it("runs real tsc --noEmit in a temp workspace with no local node_modules (V9-1)", async () => {
+    expect(HOST_TSC).toBeTruthy();
+    const root = tempWorkspace("atl-verify-real-tsc-");
+    // Intentionally NO workspace node_modules.
+    writeFileSync(
+      join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          exactOptionalPropertyTypes: true,
+          noEmit: true,
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          skipLibCheck: true,
+        },
+        include: ["src/**/*.ts"],
+      }),
+    );
+    mkdirSync(join(root, "src"), { recursive: true });
+    writeFileSync(
+      join(root, "src", "index.ts"),
+      "export type Opts = { flag?: boolean };\nexport const o: Opts = { flag: undefined };\n",
+    );
+
+    const report = await runWorkspaceVerification({
+      workspaceRoot: root,
+      runTests: false,
+      // Default runner — must discover host projectos tsc.
+      extraReadOnlyBinDirs: [HOST_BIN],
+      timeoutMs: 15_000,
+      fallbackDiffs: [
+        {
+          path: "src/index.ts",
+          diff: "+export const o: Opts = { flag: undefined };\n",
+        },
+      ],
+    });
+
+    expect(report.typecheckSkipped).toBeFalsy();
+    expect(report.passed).toBe(false);
+    expect(report.typecheckErrors.length).toBeGreaterThan(0);
+    const codes = report.typecheckErrors.map((e) => e.code).join(" ");
+    const messages = report.typecheckErrors.map((e) => e.message).join("\n");
+    expect(`${codes}\n${messages}`).toMatch(/TS2375|exactOptionalPropertyTypes/i);
+  });
+
+  it("returns partial stdout/stderr when node --test times out (V9-1)", async () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "test.mjs"), "import 'node:test';\n");
+    const runner: VerificationCommandRunner = async () => ({
+      exitCode: null,
+      stdout: "# Subtest: hangs forever\n    not ok 1 - hangs forever\n",
+      stderr: "",
+      durationMs: 50,
+      timedOut: true,
+    });
+
+    const report = await runWorkspaceVerification({
+      workspaceRoot: root,
+      typecheck: false,
+      runner,
+      timeoutMs: 50,
+    });
+    expect(report.passed).toBe(false);
+    expect(report.testFailures[0]?.message).toMatch(/timed out/i);
+    expect(report.testFailures[0]?.raw).toMatch(/hangs forever/);
+    expect(report.notes?.some((n) => n.includes("hangs forever"))).toBe(true);
   });
 });
