@@ -14,6 +14,7 @@ import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
 import {
   runAgentToolLoop,
   resolveHostProjectOsBinDir,
+  resolveVerificationTsc,
   type AgentLoopMessage,
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
@@ -32,6 +33,15 @@ function hostToolchainBinDirs(): string[] {
     }) ?? join(packageRoot, "node_modules", ".bin");
   return [bin];
 }
+
+function hostTscBinPath(binDirs: readonly string[]): string | undefined {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const packageRoot = join(here, "../..");
+  const resolved = resolveVerificationTsc(packageRoot, {
+    extraReadOnlyBinDirs: binDirs,
+  });
+  return resolved?.prefixArgs?.[0];
+}
 import {
   isNonFatalEvalStopReason,
   type EvalAgentRunner,
@@ -40,6 +50,10 @@ import {
   type EvalTaskContext,
   type EvalToolCallTrace,
 } from "../types.js";
+import {
+  mergeRunTelemetry,
+  telemetryFromToolLoopResult,
+} from "../telemetry.js";
 import { createOracleToolLoopModel } from "./oracle-model.js";
 
 export type ToolLoopEvalModelMode = "oracle" | "injected";
@@ -187,14 +201,6 @@ function collectFilesWritten(
   return [...new Set([...fromDiffs, ...fromEvents, ...changed])].sort();
 }
 
-function telemetryFromResult(result: AgentToolLoopResult): EvalRunTelemetry {
-  return {
-    inputTokens: result.usage.inputTokens,
-    outputTokens: result.usage.outputTokens,
-    toolCalls: result.usage.toolCalls,
-  };
-}
-
 /**
  * Path A — standalone AgentToolLoop coding engine as an eval runner.
  */
@@ -220,6 +226,8 @@ export function createAgentToolLoopEvalRunner(
         toolCalls: 0,
       };
       const events: AgentToolLoopEvent[] = [];
+      const hostBins = hostToolchainBinDirs();
+      const tscBinPath = hostTscBinPath(hostBins);
 
       try {
         const model = resolveModel(ctx, options);
@@ -251,7 +259,7 @@ export function createAgentToolLoopEvalRunner(
             // V7-1: default golden 6-primitive surface for coding evals.
             toolProfile: "golden",
             // V8-1: host toolchain for offline tsc/npx inside temp eval workspaces.
-            extraReadOnlyBinDirs: hostToolchainBinDirs(),
+            extraReadOnlyBinDirs: hostBins,
             permissionRules: [
               { effect: "allow", tool: "shell" },
               { effect: "allow", tool: "grep_workspace" },
@@ -259,11 +267,14 @@ export function createAgentToolLoopEvalRunner(
             sandboxApprovalResolved: true,
             policyAskResolved: true,
             // V8-2: independent post-edit DiffVerifier (tsc + tests, 1–2 repairs).
+            // V9-1 glue: pass extraReadOnlyBinDirs + resolved tscBinPath.
             postEditVerifier: {
               enabled: true,
               maxRepairRounds: 2,
               typecheck: true,
               runTests: true,
+              extraReadOnlyBinDirs: hostBins,
+              ...(tscBinPath ? { tscBinPath } : {}),
             },
             budget: {
               // Fresh per-prompt allocation so follow-ups are not starved.
@@ -289,13 +300,12 @@ export function createAgentToolLoopEvalRunner(
           )) {
             allFilesWritten.add(path);
           }
-          const tel = telemetryFromResult(result);
-          telemetry = {
-            inputTokens: (telemetry.inputTokens ?? 0) + (tel.inputTokens ?? 0),
-            outputTokens:
-              (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
-            toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
-          };
+          const tel = telemetryFromToolLoopResult(
+            result,
+            events.length > 0 ? events : result.events,
+          );
+          telemetry = mergeRunTelemetry(telemetry, tel);
+          events.length = 0;
           stopReason = result.stopReason;
 
           if (result.status === "aborted") {

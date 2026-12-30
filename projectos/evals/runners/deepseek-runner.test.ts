@@ -13,6 +13,7 @@ import {
 import {
   countSystemMessages,
   createOpenAiCompatibleToolLoopModel,
+  extractPromptCacheHitTokens,
   MissingApiKeyError,
   openAiChatCompletionsUrl,
   redactSecrets,
@@ -187,6 +188,60 @@ describe("createOpenAiCompatibleToolLoopModel", () => {
     expect(countSystemMessages(body.messages as Array<Record<string, unknown>>)).toBe(
       1,
     );
+  });
+
+  it("maps DeepSeek prompt_cache_hit_tokens and OpenAI cached_tokens into cacheReadInputTokens", async () => {
+    expect(
+      extractPromptCacheHitTokens({
+        prompt_tokens: 100,
+        prompt_cache_hit_tokens: 64,
+        prompt_cache_miss_tokens: 36,
+      }),
+    ).toBe(64);
+    expect(
+      extractPromptCacheHitTokens({
+        prompt_tokens: 100,
+        prompt_tokens_details: { cached_tokens: 40 },
+      }),
+    ).toBe(40);
+    // DeepSeek top-level wins when both are present.
+    expect(
+      extractPromptCacheHitTokens({
+        prompt_tokens: 100,
+        prompt_cache_hit_tokens: 70,
+        prompt_tokens_details: { cached_tokens: 40 },
+      }),
+    ).toBe(70);
+
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 5,
+          prompt_cache_hit_tokens: 64,
+          prompt_cache_miss_tokens: 36,
+          prompt_tokens_details: { cached_tokens: 64 },
+        },
+      }),
+    );
+    const model = createOpenAiCompatibleToolLoopModel({
+      apiKey: "sk-test",
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      maxRetries: 0,
+    });
+    const response = await model.completeTurn({
+      turn: 1,
+      systemPrompt: "sys",
+      userPrompt: "hi",
+      messages: [{ role: "user", content: "hi" }],
+      tools: [],
+    });
+    expect(response.usage).toEqual({
+      inputTokens: 100,
+      outputTokens: 5,
+      cacheReadInputTokens: 64,
+    });
   });
 
   it("sends exactly ONE system message when AgentToolLoop already included system in messages", async () => {

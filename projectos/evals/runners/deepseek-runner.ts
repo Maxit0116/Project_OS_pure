@@ -20,6 +20,7 @@ import {
 import {
   runAgentToolLoop,
   resolveHostProjectOsBinDir,
+  resolveVerificationTsc,
   type AgentLoopMessage,
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
@@ -38,6 +39,23 @@ function hostToolchainBinDirs(): string[] {
     }) ?? join(packageRoot, "node_modules", ".bin");
   return [bin];
 }
+
+/**
+ * Resolve an explicit host `tsc` path for DiffVerifier so live DeepSeek runs
+ * execute offline `tsc --noEmit` even when the temp workspace has no
+ * `node_modules` (pairs with `extraReadOnlyBinDirs` for linux-bwrap).
+ */
+function hostTscBinPath(binDirs: readonly string[]): string | undefined {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const packageRoot = join(here, "../..");
+  const resolved = resolveVerificationTsc(packageRoot, {
+    extraReadOnlyBinDirs: binDirs,
+  });
+  // Prefer the real JS entry (`node <tsc.js>` → prefixArgs[0]).
+  const fromPrefix = resolved?.prefixArgs?.[0];
+  if (fromPrefix) return fromPrefix;
+  return undefined;
+}
 import {
   isNonFatalEvalStopReason,
   type EvalAgentRunner,
@@ -46,6 +64,10 @@ import {
   type EvalTaskContext,
   type EvalToolCallTrace,
 } from "../types.js";
+import {
+  mergeRunTelemetry,
+  telemetryFromToolLoopResult,
+} from "../telemetry.js";
 import {
   createOpenAiCompatibleToolLoopModel,
   MissingApiKeyError,
@@ -188,14 +210,6 @@ function collectFilesWritten(
   return [...new Set([...fromDiffs, ...fromEvents, ...changed])].sort();
 }
 
-function telemetryFromResult(result: AgentToolLoopResult): EvalRunTelemetry {
-  return {
-    inputTokens: result.usage.inputTokens,
-    outputTokens: result.usage.outputTokens,
-    toolCalls: result.usage.toolCalls,
-  };
-}
-
 function resolveModel(
   options: DeepSeekEvalRunnerOptions,
 ): { model: AgentToolLoopModel } | { missingKey: string } {
@@ -284,6 +298,8 @@ export function createDeepSeekEvalRunner(
           toolCalls: 0,
         };
         const events: AgentToolLoopEvent[] = [];
+        const hostBins = hostToolchainBinDirs();
+        const tscBinPath = hostTscBinPath(hostBins);
 
         try {
           const allowedPaths = resolveAllowedPaths(
@@ -322,7 +338,7 @@ export function createDeepSeekEvalRunner(
               // V7-1: default golden 6-primitive surface for coding evals.
               toolProfile: "golden",
               // V8-1: host toolchain for offline tsc/npx inside temp eval workspaces.
-              extraReadOnlyBinDirs: hostToolchainBinDirs(),
+              extraReadOnlyBinDirs: hostBins,
               permissionRules: [
                 { effect: "allow", tool: "shell" },
                 { effect: "allow", tool: "grep_workspace" },
@@ -330,11 +346,15 @@ export function createDeepSeekEvalRunner(
               sandboxApprovalResolved: true,
               policyAskResolved: true,
               // V8-2: independent post-edit DiffVerifier (tsc + tests, 1–2 repairs).
+              // V9-1 glue: pass both extraReadOnlyBinDirs AND resolved tscBinPath
+              // so DiffVerifier runs offline tsc --noEmit inside linux-bwrap.
               postEditVerifier: {
                 enabled: true,
                 maxRepairRounds: 2,
                 typecheck: true,
                 runTests: true,
+                extraReadOnlyBinDirs: hostBins,
+                ...(tscBinPath ? { tscBinPath } : {}),
               },
               budget: {
                 maxTurns:
@@ -360,13 +380,16 @@ export function createDeepSeekEvalRunner(
             )) {
               allFilesWritten.add(path);
             }
-            const tel = telemetryFromResult(result);
-            telemetry = {
-              inputTokens: (telemetry.inputTokens ?? 0) + (tel.inputTokens ?? 0),
-              outputTokens:
-                (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
-              toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
-            };
+            // Prefer events collected via onEvent (includes post_edit_verifier);
+            // fall back to result.events when the engine mirrors them.
+            const tel = telemetryFromToolLoopResult(
+              result,
+              events.length > 0 ? events : result.events,
+            );
+            telemetry = mergeRunTelemetry(telemetry, tel);
+            // Clear per-prompt event buffer so multi-turn follow-ups don't
+            // double-count verifier metrics from prior prompts.
+            events.length = 0;
             stopReason = result.stopReason;
 
             if (result.status === "aborted") {
@@ -478,15 +501,7 @@ export function createDeepSeekEvalRunner(
           aggregateToolCalls.push(...once.toolCalls);
           for (const f of once.filesWritten) aggregateFiles.add(f);
           totalTurns += once.turns;
-          telemetry = {
-            inputTokens:
-              (telemetry.inputTokens ?? 0) + (once.telemetry.inputTokens ?? 0),
-            outputTokens:
-              (telemetry.outputTokens ?? 0) +
-              (once.telemetry.outputTokens ?? 0),
-            toolCalls:
-              (telemetry.toolCalls ?? 0) + (once.telemetry.toolCalls ?? 0),
-          };
+          telemetry = mergeRunTelemetry(telemetry, once.telemetry);
           if (once.timedOut) timedOut = true;
           // Keep the latest attempt's error/stop — winner promotion is independent.
           if (once.error) error = once.error;

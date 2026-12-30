@@ -18,6 +18,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { analyzeCommandTimeout } from "../../harness/hang-diagnostics.js";
 import { resolveProjectOsPackageRoot } from "../../harness/sandbox-toolchain.js";
 import {
   hasWorkspaceTsconfig,
@@ -611,13 +612,30 @@ export async function runWorkspaceVerification(
     const combined = [result.stdout, result.stderr].filter(Boolean).join("\n");
     if (result.timedOut) {
       const partial = combined.trim().slice(0, 1_500);
+      // V9-3 glue: surface WHICH test hung when partial TAP/vitest output allows.
+      const hang = analyzeCommandTimeout(
+        testArgv.join(" "),
+        result.stdout ?? "",
+        result.stderr ?? "",
+        timeoutMs,
+      );
+      const hangBlock =
+        hang.unfinishedTest || hang.lastStartedTest
+          ? `\n${hang.diagnosticBlock}`
+          : "";
+      if (hangBlock) {
+        notes.push(
+          `hang diagnostic: unfinished=${hang.unfinishedTest ?? hang.lastStartedTest}`,
+        );
+      }
       notes.push(
         `tests timed out after ${timeoutMs}ms` +
-          (partial ? `; partial output:\n${partial}` : ""),
+          (partial ? `; partial output:\n${partial}` : "") +
+          hangBlock,
       );
       testFailures.push({
         message: `tests timed out after ${timeoutMs}ms`,
-        raw: partial || combined.slice(0, 800),
+        raw: (partial || combined.slice(0, 800)) + hangBlock,
       });
     } else if ((result.exitCode ?? 1) !== 0) {
       testFailures.push(...toTestFailures(combined, options.workspaceRoot));
