@@ -26,9 +26,11 @@ export function readReminderTimeline(
 export function writeReminderTimeline(
   workspaceRoot: string,
   document: ReminderTimelineDocument,
+  nowIso?: string,
 ): ReminderTimelineDocument {
   const normalized = normalizeTimeline(
     ReminderTimelineDocumentSchema.parse(document),
+    nowIso,
   );
   const path = reminderTimelinePath(workspaceRoot);
   mkdirSync(dirname(path), { recursive: true });

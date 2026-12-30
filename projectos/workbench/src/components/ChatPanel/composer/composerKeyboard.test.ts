@@ -89,18 +89,55 @@ describe('composerKeyboard', () => {
     expect(setValue).not.toHaveBeenCalled()
   })
 
-  it('does not send while stop is visible', () => {
+  it('queues via onQueue while stop is visible (mid-run steer)', () => {
     const onSend = vi.fn()
+    const onQueue = vi.fn()
     const event = makeEvent({})
     const handled = handleComposerReactKeyDown(event, {
-      canSend: true,
+      canSend: false,
       stopVisible: true,
+      canQueue: true,
       onSend,
-      getValue: () => 'hi',
+      onQueue,
+      getValue: () => 'follow up',
       setValue: vi.fn(),
       getTextarea: () => null,
     })
     expect(handled).toBe(true)
+    expect(onQueue).toHaveBeenCalledTimes(1)
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('falls back to onSend for mid-run queue when onQueue is omitted', () => {
+    const onSend = vi.fn()
+    const event = makeEvent({})
+    const handled = handleComposerReactKeyDown(event, {
+      canSend: false,
+      stopVisible: true,
+      onSend,
+      getValue: () => 'follow up',
+      setValue: vi.fn(),
+      getTextarea: () => null,
+    })
+    expect(handled).toBe(true)
+    expect(onSend).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not queue while stop is visible with an empty draft', () => {
+    const onSend = vi.fn()
+    const onQueue = vi.fn()
+    const event = makeEvent({})
+    const handled = handleComposerReactKeyDown(event, {
+      canSend: false,
+      stopVisible: true,
+      onSend,
+      onQueue,
+      getValue: () => '   ',
+      setValue: vi.fn(),
+      getTextarea: () => null,
+    })
+    expect(handled).toBe(true)
+    expect(onQueue).not.toHaveBeenCalled()
     expect(onSend).not.toHaveBeenCalled()
   })
 

@@ -1,19 +1,28 @@
 /**
  * Shared prompt-composer keyboard contract:
  * - Enter → send (when allowed)
+ * - Enter while a run is active → queue follow-up (when text present)
  * - Ctrl/Cmd+Enter → insert newline
- * - While stop/cancel is showing → Enter is a no-op (stop via button only)
- * - IME composition → never send
+ * - Stop is via the stop button only (Enter never cancels)
+ * - IME composition → never send / queue
  */
 
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 export interface ComposerKeyboardHandlers {
-  /** True when the submit action may run. */
+  /** True when the submit action may run (idle + has text + can submit). */
   canSend: boolean
-  /** Running / in-flight — Enter must not send. */
+  /**
+   * Running / in-flight — Enter must not start a parallel turn.
+   * When true and there is draft text, Enter queues via `onQueue` (or `onSend`
+   * when `onQueue` is omitted) instead of silently no-oping.
+   */
   stopVisible?: boolean
+  /** True when the draft may be queued mid-run (typically non-empty text). */
+  canQueue?: boolean
   onSend: () => void
+  /** Optional mid-run queue handler; defaults to `onSend` when omitted. */
+  onQueue?: () => void
   /** Current controlled value (for Ctrl/Cmd+Enter newline). */
   getValue: () => string
   /** Apply value + caret after inserting a newline. */
@@ -82,7 +91,15 @@ export function handleComposerReactKeyDown(
   }
 
   event.preventDefault()
-  if (handlers.stopVisible) return true
+  if (handlers.stopVisible) {
+    const canQueue =
+      handlers.canQueue ??
+      Boolean(handlers.getValue().trim())
+    if (canQueue) {
+      ;(handlers.onQueue ?? handlers.onSend)()
+    }
+    return true
+  }
   if (!handlers.canSend) return true
   handlers.onSend()
   return true

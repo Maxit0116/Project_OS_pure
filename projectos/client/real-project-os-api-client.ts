@@ -26,6 +26,7 @@ import type {
 import type { VerificationRunResult } from "../contracts/exec-command.js";
 import type { VerificationCommandApprovalStatus } from "../contracts/verification-command-approval.js";
 import type { AgentRunEvent, AgentTransientTrace } from "../contracts/events.js";
+import type { StreamingDeltaEvent } from "../contracts/run-state.js";
 import type { ProjectGraph, StructureScanOptions } from "../contracts/graph.js";
 import type {
   StructureScanProgress,
@@ -1070,7 +1071,7 @@ export class RealProjectOSApiClient implements ProjectOSApi {
 
   streamAgentRun(
     runId: string,
-    cb: (event: AgentRunEvent) => void,
+    cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,
     transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable {
     return this.transport.streamAgentRun(runId, cb, transientCb);

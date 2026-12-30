@@ -15,6 +15,14 @@ import type {
   OutboundBudgetGate,
   OutboundReservationAuditMeta,
 } from "./outbound-budget.js";
+import {
+  consumeNdjsonResponse,
+  consumeSseResponse,
+  createStreamAccumulator,
+  parseAnthropicSseEvent,
+  parseOllamaNdjsonLine,
+  parseOpenAiSseData,
+} from "./streaming.js";
 
 export interface ProviderImagePart {
   mimeType: "image/png" | "image/jpeg";
@@ -86,6 +94,10 @@ export interface ProviderCompleteResult {
   toolCalls?: ModelToolCall[];
   inputTokens: number;
   outputTokens: number;
+  /** Anthropic prompt-cache hit tokens (ephemeral), when reported. */
+  cacheReadInputTokens?: number;
+  /** Anthropic prompt-cache write tokens (ephemeral), when reported. */
+  cacheCreationInputTokens?: number;
   /** False when the provider omitted usage. Tokens are then 0, not an estimate. */
   usageReported?: boolean;
   /**
@@ -95,11 +107,25 @@ export interface ProviderCompleteResult {
   outboundReservationId?: string;
 }
 
+export interface ProviderStreamCompleteInput extends ProviderCompleteInput {
+  /** Incremental text / reasoning / usage callbacks while the provider streams. */
+  onDelta?: import("./streaming.js").ProviderStreamHandler;
+}
+
 export interface ModelProviderAdapter {
   complete(
     profile: ResolvedModelProfile,
     apiKey: string | undefined,
     input: ProviderCompleteInput,
+  ): Promise<ProviderCompleteResult>;
+  /**
+   * Token-level streaming when the provider supports SSE / NDJSON.
+   * Implementations must honour `input.signal` and keep `complete()` unchanged.
+   */
+  completeStream?(
+    profile: ResolvedModelProfile,
+    apiKey: string | undefined,
+    input: ProviderStreamCompleteInput,
   ): Promise<ProviderCompleteResult>;
   listModels?(
     profile: ResolvedModelProfile,
@@ -155,6 +181,8 @@ const AnthropicResponseSchema = z.object({
   usage: z.object({
     input_tokens: OptionalTokenCountSchema,
     output_tokens: OptionalTokenCountSchema,
+    cache_read_input_tokens: OptionalTokenCountSchema,
+    cache_creation_input_tokens: OptionalTokenCountSchema,
   }).optional(),
 });
 
@@ -618,6 +646,18 @@ export function buildOpenAiChatBody(
   return body;
 }
 
+/** OpenAI-compatible chat body with `stream: true` (automatic prefix caching unchanged). */
+export function buildOpenAiChatStreamBody(
+  profile: ResolvedModelProfile,
+  input: ProviderCompleteInput,
+): Record<string, unknown> {
+  return {
+    ...buildOpenAiChatBody(profile, input),
+    stream: true,
+    stream_options: { include_usage: true },
+  };
+}
+
 export function isDeepSeekEndpoint(baseUrl: string | undefined): boolean {
   try {
     return new URL(baseUrl ?? "").hostname.toLowerCase().endsWith("deepseek.com");
@@ -696,9 +736,18 @@ export function buildAnthropicMessagesBody(
   const body: Record<string, unknown> = {
     model: profile.model,
     max_tokens: input.maxOutputTokens ?? 2048,
-    system: input.systemPrompt,
     messages,
   };
+  if (input.systemPrompt) {
+    // Stable system prefix with ephemeral cache_control so Anthropic can reuse it.
+    body.system = [
+      {
+        type: "text",
+        text: input.systemPrompt,
+        cache_control: { type: "ephemeral" },
+      },
+    ];
+  }
   if (input.tools?.length) body.tools = input.tools.map((tool) => ({
     name: tool.function.name,
     ...(tool.function.description ? { description: tool.function.description } : {}),
@@ -715,6 +764,17 @@ export function buildAnthropicMessagesBody(
     };
   }
   return body;
+}
+
+/** Anthropic Messages body with `stream: true` (keeps ephemeral system cache_control). */
+export function buildAnthropicMessagesStreamBody(
+  profile: ResolvedModelProfile,
+  input: ProviderCompleteInput,
+): Record<string, unknown> {
+  return {
+    ...buildAnthropicMessagesBody(profile, input),
+    stream: true,
+  };
 }
 
 export function supportsAnthropicThinking(model: string): boolean {
@@ -820,6 +880,50 @@ export class OpenAiProviderAdapter implements ModelProviderAdapter {
     };
   }
 
+  async completeStream(
+    profile: ResolvedModelProfile,
+    apiKey: string | undefined,
+    input: ProviderStreamCompleteInput,
+  ): Promise<ProviderCompleteResult> {
+    const fetched = await fetchWithTimeout(
+      openAiChatCompletionsUrl(profile.baseUrl),
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify(buildOpenAiChatStreamBody(profile, input)),
+      },
+      PROVIDER_FETCH_TIMEOUT_MS,
+      input.signal,
+      input.outboundBudget,
+      input.outboundBudgetMeta,
+    );
+    const accumulator = createStreamAccumulator(input.onDelta);
+    await consumeSseResponse(
+      fetched.response,
+      (event) => {
+        for (const delta of parseOpenAiSseData(event.data)) {
+          accumulator.handle(delta);
+        }
+      },
+      input.signal,
+    );
+    const result = accumulator.result();
+    return {
+      output: result.output,
+      ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+      ...(result.finishReason ? { finishReason: result.finishReason } : {}),
+      inputTokens: result.usageReported ? result.inputTokens : 0,
+      outputTokens: result.usageReported ? result.outputTokens : 0,
+      usageReported: result.usageReported,
+      ...(fetched.reservationId
+        ? { outboundReservationId: fetched.reservationId }
+        : {}),
+    };
+  }
+
   async testConnection(
     profile: ResolvedModelProfile,
     apiKey: string | undefined,
@@ -877,7 +981,64 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
       ...providerUsage(body.usage
         ? { input: body.usage.input_tokens, output: body.usage.output_tokens }
         : undefined),
+      ...(body.usage?.cache_read_input_tokens !== undefined
+        ? { cacheReadInputTokens: body.usage.cache_read_input_tokens }
+        : {}),
+      ...(body.usage?.cache_creation_input_tokens !== undefined
+        ? { cacheCreationInputTokens: body.usage.cache_creation_input_tokens }
+        : {}),
       ...(reservationId ? { outboundReservationId: reservationId } : {}),
+    };
+  }
+
+  async completeStream(
+    profile: ResolvedModelProfile,
+    apiKey: string | undefined,
+    input: ProviderStreamCompleteInput,
+  ): Promise<ProviderCompleteResult> {
+    const fetched = await fetchWithTimeout(
+      anthropicMessagesUrl(profile.baseUrl),
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "anthropic-version": "2023-06-01",
+          ...(apiKey ? { "x-api-key": apiKey } : {}),
+        },
+        body: JSON.stringify(buildAnthropicMessagesStreamBody(profile, input)),
+      },
+      PROVIDER_FETCH_TIMEOUT_MS,
+      input.signal,
+      input.outboundBudget,
+      input.outboundBudgetMeta,
+    );
+    const accumulator = createStreamAccumulator(input.onDelta);
+    await consumeSseResponse(
+      fetched.response,
+      (event) => {
+        for (const delta of parseAnthropicSseEvent(event.event, event.data)) {
+          accumulator.handle(delta);
+        }
+      },
+      input.signal,
+    );
+    const result = accumulator.result();
+    return {
+      output: result.output,
+      ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+      ...(result.finishReason ? { finishReason: result.finishReason } : {}),
+      inputTokens: result.usageReported ? result.inputTokens : 0,
+      outputTokens: result.usageReported ? result.outputTokens : 0,
+      ...(result.cacheReadInputTokens !== undefined
+        ? { cacheReadInputTokens: result.cacheReadInputTokens }
+        : {}),
+      ...(result.cacheCreationInputTokens !== undefined
+        ? { cacheCreationInputTokens: result.cacheCreationInputTokens }
+        : {}),
+      usageReported: result.usageReported,
+      ...(fetched.reservationId
+        ? { outboundReservationId: fetched.reservationId }
+        : {}),
     };
   }
 
@@ -896,6 +1057,42 @@ export class AnthropicProviderAdapter implements ModelProviderAdapter {
   }
 }
 
+function buildOllamaChatPayload(
+  profile: ResolvedModelProfile,
+  input: ProviderCompleteInput,
+  stream: boolean,
+): Record<string, unknown> {
+  return {
+    model: profile.model,
+    stream,
+    messages: [
+      ...(input.systemPrompt
+        ? [{ role: "system", content: input.systemPrompt }]
+        : []),
+      ...(input.messages
+        ? input.messages.map((message) => ({
+            role: message.role,
+            content: message.content,
+            ...(message.toolCalls
+              ? {
+                  tool_calls: message.toolCalls.map((toolCall) => ({
+                    id: toolCall.id,
+                    type: "function",
+                    function: {
+                      name: toolCall.name,
+                      arguments: toolCall.arguments,
+                    },
+                  })),
+                }
+              : {}),
+            ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
+          }))
+        : [{ role: "user" as const, content: input.userPrompt ?? "" }]),
+    ],
+    ...(input.tools?.length ? { tools: input.tools } : {}),
+  };
+}
+
 export class OllamaProviderAdapter implements ModelProviderAdapter {
   async complete(
     profile: ResolvedModelProfile,
@@ -907,35 +1104,7 @@ export class OllamaProviderAdapter implements ModelProviderAdapter {
       const fetched = await fetchWithTimeout(ollamaChatUrl(profile.baseUrl), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: profile.model,
-        stream: false,
-        messages: [
-          ...(input.systemPrompt
-            ? [{ role: "system", content: input.systemPrompt }]
-            : []),
-        ...(input.messages
-          ? input.messages.map((message) => ({
-              role: message.role,
-              content: message.content,
-              ...(message.toolCalls
-                ? {
-                    tool_calls: message.toolCalls.map((toolCall) => ({
-                      id: toolCall.id,
-                      type: "function",
-                      function: {
-                        name: toolCall.name,
-                        arguments: toolCall.arguments,
-                      },
-                    })),
-                  }
-                : {}),
-              ...(message.toolCallId ? { tool_call_id: message.toolCallId } : {}),
-            }))
-          : [{ role: "user" as const, content: input.userPrompt ?? "" }]),
-        ],
-        ...(input.tools?.length ? { tools: input.tools } : {}),
-      }),
+      body: JSON.stringify(buildOllamaChatPayload(profile, input, false)),
     }, PROVIDER_FETCH_TIMEOUT_MS, input.signal, input.outboundBudget, input.outboundBudgetMeta);
       reservationId = fetched.reservationId;
       return parseProviderJson(await readBody(fetched.response), OllamaResponseSchema);
@@ -962,6 +1131,47 @@ export class OllamaProviderAdapter implements ModelProviderAdapter {
           : undefined,
       ),
       ...(reservationId ? { outboundReservationId: reservationId } : {}),
+    };
+  }
+
+  async completeStream(
+    profile: ResolvedModelProfile,
+    _apiKey: string | undefined,
+    input: ProviderStreamCompleteInput,
+  ): Promise<ProviderCompleteResult> {
+    const fetched = await fetchWithTimeout(
+      ollamaChatUrl(profile.baseUrl),
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildOllamaChatPayload(profile, input, true)),
+      },
+      PROVIDER_FETCH_TIMEOUT_MS,
+      input.signal,
+      input.outboundBudget,
+      input.outboundBudgetMeta,
+    );
+    const accumulator = createStreamAccumulator(input.onDelta);
+    await consumeNdjsonResponse(
+      fetched.response,
+      (line) => {
+        for (const delta of parseOllamaNdjsonLine(line)) {
+          accumulator.handle(delta);
+        }
+      },
+      input.signal,
+    );
+    const result = accumulator.result();
+    return {
+      output: result.output,
+      ...(result.reasoning ? { reasoning: result.reasoning } : {}),
+      ...(result.finishReason ? { finishReason: result.finishReason } : {}),
+      inputTokens: result.usageReported ? result.inputTokens : 0,
+      outputTokens: result.usageReported ? result.outputTokens : 0,
+      usageReported: result.usageReported,
+      ...(fetched.reservationId
+        ? { outboundReservationId: fetched.reservationId }
+        : {}),
     };
   }
 

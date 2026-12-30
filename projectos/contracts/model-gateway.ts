@@ -75,6 +75,10 @@ export const ModelGatewayUsageSchema = z
   .object({
     inputTokens: z.number().finite().int().min(0),
     outputTokens: z.number().finite().int().min(0),
+    /** Anthropic ephemeral cache hit tokens when the provider reports them. */
+    cacheReadInputTokens: z.number().finite().int().min(0).optional(),
+    /** Anthropic ephemeral cache write tokens when the provider reports them. */
+    cacheCreationInputTokens: z.number().finite().int().min(0).optional(),
   })
   .strict();
 

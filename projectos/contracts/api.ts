@@ -1,5 +1,10 @@
 import type { AgentRun } from "./agent-run.js";
-import type { RestoredPendingDecisions, RunCheckpoint, RunDecision } from "./run-state.js";
+import type {
+  RestoredPendingDecisions,
+  RunCheckpoint,
+  RunDecision,
+  StreamingDeltaEvent,
+} from "./run-state.js";
 import type { DelegateLiveWaitSnapshot } from "./delegate-live-wait.js";
 import type { GlobalContextBundle, NodeContextBundle } from "./local-context.js";
 import type { ExtractRequestIntentRequest, RequestIntent } from "./request-intent.js";
@@ -809,7 +814,7 @@ export interface ProjectOSApi {
   ): Promise<import("./domain-playbook.js").UpdateSpecialistSettingsResult>;
   streamAgentRun(
     runId: string,
-    cb: (event: AgentRunEvent) => void,
+    cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,
     transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable;
   getDiff(runId: string): Promise<GeneratedDiff>;

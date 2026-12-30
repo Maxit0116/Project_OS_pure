@@ -310,7 +310,11 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
 
   override async askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
     const parsed = AgentAskRequestSchema.parse(request);
-    if (await this.mockHasConfiguredModel(parsed.projectId)) {
+    // Runtime selection must hit LocalApi model-profile checks (SH-2).
+    if (
+      parsed.executorSelection?.kind === "runtime" ||
+      (await this.mockHasConfiguredModel(parsed.projectId))
+    ) {
       return super.askAgent(parsed);
     }
     const graph = await this.getProjectGraph(parsed.projectId);
@@ -359,7 +363,12 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
   override async extractRequestIntent(
     request: ExtractRequestIntentRequest,
   ): Promise<RequestIntent> {
-    if (await this.mockHasConfiguredModel(request.projectId)) {
+    // Runtime executor selection must hit ProjectOSLocalApi validation / file
+    // binding (SH-2). The browser mock draft is only for model-less model paths.
+    if (
+      request.executorSelection?.kind === "runtime" ||
+      (await this.mockHasConfiguredModel(request.projectId))
+    ) {
       return super.extractRequestIntent(request);
     }
     const graph = await this.getProjectGraph(request.projectId);

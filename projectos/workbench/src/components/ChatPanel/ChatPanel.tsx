@@ -100,6 +100,9 @@ export default function ChatPanel() {
   const setComposerDraft = useWorkbenchStore((s) => s.setComposerDraft)
   const setChatInput = useWorkbenchStore((s) => s.setChatInput)
   const sendPrompt = useWorkbenchStore((s) => s.sendPrompt)
+  const queuedPrompts = useWorkbenchStore((s) => s.queuedPrompts)
+  const removeQueuedPrompt = useWorkbenchStore((s) => s.removeQueuedPrompt)
+  const clearQueuedPrompts = useWorkbenchStore((s) => s.clearQueuedPrompts)
   const pendingRefinement = useWorkbenchStore((s) => s.pendingRefinement)
   const pendingIntent = useWorkbenchStore((s) => s.pendingIntent)
   const settings = useWorkbenchStore((s) => s.settings)
@@ -1098,6 +1101,39 @@ export default function ChatPanel() {
               }}
             />
           ) : null}
+          {queuedPrompts.length > 0 ? (
+            <div className={styles.queuedPrompts} data-testid="queued-prompts">
+              <div className={styles.queuedPromptsHeader}>
+                <span className={styles.queuedPromptsTitle}>
+                  {ts('chat.queuedPromptsTitle')}
+                </span>
+                <button
+                  type="button"
+                  className={styles.queuedPromptsClear}
+                  onClick={() => clearQueuedPrompts()}
+                >
+                  {ts('chat.queuedPromptsClear')}
+                </button>
+              </div>
+              <ul className={styles.queuedPromptList}>
+                {queuedPrompts.map((item) => (
+                  <li key={item.id} className={styles.queuedPromptItem}>
+                    <span className={styles.queuedPromptText} title={item.draft.text}>
+                      {item.draft.text}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.queuedPromptRemove}
+                      aria-label={ts('chat.queuedPromptRemove')}
+                      onClick={() => removeQueuedPrompt(item.id)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <PromptComposer
             draft={composerDraft}
             onDraftChange={setComposerDraft}
@@ -1111,8 +1147,8 @@ export default function ChatPanel() {
             chatMode={chatMode}
             submitDisabled={
               !composerDraft.text.trim() ||
-              refineLoading ||
-              (!createAgentComposerActive && !canSubmit)
+              (refineLoading && !agentStopVisible) ||
+              (!createAgentComposerActive && !canSubmit && !agentStopVisible)
             }
             stopVisible={agentStopVisible}
             onStop={() => void stopAgentRun()}
@@ -1122,7 +1158,14 @@ export default function ChatPanel() {
                 if (composerDraft.text.trim()) void sendPrompt(composerDraft)
                 return
               }
-              if (composerDraft.text.trim() && canSubmit) void sendPrompt(composerDraft)
+              // sendPrompt queues when a turn is active; otherwise requires canSubmit.
+              if (composerDraft.text.trim() && (canSubmit || agentStopVisible)) {
+                void sendPrompt(composerDraft)
+              }
+            }}
+            onQueue={() => {
+              if (isRecording || isTranscribing) stopVoice()
+              if (composerDraft.text.trim()) void sendPrompt(composerDraft)
             }}
             routeVisible={routeEnabled}
             routeDisabled={

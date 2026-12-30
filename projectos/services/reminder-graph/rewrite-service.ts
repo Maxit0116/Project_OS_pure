@@ -199,15 +199,18 @@ export function acceptReminderEditOffer(
     offer.featuresTouched ?? [],
     offer.reason,
   );
+  // Normalize against the offer's authoring clock so a delayed accept does not
+  // expire a snooze that was still valid when the turn produced the offer.
   return writeReminderTimeline(
     workspaceRoot,
-    normalizeTimeline({
+    {
       ...current,
       items: offer.timelineAfter.items,
       sessions: offer.timelineAfter.sessions ?? current.sessions,
       memos: offer.timelineAfter.memos ?? current.memos,
       pendingEditOffer: null,
-    }),
+    },
+    offer.createdAt,
   );
 }
 

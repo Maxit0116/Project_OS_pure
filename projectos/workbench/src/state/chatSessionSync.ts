@@ -173,7 +173,15 @@ export function buildChatSessionRecord(
   return {
     version: '0.2.0',
     head,
-    messages: state.messages,
+    // Drop ephemeral streaming fields — ChatMessageSchema is strict and they are UI-only.
+    messages: state.messages.map((message) => {
+      const {
+        streaming: _streaming,
+        streamingReasoning: _streamingReasoning,
+        ...persisted
+      } = message
+      return persisted
+    }),
     draftComposer: state.composerDraft,
     snapshot: buildChatSessionSnapshot(state),
   }

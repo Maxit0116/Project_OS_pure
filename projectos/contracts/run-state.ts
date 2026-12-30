@@ -117,3 +117,39 @@ export interface RestoredPendingDecisions {
   count: number;
   decisions: RunDecision[];
 }
+
+/**
+ * Minimal additive streaming delta event for live assistant text / reasoning.
+ * Forwarded through `streamAgentRun` / `projectos:runEvent` alongside durable
+ * AgentRunEvents. Not persisted in the durable run JSONL log.
+ */
+export const StreamingDeltaKindSchema = z.enum([
+  "assistant_text_delta",
+  "assistant_reasoning_delta",
+]);
+
+export const StreamingDeltaEventSchema = z
+  .object({
+    version: z.literal("0.1.0"),
+    eventId: z.string().min(1),
+    runId: z.string().min(1),
+    timestamp: z.string().min(1),
+    type: StreamingDeltaKindSchema,
+    /** Model request id when known (gateway / orchestrator). */
+    requestId: z.string().min(1).optional(),
+    /** Chat message id being streamed into (workbench may mint one). */
+    messageId: z.string().min(1).optional(),
+    /** Incremental fragment (may be empty only for control frames — prefer omit). */
+    delta: z.string().min(1),
+  })
+  .strict();
+
+export type StreamingDeltaKind = z.infer<typeof StreamingDeltaKindSchema>;
+export type StreamingDeltaEvent = z.infer<typeof StreamingDeltaEventSchema>;
+
+/** True when a loosely typed run-stream payload is a streaming delta. */
+export function isStreamingDeltaEvent(
+  value: unknown,
+): value is StreamingDeltaEvent {
+  return StreamingDeltaEventSchema.safeParse(value).success;
+}

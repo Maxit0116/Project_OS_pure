@@ -53,6 +53,11 @@ interface PromptComposerProps {
   onStop?: () => void
   /** Called on Enter when send is allowed (after menu handling). */
   onSubmit?: () => void
+  /**
+   * Called on Enter while a run is active (stop visible) to queue a follow-up.
+   * Defaults to `onSubmit` so sendPrompt can decide whether to queue or send.
+   */
+  onQueue?: () => void
   voice: VoiceProps
   onKeyDownExtra?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
   routeVisible?: boolean
@@ -75,6 +80,7 @@ export default function PromptComposer({
   stopVisible = false,
   onStop,
   onSubmit,
+  onQueue,
   voice,
   onKeyDownExtra,
   routeVisible = false,
@@ -204,7 +210,9 @@ export default function PromptComposer({
     handleComposerReactKeyDown(event, {
       canSend: !submitDisabled && !stopVisible,
       stopVisible,
+      canQueue: Boolean(draft.text.trim()),
       onSend: () => onSubmit?.(),
+      onQueue: () => (onQueue ?? onSubmit)?.(),
       getValue: () => draft.text,
       setValue: (next, cursor) => {
         onDraftChange(setComposerText(draft, next))
