@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { runWatchedProcess } from "../watchdog/process-watchdog.js";
@@ -10,8 +11,16 @@ import {
   evaluateSoftPolicy,
   generateSeatbeltProfile,
   resetOsSandboxCapabilityCache,
+  resolveHostProjectOsBinDir,
   resolveOsSandboxCapability,
+  resolveProjectOsPackageRoot,
 } from "./os-sandbox-wrapper.js";
+
+const PROJECTOS_ROOT =
+  resolveProjectOsPackageRoot({
+    startDirs: [dirname(fileURLToPath(import.meta.url))],
+  }) ?? join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const HOST_BIN = join(PROJECTOS_ROOT, "node_modules", ".bin");
 
 afterEach(() => {
   resetOsSandboxCapabilityCache();
@@ -145,6 +154,9 @@ describe("buildBwrapArgv", () => {
     expect(result.args).toContain("/workspace/proj");
     expect(result.args).toContain("--bind");
     expect(result.args).toContain("/tmp");
+    expect(result.args).toContain("--setenv");
+    expect(result.args).toContain("npm_config_offline");
+    expect(result.env.npm_config_offline).toBe("true");
 
     const netIdx = result.args.indexOf("--unshare-net");
     const ddIdx = result.args.indexOf("--");
@@ -162,11 +174,51 @@ describe("buildBwrapArgv", () => {
       allowNetwork: true,
     });
     expect(result.args).not.toContain("--unshare-net");
+    expect(result.args).not.toContain("npm_config_offline");
     expect(result.args.slice(result.args.indexOf("--"))).toEqual([
       "--",
       "npm",
       "install",
     ]);
+  });
+
+  it("injects extraReadOnlyBinDirs onto PATH and --ro-bind", () => {
+    const host = mkdtempSync(join(tmpdir(), "pos-bwrap-bin-"));
+    const hostBin = join(host, "node_modules", ".bin");
+    mkdirSync(hostBin, { recursive: true });
+    writeFileSync(join(hostBin, "tsc"), "#!/bin/sh\necho 1\n", {
+      mode: 0o755,
+    });
+
+    const result = buildBwrapArgv({
+      command: "tsc",
+      args: ["--version"],
+      workspaceRoot: "/workspace/proj",
+      bwrapPath: "/usr/bin/bwrap",
+      allowNetwork: false,
+      extraReadOnlyBinDirs: [hostBin],
+      env: { PATH: "/usr/bin" },
+    });
+
+    expect(result.env.PATH?.startsWith(hostBin)).toBe(true);
+    expect(result.env.npm_config_offline).toBe("true");
+    const pathSetIdx = result.args.indexOf("PATH");
+    expect(pathSetIdx).toBeGreaterThan(-1);
+    expect(result.args[pathSetIdx - 1]).toBe("--setenv");
+    expect(result.args[pathSetIdx + 1]).toContain(hostBin);
+    // Explicit RO bind for host toolchain outside system prefixes.
+    let foundRo = false;
+    for (let i = 0; i < result.args.length - 2; i += 1) {
+      if (
+        result.args[i] === "--ro-bind" &&
+        result.args[i + 1] === hostBin &&
+        result.args[i + 2] === hostBin
+      ) {
+        foundRo = true;
+        break;
+      }
+    }
+    expect(foundRo).toBe(true);
   });
 
   it("overlays existing credential dirs with --tmpfs", () => {
@@ -320,9 +372,14 @@ describe("OsSandboxWrapper wrap modes", () => {
     expect(result.command).toBe("/usr/bin/bwrap");
     expect(result.args).toContain("--unshare-net");
     expect(result.args).toContain("node");
+    expect(result.env.npm_config_offline).toBe("true");
   });
 
   it("wraps with sandbox-exec under macos-seatbelt capability", () => {
+    const host = mkdtempSync(join(tmpdir(), "pos-seatbelt-bin-"));
+    const hostBin = join(host, "node_modules", ".bin");
+    mkdirSync(hostBin, { recursive: true });
+
     const wrapper = createOsSandboxWrapper({
       workspaceRoot: "/Users/dev/proj",
       capability: {
@@ -331,6 +388,8 @@ describe("OsSandboxWrapper wrap modes", () => {
         sandboxExecPath: "/usr/bin/sandbox-exec",
       },
       homeDir: "/Users/dev",
+      extraReadOnlyBinDirs: [hostBin],
+      allowNetwork: false,
     });
 
     const result = wrapper.wrap({ command: "ls", args: ["-la"] });
@@ -341,6 +400,173 @@ describe("OsSandboxWrapper wrap modes", () => {
     expect(result.args[0]).toBe("-f");
     expect(result.profilePath).toBeTruthy();
     expect(existsSync(result.profilePath!)).toBe(true);
+    expect(result.env.npm_config_offline).toBe("true");
+    expect(result.env.PATH?.startsWith(hostBin)).toBe(true);
+    expect(result.binDirs).toContain(hostBin);
+
+    const profile = wrapper.generateSeatbeltProfile();
+    expect(profile).toContain(`(subpath "${hostBin}")`);
+  });
+
+  it("soft-policy still injects PATH + offline npm env", () => {
+    const host = mkdtempSync(join(tmpdir(), "pos-soft-bin-"));
+    const hostBin = join(host, "node_modules", ".bin");
+    mkdirSync(hostBin, { recursive: true });
+    const workspace = mkdtempSync(join(tmpdir(), "pos-soft-ws-"));
+
+    const wrapper = createOsSandboxWrapper({
+      workspaceRoot: workspace,
+      capability: {
+        mode: "soft-policy",
+        softOnly: true,
+        fallbackReason: "test",
+      },
+      allowNetwork: false,
+      extraReadOnlyBinDirs: [hostBin],
+      projectOsPackageRoot: host,
+    });
+    const result = wrapper.wrap({ command: "tsc", args: ["--version"] });
+    expect(result.blocked).toBe(false);
+    expect(result.env.npm_config_offline).toBe("true");
+    expect(result.env.PATH?.includes(hostBin)).toBe(true);
+    expect(result.binDirs).toContain(hostBin);
+  });
+});
+
+describe("V8-1 offline toolchain under OsSandboxWrapper", () => {
+  it("resolves host projectos node_modules/.bin", () => {
+    const bin = resolveHostProjectOsBinDir({
+      projectOsPackageRoot: PROJECTOS_ROOT,
+    });
+    expect(bin).toBe(HOST_BIN);
+    expect(existsSync(join(HOST_BIN, "tsc"))).toBe(true);
+  });
+
+  it("runs tsc --version offline in an isolated temp dir with no local node_modules (<2s)", async () => {
+    expect(existsSync(join(HOST_BIN, "tsc"))).toBe(true);
+    const root = mkdtempSync(join(tmpdir(), "pos-v8-tsc-"));
+    // Intentionally NO node_modules in the workspace.
+    writeFileSync(join(root, "readme.txt"), "isolated\n", "utf8");
+
+    const cap = resolveOsSandboxCapability();
+    const wrapper = createOsSandboxWrapper({
+      workspaceRoot: root,
+      capability: cap,
+      allowNetwork: false,
+      extraReadOnlyBinDirs: [HOST_BIN],
+      projectOsPackageRoot: PROJECTOS_ROOT,
+    });
+    expect(wrapper.toolchainBinDirs).toContain(HOST_BIN);
+
+    const wrapped = wrapper.wrap({
+      command: "tsc",
+      args: ["--version"],
+    });
+    expect(wrapped.blocked).toBe(false);
+    expect(wrapped.env.npm_config_offline).toBe("true");
+    expect(wrapped.env.PATH?.includes(HOST_BIN)).toBe(true);
+
+    const started = Date.now();
+    const watched = await runWatchedProcess({
+      command: wrapped.command,
+      args: wrapped.args,
+      cwd: root,
+      env: wrapped.env,
+      mode: "foreground",
+      wallClockTimeoutMs: 5_000,
+      idleTimeoutMs: 3_000,
+    });
+    const elapsed = Date.now() - started;
+
+    if (
+      wrapped.wrapped &&
+      (watched.spawnError ||
+        (watched.exitCode !== 0 && watched.exitCode !== null))
+    ) {
+      const combined = `${watched.stdout}\n${watched.stderr}\n${watched.spawnError ?? ""}`;
+      if (
+        /operation not permitted|user namespace|ENOSYS|No new privileges/iu.test(
+          combined,
+        )
+      ) {
+        // Host cannot run bwrap — still assert env wiring + soft path.
+        const soft = createOsSandboxWrapper({
+          workspaceRoot: root,
+          capability: {
+            mode: "soft-policy",
+            softOnly: true,
+            fallbackReason: "test_userns",
+          },
+          allowNetwork: false,
+          extraReadOnlyBinDirs: [HOST_BIN],
+          projectOsPackageRoot: PROJECTOS_ROOT,
+        }).wrap({ command: "tsc", args: ["--version"] });
+        const softRun = await runWatchedProcess({
+          command: soft.command,
+          args: soft.args,
+          cwd: root,
+          env: soft.env,
+          mode: "foreground",
+          wallClockTimeoutMs: 5_000,
+          idleTimeoutMs: 3_000,
+        });
+        expect(softRun.exitCode).toBe(0);
+        expect(softRun.stdout).toMatch(/Version/iu);
+        expect(Date.now() - started).toBeLessThan(2_000);
+        return;
+      }
+    }
+
+    expect(watched.exitCode).toBe(0);
+    expect(watched.stdout).toMatch(/Version/iu);
+    expect(elapsed).toBeLessThan(2_000);
+  });
+
+  it("runs npx --no-install tsc --version offline in <2s without local node_modules", async () => {
+    expect(existsSync(join(HOST_BIN, "tsc"))).toBe(true);
+    const root = mkdtempSync(join(tmpdir(), "pos-v8-npx-"));
+    writeFileSync(join(root, "readme.txt"), "isolated\n", "utf8");
+
+    const wrapper = createOsSandboxWrapper({
+      workspaceRoot: root,
+      capability: {
+        mode: "soft-policy",
+        softOnly: true,
+        fallbackReason: "test_offline_npx",
+      },
+      allowNetwork: false,
+      extraReadOnlyBinDirs: [HOST_BIN],
+      projectOsPackageRoot: PROJECTOS_ROOT,
+    });
+    const wrapped = wrapper.wrap({
+      command: "npx",
+      args: ["--no-install", "tsc", "--version"],
+    });
+    expect(wrapped.blocked).toBe(false);
+    expect(wrapped.env.npm_config_offline).toBe("true");
+
+    const started = Date.now();
+    const watched = await runWatchedProcess({
+      command: wrapped.command,
+      args: wrapped.args,
+      cwd: root,
+      env: wrapped.env,
+      mode: "foreground",
+      wallClockTimeoutMs: 5_000,
+      idleTimeoutMs: 3_000,
+    });
+    const elapsed = Date.now() - started;
+
+    // With offline + PATH, npx should either succeed via local binary or fail
+    // fast (<2s) — never hang 60s on the registry.
+    expect(elapsed).toBeLessThan(2_000);
+    if (watched.exitCode === 0) {
+      expect(watched.stdout).toMatch(/Version/iu);
+    } else {
+      // Fail-fast offline: must not look like a network timeout.
+      const combined = `${watched.stdout}\n${watched.stderr}`;
+      expect(combined).not.toMatch(/ETIMEDOUT|ENOTFOUND|getaddrinfo/iu);
+    }
   });
 });
 

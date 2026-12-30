@@ -308,6 +308,11 @@ export interface AgentToolExecutionContext {
       command: string;
     }) => void;
   };
+  /**
+   * V8-1: extra read-only toolchain bin dirs (host `projectos/node_modules/.bin`)
+   * injected into OsSandboxWrapper PATH for sandboxed bash / shell tools.
+   */
+  extraReadOnlyBinDirs?: readonly string[];
 }
 
 export interface LspDiagnostic {
@@ -602,6 +607,11 @@ export interface AgentToolLoopOptions {
    * disable. Nudges are trailing messages only (prompt-cache prefix untouched).
    */
   codingDiscipline?: boolean | AgentToolLoopCodingDisciplineOptions;
+  /**
+   * V8-1: extra read-only toolchain bin dirs passed into OsSandboxWrapper
+   * (e.g. host `projectos/node_modules/.bin` for temp eval workspaces).
+   */
+  extraReadOnlyBinDirs?: readonly string[];
 }
 
 export interface AgentToolLoopTurnRecord {

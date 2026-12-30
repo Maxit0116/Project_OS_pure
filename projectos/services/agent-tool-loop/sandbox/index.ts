@@ -84,6 +84,10 @@ export {
   generateSeatbeltProfile,
   wrapSpawnForSeatbelt,
   wrapSpawnForOsSandbox,
+  resolveHostProjectOsBinDir,
+  discoverToolchainBinDirs,
+  buildSandboxToolchainEnv,
+  resolveProjectOsPackageRoot,
 } from "./os-sandbox-wrapper.js";
 export type {
   OsSandboxMode,

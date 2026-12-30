@@ -249,6 +249,10 @@ export class AgentToolLoopEngine {
         : {}),
       ...(options.mcpBridge ? { mcpBridge: options.mcpBridge } : {}),
       ...(options.codeGraph ? { codeGraph: options.codeGraph } : {}),
+      ...(options.extraReadOnlyBinDirs &&
+      options.extraReadOnlyBinDirs.length > 0
+        ? { extraReadOnlyBinDirs: options.extraReadOnlyBinDirs }
+        : {}),
     };
 
     if (

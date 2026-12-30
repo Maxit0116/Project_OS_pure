@@ -7,16 +7,31 @@
  * without failing the process with an uncaught exception.
  */
 import { readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
 import {
   runAgentToolLoop,
+  resolveHostProjectOsBinDir,
   type AgentLoopMessage,
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
   type AgentToolLoopResult,
 } from "../../services/agent-tool-loop/index.js";
 import { diffChangedPaths } from "../fixtures.js";
+
+/** Host `projectos/node_modules/.bin` for offline tsc/vitest inside temp workspaces. */
+function hostToolchainBinDirs(): string[] {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const packageRoot = join(here, "../..");
+  const bin =
+    resolveHostProjectOsBinDir({
+      projectOsPackageRoot: packageRoot,
+      startDirs: [packageRoot, process.cwd()],
+    }) ?? join(packageRoot, "node_modules", ".bin");
+  return [bin];
+}
 import {
   isNonFatalEvalStopReason,
   type EvalAgentRunner,
@@ -266,6 +281,8 @@ export function createDeepSeekEvalRunner(
             policy,
             // V7-1: default golden 6-primitive surface for coding evals.
             toolProfile: "golden",
+            // V8-1: host toolchain for offline tsc/npx inside temp eval workspaces.
+            extraReadOnlyBinDirs: hostToolchainBinDirs(),
             permissionRules: [
               { effect: "allow", tool: "shell" },
               { effect: "allow", tool: "grep_workspace" },

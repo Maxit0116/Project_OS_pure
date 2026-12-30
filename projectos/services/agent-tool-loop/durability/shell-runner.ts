@@ -20,6 +20,7 @@ import { loadToolPermissionDocument } from "../../harness/permissions.js";
 import { evaluateToolCall } from "../../harness/tool-policy.js";
 import {
   createOsSandboxWrapper,
+  resolveHostProjectOsBinDir,
   type OsSandboxMode,
   type OsSandboxWrapper,
 } from "../sandbox/os-sandbox-wrapper.js";
@@ -45,6 +46,11 @@ export interface DurabilityShellRunInput {
   osSandbox?: OsSandboxWrapper;
   /** Override network for OS sandbox (default false). */
   allowNetwork?: boolean;
+  /**
+   * Extra read-only toolchain bin dirs (host `projectos/node_modules/.bin`).
+   * Merged with auto-discovered dirs and `ctx.extraReadOnlyBinDirs`.
+   */
+  extraReadOnlyBinDirs?: readonly string[];
   watchdog: ResolvedDurabilityHooks["subprocessWatchdog"];
 }
 
@@ -112,11 +118,22 @@ export async function runShellWithDurability(
     timeoutMs: input.timeoutMs,
   });
 
+  const hostBin = resolveHostProjectOsBinDir({
+    startDirs: [input.workspaceRoot],
+  });
+  const extraBinDirs = [
+    ...(input.extraReadOnlyBinDirs ?? []),
+    ...(input.ctx.extraReadOnlyBinDirs ?? []),
+    ...(hostBin ? [hostBin] : []),
+  ];
   const osSandbox =
     input.osSandbox ??
     createOsSandboxWrapper({
       workspaceRoot: input.workspaceRoot,
       allowNetwork: input.allowNetwork === true,
+      ...(extraBinDirs.length > 0
+        ? { extraReadOnlyBinDirs: extraBinDirs }
+        : {}),
     });
   const osMeta = osSandbox.metadata();
 
@@ -273,6 +290,7 @@ export async function runShellWithDurability(
     command: wrapped.command,
     args: wrapped.args,
     cwd,
+    env: wrapped.env,
     mode: "foreground",
     wallClockTimeoutMs,
     idleTimeoutMs,

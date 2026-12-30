@@ -161,6 +161,20 @@ describe("generateSeatbeltProfile", () => {
     expect(profile).toContain("(allow network-inbound)");
   });
 
+  it("allows extraReadOnlyRoots for host toolchain bins (V8-1)", () => {
+    const hostBin = "/Users/dev/projectos/node_modules/.bin";
+    const profile = generateSeatbeltProfile({
+      workspaceRoot: workspace,
+      writableRoots: [workspace, tempRoot],
+      network: "deny-all",
+      homeDir: "/Users/dev",
+      extraReadOnlyRoots: [hostBin],
+    });
+    expect(profile).toContain(`(subpath "${hostBin}")`);
+    const writeSection = profile.slice(profile.indexOf(";; Writes only"));
+    expect(writeSection).not.toContain(`(subpath "${hostBin}")`);
+  });
+
   it("is deterministic for the same inputs", () => {
     const a = generateSeatbeltProfile({
       workspaceRoot: workspace,
