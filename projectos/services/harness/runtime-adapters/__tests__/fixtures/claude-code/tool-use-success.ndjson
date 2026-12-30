@@ -1,0 +1,5 @@
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"read then patch"},{"type":"text","text":"Working"},{"type":"tool_use","id":"toolu_01","name":"Read","input":{"path":"src/app.js"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"ok contents","is_error":false}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_02","name":"Edit","input":{"path":"src/app.js","old_string":"a","new_string":"b"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_02","content":"patched","is_error":false}]}}
+{"type":"result","subtype":"success","result":"done","duration_ms":42,"total_cost_usd":0.0021,"usage":{"input_tokens":120,"output_tokens":40}}

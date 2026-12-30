@@ -90,6 +90,14 @@ export interface EvalToolCallTrace {
   path?: string;
 }
 
+/** Optional token / cost telemetry captured from live Path A / Path B runners. */
+export interface EvalRunTelemetry {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalCostUsd?: number;
+  toolCalls?: number;
+}
+
 export interface EvalRunTrace {
   taskId: string;
   turns: number;
@@ -101,6 +109,8 @@ export interface EvalRunTrace {
   error?: string;
   /** Optional free-form notes for reports. */
   notes?: string;
+  /** Optional usage / cost telemetry from live engines. */
+  telemetry?: EvalRunTelemetry;
 }
 
 export interface EvalGradeResult {
@@ -112,11 +122,19 @@ export interface EvalGradeResult {
   turns: number;
   durationMs: number;
   changedPaths: readonly string[];
+  telemetry?: EvalRunTelemetry;
 }
 
 export interface EvalTaskReport extends EvalGradeResult {
   name: string;
   prompt: string;
+}
+
+export interface EvalReportTelemetryTotals {
+  inputTokens: number;
+  outputTokens: number;
+  totalCostUsd: number;
+  tasksWithTelemetry: number;
 }
 
 export interface EvalReport {
@@ -133,6 +151,8 @@ export interface EvalReport {
   avgDurationMs: number;
   failureTaxonomyCounts: Readonly<Record<FailureTaxonomy, number>>;
   tasks: readonly EvalTaskReport[];
+  /** Aggregated token/cost telemetry when runners report it. */
+  telemetryTotals?: EvalReportTelemetryTotals;
 }
 
 export interface ReportComparison {

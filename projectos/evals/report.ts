@@ -42,6 +42,18 @@ export function buildReport(input: {
   }
 
   const total = taskReports.length;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let totalCostUsd = 0;
+  let tasksWithTelemetry = 0;
+  for (const t of taskReports) {
+    if (!t.telemetry) continue;
+    tasksWithTelemetry += 1;
+    inputTokens += t.telemetry.inputTokens ?? 0;
+    outputTokens += t.telemetry.outputTokens ?? 0;
+    totalCostUsd += t.telemetry.totalCostUsd ?? 0;
+  }
+
   return {
     schemaVersion: 1,
     generatedAt: input.generatedAt ?? new Date().toISOString(),
@@ -56,6 +68,16 @@ export function buildReport(input: {
     avgDurationMs: total === 0 ? 0 : totalDurationMs / total,
     failureTaxonomyCounts: taxonomy,
     tasks: taskReports,
+    ...(tasksWithTelemetry > 0
+      ? {
+          telemetryTotals: {
+            inputTokens,
+            outputTokens,
+            totalCostUsd,
+            tasksWithTelemetry,
+          },
+        }
+      : {}),
   };
 }
 
@@ -70,6 +92,14 @@ export function renderMarkdownReport(report: EvalReport): string {
   );
   lines.push(`- **Avg turns**: ${report.avgTurns.toFixed(2)}`);
   lines.push(`- **Avg duration**: ${report.avgDurationMs.toFixed(0)} ms`);
+  if (report.telemetryTotals) {
+    const tel = report.telemetryTotals;
+    lines.push(
+      `- **Telemetry**: ${tel.inputTokens} in / ${tel.outputTokens} out tokens` +
+        (tel.totalCostUsd > 0 ? `, ~$${tel.totalCostUsd.toFixed(4)}` : "") +
+        ` across ${tel.tasksWithTelemetry} task(s)`,
+    );
+  }
   lines.push("");
   lines.push(`## Failure taxonomy`);
   lines.push("");

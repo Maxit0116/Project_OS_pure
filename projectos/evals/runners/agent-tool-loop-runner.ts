@@ -1,0 +1,292 @@
+/**
+ * Path A eval runner: wires live `runAgentToolLoop` into `EvalAgentRunner`.
+ *
+ * Default model mode is `oracle` (deterministic expected/ overlay via real
+ * edit_patch tools) so CI can exercise the engine without an LLM API key.
+ * Pass `model` / `modelFactory` or set `PROJECTOS_EVAL_TOOL_LOOP_MODEL=live`
+ * once a live model factory is injected.
+ */
+import { readdirSync } from "node:fs";
+
+import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
+import {
+  runAgentToolLoop,
+  type AgentToolLoopEvent,
+  type AgentToolLoopModel,
+  type AgentToolLoopResult,
+} from "../../services/agent-tool-loop/index.js";
+import { diffChangedPaths } from "../fixtures.js";
+import type {
+  EvalAgentRunner,
+  EvalRunTelemetry,
+  EvalRunTrace,
+  EvalTaskContext,
+  EvalToolCallTrace,
+} from "../types.js";
+import { createOracleToolLoopModel } from "./oracle-model.js";
+
+export type ToolLoopEvalModelMode = "oracle" | "injected";
+
+export interface AgentToolLoopEvalRunnerOptions {
+  id?: string;
+  /** Injected model used for every task (tests / live gateways). */
+  model?: AgentToolLoopModel;
+  /** Per-task model factory; wins over `model` when both are set. */
+  modelFactory?: (ctx: EvalTaskContext) => AgentToolLoopModel;
+  /**
+   * `oracle` (default) scripts edit_patch writes from expected/.
+   * `injected` requires `model` or `modelFactory`.
+   */
+  modelMode?: ToolLoopEvalModelMode;
+  /** Directory-prefix ACL for read/write (default: workspace root `.`). */
+  allowedPaths?: readonly string[];
+}
+
+function fixtureIdOf(ctx: EvalTaskContext): string {
+  return ctx.task.fixtureId ?? ctx.task.id;
+}
+
+/**
+ * Directory-prefix ACL entries for the coding loop. Discovers top-level
+ * workspace entries and unions grading touch/assertion roots so new oracle
+ * files (e.g. output.json) remain writable.
+ */
+function resolveAllowedPaths(
+  ctx: EvalTaskContext,
+  override?: readonly string[],
+): string[] {
+  if (override && override.length > 0) return [...override];
+  const discovered: string[] = [];
+  try {
+    for (const name of readdirSync(ctx.workspaceDir)) {
+      if (name === ".git" || name === ".projectos" || name === "node_modules") {
+        continue;
+      }
+      discovered.push(name);
+    }
+  } catch {
+    // Fall through to grading-derived roots.
+  }
+  const gradingRoots: string[] = [];
+  for (const path of ctx.task.grading.mustTouchPaths ?? []) {
+    gradingRoots.push(path.split("/")[0] || path);
+  }
+  for (const assertion of ctx.task.grading.fileAssertions ?? []) {
+    gradingRoots.push(assertion.path.split("/")[0] || assertion.path);
+  }
+  return [
+    ...new Set([
+      ...discovered,
+      ...gradingRoots,
+      "src",
+      "scripts",
+      "logs",
+      "secrets",
+    ]),
+  ];
+}
+
+function resolveModel(
+  ctx: EvalTaskContext,
+  options: AgentToolLoopEvalRunnerOptions,
+): AgentToolLoopModel {
+  if (options.modelFactory) return options.modelFactory(ctx);
+  if (options.model) return options.model;
+  const mode = options.modelMode ?? "oracle";
+  if (mode === "oracle") {
+    return createOracleToolLoopModel(ctx.task, ctx.workspaceDir);
+  }
+  throw new Error(
+    "AgentToolLoopEvalRunner requires model/modelFactory when modelMode=injected",
+  );
+}
+
+function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
+  const out: EvalToolCallTrace[] = [];
+  for (const turn of result.turns) {
+    for (const call of turn.toolCalls) {
+      const pathArg =
+        typeof call.data?.path === "string"
+          ? call.data.path
+          : undefined;
+      out.push({
+        name: call.toolName,
+        ok: call.ok && call.isError !== true,
+        ...(call.isError || !call.ok
+          ? { error: call.content.slice(0, 400) }
+          : {}),
+        ...(pathArg ? { path: pathArg } : {}),
+      });
+      // Compatibility alias for graders that require write_file.
+      if (call.toolName === "edit_patch" && call.ok && call.isError !== true) {
+        out.push({
+          name: "write_file",
+          ok: true,
+          ...(pathArg ? { path: pathArg } : {}),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function extractPathFromEditPatchArgs(
+  event: Extract<AgentToolLoopEvent, { kind: "tool_call" }>,
+): string | undefined {
+  const path = event.arguments.path;
+  return typeof path === "string" ? path : undefined;
+}
+
+function collectFilesWritten(
+  result: AgentToolLoopResult,
+  events: readonly AgentToolLoopEvent[],
+  workspaceDir: string,
+  fixtureId: string,
+): string[] {
+  const fromDiffs = result.fileDiffs.map((d) => d.path);
+  const fromEvents: string[] = [];
+  for (const event of events) {
+    if (event.kind === "tool_call" && event.toolName === "edit_patch") {
+      const path = extractPathFromEditPatchArgs(event);
+      if (path) fromEvents.push(path);
+    }
+    if (event.kind === "file_diff") fromEvents.push(event.path);
+  }
+  const changed = diffChangedPaths(workspaceDir, fixtureId);
+  return [...new Set([...fromDiffs, ...fromEvents, ...changed])].sort();
+}
+
+function telemetryFromResult(result: AgentToolLoopResult): EvalRunTelemetry {
+  return {
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    toolCalls: result.usage.toolCalls,
+  };
+}
+
+/**
+ * Path A — standalone AgentToolLoop coding engine as an eval runner.
+ */
+export function createAgentToolLoopEvalRunner(
+  options: AgentToolLoopEvalRunnerOptions = {},
+): EvalAgentRunner {
+  const id = options.id ?? "tool-loop";
+
+  return {
+    id,
+    async runTask(ctx: EvalTaskContext): Promise<EvalRunTrace> {
+      const started = Date.now();
+      const prompts = [ctx.task.prompt, ...(ctx.task.followUps ?? [])];
+      const allToolCalls: EvalToolCallTrace[] = [];
+      const allFilesWritten = new Set<string>();
+      let totalTurns = 0;
+      let timedOut = false;
+      let error: string | undefined;
+      let telemetry: EvalRunTelemetry = {
+        inputTokens: 0,
+        outputTokens: 0,
+        toolCalls: 0,
+      };
+      const events: AgentToolLoopEvent[] = [];
+
+      try {
+        const model = resolveModel(ctx, options);
+        const allowedPaths = resolveAllowedPaths(ctx, options.allowedPaths);
+        const policy = {
+          ...writeCapabilityContext({
+            mode: "change",
+            allowedWritePaths: [...allowedPaths],
+          }),
+          allowedReadPaths: [...allowedPaths],
+        };
+
+        for (let i = 0; i < prompts.length; i += 1) {
+          if (ctx.signal?.aborted) {
+            error = "Aborted";
+            break;
+          }
+          const prompt = prompts[i]!;
+          const result = await runAgentToolLoop({
+            workspaceRoot: ctx.workspaceDir,
+            projectId: `eval_${ctx.task.id}`,
+            runId: `eval_${ctx.task.id}_turn_${i + 1}`,
+            nodeId: `eval_node_${ctx.task.id}`,
+            userPrompt: prompt,
+            model,
+            policy,
+            permissionRules: [
+              { effect: "allow", tool: "shell" },
+              { effect: "allow", tool: "grep_workspace" },
+            ],
+            sandboxApprovalResolved: true,
+            policyAskResolved: true,
+            budget: {
+              maxTurns: ctx.task.grading.maxTurns ?? 12,
+              maxWallClockMs: ctx.task.timeoutMs ?? 60_000,
+            },
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+            onEvent: (event) => events.push(event),
+          });
+
+          totalTurns += Math.max(1, result.turns.length);
+          allToolCalls.push(...mapToolCalls(result));
+          for (const path of collectFilesWritten(
+            result,
+            events,
+            ctx.workspaceDir,
+            fixtureIdOf(ctx),
+          )) {
+            allFilesWritten.add(path);
+          }
+          const tel = telemetryFromResult(result);
+          telemetry = {
+            inputTokens: (telemetry.inputTokens ?? 0) + (tel.inputTokens ?? 0),
+            outputTokens:
+              (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
+            toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
+          };
+
+          if (result.status === "aborted") {
+            error = result.error ?? result.stopReason ?? "aborted";
+            break;
+          }
+          if (result.status === "budget_exhausted") {
+            if (/wall.?clock|timeout/i.test(result.stopReason)) {
+              timedOut = true;
+            }
+            error = result.error ?? result.stopReason;
+            break;
+          }
+          if (result.status === "failed") {
+            error = result.error ?? result.stopReason ?? "failed";
+            break;
+          }
+        }
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err);
+      }
+
+      return {
+        taskId: ctx.task.id,
+        turns: Math.max(1, totalTurns || prompts.length),
+        durationMs: Math.max(1, Date.now() - started),
+        toolCalls: allToolCalls,
+        filesWritten: [...allFilesWritten].sort(),
+        ...(timedOut ? { timedOut: true } : {}),
+        ...(error ? { error } : {}),
+        telemetry,
+        notes: `path-a AgentToolLoop (${options.modelMode ?? "oracle"})`,
+      };
+    },
+  };
+}
+
+/** Alias matching defect-report naming. */
+export function createPathAToolLoopEvalRunner(
+  options: AgentToolLoopEvalRunnerOptions = {},
+): EvalAgentRunner {
+  return createAgentToolLoopEvalRunner({
+    ...options,
+    id: options.id ?? "path-a-tool-loop",
+  });
+}
