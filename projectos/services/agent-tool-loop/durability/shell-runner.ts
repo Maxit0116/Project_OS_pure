@@ -18,7 +18,7 @@ import { evaluateToolCall } from "../../harness/tool-policy.js";
 import { getSandboxCapability } from "../../harness/seatbelt-profile.js";
 import { runWatchedProcess } from "../watchdog/process-watchdog.js";
 import type { AgentToolExecutionContext } from "../types.js";
-import type { CommandSandbox } from "./command-sandbox.js";
+import type { CommandSandbox } from "../sandbox/command-sandbox.js";
 import type { ResolvedDurabilityHooks } from "./types.js";
 
 export interface DurabilityShellRunInput {

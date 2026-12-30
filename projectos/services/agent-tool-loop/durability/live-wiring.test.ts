@@ -134,6 +134,7 @@ describe("AgentToolLoop live checkpoint + resume", () => {
     ]);
 
     const first = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_ckpt",
@@ -180,6 +181,7 @@ describe("AgentToolLoop live checkpoint + resume", () => {
     ]);
 
     const resumed = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_ckpt",
@@ -261,6 +263,7 @@ describe("AgentToolLoop live stuck-loop breaker", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_stuck",
@@ -328,6 +331,7 @@ describe("AgentToolLoop live subprocess watchdog", () => {
 
     const started = Date.now();
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_watchdog",
@@ -387,6 +391,7 @@ describe("AgentToolLoop live command sandbox", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_sandbox",
@@ -448,6 +453,7 @@ describe("AgentToolLoop live git snapshot guard", () => {
     // on the second turn instead.
     let turn = 0;
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_snap",

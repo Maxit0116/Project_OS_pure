@@ -22,7 +22,9 @@ export type { ResolvedCodingDiscipline } from "./nudges.js";
 export {
   LEGACY_CODING_PREFIX_FOOTPRINT,
   measureCodingPrefixFootprint,
+  measureToolSchemaReduction,
   footprintReductionRatio,
+  listProfileToolNames,
 } from "./footprint.js";
 export type { CodingPrefixFootprint } from "./footprint.js";
 export {

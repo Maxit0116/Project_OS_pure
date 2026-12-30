@@ -30,6 +30,7 @@ import {
   createCodingDisciplineState,
   footprintReductionRatio,
   measureCodingPrefixFootprint,
+  measureToolSchemaReduction,
   observeToolResultsForDiscipline,
   resolveCodingDiscipline,
   shouldInjectExploreToEditNudge,
@@ -85,8 +86,11 @@ function policyForSrc() {
 }
 
 describe("coding prefix footprint + cache stability", () => {
-  it("cuts estimated prefix tokens by ≥30% vs V5 baseline", () => {
-    const footprint = measureCodingPrefixFootprint();
+  it("cuts estimated prefix tokens by ≥30% vs V5 baseline (golden default)", () => {
+    const footprint = measureCodingPrefixFootprint(
+      DEFAULT_CODING_SYSTEM_PROMPT,
+      "golden",
+    );
     const reduction = footprintReductionRatio(footprint);
     expect(footprint.systemPromptChars).toBeLessThan(
       LEGACY_CODING_PREFIX_FOOTPRINT.systemPromptChars,
@@ -98,7 +102,24 @@ describe("coding prefix footprint + cache stability", () => {
       Math.floor(LEGACY_CODING_PREFIX_FOOTPRINT.estimatedPrefixTokens * 0.7),
     );
     expect(reduction).toBeGreaterThanOrEqual(0.3);
+    expect(footprint.toolCount).toBe(6);
+  });
+
+  it("keeps full profile at 17 tools for legacy callers", () => {
+    const footprint = measureCodingPrefixFootprint(
+      DEFAULT_CODING_SYSTEM_PROMPT,
+      "full",
+    );
     expect(footprint.toolCount).toBe(17);
+  });
+
+  it("reduces golden tool schema by ≥40% vs full profile", () => {
+    const { golden, full, toolsJsonReductionRatio, estimatedTokenReductionRatio } =
+      measureToolSchemaReduction();
+    expect(golden.toolCount).toBe(6);
+    expect(full.toolCount).toBe(17);
+    expect(toolsJsonReductionRatio).toBeGreaterThanOrEqual(0.4);
+    expect(estimatedTokenReductionRatio).toBeGreaterThanOrEqual(0.4);
   });
 
   it("keeps the default coding system prompt byte-stable / cache-safe", () => {
@@ -133,6 +154,7 @@ describe("coding prefix footprint + cache stability", () => {
 
     const events: AgentToolLoopEvent[] = [];
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_cache",
       runId: "run_cache",
@@ -212,6 +234,7 @@ describe("explore-to-edit nudge", () => {
 
     const events: AgentToolLoopEvent[] = [];
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_explore",
       runId: "run_explore",
@@ -279,6 +302,7 @@ describe("explore-to-edit nudge", () => {
 
     const events: AgentToolLoopEvent[] = [];
     await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_edited",
       runId: "run_edited",
@@ -377,6 +401,7 @@ describe("pre-finish verification nudge", () => {
 
     const events: AgentToolLoopEvent[] = [];
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_prefinish",
       runId: "run_prefinish",
@@ -455,6 +480,7 @@ describe("pre-finish verification nudge", () => {
 
     const events: AgentToolLoopEvent[] = [];
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_verified",
       runId: "run_verified",
@@ -504,6 +530,7 @@ describe("pre-finish verification nudge", () => {
     ]);
     const tightEvents: AgentToolLoopEvent[] = [];
     const tight = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: tightRoot,
       projectId: "proj_tight",
       runId: "run_tight",

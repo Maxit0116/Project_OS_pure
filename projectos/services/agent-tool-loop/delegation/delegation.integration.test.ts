@@ -185,6 +185,7 @@ describe("V5-3 sub-agent delegation", () => {
     );
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_research",
       runId: "run_research",
@@ -292,6 +293,7 @@ describe("V5-3 sub-agent delegation", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_parallel",
       runId: "run_parallel",
@@ -375,6 +377,7 @@ describe("V5-3 sub-agent delegation", () => {
     ]);
 
     const overlapResult = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_overlap",
       runId: "run_overlap_fence",
@@ -433,6 +436,7 @@ describe("V5-3 sub-agent delegation", () => {
     ]);
 
     const sameResult = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_same",
       runId: "run_same_path",
@@ -506,6 +510,7 @@ describe("V5-3 sub-agent delegation", () => {
     };
 
     await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_depth",
       runId: "run_depth",
@@ -583,6 +588,7 @@ describe("V5-3 sub-agent delegation", () => {
     ]);
 
     await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_budget",
       runId: "run_budget",
@@ -655,6 +661,7 @@ describe("V5-3 sub-agent delegation", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_fail",
       runId: "run_fail_cleanup",

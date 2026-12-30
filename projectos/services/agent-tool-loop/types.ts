@@ -15,7 +15,7 @@ import type {
   CommandSandboxStrictness,
   ResolvedDurabilityHooks,
 } from "./durability/types.js";
-import type { CommandSandbox } from "./durability/command-sandbox.js";
+import type { CommandSandbox } from "./sandbox/command-sandbox.js";
 import type { CommandPolicyDecision } from "./sandbox/command-policy.js";
 import type { StuckLoopDiagnosticReport, StuckLoopIntervention } from "./watchdog/types.js";
 import type { GitSnapshot, RollbackResult } from "./sandbox/git-snapshot.js";
@@ -31,29 +31,22 @@ import type {
   AgentToolLoopCodingDisciplineOptions,
   CodingDisciplineNudgeKind,
 } from "./coding-discipline/types.js";
+import type { AgentToolProfile } from "./tool-profile.js";
+import {
+  FULL_BUILTIN_TOOL_NAMES,
+  GOLDEN_TOOL_NAMES,
+} from "./tool-profile.js";
 
-/** Built-in coding / general-task tool names. */
-export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
-  "read_file",
-  "list_dir",
-  "glob_files",
-  "grep_search",
-  "edit_patch",
-  "edit_file_patch",
-  "apply_multi_file_patch",
-  "refactor_symbol",
-  "run_shell",
-  "codegraph_query",
-  "lsp_definition",
-  "lsp_references",
-  "lsp_type_info",
-  "lsp_diagnostics",
-  "run_diagnostics",
-  "select_impacted_tests",
-] as const;
+/** Built-in coding / general-task tool names (legacy full surface). */
+export const AGENT_TOOL_LOOP_BUILTIN_NAMES = FULL_BUILTIN_TOOL_NAMES;
 
 export type AgentToolLoopBuiltinName = (typeof AGENT_TOOL_LOOP_BUILTIN_NAMES)[number];
 
+/** V7-1 golden 6-primitive names. */
+export const AGENT_TOOL_LOOP_GOLDEN_NAMES = GOLDEN_TOOL_NAMES;
+export type AgentToolLoopGoldenName = (typeof AGENT_TOOL_LOOP_GOLDEN_NAMES)[number];
+
+export type { AgentToolProfile };
 export type AgentToolLoopEvent =
   | {
       kind: "turn_started";
@@ -536,6 +529,19 @@ export interface AgentToolLoopOptions {
    */
   includeBuiltins?: boolean;
   /**
+   * V7-1 tool surface profile.
+   * - `golden` (default): 6 orthogonal primitives (read_file, edit_file,
+   *   write_file, glob, grep, bash).
+   * - `full`: legacy ~17-tool advanced surface (LSP, diagnostics, MCP, …).
+   */
+  toolProfile?: AgentToolProfile;
+  /**
+   * Prior conversation messages to continue on this session (multi-turn
+   * follow-ups). When set, the loop seeds from these messages and appends
+   * `userPrompt` instead of starting a cold system+user transcript.
+   */
+  sessionMessages?: readonly AgentLoopMessage[];
+  /**
    * Opt-in AG-04 Plan-Execute-Replan tools + plan_updated events.
    * Off by default so existing tests stay unchanged.
    */
@@ -655,6 +661,13 @@ export interface AgentToolLoopResult {
   durability?: AgentToolLoopDurabilityMeta;
   /** AG-12 metrics when modelTiering was enabled. */
   tiering?: AgentToolLoopTieringMetrics;
+  /**
+   * Full conversation transcript after this run — pass back as
+   * `sessionMessages` on the next follow-up to preserve multi-turn continuity.
+   */
+  messages?: AgentLoopMessage[];
+  /** Resolved tool profile used for this run. */
+  toolProfile?: AgentToolProfile;
 }
 
 export type {

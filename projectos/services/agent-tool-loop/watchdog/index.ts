@@ -13,6 +13,12 @@ export {
   normalizeText,
 } from "./stuck-loop-breaker.js";
 
+/** V7-1 alias — one canonical stuck-loop implementation. */
+export {
+  StuckLoopBreaker as StuckLoopDetector,
+  createStuckLoopBreaker as createStuckLoopDetector,
+} from "./stuck-loop-breaker.js";
+
 export {
   startWatchedProcess,
   runWatchedProcess,

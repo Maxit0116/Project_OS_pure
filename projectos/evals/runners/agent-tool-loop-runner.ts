@@ -11,6 +11,7 @@ import { readdirSync } from "node:fs";
 import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
 import {
   runAgentToolLoop,
+  type AgentLoopMessage,
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
   type AgentToolLoopResult,
@@ -118,7 +119,8 @@ function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
           : {}),
         ...(pathArg ? { path: pathArg } : {}),
       });
-      // Compatibility alias for graders that require write_file.
+      // Compatibility alias for graders that require write_file when only
+      // legacy edit_patch succeeded (golden profile exposes write_file natively).
       if (call.toolName === "edit_patch" && call.ok && call.isError !== true) {
         out.push({
           name: "write_file",
@@ -146,8 +148,15 @@ function collectFilesWritten(
 ): string[] {
   const fromDiffs = result.fileDiffs.map((d) => d.path);
   const fromEvents: string[] = [];
+  const writeTools = new Set([
+    "edit_patch",
+    "edit_file",
+    "edit_file_patch",
+    "write_file",
+    "apply_multi_file_patch",
+  ]);
   for (const event of events) {
-    if (event.kind === "tool_call" && event.toolName === "edit_patch") {
+    if (event.kind === "tool_call" && writeTools.has(event.toolName)) {
       const path = extractPathFromEditPatchArgs(event);
       if (path) fromEvents.push(path);
     }
@@ -202,6 +211,7 @@ export function createAgentToolLoopEvalRunner(
           allowedReadPaths: [...allowedPaths],
         };
 
+        let sessionMessages: AgentLoopMessage[] | undefined;
         for (let i = 0; i < prompts.length; i += 1) {
           if (ctx.signal?.aborted) {
             error = error ?? "Aborted";
@@ -217,6 +227,8 @@ export function createAgentToolLoopEvalRunner(
             userPrompt: prompt,
             model,
             policy,
+            // V7-1: default golden 6-primitive surface for coding evals.
+            toolProfile: "golden",
             permissionRules: [
               { effect: "allow", tool: "shell" },
               { effect: "allow", tool: "grep_workspace" },
@@ -228,11 +240,16 @@ export function createAgentToolLoopEvalRunner(
               maxTurns: ctx.task.grading.maxTurns ?? 12,
               maxWallClockMs: ctx.task.timeoutMs ?? 60_000,
             },
+            ...(sessionMessages ? { sessionMessages } : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             onEvent: (event) => events.push(event),
           });
 
           totalTurns += Math.max(1, result.turns.length);
+          // Preserve conversation across multi-turn follow-ups.
+          if (result.messages && result.messages.length > 0) {
+            sessionMessages = result.messages;
+          }
           allToolCalls.push(...mapToolCalls(result));
           for (const path of collectFilesWritten(
             result,
