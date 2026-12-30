@@ -17,9 +17,9 @@ import { evaluateToolCall } from "./tool-policy.js";
 import { deniedToolResult, shellCommandToToolResult } from "./tool-result.js";
 import {
   loadShellSandboxConfig,
-  runSandboxedCommand,
   type RunSandboxedCommandResult,
 } from "./shell-sandbox.js";
+import { runOsSandboxedCommand } from "./os-sandbox-runner.js";
 import {
   canonicalizeIsolationMode,
   getSandboxCapability,
@@ -138,7 +138,9 @@ export async function runHarnessShell(
   }
 
   const config = loadShellSandboxConfig(input.workspaceRoot);
-  const sandboxed = await runSandboxedCommand({
+  // V11-2: auto-inject --test-timeout=15000 for bare `node --test` and attach
+  // hang diagnostics on command timeout (see os-sandbox-runner.ts).
+  const sandboxed = await runOsSandboxedCommand({
     command: input.command,
     cwd: input.workspaceRoot,
     config,

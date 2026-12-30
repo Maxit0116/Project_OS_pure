@@ -481,6 +481,9 @@ export function createDeepSeekEvalRunner(
           workspaceDir: ctx.workspaceDir,
           attempt: 1,
         });
+        // V11-2: never zero out accumulated telemetry on wall-clock timeout.
+        const aborted = Boolean(ctx.signal?.aborted);
+        const timedOut = once.timedOut || (aborted && Boolean(once.error));
         return {
           taskId: ctx.task.id,
           turns: once.turns,
@@ -488,16 +491,20 @@ export function createDeepSeekEvalRunner(
           durationMs: Math.max(1, Date.now() - started),
           toolCalls: once.toolCalls,
           filesWritten: once.filesWritten,
-          ...(once.timedOut ? { timedOut: true } : {}),
+          ...(timedOut ? { timedOut: true } : {}),
           ...(once.error ? { error: once.error } : {}),
-          ...(once.stopReason ? { stopReason: once.stopReason } : {}),
+          ...(once.stopReason
+            ? { stopReason: once.stopReason }
+            : timedOut
+              ? { stopReason: "wall_clock" }
+              : {}),
           telemetry: once.telemetry,
           bestOfN: {
             maxAttempts: 1,
             attemptsRun: 1,
             escalated: false,
             winnerIndex: 0,
-            winnerPassed: !once.error && !once.timedOut,
+            winnerPassed: !once.error && !timedOut,
             rescued: false,
           },
           notes: `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
@@ -507,6 +514,8 @@ export function createDeepSeekEvalRunner(
       // V9-2 / V10-2: conditional (or parallel) Best-of-N worktree escalation.
       // Grade maxTurns against the **winning** attempt's turns only; still
       // record totalTurnsAcrossAttempts + bestOfN on every task.
+      // V11-2: on wall-clock abort, BestOfN may salvage-verify an already-green
+      // worktree; we always return accumulated partial telemetry.
       const attemptToolCalls: EvalToolCallTrace[][] = [];
       const attemptFiles: string[][] = [];
       const attemptTurns: number[] = [];
@@ -521,37 +530,55 @@ export function createDeepSeekEvalRunner(
       };
 
       const bon = new BestOfNWorktreeRunner();
-      const bonResult = await bon.run({
-        targetWorkspace: ctx.workspaceDir,
-        maxAttempts: bestOfN,
-        mode: bestOfNMode,
-        ...(ctx.signal ? { signal: ctx.signal } : {}),
-        runAttempt: async ({ attempt, workspaceDir, priorFailureBrief }) => {
-          const once = await runOnce({
-            workspaceDir,
+      let bonResult: Awaited<ReturnType<BestOfNWorktreeRunner["run"]>> | null =
+        null;
+      let bonError: string | undefined;
+      try {
+        bonResult = await bon.run({
+          targetWorkspace: ctx.workspaceDir,
+          maxAttempts: bestOfN,
+          mode: bestOfNMode,
+          ...(ctx.signal ? { signal: ctx.signal } : {}),
+          runAttempt: async ({
             attempt,
-            ...(priorFailureBrief ? { priorFailureBrief } : {}),
-          });
-          attemptToolCalls.push(once.toolCalls);
-          attemptFiles.push(once.filesWritten);
-          attemptTurns.push(once.turns);
-          attemptErrors.push(once.error);
-          attemptStopReasons.push(once.stopReason);
-          attemptTimedOut.push(once.timedOut);
-          totalTurnsAcrossAttempts += once.turns;
-          telemetry = mergeRunTelemetry(telemetry, once.telemetry);
-        },
-      });
+            workspaceDir,
+            priorFailureBrief,
+            signal,
+          }) => {
+            const once = await runOnce({
+              workspaceDir,
+              attempt,
+              ...(priorFailureBrief ? { priorFailureBrief } : {}),
+            });
+            attemptToolCalls.push(once.toolCalls);
+            attemptFiles.push(once.filesWritten);
+            attemptTurns.push(once.turns);
+            attemptErrors.push(once.error);
+            attemptStopReasons.push(once.stopReason);
+            attemptTimedOut.push(
+              once.timedOut || Boolean(signal?.aborted && once.error),
+            );
+            totalTurnsAcrossAttempts += once.turns;
+            // Accumulate immediately so a later abort still has partial totals.
+            telemetry = mergeRunTelemetry(telemetry, once.telemetry);
+          },
+        });
+      } catch (err) {
+        // V11-2: never discard partial turns/tokens when BoN aborts/throws.
+        bonError = redactSecrets(
+          err instanceof Error ? err.message : String(err),
+        );
+      }
 
-      const winner = bonResult.candidates[bonResult.winnerIndex];
-      const winnerIndex = Math.max(0, bonResult.winnerIndex);
+      const winner = bonResult?.candidates[bonResult.winnerIndex];
+      const winnerIndex = Math.max(0, bonResult?.winnerIndex ?? 0);
       const winnerTurns =
         attemptTurns[winnerIndex] ??
         attemptTurns[attemptTurns.length - 1] ??
         0;
       const winnerPassed = winner?.passed === true;
       const rescued =
-        bonResult.escalated === true && winnerPassed && winnerIndex > 0;
+        bonResult?.escalated === true && winnerPassed && winnerIndex > 0;
 
       // Prefer the winning attempt's trajectory for grading stuck_loop / tools.
       const winnerToolCalls =
@@ -560,18 +587,25 @@ export function createDeepSeekEvalRunner(
         attemptFiles[winnerIndex] ?? attemptFiles.flat(),
       );
 
-      let error = attemptErrors[winnerIndex];
+      let error = attemptErrors[winnerIndex] ?? bonError;
       let stopReason = attemptStopReasons[winnerIndex];
-      let timedOut = attemptTimedOut[winnerIndex] === true;
-      // If the promoted winner verified green, clear soft attempt errors so the
-      // suite grades the promoted workspace rather than a stale failure note.
+      let timedOut =
+        attemptTimedOut[winnerIndex] === true ||
+        Boolean(ctx.signal?.aborted && !winnerPassed);
+      // If the promoted winner verified green (incl. timeout salvage), clear
+      // soft attempt errors so the suite grades the promoted workspace.
       if (winnerPassed) {
         error = undefined;
         timedOut = false;
+        stopReason = stopReason ?? "completed";
+      } else if (timedOut && !stopReason) {
+        stopReason = "wall_clock";
       }
 
       return {
         taskId: ctx.task.id,
+        // V11-2: preserve accumulated turns even when timed out (never 0 if
+        // the agent already made progress).
         turns: winnerTurns,
         totalTurnsAcrossAttempts,
         durationMs: Math.max(1, Date.now() - started),
@@ -583,8 +617,8 @@ export function createDeepSeekEvalRunner(
         telemetry,
         bestOfN: {
           maxAttempts: bestOfN,
-          attemptsRun: bonResult.attemptsRun,
-          escalated: bonResult.escalated,
+          attemptsRun: bonResult?.attemptsRun ?? attemptTurns.length,
+          escalated: bonResult?.escalated ?? false,
           winnerIndex,
           winnerPassed,
           rescued,
@@ -592,13 +626,18 @@ export function createDeepSeekEvalRunner(
         notes: [
           `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
           `best-of-n=${bestOfN} mode=${bestOfNMode}`,
-          `attempts=${bonResult.attemptsRun} escalated=${bonResult.escalated}`,
-          `winner=${winnerIndex} promoted=${bonResult.promoted}`,
+          `attempts=${bonResult?.attemptsRun ?? attemptTurns.length} escalated=${bonResult?.escalated ?? false}`,
+          `winner=${winnerIndex} promoted=${bonResult?.promoted ?? false}`,
           `winnerTurns=${winnerTurns} totalTurnsAcrossAttempts=${totalTurnsAcrossAttempts}`,
           winner
             ? `winnerScore=${winner.score} winnerPassed=${winnerPassed} rescued=${rescued}`
             : "winner=none",
-        ].join("; "),
+          winnerPassed && ctx.signal?.aborted
+            ? "timeout-salvage=promoted-green-worktree"
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join("; "),
       };
     },
   };
