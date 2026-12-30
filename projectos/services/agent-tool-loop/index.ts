@@ -27,6 +27,32 @@ export {
 } from "./patch-editor.js";
 export type { ApplyPatchInput, ApplyPatchResult, PatchHunk } from "./patch-editor.js";
 export {
+  applyMultiFileTransaction,
+  prepareMultiFileEdits,
+  checkSourceSyntax,
+} from "./multi-file-transaction.js";
+export type {
+  MultiFileEditSpec,
+  MultiFileEditKind,
+  MultiFileTransactionInput,
+  MultiFileTransactionResult,
+  MultiFileMismatchDiagnostic,
+  MultiFilePreparedChange,
+} from "./multi-file-transaction.js";
+export {
+  renameSymbolInSource,
+  renameSymbolAcrossFiles,
+  updateImportsInSource,
+  updateImportsInFile,
+  shouldRenameIdentifier,
+} from "./ast-refactor.js";
+export type {
+  RenameSymbolInput,
+  UpdateImportsInput,
+  ImportUpdateSpec,
+  ImportRewriteSpec,
+} from "./ast-refactor.js";
+export {
   createBuiltinTools,
   createBuiltinToolsWithMcp,
 } from "./builtins.js";
@@ -53,6 +79,8 @@ export {
   editPatchTool,
   editFilePatchTool,
   resolveEditFilePatchHunks,
+  applyMultiFilePatchTool,
+  refactorSymbolTool,
   runDiagnosticsTool,
   parseTscDiagnostics,
   parseVitestDiagnostics,
