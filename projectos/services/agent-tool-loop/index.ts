@@ -289,4 +289,39 @@ export type {
   AgentToolLoopCompactionOptions,
   AgentToolLoopRepoMapOptions,
   AgentToolLoopCodeGraphToolsOptions,
+  AgentToolLoopCheckpointOptions,
+  AgentToolLoopStuckLoopOptions,
+  AgentToolLoopSubprocessWatchdogOptions,
+  AgentToolLoopCommandSandboxOptions,
+  AgentToolLoopGitSnapshotOptions,
+  AgentToolLoopDurabilityMeta,
+  CommandSandboxStrictness,
 } from "./types.js";
+
+/** V4-1 live durability & safety wiring (AG-07/08/09/11 into AgentToolLoop). */
+export {
+  resolveDurabilityHooks,
+  createDurabilityRuntime,
+  tryHydrateFromCheckpoint,
+  sideEffectIdForToolCall,
+  isMutatingToolName,
+  filterToolCallsForResume,
+  appendCheckpointStep,
+  CommandSandbox,
+  createCommandSandbox,
+  GitSnapshotGuard,
+  createGitSnapshotGuard,
+  StuckLoopDetector,
+  createStuckLoopDetector,
+  runShellWithDurability,
+} from "./durability/index.js";
+export type {
+  DurabilityRuntime,
+  ResumeHydration,
+  CommandSandboxOptions,
+  CommandSandboxVerdict,
+  GitSnapshotGuardOptions,
+  DurabilityShellRunInput,
+  DurabilityShellRunResult,
+  ResolvedDurabilityHooks,
+} from "./durability/index.js";
