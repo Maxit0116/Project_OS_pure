@@ -111,9 +111,12 @@ export function discoverWorkspaceTsconfigProjects(
   for (const dir of NESTED_PACKAGE_DIRS) {
     const base = join(workspaceRoot, dir);
     if (!existsSync(base)) continue;
-    let entries: ReturnType<typeof readdirSync>;
+    let entries: Array<{ name: string; isDirectory: () => boolean }>;
     try {
-      entries = readdirSync(base, { withFileTypes: true });
+      entries = readdirSync(base, { withFileTypes: true }).map((entry) => ({
+        name: String(entry.name),
+        isDirectory: () => entry.isDirectory(),
+      }));
     } catch {
       continue;
     }
