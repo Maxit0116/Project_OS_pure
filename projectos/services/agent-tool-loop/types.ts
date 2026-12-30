@@ -1,6 +1,9 @@
 import type { CapabilityContext, ToolPermissionRule } from "../../contracts/tool-policy.js";
 import type { AgentRunEvent } from "../../contracts/events.js";
 import type { ModelToolCall, ModelToolDefinition } from "../../contracts/model-gateway.js";
+import type { CompactOptions, TokenBudgetConfig } from "./compaction/types.js";
+import type { PlanEvent, ReplanPolicy } from "./planning/types.js";
+import type { CodeGraphContextToolOptions } from "./context/code-graph-tools.js";
 
 /** Built-in coding / general-task tool names. */
 export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
@@ -81,6 +84,31 @@ export type AgentToolLoopEvent =
       kind: "budget";
       reason: "max_turns" | "wall_clock" | "token_budget" | "aborted" | "completed";
       detail: string;
+      timestamp: string;
+    }
+  | {
+      kind: "plan_updated";
+      planEvent: PlanEvent;
+      timestamp: string;
+    }
+  | {
+      kind: "compaction";
+      compacted: boolean;
+      reason: string;
+      turn: number;
+      timestamp: string;
+      goal?: string;
+      modifiedFiles?: string[];
+      tokenEstimateBefore?: number;
+      tokenEstimateAfter?: number;
+      generation?: number;
+    }
+  | {
+      kind: "repo_map";
+      estimatedTokens: number;
+      truncated: boolean;
+      fileCount: number;
+      directoryCount: number;
       timestamp: string;
     };
 
@@ -228,6 +256,36 @@ export interface AgentToolLoopBudget {
   maxToolCalls?: number;
 }
 
+export interface AgentToolLoopPlanningOptions {
+  /** Defaults to true when the planning object is provided. */
+  enabled?: boolean;
+  policy?: Partial<ReplanPolicy>;
+}
+
+export interface AgentToolLoopCompactionOptions {
+  /** Defaults to true when the compaction object is provided. */
+  enabled?: boolean;
+  budget?: Partial<TokenBudgetConfig>;
+  /** Prefer deterministic offline compaction (default true in tests). */
+  offline?: boolean;
+  llmSummarizer?: CompactOptions["llmSummarizer"];
+}
+
+export interface AgentToolLoopRepoMapOptions {
+  /** Defaults to true when the repoMap object is provided. */
+  enabled?: boolean;
+  maxTokens?: number;
+  focusPaths?: readonly string[];
+  /** Inject into system prompt before turn 1 (default true). */
+  injectOnFirstTurn?: boolean;
+}
+
+export interface AgentToolLoopCodeGraphToolsOptions {
+  /** Defaults to true when the codeGraphTools object is provided. */
+  enabled?: boolean;
+  toolOptions?: CodeGraphContextToolOptions;
+}
+
 export interface AgentToolLoopOptions {
   workspaceRoot: string;
   projectId: string;
@@ -255,6 +313,26 @@ export interface AgentToolLoopOptions {
    * Custom `tools` are merged on top (same name replaces builtin).
    */
   includeBuiltins?: boolean;
+  /**
+   * Opt-in AG-04 Plan-Execute-Replan tools + plan_updated events.
+   * Off by default so existing tests stay unchanged.
+   */
+  planning?: boolean | AgentToolLoopPlanningOptions;
+  /**
+   * Opt-in AG-05 70%-threshold context compaction between turns.
+   * Off by default so existing tests stay unchanged.
+   */
+  compaction?: boolean | AgentToolLoopCompactionOptions;
+  /**
+   * Opt-in AG-10 compact Repo Map injection into first-turn context.
+   * Off by default so existing tests stay unchanged.
+   */
+  repoMap?: boolean | AgentToolLoopRepoMapOptions;
+  /**
+   * Opt-in AG-10 get_symbol_references + get_impact_subgraph tools.
+   * Off by default so existing tests stay unchanged.
+   */
+  codeGraphTools?: boolean | AgentToolLoopCodeGraphToolsOptions;
 }
 
 export interface AgentToolLoopTurnRecord {

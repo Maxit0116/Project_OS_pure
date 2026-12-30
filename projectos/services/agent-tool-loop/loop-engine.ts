@@ -3,6 +3,17 @@ import { join } from "node:path";
 import type { AgentRunEvent } from "../../contracts/events.js";
 import { createBuiltinTools, createBuiltinToolsWithMcp } from "./builtins.js";
 import {
+  appendRepoMapToSystemPrompt,
+  appendTurnToCompactionState,
+  applyCompactionToMessages,
+  buildInjectedRepoMap,
+  createCodeGraphHookTools,
+  createCompactionHook,
+  createPlanningHook,
+  resolveLoopHooks,
+} from "./context/loop-hooks.js";
+import type { CompactionSessionState } from "./compaction/types.js";
+import {
   AgentToolRegistry,
   mergeToolDefinitions,
 } from "./tool-registry.js";
@@ -15,6 +26,7 @@ import type {
   AgentLoopMessage,
   AgentToolCallRequest,
   AgentToolCallResult,
+  AgentToolDefinition,
   AgentToolExecutionContext,
   AgentToolLoopOptions,
   AgentToolLoopResult,
@@ -55,13 +67,34 @@ export class AgentToolLoopEngine {
     const permissionRules = options.permissionRules ?? [];
     const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
 
+    const hooks = resolveLoopHooks(options);
+
     const includeBuiltins = options.includeBuiltins !== false;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
         ? await createBuiltinToolsWithMcp(options.mcpBridge)
         : createBuiltinTools()
       : [];
-    const tools = mergeToolDefinitions(builtinTools, options.tools ?? []);
+
+    const hookTools: AgentToolDefinition[] = [];
+    let planningMachine: ReturnType<typeof createPlanningHook>["machine"] | null =
+      null;
+    if (hooks.planning.enabled) {
+      const planning = createPlanningHook({
+        config: hooks.planning,
+        emit: (event) => trajectory.emit(event),
+      });
+      planningMachine = planning.machine;
+      hookTools.push(...planning.tools);
+    }
+    if (hooks.codeGraphTools.enabled) {
+      hookTools.push(...createCodeGraphHookTools(hooks.codeGraphTools));
+    }
+
+    const tools = mergeToolDefinitions(
+      mergeToolDefinitions(builtinTools, hookTools),
+      options.tools ?? [],
+    );
     const registry = new AgentToolRegistry();
     registry.registerAll(tools);
 
@@ -90,8 +123,36 @@ export class AgentToolLoopEngine {
       ...(options.codeGraph ? { codeGraph: options.codeGraph } : {}),
     };
 
-    const messages: AgentLoopMessage[] = [
-      { role: "system", content: systemPrompt },
+    let effectiveSystemPrompt = systemPrompt;
+    if (hooks.repoMap.enabled && hooks.repoMap.injectOnFirstTurn !== false) {
+      const repoMap = buildInjectedRepoMap({
+        workspaceRoot: options.workspaceRoot,
+        config: hooks.repoMap,
+        allowedReadPaths: options.policy.allowedReadPaths,
+      });
+      effectiveSystemPrompt = appendRepoMapToSystemPrompt(
+        systemPrompt,
+        repoMap,
+      );
+      trajectory.emit({
+        kind: "repo_map",
+        estimatedTokens: repoMap.estimatedTokens,
+        truncated: repoMap.truncated,
+        fileCount: repoMap.fileCount,
+        directoryCount: repoMap.directoryCount,
+        timestamp: nowIso(),
+      });
+    }
+
+    const compactionHook = hooks.compaction.enabled
+      ? createCompactionHook(hooks.compaction)
+      : null;
+    let compactionState: CompactionSessionState | null = compactionHook
+      ? compactionHook.initialState(options.userPrompt)
+      : null;
+
+    let messages: AgentLoopMessage[] = [
+      { role: "system", content: effectiveSystemPrompt },
       { role: "user", content: options.userPrompt },
     ];
     const modelTools = registry.toModelTools();
@@ -188,7 +249,7 @@ export class AgentToolLoopEngine {
 
         const modelResponse = await options.model.completeTurn({
           turn,
-          systemPrompt,
+          systemPrompt: effectiveSystemPrompt,
           userPrompt: options.userPrompt,
           messages: [...messages],
           tools: modelTools,
@@ -267,6 +328,68 @@ export class AgentToolLoopEngine {
             outputSummary: finalOutput.slice(0, 500),
           },
         });
+
+        if (compactionHook && compactionState) {
+          const modifiedFiles = turnDiffs.map((diff) => diff.path);
+          compactionState = appendTurnToCompactionState(compactionState, {
+            turn,
+            assistantOutput: finalOutput,
+            toolResults: turnToolResults.map((result) => ({
+              toolName: result.toolName,
+              content: result.content,
+              ...(result.isError || !result.ok ? { isError: true } : {}),
+              ...(result.fileDiffs && result.fileDiffs.length > 0
+                ? { modifiedFiles: result.fileDiffs.map((d) => d.path) }
+                : {}),
+            })),
+            ...(modifiedFiles.length > 0 ? { modifiedFiles } : {}),
+            ...(planningMachine
+              ? { taskPlan: planningMachine.getPlan() }
+              : {}),
+          });
+
+          if (compactionHook.engine.needsCompaction(compactionState)) {
+            const estimateBefore = compactionHook.engine.estimate(compactionState);
+            const compactResult = await compactionHook.engine.compact(
+              compactionState,
+              {
+                ...(hooks.compaction.offline !== undefined
+                  ? { offline: hooks.compaction.offline }
+                  : { offline: true }),
+              },
+            );
+            if (compactResult.compacted && compactResult.summary) {
+              compactionState = compactResult.nextState;
+              messages = applyCompactionToMessages({
+                systemPrompt: effectiveSystemPrompt,
+                userPrompt: options.userPrompt,
+                previousMessages: messages,
+                nextState: compactionState,
+              });
+              trajectory.emit({
+                kind: "compaction",
+                compacted: true,
+                reason: compactResult.reason,
+                turn,
+                timestamp: nowIso(),
+                goal: compactResult.summary.goal,
+                modifiedFiles: [...compactResult.summary.modifiedFiles],
+                tokenEstimateBefore: estimateBefore.totalTokens,
+                tokenEstimateAfter: compactResult.tokenEstimate.totalTokens,
+                generation: compactResult.summary.generation,
+              });
+            } else {
+              trajectory.emit({
+                kind: "compaction",
+                compacted: false,
+                reason: compactResult.reason,
+                turn,
+                timestamp: nowIso(),
+                goal: compactionState.goal,
+              });
+            }
+          }
+        }
 
         if (toolCalls.length === 0) {
           stopReason = "completed";
