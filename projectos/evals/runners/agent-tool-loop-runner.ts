@@ -7,16 +7,31 @@
  * once a live model factory is injected.
  */
 import { readdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
 import {
   runAgentToolLoop,
+  resolveHostProjectOsBinDir,
   type AgentLoopMessage,
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
   type AgentToolLoopResult,
 } from "../../services/agent-tool-loop/index.js";
 import { diffChangedPaths } from "../fixtures.js";
+
+/** Host `projectos/node_modules/.bin` for offline tsc/vitest inside temp workspaces. */
+function hostToolchainBinDirs(): string[] {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const packageRoot = join(here, "../..");
+  const bin =
+    resolveHostProjectOsBinDir({
+      projectOsPackageRoot: packageRoot,
+      startDirs: [packageRoot, process.cwd()],
+    }) ?? join(packageRoot, "node_modules", ".bin");
+  return [bin];
+}
 import {
   isNonFatalEvalStopReason,
   type EvalAgentRunner,
@@ -235,12 +250,21 @@ export function createAgentToolLoopEvalRunner(
             policy,
             // V7-1: default golden 6-primitive surface for coding evals.
             toolProfile: "golden",
+            // V8-1: host toolchain for offline tsc/npx inside temp eval workspaces.
+            extraReadOnlyBinDirs: hostToolchainBinDirs(),
             permissionRules: [
               { effect: "allow", tool: "shell" },
               { effect: "allow", tool: "grep_workspace" },
             ],
             sandboxApprovalResolved: true,
             policyAskResolved: true,
+            // V8-2: independent post-edit DiffVerifier (tsc + tests, 1–2 repairs).
+            postEditVerifier: {
+              enabled: true,
+              maxRepairRounds: 2,
+              typecheck: true,
+              runTests: true,
+            },
             budget: {
               // Fresh per-prompt allocation so follow-ups are not starved.
               maxTurns: ctx.task.grading.maxTurns ?? 12,

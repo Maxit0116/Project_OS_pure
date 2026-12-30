@@ -101,6 +101,19 @@ export type {
   WrapSpawnForOsSandboxInput,
 } from "./seatbelt-profile.js";
 export {
+  discoverToolchainBinDirs,
+  buildSandboxToolchainEnv,
+  offlineNpmEnvVars,
+  resolveProjectOsPackageRoot,
+  toolchainDirsNeedingRoBind,
+  isUnderSystemBinPrefix,
+  SYSTEM_BIN_PREFIXES,
+} from "./sandbox-toolchain.js";
+export type {
+  DiscoverToolchainBinDirsInput,
+  BuildSandboxToolchainEnvInput,
+} from "./sandbox-toolchain.js";
+export {
   projectNodeContextForTask,
   summarizeProjectedNodeConsultation,
 } from "./host-node-context.js";

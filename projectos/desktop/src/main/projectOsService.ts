@@ -75,10 +75,14 @@ export function getProjectOsService(): ProjectOSLocalApi {
       // builds, or in a demo build that sets PROJECTOS_SCRIPTED_EXECUTOR=1.
       executors: createExecutorRegistry({
         scripted: !app.isPackaged || process.env.PROJECTOS_SCRIPTED_EXECUTOR === '1',
+        // Path C CodingEngineSelector owns Claude/Codex/ACP slots when enabled below.
+        runtime: { which: () => undefined },
       }),
       // Opt-in Path A AgentToolLoop coding path — selectable alongside model + CLI runtimes.
       // Default execution stays on the model profile until the user picks `tool-loop`.
       enableToolLoop: true,
+      // Path C Dual-Engine: Claude Code / Codex / ACP / builtin-tool-loop / auto.
+      enableCodingEngines: true,
       // DEV ONLY: auto-seed Team Board wireframe sample into every opened project.
       // Remove / force false before shipping a packaged build.
       seedDevWireframeSample:

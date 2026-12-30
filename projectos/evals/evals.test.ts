@@ -93,9 +93,9 @@ describe("eval catalog", () => {
     ]);
   });
 
-  it("adds V7-4 realworld TypeScript commit-replay suite (10 tasks)", () => {
-    expect(REALWORLD_EVAL_TASKS).toHaveLength(10);
-    expect(filterCodingTasksBySuite("realworld")).toHaveLength(10);
+  it("adds V8-4 realworld TypeScript commit-replay suite (16 tasks)", () => {
+    expect(REALWORLD_EVAL_TASKS).toHaveLength(16);
+    expect(filterCodingTasksBySuite("realworld")).toHaveLength(16);
     expect(normalizeSuiteId("REALWORLD")).toBe("realworld");
     expect(EVAL_TASKS.length).toBe(
       CORE_EVAL_TASKS.length + ENDURANCE_EVAL_TASKS.length + REALWORLD_EVAL_TASKS.length,
@@ -107,9 +107,13 @@ describe("eval catalog", () => {
       expect(max).toBeLessThanOrEqual(20);
       expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
       expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(true);
+      // V8-4: behavioral grading — no brittle reference-solution substrings.
+      expect(task.grading.fileAssertions ?? []).toEqual([]);
     }
     expect(listEvalTaskIds()).toContain("realworld-generic-narrowing");
     expect(listEvalTaskIds()).toContain("realworld-pagination-multiturn");
+    expect(listEvalTaskIds()).toContain("realworld-patch-applier");
+    expect(listEvalTaskIds()).toContain("realworld-retry-circuit-multiturn");
   });
 
   it("has fixtures and expected overlays for every coding task", () => {
@@ -423,15 +427,15 @@ describe("mock-reference runner + suite", () => {
     expect(report.passAt1).toBe(1);
   }, 60_000);
 
-  it("passes V7-4 realworld suite with mock-reference", async () => {
+  it("passes V8-4 realworld suite with mock-reference", async () => {
     const { report } = await runEvalSuite({
       runner: createMockReferenceRunner(),
       tasks: REALWORLD_EVAL_TASKS,
     });
-    expect(report.passed).toBe(10);
+    expect(report.passed).toBe(16);
     expect(report.failed).toBe(0);
     expect(report.passAt1).toBe(1);
-  }, 180_000);
+  }, 300_000);
 
   it("realworld fixtures fail grading until expected overlay is applied", () => {
     for (const task of REALWORLD_EVAL_TASKS) {
@@ -593,14 +597,14 @@ describe("Path A / Path B eval runners", () => {
     expect(report.failed).toBe(0);
   }, 180_000);
 
-  it("Path A oracle tool-loop runner passes V7-4 realworld suite", async () => {
+  it("Path A oracle tool-loop runner passes V8-4 realworld suite", async () => {
     const { report } = await runEvalSuite({
       runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
       tasks: REALWORLD_EVAL_TASKS,
     });
-    expect(report.passed).toBe(10);
+    expect(report.passed).toBe(16);
     expect(report.failed).toBe(0);
-  }, 300_000);
+  }, 420_000);
 
   it("Path B runner reports unavailable when CLI binary is missing", async () => {
     const missing: RuntimeAdapter = {

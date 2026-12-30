@@ -1,0 +1,51 @@
+/**
+ * V8-2 Git-Native Independent Clean-Context Verifier (`DiffVerifier`).
+ */
+
+export type {
+  VerificationTypecheckError,
+  VerificationTestFailure,
+  DiffSummary,
+  VerificationReport,
+  DiffVerifierVerdict,
+  CleanContextDiffVerifierResult,
+  CleanContextDiffVerifierInput,
+  VerificationCommandRunner,
+  RunWorkspaceVerificationOptions,
+  AgentToolLoopPostEditVerifierOptions,
+  ResolvedPostEditVerifier,
+  PostEditVerifierState,
+  PostEditVerifierEventPhase,
+  PostEditVerifierEventDetail,
+  CleanContextDiffVerifierDeps,
+} from "./types.js";
+
+export {
+  DEFAULT_VERIFICATION_TIMEOUT_MS,
+  DEFAULT_MAX_DIFF_CHARS,
+  collectDiffSummary,
+  autoDetectTestCommand,
+  defaultVerificationCommandRunner,
+  runWorkspaceVerification,
+  formatVerificationReportSummary,
+  buildDeterministicRepairPrompt,
+} from "./workspace-verification.js";
+
+export {
+  CLEAN_CONTEXT_SYSTEM_PROMPT,
+  buildCleanContextMessages,
+  parseCleanContextVerdict,
+  buildCleanContextRepairPrompt,
+  CleanContextDiffVerifier,
+  createCleanContextDiffVerifier,
+  cleanContextDiffVerifierFromRouter,
+} from "./clean-context-diff-verifier.js";
+
+export {
+  DEFAULT_MAX_REPAIR_ROUNDS,
+  DEFAULT_POST_EDIT_TIMEOUT_MS,
+  resolvePostEditVerifier,
+  createPostEditVerifierState,
+  shouldRunPostEditVerifier,
+  canInjectPostEditRepair,
+} from "./hook.js";

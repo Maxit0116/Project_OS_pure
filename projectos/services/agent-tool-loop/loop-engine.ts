@@ -79,6 +79,17 @@ import type {
   AgentToolLoopTurnRecord,
   AgentVerificationRecord,
 } from "./types.js";
+import {
+  buildCleanContextRepairPrompt,
+  buildDeterministicRepairPrompt,
+  canInjectPostEditRepair,
+  cleanContextDiffVerifierFromRouter,
+  createPostEditVerifierState,
+  formatVerificationReportSummary,
+  resolvePostEditVerifier,
+  runWorkspaceVerification,
+  shouldRunPostEditVerifier,
+} from "./verifier/index.js";
 
 const DEFAULT_MAX_TURNS = 24;
 const DEFAULT_MAX_WALL_MS = 180_000;
@@ -153,6 +164,9 @@ export class AgentToolLoopEngine {
     });
     const disciplineState = createCodingDisciplineState();
     let pendingDisciplineHint: string | null = null;
+    const postEditVerifier = resolvePostEditVerifier(options);
+    const postEditState = createPostEditVerifierState();
+    let pendingPostEditRepairHint: string | null = null;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
         ? await createBuiltinToolsWithMcp(options.mcpBridge, toolProfile)
@@ -249,6 +263,10 @@ export class AgentToolLoopEngine {
         : {}),
       ...(options.mcpBridge ? { mcpBridge: options.mcpBridge } : {}),
       ...(options.codeGraph ? { codeGraph: options.codeGraph } : {}),
+      ...(options.extraReadOnlyBinDirs &&
+      options.extraReadOnlyBinDirs.length > 0
+        ? { extraReadOnlyBinDirs: options.extraReadOnlyBinDirs }
+        : {}),
     };
 
     if (
@@ -532,6 +550,11 @@ export class AgentToolLoopEngine {
         if (pendingDisciplineHint) {
           messages.push({ role: "user", content: pendingDisciplineHint });
           pendingDisciplineHint = null;
+        }
+
+        if (pendingPostEditRepairHint) {
+          messages.push({ role: "user", content: pendingPostEditRepairHint });
+          pendingPostEditRepairHint = null;
         }
 
         if (runBudgetGuard) {
@@ -1030,8 +1053,158 @@ export class AgentToolLoopEngine {
         }
 
         if (toolCalls.length === 0) {
-          // V6-3: pre-finish verification gate — one nudge per edit cycle.
+          // V8-2: hard post-edit DiffVerifier gate (deterministic tsc/tests +
+          // optional clean-context critic). Takes precedence over the soft
+          // pre-finish nudge when armed and edits were made — catches the
+          // "node --test passed but tsc failed" confirmation-bias miss.
           if (
+            shouldRunPostEditVerifier({
+              enabled: postEditVerifier.enabled,
+              editCount: disciplineState.editCount,
+              repairRoundsUsed: postEditState.repairRoundsUsed,
+              maxRepairRounds: postEditVerifier.maxRepairRounds,
+              turn,
+              maxTurns,
+              toolCallCount: toolCalls.length,
+            })
+          ) {
+            const fallbackDiffs = trajectory.fileDiffs.map((d) => ({
+              path: d.path,
+              diff: d.diff,
+            }));
+            const runVerification =
+              postEditVerifier.runVerification ?? runWorkspaceVerification;
+            const report = await runVerification({
+              workspaceRoot: options.workspaceRoot,
+              fallbackDiffs,
+              typecheck: postEditVerifier.typecheck,
+              runTests: postEditVerifier.runTests,
+              ...(postEditVerifier.testCommand
+                ? { testCommand: postEditVerifier.testCommand }
+                : {}),
+              timeoutMs: postEditVerifier.timeoutMs,
+              ...(options.signal ? { signal: options.signal } : {}),
+            });
+
+            trajectory.emit({
+              kind: "post_edit_verifier",
+              phase: "deterministic",
+              turn,
+              repairRound: postEditState.repairRoundsUsed,
+              maxRepairRounds: postEditVerifier.maxRepairRounds,
+              timestamp: nowIso(),
+              passed: report.passed,
+              summary: formatVerificationReportSummary(report),
+              report,
+            });
+
+            let repairInstructions: string[] | undefined;
+            let repairPrompt: string | undefined;
+
+            if (!report.passed) {
+              repairPrompt = buildDeterministicRepairPrompt(report);
+              repairInstructions = [
+                ...report.typecheckErrors.map(
+                  (e) =>
+                    `${e.path}:${e.line}:${e.column}${e.code ? ` ${e.code}` : ""}: ${e.message}`,
+                ),
+                ...report.testFailures.map(
+                  (f) =>
+                    `${f.path ?? f.name ?? "test"}${f.line ? `:${f.line}` : ""}: ${f.message}`,
+                ),
+              ];
+            } else if (postEditVerifier.cleanContextCritic) {
+              const reviewDiff =
+                postEditVerifier.reviewDiff ??
+                ((input) => {
+                  const criticModel =
+                    postEditVerifier.criticModel ?? options.model;
+                  const verifier = cleanContextDiffVerifierFromRouter({
+                    model: criticModel,
+                    ...(tieringRuntime?.router
+                      ? { router: tieringRuntime.router }
+                      : {}),
+                    ...(postEditVerifier.resolveCriticModel
+                      ? {
+                          resolveModel: postEditVerifier.resolveCriticModel,
+                        }
+                      : {}),
+                  });
+                  return verifier.review(input);
+                });
+
+              const critic = await reviewDiff({
+                taskRequirements: options.userPrompt,
+                diffSummary: report.diffSummary,
+                report,
+                ...(options.signal ? { signal: options.signal } : {}),
+              });
+
+              trajectory.emit({
+                kind: "post_edit_verifier",
+                phase: "clean_context",
+                turn,
+                repairRound: postEditState.repairRoundsUsed,
+                maxRepairRounds: postEditVerifier.maxRepairRounds,
+                timestamp: nowIso(),
+                passed: critic.verdict === "approve",
+                verdict: critic.verdict,
+                repairInstructions: critic.repairInstructions,
+                critic,
+              });
+
+              if (critic.verdict === "needs_repair") {
+                repairPrompt = buildCleanContextRepairPrompt(critic);
+                repairInstructions = critic.repairInstructions;
+              }
+            }
+
+            if (
+              repairPrompt &&
+              canInjectPostEditRepair({
+                repairRoundsUsed: postEditState.repairRoundsUsed,
+                maxRepairRounds: postEditVerifier.maxRepairRounds,
+                turn,
+                maxTurns,
+              })
+            ) {
+              pendingPostEditRepairHint = repairPrompt;
+              postEditState.repairRoundsUsed += 1;
+              // Soft nudge already covered by the hard gate this cycle.
+              markPreFinishVerificationInjected(disciplineState);
+              trajectory.emit({
+                kind: "post_edit_verifier",
+                phase: "repair_injected",
+                turn,
+                repairRound: postEditState.repairRoundsUsed,
+                maxRepairRounds: postEditVerifier.maxRepairRounds,
+                timestamp: nowIso(),
+                passed: false,
+                ...(repairInstructions
+                  ? { repairInstructions }
+                  : {}),
+                summary: repairPrompt.slice(0, 400),
+              });
+              continue;
+            }
+
+            if (!repairPrompt) {
+              trajectory.emit({
+                kind: "post_edit_verifier",
+                phase: "approved",
+                turn,
+                repairRound: postEditState.repairRoundsUsed,
+                maxRepairRounds: postEditVerifier.maxRepairRounds,
+                timestamp: nowIso(),
+                passed: true,
+                summary: formatVerificationReportSummary(report),
+              });
+            }
+            // Repair budget exhausted or no turns left: fall through and stop.
+          } else if (
+            // V6-3: soft pre-finish verification nudge — one per edit cycle.
+            // Skipped when the hard DiffVerifier gate is armed for this stop
+            // (it already runs tsc/tests).
             shouldInjectPreFinishVerificationNudge({
               enabled: codingDiscipline.preFinishVerificationNudge,
               state: disciplineState,

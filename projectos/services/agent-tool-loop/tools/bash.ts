@@ -11,9 +11,23 @@
 import { ProjectOSError } from "../../../errors.js";
 import { runHarnessShell } from "../../harness/run-shell.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
+import { resolveHostProjectOsBinDir } from "../sandbox/os-sandbox-wrapper.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
 
 const DEFAULT_SHELL = process.platform === "win32" ? "cmd.exe" : "/bin/bash";
+
+function resolveExtraBinDirs(
+  ctx: AgentToolExecutionContext,
+): string[] | undefined {
+  const hostBin = resolveHostProjectOsBinDir({
+    startDirs: [ctx.workspaceRoot],
+  });
+  const dirs = [
+    ...(ctx.extraReadOnlyBinDirs ?? []),
+    ...(hostBin ? [hostBin] : []),
+  ];
+  return dirs.length > 0 ? dirs : undefined;
+}
 
 function resolveShellBinary(): string {
   const fromEnv = process.env.SHELL?.trim();
@@ -129,6 +143,7 @@ export const bashTool: AgentToolDefinition = {
           });
         }
 
+        const extraBins = resolveExtraBinDirs(ctx);
         const result = await runShellWithDurability({
           workspaceRoot: ctx.workspaceRoot,
           command: argv.command,
@@ -140,6 +155,7 @@ export const bashTool: AgentToolDefinition = {
           ...(ctx.durability.commandSandbox
             ? { commandSandbox: ctx.durability.commandSandbox }
             : {}),
+          ...(extraBins ? { extraReadOnlyBinDirs: extraBins } : {}),
           watchdog: ctx.durability.subprocessWatchdog,
         });
 
@@ -193,6 +209,7 @@ export const bashTool: AgentToolDefinition = {
         };
       }
 
+      const extraBins = resolveExtraBinDirs(ctx);
       const result = await runHarnessShell({
         workspaceRoot: ctx.workspaceRoot,
         command: {
@@ -212,6 +229,7 @@ export const bashTool: AgentToolDefinition = {
           : {}),
         ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
         ...(ctx.signal ? { signal: ctx.signal } : {}),
+        ...(extraBins ? { extraReadOnlyBinDirs: extraBins } : {}),
       });
 
       const stdout = result.stdout ?? "";

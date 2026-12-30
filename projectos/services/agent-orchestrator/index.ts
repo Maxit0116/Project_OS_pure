@@ -169,6 +169,7 @@ import {
   streamingDeltasFromProviderDelta,
 } from "./streaming-delta.js";
 import { AgentToolLoopExecutorAdapter } from "./tool-loop-executor.js";
+import { CodingEngineExecutorAdapter } from "./coding-engine-executor.js";
 import {
   isTruncatedModelOutput,
   orderedModelOutputSources,
@@ -3089,7 +3090,11 @@ export class AgentOrchestrator {
   ): Promise<{ result: ExecutorResult; progress: string | undefined }> {
     const runId = state.run.runId;
     this.assertRunActive(state);
-    if (adapter instanceof AgentToolLoopExecutorAdapter && workspace) {
+    if (
+      (adapter instanceof AgentToolLoopExecutorAdapter ||
+        adapter instanceof CodingEngineExecutorAdapter) &&
+      workspace
+    ) {
       adapter.attachRunSinks({
         onStreamingDelta: (event) => this.emitStreamingDelta(runId, event),
         onAgentRunEvent: (event) => {

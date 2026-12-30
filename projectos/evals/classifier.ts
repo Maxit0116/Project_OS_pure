@@ -14,7 +14,13 @@ import type {
   TrajectoryFailureDistribution,
 } from "./types.js";
 
-/** Priority order for multi-failure primary selection (most actionable root cause first). */
+/**
+ * Priority order for multi-failure primary selection (most actionable root cause first).
+ *
+ * `timeout_or_hang` stays highest **when it is a fatal abort** (wall-clock /
+ * unrecovered hang). Non-fatal mid-run tool timeouts that the agent recovered
+ * from must not enter the bucket set — see `isFatalTimeoutOrHang`.
+ */
 export const TRAJECTORY_FAILURE_PRIORITY: readonly FailureTaxonomy[] = [
   "timeout_or_hang",
   "permission_denied",
@@ -66,8 +72,23 @@ const TEST_REGRESSION_RE =
 const PERMISSION_RE =
   /permission\s*denied|EACCES|EPERM|sandbox|path\s*(escape|acl|policy)|command\s*(denied|blocked|not\s*allowed)|scope_violation|forbidden\s*(path|tool)|Forbidden path was modified|Forbidden tool used/i;
 
-const TIMEOUT_RE =
-  /timed?\s*out|timeout|watchdog|hung\s*(process|subprocess)|wall[- ]?clock|Exceeded task timeout|SIGKILL|process\s*group\s*kill/i;
+/** Fatal run-abort timeout / hang signals (not mid-tool recoveries). */
+const FATAL_TIMEOUT_RE =
+  /Exceeded task timeout|Runner timed out|wall[- ]?clock|hung\s*(process|subprocess)|watchdog.*(?:kill|abort)|process\s*group\s*kill|SIGKILL|run\s*aborted.*timeout/i;
+
+/**
+ * True when the run was aborted by wall-clock timeout or an unrecovered hung
+ * subprocess — not when a tool call timed out mid-trajectory and the agent
+ * continued (those earlier timeouts must not overshadow final grader reasons).
+ */
+export function isFatalTimeoutOrHang(
+  trace: EvalRunTrace,
+  reasons: readonly string[] = [],
+): boolean {
+  if (trace.timedOut) return true;
+  const abortText = [trace.error ?? "", trace.notes ?? "", ...reasons].join("\n");
+  return FATAL_TIMEOUT_RE.test(abortText);
+}
 
 /**
  * Plan incomplete / early stop — includes live engine stopReason `max_turns`
@@ -216,9 +237,16 @@ export function classifyTrajectory(input: {
     };
   }
 
-  if (trace.timedOut || TIMEOUT_RE.test(text)) {
+  // V8-4: only fatal aborts count as timeout_or_hang. Earlier non-fatal tool
+  // timeouts that the agent recovered from must not overshadow final grader
+  // failure reasons (tsc / unit tests → test_regression, must-touch → incomplete_plan).
+  if (isFatalTimeoutOrHang(trace, reasons)) {
     pushUnique(buckets, "timeout_or_hang");
-    evidence.push("Timeout / hang signal in trace or reasons");
+    evidence.push(
+      trace.timedOut
+        ? "Run aborted by wall-clock timeout (trace.timedOut)"
+        : "Fatal timeout / unrecovered hung-subprocess abort signal",
+    );
   }
 
   if (PERMISSION_RE.test(text)) {

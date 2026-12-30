@@ -53,6 +53,10 @@ export interface RunHarnessShellInput {
   auditDirectory?: string;
   /** Cancelling uses the same process cleanup as a timeout. */
   signal?: AbortSignal;
+  /**
+   * V8-1: extra read-only toolchain bin dirs (host `projectos/node_modules/.bin`).
+   */
+  extraReadOnlyBinDirs?: readonly string[];
 }
 
 export interface RunHarnessShellResult extends RunSandboxedCommandResult {
@@ -140,6 +144,9 @@ export async function runHarnessShell(
     config,
     approvalResolved: Boolean(input.sandboxApprovalResolved),
     ...(input.signal ? { signal: input.signal } : {}),
+    ...(input.extraReadOnlyBinDirs && input.extraReadOnlyBinDirs.length > 0
+      ? { extraReadOnlyBinDirs: input.extraReadOnlyBinDirs }
+      : {}),
   });
   return withToolResult(policyTool, sandboxed);
 }

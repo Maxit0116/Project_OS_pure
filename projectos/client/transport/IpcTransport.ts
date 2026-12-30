@@ -957,6 +957,19 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("listExecutors", projectId);
   }
 
+  probeAvailableRuntimes(
+    projectId: string,
+  ): Promise<import("../../contracts/coding-runtime.js").CodingRuntimeProbeSnapshot> {
+    return this.invoke("probeAvailableRuntimes", projectId);
+  }
+
+  resolveCodingApproval(
+    projectId: string,
+    input: import("../../contracts/coding-runtime.js").ResolveCodingApprovalRequest,
+  ): Promise<import("../../contracts/coding-runtime.js").ResolveCodingApprovalResult> {
+    return this.invoke("resolveCodingApproval", projectId, input);
+  }
+
   getComposerMentions(
     projectId: string,
     query: string,
