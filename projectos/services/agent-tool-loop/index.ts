@@ -61,12 +61,34 @@ export {
   runShellTool,
   codegraphQueryTool,
   lspDiagnosticsTool,
+  lspDefinitionTool,
+  lspReferencesTool,
+  lspTypeInfoTool,
 } from "./tools/index.js";
 export type {
   StructuredDiagnostic,
   DiagnosticsCommandResult,
   DiagnosticsCommandRunner,
 } from "./tools/index.js";
+export {
+  TypeScriptSymbolBridge,
+  createTypeScriptSymbolBridge,
+  getBridgeDiagnostics,
+  getOrCreateTypeScriptBridge,
+  disposeTypeScriptBridge,
+  clearTypeScriptBridgeCache,
+  MAX_REFERENCES,
+  MAX_DIAGNOSTICS as MAX_LSP_DIAGNOSTICS,
+  MAX_OUTPUT_CHARS as MAX_LSP_OUTPUT_CHARS,
+} from "./lsp/index.js";
+export type {
+  SymbolLocation,
+  DefinitionResult,
+  ReferenceResult,
+  TypeInfoResult,
+  BridgeDiagnostic,
+  TypeScriptSymbolBridgeOptions,
+} from "./lsp/index.js";
 export { AGENT_TOOL_LOOP_BUILTIN_NAMES } from "./types.js";
 export type {
   AgentToolLoopBuiltinName,
@@ -82,14 +104,14 @@ export type {
   LspDiagnosticsProvider,
   CodeGraphQueryProvider,
   McpToolBridge,
-  AgentModelTurnRequest,
-  AgentModelTurnResponse,
-  AgentLoopMessage,
   AgentToolLoopModel,
   AgentToolLoopBudget,
   AgentToolLoopOptions,
   AgentToolLoopTurnRecord,
   AgentToolLoopResult,
+  AgentModelTurnRequest,
+  AgentModelTurnResponse,
+  AgentLoopMessage,
 } from "./types.js";
 
 /** AG-04 Plan-Execute-Replan hooks (standalone; register via createPlanningTools). */

@@ -26,6 +26,7 @@ import type {
   PromptCacheTurnTelemetry,
   RunCostBudgetConfig,
 } from "./model-tiering/types.js";
+import type { TypeScriptSymbolBridge } from "./lsp/typescript-symbol-bridge.js";
 
 /** Built-in coding / general-task tool names. */
 export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
@@ -37,6 +38,9 @@ export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
   "edit_file_patch",
   "run_shell",
   "codegraph_query",
+  "lsp_definition",
+  "lsp_references",
+  "lsp_type_info",
   "lsp_diagnostics",
   "run_diagnostics",
 ] as const;
@@ -267,6 +271,11 @@ export interface AgentToolExecutionContext {
   policyAskResolved?: boolean;
   auditDirectory?: string;
   lspDiagnostics?: LspDiagnosticsProvider;
+  /**
+   * V5-2 in-process TypeScript LanguageService bridge. When set, lsp_* tools
+   * reuse this instance (and skip the process-wide workspace cache).
+   */
+  typescriptBridge?: TypeScriptSymbolBridge;
   mcpBridge?: McpToolBridge;
   codeGraph?: CodeGraphQueryProvider;
   /**
@@ -447,6 +456,12 @@ export interface AgentToolLoopOptions {
   policyAskResolved?: boolean;
   auditDirectory?: string;
   lspDiagnostics?: LspDiagnosticsProvider;
+  /**
+   * Optional pre-built TypeScriptSymbolBridge. When omitted, lsp_* tools
+   * lazily create a per-workspace LanguageService (graceful no-op without
+   * tsconfig.json).
+   */
+  typescriptBridge?: TypeScriptSymbolBridge;
   mcpBridge?: McpToolBridge;
   codeGraph?: CodeGraphQueryProvider;
   onEvent?: (event: AgentToolLoopEvent) => void;

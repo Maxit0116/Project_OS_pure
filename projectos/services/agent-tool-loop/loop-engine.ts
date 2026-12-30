@@ -64,6 +64,7 @@ const DEFAULT_SYSTEM_PROMPT =
   "Use tools to explore, edit, run checks, and self-correct from structured tool errors. " +
   "Prefer targeted edit_file_patch / edit_patch hunks over full-file rewrites. " +
   "After edits, use run_diagnostics (scoped tsc/vitest) or lsp_diagnostics to self-heal. " +
+  "Use lsp_definition / lsp_references / lsp_type_info for precise TypeScript symbol navigation. " +
   "When finished, respond with a concise final summary and no further tool calls.";
 
 function nowIso(): string {
@@ -170,6 +171,9 @@ export class AgentToolLoopEngine {
         : {}),
       ...(options.lspDiagnostics
         ? { lspDiagnostics: options.lspDiagnostics }
+        : {}),
+      ...(options.typescriptBridge
+        ? { typescriptBridge: options.typescriptBridge }
         : {}),
       ...(options.mcpBridge ? { mcpBridge: options.mcpBridge } : {}),
       ...(options.codeGraph ? { codeGraph: options.codeGraph } : {}),
