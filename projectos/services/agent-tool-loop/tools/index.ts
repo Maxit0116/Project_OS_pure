@@ -4,6 +4,8 @@ export { globFilesTool } from "./glob-files.js";
 export { grepSearchTool } from "./grep-search.js";
 export { editPatchTool } from "./edit-patch.js";
 export { editFilePatchTool, resolveEditFilePatchHunks } from "./patch-edit.js";
+export { applyMultiFilePatchTool } from "./multi-file-patch.js";
+export { refactorSymbolTool } from "./refactor-symbol.js";
 export {
   runDiagnosticsTool,
   parseTscDiagnostics,
@@ -19,6 +21,26 @@ export type {
 export { runShellTool } from "./run-shell.js";
 export { codegraphQueryTool } from "./codegraph-query.js";
 export { lspDiagnosticsTool } from "./lsp-diagnostics.js";
+export {
+  lspDefinitionTool,
+  lspReferencesTool,
+  lspTypeInfoTool,
+} from "../lsp/index.js";
+export {
+  selectImpactedTestsTool,
+  selectImpactedTests,
+  conventionTestCandidates,
+  isTestPath,
+  isSourcePath,
+  buildLenientImportGraph,
+  listChangedFilesFromGit,
+} from "./select-impacted-tests.js";
+export type {
+  SelectImpactedTestsInput,
+  SelectImpactedTestsResult,
+  ImpactedTestReason,
+  ImportGraphSnapshot,
+} from "./select-impacted-tests.js";
 export {
   buildMcpBridgeTools,
   executeMcpTool,

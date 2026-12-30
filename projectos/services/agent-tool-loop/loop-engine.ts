@@ -14,6 +14,11 @@ import {
 } from "./context/loop-hooks.js";
 import type { CompactionSessionState } from "./compaction/types.js";
 import {
+  createDelegationTools,
+  resolveDelegationConfig,
+  SubagentWorktreeCoordinator,
+} from "./delegation/index.js";
+import {
   appendCheckpointStep,
   createDurabilityRuntime,
   filterToolCallsForResume,
@@ -63,7 +68,9 @@ const DEFAULT_SYSTEM_PROMPT =
   "You are an autonomous coding and general-task agent. " +
   "Use tools to explore, edit, run checks, and self-correct from structured tool errors. " +
   "Prefer targeted edit_file_patch / edit_patch hunks over full-file rewrites. " +
-  "After edits, use run_diagnostics (scoped tsc/vitest) or lsp_diagnostics to self-heal. " +
+  "After edits, call select_impacted_tests for a minimal vitest set before full verification, " +
+  "then use run_diagnostics (scoped tsc/vitest) or lsp_diagnostics to self-heal. " +
+  "Use lsp_definition / lsp_references / lsp_type_info for precise TypeScript symbol navigation. " +
   "When finished, respond with a concise final summary and no further tool calls.";
 
 function nowIso(): string {
@@ -143,6 +150,47 @@ export class AgentToolLoopEngine {
       hookTools.push(...createCodeGraphHookTools(hooks.codeGraphTools));
     }
 
+    const delegationConfig = resolveDelegationConfig(options.delegation);
+    if (delegationConfig.enabled && delegationConfig.depth < delegationConfig.maxDepth) {
+      const runChild =
+        delegationConfig.runChild ??
+        ((childOptions: AgentToolLoopOptions) => this.run(childOptions));
+      const coordinator = new SubagentWorktreeCoordinator({
+        parent: {
+          workspaceRoot: options.workspaceRoot,
+          projectId: options.projectId,
+          runId: options.runId,
+          model: options.model,
+          policy: options.policy,
+          budget: options.budget,
+          ...(options.nodeId ? { nodeId: options.nodeId } : {}),
+          ...(options.projectOSRoot ? { projectOSRoot: options.projectOSRoot } : {}),
+          ...(options.permissionRules
+            ? { permissionRules: options.permissionRules }
+            : {}),
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.systemPrompt ? { systemPrompt: options.systemPrompt } : {}),
+          ...(options.sandboxApprovalResolved !== undefined
+            ? { sandboxApprovalResolved: options.sandboxApprovalResolved }
+            : {}),
+          ...(options.policyAskResolved !== undefined
+            ? { policyAskResolved: options.policyAskResolved }
+            : {}),
+        },
+        config: {
+          ...delegationConfig,
+          ...(options.delegation &&
+          typeof options.delegation === "object" &&
+          options.delegation.resolveChildModel
+            ? { resolveChildModel: options.delegation.resolveChildModel }
+            : {}),
+        },
+        runChild,
+        onEvent: (event) => trajectory.emit(event),
+      });
+      hookTools.push(...createDelegationTools(coordinator));
+    }
+
     const tools = mergeToolDefinitions(
       mergeToolDefinitions(builtinTools, hookTools),
       options.tools ?? [],
@@ -170,6 +218,9 @@ export class AgentToolLoopEngine {
         : {}),
       ...(options.lspDiagnostics
         ? { lspDiagnostics: options.lspDiagnostics }
+        : {}),
+      ...(options.typescriptBridge
+        ? { typescriptBridge: options.typescriptBridge }
         : {}),
       ...(options.mcpBridge ? { mcpBridge: options.mcpBridge } : {}),
       ...(options.codeGraph ? { codeGraph: options.codeGraph } : {}),

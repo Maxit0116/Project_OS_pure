@@ -119,16 +119,20 @@ export interface RunSuiteResult {
 
 /**
  * Run every task with the given agent runner in isolated temp workspaces.
+ * Optional `concurrency` enables bounded parallel task execution (live LLM).
  */
 export async function runEvalSuite(input: {
   runner: EvalAgentRunner;
   tasks: readonly EvalTaskDefinition[];
   signal?: AbortSignal;
+  /** Max tasks in flight (default 1 = sequential). */
+  concurrency?: number;
 }): Promise<RunSuiteResult> {
-  const grades: EvalGradeResult[] = [];
-  const traces: EvalRunTrace[] = [];
+  const concurrency = Math.max(1, Math.min(input.concurrency ?? 1, 16));
+  const grades: EvalGradeResult[] = new Array(input.tasks.length);
+  const traces: EvalRunTrace[] = new Array(input.tasks.length);
 
-  for (const task of input.tasks) {
+  const runOne = async (task: EvalTaskDefinition, index: number): Promise<void> => {
     if (input.signal?.aborted) {
       throw new Error("Eval suite aborted");
     }
@@ -144,7 +148,7 @@ export async function runEvalSuite(input: {
         timeoutMs,
         task.id,
       );
-      traces.push(trace);
+      traces[index] = trace;
       const grade = gradeTask({ task, workspaceDir, trace });
       const trajectoryClassification = classifyTrajectory({
         task,
@@ -159,10 +163,30 @@ export async function runEvalSuite(input: {
           ? null
           : (trajectoryClassification?.primary ?? grade.failureTaxonomy),
       };
-      grades.push(enriched);
+      grades[index] = enriched;
     } finally {
       dispose();
     }
+  };
+
+  if (concurrency <= 1) {
+    for (let i = 0; i < input.tasks.length; i += 1) {
+      await runOne(input.tasks[i]!, i);
+    }
+  } else {
+    let next = 0;
+    const workers = Array.from(
+      { length: Math.min(concurrency, input.tasks.length) },
+      async () => {
+        while (true) {
+          const index = next;
+          next += 1;
+          if (index >= input.tasks.length) return;
+          await runOne(input.tasks[index]!, index);
+        }
+      },
+    );
+    await Promise.all(workers);
   }
 
   const { distribution } = classifySuiteTrajectories({

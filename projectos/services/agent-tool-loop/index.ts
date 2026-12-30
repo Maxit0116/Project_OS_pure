@@ -27,6 +27,32 @@ export {
 } from "./patch-editor.js";
 export type { ApplyPatchInput, ApplyPatchResult, PatchHunk } from "./patch-editor.js";
 export {
+  applyMultiFileTransaction,
+  prepareMultiFileEdits,
+  checkSourceSyntax,
+} from "./multi-file-transaction.js";
+export type {
+  MultiFileEditSpec,
+  MultiFileEditKind,
+  MultiFileTransactionInput,
+  MultiFileTransactionResult,
+  MultiFileMismatchDiagnostic,
+  MultiFilePreparedChange,
+} from "./multi-file-transaction.js";
+export {
+  renameSymbolInSource,
+  renameSymbolAcrossFiles,
+  updateImportsInSource,
+  updateImportsInFile,
+  shouldRenameIdentifier,
+} from "./ast-refactor.js";
+export type {
+  RenameSymbolInput,
+  UpdateImportsInput,
+  ImportUpdateSpec,
+  ImportRewriteSpec,
+} from "./ast-refactor.js";
+export {
   createBuiltinTools,
   createBuiltinToolsWithMcp,
 } from "./builtins.js";
@@ -53,6 +79,8 @@ export {
   editPatchTool,
   editFilePatchTool,
   resolveEditFilePatchHunks,
+  applyMultiFilePatchTool,
+  refactorSymbolTool,
   runDiagnosticsTool,
   parseTscDiagnostics,
   parseVitestDiagnostics,
@@ -61,12 +89,45 @@ export {
   runShellTool,
   codegraphQueryTool,
   lspDiagnosticsTool,
+  lspDefinitionTool,
+  lspReferencesTool,
+  lspTypeInfoTool,
+  selectImpactedTestsTool,
+  selectImpactedTests,
+  conventionTestCandidates,
+  isTestPath,
+  isSourcePath,
+  buildLenientImportGraph,
+  listChangedFilesFromGit,
 } from "./tools/index.js";
 export type {
   StructuredDiagnostic,
   DiagnosticsCommandResult,
   DiagnosticsCommandRunner,
+  SelectImpactedTestsInput,
+  SelectImpactedTestsResult,
+  ImpactedTestReason,
+  ImportGraphSnapshot,
 } from "./tools/index.js";
+export {
+  TypeScriptSymbolBridge,
+  createTypeScriptSymbolBridge,
+  getBridgeDiagnostics,
+  getOrCreateTypeScriptBridge,
+  disposeTypeScriptBridge,
+  clearTypeScriptBridgeCache,
+  MAX_REFERENCES,
+  MAX_DIAGNOSTICS as MAX_LSP_DIAGNOSTICS,
+  MAX_OUTPUT_CHARS as MAX_LSP_OUTPUT_CHARS,
+} from "./lsp/index.js";
+export type {
+  SymbolLocation,
+  DefinitionResult,
+  ReferenceResult,
+  TypeInfoResult,
+  BridgeDiagnostic,
+  TypeScriptSymbolBridgeOptions,
+} from "./lsp/index.js";
 export { AGENT_TOOL_LOOP_BUILTIN_NAMES } from "./types.js";
 export type {
   AgentToolLoopBuiltinName,
@@ -82,14 +143,14 @@ export type {
   LspDiagnosticsProvider,
   CodeGraphQueryProvider,
   McpToolBridge,
-  AgentModelTurnRequest,
-  AgentModelTurnResponse,
-  AgentLoopMessage,
   AgentToolLoopModel,
   AgentToolLoopBudget,
   AgentToolLoopOptions,
   AgentToolLoopTurnRecord,
   AgentToolLoopResult,
+  AgentModelTurnRequest,
+  AgentModelTurnResponse,
+  AgentLoopMessage,
 } from "./types.js";
 
 /** AG-04 Plan-Execute-Replan hooks (standalone; register via createPlanningTools). */
@@ -297,6 +358,7 @@ export type {
   AgentToolLoopDurabilityMeta,
   CommandSandboxStrictness,
   AgentToolLoopModelTieringOptions,
+  AgentToolLoopDelegationOptions,
   AgentModelTurnUsage,
   AgentToolLoopTieringMetrics,
 } from "./types.js";
@@ -328,6 +390,36 @@ export type {
   DurabilityShellRunResult,
   ResolvedDurabilityHooks,
 } from "./durability/index.js";
+
+/** V5-3 Sub-agent delegation & parallel worktree coordinator. */
+export {
+  remainingParentBudget,
+  partitionChildBudget,
+  budgetsForBatch,
+  collectChildPatch,
+  detectFileOverlapConflicts,
+  PatchCollectorError,
+  SubagentWorktreeCoordinator,
+  resolveDelegationConfig,
+  createDelegationTools,
+  DELEGATION_TOOL_NAMES,
+  DEFAULT_DELEGATION_MAX_PARALLEL,
+  DEFAULT_DELEGATION_MAX_DEPTH,
+} from "./delegation/index.js";
+export type {
+  CollectedChildPatch,
+  SubagentCoordinatorParentContext,
+  SubagentWorktreeCoordinatorOptions,
+  DelegationToolName,
+  SubagentMode,
+  SubagentTaskStatus,
+  SubagentTaskSpec,
+  SubagentUsage,
+  SubagentTaskResult,
+  ChildBudgetShare,
+  ResolvedDelegationConfig,
+  DelegationBatchResult,
+} from "./delegation/index.js";
 
 /** AG-12 Model Tiering Router & Prompt-Cache Stability. */
 export {

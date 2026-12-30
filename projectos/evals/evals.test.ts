@@ -391,6 +391,8 @@ describe("Path A / Path B eval runners", () => {
     expect(normalizeRunnerAlias("path-a-tool-loop")).toBe("path-a-tool-loop");
     expect(normalizeRunnerAlias("claude-code")).toBe("claude-code");
     expect(normalizeRunnerAlias("codex")).toBe("codex");
+    expect(normalizeRunnerAlias("deepseek")).toBe("deepseek");
+    expect(normalizeRunnerAlias("openai-compatible")).toBe("openai-compatible");
     expect(createEvalRunnerByAlias("mock").id).toBe("mock-reference");
     expect(createEvalRunnerByAlias("tool-loop").id).toBe("tool-loop");
   });

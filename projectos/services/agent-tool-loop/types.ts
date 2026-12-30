@@ -26,6 +26,7 @@ import type {
   PromptCacheTurnTelemetry,
   RunCostBudgetConfig,
 } from "./model-tiering/types.js";
+import type { TypeScriptSymbolBridge } from "./lsp/typescript-symbol-bridge.js";
 
 /** Built-in coding / general-task tool names. */
 export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
@@ -35,10 +36,16 @@ export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
   "grep_search",
   "edit_patch",
   "edit_file_patch",
+  "apply_multi_file_patch",
+  "refactor_symbol",
   "run_shell",
   "codegraph_query",
+  "lsp_definition",
+  "lsp_references",
+  "lsp_type_info",
   "lsp_diagnostics",
   "run_diagnostics",
+  "select_impacted_tests",
 ] as const;
 
 export type AgentToolLoopBuiltinName = (typeof AGENT_TOOL_LOOP_BUILTIN_NAMES)[number];
@@ -195,6 +202,17 @@ export type AgentToolLoopEvent =
       cacheCreationInputTokens?: number;
       modelId: string;
       timestamp: string;
+    }
+  | {
+      kind: "subagent_delegation";
+      action: "started" | "completed" | "failed" | "conflict" | "cleanup";
+      taskId: string;
+      childRunId: string;
+      mode: "research" | "coding";
+      timestamp: string;
+      detail?: string;
+      changedFiles?: string[];
+      conflictFiles?: string[];
     };
 
 export interface AgentToolCallRequest {
@@ -267,6 +285,11 @@ export interface AgentToolExecutionContext {
   policyAskResolved?: boolean;
   auditDirectory?: string;
   lspDiagnostics?: LspDiagnosticsProvider;
+  /**
+   * V5-2 in-process TypeScript LanguageService bridge. When set, lsp_* tools
+   * reuse this instance (and skip the process-wide workspace cache).
+   */
+  typescriptBridge?: TypeScriptSymbolBridge;
   mcpBridge?: McpToolBridge;
   codeGraph?: CodeGraphQueryProvider;
   /**
@@ -428,6 +451,47 @@ export interface AgentToolLoopModelTieringOptions {
   }) => AgentToolLoopModel | undefined | Promise<AgentToolLoopModel | undefined>;
 }
 
+/**
+ * V5-3 opt-in sub-agent delegation / parallel worktree coordinator.
+ * Off by default so existing tests stay unchanged.
+ */
+export interface AgentToolLoopDelegationOptions {
+  /** Defaults to true when the delegation object is provided. */
+  enabled?: boolean;
+  /**
+   * Max concurrent child tasks inside one `delegate_subtask` call.
+   * Default: 3.
+   */
+  maxParallel?: number;
+  /**
+   * Max nesting depth for delegation. Parent runs at depth 0.
+   * Default: 1 (children cannot themselves delegate).
+   */
+  maxDepth?: number;
+  /**
+   * Current depth of this run (internal). Parents start at 0; children get
+   * parentDepth + 1. Callers should not set this unless nesting deliberately.
+   */
+  depth?: number;
+  /**
+   * Optional child model resolver. When omitted, children inherit the parent
+   * model instance.
+   */
+  resolveChildModel?: (task: {
+    id: string;
+    prompt: string;
+    mode: "research" | "coding";
+    ownedPaths?: string[];
+  }) => AgentToolLoopModel | undefined | Promise<AgentToolLoopModel | undefined>;
+  /**
+   * Injected child runner (avoids an import cycle with loop-engine).
+   * Defaults to the engine's own `run` when omitted.
+   */
+  runChild?: (
+    options: AgentToolLoopOptions,
+  ) => Promise<AgentToolLoopResult>;
+}
+
 export interface AgentToolLoopOptions {
   workspaceRoot: string;
   projectId: string;
@@ -447,6 +511,12 @@ export interface AgentToolLoopOptions {
   policyAskResolved?: boolean;
   auditDirectory?: string;
   lspDiagnostics?: LspDiagnosticsProvider;
+  /**
+   * Optional pre-built TypeScriptSymbolBridge. When omitted, lsp_* tools
+   * lazily create a per-workspace LanguageService (graceful no-op without
+   * tsconfig.json).
+   */
+  typescriptBridge?: TypeScriptSymbolBridge;
   mcpBridge?: McpToolBridge;
   codeGraph?: CodeGraphQueryProvider;
   onEvent?: (event: AgentToolLoopEvent) => void;
@@ -505,6 +575,11 @@ export interface AgentToolLoopOptions {
    * Off by default so existing tests stay unchanged.
    */
   modelTiering?: boolean | AgentToolLoopModelTieringOptions;
+  /**
+   * Opt-in V5-3 sub-agent delegation (`delegate_subtask`) + parallel worktree
+   * coordinator. Off by default so existing tests stay unchanged.
+   */
+  delegation?: boolean | AgentToolLoopDelegationOptions;
 }
 
 export interface AgentToolLoopTurnRecord {

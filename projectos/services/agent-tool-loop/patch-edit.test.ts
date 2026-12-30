@@ -90,6 +90,9 @@ describe("edit_file_patch tool", () => {
     const names = createBuiltinTools().map((tool) => tool.name);
     expect(names).toContain("edit_file_patch");
     expect(names).toContain("run_diagnostics");
+    expect(names).toContain("lsp_definition");
+    expect(names).toContain("lsp_references");
+    expect(names).toContain("lsp_diagnostics");
   });
 
   it("applies multi-hunk Search/Replace edits and returns a unified diff", async () => {
