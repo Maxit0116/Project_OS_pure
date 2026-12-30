@@ -42,11 +42,14 @@ describe("normalizeClaudeCodeEvent", () => {
       result: "done",
       duration_ms: 12,
       usage: { input_tokens: 1, output_tokens: 2 },
-    })).toEqual([{
-      type: "done",
-      result: "done",
-      usage: { inputTokens: 1, outputTokens: 2, durationMs: 12 },
-    }]);
+    })).toEqual([
+      { type: "usage", usage: { inputTokens: 1, outputTokens: 2, durationMs: 12 } },
+      {
+        type: "done",
+        result: "done",
+        usage: { inputTokens: 1, outputTokens: 2, durationMs: 12 },
+      },
+    ]);
 
     expect(normalizeClaudeCodeEvent({
       type: "result",
@@ -54,6 +57,26 @@ describe("normalizeClaudeCodeEvent", () => {
       is_error: true,
       result: "boom",
     })[0]).toMatchObject({ type: "error", fatal: true, message: "boom" });
+  });
+
+  it("maps system.init session_id and control_request approvals", () => {
+    expect(normalizeClaudeCodeEvent({
+      type: "system",
+      subtype: "init",
+      session_id: "sess_abc",
+    })).toEqual([{ type: "session_id", sessionId: "sess_abc" }]);
+
+    expect(normalizeClaudeCodeEvent({
+      type: "control_request",
+      request_id: "req_1",
+      tool_name: "Bash",
+      input: { command: "ls" },
+    })).toEqual([{
+      type: "approval_request",
+      requestId: "req_1",
+      toolName: "Bash",
+      input: { command: "ls" },
+    }]);
   });
 });
 
@@ -96,19 +119,31 @@ describe("normalizeCodexEvent", () => {
         ],
       },
     })).toEqual([
+      { type: "diff_preview", path: "a.ts", kind: "update" },
       { type: "file_change", path: "a.ts", kind: "update" },
+      { type: "diff_preview", path: "b.ts", kind: "add" },
       { type: "file_change", path: "b.ts", kind: "add" },
     ]);
+  });
+
+  it("maps thread.started to session_id", () => {
+    expect(normalizeCodexEvent({
+      type: "thread.started",
+      thread_id: "thread_1",
+    })).toEqual([{ type: "session_id", sessionId: "thread_1" }]);
   });
 
   it("maps turn.completed usage and treats reconnect errors as non-fatal", () => {
     expect(normalizeCodexEvent({
       type: "turn.completed",
       usage: { input_tokens: 10, output_tokens: 4 },
-    })).toEqual([{
-      type: "done",
-      usage: { inputTokens: 10, outputTokens: 4 },
-    }]);
+    })).toEqual([
+      { type: "usage", usage: { inputTokens: 10, outputTokens: 4 } },
+      {
+        type: "done",
+        usage: { inputTokens: 10, outputTokens: 4 },
+      },
+    ]);
 
     expect(normalizeCodexEvent({
       type: "error",

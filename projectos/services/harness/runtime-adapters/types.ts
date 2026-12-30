@@ -1,19 +1,31 @@
 /**
- * Unified external CLI runtime adapter contract (Claude Code CLI + Codex CLI).
+ * Unified ACP-style coding runtime contract (Claude Code CLI, Codex CLI,
+ * generic ACP JSON-RPC agents, and the built-in AgentToolLoop).
  *
- * Adapters spawn a local binary with an argv array (never a shell string), stream
- * NDJSON events, and emit a Project OS–normalized event schema. The harness
- * executor slot wraps these adapters as `NodeExecutorAdapter`s for registry use.
+ * Adapters spawn a local binary with an argv array (never a shell string),
+ * stream normalized events, support native session resume, mid-run abort with
+ * POSIX process-group cleanup, worktree binding, and structured approval hooks.
  */
 
 export const CLAUDE_CODE_RUNTIME_ID = "claude-code" as const;
 export const CODEX_RUNTIME_ID = "codex" as const;
+export const ACP_RUNTIME_ID = "acp" as const;
+export const BUILTIN_TOOL_LOOP_RUNTIME_ID = "builtin-tool-loop" as const;
 
+/** Legacy two-CLI profile ids (still used by harness executor selection). */
 export type RuntimeProfileId =
   | typeof CLAUDE_CODE_RUNTIME_ID
   | typeof CODEX_RUNTIME_ID;
 
+/** Full Path C engine surface including ACP + built-in tool-loop. */
+export type CodingEngineId =
+  | RuntimeProfileId
+  | typeof ACP_RUNTIME_ID
+  | typeof BUILTIN_TOOL_LOOP_RUNTIME_ID;
+
 export type RuntimePreference = RuntimeProfileId | "auto";
+
+export type CodingEnginePreference = CodingEngineId | "auto";
 
 export interface RuntimeUsage {
   inputTokens?: number;
@@ -22,6 +34,10 @@ export interface RuntimeUsage {
   totalCostUsd?: number;
 }
 
+/**
+ * Normalized streaming events shared by every coding runtime adapter.
+ * `file_change` is retained for back-compat; prefer `diff_preview` for Path C.
+ */
 export type RuntimeStreamEvent =
   | { type: "text_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
@@ -39,15 +55,31 @@ export type RuntimeStreamEvent =
       isError?: boolean;
     }
   | {
+      type: "diff_preview";
+      path: string;
+      kind: "add" | "update" | "delete";
+      diff?: string;
+    }
+  | {
       type: "file_change";
       path: string;
       kind: "add" | "update" | "delete";
     }
   | {
+      type: "approval_request";
+      requestId: string;
+      toolName: string;
+      input?: unknown;
+      reason?: string;
+    }
+  | { type: "session_id"; sessionId: string }
+  | { type: "usage"; usage: RuntimeUsage }
+  | {
       type: "done";
       result?: string;
       usage?: RuntimeUsage;
       exitCode?: number | null;
+      sessionId?: string;
     }
   | {
       type: "error";
@@ -56,8 +88,33 @@ export type RuntimeStreamEvent =
       fatal?: boolean;
     };
 
+/** Alias used by the Path C CodingRuntimeSession surface. */
+export type CodingRuntimeStreamEvent = RuntimeStreamEvent;
+
+export type ApprovalDecision = "allow" | "deny" | "allow-session";
+
+export interface ApprovalRequest {
+  requestId: string;
+  toolName: string;
+  input?: unknown;
+  reason?: string;
+}
+
+/**
+ * Worktree / cwd binding for an isolated coding run. `cwd` is required and
+ * becomes the child process working directory. Optional metadata describes a
+ * git worktree created by Path A delegation / sandbox.
+ */
+export interface WorktreeBinding {
+  cwd: string;
+  worktreePath?: string;
+  branch?: string;
+  baseRef?: string;
+  isolated?: boolean;
+}
+
 export interface RuntimeProbeResult {
-  id: RuntimeProfileId;
+  id: CodingEngineId;
   available: boolean;
   command: string;
   version?: string;
@@ -75,6 +132,34 @@ export interface RuntimeRunInput {
   /** Extra environment variables merged over a scrubbed process env. */
   env?: NodeJS.ProcessEnv;
   onEvent?: (event: RuntimeStreamEvent) => void;
+  /**
+   * Optional richer worktree metadata. When omitted, adapters synthesize
+   * `{ cwd }` from `cwd`.
+   */
+  worktree?: WorktreeBinding;
+  /** Resume an existing native session when the engine supports it. */
+  sessionId?: string;
+  /**
+   * Structured permission/approval hook. Adapters that surface mid-run
+   * permission requests await this callback before continuing.
+   */
+  onApprovalRequest?: (
+    request: ApprovalRequest,
+  ) => ApprovalDecision | Promise<ApprovalDecision>;
+}
+
+/** Path C run input (worktree-first; `cwd` derived when absent). */
+export interface CodingRuntimeRunInput {
+  prompt: string;
+  worktree: WorktreeBinding;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  env?: NodeJS.ProcessEnv;
+  sessionId?: string;
+  onEvent?: (event: CodingRuntimeStreamEvent) => void;
+  onApprovalRequest?: (
+    request: ApprovalRequest,
+  ) => ApprovalDecision | Promise<ApprovalDecision>;
 }
 
 export interface RuntimeRunResult {
@@ -86,6 +171,8 @@ export interface RuntimeRunResult {
   usage?: RuntimeUsage;
   events: RuntimeStreamEvent[];
   errorMessage?: string;
+  /** Native session id captured for `--resume` / follow-ups. */
+  sessionId?: string;
 }
 
 export interface RuntimeAdapter {
@@ -93,7 +180,70 @@ export interface RuntimeAdapter {
   readonly label: string;
   readonly command: string;
   /** Build the argv array that would be spawned (no shell). */
-  buildArgv(input: Pick<RuntimeRunInput, "prompt" | "cwd">): string[];
+  buildArgv(
+    input: Pick<RuntimeRunInput, "prompt" | "cwd" | "sessionId">,
+  ): string[];
   probe(): Promise<RuntimeProbeResult>;
   run(input: RuntimeRunInput): Promise<RuntimeRunResult>;
+  /**
+   * Continue an existing native session with a follow-up prompt.
+   * Default adapters implement this via `run({ …, sessionId })`.
+   */
+  resumeSession?(
+    sessionId: string,
+    followUpPrompt: string,
+    input?: Omit<RuntimeRunInput, "prompt" | "sessionId">,
+  ): Promise<RuntimeRunResult>;
+}
+
+/**
+ * Unified ACP-style session contract shared by Claude Code, Codex, generic
+ * ACP JSON-RPC agents, and the built-in AgentToolLoop.
+ */
+export interface CodingRuntimeSession {
+  readonly engineId: CodingEngineId;
+  readonly label: string;
+  readonly command: string;
+  probe(): Promise<RuntimeProbeResult>;
+  run(input: CodingRuntimeRunInput): Promise<RuntimeRunResult>;
+  resumeSession(
+    sessionId: string,
+    followUpPrompt: string,
+    input?: Omit<CodingRuntimeRunInput, "prompt" | "sessionId">,
+  ): Promise<RuntimeRunResult>;
+}
+
+/** Convert a legacy RuntimeRunInput into the Path C worktree-first shape. */
+export function toCodingRunInput(input: RuntimeRunInput): CodingRuntimeRunInput {
+  return {
+    prompt: input.prompt,
+    worktree: input.worktree ?? { cwd: input.cwd },
+    ...(input.signal ? { signal: input.signal } : {}),
+    ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+    ...(input.env ? { env: input.env } : {}),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.onEvent ? { onEvent: input.onEvent } : {}),
+    ...(input.onApprovalRequest
+      ? { onApprovalRequest: input.onApprovalRequest }
+      : {}),
+  };
+}
+
+/** Convert Path C input back to the argv/spawn-friendly RuntimeRunInput. */
+export function toRuntimeRunInput(
+  input: CodingRuntimeRunInput,
+): RuntimeRunInput {
+  return {
+    cwd: input.worktree.cwd,
+    prompt: input.prompt,
+    worktree: input.worktree,
+    ...(input.signal ? { signal: input.signal } : {}),
+    ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
+    ...(input.env ? { env: input.env } : {}),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.onEvent ? { onEvent: input.onEvent } : {}),
+    ...(input.onApprovalRequest
+      ? { onApprovalRequest: input.onApprovalRequest }
+      : {}),
+  };
 }

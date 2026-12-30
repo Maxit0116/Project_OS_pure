@@ -188,9 +188,60 @@ export function normalizeClaudeCodeEvent(raw: unknown): RuntimeStreamEvent[] {
     }));
   }
 
+  if (type === "system") {
+    const subtype = asString(event.subtype);
+    const sessionId =
+      asString(event.session_id) ?? asString(event.sessionId);
+    const out: RuntimeStreamEvent[] = [];
+    if (subtype === "init" && sessionId) {
+      out.push({ type: "session_id", sessionId });
+    }
+    if (subtype === "permission_denied") {
+      out.push({
+        type: "error",
+        message: asString(event.message) || "Claude Code denied a tool call",
+        fatal: false,
+      });
+    }
+    return out;
+  }
+
+  // Mid-run permission / control requests (permission-mode interact / ACP bridge).
+  if (
+    type === "control_request" ||
+    type === "permission_request" ||
+    type === "can_use_tool"
+  ) {
+    const requestId =
+      asString(event.request_id) ??
+      asString(event.requestId) ??
+      asString(event.id) ??
+      `approval_${Date.now()}`;
+    const toolName =
+      asString(event.tool_name) ??
+      asString(event.toolName) ??
+      asString(asRecord(event.tool_use)?.name) ??
+      asString(asRecord(event.request)?.tool_name) ??
+      "tool";
+    const input =
+      event.input ??
+      asRecord(event.tool_use)?.input ??
+      asRecord(event.request)?.input;
+    const reason = asString(event.reason) ?? asString(event.message);
+    return [{
+      type: "approval_request",
+      requestId,
+      toolName,
+      ...(input !== undefined ? { input } : {}),
+      ...(reason ? { reason } : {}),
+    }];
+  }
+
   if (type === "result") {
     const isError = event.is_error === true || asString(event.subtype) === "error";
     const resultText = asString(event.result);
+    const sessionId =
+      asString(event.session_id) ?? asString(event.sessionId);
     const usage = usageFromUnknown(event.usage) ?? usageFromUnknown({
       input_tokens: asRecord(event.usage)?.input_tokens,
       output_tokens: asRecord(event.usage)?.output_tokens,
@@ -202,30 +253,23 @@ export function normalizeClaudeCodeEvent(raw: unknown): RuntimeStreamEvent[] {
       duration_ms: usage?.durationMs ?? asNumber(event.duration_ms),
       total_cost_usd: usage?.totalCostUsd ?? asNumber(event.total_cost_usd),
     });
+    const out: RuntimeStreamEvent[] = [];
+    if (sessionId) out.push({ type: "session_id", sessionId });
+    if (enrichedUsage) out.push({ type: "usage", usage: enrichedUsage });
     if (isError) {
-      return [{
+      out.push({
         type: "error",
         message: resultText || asString(event.error) || "Claude Code reported an error result",
         fatal: true,
-      }, {
-        type: "done",
-        ...(resultText ? { result: resultText } : {}),
-        ...(enrichedUsage ? { usage: enrichedUsage } : {}),
-      }];
+      });
     }
-    return [{
+    out.push({
       type: "done",
       ...(resultText ? { result: resultText } : {}),
       ...(enrichedUsage ? { usage: enrichedUsage } : {}),
-    }];
-  }
-
-  if (type === "system" && asString(event.subtype) === "permission_denied") {
-    return [{
-      type: "error",
-      message: asString(event.message) || "Claude Code denied a tool call",
-      fatal: false,
-    }];
+      ...(sessionId ? { sessionId } : {}),
+    });
+    return out;
   }
 
   return [];
@@ -247,6 +291,13 @@ export function normalizeCodexEvent(raw: unknown): RuntimeStreamEvent[] {
   const type = asString(event.type);
   if (!type) return [];
 
+  if (type === "thread.started") {
+    const sessionId =
+      asString(event.thread_id) ?? asString(event.threadId) ?? asString(event.session_id);
+    if (!sessionId) return [];
+    return [{ type: "session_id", sessionId }];
+  }
+
   if (type === "error") {
     const message = asString(event.message) || "Codex reported an error";
     // Transient reconnect notices are non-fatal.
@@ -265,9 +316,33 @@ export function normalizeCodexEvent(raw: unknown): RuntimeStreamEvent[] {
 
   if (type === "turn.completed") {
     const usage = usageFromUnknown(event.usage);
-    return [{
+    const out: RuntimeStreamEvent[] = [];
+    if (usage) out.push({ type: "usage", usage });
+    out.push({
       type: "done",
       ...(usage ? { usage } : {}),
+    });
+    return out;
+  }
+
+  if (
+    type === "permission_request" ||
+    type === "approval_request" ||
+    type === "item.permission_request"
+  ) {
+    const requestId =
+      asString(event.request_id) ??
+      asString(event.id) ??
+      `approval_${Date.now()}`;
+    const toolName =
+      asString(event.tool) ?? asString(event.tool_name) ?? "tool";
+    const reason = asString(event.reason);
+    return [{
+      type: "approval_request",
+      requestId,
+      toolName,
+      ...(event.input !== undefined ? { input: event.input } : {}),
+      ...(reason ? { reason } : {}),
     }];
   }
 
@@ -341,6 +416,14 @@ export function normalizeCodexEvent(raw: unknown): RuntimeStreamEvent[] {
       const path = asString(record.path);
       const kind = mapFileChangeKind(record.kind);
       if (!path || !kind) continue;
+      const diff = asString(record.diff) ?? asString(record.patch);
+      // Emit both Path C diff_preview and legacy file_change for consumers.
+      out.push({
+        type: "diff_preview",
+        path,
+        kind,
+        ...(diff ? { diff } : {}),
+      });
       out.push({ type: "file_change", path, kind });
     }
     return out;
