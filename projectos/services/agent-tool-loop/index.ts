@@ -1,9 +1,9 @@
 /**
  * Standalone autonomous AgentToolLoop coding & general-task engine.
  *
- * Self-contained under `projectos/services/agent-tool-loop/`. Import this
- * module directly — do not wire through the large orchestrator / local-api
- * surfaces unless a later integration thread explicitly asks for it.
+ * Self-contained under `projectos/services/agent-tool-loop/`. The V2 AG-02
+ * integration registers an opt-in `tool-loop` executor via LocalApi /
+ * agent-orchestrator; import this module for the engine itself.
  */
 
 export {

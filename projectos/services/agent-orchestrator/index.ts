@@ -147,6 +147,7 @@ import type {
   ModelGatewayRequest,
   ModelGatewayResponse,
 } from "../../contracts/model-gateway.js";
+import type { StreamingDeltaEvent } from "../../contracts/run-state.js";
 import { AgentRunSchema } from "../../contracts/agent-run.js";
 import { GeneratedDiffSchema } from "../../contracts/diff.js";
 import { ProjectOSError } from "../../errors.js";
@@ -163,6 +164,11 @@ import { resolveContainedPath } from "../../utils/path-containment.js";
 import type { AgentToolContext } from "../agent-tools/index.js";
 import { ModelGateway } from "../model-gateway/index.js";
 import { separateLeadingThinkBlock } from "../model-gateway/providers.js";
+import type { ProviderStreamDelta } from "../model-gateway/streaming.js";
+import {
+  streamingDeltasFromProviderDelta,
+} from "./streaming-delta.js";
+import { AgentToolLoopExecutorAdapter } from "./tool-loop-executor.js";
 import {
   isTruncatedModelOutput,
   orderedModelOutputSources,
@@ -1180,6 +1186,11 @@ export class AgentOrchestrator {
     string,
     Set<(trace: AgentTransientTrace) => void>
   >();
+  /** Ephemeral token/reasoning deltas — not persisted to the durable run JSONL. */
+  private readonly streamingListeners = new Map<
+    string,
+    Set<(event: StreamingDeltaEvent) => void>
+  >();
   /** Live mid-run decision waiters. Restart clears these — never auto-resume writes. */
   private readonly pendingDecisionWaits = new Map<string, PendingDecisionWait>();
 
@@ -2024,6 +2035,7 @@ export class AgentOrchestrator {
   private removeRunFromMemory(runId: string): void {
     this.listeners.delete(runId);
     this.transientListeners.delete(runId);
+    this.streamingListeners.delete(runId);
     this.runAbortControllers.delete(runId);
     this.eventPersistenceFailedRunIds.delete(runId);
     this.terminalRootRunIdSet.delete(runId);
@@ -2087,6 +2099,48 @@ export class AgentOrchestrator {
         this.transientListeners.delete(runId);
       }
     };
+  }
+
+  /**
+   * Subscribe to ephemeral StreamingDeltaEvents for a live run.
+   * Deltas are never replayed from disk — only live subscribers receive them.
+   */
+  subscribeStreaming(
+    runId: string,
+    listener: (event: StreamingDeltaEvent) => void,
+  ): () => void {
+    const set = this.streamingListeners.get(runId) ?? new Set();
+    set.add(listener);
+    this.streamingListeners.set(runId, set);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) {
+        this.streamingListeners.delete(runId);
+      }
+    };
+  }
+
+  /** Push a streaming delta to live subscribers (no durable persistence). */
+  emitStreamingDelta(runId: string, event: StreamingDeltaEvent): void {
+    if (!this.runs.has(runId)) return;
+    for (const listener of [...(this.streamingListeners.get(runId) ?? [])]) {
+      try {
+        listener(cloneJson(event));
+      } catch (error) {
+        console.error("[projectos] streaming delta listener failed", error);
+      }
+    }
+  }
+
+  /** Map a provider onDelta chunk onto StreamingDeltaEvents for this run. */
+  emitProviderStreamDelta(
+    runId: string,
+    delta: ProviderStreamDelta,
+    options: { requestId?: string; messageId?: string } = {},
+  ): void {
+    for (const event of streamingDeltasFromProviderDelta(runId, delta, options)) {
+      this.emitStreamingDelta(runId, event);
+    }
   }
 
   streamExistingTransientTraces(
@@ -2375,6 +2429,8 @@ export class AgentOrchestrator {
       task,
       createScopedHarnessHost(task, operations),
       binding.label,
+      { enforceDeadline: true },
+      workspace,
     );
     if ("taskId" in result && result.taskId !== task.taskId) {
       return fail(`Executor '${binding.label}' answered for another task`);
@@ -3029,9 +3085,24 @@ export class AgentOrchestrator {
     label: string,
     /** False for the in-process model: its gateway calls already enforce the run's remaining budget. */
     options: { enforceDeadline: boolean } = { enforceDeadline: true },
+    workspace?: LoadedProjectOSWorkspace,
   ): Promise<{ result: ExecutorResult; progress: string | undefined }> {
     const runId = state.run.runId;
     this.assertRunActive(state);
+    if (adapter instanceof AgentToolLoopExecutorAdapter && workspace) {
+      adapter.attachRunSinks({
+        onStreamingDelta: (event) => this.emitStreamingDelta(runId, event),
+        onAgentRunEvent: (event) => {
+          // Re-emit through orchestrator so runSequence / persistence stay consistent.
+          this.emit(workspace, state, {
+            ...event,
+            eventId: `evt_${crypto.randomUUID()}`,
+            runId,
+            timestamp: new Date().toISOString(),
+          });
+        },
+      });
+    }
     const handle = await adapter.start(task, host);
     const controller = this.runAbortControllers.get(runId);
     const onAbort = () => {
@@ -9797,10 +9868,26 @@ export class AgentOrchestrator {
             },
           }
         : request;
-      const response = await this.gateway.complete(profile, modelRequest, {
+      const streamOpts = {
         maxTotalDurationMs: Math.max(0, this.pipelineBudget.maxWallClockMs - elapsed),
         ...(abortSignal ? { signal: abortSignal } : {}),
-      });
+      };
+      // Live token streaming only when (1) someone is subscribed and (2) the
+      // gateway still uses the stock ModelGateway.complete — test doubles that
+      // override complete() must keep that path, otherwise completeStream would
+      // bypass their scripted responses.
+      const wantsStream =
+        (this.streamingListeners.get(state.run.runId)?.size ?? 0) > 0;
+      const canStreamThroughGateway =
+        this.gateway.complete === ModelGateway.prototype.complete;
+      const response = wantsStream && canStreamThroughGateway
+        ? await this.gateway.completeStream(profile, modelRequest, {
+            ...streamOpts,
+            onDelta: (delta) => {
+              this.emitProviderStreamDelta(state.run.runId, delta);
+            },
+          })
+        : await this.gateway.complete(profile, modelRequest, streamOpts);
       this.assertRunActive(state);
       this.emit(
         workspace,
