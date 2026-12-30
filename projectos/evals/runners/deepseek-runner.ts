@@ -41,6 +41,10 @@ import {
   type EvalToolCallTrace,
 } from "../types.js";
 import {
+  mergeRunTelemetry,
+  telemetryFromToolLoopResult,
+} from "../telemetry.js";
+import {
   createOpenAiCompatibleToolLoopModel,
   MissingApiKeyError,
   redactSecrets,
@@ -172,14 +176,6 @@ function collectFilesWritten(
   }
   const changed = diffChangedPaths(workspaceDir, fixtureId);
   return [...new Set([...fromDiffs, ...fromEvents, ...changed])].sort();
-}
-
-function telemetryFromResult(result: AgentToolLoopResult): EvalRunTelemetry {
-  return {
-    inputTokens: result.usage.inputTokens,
-    outputTokens: result.usage.outputTokens,
-    toolCalls: result.usage.toolCalls,
-  };
 }
 
 function resolveModel(
@@ -324,13 +320,16 @@ export function createDeepSeekEvalRunner(
           )) {
             allFilesWritten.add(path);
           }
-          const tel = telemetryFromResult(result);
-          telemetry = {
-            inputTokens: (telemetry.inputTokens ?? 0) + (tel.inputTokens ?? 0),
-            outputTokens:
-              (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
-            toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
-          };
+          // Prefer events collected via onEvent (includes post_edit_verifier);
+          // fall back to result.events when the engine mirrors them.
+          const tel = telemetryFromToolLoopResult(
+            result,
+            events.length > 0 ? events : result.events,
+          );
+          telemetry = mergeRunTelemetry(telemetry, tel);
+          // Clear per-prompt event buffer so multi-turn follow-ups don't
+          // double-count verifier metrics from prior prompts.
+          events.length = 0;
           stopReason = result.stopReason;
 
           if (result.status === "aborted") {

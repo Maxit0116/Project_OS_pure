@@ -195,8 +195,35 @@ interface OpenAiChatResponse {
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
+    /** DeepSeek native prompt-cache hit count. */
+    prompt_cache_hit_tokens?: number;
+    prompt_cache_miss_tokens?: number;
+    /** OpenAI-compatible nested cache breakdown. */
+    prompt_tokens_details?: {
+      cached_tokens?: number;
+    };
   };
   error?: { message?: string };
+}
+
+/**
+ * Extract prompt-cache hit tokens from DeepSeek / OpenAI-compatible usage.
+ * Prefers DeepSeek top-level `prompt_cache_hit_tokens`, then nested
+ * `prompt_tokens_details.cached_tokens`.
+ */
+export function extractPromptCacheHitTokens(
+  usage: OpenAiChatResponse["usage"] | undefined,
+): number | undefined {
+  if (!usage) return undefined;
+  const deepseek = usage.prompt_cache_hit_tokens;
+  if (typeof deepseek === "number" && Number.isFinite(deepseek) && deepseek >= 0) {
+    return deepseek;
+  }
+  const nested = usage.prompt_tokens_details?.cached_tokens;
+  if (typeof nested === "number" && Number.isFinite(nested) && nested >= 0) {
+    return nested;
+  }
+  return undefined;
 }
 
 export function createOpenAiCompatibleToolLoopModel(
@@ -287,6 +314,7 @@ export function createOpenAiCompatibleToolLoopModel(
             });
           }
 
+          const cacheRead = extractPromptCacheHitTokens(json.usage);
           return {
             output: message?.content?.trim() ?? "",
             ...(toolCalls.length > 0 ? { toolCalls } : {}),
@@ -296,6 +324,9 @@ export function createOpenAiCompatibleToolLoopModel(
             usage: {
               inputTokens: json.usage?.prompt_tokens ?? 0,
               outputTokens: json.usage?.completion_tokens ?? 0,
+              ...(cacheRead !== undefined
+                ? { cacheReadInputTokens: cacheRead }
+                : {}),
             },
           };
         } catch (error) {

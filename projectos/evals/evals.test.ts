@@ -28,6 +28,7 @@ import {
   normalizeRunnerAlias,
   normalizeSuiteId,
   REALWORLD_EVAL_TASKS,
+  SELF_REPO_EVAL_TASKS,
   renderMarkdownReport,
   runEvalSuite,
   runStressSuite,
@@ -98,7 +99,10 @@ describe("eval catalog", () => {
     expect(filterCodingTasksBySuite("realworld")).toHaveLength(16);
     expect(normalizeSuiteId("REALWORLD")).toBe("realworld");
     expect(EVAL_TASKS.length).toBe(
-      CORE_EVAL_TASKS.length + ENDURANCE_EVAL_TASKS.length + REALWORLD_EVAL_TASKS.length,
+      CORE_EVAL_TASKS.length +
+        ENDURANCE_EVAL_TASKS.length +
+        REALWORLD_EVAL_TASKS.length +
+        SELF_REPO_EVAL_TASKS.length,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -114,6 +118,23 @@ describe("eval catalog", () => {
     expect(listEvalTaskIds()).toContain("realworld-pagination-multiturn");
     expect(listEvalTaskIds()).toContain("realworld-patch-applier");
     expect(listEvalTaskIds()).toContain("realworld-retry-circuit-multiturn");
+  });
+
+  it("adds V9-4 self-repo TypeScript commit-replay suite (6 tasks)", () => {
+    expect(SELF_REPO_EVAL_TASKS).toHaveLength(6);
+    expect(filterCodingTasksBySuite("self-repo")).toHaveLength(6);
+    expect(normalizeSuiteId("SELF-REPO")).toBe("self-repo");
+    for (const task of SELF_REPO_EVAL_TASKS) {
+      expect(task.suites).toEqual(["self-repo"]);
+      const max = task.grading.maxTurns ?? 0;
+      expect(max).toBeGreaterThanOrEqual(14);
+      expect(max).toBeLessThanOrEqual(20);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+      expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(true);
+      expect(task.grading.fileAssertions ?? []).toEqual([]);
+    }
+    expect(listEvalTaskIds()).toContain("self-repo-dag-cycle-scheduler");
+    expect(listEvalTaskIds()).toContain("self-repo-token-budget-compactor");
   });
 
   it("has fixtures and expected overlays for every coding task", () => {
@@ -437,6 +458,16 @@ describe("mock-reference runner + suite", () => {
     expect(report.passAt1).toBe(1);
   }, 300_000);
 
+  it("passes V9-4 self-repo suite with mock-reference", async () => {
+    const { report } = await runEvalSuite({
+      runner: createMockReferenceRunner(),
+      tasks: SELF_REPO_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(6);
+    expect(report.failed).toBe(0);
+    expect(report.passAt1).toBe(1);
+  }, 180_000);
+
   it("realworld fixtures fail grading until expected overlay is applied", () => {
     for (const task of REALWORLD_EVAL_TASKS) {
       const fixtureId = task.fixtureId ?? task.id;
@@ -455,6 +486,25 @@ describe("mock-reference runner + suite", () => {
       expect(grade.passed).toBe(false);
     }
   }, 180_000);
+
+  it("self-repo fixtures fail grading until expected overlay is applied", () => {
+    for (const task of SELF_REPO_EVAL_TASKS) {
+      const fixtureId = task.fixtureId ?? task.id;
+      const workspaceDir = trackMaterialize(fixtureId);
+      const grade = gradeTask({
+        task,
+        workspaceDir,
+        trace: {
+          taskId: task.id,
+          turns: 1,
+          durationMs: 1,
+          toolCalls: [{ name: "edit_patch", ok: true }],
+          filesWritten: [],
+        },
+      });
+      expect(grade.passed).toBe(false);
+    }
+  }, 120_000);
 
   it("sabotaged mock runner fails grading", async () => {
     const { report } = await runEvalSuite({
@@ -605,6 +655,15 @@ describe("Path A / Path B eval runners", () => {
     expect(report.passed).toBe(16);
     expect(report.failed).toBe(0);
   }, 420_000);
+
+  it("Path A oracle tool-loop runner passes V9-4 self-repo suite", async () => {
+    const { report } = await runEvalSuite({
+      runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
+      tasks: SELF_REPO_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(6);
+    expect(report.failed).toBe(0);
+  }, 240_000);
 
   it("Path B runner reports unavailable when CLI binary is missing", async () => {
     const missing: RuntimeAdapter = {

@@ -7,6 +7,11 @@ import {
   renderFailureDistributionMarkdown,
   renderRegressionGateMarkdown,
 } from "./gate.js";
+import {
+  cacheHitRate,
+  emptyVerifierMetrics,
+  mergeVerifierMetrics,
+} from "./telemetry.js";
 import type {
   EvalGradeResult,
   EvalReport,
@@ -57,13 +62,24 @@ export function buildReport(input: {
   let inputTokens = 0;
   let outputTokens = 0;
   let totalCostUsd = 0;
+  let promptCacheHitTokens = 0;
   let tasksWithTelemetry = 0;
+  let verifierTotals = emptyVerifierMetrics();
+  let hasVerifierMetrics = false;
   for (const t of taskReports) {
     if (!t.telemetry) continue;
     tasksWithTelemetry += 1;
     inputTokens += t.telemetry.inputTokens ?? 0;
     outputTokens += t.telemetry.outputTokens ?? 0;
     totalCostUsd += t.telemetry.totalCostUsd ?? 0;
+    promptCacheHitTokens += t.telemetry.promptCacheHitTokens ?? 0;
+    if (t.telemetry.verifierMetrics) {
+      hasVerifierMetrics = true;
+      verifierTotals = mergeVerifierMetrics(
+        verifierTotals,
+        t.telemetry.verifierMetrics,
+      );
+    }
   }
 
   const passAt1 = total === 0 ? 0 : passed / total;
@@ -94,6 +110,11 @@ export function buildReport(input: {
             outputTokens,
             totalCostUsd,
             tasksWithTelemetry,
+            promptCacheHitTokens,
+            cacheHitRate: cacheHitRate(inputTokens, promptCacheHitTokens),
+            verifierMetrics: hasVerifierMetrics
+              ? verifierTotals
+              : emptyVerifierMetrics(),
           },
         }
       : {}),
@@ -124,6 +145,18 @@ export function renderMarkdownReport(report: EvalReport): string {
         (tel.totalCostUsd > 0 ? `, ~$${tel.totalCostUsd.toFixed(4)}` : "") +
         ` across ${tel.tasksWithTelemetry} task(s)`,
     );
+    lines.push(
+      `- **Prompt cache**: ${tel.promptCacheHitTokens ?? 0} hit tokens` +
+        ` (hit rate ${(((tel.cacheHitRate ?? 0) as number) * 100).toFixed(1)}%)`,
+    );
+    const vm = tel.verifierMetrics;
+    if (vm) {
+      lines.push(
+        `- **Verifier**: checks=${vm.checksRun}, failuresCaught=${vm.failuresCaught},` +
+          ` repairsSucceeded=${vm.repairsSucceeded}, tscSkipped=${vm.tscSkippedCount}` +
+          (vm.skippedReason ? ` (${vm.skippedReason})` : ""),
+      );
+    }
   }
   lines.push("");
   lines.push(`## Failure taxonomy`);
@@ -170,6 +203,22 @@ export function renderMarkdownReport(report: EvalReport): string {
       }
       for (const reason of task.reasons) {
         lines.push(`- Reason: ${reason}`);
+      }
+    }
+    if (task.telemetry) {
+      const tel = task.telemetry;
+      if (tel.promptCacheHitTokens !== undefined || tel.cacheHitRate !== undefined) {
+        lines.push(
+          `- Prompt cache: ${tel.promptCacheHitTokens ?? 0} hits` +
+            ` (rate ${(((tel.cacheHitRate ?? 0) as number) * 100).toFixed(1)}%)`,
+        );
+      }
+      if (tel.verifierMetrics) {
+        const vm = tel.verifierMetrics;
+        lines.push(
+          `- Verifier: checks=${vm.checksRun}, failuresCaught=${vm.failuresCaught},` +
+            ` repairsSucceeded=${vm.repairsSucceeded}, tscSkipped=${vm.tscSkippedCount}`,
+        );
       }
     }
     if (task.changedPaths.length > 0) {
