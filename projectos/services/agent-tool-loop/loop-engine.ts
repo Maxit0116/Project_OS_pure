@@ -47,6 +47,18 @@ import {
   TrajectoryRecorder,
   summarizeToolResultForModel,
 } from "./trajectory.js";
+import {
+  DEFAULT_CODING_SYSTEM_PROMPT,
+  codingDisciplineEvent,
+  createCodingDisciplineState,
+  markExploreToEditInjected,
+  markPreFinishVerificationInjected,
+  nudgeMessageFor,
+  observeToolResultsForDiscipline,
+  resolveCodingDiscipline,
+  shouldInjectExploreToEditNudge,
+  shouldInjectPreFinishVerificationNudge,
+} from "./coding-discipline/index.js";
 import type {
   AgentFileDiffRecord,
   AgentLoopMessage,
@@ -64,14 +76,7 @@ import type {
 const DEFAULT_MAX_TURNS = 24;
 const DEFAULT_MAX_WALL_MS = 180_000;
 const DEFAULT_MAX_TOOL_CALLS = 64;
-const DEFAULT_SYSTEM_PROMPT =
-  "You are an autonomous coding and general-task agent. " +
-  "Use tools to explore, edit, run checks, and self-correct from structured tool errors. " +
-  "Prefer targeted edit_file_patch / edit_patch hunks over full-file rewrites. " +
-  "After edits, call select_impacted_tests for a minimal vitest set before full verification, " +
-  "then use run_diagnostics (scoped tsc/vitest) or lsp_diagnostics to self-heal. " +
-  "Use lsp_definition / lsp_references / lsp_type_info for precise TypeScript symbol navigation. " +
-  "When finished, respond with a concise final summary and no further tool calls.";
+const DEFAULT_SYSTEM_PROMPT = DEFAULT_CODING_SYSTEM_PROMPT;
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -129,6 +134,14 @@ export class AgentToolLoopEngine {
     let repoMapIncluded = false;
 
     const includeBuiltins = options.includeBuiltins !== false;
+    const codingDiscipline = resolveCodingDiscipline({
+      includeBuiltins,
+      ...(options.codingDiscipline !== undefined
+        ? { codingDiscipline: options.codingDiscipline }
+        : {}),
+    });
+    const disciplineState = createCodingDisciplineState();
+    let pendingDisciplineHint: string | null = null;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
         ? await createBuiltinToolsWithMcp(options.mcpBridge)
@@ -456,6 +469,32 @@ export class AgentToolLoopEngine {
           pendingStuckHint = null;
         }
 
+        // V6-3: explore-to-edit budget nudge (trailing message; not cache prefix).
+        if (
+          shouldInjectExploreToEditNudge({
+            enabled: codingDiscipline.exploreToEditNudge,
+            state: disciplineState,
+            turnsCompleted: turn - 1,
+            maxTurns,
+          })
+        ) {
+          const nudge = nudgeMessageFor("explore_to_edit");
+          messages.push({ role: "user", content: nudge });
+          markExploreToEditInjected(disciplineState);
+          trajectory.emit(
+            codingDisciplineEvent({
+              kind: "explore_to_edit",
+              turn,
+              timestamp: nowIso(),
+            }),
+          );
+        }
+
+        if (pendingDisciplineHint) {
+          messages.push({ role: "user", content: pendingDisciplineHint });
+          pendingDisciplineHint = null;
+        }
+
         if (runBudgetGuard) {
           const preVerdict = runBudgetGuard.evaluate();
           if (preVerdict.level === "hard_stop") {
@@ -775,6 +814,10 @@ export class AgentToolLoopEngine {
           }
         }
 
+        if (turnToolResults.length > 0) {
+          observeToolResultsForDiscipline(disciplineState, turnToolResults);
+        }
+
         previousToolNames = toolCalls.map((call) => call.name);
 
         const turnCompletedAt = nowIso();
@@ -948,6 +991,29 @@ export class AgentToolLoopEngine {
         }
 
         if (toolCalls.length === 0) {
+          // V6-3: pre-finish verification gate — one nudge per edit cycle.
+          if (
+            shouldInjectPreFinishVerificationNudge({
+              enabled: codingDiscipline.preFinishVerificationNudge,
+              state: disciplineState,
+              turn,
+              maxTurns,
+              toolCallCount: toolCalls.length,
+            })
+          ) {
+            pendingDisciplineHint = nudgeMessageFor("pre_finish_verification");
+            markPreFinishVerificationInjected(disciplineState);
+            trajectory.emit(
+              codingDisciplineEvent({
+                kind: "pre_finish_verification",
+                turn,
+                timestamp: nowIso(),
+              }),
+            );
+            // Continue the loop so the model can verify before finishing.
+            continue;
+          }
+
           stopReason = "completed";
           status = "completed";
           trajectory.emit({

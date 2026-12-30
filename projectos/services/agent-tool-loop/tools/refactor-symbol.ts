@@ -76,11 +76,8 @@ function parseRewrites(
 export const refactorSymbolTool: AgentToolDefinition = {
   name: "refactor_symbol",
   description:
-    "AST-aware TypeScript/JS refactoring. operation=rename_symbol renames a " +
-    "symbol across a scoped file set (declarations, imports, exports, references) " +
-    "without touching strings/comments or unrelated property names. " +
-    "operation=update_imports adds/removes/rewrites named imports cleanly. " +
-    "All changes commit atomically (rollback on any failure).",
+    "AST TS/JS refactor: rename_symbol (scoped, skips strings/comments) or " +
+    "update_imports. Atomic commit.",
   readOnly: false,
   parameters: {
     type: "object",
@@ -88,28 +85,28 @@ export const refactorSymbolTool: AgentToolDefinition = {
       operation: {
         type: "string",
         enum: ["rename_symbol", "update_imports"],
-        description: "Refactor operation to perform",
+        description: "rename_symbol | update_imports",
       },
       old_name: {
         type: "string",
-        description: "Current symbol name (rename_symbol)",
+        description: "Current symbol (rename_symbol)",
       },
       new_name: {
         type: "string",
-        description: "Replacement symbol name (rename_symbol)",
+        description: "New symbol (rename_symbol)",
       },
       files: {
         type: "array",
         items: { type: "string" },
-        description: "Scoped workspace-relative files for rename_symbol",
+        description: "Scoped files (rename_symbol)",
       },
       path: {
         type: "string",
-        description: "Target file for update_imports",
+        description: "Target file (update_imports)",
       },
       add: {
         type: "array",
-        description: "Named imports to add: [{ module, names[] }]",
+        description: "Imports to add [{ module, names[] }]",
         items: {
           type: "object",
           properties: {
@@ -122,7 +119,7 @@ export const refactorSymbolTool: AgentToolDefinition = {
       },
       remove: {
         type: "array",
-        description: "Named imports to remove: [{ module, names[] }]",
+        description: "Imports to remove [{ module, names[] }]",
         items: {
           type: "object",
           properties: {
@@ -135,7 +132,7 @@ export const refactorSymbolTool: AgentToolDefinition = {
       },
       rewrite: {
         type: "array",
-        description: "Rewrite module specifiers: [{ from, to }]",
+        description: "Rewrite specifiers [{ from, to }]",
         items: {
           type: "object",
           properties: {
@@ -148,7 +145,7 @@ export const refactorSymbolTool: AgentToolDefinition = {
       },
       check_syntax: {
         type: "boolean",
-        description: "Reject results that introduce parse errors (default false)",
+        description: "Reject parse errors",
       },
     },
     required: ["operation"],

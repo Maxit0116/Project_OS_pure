@@ -14,30 +14,29 @@ const MAX_FILE_BYTES = 1_000_000;
 
 export const grepSearchTool: AgentToolDefinition = {
   name: "grep_search",
-  description:
-    "Search workspace file contents for a regex/string. Safe, workspace-scoped, bounded results.",
+  description: "Search workspace contents (regex or literal; bounded).",
   readOnly: true,
   parameters: {
     type: "object",
     properties: {
-      pattern: { type: "string", description: "JS regex source or literal string" },
+      pattern: { type: "string", description: "Regex source or literal" },
       path: {
         type: "string",
-        description: "Optional file or directory to scope the search",
+        description: "Optional file/dir scope",
       },
       literal: {
         type: "boolean",
-        description: "When true, treat pattern as a literal string (default false)",
+        description: "Treat pattern as literal",
       },
       caseInsensitive: {
         type: "boolean",
-        description: "Case-insensitive search (default false)",
+        description: "Case-insensitive",
       },
       maxMatches: {
         type: "integer",
         minimum: 1,
         maximum: 500,
-        description: `Max matches to return (default ${DEFAULT_MAX_MATCHES})`,
+        description: `Match cap (default ${DEFAULT_MAX_MATCHES})`,
       },
     },
     required: ["pattern"],

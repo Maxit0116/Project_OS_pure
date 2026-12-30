@@ -7,21 +7,20 @@ import type { AgentToolDefinition } from "../types.js";
 
 export const listDirTool: AgentToolDefinition = {
   name: "list_dir",
-  description:
-    "List entries in a workspace directory (files and subdirectories). Paths are workspace-relative.",
+  description: "List a workspace directory (files + subdirs).",
   readOnly: true,
   parameters: {
     type: "object",
     properties: {
       path: {
         type: "string",
-        description: "Workspace-relative directory (default: workspace root)",
+        description: "Directory (default: root)",
       },
       maxEntries: {
         type: "integer",
         minimum: 1,
         maximum: 5_000,
-        description: "Cap listed entries (default 500)",
+        description: "Entry cap (default 500)",
       },
     },
     additionalProperties: false,
