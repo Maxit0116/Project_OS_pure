@@ -336,29 +336,131 @@ describe("grader", () => {
     expect(grade.reasons.some((r) => r.includes("typecheck"))).toBe(true);
   });
 
-  it("classifies stuck_loop and timeout_or_hang", () => {
+  it("passes adapted edit_file misses when final tests/tsc are green", () => {
     const task = getEvalTask("bugfix-typo-constant");
     const workspaceDir = trackMaterialize("bugfix-typo-constant");
     applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+    const recovered = gradeTask({
+      task,
+      workspaceDir,
+      trace: baseTrace({
+        toolCalls: [
+          {
+            name: "edit_file",
+            ok: false,
+            error: "edit_mismatch miss1",
+            args: { path: "src/greet.js", old_string: "GREETNG", new_string: "x" },
+          },
+          {
+            name: "edit_file",
+            ok: false,
+            error: "edit_mismatch miss2",
+            args: { path: "src/greet.js", old_string: "GREETN", new_string: "y" },
+          },
+          {
+            name: "edit_file",
+            ok: false,
+            error: "edit_mismatch miss3",
+            args: { path: "src/greet.js", old_string: "GREET", new_string: "z" },
+          },
+          {
+            name: "edit_file",
+            ok: true,
+            path: "src/greet.js",
+            args: {
+              path: "src/greet.js",
+              old_string: "GREETNG",
+              new_string: "GREETING",
+            },
+          },
+        ],
+      }),
+    });
+    expect(recovered.passed).toBe(true);
+    expect(recovered.failureTaxonomy).toBeNull();
+  });
+
+  it("fails stuck_loop for identical repeated failing tool calls", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+    const sameArgs = {
+      path: "src/greet.js",
+      old_string: "missing",
+      new_string: "x",
+    };
     const loop = gradeTask({
       task,
       workspaceDir,
       trace: baseTrace({
         toolCalls: [
-          { name: "read_file", ok: false, error: "a" },
-          { name: "read_file", ok: false, error: "b" },
-          { name: "read_file", ok: false, error: "c" },
+          { name: "edit_file", ok: false, error: "miss", args: sameArgs },
+          { name: "edit_file", ok: false, error: "miss", args: sameArgs },
+          { name: "edit_file", ok: false, error: "miss", args: sameArgs },
         ],
       }),
     });
+    expect(loop.passed).toBe(false);
     expect(loop.failureTaxonomy).toBe("stuck_loop");
+    expect(
+      loop.reasons.some((r) => /same failing tool call/u.test(r)),
+    ).toBe(true);
+  });
 
+  it("classifies timeout_or_hang from timedOut traces", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
     const timed = gradeTask({
       task,
       workspaceDir,
       trace: baseTrace({ timedOut: true, error: "timeout" }),
     });
     expect(timed.failureTaxonomy).toBe("timeout_or_hang");
+  });
+
+  it("grades Best-of-N winner turns against maxTurns (rescued accounting)", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+    // Attempt 1: 12 turns fail; Attempt 2: 10 turns pass; maxTurns 18.
+    // Summed turns (22) would falsely fail; winner turns (10) must PASS.
+    const grade = gradeTask({
+      task: {
+        ...task,
+        grading: { ...task.grading, maxTurns: 18 },
+      },
+      workspaceDir,
+      trace: baseTrace({
+        turns: 10,
+        totalTurnsAcrossAttempts: 22,
+        bestOfN: {
+          maxAttempts: 2,
+          attemptsRun: 2,
+          escalated: true,
+          winnerIndex: 1,
+          winnerPassed: true,
+          rescued: true,
+        },
+      }),
+    });
+    expect(grade.passed).toBe(true);
+    expect(grade.turns).toBe(10);
+    expect(grade.totalTurnsAcrossAttempts).toBe(22);
+    expect(grade.bestOfN?.rescued).toBe(true);
+    expect(grade.reasons.some((r) => r.includes("Exceeded maxTurns"))).toBe(
+      false,
+    );
+
+    const md = renderMarkdownReport(
+      buildReport({
+        runnerId: "test",
+        tasks: [task],
+        grades: [grade],
+      }),
+    );
+    expect(md).toMatch(/Best-of-N:.*rescued=true/u);
+    expect(md).toMatch(/Total turns across attempts: 22/u);
   });
 
   it("does not fail a passing workspace solely for soft max_turns / token_budget stops", () => {

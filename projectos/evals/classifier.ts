@@ -5,6 +5,10 @@
  * structured taxonomy buckets with multi-failure prioritization and fix hints.
  */
 
+import {
+  hasIdenticalFailingToolLoop,
+  shouldFailStuckLoop,
+} from "./failure-classifier.js";
 import type {
   EvalGradeResult,
   EvalRunTrace,
@@ -184,19 +188,6 @@ function diagnosticExcerpt(text: string, max = 480): string {
   return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1)}…`;
 }
 
-function hasToolErrorLoop(trace: EvalRunTrace, maxConsecutive: number): boolean {
-  let streak = 0;
-  for (const call of trace.toolCalls) {
-    if (!call.ok) {
-      streak += 1;
-      if (streak >= maxConsecutive) return true;
-    } else {
-      streak = 0;
-    }
-  }
-  return false;
-}
-
 function hasOscillatingEdits(trace: EvalRunTrace): boolean {
   const writes = trace.toolCalls.filter(
     (c) =>
@@ -278,13 +269,27 @@ export function classifyTrajectory(input: {
   }
 
   const maxConsecutive = task.grading.maxConsecutiveToolErrors ?? 3;
+  const behavioralVerificationFailed =
+    grade?.failureTaxonomy === "test_regression" ||
+    grade?.failureTaxonomy === "stuck_loop" ||
+    reasons.some((r) => /Command failed \((?:test|typecheck)\)/u.test(r)) ||
+    reasons.some((r) => /behavioral tests\/tsc did not pass/u.test(r));
   if (
-    hasToolErrorLoop(trace, maxConsecutive) ||
+    hasIdenticalFailingToolLoop(trace, maxConsecutive) ||
+    shouldFailStuckLoop({
+      trace,
+      maxConsecutive,
+      behavioralVerificationFailed,
+    }) ||
     hasOscillatingEdits(trace) ||
     STUCK_LOOP_RE.test(text)
   ) {
     pushUnique(buckets, "stuck_loop");
-    evidence.push("Repeated failing tools or oscillating edits");
+    evidence.push(
+      hasIdenticalFailingToolLoop(trace, maxConsecutive)
+        ? "Identical failing tool calls repeated without adapting"
+        : "Repeated failing tools or oscillating edits",
+    );
   }
 
   // Token / context budget exhaustion → context_overflow (before generic incomplete).
