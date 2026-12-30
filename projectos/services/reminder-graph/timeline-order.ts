@@ -47,12 +47,17 @@ export function propagateReminderReadiness(
     ) {
       return item;
     }
-    if (
-      item.reminderStatus === "snoozed" &&
-      item.snoozeUntil &&
-      Date.parse(item.snoozeUntil) > Date.parse(nowIso)
-    ) {
-      return item;
+    if (item.reminderStatus === "snoozed") {
+      if (item.snoozeUntil && Date.parse(item.snoozeUntil) > Date.parse(nowIso)) {
+        return item;
+      }
+      // Snooze elapsed: treat as ready and continue dependency propagation below.
+      item = {
+        ...item,
+        reminderStatus: "ready",
+        snoozeUntil: undefined,
+        updatedAt: nowIso,
+      };
     }
     const deps = item.dependsOn ?? [];
     if (deps.length === 0) {

@@ -310,8 +310,14 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
 
   override async askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
     const parsed = AgentAskRequestSchema.parse(request);
-    if (await this.mockHasConfiguredModel(parsed.projectId)) {
-      return super.askAgent(parsed);
+    const executorSelection = (request as { executorSelection?: { kind?: string } })
+      .executorSelection;
+    // Runtime choices must hit LocalApi so Ask/Plan reject without a model profile.
+    if (
+      executorSelection?.kind === "runtime" ||
+      (await this.mockHasConfiguredModel(parsed.projectId))
+    ) {
+      return super.askAgent(request);
     }
     const graph = await this.getProjectGraph(parsed.projectId);
     const zh = /[\u3400-\u9fff]/u.test(parsed.question);
@@ -359,7 +365,13 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
   override async extractRequestIntent(
     request: ExtractRequestIntentRequest,
   ): Promise<RequestIntent> {
-    if (await this.mockHasConfiguredModel(request.projectId)) {
+    // Runtime executor paths (SH-2) and configured-model paths need LocalApi
+    // durable intent + refinement registration. The browser mock draft below
+    // skips that and cannot confirmExecution.
+    if (
+      request.executorSelection?.kind === "runtime" ||
+      (await this.mockHasConfiguredModel(request.projectId))
+    ) {
       return super.extractRequestIntent(request);
     }
     const graph = await this.getProjectGraph(request.projectId);
@@ -430,6 +442,12 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
   ): Promise<PromptRefinement> {
     const intent = this.mockIntents.get(intentId);
     if (!intent) {
+      return super.prepareIntentExecution(projectId, intentId);
+    }
+    // Runtime-backed intents must stay on LocalApi's refinement registry so
+    // confirmExecution can bind the scripted/dev executor. refinePrompt yields
+    // ref_generic_* scenario ids that are not executable here.
+    if (intent.executorSelection?.kind === "runtime") {
       return super.prepareIntentExecution(projectId, intentId);
     }
     return this.refinePrompt({
