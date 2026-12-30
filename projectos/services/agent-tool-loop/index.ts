@@ -19,13 +19,26 @@ export {
   summarizeToolResultForModel,
 } from "./trajectory.js";
 export {
+  adaptReplacementIndentation,
   applyHunksToText,
   applyWorkspacePatch,
   buildMatchContextHint,
+  findClosestPatchCandidates,
+  findExactMatches,
+  findNormalizedLineMatches,
   findOccurrenceLines,
+  locatePatchMatches,
+  normalizeNewlines,
   SMALL_FILE_FULL_WRITE_BYTES,
 } from "./patch-editor.js";
-export type { ApplyPatchInput, ApplyPatchResult, PatchHunk } from "./patch-editor.js";
+export type {
+  ApplyPatchInput,
+  ApplyPatchResult,
+  ClosestPatchCandidate,
+  PatchHunk,
+  PatchMatchSpan,
+  PatchMatchTier,
+} from "./patch-editor.js";
 export {
   applyMultiFileTransaction,
   prepareMultiFileEdits,
@@ -84,8 +97,14 @@ export {
   runDiagnosticsTool,
   parseTscDiagnostics,
   parseVitestDiagnostics,
+  parseNodeCheckDiagnostics,
+  detectDiagnosticsProjectMode,
+  hasWorkspaceTsconfig,
+  looksLikeEsmSource,
+  resolveNodeCheckTarget,
   summarizeDiagnostics,
   runIncrementalDiagnostics,
+  DEFAULT_DIAGNOSTICS_TIMEOUT_MS,
   runShellTool,
   codegraphQueryTool,
   lspDiagnosticsTool,
@@ -104,6 +123,7 @@ export type {
   StructuredDiagnostic,
   DiagnosticsCommandResult,
   DiagnosticsCommandRunner,
+  DiagnosticsProjectMode,
   SelectImpactedTestsInput,
   SelectImpactedTestsResult,
   ImpactedTestReason,

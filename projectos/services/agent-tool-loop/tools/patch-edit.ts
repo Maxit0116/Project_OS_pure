@@ -110,10 +110,12 @@ export function resolveEditFilePatchHunks(
 export const editFilePatchTool: AgentToolDefinition = {
   name: "edit_file_patch",
   description:
-    "Precision Search/Replace file edit. Apply one or more exact old_string → " +
-    "new_string hunks with uniqueness checks (fails if 0 or >1 matches unless " +
-    "replace_all=true). Writes atomically and returns a unified diff summary — " +
-    "prefer this over rewriting entire files.",
+    "Precision Search/Replace file edit. Apply one or more old_string → " +
+    "new_string hunks with multi-tier matching (exact, then line-trimmed / " +
+    "indent-normalized unique match) and uniqueness checks (fails if 0 or >1 " +
+    "matches unless replace_all=true; mismatch returns closest line context). " +
+    "Writes atomically and returns a unified diff summary — prefer this over " +
+    "rewriting entire files.",
   readOnly: false,
   parameters: {
     type: "object",
