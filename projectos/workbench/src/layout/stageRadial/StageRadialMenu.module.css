@@ -8,10 +8,18 @@
   pointer-events: none;
 }
 
+/*
+ * Zero-size positioned anchor at the hub point.
+ * NEVER put translate(-50%, -50%) on this shell — its box must stay 0×0 so
+ * expand/collapse size changes cannot shift the geometric center.
+ */
 .interactive {
   position: absolute;
   top: 0;
   left: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
   pointer-events: auto;
   -webkit-app-region: no-drag;
   /* Position via GPU translate3d only — never left/top during drag. */
@@ -20,10 +28,16 @@
 }
 
 /*
- * Collapsed resting control — must stay fully opaque and high-contrast.
- * Never animate this pill from opacity: 0; users need a permanent wayfinding chip.
+ * Collapsed resting control — always mounted, cross-faded at the (0,0) hub.
+ * Geometric center is locked with translate(-50%, -50%) relative to the shell.
+ * Never animate this pill from opacity: 0 on first mount; only cross-fade while
+ * the expanded dial is up.
  */
 .pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -43,12 +57,20 @@
   white-space: nowrap;
   opacity: 1;
   visibility: visible;
-  transition: transform 120ms var(--ease-out, ease-out);
+  transition:
+    opacity 140ms var(--ease-out, ease-out),
+    transform 120ms var(--ease-out, ease-out);
 }
 
-.pill:active {
+.pillHidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.pill:active:not(.pillHidden) {
   cursor: grabbing;
-  transform: scale(0.98);
+  transform: translate(-50%, -50%) scale(0.98);
 }
 
 .pill:focus-visible {
@@ -118,15 +140,21 @@
   pointer-events: none;
 }
 
+/*
+ * Expanded dial — independently centered on the same (0,0) hub point.
+ * Size changes here cannot move the shell; centers stay mathematically locked.
+ */
 .dial {
-  position: relative;
+  position: absolute;
+  left: 0;
+  top: 0;
   width: 320px;
   height: 320px;
+  /* Motion also sets x/y "-50%" so scale animations keep the center fixed. */
+  transform: translate(-50%, -50%);
   pointer-events: auto;
   -webkit-app-region: no-drag;
-  /* Promote dial to its own layer for scale/opacity expand. */
   will-change: transform, opacity;
-  transform: translateZ(0);
 }
 
 .dialSvg {
@@ -140,16 +168,16 @@
 
 .dashTrack {
   fill: none;
-  stroke: color-mix(in srgb, var(--tech-text-muted) 45%, transparent);
+  stroke: color-mix(in srgb, var(--tech-text-muted) 40%, transparent);
   stroke-width: 1;
   stroke-dasharray: 2.5 4.5;
-  opacity: 0.7;
+  opacity: 0.65;
 }
 
 .sectorPath {
   fill: var(--tech-bg-elevated);
-  stroke: var(--tech-border);
-  stroke-width: 1;
+  stroke: color-mix(in srgb, var(--tech-border) 85%, var(--tech-text-muted));
+  stroke-width: 1.25;
   cursor: pointer;
   pointer-events: auto;
   transition: fill 100ms var(--ease-out, ease-out), stroke 100ms var(--ease-out, ease-out);
@@ -185,7 +213,7 @@
   height: 104px;
   margin: -52px 0 0 -52px;
   border-radius: 999px;
-  border: 1px solid var(--tech-border);
+  border: 1px solid color-mix(in srgb, var(--tech-border) 80%, var(--tech-text-muted));
   background: var(--tech-bg-elevated);
   box-shadow: var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.18));
   display: flex;
@@ -245,8 +273,8 @@
 
 .secondaryArc {
   fill: var(--tech-bg-elevated);
-  stroke: var(--tech-border);
-  stroke-width: 1;
+  stroke: color-mix(in srgb, var(--tech-border) 85%, var(--tech-text-muted));
+  stroke-width: 1.25;
   cursor: pointer;
   pointer-events: auto;
   transition: fill 100ms var(--ease-out, ease-out), stroke 100ms var(--ease-out, ease-out);

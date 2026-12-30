@@ -11,16 +11,17 @@ import { useWorkbenchStore, type CenterTab } from '../../state/workbenchStore'
 /**
  * Unique primary-sector icons for the Stage Radial dial.
  * Checked by `npm run lint:icons` for distinct `view.*` navigation icons.
+ * Parent icons for multi-secondary sectors must not reuse any child icon.
  */
 export const STAGE_RADIAL_PRIMARY_ICONS = [
   'view.functionMap',
   'view.code',
   'view.sessions',
   'view.organization',
-  'view.diagramGraph',
-  'view.reminderGraph',
+  'view.graphs',
+  'view.reminders',
   'view.agentFlow',
-  'view.marketplace',
+  'view.tools',
 ] as const satisfies readonly IconName[]
 
 export type StageRadialSectorId =
@@ -43,6 +44,8 @@ export type StageRadialActionId =
   | 'reminder-graph'
   | 'browser'
   | 'marketplace'
+  | 'agent-timeline'
+  | 'agent-pool'
 
 export interface StageRadialSecondaryAction {
   id: StageRadialActionId
@@ -72,6 +75,11 @@ function setCenterTab(tab: CenterTab): void {
 
 function chat() {
   return useChatSessionStore.getState()
+}
+
+function openAgentFlowView(mode: 'timeline' | 'pool'): void {
+  chat().presentAgentFlow()
+  useWorkbenchStore.getState().setAgentFlowViewMode(mode)
 }
 
 function openRemindersPrimary(): void {
@@ -132,13 +140,13 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       secondary: [
         {
           id: 'code',
-          icon: 'view.code',
+          icon: 'view.codeFiles',
           labelKey: 'centerTabs.codeDiff',
           run: () => setCenterTab('code'),
         },
         {
           id: 'diff-review',
-          icon: 'view.code',
+          icon: 'view.diffReview',
           labelKey: 'topBar.stageRadial.actions.diffReview',
           run: () => setCenterTab('code'),
         },
@@ -174,7 +182,7 @@ export function buildStageRadialSectors(): StageRadialSector[] {
     },
     {
       id: 'graphs',
-      icon: 'view.diagramGraph',
+      icon: 'view.graphs',
       labelKey: 'topBar.stageRadial.sectors.graphs',
       run: () => chat().toggleDiagramGraph(),
       secondary: [
@@ -200,14 +208,14 @@ export function buildStageRadialSectors(): StageRadialSector[] {
     },
     {
       id: 'reminders',
-      icon: 'view.reminderGraph',
+      icon: 'view.reminders',
       labelKey: 'topBar.stageRadial.sectors.reminders',
       previewKey: 'topBar.stageRadial.preview.reminders',
       run: openRemindersPrimary,
       secondary: [
         {
           id: 'notifications',
-          icon: 'view.reminderGraph',
+          icon: 'view.notifications',
           labelKey: 'topBar.stageRadial.actions.notifications',
           run: () => {
             void openReminderNotifications()
@@ -229,16 +237,22 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       run: () => chat().toggleAgentFlow(),
       secondary: [
         {
-          id: 'agent-flow',
-          icon: 'view.agentFlow',
-          labelKey: 'agentFlow.title',
-          run: () => chat().toggleAgentFlow(),
+          id: 'agent-timeline',
+          icon: 'view.agentFlowTimeline',
+          labelKey: 'agentFlow.timeline',
+          run: () => openAgentFlowView('timeline'),
+        },
+        {
+          id: 'agent-pool',
+          icon: 'view.agentPool',
+          labelKey: 'agentFlow.pool.tab',
+          run: () => openAgentFlowView('pool'),
         },
       ],
     },
     {
       id: 'tools',
-      icon: desktop ? 'view.browser' : 'view.marketplace',
+      icon: 'view.tools',
       labelKey: 'topBar.stageRadial.sectors.tools',
       run: () => {
         if (desktop) chat().toggleBrowserOverlay()
@@ -247,6 +261,33 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       secondary: toolsSecondary,
     },
   ]
+}
+
+/**
+ * Assert icon uniqueness for multi-secondary parents and within each group.
+ * Used by unit tests — keep pure (no store side effects).
+ */
+export function assertStageRadialIconUniqueness(
+  sectors: StageRadialSector[] = buildStageRadialSectors(),
+): void {
+  const primaryIcons = sectors.map((s) => s.icon)
+  if (new Set(primaryIcons).size !== primaryIcons.length) {
+    throw new Error(`Duplicate primary sector icons: ${primaryIcons.join(', ')}`)
+  }
+
+  for (const sector of sectors) {
+    const secondaryIcons = sector.secondary.map((a) => a.icon)
+    if (new Set(secondaryIcons).size !== secondaryIcons.length) {
+      throw new Error(
+        `Duplicate secondary icons under "${sector.id}": ${secondaryIcons.join(', ')}`,
+      )
+    }
+    if (sector.secondary.length > 1 && secondaryIcons.includes(sector.icon)) {
+      throw new Error(
+        `Primary "${sector.id}" reuses secondary icon "${sector.icon}"`,
+      )
+    }
+  }
 }
 
 /** Active hub icon / label from open overlay or center tab. */
@@ -259,6 +300,7 @@ export function resolveActiveStageHub(state: {
   marketplaceOpen: boolean
   agentFlowOpen: boolean
   spatialCaptureOpen: boolean
+  agentFlowViewMode?: 'timeline' | 'pool'
 }): { icon: IconName; labelKey: string; sectorId: StageRadialSectorId } {
   if (state.browserOverlayOpen) {
     return { icon: 'view.browser', labelKey: 'centerTabs.browser', sectorId: 'tools' }
@@ -276,6 +318,16 @@ export function resolveActiveStageHub(state: {
     return { icon: 'view.reminderGraph', labelKey: 'chat.reminderGraph.title', sectorId: 'reminders' }
   }
   if (state.agentFlowOpen) {
+    if (state.agentFlowViewMode === 'pool') {
+      return { icon: 'view.agentPool', labelKey: 'agentFlow.pool.tab', sectorId: 'agent-flow' }
+    }
+    if (state.agentFlowViewMode === 'timeline') {
+      return {
+        icon: 'view.agentFlowTimeline',
+        labelKey: 'agentFlow.timeline',
+        sectorId: 'agent-flow',
+      }
+    }
     return { icon: 'view.agentFlow', labelKey: 'agentFlow.title', sectorId: 'agent-flow' }
   }
   if (state.spatialCaptureOpen || state.centerTab === 'spatial-captures') {

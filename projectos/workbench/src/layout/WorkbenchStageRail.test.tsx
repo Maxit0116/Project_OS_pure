@@ -9,6 +9,7 @@ import styles from './WorkbenchStageRail.module.css'
 import radialStyles from './stageRadial/StageRadialMenu.module.css'
 import {
   STAGE_RADIAL_PRIMARY_ICONS,
+  assertStageRadialIconUniqueness,
   buildStageRadialSectors,
   resolveActiveStageHub,
 } from './stageRadial/stageRadialConfig'
@@ -116,7 +117,7 @@ vi.mock('motion/react', () => {
 async function resetStageStores() {
   const { useWorkbenchStore } = await import('../state/workbenchStore')
   const { useChatSessionStore } = await import('../state/chatSessionStore')
-  useWorkbenchStore.setState({ centerTab: 'function-map' })
+  useWorkbenchStore.setState({ centerTab: 'function-map', agentFlowViewMode: 'timeline' })
   useChatSessionStore.setState({
     canvasOverlay: 'none',
     browserOverlayOpen: false,
@@ -145,6 +146,7 @@ describe('WorkbenchStageRail', () => {
     const { default: WorkbenchStageRail } = await import('./WorkbenchStageRail')
     const html = renderToStaticMarkup(<WorkbenchStageRail />)
     expect(html).toContain('data-workbench-stage-rail')
+    expect(html).toContain('data-stage-radial-zero-anchor')
     expect(html).toContain('data-expanded="false"')
     expect(html).toContain('data-stage-radial-overlay')
     expect(html).toContain('data-stage-radial-collapsed-pill')
@@ -156,9 +158,10 @@ describe('WorkbenchStageRail', () => {
     expect(html).not.toContain('data-stage-radial-expanded-dial')
   })
 
-  it('keeps the collapsed pill visibly styled (never opacity/visibility hidden)', () => {
+  it('keeps the collapsed pill visibly styled (never opacity/visibility hidden at rest)', () => {
     expect(radialStyles.pill).toBeTruthy()
     expect(radialStyles.pillLabel).toBeTruthy()
+    expect(radialStyles.pillHidden).toBeTruthy()
     const cssPath = join(
       dirname(fileURLToPath(import.meta.url)),
       'stageRadial/StageRadialMenu.module.css',
@@ -169,17 +172,43 @@ describe('WorkbenchStageRail', () => {
     expect(css).toMatch(/\.pillLabel\s*\{[^}]*text-overflow:\s*ellipsis/s)
   })
 
-  it('positions the dial with GPU transform (no left/top drag thrash)', () => {
+  it('uses a zero-size shell anchor so expand/collapse cannot shift the hub', () => {
     const cssPath = join(
       dirname(fileURLToPath(import.meta.url)),
       'stageRadial/StageRadialMenu.module.css',
     )
     const css = readFileSync(cssPath, 'utf8')
+    const menuPath = join(
+      dirname(fileURLToPath(import.meta.url)),
+      'stageRadial/StageRadialMenu.tsx',
+    )
+    const source = readFileSync(menuPath, 'utf8')
+
+    // Shell is a strict (0,0) point — width/height never track pill vs dial size.
+    expect(css).toMatch(/\.interactive\s*\{[^}]*width:\s*0/s)
+    expect(css).toMatch(/\.interactive\s*\{[^}]*height:\s*0/s)
+    expect(css).toMatch(/\.interactive\s*\{[^}]*overflow:\s*visible/s)
     expect(css).toMatch(/\.interactive\s*\{[^}]*will-change:\s*transform/s)
     expect(css).toMatch(/\.interactive\s*\{[^}]*touch-action:\s*none/s)
-    // Must not animate layout via left/top on the shell.
     expect(css).not.toMatch(/\.interactive\s*\{[^}]*will-change:[^;]*left/s)
     expect(css).not.toMatch(/\.interactive\s*\{[^}]*will-change:[^;]*top/s)
+
+    // Pill + dial independently center on the shell origin.
+    expect(css).toMatch(/\.pill\s*\{[^}]*position:\s*absolute/s)
+    expect(css).toMatch(/\.pill\s*\{[^}]*transform:\s*translate\(-50%,\s*-50%\)/s)
+    expect(css).toMatch(/\.dial\s*\{[^}]*position:\s*absolute/s)
+    expect(css).toMatch(/\.dial\s*\{[^}]*transform:\s*translate\(-50%,\s*-50%\)/s)
+
+    // Shell motion is translate3d only — never translate(-50%, -50%) on the shell.
+    expect(source).toMatch(
+      /useMotionTemplate`translate3d\(\$\{posX\}px, \$\{posY\}px, 0\)`/,
+    )
+    expect(source).not.toMatch(
+      /useMotionTemplate`translate3d\(\$\{posX\}px, \$\{posY\}px, 0\) translate\(-50%, -50%\)`/,
+    )
+    // Pill stays mounted (no conditional unmount) — no AnimatePresence mode="wait".
+    expect(source).not.toMatch(/AnimatePresence[^>]*mode=["']wait["']/)
+    expect(source).toContain('pillHidden')
   })
 
   it('wires interaction constants for hover grace, drag threshold, and post-drag suppress', async () => {
@@ -275,8 +304,47 @@ describe('WorkbenchStageRail', () => {
     const reminders = sectors.find((s) => s.id === 'reminders')!
     expect(reminders.secondary.map((a) => a.id)).toEqual(['notifications', 'reminder-graph'])
 
+    const agentFlow = sectors.find((s) => s.id === 'agent-flow')!
+    expect(agentFlow.secondary.map((a) => a.id)).toEqual(['agent-timeline', 'agent-pool'])
+    expect(agentFlow.secondary.map((a) => a.labelKey)).toEqual([
+      'agentFlow.timeline',
+      'agentFlow.pool.tab',
+    ])
+
     const tools = sectors.find((s) => s.id === 'tools')!
     expect(tools.secondary.some((a) => a.id === 'marketplace')).toBe(true)
+  })
+
+  it('enforces strict icon uniqueness across primaries and multi-secondary groups', () => {
+    expect(() => assertStageRadialIconUniqueness()).not.toThrow()
+
+    const sectors = buildStageRadialSectors()
+    const multi = sectors.filter((s) => s.secondary.length > 1)
+    // Agent Flow / code / graphs / reminders always bloom; tools blooms when Browser is present.
+    expect(multi.map((s) => s.id)).toEqual(
+      expect.arrayContaining(['agent-flow', 'code', 'graphs', 'reminders']),
+    )
+
+    for (const sector of multi) {
+      const secondaryIcons = sector.secondary.map((a) => a.icon)
+      expect(secondaryIcons).not.toContain(sector.icon)
+      expect(new Set(secondaryIcons).size).toBe(secondaryIcons.length)
+    }
+
+    expect(new Set(sectors.map((s) => s.icon)).size).toBe(sectors.length)
+
+    // Desktop tools: parent must not reuse browser or marketplace icons.
+    const previousWindow = globalThis.window
+    vi.stubGlobal('window', { projectOS: {} })
+    try {
+      expect(() => assertStageRadialIconUniqueness(buildStageRadialSectors())).not.toThrow()
+      const desktopTools = buildStageRadialSectors().find((s) => s.id === 'tools')!
+      expect(desktopTools.secondary.length).toBeGreaterThan(1)
+      expect(desktopTools.secondary.map((a) => a.icon)).not.toContain(desktopTools.icon)
+    } finally {
+      if (previousWindow) vi.stubGlobal('window', previousWindow)
+      else vi.unstubAllGlobals()
+    }
   })
 
   it('exposes the desktop Browser control under the tools sector', () => {
@@ -285,9 +353,11 @@ describe('WorkbenchStageRail', () => {
     try {
       const sectors = buildStageRadialSectors()
       const tools = sectors.find((s) => s.id === 'tools')!
-      expect(tools.icon).toBe('view.browser')
+      // Parent tools icon must not reuse browser / marketplace secondary icons.
+      expect(tools.icon).toBe('view.tools')
       expect(tools.secondary.map((a) => a.id)).toContain('browser')
       expect(tools.secondary.map((a) => a.id)).toContain('marketplace')
+      expect(tools.secondary.map((a) => a.icon)).not.toContain(tools.icon)
     } finally {
       if (previousWindow) vi.stubGlobal('window', previousWindow)
       else vi.unstubAllGlobals()
@@ -393,6 +463,15 @@ describe('WorkbenchStageRail', () => {
     const tools = sectors.find((s) => s.id === 'tools')!
     tools.secondary.find((a) => a.id === 'marketplace')!.run()
     expect(useChatSessionStore.getState().marketplaceOpen).toBe(true)
+
+    const agentFlow = sectors.find((s) => s.id === 'agent-flow')!
+    agentFlow.secondary.find((a) => a.id === 'agent-timeline')!.run()
+    expect(useChatSessionStore.getState().agentFlowOpen).toBe(true)
+    expect(useWorkbenchStore.getState().agentFlowViewMode).toBe('timeline')
+
+    agentFlow.secondary.find((a) => a.id === 'agent-pool')!.run()
+    expect(useChatSessionStore.getState().agentFlowOpen).toBe(true)
+    expect(useWorkbenchStore.getState().agentFlowViewMode).toBe('pool')
   })
 
   it('renders secondary arc styles (not floating pills) for the outer ring', () => {

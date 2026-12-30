@@ -126,7 +126,7 @@ function buildStaticSectorPaths(): string[] {
       STAGE_RADIAL_R_PRIMARY_OUTER,
       start,
       end,
-      7,
+      8,
     )
   })
 }
@@ -150,6 +150,7 @@ export default function StageRadialMenu() {
   const marketplaceOpen = useChatSessionStore((s) => s.marketplaceOpen)
   const agentFlowOpen = useChatSessionStore((s) => s.agentFlowOpen)
   const spatialCaptureOpen = useChatSessionStore((s) => s.spatialCaptureOpen)
+  const agentFlowViewMode = useWorkbenchStore((s) => s.agentFlowViewMode)
 
   const unreadNotifications = useNotificationCenterStore((s) =>
     countUnreadNotifications(s.items),
@@ -165,6 +166,7 @@ export default function StageRadialMenu() {
     marketplaceOpen,
     agentFlowOpen,
     spatialCaptureOpen,
+    agentFlowViewMode,
   })
 
   const [anchorRatios, setAnchorRatios] = useState<AnchorRatios | null>(() => readStoredAnchor())
@@ -194,9 +196,11 @@ export default function StageRadialMenu() {
   const rafDragRef = useRef(0)
 
   // GPU-composited position — updated imperatively during drag (no React re-render).
+  // Shell is a zero-size point; do NOT apply translate(-50%, -50%) here — that would
+  // shift the hub whenever a child (pill vs dial) changes width/height.
   const posX = useMotionValue(hubPoint.x)
   const posY = useMotionValue(hubPoint.y)
-  const shellTransform = useMotionTemplate`translate3d(${posX}px, ${posY}px, 0) translate(-50%, -50%)`
+  const shellTransform = useMotionTemplate`translate3d(${posX}px, ${posY}px, 0)`
 
   hubPointRef.current = hubPoint
   expandedRef.current = expanded
@@ -562,6 +566,9 @@ export default function StageRadialMenu() {
   const showLive = !showBadge && (diffReviewAttention || agentFlowLive)
 
   const activePageName = ts(activeHub.labelKey)
+  // Pill stays mounted and centered; hide only while the expanded dial is up
+  // (not during drag — drag collapses the dial and the pill is the live handle).
+  const pillHidden = expanded && !dragging
 
   const tree = (
     <div className={styles.overlayHost} data-stage-radial-overlay="">
@@ -569,6 +576,7 @@ export default function StageRadialMenu() {
         ref={shellRef}
         className={styles.interactive}
         data-workbench-stage-rail=""
+        data-stage-radial-zero-anchor=""
         data-expanded={expanded ? 'true' : 'false'}
         data-dragging={dragging ? 'true' : 'false'}
         data-stage-radial-page={activeHub.sectorId}
@@ -582,39 +590,41 @@ export default function StageRadialMenu() {
         }}
       >
         {/*
-          Collapsed pill stays mounted at full opacity (never enter-from-opacity-0).
-          During drag the ring stays collapsed so the pill is the live handle.
+          Collapsed pill is always mounted at the (0,0) hub — never mount/unmount
+          on expand/collapse (that flash + size change caused leave flicker).
+          Cross-fade with pointer-events:none while the dial is expanded.
         */}
-        {!expanded ? (
-          <button
-            type="button"
-            className={styles.pill}
-            data-stage-radial-collapsed-pill=""
-            data-stage-radial-page-label={activePageName}
-            aria-label={`${ts('topBar.stageRadial.label')}: ${activePageName}`}
-            aria-expanded={false}
-            aria-haspopup="menu"
-            title={activePageName}
-            onPointerEnter={expandDial}
-            onFocus={expandDial}
-            onPointerDown={beginDrag}
-            onDoubleClick={onHubDoubleClick}
-          >
-            <span className={styles.pillIconWrap}>
-              <Icon name={activeHub.icon} size="md" />
-              {showLive ? <span className={styles.liveDot} aria-hidden /> : null}
+        <button
+          type="button"
+          className={`${styles.pill}${pillHidden ? ` ${styles.pillHidden}` : ''}`}
+          data-stage-radial-collapsed-pill=""
+          data-stage-radial-page-label={activePageName}
+          aria-label={`${ts('topBar.stageRadial.label')}: ${activePageName}`}
+          aria-expanded={expanded}
+          aria-haspopup="menu"
+          aria-hidden={pillHidden}
+          tabIndex={pillHidden ? -1 : 0}
+          title={activePageName}
+          onPointerEnter={expandDial}
+          onFocus={expandDial}
+          onPointerDown={beginDrag}
+          onDoubleClick={onHubDoubleClick}
+        >
+          <span className={styles.pillIconWrap}>
+            <Icon name={activeHub.icon} size="md" />
+            {showLive ? <span className={styles.liveDot} aria-hidden /> : null}
+          </span>
+          <span className={styles.pillLabel}>{activePageName}</span>
+          {showBadge ? (
+            <span className={styles.unreadBadge} aria-hidden>
+              {unreadNotifications > 99 ? '99+' : unreadNotifications}
             </span>
-            <span className={styles.pillLabel}>{activePageName}</span>
-            {showBadge ? (
-              <span className={styles.unreadBadge} aria-hidden>
-                {unreadNotifications > 99 ? '99+' : unreadNotifications}
-              </span>
-            ) : (
-              <span className={styles.pillChevron} aria-hidden />
-            )}
-          </button>
-        ) : null}
+          ) : (
+            <span className={styles.pillChevron} aria-hidden />
+          )}
+        </button>
 
+        {/* No mode="wait" — dial exit and pill reveal must overlap, not gap. */}
         <AnimatePresence initial={false}>
           {expanded ? (
             <motion.div
@@ -624,9 +634,17 @@ export default function StageRadialMenu() {
               role="menu"
               aria-label={ts('topBar.stageRadial.label')}
               data-stage-radial-expanded-dial=""
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
+              initial={
+                reduceMotion
+                  ? { opacity: 0, x: '-50%', y: '-50%' }
+                  : { opacity: 0, scale: 0.88, x: '-50%', y: '-50%' }
+              }
+              animate={{ opacity: 1, scale: 1, x: '-50%', y: '-50%' }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, x: '-50%', y: '-50%' }
+                  : { opacity: 0, scale: 0.92, x: '-50%', y: '-50%' }
+              }
               transition={motionTransition}
               onPointerMove={onDialPointerMove}
             >
@@ -666,10 +684,12 @@ export default function StageRadialMenu() {
                             : sector.id === 'reminders'
                               ? 'reminder-graph'
                               : sector.id === 'tools'
-                                ? sectors[index]?.icon === 'view.browser'
+                                ? sector.secondary.some((a) => a.id === 'browser')
                                   ? 'browser'
                                   : 'marketplace'
-                                : undefined
+                                : sector.id === 'agent-flow'
+                                  ? 'agent-flow'
+                                  : undefined
                         }
                         onClick={(event) => {
                           event.stopPropagation()
@@ -717,7 +737,7 @@ export default function StageRadialMenu() {
                         STAGE_RADIAL_R_SECONDARY_OUTER,
                         range.start,
                         range.end,
-                        5,
+                        6,
                       )
                       const angle = secondaryActionAngle(bloomSector, actionIndex, count)
                       const iconR =
@@ -735,7 +755,11 @@ export default function StageRadialMenu() {
                                 ? 'marketplace'
                                 : action.id === 'browser'
                                   ? 'browser'
-                                  : undefined
+                                  : action.id === 'agent-timeline'
+                                    ? 'agent-flow-timeline'
+                                    : action.id === 'agent-pool'
+                                      ? 'agent-flow-pool'
+                                      : undefined
                       return (
                         <g key={`${sectors[bloomSector]!.id}-${action.id}-${actionIndex}`}>
                           <motion.path
