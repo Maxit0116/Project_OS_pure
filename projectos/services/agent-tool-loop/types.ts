@@ -1,9 +1,17 @@
 import type { CapabilityContext, ToolPermissionRule } from "../../contracts/tool-policy.js";
 import type { AgentRunEvent } from "../../contracts/events.js";
 import type { ModelToolCall, ModelToolDefinition } from "../../contracts/model-gateway.js";
+import type { ThinkingDepth } from "../../contracts/settings.js";
 import type { CompactOptions, TokenBudgetConfig } from "./compaction/types.js";
 import type { PlanEvent, ReplanPolicy } from "./planning/types.js";
 import type { CodeGraphContextToolOptions } from "./context/code-graph-tools.js";
+import type {
+  ModelPhase,
+  ModelTierRouterConfig,
+  PhaseTokenCostAccount,
+  PromptCacheTurnTelemetry,
+  RunCostBudgetConfig,
+} from "./model-tiering/types.js";
 
 /** Built-in coding / general-task tool names. */
 export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
@@ -82,9 +90,19 @@ export type AgentToolLoopEvent =
     }
   | {
       kind: "budget";
-      reason: "max_turns" | "wall_clock" | "token_budget" | "aborted" | "completed";
+      reason:
+        | "max_turns"
+        | "wall_clock"
+        | "token_budget"
+        | "cost_budget"
+        | "soft_token_warning"
+        | "soft_cost_warning"
+        | "aborted"
+        | "completed";
       detail: string;
       timestamp: string;
+      tokensUsed?: number;
+      costUsd?: number;
     }
   | {
       kind: "plan_updated";
@@ -109,6 +127,30 @@ export type AgentToolLoopEvent =
       truncated: boolean;
       fileCount: number;
       directoryCount: number;
+      timestamp: string;
+    }
+  | {
+      kind: "model_tier";
+      turn: number;
+      phase: ModelPhase;
+      modelId: string;
+      provider: string;
+      tier: string;
+      effort: string;
+      usedFallback: boolean;
+      fallbackReason?: string;
+      timestamp: string;
+    }
+  | {
+      kind: "prompt_cache";
+      turn: number;
+      phase: ModelPhase;
+      prefixHash: string;
+      prefixStable: boolean;
+      estimatedPrefixTokens: number;
+      cacheReadInputTokens?: number;
+      cacheCreationInputTokens?: number;
+      modelId: string;
       timestamp: string;
     };
 
@@ -230,13 +272,30 @@ export interface AgentModelTurnRequest {
   messages: AgentLoopMessage[];
   tools: ModelToolDefinition[];
   signal?: AbortSignal;
+  /** AG-12: selected coding phase (optional; ignored by legacy models). */
+  phase?: ModelPhase;
+  /** AG-12: routed model id (optional). */
+  modelId?: string;
+  /** AG-12: thinking / reasoning effort (optional). */
+  effort?: ThinkingDepth;
+  /** AG-12: optional max output tokens for this turn. */
+  maxOutputTokens?: number;
+}
+
+export interface AgentModelTurnUsage {
+  inputTokens: number;
+  outputTokens: number;
+  /** Provider-reported prompt-cache hit tokens (optional). */
+  cacheReadInputTokens?: number;
+  /** Provider-reported prompt-cache write tokens (optional). */
+  cacheCreationInputTokens?: number;
 }
 
 export interface AgentModelTurnResponse {
   output: string;
   toolCalls?: AgentToolCallRequest[];
   finishReason?: string;
-  usage?: { inputTokens: number; outputTokens: number };
+  usage?: AgentModelTurnUsage;
 }
 
 export type AgentLoopMessage =
@@ -286,6 +345,33 @@ export interface AgentToolLoopCodeGraphToolsOptions {
   toolOptions?: CodeGraphContextToolOptions;
 }
 
+export interface AgentToolLoopModelTieringOptions {
+  /** Defaults to true when the modelTiering object is provided. */
+  enabled?: boolean;
+  /** Router config (primaryModelId defaults to "primary" when omitted). */
+  router?: Partial<ModelTierRouterConfig> & {
+    primaryModelId?: string;
+  };
+  /** Infer phase from turn / tools / compaction (default true). */
+  autoPhase?: boolean;
+  /** Force a phase for every turn. */
+  phaseOverride?: ModelPhase;
+  /** Prompt-cache prefix discipline + telemetry (default true). */
+  promptCache?: boolean;
+  /** Optional per-run token/cost guardrails (soft warning + hard stop). */
+  runBudget?: RunCostBudgetConfig;
+  /**
+   * Optional factory that resolves a concrete model for a routed selection.
+   * When omitted, the loop uses `options.model` for every phase (still emits
+   * tier / cache telemetry and applies budget guardrails).
+   */
+  resolveModel?: (input: {
+    modelId: string;
+    phase: ModelPhase;
+    effort: ThinkingDepth;
+  }) => AgentToolLoopModel | undefined | Promise<AgentToolLoopModel | undefined>;
+}
+
 export interface AgentToolLoopOptions {
   workspaceRoot: string;
   projectId: string;
@@ -333,6 +419,11 @@ export interface AgentToolLoopOptions {
    * Off by default so existing tests stay unchanged.
    */
   codeGraphTools?: boolean | AgentToolLoopCodeGraphToolsOptions;
+  /**
+   * Opt-in AG-12 model tiering router + prompt-cache stability + run budget.
+   * Off by default so existing tests stay unchanged.
+   */
+  modelTiering?: boolean | AgentToolLoopModelTieringOptions;
 }
 
 export interface AgentToolLoopTurnRecord {
@@ -342,10 +433,27 @@ export interface AgentToolLoopTurnRecord {
   latencyMs: number;
   assistantOutput: string;
   finishReason?: string;
-  usage?: { inputTokens: number; outputTokens: number };
+  usage?: AgentModelTurnUsage;
   toolCalls: AgentToolCallResult[];
   fileDiffs: AgentFileDiffRecord[];
   verifications: AgentVerificationRecord[];
+  /** AG-12 phase used for this turn (when modelTiering enabled). */
+  phase?: ModelPhase;
+  modelId?: string;
+}
+
+export interface AgentToolLoopTieringMetrics {
+  promptCache?: {
+    turns: number;
+    stableTransitions: number;
+    unstableTransitions: number;
+    uniquePrefixHashes: number;
+    totalCacheReadInputTokens: number;
+    totalCacheCreationInputTokens: number;
+    telemetry: PromptCacheTurnTelemetry[];
+  };
+  phaseAccounts?: PhaseTokenCostAccount[];
+  estimatedCostUsd?: number;
 }
 
 export interface AgentToolLoopResult {
@@ -358,12 +466,21 @@ export interface AgentToolLoopResult {
   events: AgentToolLoopEvent[];
   fileDiffs: AgentFileDiffRecord[];
   verifications: AgentVerificationRecord[];
-  usage: { inputTokens: number; outputTokens: number; toolCalls: number };
+  usage: {
+    inputTokens: number;
+    outputTokens: number;
+    toolCalls: number;
+    cacheReadInputTokens?: number;
+    cacheCreationInputTokens?: number;
+    estimatedCostUsd?: number;
+  };
   startedAt: string;
   completedAt: string;
   durationMs: number;
   stopReason: string;
   error?: string;
+  /** AG-12 metrics when modelTiering was enabled. */
+  tiering?: AgentToolLoopTieringMetrics;
 }
 
 export type { ModelToolCall, ModelToolDefinition, CapabilityContext, ToolPermissionRule };

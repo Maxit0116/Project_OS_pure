@@ -14,6 +14,17 @@ import {
 } from "./context/loop-hooks.js";
 import type { CompactionSessionState } from "./compaction/types.js";
 import {
+  RunBudgetGuard,
+  buildCacheablePrefix,
+  canonicalizeTools,
+  createModelTieringRuntime,
+  createRoutedAgentToolLoopModel,
+  inferModelPhase,
+  PromptCacheTelemetryTracker,
+  resolveModelTieringHook,
+} from "./model-tiering/index.js";
+import type { ModelPhase } from "./model-tiering/types.js";
+import {
   AgentToolRegistry,
   mergeToolDefinitions,
 } from "./tool-registry.js";
@@ -28,6 +39,7 @@ import type {
   AgentToolCallResult,
   AgentToolDefinition,
   AgentToolExecutionContext,
+  AgentToolLoopModel,
   AgentToolLoopOptions,
   AgentToolLoopResult,
   AgentToolLoopTurnRecord,
@@ -68,6 +80,20 @@ export class AgentToolLoopEngine {
     const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT;
 
     const hooks = resolveLoopHooks(options);
+    const tieringHook = resolveModelTieringHook(options);
+    const tieringRuntime = tieringHook.enabled
+      ? createModelTieringRuntime(tieringHook)
+      : null;
+    const promptCacheTracker = tieringRuntime?.promptCacheEnabled
+      ? new PromptCacheTelemetryTracker()
+      : null;
+    const runBudgetGuard = tieringRuntime?.runBudget
+      ? new RunBudgetGuard(tieringRuntime.runBudget)
+      : null;
+    let preferLowerCost = false;
+    let forceCompactOnce = false;
+    let previousToolNames: string[] = [];
+    let repoMapIncluded = false;
 
     const includeBuiltins = options.includeBuiltins !== false;
     const builtinTools = includeBuiltins
@@ -134,6 +160,7 @@ export class AgentToolLoopEngine {
         systemPrompt,
         repoMap,
       );
+      repoMapIncluded = true;
       trajectory.emit({
         kind: "repo_map",
         estimatedTokens: repoMap.estimatedTokens,
@@ -155,7 +182,48 @@ export class AgentToolLoopEngine {
       { role: "system", content: effectiveSystemPrompt },
       { role: "user", content: options.userPrompt },
     ];
-    const modelTools = registry.toModelTools();
+    // Freeze tool definitions once. When prompt-cache discipline is on, sort
+    // by name so the cached prefix stays byte-stable across turns.
+    const rawModelTools = registry.toModelTools();
+    const modelTools = tieringRuntime?.promptCacheEnabled
+      ? canonicalizeTools(rawModelTools)
+      : rawModelTools;
+    const prefixSnapshot = tieringRuntime?.promptCacheEnabled
+      ? buildCacheablePrefix({
+          systemPrompt: effectiveSystemPrompt,
+          tools: modelTools,
+          repoMapIncluded,
+        })
+      : null;
+
+    const resolveTierModel =
+      typeof options.modelTiering === "object"
+        ? options.modelTiering.resolveModel
+        : undefined;
+
+    let activeModel: AgentToolLoopModel = options.model;
+    let routedModel: ReturnType<typeof createRoutedAgentToolLoopModel> | null =
+      null;
+    if (tieringRuntime) {
+      routedModel = createRoutedAgentToolLoopModel({
+        router: tieringRuntime.router,
+        primary: options.model,
+        preferLowerCost: () => preferLowerCost,
+        resolvePhase: (request) => request.phase ?? "coder",
+        ...(resolveTierModel
+          ? {
+              resolveModel: async ({ selection }) =>
+                resolveTierModel({
+                  modelId: selection.modelId,
+                  phase: selection.phase,
+                  effort: selection.effort,
+                }),
+            }
+          : {}),
+      });
+      activeModel = routedModel;
+    }
+
     let finalOutput = "";
     let eventSeq = 0;
     let stopReason = "completed";
@@ -228,6 +296,46 @@ export class AgentToolLoopEngine {
           break;
         }
 
+        if (runBudgetGuard) {
+          const preVerdict = runBudgetGuard.evaluate();
+          if (preVerdict.level === "hard_stop") {
+            status = "budget_exhausted";
+            stopReason = preVerdict.stopReason ?? "token_budget";
+            trajectory.emit({
+              kind: "budget",
+              reason:
+                preVerdict.stopReason === "cost_budget"
+                  ? "cost_budget"
+                  : "token_budget",
+              detail: preVerdict.reason,
+              timestamp: nowIso(),
+              tokensUsed: preVerdict.tokensUsed,
+              costUsd: preVerdict.costUsd,
+            });
+            break;
+          }
+        }
+
+        // Soft-budget lower_tier is expressed via preferLowerCost on the router.
+        const effectivePhase: ModelPhase = tieringRuntime
+          ? inferModelPhase({
+              turn,
+              ...(tieringRuntime.phaseOverride
+                ? { phaseOverride: tieringRuntime.phaseOverride }
+                : {}),
+              planningEnabled: hooks.planning.enabled,
+              hasPlan: Boolean(planningMachine?.getPlan()),
+              previousToolNames,
+            })
+          : "coder";
+
+        const routedSelection = tieringRuntime
+          ? tieringRuntime.router.route({
+              phase: effectivePhase,
+              ...(preferLowerCost ? { preferLowerCost: true } : {}),
+            })
+          : null;
+
         const turnStartedAt = nowIso();
         const turnStartedMs = Date.now();
         trajectory.emit({
@@ -247,18 +355,147 @@ export class AgentToolLoopEngine {
           },
         });
 
-        const modelResponse = await options.model.completeTurn({
+        const modelResponse = await activeModel.completeTurn({
           turn,
           systemPrompt: effectiveSystemPrompt,
           userPrompt: options.userPrompt,
           messages: [...messages],
           tools: modelTools,
           ...(options.signal ? { signal: options.signal } : {}),
+          ...(routedSelection
+            ? {
+                phase: routedSelection.phase,
+                modelId: routedSelection.modelId,
+                effort: routedSelection.effort,
+                ...(routedSelection.maxOutputTokens !== undefined
+                  ? { maxOutputTokens: routedSelection.maxOutputTokens }
+                  : {}),
+              }
+            : {}),
         });
         trajectory.addUsage(modelResponse.usage);
         finalOutput = modelResponse.output ?? "";
 
-        const toolCalls = modelResponse.toolCalls ?? [];
+        const selectionMeta =
+          routedModel?.lastTurnMeta()?.selection ?? routedSelection;
+        const turnPhase = selectionMeta?.phase ?? effectivePhase;
+
+        if (tieringRuntime && selectionMeta) {
+          trajectory.emit({
+            kind: "model_tier",
+            turn,
+            phase: selectionMeta.phase,
+            modelId: selectionMeta.modelId,
+            provider: selectionMeta.provider,
+            tier: selectionMeta.tier,
+            effort: selectionMeta.effort,
+            usedFallback: selectionMeta.usedFallback,
+            ...(selectionMeta.fallbackReason
+              ? { fallbackReason: selectionMeta.fallbackReason }
+              : {}),
+            timestamp: nowIso(),
+          });
+        }
+
+        if (promptCacheTracker && prefixSnapshot) {
+          const cacheTelemetry = promptCacheTracker.record({
+            turn,
+            phase: turnPhase,
+            snapshot: prefixSnapshot,
+            modelId: selectionMeta?.modelId ?? "primary",
+            inputTokens: modelResponse.usage?.inputTokens ?? 0,
+            outputTokens: modelResponse.usage?.outputTokens ?? 0,
+            ...(modelResponse.usage?.cacheReadInputTokens !== undefined
+              ? {
+                  cacheReadInputTokens:
+                    modelResponse.usage.cacheReadInputTokens,
+                }
+              : {}),
+            ...(modelResponse.usage?.cacheCreationInputTokens !== undefined
+              ? {
+                  cacheCreationInputTokens:
+                    modelResponse.usage.cacheCreationInputTokens,
+                }
+              : {}),
+          });
+          trajectory.emit({
+            kind: "prompt_cache",
+            turn,
+            phase: cacheTelemetry.phase,
+            prefixHash: cacheTelemetry.prefixHash,
+            prefixStable: cacheTelemetry.prefixStable,
+            estimatedPrefixTokens: cacheTelemetry.estimatedPrefixTokens,
+            ...(cacheTelemetry.cacheReadInputTokens !== undefined
+              ? {
+                  cacheReadInputTokens: cacheTelemetry.cacheReadInputTokens,
+                }
+              : {}),
+            ...(cacheTelemetry.cacheCreationInputTokens !== undefined
+              ? {
+                  cacheCreationInputTokens:
+                    cacheTelemetry.cacheCreationInputTokens,
+                }
+              : {}),
+            modelId: cacheTelemetry.modelId,
+            timestamp: nowIso(),
+          });
+        }
+
+        if (runBudgetGuard) {
+          const verdict = runBudgetGuard.record({
+            phase: turnPhase,
+            inputTokens: modelResponse.usage?.inputTokens ?? 0,
+            outputTokens: modelResponse.usage?.outputTokens ?? 0,
+            ...(modelResponse.usage?.cacheReadInputTokens !== undefined
+              ? {
+                  cacheReadInputTokens:
+                    modelResponse.usage.cacheReadInputTokens,
+                }
+              : {}),
+            ...(modelResponse.usage?.cacheCreationInputTokens !== undefined
+              ? {
+                  cacheCreationInputTokens:
+                    modelResponse.usage.cacheCreationInputTokens,
+                }
+              : {}),
+          });
+          if (verdict.level === "soft_warning" && runBudgetGuard.consumeSoftWarning()) {
+            preferLowerCost =
+              verdict.softAction === "lower_tier" || preferLowerCost;
+            if (verdict.softAction === "compact" && compactionHook) {
+              forceCompactOnce = true;
+            }
+            trajectory.emit({
+              kind: "budget",
+              reason:
+                verdict.softAction === "lower_tier"
+                  ? "soft_cost_warning"
+                  : "soft_token_warning",
+              detail: `${verdict.reason}; action=${verdict.softAction ?? "none"}`,
+              timestamp: nowIso(),
+              tokensUsed: verdict.tokensUsed,
+              costUsd: verdict.costUsd,
+            });
+          }
+          if (verdict.level === "hard_stop") {
+            status = "budget_exhausted";
+            stopReason = verdict.stopReason ?? "token_budget";
+            trajectory.emit({
+              kind: "budget",
+              reason:
+                verdict.stopReason === "cost_budget"
+                  ? "cost_budget"
+                  : "token_budget",
+              detail: verdict.reason,
+              timestamp: nowIso(),
+              tokensUsed: verdict.tokensUsed,
+              costUsd: verdict.costUsd,
+            });
+          }
+        }
+
+        const hardStopped = status === "budget_exhausted" && Boolean(runBudgetGuard);
+        const toolCalls = hardStopped ? [] : (modelResponse.toolCalls ?? []);
         messages.push({
           role: "assistant",
           content: finalOutput,
@@ -291,6 +528,8 @@ export class AgentToolLoopEngine {
           }
         }
 
+        previousToolNames = toolCalls.map((call) => call.name);
+
         const turnCompletedAt = nowIso();
         const turnRecord: AgentToolLoopTurnRecord = {
           turn,
@@ -305,6 +544,10 @@ export class AgentToolLoopEngine {
           toolCalls: turnToolResults,
           fileDiffs: turnDiffs,
           verifications: turnVerifications,
+          ...(tieringRuntime ? { phase: turnPhase } : {}),
+          ...(selectionMeta?.modelId
+            ? { modelId: selectionMeta.modelId }
+            : {}),
         };
         trajectory.recordTurn(turnRecord);
         trajectory.emit({
@@ -329,6 +572,11 @@ export class AgentToolLoopEngine {
           },
         });
 
+        if (status === "budget_exhausted" && runBudgetGuard) {
+          // Hard-stop after recording the turn that crossed the budget.
+          break;
+        }
+
         if (compactionHook && compactionState) {
           const modifiedFiles = turnDiffs.map((diff) => diff.path);
           compactionState = appendTurnToCompactionState(compactionState, {
@@ -348,7 +596,11 @@ export class AgentToolLoopEngine {
               : {}),
           });
 
-          if (compactionHook.engine.needsCompaction(compactionState)) {
+          const shouldCompact =
+            forceCompactOnce ||
+            compactionHook.engine.needsCompaction(compactionState);
+          if (shouldCompact) {
+            forceCompactOnce = false;
             const estimateBefore = compactionHook.engine.estimate(compactionState);
             const compactResult = await compactionHook.engine.compact(
               compactionState,
@@ -430,6 +682,38 @@ export class AgentToolLoopEngine {
       payload: { status, stopReason, ...(error ? { error } : {}) },
     });
 
+    const budgetTotals = runBudgetGuard?.totals();
+    const tieringMetrics = (() => {
+      if (!tieringRuntime) return undefined;
+      const metrics: {
+        promptCache?: {
+          turns: number;
+          stableTransitions: number;
+          unstableTransitions: number;
+          uniquePrefixHashes: number;
+          totalCacheReadInputTokens: number;
+          totalCacheCreationInputTokens: number;
+          telemetry: ReturnType<PromptCacheTelemetryTracker["getTurns"]>[number][];
+        };
+        phaseAccounts?: ReturnType<RunBudgetGuard["phaseAccounts"]>;
+        estimatedCostUsd?: number;
+      } = {};
+      if (promptCacheTracker) {
+        metrics.promptCache = {
+          ...promptCacheTracker.summary(),
+          telemetry: [...promptCacheTracker.getTurns()],
+        };
+      }
+      if (runBudgetGuard) {
+        metrics.phaseAccounts = runBudgetGuard.phaseAccounts();
+        if (budgetTotals) {
+          metrics.estimatedCostUsd = budgetTotals.costUsd;
+        }
+      }
+      if (!metrics.promptCache && !metrics.phaseAccounts) return undefined;
+      return metrics;
+    })();
+
     return trajectory.buildResult({
       runId: options.runId,
       projectId: options.projectId,
@@ -440,6 +724,8 @@ export class AgentToolLoopEngine {
       completedAt,
       stopReason,
       ...(error ? { error } : {}),
+      ...(budgetTotals ? { estimatedCostUsd: budgetTotals.costUsd } : {}),
+      ...(tieringMetrics ? { tiering: tieringMetrics } : {}),
     });
   }
 
