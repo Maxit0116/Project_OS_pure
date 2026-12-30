@@ -114,16 +114,16 @@ function cleanReport(): VerificationReport {
 }
 
 describe("resolvePostEditVerifier / caps", () => {
-  it("defaults off and resolves maxRepairRounds", () => {
+  it("defaults off and resolves maxRepairRounds (V11-1 default 1)", () => {
     expect(resolvePostEditVerifier({}).enabled).toBe(false);
     expect(resolvePostEditVerifier({ postEditVerifier: true }).maxRepairRounds).toBe(
-      2,
+      1,
     );
     expect(
       resolvePostEditVerifier({
-        postEditVerifier: { maxRepairRounds: 1 },
+        postEditVerifier: { maxRepairRounds: 2 },
       }).maxRepairRounds,
-    ).toBe(1);
+    ).toBe(2);
   });
 
   it("caps infinite repair via canInjectPostEditRepair", () => {
@@ -154,6 +154,33 @@ describe("resolvePostEditVerifier / caps", () => {
         toolCallCount: 0,
       }),
     ).toBe(true); // still invoke gate; injection separately capped
+  });
+
+  it("V11-1: fires when workspaceChanged even if editCount is 0", () => {
+    expect(
+      shouldRunPostEditVerifier({
+        enabled: true,
+        editCount: 0,
+        workspaceChanged: true,
+        repairRoundsUsed: 0,
+        maxRepairRounds: 1,
+        turn: 3,
+        maxTurns: 12,
+        toolCallCount: 0,
+      }),
+    ).toBe(true);
+    expect(
+      shouldRunPostEditVerifier({
+        enabled: true,
+        editCount: 0,
+        workspaceChanged: false,
+        repairRoundsUsed: 0,
+        maxRepairRounds: 1,
+        turn: 3,
+        maxTurns: 12,
+        toolCallCount: 0,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -419,6 +446,197 @@ describe("postEditVerifier loop integration", () => {
     expect(verifyCalls).toBeGreaterThanOrEqual(2);
     // Must not keep injecting forever — final stop after cap.
     expect(repairs.every((e) => e.repairRound <= 2)).toBe(true);
+  });
+
+  it("V11-1: triggers on write_file AND records verifierMetrics", async () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src", "a.ts"), "export const a = 1;\n");
+
+    let verifyCalls = 0;
+    const model = new ScriptedModel([
+      {
+        output: "edit",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "write_file",
+            arguments: {
+              path: "src/a.ts",
+              contents: "export const a = 2;\n",
+            },
+          },
+        ],
+      },
+      { output: "done", finishReason: "stop" },
+    ]);
+
+    const result = await runAgentToolLoop({
+      workspaceRoot: root,
+      projectId: "p",
+      runId: "r-v11-metrics",
+      userPrompt: "Bump a.",
+      model,
+      policy: policyForSrc(),
+      toolProfile: "golden",
+      codingDiscipline: false,
+      contextCompactor: false,
+      sandboxApprovalResolved: true,
+      policyAskResolved: true,
+      budget: { maxTurns: 6, maxWallClockMs: 20_000 },
+      postEditVerifier: {
+        enabled: true,
+        maxRepairRounds: 1,
+        runTests: false,
+        runVerification: async () => {
+          verifyCalls += 1;
+          return cleanReport();
+        },
+      },
+    });
+
+    expect(result.status).toBe("completed");
+    expect(verifyCalls).toBe(1);
+    expect(result.verifierMetrics).toEqual({
+      checksRun: 1,
+      failuresCaught: 0,
+      repairsSucceeded: 0,
+      tscSkippedCount: 0,
+    });
+  });
+
+  it("V11-1: triggers when workspaceChanged via git dirty without editCount", async () => {
+    const root = tempWorkspace();
+    // Seed a tracked file via git so porcelain shows dirty after bash write.
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "v11@test"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    execFileSync("git", ["config", "user.name", "v11"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    writeFileSync(join(root, "src", "leak.ts"), "export const x = 1;\n");
+    execFileSync("git", ["add", "src/leak.ts"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "seed"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+
+    let verifyCalls = 0;
+    const model = new ScriptedModel([
+      {
+        output: "mutate via bash",
+        toolCalls: [
+          {
+            id: "b1",
+            name: "bash",
+            arguments: {
+              command:
+                "printf '%s\\n' 'export const x = 2;' > src/leak.ts",
+            },
+          },
+        ],
+      },
+      { output: "tests ok, done", finishReason: "stop" },
+      {
+        output: "repair TS2412",
+        toolCalls: [
+          {
+            id: "b2",
+            name: "bash",
+            arguments: { command: "echo repaired" },
+          },
+        ],
+      },
+      { output: "all green", finishReason: "stop" },
+    ]);
+
+    const result = await runAgentToolLoop({
+      workspaceRoot: root,
+      projectId: "p",
+      runId: "r-bash-dirty",
+      userPrompt: "Fix leak via shell.",
+      model,
+      policy: {
+        ...writeCapabilityContext({
+          mode: "change",
+          allowedWritePaths: ["src"],
+        }),
+        allowedReadPaths: ["src"],
+      },
+      // Stub bash: mutates workspace WITHOUT returning fileDiffs (the V10 miss).
+      includeBuiltins: false,
+      tools: [
+        {
+          name: "bash",
+          description: "stub bash that rewrites a tracked file",
+          readOnly: false,
+          parameters: {
+            type: "object",
+            properties: { command: { type: "string" } },
+            required: ["command"],
+            additionalProperties: false,
+          },
+          async execute(args) {
+            const command =
+              typeof args.command === "string" ? args.command : "";
+            if (command.includes("src/leak.ts")) {
+              writeFileSync(
+                join(root, "src", "leak.ts"),
+                "export const x = 2;\n",
+              );
+            }
+            return {
+              ok: true,
+              content: JSON.stringify({ ok: true, exitCode: 0, stdout: "ok" }),
+            };
+          },
+        },
+      ],
+      codingDiscipline: false,
+      contextCompactor: false,
+      sandboxApprovalResolved: true,
+      policyAskResolved: true,
+      budget: { maxTurns: 8, maxWallClockMs: 30_000 },
+      postEditVerifier: {
+        enabled: true,
+        maxRepairRounds: 1,
+        runTests: false,
+        runVerification: async () => {
+          verifyCalls += 1;
+          if (verifyCalls === 1) {
+            return {
+              ...failingTscReport(),
+              typecheckErrors: [
+                {
+                  path: "packages/scheduler/cancel.ts",
+                  line: 47,
+                  column: 3,
+                  code: "TS2412",
+                  message:
+                    "Type 'string' is not assignable with exactOptionalPropertyTypes.",
+                  severity: "error",
+                },
+              ],
+            };
+          }
+          return cleanReport();
+        },
+      },
+    });
+
+    // After bash mutates the tracked file, final answer must arm DiffVerifier
+    // even though editCount/fileDiffs stayed empty.
+    expect(verifyCalls).toBeGreaterThanOrEqual(1);
+    expect(result.verifierMetrics?.checksRun).toBeGreaterThanOrEqual(1);
+    expect(result.verifierMetrics?.failuresCaught).toBeGreaterThanOrEqual(1);
+    const repair = result.events.find(
+      (e) =>
+        e.kind === "post_edit_verifier" && e.phase === "repair_injected",
+    );
+    expect(repair).toBeDefined();
   });
 
   it("clean pass adds zero extra model turns when already green", async () => {

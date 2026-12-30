@@ -203,6 +203,17 @@ export interface PostEditVerifierState {
   repairRoundsUsed: number;
 }
 
+/**
+ * Always attached to AgentToolLoopResult when postEditVerifier is configured,
+ * even if checksRun stays 0 (gate never fired).
+ */
+export interface AgentToolLoopVerifierMetrics {
+  checksRun: number;
+  failuresCaught: number;
+  repairsSucceeded: number;
+  tscSkippedCount: number;
+}
+
 /** Event payload emitted on the AgentToolLoop trajectory. */
 export type PostEditVerifierEventPhase =
   | "deterministic"

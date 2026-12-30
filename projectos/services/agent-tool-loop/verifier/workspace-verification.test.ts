@@ -14,12 +14,15 @@ import {
   autoDetectTestCommand,
   buildDeterministicRepairPrompt,
   collectDiffSummary,
+  discoverWorkspaceTsconfigProjects,
   ensureNodeTestTimeout,
   formatVerificationReportSummary,
   resolveVerificationTsc,
   runWorkspaceVerification,
+  workspaceHasUncommittedChanges,
 } from "./workspace-verification.js";
 import type { VerificationCommandRunner } from "./types.js";
+import { execFileSync } from "node:child_process";
 
 const PROJECTOS_ROOT =
   resolveProjectOsPackageRoot({
@@ -129,7 +132,116 @@ describe("resolveVerificationTsc (V9-1)", () => {
   });
 });
 
+describe("discoverWorkspaceTsconfigProjects / git dirty (V11-1)", () => {
+  it("prefers root tsconfig for multi-package layouts", () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "tsconfig.json"), '{"files":[]}');
+    mkdirSync(join(root, "packages", "scheduler"), { recursive: true });
+    writeFileSync(
+      join(root, "packages", "scheduler", "tsconfig.json"),
+      '{"files":[]}',
+    );
+    expect(discoverWorkspaceTsconfigProjects(root)).toEqual(["tsconfig.json"]);
+  });
+
+  it("falls back to packages/*/tsconfig.json when root is missing", () => {
+    const root = tempWorkspace();
+    mkdirSync(join(root, "packages", "scheduler"), { recursive: true });
+    writeFileSync(
+      join(root, "packages", "scheduler", "tsconfig.json"),
+      '{"files":[]}',
+    );
+    expect(discoverWorkspaceTsconfigProjects(root)).toEqual([
+      "packages/scheduler/tsconfig.json",
+    ]);
+  });
+
+  it("detects git porcelain dirty after a tracked-file rewrite", () => {
+    const root = tempWorkspace("atl-git-dirty-");
+    execFileSync("git", ["init"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "v11@test"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    execFileSync("git", ["config", "user.name", "v11"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    writeFileSync(join(root, "a.ts"), "export const a = 1;\n");
+    execFileSync("git", ["add", "a.ts"], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "seed"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    expect(workspaceHasUncommittedChanges(root)).toBe(false);
+    writeFileSync(join(root, "a.ts"), "export const a = 2;\n");
+    expect(workspaceHasUncommittedChanges(root)).toBe(true);
+  });
+});
+
 describe("runWorkspaceVerification", () => {
+  it("V11-1: catches TS2412 in multi-package repo via root tsconfig", async () => {
+    const root = tempWorkspace("atl-multipkg-");
+    writeFileSync(
+      join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          exactOptionalPropertyTypes: true,
+          noEmit: true,
+          target: "ES2022",
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          skipLibCheck: true,
+        },
+        include: ["packages/**/*.ts"],
+      }),
+    );
+    mkdirSync(join(root, "packages", "scheduler"), { recursive: true });
+    writeFileSync(
+      join(root, "packages", "scheduler", "cancel.ts"),
+      [
+        "export type CancelOpts = { reason?: string };",
+        "export function cancel(opts: CancelOpts): CancelOpts {",
+        "  // Intentionally illegal under exactOptionalPropertyTypes (TS2412/TS2375 family).",
+        "  return { reason: undefined };",
+        "}",
+        "",
+      ].join("\n"),
+    );
+
+    const projectsSeen: string[] = [];
+    const runner: VerificationCommandRunner = async ({ args }) => {
+      const pIdx = args.indexOf("-p");
+      if (pIdx >= 0 && args[pIdx + 1]) projectsSeen.push(String(args[pIdx + 1]));
+      return {
+        exitCode: 2,
+        stdout: "",
+        stderr:
+          "packages/scheduler/cancel.ts(4,3): error TS2412: Type '{ reason: undefined; }' is not assignable with 'exactOptionalPropertyTypes: true'.\n",
+        durationMs: 10,
+      };
+    };
+
+    const report = await runWorkspaceVerification({
+      workspaceRoot: root,
+      runTests: false,
+      runner,
+      fallbackDiffs: [
+        {
+          path: "packages/scheduler/cancel.ts",
+          diff: "+return { reason: undefined };\n",
+        },
+      ],
+    });
+
+    expect(projectsSeen).toContain("tsconfig.json");
+    expect(report.passed).toBe(false);
+    expect(report.typecheckSkipped).toBeFalsy();
+    expect(report.typecheckErrors.some((e) => e.code === "TS2412")).toBe(true);
+    expect(report.typecheckErrors[0]?.path).toMatch(/cancel\.ts/);
+  });
+
   it("catches exactOptionalPropertyTypes tsc errors via injectable runner", async () => {
     const root = tempWorkspace();
     writeFileSync(

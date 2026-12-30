@@ -18,6 +18,7 @@ export type {
   PostEditVerifierEventPhase,
   PostEditVerifierEventDetail,
   CleanContextDiffVerifierDeps,
+  AgentToolLoopVerifierMetrics,
 } from "./types.js";
 
 export {
@@ -32,7 +33,15 @@ export {
   runWorkspaceVerification,
   formatVerificationReportSummary,
   buildDeterministicRepairPrompt,
+  workspaceHasUncommittedChanges,
+  discoverWorkspaceTsconfigProjects,
+  hasWorkspaceTsconfigProjects,
 } from "./workspace-verification.js";
+
+export {
+  emptyVerifierMetrics,
+  verifierMetricsFromEvents,
+} from "./metrics.js";
 
 export {
   CLEAN_CONTEXT_SYSTEM_PROMPT,
@@ -47,8 +56,10 @@ export {
 export {
   DEFAULT_MAX_REPAIR_ROUNDS,
   DEFAULT_POST_EDIT_TIMEOUT_MS,
+  WORKSPACE_EDIT_TOOL_NAMES,
   resolvePostEditVerifier,
   createPostEditVerifierState,
   shouldRunPostEditVerifier,
   canInjectPostEditRepair,
+  isWorkspaceEditToolName,
 } from "./hook.js";

@@ -8,6 +8,7 @@ import type {
   AgentToolLoopTurnRecord,
   AgentVerificationRecord,
 } from "./types.js";
+import type { AgentToolLoopVerifierMetrics } from "./verifier/types.js";
 
 export class TrajectoryRecorder {
   readonly events: AgentToolLoopEvent[] = [];
@@ -96,6 +97,7 @@ export class TrajectoryRecorder {
     durability?: AgentToolLoopResult["durability"];
     estimatedCostUsd?: number;
     tiering?: AgentToolLoopTieringMetrics;
+    verifierMetrics?: AgentToolLoopVerifierMetrics;
     messages?: AgentToolLoopResult["messages"];
     toolProfile?: AgentToolLoopResult["toolProfile"];
   }): AgentToolLoopResult {
@@ -134,19 +136,60 @@ export class TrajectoryRecorder {
       ...(input.error ? { error: input.error } : {}),
       ...(input.durability ? { durability: input.durability } : {}),
       ...(input.tiering ? { tiering: input.tiering } : {}),
+      ...(input.verifierMetrics
+        ? { verifierMetrics: input.verifierMetrics }
+        : {}),
       ...(input.messages ? { messages: input.messages } : {}),
       ...(input.toolProfile ? { toolProfile: input.toolProfile } : {}),
     };
   }
 }
 
+/** Soft cap for a single bash tool result before head+tail truncation (V11-1). */
+export const BASH_RESULT_SOFT_LIMIT_CHARS = 10_000;
+export const BASH_RESULT_HEAD_CHARS = 4_000;
+export const BASH_RESULT_TAIL_CHARS = 4_000;
+
+const BASH_TRUNCATION_HINT =
+  "prefer grep or read_file with line ranges";
+
+/**
+ * Cap oversized bash stdout/stderr returns: head 4k + tail 4k with a concise
+ * omitted-char hint so a single `cat`/`find` dump cannot blow the context.
+ */
+export function truncateOversizedBashContent(
+  content: string,
+  options?: {
+    softLimit?: number;
+    headChars?: number;
+    tailChars?: number;
+  },
+): string {
+  const softLimit = options?.softLimit ?? BASH_RESULT_SOFT_LIMIT_CHARS;
+  const headChars = options?.headChars ?? BASH_RESULT_HEAD_CHARS;
+  const tailChars = options?.tailChars ?? BASH_RESULT_TAIL_CHARS;
+  if (content.length <= softLimit) return content;
+  const omitted = Math.max(0, content.length - headChars - tailChars);
+  return (
+    `${content.slice(0, headChars)}` +
+    `\n... [truncated ${omitted} chars; ${BASH_TRUNCATION_HINT}] ...\n` +
+    `${content.slice(-tailChars)}`
+  );
+}
+
 export function summarizeToolResultForModel(result: AgentToolCallResult): string {
+  let content: string;
   if (result.isError || !result.ok) {
-    return JSON.stringify({
+    content = JSON.stringify({
       ok: false,
       error: result.content,
       ...(result.data ? { data: result.data } : {}),
     });
+  } else {
+    content = result.content;
   }
-  return result.content;
+  if (result.toolName === "bash") {
+    return truncateOversizedBashContent(content);
+  }
+  return content;
 }
