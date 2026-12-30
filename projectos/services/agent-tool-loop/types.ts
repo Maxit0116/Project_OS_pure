@@ -437,6 +437,22 @@ export interface AgentToolLoopCompactionOptions {
   llmSummarizer?: CompactOptions["llmSummarizer"];
 }
 
+/**
+ * Path C V10-4 watermark micro-compactor (prefix-preserving KV-cache).
+ * Distinct from AG-05 structured session compaction above.
+ */
+export interface AgentToolLoopContextCompactorOptions {
+  /** Defaults to true when the contextCompactor object is provided. */
+  enabled?: boolean;
+  contextWindowTokens?: number;
+  highWatermarkRatio?: number;
+  lowWatermarkRatio?: number;
+  highWatermarkTokens?: number;
+  lowWatermarkTokens?: number;
+  keepRecentTurns?: number;
+  maxToolResultChars?: number;
+}
+
 export interface AgentToolLoopRepoMapOptions {
   /** Defaults to true when the repoMap object is provided. */
   enabled?: boolean;
@@ -576,6 +592,12 @@ export interface AgentToolLoopOptions {
    * Off by default so existing tests stay unchanged.
    */
   compaction?: boolean | AgentToolLoopCompactionOptions;
+  /**
+   * Opt-in Path C V10-4 watermark-based prefix-preserving micro-compactor.
+   * Off by default so existing tests stay unchanged. Prefer this over naive
+   * sliding-window truncation for long multi-turn coding sessions.
+   */
+  contextCompactor?: boolean | AgentToolLoopContextCompactorOptions;
   /**
    * Opt-in AG-10 compact Repo Map injection into first-turn context.
    * Off by default so existing tests stay unchanged.

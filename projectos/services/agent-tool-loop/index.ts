@@ -411,6 +411,7 @@ export type {
 export type {
   AgentToolLoopPlanningOptions,
   AgentToolLoopCompactionOptions,
+  AgentToolLoopContextCompactorOptions,
   AgentToolLoopRepoMapOptions,
   AgentToolLoopCodeGraphToolsOptions,
   AgentToolLoopCheckpointOptions,

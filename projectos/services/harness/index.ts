@@ -262,3 +262,27 @@ export type {
   HangDiagnosticReport,
   TestRunnerKind,
 } from "./hang-diagnostics.js";
+export {
+  DEFAULT_CONTEXT_COMPACTOR_CONFIG,
+  buildToolResultStub,
+  compactContextMessages,
+  countPreservedPrefix,
+  estimateMessageTokens,
+  estimateMessagesTokens,
+  estimateTokensFromText,
+  maybeCompactContextMessages,
+  measurePrefixTokenReuse,
+  resolveContextCompactorConfig,
+  segmentTurnsAfterPrefix,
+  validateToolCallPairing,
+} from "./context-compactor.js";
+export type {
+  CompactorMessage,
+  CompactorToolCall,
+  ContextCompactorConfig,
+  ContextCompactorResult,
+  ContextCompactorStrategy,
+  PrefixReuseMeasurement,
+  ResolvedContextCompactorConfig,
+  ToolPairingReport,
+} from "./context-compactor.js";
