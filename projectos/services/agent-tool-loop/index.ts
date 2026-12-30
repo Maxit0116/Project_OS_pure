@@ -349,6 +349,10 @@ export {
   getOsSandboxCapability,
   resetOsSandboxCapabilityCache,
   evaluateSoftPolicy,
+  resolveHostProjectOsBinDir,
+  discoverToolchainBinDirs,
+  buildSandboxToolchainEnv,
+  resolveProjectOsPackageRoot,
 } from "./sandbox/index.js";
 export type {
   GitSnapshot,

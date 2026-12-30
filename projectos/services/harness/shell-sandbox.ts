@@ -29,6 +29,11 @@ import {
   wrapSpawnForOsSandbox,
   type SandboxCapability,
 } from "./seatbelt-profile.js";
+import {
+  buildSandboxToolchainEnv,
+  discoverToolchainBinDirs,
+  resolveProjectOsPackageRoot,
+} from "./sandbox-toolchain.js";
 
 const SANDBOX_FILE = ".projectos/sandbox.json";
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
@@ -546,9 +551,23 @@ export function classifyShellInvocation(input: {
 
 function buildSandboxedEnv(
   config: ShellSandboxConfig,
-  context: { workspaceRoot: string; command: string },
+  context: {
+    workspaceRoot: string;
+    command: string;
+    extraReadOnlyBinDirs?: readonly string[];
+  },
 ): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const binDirs = discoverToolchainBinDirs({
+    workspaceRoot: context.workspaceRoot,
+    ...(context.extraReadOnlyBinDirs
+      ? { extraReadOnlyBinDirs: context.extraReadOnlyBinDirs }
+      : {}),
+  });
+  const env = buildSandboxToolchainEnv({
+    allowNetwork: config.networkAccess === true,
+    binDirs,
+    baseEnv: process.env,
+  });
   env.PROJECTOS_SANDBOX = "1";
   env.PROJECTOS_SANDBOX_NETWORK = config.networkAccess ? "1" : "0";
   if (!config.networkAccess) {
@@ -590,6 +609,11 @@ export interface RunSandboxedCommandInput {
   signal?: AbortSignal;
   /** Override capability probe (tests). Defaults to process-wide detection. */
   capability?: SandboxCapability;
+  /**
+   * V8-1: extra read-only toolchain bin dirs (host `projectos/node_modules/.bin`)
+   * prepended onto PATH inside the sandbox.
+   */
+  extraReadOnlyBinDirs?: readonly string[];
 }
 
 export interface RunSandboxedCommandResult extends VerificationCommandResult {
@@ -729,6 +753,16 @@ export async function runSandboxedCommand(
 
   try {
     const before = fingerprintProtectedPaths(input.cwd);
+    const hostPackage = resolveProjectOsPackageRoot({
+      startDirs: [input.cwd],
+    });
+    const hostBin = hostPackage
+      ? join(hostPackage, "node_modules", ".bin")
+      : undefined;
+    const extraBinDirs = [
+      ...(input.extraReadOnlyBinDirs ?? []),
+      ...(hostBin && existsSync(hostBin) ? [hostBin] : []),
+    ];
     const result = await spawnCaptured(
       input.command,
       directory.path,
@@ -736,6 +770,7 @@ export async function runSandboxedCommand(
       input.cwd,
       capability,
       input.signal,
+      extraBinDirs,
     );
     const protectedPathsChanged = fingerprintProtectedPaths(input.cwd) !== before;
     const notice = "protected_paths_changed: review sandbox and permission files";
@@ -825,6 +860,7 @@ function spawnCaptured(
   workspaceRoot: string,
   capability: SandboxCapability,
   signal?: AbortSignal,
+  extraReadOnlyBinDirs?: readonly string[],
 ): Promise<
   VerificationCommandResult & {
     cancelled: boolean;
@@ -847,6 +883,13 @@ function spawnCaptured(
     const writableRoots = resolveWritableRoots(workspaceRoot, config);
     let spawnCommand = command.command;
     let spawnArgs = [...command.args];
+    const baseEnv = buildSandboxedEnv(config, {
+      workspaceRoot,
+      command: command.command,
+      ...(extraReadOnlyBinDirs && extraReadOnlyBinDirs.length > 0
+        ? { extraReadOnlyBinDirs }
+        : {}),
+    });
     const wrapped = wrapSpawnForOsSandbox({
       command: command.command,
       args: command.args,
@@ -855,6 +898,10 @@ function spawnCaptured(
       writableRoots,
       network: networkPolicyFromConfig(config),
       chdir: cwd,
+      ...(extraReadOnlyBinDirs && extraReadOnlyBinDirs.length > 0
+        ? { extraReadOnlyBinDirs }
+        : {}),
+      env: baseEnv,
     });
     if (wrapped.wrapped) {
       spawnCommand = wrapped.command;
@@ -866,7 +913,7 @@ function spawnCaptured(
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      env: buildSandboxedEnv(config, { workspaceRoot, command: command.command }),
+      env: wrapped.env,
       detached: useProcessGroup,
     });
 

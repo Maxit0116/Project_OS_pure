@@ -7,6 +7,12 @@ import type {
   ShellSandboxConfig,
   ShellSandboxIsolationMode,
 } from "../../contracts/shell-sandbox.js";
+import {
+  buildSandboxToolchainEnv,
+  discoverToolchainBinDirs,
+  offlineNpmEnvVars,
+  toolchainDirsNeedingRoBind,
+} from "./sandbox-toolchain.js";
 
 /** Default location of Apple's Seatbelt launcher on macOS. */
 export const SANDBOX_EXEC_PATH = "/usr/bin/sandbox-exec";
@@ -69,6 +75,11 @@ export interface SeatbeltProfileInput {
    * subpaths. Defaults to `os.homedir()`.
    */
   homeDir?: string;
+  /**
+   * Extra absolute roots readable (but not writable) inside Seatbelt —
+   * typically host `node_modules/.bin` toolchain dirs outside the workspace.
+   */
+  extraReadOnlyRoots?: readonly string[];
 }
 
 export interface SandboxCapability {
@@ -308,6 +319,7 @@ export function generateSeatbeltProfile(input: SeatbeltProfileInput): string {
     ...SYSTEM_READ_PREFIXES,
     workspace,
     ...withTempAliases,
+    ...(input.extraReadOnlyRoots ?? []).map((root) => resolve(root)),
   ]);
 
   const networkBlock = seatbeltNetworkRules(input.network);
@@ -500,6 +512,17 @@ export interface BuildBwrapArgvInput {
   writableRoots?: readonly string[];
   /** Home directory used to hide credential paths. */
   homeDir?: string;
+  /**
+   * Extra read-only toolchain bin dirs (host `node_modules/.bin`, …).
+   * Bound with `--ro-bind` when outside system prefixes, and prepended onto
+   * PATH via `--setenv`.
+   */
+  extraReadOnlyBinDirs?: readonly string[];
+  /**
+   * Base PATH / env for `--setenv` injection. Defaults to `process.env`.
+   * When network is denied, also sets offline npm knobs.
+   */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
@@ -509,10 +532,13 @@ export interface BuildBwrapArgvInput {
  * - provides a private `/dev` and `/proc`
  * - overlays sensitive credential dirs with empty tmpfs when present
  * - optionally unshares the network namespace
+ * - injects read-only toolchain bin dirs onto PATH (offline-safe npm knobs)
  */
 export function buildBwrapArgv(input: BuildBwrapArgvInput): {
   command: string;
   args: string[];
+  /** Effective env mirrors (PATH / npm offline) applied via `--setenv`. */
+  env: NodeJS.ProcessEnv;
 } {
   const workspace = resolve(input.workspaceRoot);
   const chdir = resolve(input.chdir ?? workspace);
@@ -523,6 +549,18 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
     "/tmp",
     ...(input.writableRoots ?? []).map((root) => resolve(root)),
   ]);
+
+  const binDirs = discoverToolchainBinDirs({
+    workspaceRoot: workspace,
+    ...(input.extraReadOnlyBinDirs
+      ? { extraReadOnlyBinDirs: input.extraReadOnlyBinDirs }
+      : {}),
+  });
+  const toolchainEnv = buildSandboxToolchainEnv({
+    allowNetwork,
+    binDirs,
+    ...(input.env ? { baseEnv: input.env } : {}),
+  });
 
   const args: string[] = [
     "--ro-bind",
@@ -538,6 +576,11 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
     args.push("--bind", root, root);
   }
 
+  for (const dir of toolchainDirsNeedingRoBind(binDirs)) {
+    // Explicit RO bind for host toolchain dirs outside system prefixes.
+    args.push("--ro-bind", dir, dir);
+  }
+
   for (const suffix of SENSITIVE_HOME_SUFFIXES) {
     const sensitive = join(home, suffix);
     // Only overlay paths that exist; bwrap rejects missing --tmpfs targets.
@@ -548,6 +591,16 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
 
   if (!allowNetwork) {
     args.push("--unshare-net");
+  }
+
+  // PATH + offline npm knobs inside the sandbox (belt-and-suspenders with spawn env).
+  if (toolchainEnv.PATH) {
+    args.push("--setenv", "PATH", toolchainEnv.PATH);
+  }
+  if (!allowNetwork) {
+    for (const [key, value] of Object.entries(offlineNpmEnvVars())) {
+      args.push("--setenv", key, value);
+    }
   }
 
   args.push(
@@ -562,6 +615,7 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
   return {
     command: input.bwrapPath,
     args,
+    env: toolchainEnv,
   };
 }
 
@@ -575,11 +629,16 @@ export interface WrapSpawnForOsSandboxInput {
   homeDir?: string;
   /** Absolute command cwd for bwrap `--chdir` (defaults to workspace). */
   chdir?: string;
+  /** Extra read-only toolchain bin dirs injected onto PATH. */
+  extraReadOnlyBinDirs?: readonly string[];
+  /** Base env for PATH / offline npm injection. */
+  env?: NodeJS.ProcessEnv;
 }
 
 /**
  * Rewrite spawn argv for the active OS sandbox mode. Soft-policy returns the
  * original command unchanged (caller applies argv policy separately).
+ * Always returns `env` with toolchain PATH (+ offline npm when network denied).
  */
 export function wrapSpawnForOsSandbox(input: WrapSpawnForOsSandboxInput): {
   command: string;
@@ -587,8 +646,22 @@ export function wrapSpawnForOsSandbox(input: WrapSpawnForOsSandboxInput): {
   wrapped: boolean;
   isolationMode: ShellSandboxIsolationMode;
   profilePath?: string;
+  env: NodeJS.ProcessEnv;
+  binDirs: string[];
 } {
   const mode = canonicalizeIsolationMode(input.capability.isolationMode);
+  const allowNetwork = input.network === "allow-all";
+  const binDirs = discoverToolchainBinDirs({
+    workspaceRoot: input.workspaceRoot,
+    ...(input.extraReadOnlyBinDirs
+      ? { extraReadOnlyBinDirs: input.extraReadOnlyBinDirs }
+      : {}),
+  });
+  const env = buildSandboxToolchainEnv({
+    allowNetwork,
+    binDirs,
+    ...(input.env ? { baseEnv: input.env } : {}),
+  });
 
   if (mode === "macos-seatbelt" && input.capability.sandboxExecPath) {
     const profilePath = ensureSeatbeltProfileFile({
@@ -596,6 +669,7 @@ export function wrapSpawnForOsSandbox(input: WrapSpawnForOsSandboxInput): {
       writableRoots: input.writableRoots,
       network: input.network,
       ...(input.homeDir ? { homeDir: input.homeDir } : {}),
+      extraReadOnlyRoots: binDirs,
     });
     const wrapped = wrapSpawnForSeatbelt({
       command: input.command,
@@ -607,6 +681,8 @@ export function wrapSpawnForOsSandbox(input: WrapSpawnForOsSandboxInput): {
       ...wrapped,
       isolationMode: "macos-seatbelt",
       profilePath,
+      env,
+      binDirs,
     };
   }
 
@@ -616,16 +692,22 @@ export function wrapSpawnForOsSandbox(input: WrapSpawnForOsSandboxInput): {
       args: input.args,
       workspaceRoot: input.workspaceRoot,
       bwrapPath: input.capability.bwrapPath,
-      allowNetwork: input.network === "allow-all",
+      allowNetwork,
       writableRoots: input.writableRoots,
       ...(input.chdir ? { chdir: input.chdir } : {}),
       ...(input.homeDir ? { homeDir: input.homeDir } : {}),
+      ...(input.extraReadOnlyBinDirs
+        ? { extraReadOnlyBinDirs: input.extraReadOnlyBinDirs }
+        : {}),
+      ...(input.env ? { env: input.env } : {}),
     });
     return {
       command: wrapped.command,
       args: wrapped.args,
       wrapped: true,
       isolationMode: "linux-bwrap",
+      env: wrapped.env,
+      binDirs,
     };
   }
 
@@ -634,5 +716,7 @@ export function wrapSpawnForOsSandbox(input: WrapSpawnForOsSandboxInput): {
     args: [...input.args],
     wrapped: false,
     isolationMode: "soft-policy",
+    env,
+    binDirs,
   };
 }

@@ -7,10 +7,14 @@
  * 3. Soft-policy fallback — workspace-bounded argv policy (AG-11) that allows
  *    standard POSIX inspection tools while blocking destructive / escape patterns
  *
+ * V8-1: injects local toolchain `node_modules/.bin` onto PATH and offline npm
+ * knobs when network is denied, so `npx`/`tsc` do not hang 60s on DNS.
+ *
  * Integrates cleanly with SubprocessWatchdog: wrap argv first, then spawn under
  * process-group timeout + AbortSignal.
  */
 
+import { existsSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
@@ -30,6 +34,11 @@ import {
   type SandboxNetworkPolicy,
   type SeatbeltProfileInput,
 } from "../../harness/seatbelt-profile.js";
+import {
+  buildSandboxToolchainEnv,
+  discoverToolchainBinDirs,
+  resolveProjectOsPackageRoot,
+} from "../../harness/sandbox-toolchain.js";
 import {
   classifyCommand,
   type CommandPolicyDecision,
@@ -58,10 +67,18 @@ export interface OsSandboxWrapperOptions {
   additionalWritableRoots?: readonly string[];
   /** Allow `/tmp` (and platform temp) writes. Default true. */
   allowTempWrites?: boolean;
+  /**
+   * Extra read-only toolchain bin dirs (e.g. host `projectos/node_modules/.bin`)
+   * prepended onto PATH inside the sandbox. Also auto-discovers workspace /
+   * Project OS package bins when present.
+   */
+  extraReadOnlyBinDirs?: readonly string[];
   /** Override capability probe (tests). */
   capability?: OsSandboxCapability | SandboxCapability;
   /** Home directory for credential-path denies (tests). */
   homeDir?: string;
+  /** Override Project OS package root for toolchain discovery (tests). */
+  projectOsPackageRoot?: string;
 }
 
 export interface OsSandboxWrapInput {
@@ -90,6 +107,14 @@ export interface OsSandboxWrapResult {
   fallbackReason?: string;
   profilePath?: string;
   isolationMode: OsSandboxMode;
+  /**
+   * Spawn env with toolchain PATH prepended and offline npm knobs when
+   * `allowNetwork` is false. Always present (even for blocked results, for
+   * introspection); callers should apply it on successful spawn.
+   */
+  env: NodeJS.ProcessEnv;
+  /** Absolute toolchain bin dirs injected onto PATH. */
+  binDirs: string[];
 }
 
 function toOsMode(capability: SandboxCapability | OsSandboxCapability): OsSandboxMode {
@@ -230,6 +255,8 @@ export class OsSandboxWrapper {
   private readonly writableRoots: string[];
   private readonly capability: SandboxCapability;
   private readonly homeDir: string;
+  private readonly extraReadOnlyBinDirs: string[];
+  private readonly binDirs: string[];
 
   constructor(options: OsSandboxWrapperOptions) {
     this.workspaceRoot = resolve(options.workspaceRoot);
@@ -239,6 +266,16 @@ export class OsSandboxWrapper {
     this.capability = options.capability
       ? toSandboxCapability(options.capability)
       : toSandboxCapability(getOsSandboxCapability());
+    this.extraReadOnlyBinDirs = (options.extraReadOnlyBinDirs ?? []).map((dir) =>
+      resolve(dir),
+    );
+    this.binDirs = discoverToolchainBinDirs({
+      workspaceRoot: this.workspaceRoot,
+      extraReadOnlyBinDirs: this.extraReadOnlyBinDirs,
+      ...(options.projectOsPackageRoot
+        ? { projectOsPackageRoot: options.projectOsPackageRoot }
+        : {}),
+    });
   }
 
   /** Active sandbox mode for metadata / telemetry. */
@@ -254,11 +291,26 @@ export class OsSandboxWrapper {
     return this.mode;
   }
 
+  /** Resolved read-only toolchain bin directories prepended onto PATH. */
+  get toolchainBinDirs(): readonly string[] {
+    return this.binDirs;
+  }
+
+  /** Spawn env for sandboxed commands (PATH + offline npm when applicable). */
+  spawnEnv(baseEnv?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    return buildSandboxToolchainEnv({
+      allowNetwork: this.allowNetwork,
+      binDirs: this.binDirs,
+      ...(baseEnv ? { baseEnv } : {}),
+    });
+  }
+
   metadata(): {
     isolationMode: OsSandboxMode;
     softOnly: boolean;
     platform: "darwin" | "linux" | "win32" | "other";
     fallbackReason?: string;
+    binDirs: string[];
   } {
     const platform =
       process.platform === "darwin"
@@ -272,6 +324,7 @@ export class OsSandboxWrapper {
       isolationMode: this.mode,
       softOnly: this.softOnly,
       platform,
+      binDirs: [...this.binDirs],
       ...(this.capability.fallbackReason
         ? { fallbackReason: this.capability.fallbackReason }
         : {}),
@@ -297,10 +350,13 @@ export class OsSandboxWrapper {
     });
 
     const mode = this.mode;
+    const env = this.spawnEnv();
     const meta = {
       mode,
       softOnly: this.softOnly,
       isolationMode: mode,
+      env,
+      binDirs: [...this.binDirs],
       ...(this.capability.fallbackReason
         ? { fallbackReason: this.capability.fallbackReason }
         : {}),
@@ -386,6 +442,7 @@ export class OsSandboxWrapper {
       network: networkPolicy(this.allowNetwork),
       homeDir: this.homeDir,
       chdir,
+      extraReadOnlyBinDirs: this.extraReadOnlyBinDirs,
     });
 
     return {
@@ -394,8 +451,15 @@ export class OsSandboxWrapper {
       command: wrapped.command,
       args: wrapped.args,
       wrapped: wrapped.wrapped,
+      env: wrapped.env,
+      binDirs: wrapped.binDirs,
       ...(wrapped.profilePath ? { profilePath: wrapped.profilePath } : {}),
-      ...meta,
+      mode,
+      softOnly: this.softOnly,
+      isolationMode: mode,
+      ...(this.capability.fallbackReason
+        ? { fallbackReason: this.capability.fallbackReason }
+        : {}),
     };
   }
 
@@ -408,6 +472,7 @@ export class OsSandboxWrapper {
       writableRoots: this.writableRoots,
       network: networkPolicy(this.allowNetwork),
       homeDir: this.homeDir,
+      extraReadOnlyRoots: this.binDirs,
       ...overrides,
     });
   }
@@ -419,6 +484,7 @@ export class OsSandboxWrapper {
       writableRoots: this.writableRoots,
       network: networkPolicy(this.allowNetwork),
       homeDir: this.homeDir,
+      extraReadOnlyRoots: this.binDirs,
     });
   }
 }
@@ -429,11 +495,37 @@ export function createOsSandboxWrapper(
   return new OsSandboxWrapper(options);
 }
 
+/**
+ * Resolve the host Project OS `node_modules/.bin` directory when present.
+ * Used by bash / eval runners to inject the host toolchain into temp workspaces.
+ */
+export function resolveHostProjectOsBinDir(
+  options: { projectOsPackageRoot?: string; startDirs?: readonly string[] } = {},
+): string | undefined {
+  const root = resolveProjectOsPackageRoot({
+    ...(options.projectOsPackageRoot
+      ? { explicitRoot: options.projectOsPackageRoot }
+      : {}),
+    ...(options.startDirs ? { startDirs: options.startDirs } : {}),
+  });
+  if (!root) return undefined;
+  const bin = resolve(root, "node_modules", ".bin");
+  try {
+    if (existsSync(bin) && statSync(bin).isDirectory()) return bin;
+  } catch {
+    // fall through
+  }
+  return undefined;
+}
+
 export {
   buildBwrapArgv,
   generateSeatbeltProfile,
   wrapSpawnForSeatbelt,
   wrapSpawnForOsSandbox,
+  discoverToolchainBinDirs,
+  buildSandboxToolchainEnv,
+  resolveProjectOsPackageRoot,
 };
 
 export type { SandboxCapability, SandboxNetworkPolicy, ShellSandboxIsolationMode };
