@@ -37,25 +37,24 @@ function globToRegExp(pattern: string): RegExp {
 
 export const globFilesTool: AgentToolDefinition = {
   name: "glob_files",
-  description:
-    "Find workspace files matching a glob (supports * and **). Results are workspace-scoped.",
+  description: "Find workspace files by glob (* and **).",
   readOnly: true,
   parameters: {
     type: "object",
     properties: {
       pattern: {
         type: "string",
-        description: "Glob pattern relative to workspace (e.g. src/**/*.ts)",
+        description: "Glob (e.g. src/**/*.ts)",
       },
       path: {
         type: "string",
-        description: "Optional subdirectory to search within",
+        description: "Optional subdirectory",
       },
       maxEntries: {
         type: "integer",
         minimum: 1,
         maximum: 5_000,
-        description: "Cap matches (default 500)",
+        description: "Match cap (default 500)",
       },
     },
     required: ["pattern"],

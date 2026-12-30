@@ -3,12 +3,13 @@ import { join } from "node:path";
 
 import { emptyTrajectoryTaxonomyCounts } from "./classifier.js";
 import { diffChangedPaths, readWorkspaceFile } from "./fixtures.js";
-import type {
-  EvalGradeResult,
-  EvalGradingSpec,
-  EvalRunTrace,
-  EvalTaskDefinition,
-  FailureTaxonomy,
+import {
+  isNonFatalEvalStopReason,
+  type EvalGradeResult,
+  type EvalGradingSpec,
+  type EvalRunTrace,
+  type EvalTaskDefinition,
+  type FailureTaxonomy,
 } from "./types.js";
 
 function fixtureIdOf(task: EvalTaskDefinition): string {
@@ -97,8 +98,23 @@ export function gradeTask(input: {
   if (trace.timedOut) {
     setFail("timeout_or_hang", "Runner timed out");
   }
-  if (trace.error) {
-    setFail("unknown", `Runner error: ${trace.error}`);
+  // Soft budget stops (`max_turns` / `token_budget`) are structured metadata —
+  // never fail Pass@1 solely because the loop exhausted a soft budget when the
+  // workspace already satisfies grading assertions (V6-1). Fatal / hard errors
+  // still get AG-14 taxonomy classification instead of collapsing to unknown (V6-4).
+  if (trace.error && !isNonFatalEvalStopReason(trace.error)) {
+    const err = trace.error;
+    if (/\bwall[_ -]?clock\b|timed?\s*out|timeout/i.test(err)) {
+      setFail("timeout_or_hang", `Runner error: ${err}`);
+    } else if (/\btoken[_]?budget\b|\bcost[_]?budget\b|context\s*(overflow|window|limit)/i.test(err)) {
+      setFail("context_overflow", `Runner error: ${err}`);
+    } else if (/\bmax[_]?turns\b|budget_exhausted/i.test(err)) {
+      setFail("incomplete_plan", `Runner error: ${err}`);
+    } else if (/unavailable on PATH|not on PATH|adapter unavailable|API key|DEEPSEEK_API_KEY/i.test(err)) {
+      setFail("unknown", `Runner error: ${err}`);
+    } else {
+      setFail("unknown", `Runner error: ${err}`);
+    }
   }
 
   const maxConsecutive = grading.maxConsecutiveToolErrors ?? 3;

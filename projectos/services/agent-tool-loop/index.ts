@@ -19,13 +19,26 @@ export {
   summarizeToolResultForModel,
 } from "./trajectory.js";
 export {
+  adaptReplacementIndentation,
   applyHunksToText,
   applyWorkspacePatch,
   buildMatchContextHint,
+  findClosestPatchCandidates,
+  findExactMatches,
+  findNormalizedLineMatches,
   findOccurrenceLines,
+  locatePatchMatches,
+  normalizeNewlines,
   SMALL_FILE_FULL_WRITE_BYTES,
 } from "./patch-editor.js";
-export type { ApplyPatchInput, ApplyPatchResult, PatchHunk } from "./patch-editor.js";
+export type {
+  ApplyPatchInput,
+  ApplyPatchResult,
+  ClosestPatchCandidate,
+  PatchHunk,
+  PatchMatchSpan,
+  PatchMatchTier,
+} from "./patch-editor.js";
 export {
   applyMultiFileTransaction,
   prepareMultiFileEdits,
@@ -84,8 +97,14 @@ export {
   runDiagnosticsTool,
   parseTscDiagnostics,
   parseVitestDiagnostics,
+  parseNodeCheckDiagnostics,
+  detectDiagnosticsProjectMode,
+  hasWorkspaceTsconfig,
+  looksLikeEsmSource,
+  resolveNodeCheckTarget,
   summarizeDiagnostics,
   runIncrementalDiagnostics,
+  DEFAULT_DIAGNOSTICS_TIMEOUT_MS,
   runShellTool,
   codegraphQueryTool,
   lspDiagnosticsTool,
@@ -104,6 +123,7 @@ export type {
   StructuredDiagnostic,
   DiagnosticsCommandResult,
   DiagnosticsCommandRunner,
+  DiagnosticsProjectMode,
   SelectImpactedTestsInput,
   SelectImpactedTestsResult,
   ImpactedTestReason,
@@ -420,6 +440,39 @@ export type {
   ResolvedDelegationConfig,
   DelegationBatchResult,
 } from "./delegation/index.js";
+
+/** V6-3 coding discipline (slim prompt, explore-to-edit, pre-finish verify). */
+export {
+  DEFAULT_CODING_SYSTEM_PROMPT,
+  LEGACY_CODING_SYSTEM_PROMPT_CHARS,
+  LEGACY_CODING_PREFIX_FOOTPRINT,
+  VERIFICATION_TOOL_NAMES,
+  EXPLORE_TO_EDIT_NUDGE,
+  PRE_FINISH_VERIFICATION_NUDGE,
+  resolveCodingDiscipline,
+  createCodingDisciplineState,
+  isVerificationToolName,
+  isSourceEditPath,
+  shouldInjectExploreToEditNudge,
+  shouldInjectPreFinishVerificationNudge,
+  observeToolResultsForDiscipline,
+  markExploreToEditInjected,
+  markPreFinishVerificationInjected,
+  nudgeMessageFor,
+  codingDisciplineEvent,
+  measureCodingPrefixFootprint,
+  footprintReductionRatio,
+  stripJsonSchemaDescriptions,
+  slimToolParametersForModel,
+} from "./coding-discipline/index.js";
+export type {
+  AgentToolLoopCodingDisciplineOptions,
+  CodingDisciplineNudgeKind,
+  CodingDisciplineState,
+  CodingDisciplineResolveInput,
+  CodingPrefixFootprint,
+  ResolvedCodingDiscipline,
+} from "./coding-discipline/index.js";
 
 /** AG-12 Model Tiering Router & Prompt-Cache Stability. */
 export {

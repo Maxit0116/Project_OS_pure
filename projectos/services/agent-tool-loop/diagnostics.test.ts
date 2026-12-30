@@ -5,6 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { writeCapabilityContext } from "../harness/tool-policy.js";
 import {
+  DEFAULT_DIAGNOSTICS_TIMEOUT_MS,
+  detectDiagnosticsProjectMode,
+  looksLikeEsmSource,
+  parseNodeCheckDiagnostics,
+  resolveNodeCheckTarget,
   parseTscDiagnostics,
   parseVitestDiagnostics,
   runDiagnosticsTool,
@@ -31,7 +36,10 @@ function tempWorkspace(): string {
   return root;
 }
 
-function ctxFor(root: string): AgentToolExecutionContext {
+function ctxFor(
+  root: string,
+  signal?: AbortSignal,
+): AgentToolExecutionContext {
   return {
     workspaceRoot: root,
     projectId: "proj_test",
@@ -46,6 +54,7 @@ function ctxFor(root: string): AgentToolExecutionContext {
       allowedReadPaths: ["src"],
     },
     permissionRules: [],
+    ...(signal ? { signal } : {}),
   };
 }
 
@@ -127,6 +136,68 @@ describe("parseVitestDiagnostics", () => {
   });
 });
 
+describe("parseNodeCheckDiagnostics", () => {
+  it("parses node --check SyntaxError output", () => {
+    const output = [
+      "/tmp/ws/src/app.js:2",
+      "import { addNumbers } from './lib.js'",
+      "         ^^^^^^^^^^",
+      "",
+      "SyntaxError: Unexpected token '{'",
+    ].join("\n");
+    const parsed = parseNodeCheckDiagnostics(output, "/tmp/ws", "src/app.js");
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]).toMatchObject({
+      path: "src/app.js",
+      line: 2,
+      severity: "error",
+      source: "node",
+      code: "SyntaxError",
+    });
+    expect(parsed[0]?.message).toMatch(/Unexpected token/u);
+  });
+});
+
+describe("detectDiagnosticsProjectMode", () => {
+  it("selects typescript when tsconfig.json exists", () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "tsconfig.json"), "{}\n", "utf8");
+    expect(detectDiagnosticsProjectMode(root, ["src/a.ts"])).toBe("typescript");
+  });
+
+  it("selects node-check for plain JS without tsconfig", () => {
+    const root = tempWorkspace();
+    expect(detectDiagnosticsProjectMode(root, ["src/app.js", "src/lib.mjs"])).toBe(
+      "node-check",
+    );
+  });
+
+  it("skips typecheck spawn for .ts files without tsconfig", () => {
+    const root = tempWorkspace();
+    expect(detectDiagnosticsProjectMode(root, ["src/a.ts"])).toBe("skip");
+  });
+});
+
+describe("looksLikeEsmSource / resolveNodeCheckTarget", () => {
+  it("detects import/export ESM sources", () => {
+    expect(looksLikeEsmSource("export const x = 1;\n")).toBe(true);
+    expect(looksLikeEsmSource("import { a } from './a.js';\n")).toBe(true);
+    expect(looksLikeEsmSource("const x = 1;\nmodule.exports = x;\n")).toBe(false);
+  });
+
+  it("rewrites ESM .js checks onto a temp .mjs copy for Node 22", () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src/app.js"), "export const x = {\n", "utf8");
+    const resolved = resolveNodeCheckTarget({
+      workspaceRoot: root,
+      relativePath: "src/app.js",
+    });
+    expect(resolved.checkPath.endsWith(".mjs")).toBe(true);
+    expect(resolved.cleanup).toBeTypeOf("function");
+    resolved.cleanup?.();
+  });
+});
+
 describe("summarizeDiagnostics", () => {
   it("builds a compact actionable summary", () => {
     const summary = summarizeDiagnostics({
@@ -158,6 +229,10 @@ describe("summarizeDiagnostics", () => {
 });
 
 describe("run_diagnostics tool", () => {
+  it("defaults to a strict 15s timeout budget", () => {
+    expect(DEFAULT_DIAGNOSTICS_TIMEOUT_MS).toBe(15_000);
+  });
+
   it("rejects path escape", async () => {
     const root = tempWorkspace();
     const result = await runDiagnosticsTool.execute(
@@ -170,6 +245,7 @@ describe("run_diagnostics tool", () => {
 
   it("runs injectable typecheck/test commands and returns structured output", async () => {
     const root = tempWorkspace();
+    writeFileSync(join(root, "tsconfig.json"), "{}\n", "utf8");
     writeFileSync(join(root, "src/math.ts"), "export const n = 1;\n", "utf8");
     writeFileSync(
       join(root, "src/math.test.ts"),
@@ -228,6 +304,7 @@ describe("run_diagnostics tool", () => {
 
   it("reports clean when injectable runners succeed", async () => {
     const root = tempWorkspace();
+    writeFileSync(join(root, "tsconfig.json"), "{}\n", "utf8");
     const runner: DiagnosticsCommandRunner = async ({ command, args }) => ({
       command,
       args: [...args],
@@ -250,5 +327,195 @@ describe("run_diagnostics tool", () => {
     expect(payload.ok).toBe(true);
     expect(payload.errorCount).toBe(0);
     expect(payload.diagnostics).toEqual([]);
+  });
+
+  it("completes fast on plain .js/.mjs workspaces without tsconfig (node --check)", async () => {
+    const root = tempWorkspace();
+    writeFileSync(
+      join(root, "src/app.js"),
+      "import { add } from './lib.js';\nexport const total = add(1, 2);\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "src/lib.js"),
+      "export function add(a, b) { return a + b; }\n",
+      "utf8",
+    );
+    writeFileSync(join(root, "src/extra.mjs"), "export const ok = true;\n", "utf8");
+
+    const started = Date.now();
+    const { payload } = await runIncrementalDiagnostics({
+      workspaceRoot: root,
+      paths: ["src/app.js", "src/lib.js", "src/extra.mjs"],
+      typecheck: true,
+      test: false,
+      timeoutMs: 10_000,
+      ctx: ctxFor(root),
+      // Real default runner path exercises node --check (no injectable mock).
+    });
+    const elapsed = Date.now() - started;
+
+    expect(payload.mode).toBe("node-check");
+    expect(payload.ok).toBe(true);
+    expect(payload.errorCount).toBe(0);
+    expect(elapsed).toBeLessThan(10_000);
+  });
+
+  it("returns syntax diagnostics from node --check on broken JS", async () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src/broken.js"), "export const x = {\n", "utf8");
+
+    const { payload } = await runIncrementalDiagnostics({
+      workspaceRoot: root,
+      paths: ["src/broken.js"],
+      typecheck: true,
+      test: false,
+      timeoutMs: 10_000,
+      ctx: ctxFor(root),
+    });
+
+    expect(payload.mode).toBe("node-check");
+    expect(payload.ok).toBe(false);
+    expect(
+      payload.diagnostics.some(
+        (item) => item.source === "node" && item.path.endsWith("src/broken.js"),
+      ),
+    ).toBe(true);
+  });
+
+  it("catches ESM .js syntax errors even when Node 22 --check would exit 0", async () => {
+    const root = tempWorkspace();
+    // Node 22 `node --check broken-import.js` returns 0 for this ESM source.
+    writeFileSync(
+      join(root, "src/broken-import.js"),
+      "import { add from './lib.js';\nexport const n = 1;\n",
+      "utf8",
+    );
+
+    const { payload } = await runIncrementalDiagnostics({
+      workspaceRoot: root,
+      paths: ["src/broken-import.js"],
+      typecheck: true,
+      test: false,
+      timeoutMs: 10_000,
+      ctx: ctxFor(root),
+    });
+
+    expect(payload.mode).toBe("node-check");
+    expect(payload.ok).toBe(false);
+    expect(
+      payload.diagnostics.some(
+        (item) =>
+          item.source === "node" && item.path.endsWith("src/broken-import.js"),
+      ),
+    ).toBe(true);
+  });
+
+  it("never spawns tsc/npx when tsconfig.json is missing", async () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src/app.js"), "export const n = 1;\n", "utf8");
+
+    const commands: string[] = [];
+    const runner: DiagnosticsCommandRunner = async ({ command, args }) => {
+      commands.push([command, ...args].join(" "));
+      return {
+        command,
+        args: [...args],
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        durationMs: 1,
+      };
+    };
+
+    const { payload } = await runIncrementalDiagnostics({
+      workspaceRoot: root,
+      paths: ["src/app.js"],
+      typecheck: true,
+      test: false,
+      timeoutMs: 5_000,
+      ctx: ctxFor(root),
+      runner,
+    });
+
+    expect(payload.mode).toBe("node-check");
+    expect(commands.some((cmd) => /\btsc\b|npx/u.test(cmd))).toBe(false);
+    expect(commands.some((cmd) => cmd.includes("--check"))).toBe(true);
+  });
+
+  it("honors AbortSignal cancellation before/during diagnostics", async () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src/app.js"), "export const n = 1;\n", "utf8");
+    const controller = new AbortController();
+    controller.abort();
+
+    const runner: DiagnosticsCommandRunner = async ({ command, args, signal }) => {
+      if (signal?.aborted) {
+        return {
+          command,
+          args: [...args],
+          exitCode: null,
+          stdout: "",
+          stderr: "aborted",
+          durationMs: 0,
+          cancelled: true,
+          blocked: true,
+        };
+      }
+      return {
+        command,
+        args: [...args],
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        durationMs: 1,
+      };
+    };
+
+    const { payload } = await runIncrementalDiagnostics({
+      workspaceRoot: root,
+      paths: ["src/app.js"],
+      typecheck: true,
+      test: false,
+      timeoutMs: 5_000,
+      ctx: ctxFor(root, controller.signal),
+      runner,
+    });
+
+    expect(payload.ok).toBe(false);
+    expect(
+      payload.typecheck?.cancelled === true ||
+        payload.summary.includes("cancelled") ||
+        payload.diagnostics.some((item) => /cancel/i.test(item.message)),
+    ).toBe(true);
+  });
+
+  it("surfaces timedOut when the runner reports a timeout", async () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src/app.js"), "export const n = 1;\n", "utf8");
+
+    const runner: DiagnosticsCommandRunner = async ({ command, args }) => ({
+      command,
+      args: [...args],
+      exitCode: null,
+      stdout: "",
+      stderr: "wall-clock timeout",
+      durationMs: 15_000,
+      timedOut: true,
+    });
+
+    const { payload } = await runIncrementalDiagnostics({
+      workspaceRoot: root,
+      paths: ["src/app.js"],
+      typecheck: true,
+      test: false,
+      timeoutMs: 1_000,
+      ctx: ctxFor(root),
+      runner,
+    });
+
+    expect(payload.ok).toBe(false);
+    expect(payload.typecheck?.timedOut).toBe(true);
+    expect(payload.summary).toMatch(/timed out/u);
   });
 });

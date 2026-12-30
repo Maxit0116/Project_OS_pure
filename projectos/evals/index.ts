@@ -20,11 +20,17 @@ export type {
   EvalTaskSuite,
   EvalToolCallTrace,
   FailureTaxonomy,
+  NonFatalEvalStopReason,
   RegressionGateResult,
   RegressionGateThresholds,
   ReportComparison,
   TrajectoryClassification,
   TrajectoryFailureDistribution,
+} from "./types.js";
+
+export {
+  NON_FATAL_EVAL_STOP_REASONS,
+  isNonFatalEvalStopReason,
 } from "./types.js";
 
 export {
@@ -107,6 +113,7 @@ export {
   createMockReferenceRunner,
   gateCandidateAgainstBaseline,
   runEvalSuite,
+  runWithTimeout,
 } from "./runner.js";
 export type { RunSuiteResult } from "./runner.js";
 
@@ -121,12 +128,15 @@ export {
   createOracleToolLoopModel,
   resolveDeepSeekConfig,
   redactSecrets,
+  toOpenAiMessages,
+  countSystemMessages,
   EVAL_RUNNER_ALIASES,
   canonicalRunnerId,
   createEvalRunnerByAlias,
   normalizeRunnerAlias,
   DEFAULT_DEEPSEEK_BASE_URL,
   DEFAULT_DEEPSEEK_MODEL,
+  DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
   MissingApiKeyError,
 } from "./runners/index.js";
 export type {

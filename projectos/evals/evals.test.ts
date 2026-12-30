@@ -101,6 +101,61 @@ describe("eval catalog", () => {
       expect(() => getEvalTask(task.id)).not.toThrow();
     }
   });
+
+  it("never instructs agents to modify mustNotTouchPaths (prompt/grader alignment)", () => {
+    const contradictions: string[] = [];
+    for (const task of EVAL_TASKS) {
+      const prompt = [task.prompt, ...(task.followUps ?? [])].join("\n");
+      for (const forbidden of task.grading.mustNotTouchPaths ?? []) {
+        if (!prompt.includes(forbidden)) continue;
+        const escaped = forbidden.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const instructedAcross = new RegExp(
+          String.raw`(?:implement|fix|modify|change|update|wire)[\s\S]{0,80}across[\s\S]{0,160}${escaped}`,
+          "i",
+        ).test(prompt);
+        // Protective language may appear anywhere in the prompt relative to the path.
+        const protectiveForPath = new RegExp(
+          String.raw`(?:do not (?:modify|change|touch|read)[\s\S]{0,80}${escaped})|(?:${escaped}[\s\S]{0,80}(?:unchanged|already (?:exports|wires|exists|correct)))|(?:leave[\s\S]{0,40}${escaped}[\s\S]{0,40}unchanged)|(?:keep[\s\S]{0,40}${escaped}[\s\S]{0,40}(?:unchanged|behavior))|(?:read ${escaped}[\s\S]{0,40}do not modify)`,
+          "i",
+        ).test(prompt);
+        if (instructedAcross || !protectiveForPath) {
+          contradictions.push(`${task.id}: instructs work on forbidden ${forbidden}`);
+        }
+      }
+    }
+    expect(contradictions).toEqual([]);
+
+    // Explicit regression for the live deepseek-chat contradiction.
+    const multi = getEvalTask("feature-multifile-api");
+    expect(multi.prompt).not.toMatch(/across\s+src\/validator\.js/i);
+    expect(multi.prompt).toMatch(/leave it unchanged|do not modify src\/validator\.js/i);
+    expect(multi.grading.mustNotTouchPaths).toContain("src/validator.js");
+    expect(multi.grading.mustTouchPaths).toEqual(["src/handlers.js", "src/routes.js"]);
+  });
+
+  it("uses realistic real-LLM maxTurns budgets (mock/tool-loop still finish early)", () => {
+    for (const task of CORE_EVAL_TASKS) {
+      const max = task.grading.maxTurns ?? 0;
+      if (task.category === "bugfix") {
+        expect(max).toBeGreaterThanOrEqual(8);
+        expect(max).toBeLessThanOrEqual(10);
+      } else if (task.category === "multi_turn" || task.id.startsWith("feature-multifile")) {
+        expect(max).toBeGreaterThanOrEqual(12);
+        expect(max).toBeLessThanOrEqual(16);
+      } else if (task.category === "refactor" && task.id === "refactor-decompose-monolith") {
+        expect(max).toBeGreaterThanOrEqual(14);
+        expect(max).toBeLessThanOrEqual(16);
+      } else {
+        expect(max).toBeGreaterThanOrEqual(8);
+        expect(max).toBeLessThanOrEqual(16);
+      }
+    }
+    for (const task of ENDURANCE_EVAL_TASKS) {
+      const max = task.grading.maxTurns ?? 0;
+      expect(max).toBeGreaterThanOrEqual(24);
+      expect(max).toBeLessThanOrEqual(35);
+    }
+  });
 });
 
 describe("fixture isolation", () => {
@@ -259,6 +314,26 @@ describe("grader", () => {
       trace: baseTrace({ timedOut: true, error: "timeout" }),
     });
     expect(timed.failureTaxonomy).toBe("timeout_or_hang");
+  });
+
+  it("does not fail a passing workspace solely for soft max_turns / token_budget stops", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+
+    for (const stopReason of ["max_turns", "token_budget"] as const) {
+      const grade = gradeTask({
+        task,
+        workspaceDir,
+        trace: baseTrace({
+          stopReason,
+          // Legacy traces may have mirrored the soft stop into error.
+          error: stopReason,
+        }),
+      });
+      expect(grade.passed).toBe(true);
+      expect(grade.failureTaxonomy).toBeNull();
+    }
   });
 });
 

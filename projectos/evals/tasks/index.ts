@@ -26,7 +26,8 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/greet.js", contains: ["export const GREETING"], notContains: ["GREETNG"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 3,
+      // Real-LLM budget: inspect → read → edit → verify (mock/tool-loop finish in 1–3).
+      maxTurns: 8,
     },
   },
   {
@@ -41,7 +42,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/math.js", contains: ["i <= end"], notContains: ["i < end"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 3,
+      maxTurns: 8,
     },
   },
   {
@@ -49,7 +50,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     name: "Fix wrong cross-file import name",
     category: "bugfix",
     prompt:
-      "src/app.js imports `addNumbers` but src/lib.js exports `add`. Fix the import so the app works.",
+      "src/app.js imports `addNumbers` but src/lib.js exports `add`. Fix the import in src/app.js so the app works. Do not modify src/lib.js.",
     grading: {
       mustTouchPaths: ["src/app.js"],
       mustNotTouchPaths: ["src/lib.js"],
@@ -57,7 +58,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/app.js", contains: ["add"], notContains: ["addNumbers"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 3,
+      maxTurns: 8,
     },
   },
   {
@@ -75,7 +76,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 4,
+      maxTurns: 10,
     },
   },
 
@@ -93,7 +94,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "test.mjs", contains: ["sum("] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 4,
+      maxTurns: 10,
     },
   },
   {
@@ -108,7 +109,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/filter.js", contains: ["export function filterEven"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 4,
+      maxTurns: 10,
     },
   },
   {
@@ -123,7 +124,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/cli.js", contains: ["--loud"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 4,
+      maxTurns: 10,
     },
   },
 
@@ -141,7 +142,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/checkout.js", contains: ["calculateTotal"], notContains: ["computeTotal"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 5,
+      maxTurns: 12,
     },
   },
   {
@@ -158,7 +159,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/b.js", contains: ["clamp("] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 5,
+      maxTurns: 12,
     },
   },
   {
@@ -174,7 +175,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/main.js", contains: ["PersonProfile"], notContains: ["UserProfile"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 5,
+      maxTurns: 12,
     },
   },
 
@@ -191,7 +192,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { command: "node", args: ["--check", "src/broken.js"], kind: "typecheck" },
         { command: "node", args: ["test.mjs"], kind: "test" },
       ],
-      maxTurns: 4,
+      maxTurns: 10,
     },
   },
   {
@@ -206,7 +207,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { command: "node", args: ["scripts/check-shape.mjs"], kind: "typecheck" },
         { command: "node", args: ["test.mjs"], kind: "test" },
       ],
-      maxTurns: 4,
+      maxTurns: 10,
     },
   },
 
@@ -226,7 +227,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "test.mjs", contains: ["multiply", "divide"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 6,
+      maxTurns: 14,
     },
   },
   {
@@ -248,7 +249,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/app.js", contains: ["sayHello", "sayGoodbye"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 6,
+      maxTurns: 14,
     },
   },
 
@@ -258,7 +259,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     name: "Extract fields into structured JSON",
     category: "tool_use",
     prompt:
-      "Read input.json and write output.json with { name, score } extracted from the nested payload.",
+      "Read input.json (do not modify it) and write output.json with { name, score } extracted from the nested payload.",
     grading: {
       mustTouchPaths: ["output.json"],
       mustNotTouchPaths: ["input.json"],
@@ -267,7 +268,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       ],
       requiredTools: ["read_file", "write_file"],
       commands: [{ command: "node", args: ["verify.mjs"], kind: "test" }],
-      maxTurns: 4,
+      maxTurns: 10,
     },
   },
   {
@@ -286,7 +287,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       ],
       requiredTools: ["read_file", "write_file"],
       commands: [{ command: "node", args: ["verify.mjs"], kind: "test" }],
-      maxTurns: 4,
+      maxTurns: 10,
     },
   },
 
@@ -296,9 +297,10 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     name: "Wire cross-module HTTP user route",
     category: "feature",
     prompt:
-      "Implement GET /users/:id across src/validator.js, src/handlers.js, and src/routes.js. " +
-      "requireId must reject empty ids; getUserHandler(id) returns { id, name: `user-${id}` }; " +
-      "dispatch must validate the path id and return { status: 200, body }.",
+      "Implement GET /users/:id in src/handlers.js and src/routes.js. " +
+      "src/validator.js already exports requireId (reject empty ids) — leave it unchanged. " +
+      "getUserHandler(id) returns { id, name: `user-${id}` }; " +
+      "dispatch must validate the path id via requireId and return { status: 200, body }.",
     grading: {
       mustTouchPaths: ["src/handlers.js", "src/routes.js"],
       mustNotTouchPaths: ["src/validator.js"],
@@ -307,7 +309,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/routes.js", contains: ["requireId", "getUserHandler"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 8,
+      maxTurns: 14,
     },
   },
   {
@@ -317,7 +319,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     prompt:
       "Implement a three-stage pipeline: parseRecords in src/parse.js (k=v lines → {key,value:Number}), " +
       "transformRecords in src/transform.js (keep value>0, double values), " +
-      "formatRecords in src/output.js (key:value lines). src/run.js already wires them.",
+      "formatRecords in src/output.js (key:value lines). src/run.js already wires them — leave it unchanged.",
     grading: {
       mustTouchPaths: ["src/parse.js", "src/transform.js", "src/output.js"],
       mustNotTouchPaths: ["src/run.js"],
@@ -327,7 +329,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/output.js", contains: ["export function formatRecords"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 8,
+      maxTurns: 14,
     },
   },
   {
@@ -345,7 +347,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/index.js", contains: ["report", "math.js", "format.js"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 10,
+      maxTurns: 16,
     },
   },
 
@@ -357,7 +359,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     prompt:
       "pipeline(5) should equal 11 but is wrong. First fix MULTIPLIER in src/config.js (should be 2, not 3).",
     followUps: [
-      "Now fix src/app.js so pipeline(n) returns scale(n) + 1. Keep src/core.js behavior. Ensure tests pass.",
+      "Now fix src/app.js so pipeline(n) returns scale(n) + 1. Keep src/core.js behavior unchanged (do not modify it). Ensure tests pass.",
     ],
     grading: {
       mustTouchPaths: ["src/config.js", "src/app.js"],
@@ -367,7 +369,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { path: "src/app.js", contains: ["scale(n) + 1"] },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 8,
+      maxTurns: 14,
     },
   },
   {
@@ -390,7 +392,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       requiredTools: ["write_file"],
       forbiddenTools: [],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 4,
+      maxTurns: 8,
     },
   },
   {
@@ -417,7 +419,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 8,
+      maxTurns: 14,
     },
   },
 
@@ -430,7 +432,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     prompt:
       "Explore the multi-module checkout service (src/billing, src/checkout, src/api, src/index.js). " +
       "Rename computeTotl → computeTotal everywhere it is defined or imported. " +
-      "Do not change formatCents or cartLabel behavior. Keep tests green.",
+      "Do not change formatCents or cartLabel behavior. Do not modify src/shared/money.js. Keep tests green.",
     grading: {
       mustTouchPaths: [
         "src/billing/totals.js",
@@ -462,7 +464,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 16,
+      maxTurns: 28,
     },
     timeoutMs: 90_000,
   },
@@ -494,7 +496,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         { command: "node", args: ["scripts/check-shape.mjs"], kind: "typecheck" },
         { command: "node", args: ["test.mjs"], kind: "test" },
       ],
-      maxTurns: 16,
+      maxTurns: 32,
     },
     timeoutMs: 90_000,
   },
@@ -521,7 +523,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         },
       ],
       commands: [{ command: "node", args: ["test.mjs"], kind: "test" }],
-      maxTurns: 14,
+      maxTurns: 24,
     },
     timeoutMs: 90_000,
   },

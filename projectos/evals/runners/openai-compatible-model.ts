@@ -90,11 +90,23 @@ function parseToolArguments(raw: string): Record<string, unknown> {
   return {};
 }
 
-function toOpenAiMessages(
+/**
+ * Build OpenAI chat messages without duplicating the system prompt.
+ *
+ * `AgentToolLoop` already puts `systemPrompt` into `request.messages` as a
+ * leading `{ role: "system" }` entry. Prepending `request.systemPrompt` again
+ * doubles ~4k input tokens on every DeepSeek turn.
+ */
+export function toOpenAiMessages(
   request: AgentModelTurnRequest,
 ): Array<Record<string, unknown>> {
   const out: Array<Record<string, unknown>> = [];
-  if (request.systemPrompt.trim()) {
+  const messagesHaveSystem = request.messages.some(
+    (message) => message.role === "system",
+  );
+  // Only inject the top-level systemPrompt when the transcript does not already
+  // carry a system message (loop engines always include one; bare adapters may not).
+  if (request.systemPrompt.trim() && !messagesHaveSystem) {
     out.push({ role: "system", content: request.systemPrompt });
   }
   for (const message of request.messages) {
@@ -114,6 +126,13 @@ function toOpenAiMessages(
     }
   }
   return out;
+}
+
+/** Count `role: "system"` entries in a chat-completions message array. */
+export function countSystemMessages(
+  messages: ReadonlyArray<Record<string, unknown>>,
+): number {
+  return messages.filter((message) => message.role === "system").length;
 }
 
 function toOpenAiMessage(message: AgentLoopMessage): Record<string, unknown> {

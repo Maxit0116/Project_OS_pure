@@ -105,26 +105,22 @@ function parseEdits(
 export const applyMultiFilePatchTool: AgentToolDefinition = {
   name: "apply_multi_file_patch",
   description:
-    "Atomically apply an ordered batch of file edits (search-replace hunks, " +
-    "creates, writes, safe deletes) across multiple files. Validates all " +
-    "anchors and path bounds in memory first — if ANY edit fails, rolls back " +
-    "cleanly (zero partial writes) and returns which file/hunk mismatched " +
-    "with nearby line context. Prefer this for coordinated multi-file changes.",
+    "Atomic multi-file edits (hunks/create/write/delete). Exact→fuzzy " +
+    "validate-all; any failure → full rollback. Prefer for coordinated changes.",
   readOnly: false,
   parameters: {
     type: "object",
     properties: {
       edits: {
         type: "array",
-        description:
-          "Ordered file edits. Each entry is one of: hunks[], contents(+optional create), or delete=true.",
+        description: "Ordered edits: hunks[], contents(+create), or delete=true",
         items: {
           type: "object",
           properties: {
             path: { type: "string", description: "Workspace-relative path" },
             hunks: {
               type: "array",
-              description: "Search/replace hunks (old_string → new_string)",
+              description: "Search/replace hunks",
               items: {
                 type: "object",
                 properties: {
@@ -140,15 +136,15 @@ export const applyMultiFilePatchTool: AgentToolDefinition = {
             },
             contents: {
               type: "string",
-              description: "Full file contents for create or overwrite",
+              description: "Full contents (create/overwrite)",
             },
             create: {
               type: "boolean",
-              description: "Require create (fails if path already exists)",
+              description: "Fail if path exists",
             },
             delete: {
               type: "boolean",
-              description: "Safely delete an existing file",
+              description: "Delete existing file",
             },
           },
           required: ["path"],
@@ -157,8 +153,7 @@ export const applyMultiFilePatchTool: AgentToolDefinition = {
       },
       check_syntax: {
         type: "boolean",
-        description:
-          "When true, reject TS/JS/JSON edits that introduce parse errors (default false)",
+        description: "Reject parse errors in TS/JS/JSON",
       },
     },
     required: ["edits"],

@@ -43,7 +43,9 @@ npx tsx evals/cli.ts --runner codex --task bugfix-typo-constant
 
 # Live DeepSeek / OpenAI-compatible (requires DEEPSEEK_API_KEY; skips gracefully if unset)
 export DEEPSEEK_API_KEY=…   # or --env-file ./path/to/.env.local (not checked in)
+# --max-tokens = per-completion limit; --max-run-tokens = cumulative run budget (default 150000)
 npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2 --max-tokens 2048
+npx tsx evals/cli.ts --runner deepseek --max-tokens 4096 --max-run-tokens 200000
 npx tsx evals/cli.ts --runner deepseek --model deepseek-chat --task bugfix-typo-constant
 
 # Compare mock vs Path A and fail CI on regressions
@@ -124,6 +126,19 @@ The classifier analyzes failed trajectories (tool errors, timeouts, patch mismat
 - per-task primary + multi-bucket classification
 - diagnostic excerpt + actionable fix hint
 - suite-level failure-distribution summary
+
+Live engine stopReasons are mapped explicitly: `token_budget` → `context_overflow`, `max_turns` / explore-only zero-edit → `incomplete_plan`. `unknown` is reserved for genuinely unclassified errors (missing CLI/API key, opaque provider aborts).
+
+## Real-LLM `maxTurns` budgets
+
+Task `grading.maxTurns` is the live-runner turn ceiling (mock / oracle tool-loop still finish in 1–3 turns):
+
+| Task shape | Typical `maxTurns` |
+|---|---|
+| Simple bugfix / tool-use | 8–10 |
+| Feature / refactor / self-heal | 10–12 |
+| Multi-file / multi-turn | 12–16 |
+| Endurance | 24–35 |
 
 ## Regression gate
 

@@ -100,20 +100,18 @@ export async function executeMcpTool(
 /** Catch-all dispatcher tool when the model calls an unregistered mcp:* name. */
 export const mcpDispatchTool: AgentToolDefinition = {
   name: "mcp_tools",
-  description:
-    "Invoke an external MCP tool by qualified name (mcp:server:tool). " +
-    "Subject to deny-by-default ToolPolicy permissions.",
+  description: "Invoke MCP tool by qualified name (mcp:server:tool; policy-gated).",
   readOnly: false,
   parameters: {
     type: "object",
     properties: {
       name: {
         type: "string",
-        description: "Qualified MCP tool name (mcp:serverId:toolName)",
+        description: "mcp:serverId:toolName",
       },
       arguments: {
         type: "object",
-        description: "Tool arguments object",
+        description: "Tool arguments",
       },
     },
     required: ["name"],

@@ -24,17 +24,16 @@ function parseHunks(value: unknown): PatchHunk[] | null {
 export const editPatchTool: AgentToolDefinition = {
   name: "edit_patch",
   description:
-    "Apply a targeted str_replace / multi-hunk patch with uniqueness checks. " +
-    "Writes atomically with backup via recoverable transactions. " +
-    "Full-file contents only for new or small files.",
+    "Apply str_replace / multi-hunk patch (uniqueness-checked; atomic). " +
+    "Full contents only for new/small files.",
   readOnly: false,
   parameters: {
     type: "object",
     properties: {
-      path: { type: "string", description: "Workspace-relative file path" },
+      path: { type: "string", description: "Workspace-relative path" },
       hunks: {
         type: "array",
-        description: "Ordered str_replace hunks (oldText → newText)",
+        description: "str_replace hunks (oldText → newText)",
         items: {
           type: "object",
           properties: {
@@ -48,11 +47,11 @@ export const editPatchTool: AgentToolDefinition = {
       },
       contents: {
         type: "string",
-        description: "Full file contents (new/small files only unless allowFullWrite)",
+        description: "Full contents (new/small files)",
       },
       allowFullWrite: {
         type: "boolean",
-        description: "Permit full rewrite of larger existing files (default false)",
+        description: "Allow full rewrite of larger files",
       },
     },
     required: ["path"],
