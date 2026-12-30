@@ -1180,6 +1180,11 @@ export class AgentOrchestrator {
     string,
     Set<(trace: AgentTransientTrace) => void>
   >();
+  /** Ephemeral token/reasoning deltas — not persisted to durable run JSONL. */
+  private readonly streamingListeners = new Map<
+    string,
+    Set<(event: import("../../contracts/run-state.js").StreamingDeltaEvent) => void>
+  >();
   /** Live mid-run decision waiters. Restart clears these — never auto-resume writes. */
   private readonly pendingDecisionWaits = new Map<string, PendingDecisionWait>();
 
@@ -2024,6 +2029,7 @@ export class AgentOrchestrator {
   private removeRunFromMemory(runId: string): void {
     this.listeners.delete(runId);
     this.transientListeners.delete(runId);
+    this.streamingListeners.delete(runId);
     this.runAbortControllers.delete(runId);
     this.eventPersistenceFailedRunIds.delete(runId);
     this.terminalRootRunIdSet.delete(runId);
@@ -2087,6 +2093,42 @@ export class AgentOrchestrator {
         this.transientListeners.delete(runId);
       }
     };
+  }
+
+  /**
+   * Subscribe to ephemeral assistant text / reasoning deltas for a run.
+   * Deltas are not replayed (not durable); only live frames after subscribe.
+   */
+  subscribeStreaming(
+    runId: string,
+    listener: (
+      event: import("../../contracts/run-state.js").StreamingDeltaEvent,
+    ) => void,
+  ): () => void {
+    const set = this.streamingListeners.get(runId) ?? new Set();
+    set.add(listener);
+    this.streamingListeners.set(runId, set);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) {
+        this.streamingListeners.delete(runId);
+      }
+    };
+  }
+
+  /** Fan out a live streaming delta to IPC / LocalApi subscribers. */
+  emitStreamingDelta(
+    runId: string,
+    event: import("../../contracts/run-state.js").StreamingDeltaEvent,
+  ): void {
+    if (event.runId !== runId) return;
+    for (const listener of [...(this.streamingListeners.get(runId) ?? [])]) {
+      try {
+        listener(event);
+      } catch {
+        // Observers must not break the run.
+      }
+    }
   }
 
   streamExistingTransientTraces(

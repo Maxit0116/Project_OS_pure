@@ -73,9 +73,12 @@ export function getProjectOsService(): ProjectOSLocalApi {
     service = new ProjectOSLocalApi({
       // The scripted executor needs no model, so it ships only in development
       // builds, or in a demo build that sets PROJECTOS_SCRIPTED_EXECUTOR=1.
+      // Path A `tool-loop` is registered by LocalApi (selectable runtime;
+      // default path remains kind:"model").
       executors: createExecutorRegistry({
         scripted: !app.isPackaged || process.env.PROJECTOS_SCRIPTED_EXECUTOR === '1',
       }),
+      registerToolLoopExecutor: true,
       // DEV ONLY: auto-seed Team Board wireframe sample into every opened project.
       // Remove / force false before shipping a packaged build.
       seedDevWireframeSample:

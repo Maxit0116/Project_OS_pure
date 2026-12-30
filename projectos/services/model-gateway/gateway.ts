@@ -5,7 +5,7 @@ import type {
   ModelToolDefinition,
 } from "../../contracts/model-gateway.js";
 import type { CapabilityContext, ToolPermissionRule } from "../../contracts/tool-policy.js";
-import type { ModelProfile } from "../../contracts/settings.js";
+import type { ModelProfile, ThinkingDepth } from "../../contracts/settings.js";
 import { modelProfileLabel } from "../../contracts/settings.js";
 import type { SecretStore } from "../../persistence/secret-store.js";
 import { ProjectOSError } from "../../errors.js";
@@ -54,6 +54,29 @@ export interface ModelGatewayStreamOptions {
   maxTotalDurationMs?: number;
   /** Fired for each text / reasoning / usage / finish delta from the provider. */
   onDelta?: import("./streaming.js").ProviderStreamHandler;
+}
+
+/** One AgentToolLoop / multi-message tool turn through the provider stream path. */
+export interface ModelGatewayAgentTurnInput {
+  projectId?: string;
+  systemPrompt?: string;
+  messages: ProviderMessage[];
+  tools: ModelToolDefinition[];
+  signal?: AbortSignal;
+  maxOutputTokens?: number;
+  thinkingDepth?: ThinkingDepth;
+  maxTotalDurationMs?: number;
+  onDelta?: import("./streaming.js").ProviderStreamHandler;
+  redactionPolicy?: import("../../contracts/model-gateway.js").RedactionPolicy;
+}
+
+export interface ModelGatewayAgentTurnResult {
+  requestId: string;
+  output: string;
+  toolCalls?: ModelToolCall[];
+  finishReason?: string;
+  usage: { inputTokens: number; outputTokens: number };
+  latencyMs: number;
 }
 
 export interface ModelGatewayOptions {
@@ -410,6 +433,151 @@ export class ModelGateway {
           : {}),
       },
       usageStatus: usageReported ? "reported" : "missing",
+      latencyMs: Date.now() - started,
+    };
+  }
+
+  /**
+   * Single multi-message tool turn for AgentToolLoop. Streams token deltas via
+   * `onDelta` and returns provider tool calls (arguments stay JSON strings).
+   */
+  async completeAgentTurn(
+    profile: ModelProfile,
+    input: ModelGatewayAgentTurnInput,
+  ): Promise<ModelGatewayAgentTurnResult> {
+    const started = Date.now();
+    const resolved = resolveProfileForGateway(profile);
+    const adapter = createProviderAdapter(resolved.apiFormat);
+    const apiKey = await resolveApiKey(this.secretStore, resolved);
+    if (!apiKey && apiKeyRequired(resolved.apiFormat)) {
+      throw new ProjectOSError(
+        "model_connection_failed",
+        `Model profile '${profile.id}' is missing an API key`,
+      );
+    }
+
+    if (input.signal?.aborted) {
+      const requestId = newModelRequestId();
+      throw new ProjectOSError(
+        "operation_cancelled",
+        "Model request cancelled",
+        { details: { requestId } },
+      );
+    }
+
+    const requestId = newModelRequestId();
+    throwIfCallerBudgetSpent(requestId, started, input.maxTotalDurationMs);
+    const deadline = budgetAbortSignal(input.signal, input.maxTotalDurationMs, started);
+    const redactionPolicy = input.redactionPolicy ?? "secrets_and_paths";
+    const syntheticRequest: ModelGatewayRequest = {
+      requestKind: "agent_step",
+      input: "",
+      redactionPolicy,
+      ...(input.projectId ? { projectId: input.projectId } : {}),
+      ...(input.maxOutputTokens !== undefined
+        ? { maxOutputTokens: input.maxOutputTokens }
+        : {}),
+      ...(input.thinkingDepth !== undefined
+        ? { thinkingDepth: input.thinkingDepth }
+        : {}),
+      ...(input.systemPrompt
+        ? { systemPrompt: input.systemPrompt }
+        : {}),
+    };
+    const providerInput: ProviderStreamCompleteInput = applyOutboundRequestBounds(
+      {
+        ...(input.systemPrompt
+          ? {
+              systemPrompt: redactText(input.systemPrompt, redactionPolicy),
+            }
+          : {}),
+        messages: input.messages,
+        tools: input.tools,
+        ...(input.maxOutputTokens !== undefined
+          ? { maxOutputTokens: input.maxOutputTokens }
+          : {}),
+        ...(input.thinkingDepth !== undefined
+          ? { thinkingDepth: input.thinkingDepth }
+          : {}),
+        ...(deadline.signal ? { signal: deadline.signal } : {}),
+        ...this.outboundBudgetFields(profile, syntheticRequest),
+        ...(input.onDelta ? { onDelta: input.onDelta } : {}),
+      },
+      this.outboundRequestBounds,
+    );
+
+    const runStream =
+      typeof adapter.completeStream === "function"
+        ? adapter.completeStream.bind(adapter)
+        : adapter.complete.bind(adapter);
+
+    let result;
+    try {
+      result = await runStream(resolved, apiKey, providerInput);
+    } catch (error) {
+      const cancelled = Boolean(input.signal?.aborted);
+      this.settle({
+        requestId,
+        status: cancelled ? "cancelled" : "failed",
+        usageStatus: "missing",
+        inputTokens: 0,
+        outputTokens: 0,
+        provider: modelProfileLabel(profile),
+        model: profile.model,
+        requestKind: "agent_step",
+      });
+      if (cancelled) {
+        throw new ProjectOSError(
+          "operation_cancelled",
+          "Model request cancelled",
+          { cause: error, details: { requestId } },
+        );
+      }
+      throwIfCallerBudgetSpent(requestId, started, input.maxTotalDurationMs);
+      throw attachModelRequestId(requestId, error);
+    } finally {
+      deadline.stop();
+    }
+
+    const usageReported = result.usageReported !== false;
+    const inputTokens = usageReported ? result.inputTokens : 0;
+    const outputTokens = usageReported ? result.outputTokens : 0;
+    this.settle({
+      requestId,
+      status: "ok",
+      usageStatus: usageReported ? "reported" : "missing",
+      inputTokens,
+      outputTokens,
+      provider: modelProfileLabel(profile),
+      model: profile.model,
+      requestKind: "agent_step",
+      ...(result.outboundReservationId
+        ? { reservationId: result.outboundReservationId }
+        : {}),
+    });
+    if (
+      usageReported &&
+      this.outboundBudget &&
+      result.outboundReservationId
+    ) {
+      this.outboundBudget.annotateReservationUsage(result.outboundReservationId, {
+        inputTokens,
+        outputTokens,
+      });
+    }
+
+    const toolCalls = result.toolCalls?.map((call) => ({
+      id: call.id,
+      name: call.name,
+      arguments: call.arguments,
+    }));
+
+    return {
+      requestId,
+      output: redactText(result.output, redactionPolicy),
+      ...(toolCalls?.length ? { toolCalls } : {}),
+      ...(result.finishReason ? { finishReason: result.finishReason } : {}),
+      usage: { inputTokens, outputTokens },
       latencyMs: Date.now() - started,
     };
   }
