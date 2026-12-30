@@ -20,7 +20,12 @@ export type EvalCategory =
   | "worktree_stress";
 
 /** Coding-task suite membership. Stress harness scenarios use `--suite stress`. */
-export type EvalTaskSuite = "core" | "endurance" | "realworld" | "self-repo";
+export type EvalTaskSuite =
+  | "core"
+  | "endurance"
+  | "realworld"
+  | "self-repo"
+  | "large-repo";
 
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
@@ -108,6 +113,25 @@ export interface EvalToolCallTrace {
   ok: boolean;
   error?: string;
   path?: string;
+  /**
+   * Tool arguments when available (used by stuck_loop identical-call detection).
+   * Stable JSON-serializable object; omitted when the runner cannot recover args.
+   */
+  args?: Record<string, unknown>;
+}
+
+/**
+ * Conditional Best-of-N telemetry attached to every BoN-enabled task
+ * (passing and failing alike).
+ */
+export interface EvalBestOfNTelemetry {
+  maxAttempts: number;
+  attemptsRun: number;
+  escalated: boolean;
+  winnerIndex: number;
+  winnerPassed: boolean;
+  /** True when a later attempt rescued a failed earlier attempt. */
+  rescued: boolean;
 }
 
 /**
@@ -174,7 +198,16 @@ export function isNonFatalEvalStopReason(
 
 export interface EvalRunTrace {
   taskId: string;
+  /**
+   * Turns counted for grading / maxTurns. For Best-of-N this is the
+   * **winning candidate's** turn count (not the sum across attempts).
+   */
   turns: number;
+  /**
+   * Sum of turns across every Best-of-N attempt (diagnostic only; not
+   * compared against maxTurns).
+   */
+  totalTurnsAcrossAttempts?: number;
   durationMs: number;
   toolCalls: readonly EvalToolCallTrace[];
   /** Workspace-relative paths the runner reports writing. */
@@ -191,6 +224,8 @@ export interface EvalRunTrace {
   notes?: string;
   /** Optional usage / cost telemetry from live engines. */
   telemetry?: EvalRunTelemetry;
+  /** Best-of-N accounting (present on every BoN-enabled task). */
+  bestOfN?: EvalBestOfNTelemetry;
 }
 
 /** Per-task trajectory classification produced by the AG-14 classifier. */
@@ -218,9 +253,13 @@ export interface EvalGradeResult {
   failureTaxonomy: FailureTaxonomy | null;
   reasons: readonly string[];
   turns: number;
+  /** Sum of turns across Best-of-N attempts (diagnostic). */
+  totalTurnsAcrossAttempts?: number;
   durationMs: number;
   changedPaths: readonly string[];
   telemetry?: EvalRunTelemetry;
+  /** Best-of-N accounting mirrored from the run trace. */
+  bestOfN?: EvalBestOfNTelemetry;
   /** Rich trajectory classification (null when passed). */
   trajectoryClassification?: TrajectoryClassification | null;
 }

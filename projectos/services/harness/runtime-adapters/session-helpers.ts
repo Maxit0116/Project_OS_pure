@@ -1,6 +1,7 @@
 import type {
   ApprovalDecision,
   ApprovalRequest,
+  RuntimeHangDiagnostics,
   RuntimeRunResult,
   RuntimeStreamEvent,
   RuntimeUsage,
@@ -46,6 +47,7 @@ export function buildRunResult(input: {
   exitCode: number | null;
   spawnError?: string;
   resultTextOverride?: string;
+  hangDiagnostics?: RuntimeHangDiagnostics;
 }): RuntimeRunResult {
   const meta = collectSessionMeta(input.events);
   const fatal = input.events.find(
@@ -65,6 +67,9 @@ export function buildRunResult(input: {
     ...(resultText !== undefined ? { resultText } : {}),
     ...(meta.usage !== undefined ? { usage: meta.usage } : {}),
     ...(meta.sessionId !== undefined ? { sessionId: meta.sessionId } : {}),
+    ...(input.hangDiagnostics
+      ? { hangDiagnostics: input.hangDiagnostics }
+      : {}),
     ...(fatal && fatal.type === "error"
       ? { errorMessage: fatal.message }
       : input.spawnError

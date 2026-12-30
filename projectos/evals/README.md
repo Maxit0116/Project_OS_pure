@@ -8,6 +8,7 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - **3 endurance** multi-file coding tasks (AG-13) via `--suite endurance`.
 - **16 realworld** multi-file TypeScript commit-replay tasks (V7-4 + V8-4) via `--suite realworld`.
 - **6 self-repo** Path C multi-file TypeScript tasks (V9-4) via `--suite self-repo`.
+- **6 large-repo** Path C blind-discovery tasks on a ~40-file TypeScript monorepo (V10-1) via `--suite large-repo`.
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
 - Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `deepseek` (live OpenAI-compatible / DeepSeek).
@@ -41,10 +42,14 @@ npx tsx evals/cli.ts --suite realworld --runner tool-loop
 npm run eval:self-repo
 npx tsx evals/cli.ts --suite self-repo --runner tool-loop
 
+# V10-1 large-repo blind-discovery suite (~40-file monorepo; zero path hints)
+npm run eval:large-repo
+npx tsx evals/cli.ts --suite large-repo --runner tool-loop
+
 # AG-13 stress harness (checkpoint / watchdog / worktree)
 npm run eval:stress
 
-# Everything (core + endurance + realworld + stress)
+# Everything (core + endurance + realworld + self-repo + large-repo + stress)
 npm run eval:all
 
 # Path B (requires `claude` / `codex` on PATH)
@@ -69,8 +74,10 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 | `core` | 22 coding tasks | **yes** (`eval:mock`) |
 | `endurance` | 3 long-horizon multi-file coding tasks | no |
 | `realworld` | 16 multi-file TypeScript commit-replay tasks (V7-4 + V8-4) | no |
+| `self-repo` | 6 Project OS–pattern multi-file TypeScript tasks (V9-4) | no |
+| `large-repo` | 6 blind-discovery tasks on a ~40-file monorepo (V10-1) | no |
 | `stress` | 5 deterministic V3/V4 module stress scenarios | no |
-| `all` | core + endurance + realworld + stress | no |
+| `all` | core + endurance + realworld + self-repo + large-repo + stress | no |
 
 ## Runners
 
@@ -78,8 +85,9 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 |---|---|---|
 | `mock` / `mock-reference` | `mock-reference` | Applies `expected/` overlays (CI harness) |
 | `tool-loop` / `path-a-tool-loop` | `tool-loop` | Path A `runAgentToolLoop` (default oracle model) |
-| `claude-code` / `path-b-claude-code` | `claude-code` | Path B Claude Code CLI adapter |
-| `codex` / `path-b-codex` | `codex` | Path B Codex CLI adapter |
+| `claude-code` / `path-b-claude-code` | `claude-code` | Path C Claude Code CLI runtime adapter |
+| `codex` / `path-b-codex` | `codex` | Path C Codex CLI runtime adapter |
+| `acp` / `path-c-acp` | `acp` | Path C ACP JSON-RPC runtime adapter |
 | `deepseek` / `openai-compatible` | `deepseek` | Live DeepSeek / OpenAI-compatible chat-completions tool loop |
 
 Live DeepSeek env (never commit keys):
@@ -150,6 +158,7 @@ Task `grading.maxTurns` is the live-runner turn ceiling (mock / oracle tool-loop
 | Feature / refactor / self-heal | 10–12 |
 | Multi-file / multi-turn | 12–16 |
 | Realworld (TS commit-replay) | 12–20 (per prompt; follow-ups get a fresh allocation) |
+| Self-repo / large-repo | 16–28 (large-repo needs discovery budget) |
 | Endurance | 24–35 |
 
 ### Outcome-first grading (V7-4)

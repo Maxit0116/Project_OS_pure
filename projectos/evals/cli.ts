@@ -29,7 +29,9 @@ import { runEvalSuite } from "./runner.js";
 import {
   EVAL_RUNNER_ALIASES,
   createEvalRunnerByAlias,
+  isExternalRuntimeRunnerAlias,
   normalizeRunnerAlias,
+  preflightEvalRunnerAlias,
   type EvalRunnerAlias,
 } from "./runners/index.js";
 import {
@@ -283,11 +285,11 @@ function printHelp(): void {
 Options:
   --out DIR              Output directory (default: ./eval-output)
   --task ID              Run a single coding task (repeatable)
-  --suite NAME           core|endurance|realworld|self-repo|stress|all
+  --suite NAME           core|endurance|realworld|self-repo|large-repo|stress|all
                          (default: core — keeps CI fast)
-  --runner NAME          mock|tool-loop|claude-code|codex|deepseek
+  --runner NAME          mock|tool-loop|claude-code|codex|acp|deepseek
                          (also: mock-reference, path-a-tool-loop,
-                          path-b-claude-code, path-b-codex,
+                          path-b-claude-code, path-b-codex, path-c-acp,
                           openai-compatible)
   --model NAME           Override model id for --runner deepseek
                          (default: DEEPSEEK_MODEL or deepseek-chat)
@@ -328,6 +330,7 @@ Examples:
   npx tsx evals/cli.ts --suite endurance --runner tool-loop
   npx tsx evals/cli.ts --suite realworld --runner mock
   npx tsx evals/cli.ts --suite self-repo --runner mock
+  npx tsx evals/cli.ts --suite large-repo --runner mock
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
@@ -473,6 +476,14 @@ async function main(): Promise<void> {
         console.warn(
           `[deepseek] DEEPSEEK_API_KEY is unset — tasks will be reported as skipped/errors (CI-safe).`,
         );
+      }
+      if (isExternalRuntimeRunnerAlias(alias)) {
+        const preflight = await preflightEvalRunnerAlias(alias);
+        if (!preflight.ok) {
+          console.error(preflight.hint);
+          process.exitCode = 1;
+          return;
+        }
       }
       const runner = createEvalRunnerByAlias(alias, {
         ...(isDeepSeek

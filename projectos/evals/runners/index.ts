@@ -12,6 +12,19 @@ export {
   type CliRuntimeProfile,
 } from "./cli-runtime-runner.js";
 export {
+  createRuntimeAdapterEvalRunner,
+  createClaudeCodeRuntimeEvalRunner,
+  createCodexRuntimeEvalRunner,
+  createAcpRuntimeEvalRunner,
+  preflightRuntimeAdapter,
+  runRuntimeAdapterEvalTask,
+  runtimeAdapterInstallHint,
+  type EvalTaskResult,
+  type RuntimeAdapterEvalProfile,
+  type RuntimeAdapterEvalRunnerOptions,
+  type RuntimeAdapterPreflightResult,
+} from "./runtime-adapter-runner.js";
+export {
   createDeepSeekEvalRunner,
   DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
   type DeepSeekEvalRunnerOptions,
@@ -32,9 +45,13 @@ export {
 export { createOracleToolLoopModel } from "./oracle-model.js";
 export {
   EVAL_RUNNER_ALIASES,
+  EXTERNAL_RUNTIME_EVAL_PROFILES,
   canonicalRunnerId,
   createEvalRunnerByAlias,
+  externalRuntimeProfileForAlias,
+  isExternalRuntimeRunnerAlias,
   normalizeRunnerAlias,
+  preflightEvalRunnerAlias,
   type EvalRunnerAlias,
   type CreateEvalRunnerByAliasOptions,
 } from "./resolve-runner.js";

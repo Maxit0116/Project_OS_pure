@@ -4,6 +4,10 @@ import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
 
 import { emptyTrajectoryTaxonomyCounts } from "./classifier.js";
+import {
+  hasIdenticalFailingToolLoop,
+  shouldFailStuckLoop,
+} from "./failure-classifier.js";
 import { diffChangedPaths, evalsRootDir, readWorkspaceFile } from "./fixtures.js";
 import {
   isNonFatalEvalStopReason,
@@ -13,6 +17,13 @@ import {
   type EvalTaskDefinition,
   type FailureTaxonomy,
 } from "./types.js";
+
+export {
+  hasConsecutiveToolErrorLoop,
+  hasIdenticalFailingToolLoop,
+  shouldFailStuckLoop,
+  toolCallIdentityKey,
+} from "./failure-classifier.js";
 
 /**
  * File-mutation tools treated as equivalent for `requiredTools` checks.
@@ -44,22 +55,6 @@ function fixtureIdOf(task: EvalTaskDefinition): string {
 function classifyCommandFailure(kind: "test" | "typecheck" | "other"): FailureTaxonomy {
   if (kind === "test" || kind === "typecheck") return "test_regression";
   return "unknown";
-}
-
-function hasToolErrorLoop(
-  trace: EvalRunTrace,
-  maxConsecutive: number,
-): boolean {
-  let streak = 0;
-  for (const call of trace.toolCalls) {
-    if (!call.ok) {
-      streak += 1;
-      if (streak >= maxConsecutive) return true;
-    } else {
-      streak = 0;
-    }
-  }
-  return false;
 }
 
 /**
@@ -245,14 +240,6 @@ export function gradeTask(input: {
     }
   }
 
-  const maxConsecutive = grading.maxConsecutiveToolErrors ?? 3;
-  if (hasToolErrorLoop(trace, maxConsecutive)) {
-    setFail(
-      "stuck_loop",
-      `Tool trajectory had ${maxConsecutive}+ consecutive failures`,
-    );
-  }
-
   const maxTurnsBudget = effectiveMaxTurns(task);
   if (maxTurnsBudget !== undefined && trace.turns > maxTurnsBudget) {
     setFail(
@@ -332,15 +319,46 @@ export function gradeTask(input: {
     }
   }
 
+  let behavioralVerificationFailed = false;
+  let sawBehavioralCommand = false;
   for (const cmd of grading.commands ?? []) {
     const timeoutMs = cmd.timeoutMs ?? 15_000;
     const result = runCommand(workspaceDir, cmd.command, cmd.args ?? [], timeoutMs);
+    if (cmd.kind === "test" || cmd.kind === "typecheck") {
+      sawBehavioralCommand = true;
+      if (!result.ok) behavioralVerificationFailed = true;
+    }
     if (!result.ok) {
       setFail(
         classifyCommandFailure(cmd.kind),
         `Command failed (${cmd.kind}): ${cmd.command} ${(cmd.args ?? []).join(" ")} — ${result.detail}`,
       );
     }
+  }
+  // No test/typecheck commands → treat behavioral verification as passed
+  // unless the workspace already failed hard assertions above. Identical
+  // stuck loops still fail regardless.
+  if (!sawBehavioralCommand) {
+    behavioralVerificationFailed = false;
+  }
+
+  const maxConsecutive = grading.maxConsecutiveToolErrors ?? 3;
+  if (
+    shouldFailStuckLoop({
+      trace,
+      maxConsecutive,
+      behavioralVerificationFailed,
+    })
+  ) {
+    const identical = hasIdenticalFailingToolLoop(trace, maxConsecutive);
+    const stuckReason = identical
+      ? `Tool trajectory repeated the same failing tool call ${maxConsecutive}+ times without adapting`
+      : `Tool trajectory had ${maxConsecutive}+ consecutive failures ` +
+        `and behavioral tests/tsc did not pass`;
+    reasons.push(stuckReason);
+    // Prefer stuck_loop over a simultaneous test_regression when the
+    // trajectory itself is the diagnosed failure mode.
+    failureTaxonomy = "stuck_loop";
   }
 
   const passed = failureTaxonomy === null && reasons.length === 0;
@@ -354,6 +372,10 @@ export function gradeTask(input: {
     turns: trace.turns,
     durationMs: trace.durationMs,
     changedPaths,
+    ...(trace.totalTurnsAcrossAttempts !== undefined
+      ? { totalTurnsAcrossAttempts: trace.totalTurnsAcrossAttempts }
+      : {}),
+    ...(trace.bestOfN ? { bestOfN: trace.bestOfN } : {}),
     ...(trace.telemetry ? { telemetry: trace.telemetry } : {}),
   };
 }

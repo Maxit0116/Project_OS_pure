@@ -1,4 +1,5 @@
 import type { EvalTaskDefinition } from "../types.js";
+import { LARGE_REPO_EVAL_TASK_DEFINITIONS } from "../suites/large-repo/index.js";
 import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
 
 /**
@@ -8,6 +9,7 @@ import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
  * - **endurance** (3): AG-13 long-horizon multi-file coding tasks (`--suite endurance`)
  * - **realworld** (16): V7-4 + V8-4 multi-file TypeScript commit-replay tasks (`--suite realworld`)
  * - **self-repo** (6): V9-4 Path C multi-file tasks derived from Project OS patterns (`--suite self-repo`)
+ * - **large-repo** (6): V10-1 Path C blind-discovery tasks on a ~40-file monorepo (`--suite large-repo`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -835,6 +837,9 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
 
   // ── V9-4 Path C: six self-repo multi-file TypeScript tasks ──
   ...SELF_REPO_EVAL_TASK_DEFINITIONS,
+
+  // ── V10-1 Path C: six large-repo blind-discovery TypeScript tasks ──
+  ...LARGE_REPO_EVAL_TASK_DEFINITIONS,
 ];
 
 /** Core CI suite — the original 22 coding tasks. */
@@ -853,6 +858,10 @@ export const REALWORLD_EVAL_TASKS: readonly EvalTaskDefinition[] =
 /** V9-4 self-repo suite — Project OS–pattern hard tasks. */
 export const SELF_REPO_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("self-repo"));
+
+/** V10-1 large-repo blind-discovery suite — ~40-file monorepo tasks. */
+export const LARGE_REPO_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) => task.suites?.includes("large-repo"));
 
 export function getEvalTask(id: string): EvalTaskDefinition {
   const task = EVAL_TASKS.find((t) => t.id === id);

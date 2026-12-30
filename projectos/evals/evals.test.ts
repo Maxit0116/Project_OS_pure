@@ -27,6 +27,7 @@ import {
   materializeFixture,
   normalizeRunnerAlias,
   normalizeSuiteId,
+  LARGE_REPO_EVAL_TASKS,
   REALWORLD_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   renderMarkdownReport,
@@ -102,7 +103,8 @@ describe("eval catalog", () => {
       CORE_EVAL_TASKS.length +
         ENDURANCE_EVAL_TASKS.length +
         REALWORLD_EVAL_TASKS.length +
-        SELF_REPO_EVAL_TASKS.length,
+        SELF_REPO_EVAL_TASKS.length +
+        LARGE_REPO_EVAL_TASKS.length,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -135,6 +137,30 @@ describe("eval catalog", () => {
     }
     expect(listEvalTaskIds()).toContain("self-repo-dag-cycle-scheduler");
     expect(listEvalTaskIds()).toContain("self-repo-token-budget-compactor");
+  });
+
+  it("adds V10-1 large-repo blind-discovery suite (6 tasks, zero path hints)", () => {
+    expect(LARGE_REPO_EVAL_TASKS).toHaveLength(6);
+    expect(filterCodingTasksBySuite("large-repo")).toHaveLength(6);
+    expect(normalizeSuiteId("LARGE-REPO")).toBe("large-repo");
+    for (const task of LARGE_REPO_EVAL_TASKS) {
+      expect(task.suites).toEqual(["large-repo"]);
+      const max = task.grading.maxTurns ?? 0;
+      expect(max).toBeGreaterThanOrEqual(20);
+      expect(max).toBeLessThanOrEqual(30);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+      expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(true);
+      expect(task.grading.fileAssertions ?? []).toEqual([]);
+      // Blind discovery: prompts must not mention workspace file paths.
+      expect(task.prompt).not.toMatch(/\bpackages\/[a-z]+\//i);
+      expect(task.prompt).not.toMatch(/\bsrc\/[A-Za-z0-9_./-]+\.ts\b/);
+      expect(task.prompt).not.toMatch(/\b[\w-]+\.(ts|js|mjs)\b/);
+      const touch = task.grading.mustTouchPaths ?? [];
+      expect(touch.length).toBeGreaterThanOrEqual(3);
+      expect(touch.length).toBeLessThanOrEqual(6);
+    }
+    expect(listEvalTaskIds()).toContain("large-repo-tenant-isolation-leak");
+    expect(listEvalTaskIds()).toContain("large-repo-structured-audit-redaction");
   });
 
   it("has fixtures and expected overlays for every coding task", () => {
@@ -336,29 +362,131 @@ describe("grader", () => {
     expect(grade.reasons.some((r) => r.includes("typecheck"))).toBe(true);
   });
 
-  it("classifies stuck_loop and timeout_or_hang", () => {
+  it("passes adapted edit_file misses when final tests/tsc are green", () => {
     const task = getEvalTask("bugfix-typo-constant");
     const workspaceDir = trackMaterialize("bugfix-typo-constant");
     applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+    const recovered = gradeTask({
+      task,
+      workspaceDir,
+      trace: baseTrace({
+        toolCalls: [
+          {
+            name: "edit_file",
+            ok: false,
+            error: "edit_mismatch miss1",
+            args: { path: "src/greet.js", old_string: "GREETNG", new_string: "x" },
+          },
+          {
+            name: "edit_file",
+            ok: false,
+            error: "edit_mismatch miss2",
+            args: { path: "src/greet.js", old_string: "GREETN", new_string: "y" },
+          },
+          {
+            name: "edit_file",
+            ok: false,
+            error: "edit_mismatch miss3",
+            args: { path: "src/greet.js", old_string: "GREET", new_string: "z" },
+          },
+          {
+            name: "edit_file",
+            ok: true,
+            path: "src/greet.js",
+            args: {
+              path: "src/greet.js",
+              old_string: "GREETNG",
+              new_string: "GREETING",
+            },
+          },
+        ],
+      }),
+    });
+    expect(recovered.passed).toBe(true);
+    expect(recovered.failureTaxonomy).toBeNull();
+  });
+
+  it("fails stuck_loop for identical repeated failing tool calls", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+    const sameArgs = {
+      path: "src/greet.js",
+      old_string: "missing",
+      new_string: "x",
+    };
     const loop = gradeTask({
       task,
       workspaceDir,
       trace: baseTrace({
         toolCalls: [
-          { name: "read_file", ok: false, error: "a" },
-          { name: "read_file", ok: false, error: "b" },
-          { name: "read_file", ok: false, error: "c" },
+          { name: "edit_file", ok: false, error: "miss", args: sameArgs },
+          { name: "edit_file", ok: false, error: "miss", args: sameArgs },
+          { name: "edit_file", ok: false, error: "miss", args: sameArgs },
         ],
       }),
     });
+    expect(loop.passed).toBe(false);
     expect(loop.failureTaxonomy).toBe("stuck_loop");
+    expect(
+      loop.reasons.some((r) => /same failing tool call/u.test(r)),
+    ).toBe(true);
+  });
 
+  it("classifies timeout_or_hang from timedOut traces", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
     const timed = gradeTask({
       task,
       workspaceDir,
       trace: baseTrace({ timedOut: true, error: "timeout" }),
     });
     expect(timed.failureTaxonomy).toBe("timeout_or_hang");
+  });
+
+  it("grades Best-of-N winner turns against maxTurns (rescued accounting)", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+    // Attempt 1: 12 turns fail; Attempt 2: 10 turns pass; maxTurns 18.
+    // Summed turns (22) would falsely fail; winner turns (10) must PASS.
+    const grade = gradeTask({
+      task: {
+        ...task,
+        grading: { ...task.grading, maxTurns: 18 },
+      },
+      workspaceDir,
+      trace: baseTrace({
+        turns: 10,
+        totalTurnsAcrossAttempts: 22,
+        bestOfN: {
+          maxAttempts: 2,
+          attemptsRun: 2,
+          escalated: true,
+          winnerIndex: 1,
+          winnerPassed: true,
+          rescued: true,
+        },
+      }),
+    });
+    expect(grade.passed).toBe(true);
+    expect(grade.turns).toBe(10);
+    expect(grade.totalTurnsAcrossAttempts).toBe(22);
+    expect(grade.bestOfN?.rescued).toBe(true);
+    expect(grade.reasons.some((r) => r.includes("Exceeded maxTurns"))).toBe(
+      false,
+    );
+
+    const md = renderMarkdownReport(
+      buildReport({
+        runnerId: "test",
+        tasks: [task],
+        grades: [grade],
+      }),
+    );
+    expect(md).toMatch(/Best-of-N:.*rescued=true/u);
+    expect(md).toMatch(/Total turns across attempts: 22/u);
   });
 
   it("does not fail a passing workspace solely for soft max_turns / token_budget stops", () => {
@@ -468,6 +596,16 @@ describe("mock-reference runner + suite", () => {
     expect(report.passAt1).toBe(1);
   }, 180_000);
 
+  it("passes V10-1 large-repo suite with mock-reference", async () => {
+    const { report } = await runEvalSuite({
+      runner: createMockReferenceRunner(),
+      tasks: LARGE_REPO_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(6);
+    expect(report.failed).toBe(0);
+    expect(report.passAt1).toBe(1);
+  }, 300_000);
+
   it("realworld fixtures fail grading until expected overlay is applied", () => {
     for (const task of REALWORLD_EVAL_TASKS) {
       const fixtureId = task.fixtureId ?? task.id;
@@ -505,6 +643,25 @@ describe("mock-reference runner + suite", () => {
       expect(grade.passed).toBe(false);
     }
   }, 120_000);
+
+  it("large-repo fixtures fail grading until expected overlay is applied", () => {
+    for (const task of LARGE_REPO_EVAL_TASKS) {
+      const fixtureId = task.fixtureId ?? task.id;
+      const workspaceDir = trackMaterialize(fixtureId);
+      const grade = gradeTask({
+        task,
+        workspaceDir,
+        trace: {
+          taskId: task.id,
+          turns: 1,
+          durationMs: 1,
+          toolCalls: [{ name: "edit_patch", ok: true }],
+          filesWritten: [],
+        },
+      });
+      expect(grade.passed).toBe(false);
+    }
+  }, 300_000);
 
   it("sabotaged mock runner fails grading", async () => {
     const { report } = await runEvalSuite({
@@ -664,6 +821,15 @@ describe("Path A / Path B eval runners", () => {
     expect(report.passed).toBe(6);
     expect(report.failed).toBe(0);
   }, 240_000);
+
+  it("Path A oracle tool-loop runner passes V10-1 large-repo suite", async () => {
+    const { report } = await runEvalSuite({
+      runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
+      tasks: LARGE_REPO_EVAL_TASKS,
+    });
+    expect(report.passed).toBe(6);
+    expect(report.failed).toBe(0);
+  }, 420_000);
 
   it("Path B runner reports unavailable when CLI binary is missing", async () => {
     const missing: RuntimeAdapter = {
