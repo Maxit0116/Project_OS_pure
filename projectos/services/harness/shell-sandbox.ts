@@ -23,10 +23,10 @@ import {
   type ShellSandboxConfigInput,
 } from "../../contracts/shell-sandbox.js";
 import {
-  ensureSeatbeltProfileFile,
+  canonicalizeIsolationMode,
   getSandboxCapability,
   networkPolicyFromConfig,
-  wrapSpawnForSeatbelt,
+  wrapSpawnForOsSandbox,
   type SandboxCapability,
 } from "./seatbelt-profile.js";
 
@@ -69,9 +69,51 @@ const NETWORK_BINARIES = new Set([
 
 /**
  * Binaries we are willing to soft-run without OS isolation. With macOS Seatbelt
- * active, non-network binaries outside this set may still run under the profile.
+ * or Linux bwrap active, non-network binaries outside this set may still run
+ * under the OS profile. Includes standard POSIX inspection tools so benign
+ * commands like `ls -la` are never false-positive blocked in soft-policy mode.
  */
 const SOFT_SAFE_BINARIES = new Set([
+  // POSIX / inspection (V7-3 soft-policy: fix unknown_binary on `ls -la`, …)
+  "ls",
+  "dir",
+  "cat",
+  "head",
+  "tail",
+  "wc",
+  "rg",
+  "grep",
+  "egrep",
+  "fgrep",
+  "find",
+  "pwd",
+  "which",
+  "whereis",
+  "type",
+  "file",
+  "stat",
+  "realpath",
+  "readlink",
+  "basename",
+  "dirname",
+  "echo",
+  "printf",
+  "true",
+  "false",
+  "test",
+  "diff",
+  "cmp",
+  "md5sum",
+  "sha256sum",
+  "jq",
+  "tree",
+  "less",
+  "more",
+  "nl",
+  "od",
+  "hexdump",
+  "strings",
+  // Language / package toolchains
   "node",
   "nodejs",
   "npm",
@@ -81,6 +123,8 @@ const SOFT_SAFE_BINARIES = new Set([
   "bun",
   "deno",
   "vitest",
+  "jest",
+  "mocha",
   "tsc",
   "eslint",
   "prettier",
@@ -399,7 +443,7 @@ function classificationMeta(capability: SandboxCapability): {
 } {
   return {
     softOnly: capability.softOnly,
-    isolationMode: capability.isolationMode,
+    isolationMode: canonicalizeIsolationMode(capability.isolationMode),
     platform: detectPlatform(),
     ...(capability.fallbackReason ? { fallbackReason: capability.fallbackReason } : {}),
   };
@@ -425,7 +469,9 @@ export function classifyShellInvocation(input: {
   const capability = input.capability ?? getSandboxCapability();
   const meta = classificationMeta(capability);
   const reasons: string[] = [];
-  const seatbeltActive = capability.isolationMode === "macos-seatbelt";
+  const isolationMode = canonicalizeIsolationMode(capability.isolationMode);
+  const osSandboxActive =
+    isolationMode === "macos-seatbelt" || isolationMode === "linux-bwrap";
 
   const protectedHit = touchesProtectedPath(input.workspaceRoot, [
     input.command,
@@ -457,7 +503,7 @@ export function classifyShellInvocation(input: {
   }
 
   if (!isSoftSafeBinary(input.command)) {
-    if (!seatbeltActive) {
+    if (!osSandboxActive) {
       reasons.push("unknown_binary_requires_approval");
       reasons.push("os_sandbox_unavailable_soft_only");
       return ShellSandboxClassificationSchema.parse({
@@ -466,14 +512,20 @@ export function classifyShellInvocation(input: {
         ...meta,
       });
     }
-    // Seatbelt confines FS writes / network for arbitrary binaries (python, go, cargo, sh, …).
-    reasons.push("macos_seatbelt:unknown_binary_confined");
+    // OS sandbox confines FS writes / network for arbitrary binaries.
+    reasons.push(
+      isolationMode === "macos-seatbelt"
+        ? "macos_seatbelt:unknown_binary_confined"
+        : "linux_bwrap:unknown_binary_confined",
+    );
   }
 
-  if (seatbeltActive) {
+  if (isolationMode === "macos-seatbelt") {
     reasons.push("macos_seatbelt");
+  } else if (isolationMode === "linux-bwrap") {
+    reasons.push("linux_bwrap");
   } else {
-    reasons.push("soft_sandbox_v0");
+    reasons.push("soft_policy_v7");
     if (capability.fallbackReason) {
       reasons.push(`fallback:${capability.fallbackReason}`);
     }
@@ -795,18 +847,16 @@ function spawnCaptured(
     const writableRoots = resolveWritableRoots(workspaceRoot, config);
     let spawnCommand = command.command;
     let spawnArgs = [...command.args];
-    if (capability.isolationMode === "macos-seatbelt") {
-      const profilePath = ensureSeatbeltProfileFile({
-        workspaceRoot: realpathThroughMissingTail(workspaceRoot),
-        writableRoots,
-        network: networkPolicyFromConfig(config),
-      });
-      const wrapped = wrapSpawnForSeatbelt({
-        command: command.command,
-        args: command.args,
-        capability,
-        profilePath,
-      });
+    const wrapped = wrapSpawnForOsSandbox({
+      command: command.command,
+      args: command.args,
+      capability,
+      workspaceRoot: realpathThroughMissingTail(workspaceRoot),
+      writableRoots,
+      network: networkPolicyFromConfig(config),
+      chdir: cwd,
+    });
+    if (wrapped.wrapped) {
       spawnCommand = wrapped.command;
       spawnArgs = wrapped.args;
     }

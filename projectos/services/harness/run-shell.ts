@@ -20,7 +20,10 @@ import {
   runSandboxedCommand,
   type RunSandboxedCommandResult,
 } from "./shell-sandbox.js";
-import { getSandboxCapability } from "./seatbelt-profile.js";
+import {
+  canonicalizeIsolationMode,
+  getSandboxCapability,
+} from "./seatbelt-profile.js";
 
 export interface RunHarnessShellInput {
   workspaceRoot: string;
@@ -113,7 +116,7 @@ export async function runHarnessShell(
         decision: "ask",
         reasons: ["tool_policy_ask", decision.reason],
         softOnly: capability.softOnly,
-        isolationMode: capability.isolationMode,
+        isolationMode: canonicalizeIsolationMode(capability.isolationMode),
         platform:
           process.platform === "darwin"
             ? "darwin"

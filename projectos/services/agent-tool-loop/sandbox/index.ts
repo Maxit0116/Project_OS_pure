@@ -4,6 +4,7 @@
  * Standalone under `projectos/services/agent-tool-loop/sandbox/`.
  * V7-1: also the canonical home for CommandSandbox + GitSnapshotGuard
  * (durability/ re-exports these — do not fork implementations).
+ * V7-3: OS-native Seatbelt / bwrap wrapper + soft-policy fallback.
  */
 
 export {
@@ -70,3 +71,24 @@ export {
   createGitSnapshotGuard,
 } from "./git-snapshot-guard.js";
 export type { GitSnapshotGuardOptions } from "./git-snapshot-guard.js";
+
+/** OS-native lightweight sandbox (V7-3). */
+export {
+  OsSandboxWrapper,
+  createOsSandboxWrapper,
+  resolveOsSandboxCapability,
+  getOsSandboxCapability,
+  resetOsSandboxCapabilityCache,
+  evaluateSoftPolicy,
+  buildBwrapArgv,
+  generateSeatbeltProfile,
+  wrapSpawnForSeatbelt,
+  wrapSpawnForOsSandbox,
+} from "./os-sandbox-wrapper.js";
+export type {
+  OsSandboxMode,
+  OsSandboxCapability,
+  OsSandboxWrapperOptions,
+  OsSandboxWrapInput,
+  OsSandboxWrapResult,
+} from "./os-sandbox-wrapper.js";

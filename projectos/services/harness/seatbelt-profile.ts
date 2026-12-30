@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
 
 import type {
   ShellSandboxConfig,
@@ -10,6 +10,13 @@ import type {
 
 /** Default location of Apple's Seatbelt launcher on macOS. */
 export const SANDBOX_EXEC_PATH = "/usr/bin/sandbox-exec";
+
+/** Common absolute locations for Linux bubblewrap. */
+export const BWRAP_CANDIDATE_PATHS = [
+  "/usr/bin/bwrap",
+  "/bin/bwrap",
+  "/usr/local/bin/bwrap",
+] as const;
 
 /**
  * Read-only system prefixes interpreters and toolchains need (dyld, Homebrew,
@@ -20,6 +27,7 @@ export const SYSTEM_READ_PREFIXES = [
   "/bin",
   "/sbin",
   "/opt",
+  "/opt/homebrew",
   "/Library",
   "/System",
   "/private/var/db",
@@ -27,6 +35,23 @@ export const SYSTEM_READ_PREFIXES = [
   "/etc",
   "/dev",
   "/Applications",
+] as const;
+
+/**
+ * Home-relative credential / secret paths that must never be readable inside
+ * the Seatbelt profile, even if a broader read allow would otherwise cover them.
+ */
+export const SENSITIVE_HOME_SUFFIXES = [
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".config/gh",
+  ".netrc",
+  ".npmrc",
+  ".docker",
+  ".kube",
+  ".azure",
+  ".config/gcloud",
 ] as const;
 
 export type SandboxNetworkPolicy = "deny-all" | "allow-localhost" | "allow-all";
@@ -39,6 +64,11 @@ export interface SeatbeltProfileInput {
   network: SandboxNetworkPolicy;
   /** Optional profile label embedded as a comment for debugging. */
   label?: string;
+  /**
+   * Absolute home directory used to materialize explicit credential deny
+   * subpaths. Defaults to `os.homedir()`.
+   */
+  homeDir?: string;
 }
 
 export interface SandboxCapability {
@@ -47,15 +77,23 @@ export interface SandboxCapability {
   fallbackReason?: string;
   /** Absolute path to `sandbox-exec` when Seatbelt is usable. */
   sandboxExecPath?: string;
+  /** Absolute path to `bwrap` when Linux bubblewrap is usable. */
+  bwrapPath?: string;
 }
 
 export interface ResolveSandboxCapabilityOptions {
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
-  /** Override filesystem probe (tests). */
+  /** Override filesystem probe for sandbox-exec (tests). */
   sandboxExecExists?: boolean;
-  /** Override binary path (tests). */
+  /** Override sandbox-exec binary path (tests). */
   sandboxExecPath?: string;
+  /** Override filesystem probe for bwrap (tests). */
+  bwrapExists?: boolean;
+  /** Override bwrap binary path (tests). */
+  bwrapPath?: string;
+  /** PATH used when resolving `bwrap` (tests). */
+  pathEnv?: string;
 }
 
 let cachedCapability: SandboxCapability | undefined;
@@ -65,9 +103,47 @@ export function resetSandboxCapabilityCache(): void {
   cachedCapability = undefined;
 }
 
+/** Normalize legacy `"soft"` onto the V7 canonical `"soft-policy"` label. */
+export function canonicalizeIsolationMode(
+  mode: ShellSandboxIsolationMode,
+): Exclude<ShellSandboxIsolationMode, "soft"> {
+  return mode === "soft" ? "soft-policy" : mode;
+}
+
 /**
- * Detect whether macOS Seatbelt can wrap spawns. Non-darwin platforms and
- * missing `sandbox-exec` fall back to soft mode with an explicit reason.
+ * Resolve `bwrap` from an explicit path, candidate absolute paths, or PATH.
+ */
+export function resolveBwrapPath(options: {
+  bwrapPath?: string;
+  bwrapExists?: boolean;
+  pathEnv?: string;
+} = {}): string | undefined {
+  if (typeof options.bwrapExists === "boolean" && !options.bwrapExists) {
+    return undefined;
+  }
+  if (options.bwrapPath) {
+    if (typeof options.bwrapExists === "boolean") {
+      return options.bwrapExists ? options.bwrapPath : undefined;
+    }
+    return existsSync(options.bwrapPath) ? options.bwrapPath : undefined;
+  }
+  for (const candidate of BWRAP_CANDIDATE_PATHS) {
+    if (existsSync(candidate)) return candidate;
+  }
+  const pathEnv = options.pathEnv ?? process.env.PATH ?? "";
+  for (const dir of pathEnv.split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, "bwrap");
+    if (existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+/**
+ * Detect whether an OS-native sandbox can wrap spawns:
+ * - macOS + `sandbox-exec` → `macos-seatbelt`
+ * - Linux + `bwrap` → `linux-bwrap`
+ * - otherwise → `soft-policy` with an explicit fallback reason
  */
 export function resolveSandboxCapability(
   options: ResolveSandboxCapabilityOptions = {},
@@ -79,36 +155,58 @@ export function resolveSandboxCapability(
   if (env.PROJECTOS_SANDBOX_FORCE_SOFT === "1") {
     return {
       softOnly: true,
-      isolationMode: "soft",
+      isolationMode: "soft-policy",
       fallbackReason: "forced_soft:PROJECTOS_SANDBOX_FORCE_SOFT",
     };
   }
 
-  if (platform !== "darwin") {
+  if (platform === "darwin") {
+    const exists =
+      typeof options.sandboxExecExists === "boolean"
+        ? options.sandboxExecExists
+        : existsSync(execPath);
+
+    if (!exists) {
+      return {
+        softOnly: true,
+        isolationMode: "soft-policy",
+        fallbackReason: "sandbox_exec_unavailable:binary_missing",
+      };
+    }
+
     return {
-      softOnly: true,
-      isolationMode: "soft",
-      fallbackReason: `sandbox_exec_unavailable:platform_${platform}`,
+      softOnly: false,
+      isolationMode: "macos-seatbelt",
+      sandboxExecPath: execPath,
     };
   }
 
-  const exists =
-    typeof options.sandboxExecExists === "boolean"
-      ? options.sandboxExecExists
-      : existsSync(execPath);
-
-  if (!exists) {
+  if (platform === "linux") {
+    const bwrapPath = resolveBwrapPath({
+      ...(options.bwrapPath ? { bwrapPath: options.bwrapPath } : {}),
+      ...(typeof options.bwrapExists === "boolean"
+        ? { bwrapExists: options.bwrapExists }
+        : {}),
+      ...(options.pathEnv ? { pathEnv: options.pathEnv } : {}),
+    });
+    if (bwrapPath) {
+      return {
+        softOnly: false,
+        isolationMode: "linux-bwrap",
+        bwrapPath,
+      };
+    }
     return {
       softOnly: true,
-      isolationMode: "soft",
-      fallbackReason: "sandbox_exec_unavailable:binary_missing",
+      isolationMode: "soft-policy",
+      fallbackReason: "bwrap_unavailable:binary_missing",
     };
   }
 
   return {
-    softOnly: false,
-    isolationMode: "macos-seatbelt",
-    sandboxExecPath: execPath,
+    softOnly: true,
+    isolationMode: "soft-policy",
+    fallbackReason: `os_sandbox_unavailable:platform_${platform}`,
   };
 }
 
@@ -158,10 +256,41 @@ function subpathAllow(paths: readonly string[]): string {
     .join("\n    ");
 }
 
+function sensitiveDenyBlock(homeDir: string): string {
+  const home = resolve(homeDir);
+  const subpaths = SENSITIVE_HOME_SUFFIXES.map((suffix) =>
+    join(home, suffix),
+  );
+  const subpathLines = subpaths
+    .map((path) => `(subpath "${escapeSeatbeltPath(path)}")`)
+    .join("\n    ");
+  // SBPL regex literals use #"... "# delimiters; escape backslashes for regex.
+  const regexLines = [
+    String.raw`(regex #"(^|/)\.ssh(/|$)")`,
+    String.raw`(regex #"(^|/)\.aws(/|$)")`,
+    String.raw`(regex #"(^|/)\.gnupg(/|$)")`,
+    String.raw`(regex #"(^|/)\.config/gh(/|$)")`,
+    String.raw`(regex #"(^|/)\.netrc$")`,
+    String.raw`(regex #"(^|/)\.npmrc$")`,
+    String.raw`(regex #"(^|/)\.docker(/|$)")`,
+    String.raw`(regex #"(^|/)\.kube(/|$)")`,
+  ].join("\n    ");
+  return [
+    ";; Explicit credential / secret path denies (deny wins over allow)",
+    "(deny file-read*",
+    `    ${subpathLines}`,
+    ")",
+    "(deny file-read*",
+    `    ${regexLines}`,
+    ")",
+  ].join("\n");
+}
+
 /**
  * Build a deterministic Seatbelt (SBPL) profile that:
  * - allows process exec/fork so interpreters and toolchains can run
  * - allows broad read of system tool paths + the workspace
+ * - explicitly denies reads of sensitive credential paths
  * - denies filesystem writes outside the explicit writable roots
  * - applies the configured network policy
  */
@@ -182,6 +311,8 @@ export function generateSeatbeltProfile(input: SeatbeltProfileInput): string {
   ]);
 
   const networkBlock = seatbeltNetworkRules(input.network);
+  const homeDir = input.homeDir ?? homedir();
+  const credentialDeny = sensitiveDenyBlock(homeDir);
 
   // Keep rule order stable for digesting / caching.
   return [
@@ -213,6 +344,8 @@ export function generateSeatbeltProfile(input: SeatbeltProfileInput): string {
     "(allow file-map-executable",
     `    ${subpathAllow(readPrefixes)}`,
     ")",
+    "",
+    credentialDeny,
     "",
     ";; Writes only under workspace + explicit temp / cache roots",
     "(allow file-write*",
@@ -326,7 +459,7 @@ export interface WrapSpawnForSeatbeltInput {
 /**
  * When Seatbelt is active, rewrite spawn argv to
  * `sandbox-exec -f <profile> -- <command> …args`.
- * Soft mode returns the original command unchanged.
+ * Soft / bwrap modes return the original command unchanged here.
  */
 export function wrapSpawnForSeatbelt(input: WrapSpawnForSeatbeltInput): {
   command: string;
@@ -347,5 +480,159 @@ export function wrapSpawnForSeatbelt(input: WrapSpawnForSeatbeltInput): {
     command: input.capability.sandboxExecPath,
     args: ["-f", input.profilePath, "--", input.command, ...input.args],
     wrapped: true,
+  };
+}
+
+export interface BuildBwrapArgvInput {
+  command: string;
+  args: readonly string[];
+  workspaceRoot: string;
+  /**
+   * Absolute directory for `--chdir`. Defaults to `workspaceRoot`. Must stay
+   * inside the workspace (caller-enforced).
+   */
+  chdir?: string;
+  /** When false (default), add `--unshare-net`. */
+  allowNetwork?: boolean;
+  /** Absolute bwrap binary. */
+  bwrapPath: string;
+  /** Extra writable roots (bound RW in addition to workspace + /tmp). */
+  writableRoots?: readonly string[];
+  /** Home directory used to hide credential paths. */
+  homeDir?: string;
+}
+
+/**
+ * Construct bubblewrap argv that:
+ * - remounts the root filesystem read-only
+ * - binds the workspace (and optional extras) + `/tmp` writable
+ * - provides a private `/dev` and `/proc`
+ * - overlays sensitive credential dirs with empty tmpfs when present
+ * - optionally unshares the network namespace
+ */
+export function buildBwrapArgv(input: BuildBwrapArgvInput): {
+  command: string;
+  args: string[];
+} {
+  const workspace = resolve(input.workspaceRoot);
+  const chdir = resolve(input.chdir ?? workspace);
+  const home = resolve(input.homeDir ?? homedir());
+  const allowNetwork = input.allowNetwork === true;
+  const writable = dedupeAbsolutePaths([
+    workspace,
+    "/tmp",
+    ...(input.writableRoots ?? []).map((root) => resolve(root)),
+  ]);
+
+  const args: string[] = [
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+  ];
+
+  for (const root of writable) {
+    args.push("--bind", root, root);
+  }
+
+  for (const suffix of SENSITIVE_HOME_SUFFIXES) {
+    const sensitive = join(home, suffix);
+    // Only overlay paths that exist; bwrap rejects missing --tmpfs targets.
+    if (existsSync(sensitive)) {
+      args.push("--tmpfs", sensitive);
+    }
+  }
+
+  if (!allowNetwork) {
+    args.push("--unshare-net");
+  }
+
+  args.push(
+    "--die-with-parent",
+    "--chdir",
+    chdir,
+    "--",
+    input.command,
+    ...input.args,
+  );
+
+  return {
+    command: input.bwrapPath,
+    args,
+  };
+}
+
+export interface WrapSpawnForOsSandboxInput {
+  command: string;
+  args: readonly string[];
+  capability: SandboxCapability;
+  workspaceRoot: string;
+  writableRoots: readonly string[];
+  network: SandboxNetworkPolicy;
+  homeDir?: string;
+  /** Absolute command cwd for bwrap `--chdir` (defaults to workspace). */
+  chdir?: string;
+}
+
+/**
+ * Rewrite spawn argv for the active OS sandbox mode. Soft-policy returns the
+ * original command unchanged (caller applies argv policy separately).
+ */
+export function wrapSpawnForOsSandbox(input: WrapSpawnForOsSandboxInput): {
+  command: string;
+  args: string[];
+  wrapped: boolean;
+  isolationMode: ShellSandboxIsolationMode;
+  profilePath?: string;
+} {
+  const mode = canonicalizeIsolationMode(input.capability.isolationMode);
+
+  if (mode === "macos-seatbelt" && input.capability.sandboxExecPath) {
+    const profilePath = ensureSeatbeltProfileFile({
+      workspaceRoot: input.workspaceRoot,
+      writableRoots: input.writableRoots,
+      network: input.network,
+      ...(input.homeDir ? { homeDir: input.homeDir } : {}),
+    });
+    const wrapped = wrapSpawnForSeatbelt({
+      command: input.command,
+      args: input.args,
+      capability: input.capability,
+      profilePath,
+    });
+    return {
+      ...wrapped,
+      isolationMode: "macos-seatbelt",
+      profilePath,
+    };
+  }
+
+  if (mode === "linux-bwrap" && input.capability.bwrapPath) {
+    const wrapped = buildBwrapArgv({
+      command: input.command,
+      args: input.args,
+      workspaceRoot: input.workspaceRoot,
+      bwrapPath: input.capability.bwrapPath,
+      allowNetwork: input.network === "allow-all",
+      writableRoots: input.writableRoots,
+      ...(input.chdir ? { chdir: input.chdir } : {}),
+      ...(input.homeDir ? { homeDir: input.homeDir } : {}),
+    });
+    return {
+      command: wrapped.command,
+      args: wrapped.args,
+      wrapped: true,
+      isolationMode: "linux-bwrap",
+    };
+  }
+
+  return {
+    command: input.command,
+    args: [...input.args],
+    wrapped: false,
+    isolationMode: "soft-policy",
   };
 }

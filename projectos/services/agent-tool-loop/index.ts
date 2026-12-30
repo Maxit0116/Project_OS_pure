@@ -343,6 +343,12 @@ export {
   WorktreeManagerError,
   classifyCommand,
   isCommandAllowed,
+  OsSandboxWrapper,
+  createOsSandboxWrapper,
+  resolveOsSandboxCapability,
+  getOsSandboxCapability,
+  resetOsSandboxCapabilityCache,
+  evaluateSoftPolicy,
 } from "./sandbox/index.js";
 export type {
   GitSnapshot,
@@ -357,6 +363,11 @@ export type {
   CommandPolicyVerdict,
   CommandPolicyInput,
   CommandPolicyDecision,
+  OsSandboxMode,
+  OsSandboxCapability,
+  OsSandboxWrapperOptions,
+  OsSandboxWrapInput,
+  OsSandboxWrapResult,
 } from "./sandbox/index.js";
 
 /** AG-10 Repo Map / Code Graph semantic context + live loop hook helpers. */

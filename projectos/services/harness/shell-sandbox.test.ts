@@ -47,7 +47,7 @@ describe("shell sandbox (H3.B)", () => {
     const root = mkdtempSync(join(tmpdir(), "pos-sbx-"));
     const softCapability = resolveSandboxCapability({
       platform: "linux",
-      sandboxExecExists: false,
+      bwrapExists: false,
     });
     const result = classifyShellInvocation({
       workspaceRoot: root,
@@ -57,8 +57,8 @@ describe("shell sandbox (H3.B)", () => {
     });
     expect(result.decision).toBe("sandboxed");
     expect(result.softOnly).toBe(true);
-    expect(result.isolationMode).toBe("soft");
-    expect(result.fallbackReason).toContain("platform_linux");
+    expect(result.isolationMode).toBe("soft-policy");
+    expect(result.fallbackReason).toContain("bwrap_unavailable");
   });
 
   it("asks for unknown binaries when OS sandbox is unavailable", () => {
@@ -69,12 +69,31 @@ describe("shell sandbox (H3.B)", () => {
       args: ["--help"],
       capability: resolveSandboxCapability({
         platform: "linux",
-        sandboxExecExists: false,
+        bwrapExists: false,
       }),
     });
     expect(result.decision).toBe("ask");
     expect(result.reasons.some((reason) => reason.includes("unknown_binary"))).toBe(
       true,
+    );
+  });
+
+  it("soft-allows ls -la (V7-3 false-positive fix)", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-ls-"));
+    const result = classifyShellInvocation({
+      workspaceRoot: root,
+      command: "ls",
+      args: ["-la"],
+      capability: resolveSandboxCapability({
+        platform: "linux",
+        bwrapExists: false,
+      }),
+    });
+    expect(result.decision).toBe("sandboxed");
+    expect(result.softOnly).toBe(true);
+    expect(result.isolationMode).toBe("soft-policy");
+    expect(result.reasons.some((reason) => reason.includes("unknown_binary"))).toBe(
+      false,
     );
   });
 
@@ -288,7 +307,7 @@ describe("shell sandbox (H3.B)", () => {
       },
       capability: resolveSandboxCapability({
         platform: "linux",
-        sandboxExecExists: false,
+        bwrapExists: false,
       }),
     });
     expect(spawnCalls.calls.length).toBeGreaterThan(0);
@@ -296,6 +315,48 @@ describe("shell sandbox (H3.B)", () => {
     expect(options.shell).toBe(false);
     const [spawnCmd] = spawnCalls.calls.at(-1) as [string, string[], unknown];
     expect(spawnCmd).toBe(process.execPath);
+  });
+
+  it("wraps spawn argv with bwrap when linux-bwrap capability is active", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-bwrap-"));
+    const fakeBwrap = join(root, "fake-bwrap");
+    writeFileSync(
+      fakeBwrap,
+      [
+        "#!/bin/sh",
+        "# Drop bwrap flags until -- then exec the rest.",
+        'while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done',
+        '[ "$1" = "--" ] && shift',
+        'exec "$@"',
+      ].join("\n"),
+      { encoding: "utf8", mode: 0o755 },
+    );
+
+    spawnCalls.calls.length = 0;
+    const result = await runSandboxedCommand({
+      cwd: root,
+      command: {
+        command: process.execPath,
+        args: ["-e", "process.exit(0)"],
+        timeoutMs: 5_000,
+      },
+      capability: {
+        softOnly: false,
+        isolationMode: "linux-bwrap",
+        bwrapPath: fakeBwrap,
+      },
+    });
+
+    expect(spawnCalls.calls.length).toBeGreaterThan(0);
+    const [spawnCmd, spawnArgs] = spawnCalls.calls.at(-1) as [string, string[], unknown];
+    expect(spawnCmd).toBe(fakeBwrap);
+    expect(spawnArgs).toContain("--ro-bind");
+    expect(spawnArgs).toContain("--unshare-net");
+    expect(spawnArgs).toContain("--");
+    expect(spawnArgs).toContain(process.execPath);
+    expect(result.status).toBe("passed");
+    expect(result.sandbox.isolationMode).toBe("linux-bwrap");
+    expect(result.sandbox.softOnly).toBe(false);
   });
 
   it("wraps spawn argv with sandbox-exec when Seatbelt capability is active", async () => {
@@ -613,12 +674,12 @@ describe("soft sandbox tightening for an allow-listed node (SB-3)", () => {
       args: ["-e", "process.exit(0)"],
       capability: resolveSandboxCapability({
         platform: "linux",
-        sandboxExecExists: false,
+        bwrapExists: false,
       }),
     });
     expect(result.decision).toBe("sandboxed");
     expect(result.softOnly).toBe(true);
-    expect(result.isolationMode).toBe("soft");
+    expect(result.isolationMode).toBe("soft-policy");
     expect(result.reasons.some((reason) => reason.startsWith("node_soft_guard"))).toBe(true);
   });
 

@@ -36,22 +36,36 @@ describe("escapeSeatbeltPath", () => {
 });
 
 describe("resolveSandboxCapability", () => {
-  it("falls back to soft on non-darwin platforms with an explicit reason", () => {
+  it("falls back to soft-policy on linux when bwrap is missing", () => {
     const linux = resolveSandboxCapability({
       platform: "linux",
-      sandboxExecExists: true,
+      bwrapExists: false,
     });
     expect(linux).toEqual({
       softOnly: true,
-      isolationMode: "soft",
-      fallbackReason: "sandbox_exec_unavailable:platform_linux",
+      isolationMode: "soft-policy",
+      fallbackReason: "bwrap_unavailable:binary_missing",
     });
 
     const win = resolveSandboxCapability({
       platform: "win32",
       sandboxExecExists: true,
     });
-    expect(win.fallbackReason).toBe("sandbox_exec_unavailable:platform_win32");
+    expect(win.isolationMode).toBe("soft-policy");
+    expect(win.fallbackReason).toBe("os_sandbox_unavailable:platform_win32");
+  });
+
+  it("reports linux-bwrap when bwrap is available", () => {
+    const linux = resolveSandboxCapability({
+      platform: "linux",
+      bwrapExists: true,
+      bwrapPath: "/usr/bin/bwrap",
+    });
+    expect(linux).toEqual({
+      softOnly: false,
+      isolationMode: "linux-bwrap",
+      bwrapPath: "/usr/bin/bwrap",
+    });
   });
 
   it("falls back when sandbox-exec is missing on darwin", () => {
@@ -61,7 +75,7 @@ describe("resolveSandboxCapability", () => {
     });
     expect(missing).toEqual({
       softOnly: true,
-      isolationMode: "soft",
+      isolationMode: "soft-policy",
       fallbackReason: "sandbox_exec_unavailable:binary_missing",
     });
   });
@@ -85,7 +99,7 @@ describe("resolveSandboxCapability", () => {
       sandboxExecExists: true,
       env: { PROJECTOS_SANDBOX_FORCE_SOFT: "1" },
     });
-    expect(forced.isolationMode).toBe("soft");
+    expect(forced.isolationMode).toBe("soft-policy");
     expect(forced.fallbackReason).toContain("FORCE_SOFT");
   });
 });
@@ -100,6 +114,7 @@ describe("generateSeatbeltProfile", () => {
       writableRoots: [workspace, tempRoot],
       network: "deny-all",
       label: "unit",
+      homeDir: "/Users/dev",
     });
 
     expect(profile.startsWith("(version 1)\n")).toBe(true);
@@ -114,8 +129,11 @@ describe("generateSeatbeltProfile", () => {
     expect(writeSection).not.toContain('(subpath "/etc")');
     expect(writeSection).not.toContain('(subpath "/Users/dev")');
     expect(writeSection).not.toContain("/.ssh");
+    // Explicit credential read denies.
+    expect(profile).toContain('(subpath "/Users/dev/.ssh")');
+    expect(profile).toContain(String.raw`(regex #"(^|/)\.ssh(/|$)")`);
     // System tools remain readable.
-    for (const prefix of ["/usr", "/bin", "/opt", "/etc"]) {
+    for (const prefix of ["/usr", "/bin", "/opt", "/opt/homebrew", "/etc"]) {
       expect(SYSTEM_READ_PREFIXES).toContain(prefix as (typeof SYSTEM_READ_PREFIXES)[number]);
       expect(profile).toContain(`(subpath "${prefix}")`);
     }
@@ -211,14 +229,14 @@ describe("networkPolicyFromConfig", () => {
 });
 
 describe("wrapSpawnForSeatbelt", () => {
-  it("leaves argv unchanged in soft mode", () => {
+  it("leaves argv unchanged in soft-policy mode", () => {
     const result = wrapSpawnForSeatbelt({
       command: "python3",
       args: ["-c", "print(1)"],
       capability: {
         softOnly: true,
-        isolationMode: "soft",
-        fallbackReason: "sandbox_exec_unavailable:platform_linux",
+        isolationMode: "soft-policy",
+        fallbackReason: "bwrap_unavailable:binary_missing",
       },
       profilePath: "/tmp/profile.sb",
     });
@@ -292,8 +310,14 @@ describe("macos seatbelt runtime (integration)", () => {
   it("runs under sandbox-exec when available, otherwise skips cleanly", async () => {
     const capability = resolveSandboxCapability();
     if (capability.isolationMode !== "macos-seatbelt" || !capability.sandboxExecPath) {
-      expect(capability.softOnly).toBe(true);
-      expect(capability.fallbackReason).toBeTruthy();
+      // Linux may still have bwrap (softOnly false); only soft-policy requires a reason.
+      if (capability.isolationMode === "soft-policy" || capability.isolationMode === "soft") {
+        expect(capability.softOnly).toBe(true);
+        expect(capability.fallbackReason).toBeTruthy();
+      } else {
+        expect(capability.isolationMode).toBe("linux-bwrap");
+        expect(capability.softOnly).toBe(false);
+      }
       return;
     }
 
