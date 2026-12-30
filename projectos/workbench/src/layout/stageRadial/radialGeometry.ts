@@ -3,30 +3,61 @@
 export const STAGE_RADIAL_SECTOR_COUNT = 8
 /** Degrees per primary sector before gap. */
 export const STAGE_RADIAL_SECTOR_SPAN_DEG = 360 / STAGE_RADIAL_SECTOR_COUNT
+
 /**
- * Half-gap carved from each sector edge so arcs don't visually fuse.
- * Kept small — hit-testing fills gaps via nearest-mid + hysteresis so the
- * pointer never falls into a dead wedge between adjacent sectors.
+ * Single unified visual gap (px) enforced across:
+ * 1. hub outer edge ↔ primary inner edge
+ * 2. adjacent primary sectors (angular channel at mid-radius)
+ * 3. primary outer edge ↔ secondary inner edge
+ * 4. adjacent secondary sub-arcs (angular channel at mid-radius)
  */
-export const STAGE_RADIAL_GAP_HALF_DEG = 1.25
+export const STAGE_RADIAL_GAP_PX = 8
+
 /** Angular hysteresis (deg) to avoid flicker across sector gaps. */
 export const STAGE_RADIAL_ANGULAR_HYSTERESIS_DEG = 3
 
+/** Center hub visual radius (matches `.centerHub` half-size). */
 export const STAGE_RADIAL_R_CENTER = 52
+
+/** Primary ring — inner edge sits exactly GAP outside the hub. */
+export const STAGE_RADIAL_R_PRIMARY_INNER = STAGE_RADIAL_R_CENTER + STAGE_RADIAL_GAP_PX
+/** Primary ring outer edge (airy wedge thickness). */
+export const STAGE_RADIAL_R_PRIMARY_OUTER = 114
+/** Secondary ring — inner edge sits exactly GAP outside the primary outer edge. */
+export const STAGE_RADIAL_R_SECONDARY_INNER = STAGE_RADIAL_R_PRIMARY_OUTER + STAGE_RADIAL_GAP_PX
+export const STAGE_RADIAL_R_SECONDARY_OUTER = 162
+/** Decorative dashed track sits in the primary↔secondary channel. */
+export const STAGE_RADIAL_R_DASH_TRACK =
+  STAGE_RADIAL_R_PRIMARY_OUTER + STAGE_RADIAL_GAP_PX / 2
+
+/** Mid-radius used to convert the pixel GAP into an angular half-gap. */
+export const STAGE_RADIAL_PRIMARY_MID_R =
+  (STAGE_RADIAL_R_PRIMARY_INNER + STAGE_RADIAL_R_PRIMARY_OUTER) / 2
+export const STAGE_RADIAL_SECONDARY_MID_R =
+  (STAGE_RADIAL_R_SECONDARY_INNER + STAGE_RADIAL_R_SECONDARY_OUTER) / 2
+
 /**
- * Primary ring starts just outside the hub so hub→sector travel has no
- * hollow dead band (was 64 — a 12px visual/hit gutter).
+ * Half of the angular channel that yields a `gapPx` chord (visual gap) at
+ * `midRadius`. Carved evenly from each neighboring arc edge.
+ *
+ * Chord identity: `gapPx = 2 * midRadius * sin(halfGapRad)`.
  */
-export const STAGE_RADIAL_R_PRIMARY_INNER = 54
-export const STAGE_RADIAL_R_PRIMARY_OUTER = 108
-export const STAGE_RADIAL_R_DASH_TRACK = 118
-export const STAGE_RADIAL_R_SECONDARY_INNER = 118
-export const STAGE_RADIAL_R_SECONDARY_OUTER = 158
-/**
- * Half-gap between adjacent secondary sub-arcs (degrees).
- * Sub-arcs still span the parent sector's full [start, end] after gaps.
- */
-export const STAGE_RADIAL_SECONDARY_GAP_HALF_DEG = 0.9
+export function angularHalfGapDeg(
+  midRadius: number,
+  gapPx: number = STAGE_RADIAL_GAP_PX,
+): number {
+  if (midRadius <= 0) return 0
+  const ratio = Math.min(1, Math.max(0, gapPx / (2 * midRadius)))
+  return (Math.asin(ratio) * 180) / Math.PI
+}
+
+/** Angular half-gap between adjacent primary sectors. */
+export const STAGE_RADIAL_GAP_HALF_DEG = angularHalfGapDeg(STAGE_RADIAL_PRIMARY_MID_R)
+/** Angular half-gap between adjacent secondary sub-arcs. */
+export const STAGE_RADIAL_SECONDARY_GAP_HALF_DEG = angularHalfGapDeg(
+  STAGE_RADIAL_SECONDARY_MID_R,
+)
+
 /** Keep expanded dial this far inside the viewport edge. */
 export const STAGE_RADIAL_EDGE_MARGIN = 16
 
@@ -119,7 +150,7 @@ export function describeRoundedArcSector(
   rOuter: number,
   startAngle: number,
   endAngle: number,
-  cornerRadius = 6,
+  cornerRadius = 8,
 ): string {
   const sweep = normalizeAngle(endAngle - startAngle)
   if (sweep <= 0.01 || rOuter <= rInner) return ''
@@ -193,9 +224,10 @@ export function hitZoneForRadius(
   const primaryInner = radii.primaryInner ?? STAGE_RADIAL_R_PRIMARY_INNER
   const primaryOuter = radii.primaryOuter ?? STAGE_RADIAL_R_PRIMARY_OUTER
   const secondaryOuter = radii.secondaryOuter ?? STAGE_RADIAL_R_SECONDARY_OUTER
-  // Treat the hub→ring seam as ring1 so there is no dead radius band.
+  // Hub→primary GAP band counts as ring1 so the pointer never dies in the channel.
   if (r < Math.min(center, primaryInner)) return 'center'
   if (r < primaryOuter) return 'ring1'
+  // Primary→secondary GAP band counts as ring2 (continuous hover into sub-arcs).
   if (r < secondaryOuter) return 'ring2'
   return 'outside'
 }
