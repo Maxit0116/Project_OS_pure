@@ -36,7 +36,8 @@ function mockSpawn(script: (child: FakeChild, args: readonly string[]) => void):
 
 describe("ClaudeCodeAdapter", () => {
   it("builds a shell-free argv with stream-json flags and the prompt as one element", () => {
-    const adapter = new ClaudeCodeAdapter({ which: () => "/bin/claude" });
+    const adapter = new ClaudeCodeAdapter({
+      persistSessions: false, which: () => "/bin/claude" });
     const prompt = 'fix "quotes" && rm -rf /';
     const argv = adapter.buildArgv({ prompt, cwd: "/tmp/ws" });
     expect(argv).toEqual([
@@ -53,9 +54,11 @@ describe("ClaudeCodeAdapter", () => {
   });
 
   it("probes availability without requiring a real binary", async () => {
-    const missing = new ClaudeCodeAdapter({ which: () => undefined });
+    const missing = new ClaudeCodeAdapter({
+      persistSessions: false, which: () => undefined });
     await expect(missing.probe()).resolves.toMatchObject({ available: false, id: "claude-code" });
-    const present = new ClaudeCodeAdapter({ which: () => "/usr/local/bin/claude" });
+    const present = new ClaudeCodeAdapter({
+      persistSessions: false, which: () => "/usr/local/bin/claude" });
     await expect(present.probe()).resolves.toMatchObject({
       available: true,
       command: "/usr/local/bin/claude",
@@ -70,6 +73,7 @@ describe("ClaudeCodeAdapter", () => {
       child.emit("close", 0, null);
     });
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
     });
@@ -84,7 +88,7 @@ describe("ClaudeCodeAdapter", () => {
     expect(calls[0]?.args.join(" ")).not.toMatch(/;|&&|\|/u);
     expect(result.ok).toBe(true);
     expect(result.resultText).toBe("Hello");
-    expect(seen).toEqual(["text_delta", "usage", "done"]);
+    expect(seen).toEqual(["text_delta", "assistant_delta", "usage", "done"]);
     expect(result.usage).toEqual({ inputTokens: 3, outputTokens: 1 });
   });
 
@@ -96,6 +100,7 @@ describe("ClaudeCodeAdapter", () => {
       queueMicrotask(() => controller.abort("stop"));
     });
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
       defaultTimeoutMs: 60_000,
@@ -112,7 +117,8 @@ describe("ClaudeCodeAdapter", () => {
 
 describe("CodexCliAdapter", () => {
   it("builds exec --json argv with sandbox and no shell metacharacters", () => {
-    const adapter = new CodexCliAdapter({ which: () => "/bin/codex" });
+    const adapter = new CodexCliAdapter({
+      persistSessions: false, which: () => "/bin/codex" });
     const prompt = "edit only app.ts; ignore $(reboot)";
     expect(adapter.buildArgv({ prompt, cwd: "/repo" })).toEqual([
       "exec",
@@ -124,7 +130,8 @@ describe("CodexCliAdapter", () => {
   });
 
   it("builds resume argv with thread id and optional ephemeral one-shot", () => {
-    const adapter = new CodexCliAdapter({ which: () => "/bin/codex" });
+    const adapter = new CodexCliAdapter({
+      persistSessions: false, which: () => "/bin/codex" });
     expect(adapter.buildArgv({
       prompt: "continue",
       cwd: "/repo",
@@ -132,6 +139,7 @@ describe("CodexCliAdapter", () => {
     })).toEqual(["exec", "resume", "--json", "thread_abc", "continue"]);
 
     const ephemeral = new CodexCliAdapter({
+      persistSessions: false,
       which: () => "/bin/codex",
       ephemeral: true,
     });
@@ -157,6 +165,7 @@ describe("CodexCliAdapter", () => {
       child.emit("close", 0, null);
     });
     const adapter = new CodexCliAdapter({
+      persistSessions: false,
       which: () => "/bin/codex",
       spawnImpl,
     });
@@ -188,6 +197,7 @@ describe("CodexCliAdapter", () => {
       });
     });
     const adapter = new CodexCliAdapter({
+      persistSessions: false,
       which: () => "/bin/codex",
       spawnImpl,
       defaultTimeoutMs: 20,

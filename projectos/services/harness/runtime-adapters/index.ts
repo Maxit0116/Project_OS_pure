@@ -18,15 +18,38 @@ export {
   type RuntimeProfileId,
   type RuntimeRunInput,
   type RuntimeRunResult,
+  type FlagshipRuntimeStreamEventType,
+  type RuntimeHangDiagnostics,
   type RuntimeStreamEvent,
   type RuntimeUsage,
   type WorktreeBinding,
 } from "./types.js";
 export { NdjsonStreamParser, type NdjsonParseIssue } from "./ndjson.js";
 export {
+  normalizeAcpEvent,
   normalizeClaudeCodeEvent,
   normalizeCodexEvent,
+  withFlagshipAliases,
 } from "./normalize.js";
+export {
+  RUNTIME_SESSIONS_RELATIVE_PATH,
+  RUNTIME_SESSIONS_SCHEMA_VERSION,
+  clearRuntimeSession,
+  isRuntimeSessionAdapterId,
+  loadRuntimeSessionStore,
+  lookupRuntimeSession,
+  persistCompletedSession,
+  resolvePersistedSessionId,
+  runtimeSessionsPath,
+  saveRuntimeSessionStore,
+  statusFromRunFlags,
+  upsertRuntimeSession,
+  type RuntimeSessionAdapterId,
+  type RuntimeSessionRecord,
+  type RuntimeSessionStatus,
+  type RuntimeSessionStoreFile,
+} from "./session-store.js";
+export { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
 export {
   ACP_DEFAULT_COMMAND,
   CLAUDE_CODE_COMMAND,
@@ -60,11 +83,13 @@ export {
 } from "./claude-code-adapter.js";
 export {
   CodexCliAdapter,
+  CodexAdapter,
   CODEX_DEFAULT_TIMEOUT_MS,
   type CodexCliAdapterOptions,
 } from "./codex-cli-adapter.js";
 export {
   AcpJsonRpcAdapter,
+  AcpAdapter,
   ACP_DEFAULT_TIMEOUT_MS,
   acpAsLegacyRuntimeFacade,
   type AcpJsonRpcAdapterOptions,

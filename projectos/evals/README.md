@@ -78,8 +78,9 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 |---|---|---|
 | `mock` / `mock-reference` | `mock-reference` | Applies `expected/` overlays (CI harness) |
 | `tool-loop` / `path-a-tool-loop` | `tool-loop` | Path A `runAgentToolLoop` (default oracle model) |
-| `claude-code` / `path-b-claude-code` | `claude-code` | Path B Claude Code CLI adapter |
-| `codex` / `path-b-codex` | `codex` | Path B Codex CLI adapter |
+| `claude-code` / `path-b-claude-code` | `claude-code` | Path C Claude Code CLI runtime adapter |
+| `codex` / `path-b-codex` | `codex` | Path C Codex CLI runtime adapter |
+| `acp` / `path-c-acp` | `acp` | Path C ACP JSON-RPC runtime adapter |
 | `deepseek` / `openai-compatible` | `deepseek` | Live DeepSeek / OpenAI-compatible chat-completions tool loop |
 
 Live DeepSeek env (never commit keys):

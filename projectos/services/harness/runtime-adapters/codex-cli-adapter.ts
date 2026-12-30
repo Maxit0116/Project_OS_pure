@@ -16,6 +16,11 @@ import {
   resolveApproval,
 } from "./session-helpers.js";
 import {
+  persistCompletedSession,
+  resolvePersistedSessionId,
+} from "./session-store.js";
+import { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
+import {
   CODEX_RUNTIME_ID,
   toRuntimeRunInput,
   type ApprovalRequest,
@@ -42,6 +47,13 @@ export interface CodexCliAdapterOptions {
    * Default false so Path C can `--resume` via `thread_id`.
    */
   ephemeral?: boolean;
+  /**
+   * Persist / auto-resume external session ids under
+   * `.projectos/runtime-sessions.json`. Default true (ignored when ephemeral).
+   */
+  persistSessions?: boolean;
+  /** Grace period between SIGTERM and SIGKILL for cancel/timeout. */
+  killGraceMs?: number;
 }
 
 /**
@@ -61,6 +73,8 @@ export class CodexCliAdapter implements RuntimeAdapter {
   private readonly defaultTimeoutMs: number;
   private readonly sandbox: "read-only" | "workspace-write" | "danger-full-access";
   private readonly ephemeral: boolean;
+  private readonly persistSessions: boolean;
+  private readonly killGraceMs: number | undefined;
 
   constructor(options: CodexCliAdapterOptions = {}) {
     this.command = options.command ?? CODEX_COMMAND;
@@ -69,6 +83,9 @@ export class CodexCliAdapter implements RuntimeAdapter {
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? CODEX_DEFAULT_TIMEOUT_MS;
     this.sandbox = options.sandbox ?? "workspace-write";
     this.ephemeral = options.ephemeral ?? false;
+    this.persistSessions =
+      options.ephemeral === true ? false : options.persistSessions !== false;
+    this.killGraceMs = options.killGraceMs;
   }
 
   get engineId(): typeof CODEX_RUNTIME_ID {
@@ -111,8 +128,18 @@ export class CodexCliAdapter implements RuntimeAdapter {
       };
     }
 
-    const canonicalSessionId = input.sessionId?.trim() || undefined;
-    const args = this.buildArgv(input);
+    const workspaceRoot = input.worktree?.cwd ?? input.cwd;
+    const canonicalSessionId = resolvePersistedSessionId({
+      workspaceRoot,
+      adapter: CODEX_RUNTIME_ID,
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      persistSessions: this.persistSessions,
+    });
+    const args = this.buildArgv({
+      prompt: input.prompt,
+      cwd: workspaceRoot,
+      ...(canonicalSessionId ? { sessionId: canonicalSessionId } : {}),
+    });
     const events: RuntimeStreamEvent[] = [];
     const emit = (event: RuntimeStreamEvent): void => {
       events.push(event);
@@ -121,6 +148,7 @@ export class CodexCliAdapter implements RuntimeAdapter {
     if (canonicalSessionId) {
       emit({ type: "session_id", sessionId: canonicalSessionId });
     }
+    const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
 
     const parser = new NdjsonStreamParser();
     const pendingApprovals: Promise<void>[] = [];
@@ -177,24 +205,37 @@ export class CodexCliAdapter implements RuntimeAdapter {
     const processResult = await runCliProcess({
       command: probe.command,
       args,
-      cwd: input.worktree?.cwd ?? input.cwd,
-      timeoutMs: input.timeoutMs ?? this.defaultTimeoutMs,
+      cwd: workspaceRoot,
+      timeoutMs,
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.env ? { env: { ...process.env, ...input.env } } : {}),
       ...(this.spawnImpl ? { spawnImpl: this.spawnImpl } : {}),
+      ...(this.killGraceMs !== undefined
+        ? { killGraceMs: this.killGraceMs }
+        : {}),
       onStdout: ingest,
     });
 
     for (const raw of parser.flush()) ingestNormalized(raw);
     await Promise.all(pendingApprovals);
 
+    let hangDiagnostics: RuntimeRunResult["hangDiagnostics"];
     if (processResult.spawnError) {
       const message = processResult.spawnError;
       if (!events.some((event) => event.type === "error")) {
         emit({ type: "error", message, fatal: true });
       }
     } else if (processResult.timedOut) {
-      emit({ type: "error", message: "Codex CLI timed out", fatal: true });
+      const timeout = buildCliTimeoutDiagnostics({
+        label: "Codex CLI",
+        command: probe.command,
+        args,
+        stdout: processResult.stdout,
+        stderr: processResult.stderr,
+        elapsedMs: timeoutMs,
+      });
+      hangDiagnostics = timeout.hangDiagnostics;
+      emit({ type: "error", message: timeout.message, fatal: true });
     } else if (processResult.cancelled) {
       emit({ type: "error", message: "Codex CLI was cancelled", fatal: true });
     } else if (
@@ -227,14 +268,27 @@ export class CodexCliAdapter implements RuntimeAdapter {
       ...(metaSession ? { sessionId: metaSession } : {}),
     });
 
-    return buildRunResult({
+    const result = buildRunResult({
       events,
       cancelled: processResult.cancelled,
       timedOut: processResult.timedOut,
       exitCode: processResult.exitCode,
       ...(resultText !== undefined ? { resultTextOverride: resultText } : {}),
       ...(processResult.spawnError ? { spawnError: processResult.spawnError } : {}),
+      ...(hangDiagnostics ? { hangDiagnostics } : {}),
     });
+    persistCompletedSession({
+      workspaceRoot,
+      adapter: CODEX_RUNTIME_ID,
+      ...(result.sessionId !== undefined
+        ? { sessionId: result.sessionId }
+        : {}),
+      ok: result.ok,
+      cancelled: result.cancelled,
+      timedOut: result.timedOut,
+      persistSessions: this.persistSessions,
+    });
+    return result;
   }
 
   async resumeSession(
@@ -278,3 +332,6 @@ export class CodexCliAdapter implements RuntimeAdapter {
     };
   }
 }
+
+/** Alias matching Path C V10-3 naming (`CodexAdapter`). */
+export { CodexCliAdapter as CodexAdapter };

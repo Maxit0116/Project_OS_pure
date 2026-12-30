@@ -14,6 +14,19 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function promptCacheHitFromUnknown(record: Record<string, unknown>): number | undefined {
+  return (
+    asNumber(record.cache_read_input_tokens) ??
+    asNumber(record.cacheReadInputTokens) ??
+    asNumber(record.prompt_cache_hit_tokens) ??
+    asNumber(record.promptCacheHitTokens) ??
+    asNumber(record.cached_tokens) ??
+    asNumber(record.cachedTokens) ??
+    asNumber(asRecord(record.prompt_tokens_details)?.cached_tokens) ??
+    asNumber(asRecord(record.promptTokensDetails)?.cachedTokens)
+  );
+}
+
 function usageFromUnknown(value: unknown): RuntimeUsage | undefined {
   const record = asRecord(value);
   if (!record) return undefined;
@@ -25,11 +38,13 @@ function usageFromUnknown(value: unknown): RuntimeUsage | undefined {
     asNumber(record.duration_ms) ?? asNumber(record.durationMs);
   const totalCostUsd =
     asNumber(record.total_cost_usd) ?? asNumber(record.totalCostUsd);
+  const promptCacheHitTokens = promptCacheHitFromUnknown(record);
   if (
     inputTokens === undefined &&
     outputTokens === undefined &&
     durationMs === undefined &&
-    totalCostUsd === undefined
+    totalCostUsd === undefined &&
+    promptCacheHitTokens === undefined
   ) {
     return undefined;
   }
@@ -38,7 +53,41 @@ function usageFromUnknown(value: unknown): RuntimeUsage | undefined {
     ...(outputTokens !== undefined ? { outputTokens } : {}),
     ...(durationMs !== undefined ? { durationMs } : {}),
     ...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
+    ...(promptCacheHitTokens !== undefined ? { promptCacheHitTokens } : {}),
   };
+}
+
+/**
+ * Emit V10-3 flagship aliases alongside legacy event names so consumers can
+ * subscribe to `assistant_delta` / `tool_end` / `file_diff` without breaking
+ * existing `text_delta` / `tool_result` / `diff_preview` listeners.
+ */
+export function withFlagshipAliases(
+  events: readonly RuntimeStreamEvent[],
+): RuntimeStreamEvent[] {
+  const out: RuntimeStreamEvent[] = [];
+  for (const event of events) {
+    out.push(event);
+    if (event.type === "text_delta") {
+      out.push({ type: "assistant_delta", text: event.text });
+    } else if (event.type === "tool_result") {
+      out.push({
+        type: "tool_end",
+        toolCallId: event.toolCallId,
+        ...(event.name !== undefined ? { name: event.name } : {}),
+        ...(event.output !== undefined ? { output: event.output } : {}),
+        ...(event.isError ? { isError: true } : {}),
+      });
+    } else if (event.type === "diff_preview") {
+      out.push({
+        type: "file_diff",
+        path: event.path,
+        kind: event.kind,
+        ...(event.diff ? { diff: event.diff } : {}),
+      });
+    }
+  }
+  return out;
 }
 
 function textFromContentBlocks(content: unknown): string[] {
@@ -151,7 +200,7 @@ export function normalizeClaudeCodeEvent(raw: unknown): RuntimeStreamEvent[] {
       if (asString(delta?.type) === "thinking_delta") {
         return [{ type: "reasoning_delta", text }];
       }
-      return [{ type: "text_delta", text }];
+      return withFlagshipAliases([{ type: "text_delta", text }]);
     }
     return [];
   }
@@ -174,18 +223,20 @@ export function normalizeClaudeCodeEvent(raw: unknown): RuntimeStreamEvent[] {
         ...(tool.input !== undefined ? { input: tool.input } : {}),
       });
     }
-    return out;
+    return withFlagshipAliases(out);
   }
 
   if (type === "user") {
     const message = asRecord(event.message);
     const content = message?.content ?? event.content;
-    return toolResultsFromContent(content).map((result) => ({
-      type: "tool_result" as const,
-      toolCallId: result.id,
-      ...(result.output !== undefined ? { output: result.output } : {}),
-      ...(result.isError ? { isError: true } : {}),
-    }));
+    return withFlagshipAliases(
+      toolResultsFromContent(content).map((result) => ({
+        type: "tool_result" as const,
+        toolCallId: result.id,
+        ...(result.output !== undefined ? { output: result.output } : {}),
+        ...(result.isError ? { isError: true } : {}),
+      })),
+    );
   }
 
   if (type === "system") {
@@ -242,16 +293,24 @@ export function normalizeClaudeCodeEvent(raw: unknown): RuntimeStreamEvent[] {
     const resultText = asString(event.result);
     const sessionId =
       asString(event.session_id) ?? asString(event.sessionId);
+    const usageRecord = asRecord(event.usage);
     const usage = usageFromUnknown(event.usage) ?? usageFromUnknown({
-      input_tokens: asRecord(event.usage)?.input_tokens,
-      output_tokens: asRecord(event.usage)?.output_tokens,
+      input_tokens: usageRecord?.input_tokens,
+      output_tokens: usageRecord?.output_tokens,
       duration_ms: asNumber(event.duration_ms),
       total_cost_usd: asNumber(event.total_cost_usd),
+      cache_read_input_tokens: usageRecord?.cache_read_input_tokens,
+      prompt_cache_hit_tokens: usageRecord?.prompt_cache_hit_tokens,
     });
     const enrichedUsage = usageFromUnknown({
-      ...(usage ?? {}),
+      input_tokens: usage?.inputTokens,
+      output_tokens: usage?.outputTokens,
       duration_ms: usage?.durationMs ?? asNumber(event.duration_ms),
       total_cost_usd: usage?.totalCostUsd ?? asNumber(event.total_cost_usd),
+      prompt_cache_hit_tokens: usage?.promptCacheHitTokens,
+      cache_read_input_tokens:
+        usage?.promptCacheHitTokens ??
+        asNumber(usageRecord?.cache_read_input_tokens),
     });
     const out: RuntimeStreamEvent[] = [];
     if (sessionId) out.push({ type: "session_id", sessionId });
@@ -269,10 +328,10 @@ export function normalizeClaudeCodeEvent(raw: unknown): RuntimeStreamEvent[] {
       ...(enrichedUsage ? { usage: enrichedUsage } : {}),
       ...(sessionId ? { sessionId } : {}),
     });
-    return out;
+    return withFlagshipAliases(out);
   }
 
-  return [];
+  return withFlagshipAliases([]);
 }
 
 function mapFileChangeKind(kind: unknown): "add" | "update" | "delete" | undefined {
@@ -322,7 +381,7 @@ export function normalizeCodexEvent(raw: unknown): RuntimeStreamEvent[] {
       type: "done",
       ...(usage ? { usage } : {}),
     });
-    return out;
+    return withFlagshipAliases(out);
   }
 
   if (
@@ -362,7 +421,7 @@ export function normalizeCodexEvent(raw: unknown): RuntimeStreamEvent[] {
   if (itemType === "agent_message") {
     const text = asString(item.text);
     if (!text || type !== "item.completed") return [];
-    return [{ type: "text_delta", text }];
+    return withFlagshipAliases([{ type: "text_delta", text }]);
   }
 
   if (itemType === "reasoning") {
@@ -396,13 +455,13 @@ export function normalizeCodexEvent(raw: unknown): RuntimeStreamEvent[] {
         asString(item.status) === "failed" ||
         (typeof item.exit_code === "number" && item.exit_code !== 0) ||
         item.error != null;
-      return [{
+      return withFlagshipAliases([{
         type: "tool_result",
         toolCallId: itemId,
         name,
         ...(output !== undefined ? { output } : {}),
         ...(failed ? { isError: true } : {}),
-      }];
+      }]);
     }
     return [];
   }
@@ -417,7 +476,7 @@ export function normalizeCodexEvent(raw: unknown): RuntimeStreamEvent[] {
       const kind = mapFileChangeKind(record.kind);
       if (!path || !kind) continue;
       const diff = asString(record.diff) ?? asString(record.patch);
-      // Emit both Path C diff_preview and legacy file_change for consumers.
+      // Emit Path C diff_preview, V10 file_diff, and legacy file_change.
       out.push({
         type: "diff_preview",
         path,
@@ -426,8 +485,118 @@ export function normalizeCodexEvent(raw: unknown): RuntimeStreamEvent[] {
       });
       out.push({ type: "file_change", path, kind });
     }
-    return out;
+    return withFlagshipAliases(out);
   }
 
   return [];
+}
+
+/**
+ * Map one ACP `session/update` notification params object into normalized events.
+ */
+export function normalizeAcpEvent(params: unknown): RuntimeStreamEvent[] {
+  const record = asRecord(params);
+  if (!record) return [];
+  const update = asRecord(record.update) ?? record;
+  const kind =
+    asString(update.sessionUpdate) ??
+    asString(update.session_update) ??
+    asString(update.type) ??
+    asString(record.sessionUpdate);
+  const out: RuntimeStreamEvent[] = [];
+
+  if (
+    kind === "agent_message_chunk" ||
+    kind === "agent_message" ||
+    kind === "message_chunk"
+  ) {
+    const content = asRecord(update.content) ?? asRecord(record.content);
+    const text =
+      asString(content?.text) ??
+      asString(update.text) ??
+      asString(record.text);
+    if (text) out.push({ type: "text_delta", text });
+    return withFlagshipAliases(out);
+  }
+
+  if (kind === "agent_thought_chunk" || kind === "thought_chunk") {
+    const content = asRecord(update.content) ?? asRecord(record.content);
+    const text =
+      asString(content?.text) ??
+      asString(update.text) ??
+      asString(record.text);
+    if (text) out.push({ type: "reasoning_delta", text });
+    return out;
+  }
+
+  if (kind === "tool_call" || kind === "tool_call_start") {
+    const toolCallId =
+      asString(update.toolCallId) ??
+      asString(update.tool_call_id) ??
+      asString(update.id) ??
+      "tool";
+    const name =
+      asString(update.title) ??
+      asString(update.toolName) ??
+      asString(update.name) ??
+      "tool";
+    out.push({
+      type: "tool_start",
+      toolCallId,
+      name,
+      ...(update.rawInput !== undefined
+        ? { input: update.rawInput }
+        : update.input !== undefined
+          ? { input: update.input }
+          : {}),
+    });
+    return out;
+  }
+
+  if (kind === "tool_call_update" || kind === "tool_call_result") {
+    const toolCallId =
+      asString(update.toolCallId) ??
+      asString(update.tool_call_id) ??
+      asString(update.id) ??
+      "tool";
+    const status = asString(update.status);
+    const isError = status === "failed" || status === "error";
+    const content = Array.isArray(update.content)
+      ? update.content
+          .map((block) => asString(asRecord(block)?.text) ?? "")
+          .filter(Boolean)
+          .join("\n")
+      : asString(update.content);
+    out.push({
+      type: "tool_result",
+      toolCallId,
+      ...(content ? { output: content } : {}),
+      ...(isError ? { isError: true } : {}),
+    });
+    return withFlagshipAliases(out);
+  }
+
+  if (kind === "diff" || kind === "file_edit" || kind === "diff_preview") {
+    const path =
+      asString(update.path) ??
+      asString(update.file) ??
+      asString(record.path) ??
+      "unknown";
+    const diff = asString(update.diff) ?? asString(update.patch);
+    out.push({
+      type: "diff_preview",
+      path,
+      kind: "update",
+      ...(diff ? { diff } : {}),
+    });
+    return withFlagshipAliases(out);
+  }
+
+  if (kind === "usage_update" || kind === "usage") {
+    const usage = usageFromUnknown(update.usage ?? update);
+    if (usage) out.push({ type: "usage", usage });
+    return out;
+  }
+
+  return out;
 }
