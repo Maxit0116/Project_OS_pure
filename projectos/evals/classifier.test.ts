@@ -123,7 +123,14 @@ describe("trajectory failure classifier — every taxonomy bucket", () => {
   it("classifies test_regression", () => {
     const result = classifyTrajectory({
       task: task(),
-      trace: trace({ error: "tests failed" }),
+      trace: trace({
+        error: "tests failed",
+        toolCalls: [
+          { name: "read_file", ok: true, path: "src/a.ts" },
+          { name: "edit_patch", ok: true, path: "src/a.ts" },
+        ],
+        filesWritten: ["src/a.ts"],
+      }),
       grade: failedGrade("test_regression", [
         "Command failed (typecheck): node scripts/check.mjs — exit 1",
       ]),
@@ -184,6 +191,206 @@ describe("trajectory failure classifier — every taxonomy bucket", () => {
   });
 });
 
+/**
+ * Sanitized fixtures mirroring the live deepseek-chat V5 benchmark failure modes
+ * that previously collapsed into `unknown` (11/18 core + 2/3 endurance).
+ * No secrets, API keys, prompts, or proprietary payloads.
+ */
+describe("live deepseek-chat failure fixtures — unknown reserved for unclassified only", () => {
+  it("classifies max_turns stopReason as incomplete_plan (not unknown)", () => {
+    const result = classifyTrajectory({
+      task: task("feature-multifile-api"),
+      trace: trace({
+        taskId: "feature-multifile-api",
+        turns: 8,
+        error: "max_turns",
+        notes: "live DeepSeek / OpenAI-compatible AgentToolLoop (deepseek-chat)",
+        toolCalls: [
+          { name: "list_dir", ok: true },
+          { name: "read_file", ok: true, path: "src/handlers.js" },
+          { name: "read_file", ok: true, path: "src/routes.js" },
+          { name: "read_file", ok: true, path: "src/validator.js" },
+        ],
+        filesWritten: [],
+      }),
+      grade: failedGrade("incomplete_plan", [
+        "Runner error: max_turns",
+        "Required path not modified: src/handlers.js",
+        "Required path not modified: src/routes.js",
+        "Command failed (test): node test.mjs — exit 1",
+      ]),
+    });
+    expect(result?.primary).not.toBe("unknown");
+    expect(result?.primary).toBe("incomplete_plan");
+    expect(result?.evidence.some((e) => /max_turns|explore|without modifying/i.test(e))).toBe(
+      true,
+    );
+  });
+
+  it("classifies token_budget stopReason as context_overflow (not unknown)", () => {
+    const result = classifyTrajectory({
+      task: task("endurance-pipeline-heal"),
+      trace: trace({
+        taskId: "endurance-pipeline-heal",
+        turns: 12,
+        error: "token_budget",
+        notes: "live DeepSeek / OpenAI-compatible AgentToolLoop (deepseek-chat)",
+        toolCalls: [
+          { name: "read_file", ok: true, path: "src/parse.js" },
+          { name: "edit_patch", ok: true, path: "src/parse.js" },
+          { name: "run_shell", ok: false, error: "exit 1" },
+        ],
+        filesWritten: ["src/parse.js"],
+      }),
+      grade: failedGrade("context_overflow", [
+        "Runner error: token_budget",
+        "Required path not modified: src/transform.js",
+        "Command failed (typecheck): node scripts/check-shape.mjs — exit 1",
+      ]),
+    });
+    expect(result?.primary).not.toBe("unknown");
+    expect(result?.primary).toBe("context_overflow");
+    expect(result?.evidence.some((e) => /token_budget|context/i.test(e))).toBe(true);
+  });
+
+  it("classifies explore-only zero-edit exhaustion as incomplete_plan", () => {
+    const result = classifyTrajectory({
+      task: task("refactor-decompose-monolith"),
+      trace: trace({
+        taskId: "refactor-decompose-monolith",
+        turns: 10,
+        error: "max_turns",
+        toolCalls: [
+          { name: "list_dir", ok: true },
+          { name: "glob_files", ok: true },
+          { name: "read_file", ok: true, path: "src/monolith.js" },
+          { name: "grep_search", ok: true },
+          { name: "read_file", ok: true, path: "src/index.js" },
+          { name: "read_file", ok: true, path: "test.mjs" },
+        ],
+        filesWritten: [],
+      }),
+      grade: failedGrade("incomplete_plan", [
+        "Runner error: max_turns",
+        "Required path not modified: src/math.js",
+        "Required path not modified: src/format.js",
+        "Required path not modified: src/index.js",
+      ]),
+    });
+    expect(result?.primary).toBe("incomplete_plan");
+    expect(
+      result?.evidence.some((e) =>
+        /agent explored without modifying any source file/i.test(e),
+      ),
+    ).toBe(true);
+    expect(result?.allBuckets).not.toContain("unknown");
+  });
+
+  it("classifies grader assertion / test failures distinctly (test_regression vs incomplete_plan)", () => {
+    const testFail = classifyTrajectory({
+      task: task("bugfix-off-by-one"),
+      trace: trace({
+        taskId: "bugfix-off-by-one",
+        turns: 4,
+        toolCalls: [
+          { name: "read_file", ok: true, path: "src/math.js" },
+          { name: "edit_patch", ok: true, path: "src/math.js" },
+          { name: "run_shell", ok: false, error: "AssertionError: Expected 6 received 3" },
+        ],
+        filesWritten: ["src/math.js"],
+      }),
+      grade: failedGrade("test_regression", [
+        "Command failed (test): node test.mjs — exit 1: AssertionError: Expected 6 received 3",
+      ]),
+    });
+    expect(testFail?.primary).toBe("test_regression");
+    expect(testFail?.primary).not.toBe("unknown");
+
+    const incompleteAssert = classifyTrajectory({
+      task: task("feature-add-sum"),
+      trace: trace({
+        taskId: "feature-add-sum",
+        turns: 3,
+        toolCalls: [
+          { name: "read_file", ok: true, path: "src/calc.js" },
+          { name: "edit_patch", ok: true, path: "src/calc.js" },
+        ],
+        filesWritten: ["src/calc.js"],
+      }),
+      grade: failedGrade("incomplete_plan", [
+        "Required path not modified: test.mjs",
+        "File src/calc.js missing required substring: \"export function sum\"",
+      ]),
+    });
+    // edit_mismatch (substring) outranks incomplete_plan in priority.
+    expect(incompleteAssert?.allBuckets).toEqual(
+      expect.arrayContaining(["edit_mismatch", "incomplete_plan"]),
+    );
+    expect(incompleteAssert?.primary).toBe("edit_mismatch");
+    expect(incompleteAssert?.primary).not.toBe("unknown");
+  });
+
+  it("classifies real-LLM patch mismatch tool errors as edit_mismatch", () => {
+    // Two failed patches (below stuck_loop consecutive threshold) with mismatch strings.
+    const result = classifyTrajectory({
+      task: task("refactor-rename-fn"),
+      trace: trace({
+        taskId: "refactor-rename-fn",
+        turns: 6,
+        error: undefined,
+        toolCalls: [
+          { name: "read_file", ok: true, path: "src/billing.js" },
+          {
+            name: "edit_patch",
+            ok: false,
+            error: "old_string not found — failed to apply patch (fuzzy match fail)",
+            path: "src/billing.js",
+          },
+          { name: "read_file", ok: true, path: "src/checkout.js" },
+          {
+            name: "search_replace",
+            ok: false,
+            error: "string to replace not found / did not find old_string",
+            path: "src/checkout.js",
+          },
+        ],
+        filesWritten: [],
+      }),
+      grade: failedGrade("edit_mismatch", [
+        "File contents mismatch: src/billing.js",
+        "Required path not modified: src/checkout.js",
+      ]),
+    });
+    expect(result?.primary).toBe("edit_mismatch");
+    expect(result?.allBuckets).toContain("edit_mismatch");
+    expect(result?.primary).not.toBe("unknown");
+  });
+
+  it("reserves unknown strictly for genuinely unclassified errors", () => {
+    const result = classifyTrajectory({
+      task: task(),
+      trace: trace({
+        error: "provider returned HTTP 529 overloaded (no taxonomy signal)",
+        toolCalls: [{ name: "read_file", ok: true }],
+        filesWritten: [],
+      }),
+      grade: failedGrade("unknown", [
+        "Runner error: provider returned HTTP 529 overloaded (no taxonomy signal)",
+      ]),
+    });
+    expect(result?.primary).toBe("unknown");
+    expect(
+      result?.evidence.some(
+        (e) =>
+          /No specific taxonomy signal matched|Inherited grader taxonomy: unknown/i.test(
+            e,
+          ),
+      ),
+    ).toBe(true);
+    expect(result?.allBuckets).toEqual(["unknown"]);
+  });
+});
+
 describe("multi-failure prioritization", () => {
   it("exposes a stable priority list covering every bucket", () => {
     const all: FailureTaxonomy[] = [
@@ -229,8 +436,10 @@ describe("multi-failure prioritization", () => {
         error: "timeout after patch mismatch and tests failed",
         toolCalls: [
           { name: "edit_patch", ok: false, error: "malformed diff hunk failed" },
+          { name: "edit_patch", ok: true, path: "src/x.js" },
           { name: "bash", ok: false, error: "tests failed exit 1" },
         ],
+        filesWritten: ["src/x.js"],
       }),
       grade: failedGrade("timeout_or_hang", [
         "Runner timed out",
