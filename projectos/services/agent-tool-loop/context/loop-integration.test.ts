@@ -81,6 +81,7 @@ describe("AgentToolLoop live planning + compaction hooks", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_default",
@@ -123,6 +124,7 @@ describe("AgentToolLoop live planning + compaction hooks", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_map",
@@ -283,6 +285,7 @@ describe("AgentToolLoop live planning + compaction hooks", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_plan_compact",

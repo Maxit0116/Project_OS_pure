@@ -35,6 +35,74 @@ function globToRegExp(pattern: string): RegExp {
   return new RegExp(regex);
 }
 
+async function executeGlob(
+  args: Record<string, unknown>,
+  ctx: Parameters<AgentToolDefinition["execute"]>[1],
+): Promise<Awaited<ReturnType<AgentToolDefinition["execute"]>>> {
+  const decision = evaluateToolCall(
+    { tool: "list_files" },
+    ctx.policy,
+    { rules: ctx.permissionRules },
+  );
+  if (decision.decision !== "allow") {
+    return {
+      ok: false,
+      isError: true,
+      content: policyErrorContent(decision),
+      data: { decision: decision.decision, reason: decision.reason },
+    };
+  }
+
+  const pattern = typeof args.pattern === "string" ? args.pattern.trim() : "";
+  if (
+    !pattern ||
+    pattern.includes("\0") ||
+    pattern.split(/[\\/]/u).includes("..")
+  ) {
+    return {
+      ok: false,
+      isError: true,
+      content: "pattern must be a workspace-relative glob without '..'",
+    };
+  }
+
+  let relativeDir: string | undefined;
+  try {
+    if (typeof args.path === "string" && args.path.trim()) {
+      relativeDir = assertWorkspaceRelative(args.path.trim());
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      isError: true,
+      content: error instanceof Error ? error.message : String(error),
+    };
+  }
+
+  const maxEntries =
+    typeof args.maxEntries === "number" && args.maxEntries > 0
+      ? Math.min(args.maxEntries, 5_000)
+      : 500;
+  const matcher = globToRegExp(pattern);
+  const files = walkWorkspaceFiles({
+    workspaceRoot: ctx.workspaceRoot,
+    ...(relativeDir ? { relativeDir } : {}),
+    maxEntries: 20_000,
+  });
+  const matches = files
+    .filter((file) => matcher.test(file))
+    .slice(0, maxEntries);
+  return {
+    ok: true,
+    content: matches.length > 0 ? matches.join("\n") : "(no matches)",
+    data: {
+      pattern,
+      count: matches.length,
+      truncated: matches.length >= maxEntries,
+    },
+  };
+}
+
 export const globFilesTool: AgentToolDefinition = {
   name: "glob_files",
   description: "Find workspace files by glob (* and **).",
@@ -60,62 +128,12 @@ export const globFilesTool: AgentToolDefinition = {
     required: ["pattern"],
     additionalProperties: false,
   },
-  async execute(args, ctx) {
-    const decision = evaluateToolCall(
-      { tool: "list_files" },
-      ctx.policy,
-      { rules: ctx.permissionRules },
-    );
-    if (decision.decision !== "allow") {
-      return {
-        ok: false,
-        isError: true,
-        content: policyErrorContent(decision),
-        data: { decision: decision.decision, reason: decision.reason },
-      };
-    }
+  execute: executeGlob,
+};
 
-    const pattern = typeof args.pattern === "string" ? args.pattern.trim() : "";
-    if (!pattern || pattern.includes("\0") || pattern.split(/[\\/]/u).includes("..")) {
-      return {
-        ok: false,
-        isError: true,
-        content: "pattern must be a workspace-relative glob without '..'",
-      };
-    }
-
-    let relativeDir: string | undefined;
-    try {
-      if (typeof args.path === "string" && args.path.trim()) {
-        relativeDir = assertWorkspaceRelative(args.path.trim());
-      }
-    } catch (error) {
-      return {
-        ok: false,
-        isError: true,
-        content: error instanceof Error ? error.message : String(error),
-      };
-    }
-
-    const maxEntries =
-      typeof args.maxEntries === "number" && args.maxEntries > 0
-        ? Math.min(args.maxEntries, 5_000)
-        : 500;
-    const matcher = globToRegExp(pattern);
-    const files = walkWorkspaceFiles({
-      workspaceRoot: ctx.workspaceRoot,
-      ...(relativeDir ? { relativeDir } : {}),
-      maxEntries: 20_000,
-    });
-    const matches = files.filter((file) => matcher.test(file)).slice(0, maxEntries);
-    return {
-      ok: true,
-      content: matches.length > 0 ? matches.join("\n") : "(no matches)",
-      data: {
-        pattern,
-        count: matches.length,
-        truncated: matches.length >= maxEntries,
-      },
-    };
-  },
+/** Golden-profile alias of glob_files. */
+export const globTool: AgentToolDefinition = {
+  ...globFilesTool,
+  name: "glob",
+  description: "Fast file pattern discovery (* and **).",
 };

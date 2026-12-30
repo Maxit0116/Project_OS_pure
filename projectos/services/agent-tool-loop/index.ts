@@ -68,7 +68,24 @@ export type {
 export {
   createBuiltinTools,
   createBuiltinToolsWithMcp,
+  createGoldenTools,
+  createFullBuiltinTools,
+  createToolsForProfile,
 } from "./builtins.js";
+export {
+  AGENT_TOOL_PROFILES,
+  DEFAULT_AGENT_TOOL_PROFILE,
+  GOLDEN_TOOL_NAMES,
+  FULL_BUILTIN_TOOL_NAMES,
+  OPTIONAL_DELEGATION_TOOL_NAME,
+  isAgentToolProfile,
+  resolveAgentToolProfile,
+} from "./tool-profile.js";
+export type {
+  AgentToolProfile,
+  GoldenToolName,
+  FullBuiltinToolName,
+} from "./tool-profile.js";
 export {
   evaluateCodingToolCall,
   policyErrorContent,
@@ -88,10 +105,15 @@ export {
   readFileTool,
   listDirTool,
   globFilesTool,
+  globTool,
   grepSearchTool,
+  grepTool,
   editPatchTool,
   editFilePatchTool,
+  editFileTool,
   resolveEditFilePatchHunks,
+  resolveEditFileHunks,
+  writeFileTool,
   applyMultiFilePatchTool,
   refactorSymbolTool,
   runDiagnosticsTool,
@@ -106,6 +128,7 @@ export {
   runIncrementalDiagnostics,
   DEFAULT_DIAGNOSTICS_TIMEOUT_MS,
   runShellTool,
+  bashTool,
   codegraphQueryTool,
   lspDiagnosticsTool,
   lspDefinitionTool,
@@ -148,9 +171,14 @@ export type {
   BridgeDiagnostic,
   TypeScriptSymbolBridgeOptions,
 } from "./lsp/index.js";
-export { AGENT_TOOL_LOOP_BUILTIN_NAMES } from "./types.js";
+export {
+  AGENT_TOOL_LOOP_BUILTIN_NAMES,
+  AGENT_TOOL_LOOP_GOLDEN_NAMES,
+} from "./types.js";
 export type {
   AgentToolLoopBuiltinName,
+  AgentToolLoopGoldenName,
+  AgentToolProfile as AgentToolLoopToolProfile,
   AgentToolLoopEvent,
   AgentToolCallRequest,
   AgentToolCallResult,
@@ -461,7 +489,9 @@ export {
   nudgeMessageFor,
   codingDisciplineEvent,
   measureCodingPrefixFootprint,
+  measureToolSchemaReduction,
   footprintReductionRatio,
+  listProfileToolNames,
   stripJsonSchemaDescriptions,
   slimToolParametersForModel,
 } from "./coding-discipline/index.js";

@@ -86,8 +86,7 @@ const EXPLORE_ONLY_TOOLS_RE =
   /^(read_file|list_dir|glob_files|grep_search|grep_workspace|codegraph_query|lsp_definition|lsp_references|lsp_type_info|lsp_diagnostics|run_diagnostics|select_impacted_tests|bash|shell|run_shell)$/i;
 
 const MUTATING_TOOLS_RE =
-  /^(write_file|edit_patch|edit_file_patch|apply_patch|apply_multi_file_patch|search_replace|refactor_symbol|Edit|Write|StrReplace)$/i;
-
+  /^(write_file|edit_file|edit_patch|edit_file_patch|apply_patch|apply_multi_file_patch|search_replace|refactor_symbol|Edit|Write|StrReplace)$/i;
 export function emptyTrajectoryTaxonomyCounts(): Record<FailureTaxonomy, number> {
   return {
     context_overflow: 0,
@@ -160,7 +159,7 @@ function hasOscillatingEdits(trace: EvalRunTrace): boolean {
   const writes = trace.toolCalls.filter(
     (c) =>
       c.path &&
-      /^(write_file|edit_patch|apply_patch|search_replace|Edit|Write)$/i.test(c.name),
+      /^(write_file|edit_file|edit_patch|apply_patch|search_replace|Edit|Write)$/i.test(c.name),
   );
   if (writes.length < 4) return false;
   const recent = writes.slice(-6).map((c) => `${c.name}:${c.path ?? ""}:${c.ok ? "ok" : "err"}`);

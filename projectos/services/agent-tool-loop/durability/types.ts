@@ -7,21 +7,12 @@
 import type { CheckpointStore } from "../checkpoint/store.js";
 import type { StuckLoopBreakerOptions } from "../watchdog/types.js";
 import type { CommandPolicyDecision } from "../sandbox/command-policy.js";
+import type { CommandSandboxStrictness } from "../sandbox/command-sandbox.js";
 import type { GitSnapshot, RollbackResult } from "../sandbox/git-snapshot.js";
 import type { StuckLoopDiagnosticReport } from "../watchdog/types.js";
 
-/** How CommandSandbox decisions are enforced. */
-export type CommandSandboxStrictness =
-  /** Classify + emit events only; never block (safest for existing tests). */
-  | "observe"
-  /**
-   * Block hard `deny`. Treat `ask` as allow when the run already has
-   * sandbox/policy approval resolved; otherwise block ask.
-   */
-  | "soft"
-  /** Block both `deny` and unresolved `ask`. */
-  | "enforce";
-
+/** Re-export canonical strictness from sandbox (V7-1 single source of truth). */
+export type { CommandSandboxStrictness };
 export interface AgentToolLoopCheckpointOptions {
   /** Defaults to true when the checkpoint object is provided. */
   enabled?: boolean;

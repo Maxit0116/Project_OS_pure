@@ -1,8 +1,9 @@
 /**
  * Deterministic oracle {@link AgentToolLoopModel} for Path A eval wiring.
  *
- * Applies the task's `expected/` overlay via real `edit_patch` tool calls inside
+ * Applies the task's `expected/` overlay via real `write_file` tool calls inside
  * `runAgentToolLoop` — proves the engine + policy path without a live LLM.
+ * (V7-1 golden profile: write_file is a first-class primitive.)
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ function firstExistingWorkspaceFile(workspaceDir: string): string | undefined {
 
 /**
  * Build a scripted model that reads an existing workspace file (when needed),
- * then writes every expected overlay file through `edit_patch`, then stops.
+ * then writes every expected overlay file through `write_file`, then stops.
  */
 export function createOracleToolLoopModel(
   task: EvalTaskDefinition,
@@ -107,11 +108,10 @@ export function createOracleToolLoopModel(
         const contents = readFileSync(join(expectedRoot, rel), "utf8");
         toolCalls.push({
           id: `oracle_w_${seq}`,
-          name: "edit_patch",
+          name: "write_file",
           arguments: {
             path: rel,
             contents,
-            allowFullWrite: true,
           },
         });
       }
