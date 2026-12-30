@@ -896,12 +896,8 @@ export async function runIncrementalDiagnostics(input: {
 export const runDiagnosticsTool: AgentToolDefinition = {
   name: "run_diagnostics",
   description:
-    "Run incremental diagnostics on modified files. Uses scoped `tsc --noEmit` " +
-    "when tsconfig.json exists; for plain JS/ESM workspaces runs fast " +
-    "`node --check` on touched .js/.mjs files instead (never hangs on npx tsc). " +
-    "Optionally runs targeted vitest. Returns a compact structured summary " +
-    "(file, line, column, message) for the agent self-heal loop. " +
-    `Default per-command timeout: ${DEFAULT_TIMEOUT_MS}ms.`,
+    "Scoped tsc / node --check and/or vitest; compact file:line:col:message " +
+    `summary. Default timeout ${DEFAULT_TIMEOUT_MS}ms.`,
   readOnly: true,
   parameters: {
     type: "object",
@@ -909,8 +905,7 @@ export const runDiagnosticsTool: AgentToolDefinition = {
       paths: {
         type: "array",
         items: { type: "string" },
-        description:
-          "Workspace-relative files to focus on (modified files). Empty = project-wide typecheck / default vitest.",
+        description: "Focus files (empty = project-wide)",
       },
       typecheck: {
         type: "boolean",
@@ -919,14 +914,13 @@ export const runDiagnosticsTool: AgentToolDefinition = {
       },
       test: {
         type: "boolean",
-        description:
-          "Run targeted vitest on related test files (default true when paths look like tests, else false)",
+        description: "Run related vitest (default: when paths look like tests)",
       },
       timeoutMs: {
         type: "integer",
         minimum: 1_000,
         maximum: 300_000,
-        description: `Per-command timeout in ms (default ${DEFAULT_TIMEOUT_MS})`,
+        description: `Timeout ms (default ${DEFAULT_TIMEOUT_MS})`,
       },
     },
     additionalProperties: false,

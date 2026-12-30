@@ -441,6 +441,39 @@ export type {
   DelegationBatchResult,
 } from "./delegation/index.js";
 
+/** V6-3 coding discipline (slim prompt, explore-to-edit, pre-finish verify). */
+export {
+  DEFAULT_CODING_SYSTEM_PROMPT,
+  LEGACY_CODING_SYSTEM_PROMPT_CHARS,
+  LEGACY_CODING_PREFIX_FOOTPRINT,
+  VERIFICATION_TOOL_NAMES,
+  EXPLORE_TO_EDIT_NUDGE,
+  PRE_FINISH_VERIFICATION_NUDGE,
+  resolveCodingDiscipline,
+  createCodingDisciplineState,
+  isVerificationToolName,
+  isSourceEditPath,
+  shouldInjectExploreToEditNudge,
+  shouldInjectPreFinishVerificationNudge,
+  observeToolResultsForDiscipline,
+  markExploreToEditInjected,
+  markPreFinishVerificationInjected,
+  nudgeMessageFor,
+  codingDisciplineEvent,
+  measureCodingPrefixFootprint,
+  footprintReductionRatio,
+  stripJsonSchemaDescriptions,
+  slimToolParametersForModel,
+} from "./coding-discipline/index.js";
+export type {
+  AgentToolLoopCodingDisciplineOptions,
+  CodingDisciplineNudgeKind,
+  CodingDisciplineState,
+  CodingDisciplineResolveInput,
+  CodingPrefixFootprint,
+  ResolvedCodingDiscipline,
+} from "./coding-discipline/index.js";
+
 /** AG-12 Model Tiering Router & Prompt-Cache Stability. */
 export {
   MODEL_PHASES,

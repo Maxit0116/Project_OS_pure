@@ -150,26 +150,24 @@ function bridgeDiagnosticToLsp(item: BridgeDiagnostic): LspDiagnostic {
 export const lspDefinitionTool: AgentToolDefinition = {
   name: "lsp_definition",
   description:
-    "Go-to-definition via in-process TypeScript LanguageService. " +
-    "Pass path+line+column, or symbolName for workspace symbol lookup. " +
-    "Returns exact file, line, and signature. Empty when no tsconfig / non-TS.",
+    "TS go-to-definition (path+line+col or symbolName). Empty if unavailable.",
   readOnly: true,
   parameters: {
     type: "object",
     properties: {
       path: {
         type: "string",
-        description: "Workspace-relative file (required with line/column)",
+        description: "File (with line/column)",
       },
       line: {
         type: "integer",
         minimum: 1,
-        description: "1-based line number",
+        description: "1-based line",
       },
       column: {
         type: "integer",
         minimum: 1,
-        description: "1-based column number",
+        description: "1-based column",
       },
       col: {
         type: "integer",
@@ -178,8 +176,7 @@ export const lspDefinitionTool: AgentToolDefinition = {
       },
       symbolName: {
         type: "string",
-        description:
-          "Optional symbol name for workspace-wide definition lookup (NavigateTo)",
+        description: "Workspace symbol lookup",
       },
     },
     additionalProperties: false,
@@ -251,9 +248,7 @@ export const lspDefinitionTool: AgentToolDefinition = {
 export const lspReferencesTool: AgentToolDefinition = {
   name: "lsp_references",
   description:
-    "Find all TypeScript references / call sites for the symbol at path:line:column. " +
-    "Returns workspace-relative locations with surrounding line snippets. " +
-    "Results are capped to keep the context window bounded.",
+    "TS references/call sites at path:line:col (capped; with snippets).",
   readOnly: true,
   parameters: {
     type: "object",
@@ -266,7 +261,7 @@ export const lspReferencesTool: AgentToolDefinition = {
         type: "integer",
         minimum: 1,
         maximum: MAX_REFERENCES,
-        description: `Max references to return (default ${MAX_REFERENCES})`,
+        description: `Max refs (default ${MAX_REFERENCES})`,
       },
     },
     required: ["path", "line"],
@@ -333,8 +328,7 @@ export const lspReferencesTool: AgentToolDefinition = {
 export const lspTypeInfoTool: AgentToolDefinition = {
   name: "lsp_type_info",
   description:
-    "Hover / quick-info at path:line:column — resolved TypeScript type and JSDoc. " +
-    "Useful before edits to confirm symbol types. Graceful empty when unavailable.",
+    "TS hover/quick-info at path:line:col (type + JSDoc). Empty if unavailable.",
   readOnly: true,
   parameters: {
     type: "object",

@@ -348,11 +348,8 @@ export function selectImpactedTests(
 export const selectImpactedTestsTool: AgentToolDefinition = {
   name: "select_impacted_tests",
   description:
-    "Select the minimal set of impacted Vitest files for recent edits using " +
-    "filename conventions plus a 1–2 hop reverse import graph. Prefer this " +
-    "before a full-suite run_diagnostics / vitest. Returns impacted test " +
-    "paths and a ready-to-run `npx vitest run …` command. When no mapping is " +
-    "found, reports fallbackToFullSuite=true.",
+    "Minimal impacted Vitest set via conventions + reverse imports. Prefer " +
+    "before full-suite diagnostics. Returns paths + vitest argv.",
   readOnly: true,
   parameters: {
     type: "object",
@@ -360,20 +357,17 @@ export const selectImpactedTestsTool: AgentToolDefinition = {
       paths: {
         type: "array",
         items: { type: "string" },
-        description:
-          "Workspace-relative changed files. Omit to use `git diff --name-only` " +
-          "(plus staged + untracked).",
+        description: "Changed files (omit → git diff)",
       },
       maxHops: {
         type: "integer",
         minimum: 1,
         maximum: 4,
-        description: "Reverse-import hop depth (default 2)",
+        description: "Reverse-import hops (default 2)",
       },
       gitBase: {
         type: "string",
-        description:
-          "Optional git base ref for `git diff --name-only <base>` when paths omitted",
+        description: "git diff base when paths omitted",
       },
     },
     additionalProperties: false,

@@ -11,7 +11,7 @@ import type { AgentToolDefinition } from "../types.js";
 export const codegraphQueryTool: AgentToolDefinition = {
   name: "codegraph_query",
   description:
-    "Read-only CodeGraph query (symbol lookup, symbols in file, callers/callees, file facts).",
+    "CodeGraph query: lookup / symbols_in_file / callers / callees / file_facts.",
   readOnly: true,
   parameters: {
     type: "object",
@@ -20,8 +20,8 @@ export const codegraphQueryTool: AgentToolDefinition = {
         type: "string",
         enum: ["lookup", "symbols_in_file", "callers", "callees", "file_facts"],
       },
-      name: { type: "string", description: "Symbol name (for lookup)" },
-      path: { type: "string", description: "Workspace-relative file path" },
+      name: { type: "string", description: "Symbol name" },
+      path: { type: "string", description: "Workspace-relative path" },
       limit: { type: "integer", minimum: 1, maximum: 100 },
     },
     required: ["kind"],

@@ -27,6 +27,10 @@ import type {
   RunCostBudgetConfig,
 } from "./model-tiering/types.js";
 import type { TypeScriptSymbolBridge } from "./lsp/typescript-symbol-bridge.js";
+import type {
+  AgentToolLoopCodingDisciplineOptions,
+  CodingDisciplineNudgeKind,
+} from "./coding-discipline/types.js";
 
 /** Built-in coding / general-task tool names. */
 export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
@@ -213,6 +217,12 @@ export type AgentToolLoopEvent =
       detail?: string;
       changedFiles?: string[];
       conflictFiles?: string[];
+    }
+  | {
+      kind: "coding_discipline";
+      nudge: CodingDisciplineNudgeKind;
+      turn: number;
+      timestamp: string;
     };
 
 export interface AgentToolCallRequest {
@@ -580,6 +590,12 @@ export interface AgentToolLoopOptions {
    * coordinator. Off by default so existing tests stay unchanged.
    */
   delegation?: boolean | AgentToolLoopDelegationOptions;
+  /**
+   * V6-3 coding discipline: explore-to-edit budget nudge + pre-finish
+   * verification gate. Default-on when builtins are included; set false to
+   * disable. Nudges are trailing messages only (prompt-cache prefix untouched).
+   */
+  codingDiscipline?: boolean | AgentToolLoopCodingDisciplineOptions;
 }
 
 export interface AgentToolLoopTurnRecord {
@@ -656,6 +672,8 @@ export type {
   CommandPolicyDecision,
   StuckLoopDiagnosticReport,
   StuckLoopIntervention,
+  AgentToolLoopCodingDisciplineOptions,
+  CodingDisciplineNudgeKind,
   GitSnapshot,
   RollbackResult,
 };

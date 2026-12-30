@@ -20,21 +20,20 @@ function withLineNumbers(text: string, startLine: number): string {
 
 export const readFileTool: AgentToolDefinition = {
   name: "read_file",
-  description:
-    "Read a workspace file with 1-based line numbers. Optional offset/limit select a window.",
+  description: "Read a workspace file (1-based lines; optional offset/limit).",
   readOnly: true,
   parameters: {
     type: "object",
     properties: {
-      path: { type: "string", description: "Workspace-relative file path" },
+      path: { type: "string", description: "Workspace-relative path" },
       offset: {
         type: "integer",
-        description: "1-based start line (default 1)",
+        description: "1-based start line",
         minimum: 1,
       },
       limit: {
         type: "integer",
-        description: `Max lines to return (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT})`,
+        description: `Max lines (default ${DEFAULT_LIMIT})`,
         minimum: 1,
         maximum: MAX_LIMIT,
       },
