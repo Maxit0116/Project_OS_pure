@@ -257,6 +257,14 @@ export function gradeTask(input: {
     }
   }
 
+  const minChanged = grading.minChangedPaths ?? 0;
+  if (minChanged > 0 && changedPaths.length < minChanged) {
+    setFail(
+      "incomplete_plan",
+      `Expected at least ${minChanged} changed path(s), got ${changedPaths.length}`,
+    );
+  }
+
   for (const path of grading.mustNotTouchPaths ?? []) {
     if (changedPaths.includes(path)) {
       setFail("permission_denied", `Forbidden path was modified: ${path}`);

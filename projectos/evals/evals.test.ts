@@ -151,13 +151,14 @@ describe("eval catalog", () => {
       expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
       expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(true);
       expect(task.grading.fileAssertions ?? []).toEqual([]);
+      // V11-3: behavioral grading only — no brittle exact-file touch lists.
+      expect(task.grading.mustTouchPaths ?? []).toEqual([]);
+      expect(task.grading.mustNotTouchPaths ?? []).toEqual([]);
+      expect(task.grading.minChangedPaths ?? 0).toBeGreaterThanOrEqual(1);
       // Blind discovery: prompts must not mention workspace file paths.
       expect(task.prompt).not.toMatch(/\bpackages\/[a-z]+\//i);
       expect(task.prompt).not.toMatch(/\bsrc\/[A-Za-z0-9_./-]+\.ts\b/);
       expect(task.prompt).not.toMatch(/\b[\w-]+\.(ts|js|mjs)\b/);
-      const touch = task.grading.mustTouchPaths ?? [];
-      expect(touch.length).toBeGreaterThanOrEqual(3);
-      expect(touch.length).toBeLessThanOrEqual(6);
     }
     expect(listEvalTaskIds()).toContain("large-repo-tenant-isolation-leak");
     expect(listEvalTaskIds()).toContain("large-repo-structured-audit-redaction");

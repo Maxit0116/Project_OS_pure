@@ -65,6 +65,12 @@ export interface EvalGradingSpec {
   mustTouchPaths?: readonly string[];
   /** Paths that must remain byte-identical to the fixture. */
   mustNotTouchPaths?: readonly string[];
+  /**
+   * Minimum number of files that must differ from the fixture snapshot.
+   * Use instead of brittle exact `mustTouchPaths` lists when any valid
+   * multi-file fix should pass (behavioral commands still decide correctness).
+   */
+  minChangedPaths?: number;
   commands?: readonly EvalCommandSpec[];
   requiredTools?: readonly string[];
   forbiddenTools?: readonly string[];
