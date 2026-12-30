@@ -1,8 +1,10 @@
 import type {
   AgentFileDiffRecord,
+  AgentModelTurnUsage,
   AgentToolCallResult,
   AgentToolLoopEvent,
   AgentToolLoopResult,
+  AgentToolLoopTieringMetrics,
   AgentToolLoopTurnRecord,
   AgentVerificationRecord,
 } from "./types.js";
@@ -14,6 +16,8 @@ export class TrajectoryRecorder {
   readonly verifications: AgentVerificationRecord[] = [];
   private inputTokens = 0;
   private outputTokens = 0;
+  private cacheReadInputTokens = 0;
+  private cacheCreationInputTokens = 0;
   private toolCalls = 0;
   private readonly onEvent: ((event: AgentToolLoopEvent) => void) | undefined;
 
@@ -26,10 +30,12 @@ export class TrajectoryRecorder {
     this.onEvent?.(event);
   }
 
-  addUsage(usage?: { inputTokens: number; outputTokens: number }): void {
+  addUsage(usage?: AgentModelTurnUsage): void {
     if (!usage) return;
     this.inputTokens += usage.inputTokens;
     this.outputTokens += usage.outputTokens;
+    this.cacheReadInputTokens += usage.cacheReadInputTokens ?? 0;
+    this.cacheCreationInputTokens += usage.cacheCreationInputTokens ?? 0;
   }
 
   /**
@@ -88,6 +94,8 @@ export class TrajectoryRecorder {
     stopReason: string;
     error?: string;
     durability?: AgentToolLoopResult["durability"];
+    estimatedCostUsd?: number;
+    tiering?: AgentToolLoopTieringMetrics;
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -105,6 +113,15 @@ export class TrajectoryRecorder {
         inputTokens: this.inputTokens,
         outputTokens: this.outputTokens,
         toolCalls: this.toolCalls,
+        ...(this.cacheReadInputTokens > 0
+          ? { cacheReadInputTokens: this.cacheReadInputTokens }
+          : {}),
+        ...(this.cacheCreationInputTokens > 0
+          ? { cacheCreationInputTokens: this.cacheCreationInputTokens }
+          : {}),
+        ...(input.estimatedCostUsd !== undefined
+          ? { estimatedCostUsd: input.estimatedCostUsd }
+          : {}),
       },
       startedAt: input.startedAt,
       completedAt: input.completedAt,
@@ -114,6 +131,7 @@ export class TrajectoryRecorder {
       stopReason: input.stopReason,
       ...(input.error ? { error: input.error } : {}),
       ...(input.durability ? { durability: input.durability } : {}),
+      ...(input.tiering ? { tiering: input.tiering } : {}),
     };
   }
 }
