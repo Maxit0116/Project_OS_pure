@@ -1,5 +1,9 @@
 /**
- * Opt-in V8-2 postEditVerifier hook resolution for AgentToolLoopOptions.
+ * Opt-in V8-2 / V11-1 postEditVerifier hook resolution for AgentToolLoopOptions.
+ *
+ * V11-1: gate runs whenever the workspace changed — edit_file / write_file
+ * fileDiffs, OR git status --porcelain dirty (bash / external mutations).
+ * Default repair budget is 1 pass.
  */
 
 import type { AgentToolLoopOptions } from "../types.js";
@@ -9,8 +13,20 @@ import type {
   ResolvedPostEditVerifier,
 } from "./types.js";
 
-export const DEFAULT_MAX_REPAIR_ROUNDS = 2;
+/** V11-1: one repair pass by default (was 2). */
+export const DEFAULT_MAX_REPAIR_ROUNDS = 1;
 export const DEFAULT_POST_EDIT_TIMEOUT_MS = 15_000;
+
+/** Tools that definitely mutate workspace files when they succeed. */
+export const WORKSPACE_EDIT_TOOL_NAMES = new Set([
+  "edit_file",
+  "write_file",
+  "edit_patch",
+  "multi_file_patch",
+  "patch_edit",
+  "refactor_symbol",
+  "apply_patch",
+]);
 
 function asEnabledFlag(
   value: boolean | { enabled?: boolean } | undefined,
@@ -81,12 +97,17 @@ export function createPostEditVerifierState(): PostEditVerifierState {
 
 /**
  * Whether the hard post-edit gate should run on this stop attempt.
- * Requires: enabled, at least one edit observed, repair budget remaining,
- * and at least one turn remaining after this one for a repair.
+ *
+ * V11-1: require enabled + final (no tool calls) + ANY workspace change
+ * signal — discipline editCount, explicit workspaceChanged (git dirty /
+ * edit tools / fileDiffs). Repair budget does not suppress the check;
+ * callers decide whether to inject a repair.
  */
 export function shouldRunPostEditVerifier(input: {
   enabled: boolean;
   editCount: number;
+  /** True when git porcelain / edit tools / fileDiffs indicate mutation. */
+  workspaceChanged?: boolean;
   repairRoundsUsed: number;
   maxRepairRounds: number;
   turn: number;
@@ -95,11 +116,14 @@ export function shouldRunPostEditVerifier(input: {
 }): boolean {
   if (!input.enabled) return false;
   if (input.toolCallCount > 0) return false;
-  if (input.editCount <= 0) return false;
-  // Always run the gate once when stopping after edits — even if repair
-  // budget is exhausted we still record the report; callers decide whether
-  // to inject a repair or exit. Here we only gate "should invoke".
+  const changed =
+    input.editCount > 0 || input.workspaceChanged === true;
+  if (!changed) return false;
   return true;
+}
+
+export function isWorkspaceEditToolName(name: string): boolean {
+  return WORKSPACE_EDIT_TOOL_NAMES.has(name);
 }
 
 export function canInjectPostEditRepair(input: {

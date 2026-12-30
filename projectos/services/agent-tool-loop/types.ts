@@ -33,6 +33,7 @@ import type {
 } from "./coding-discipline/types.js";
 import type {
   AgentToolLoopPostEditVerifierOptions,
+  AgentToolLoopVerifierMetrics,
   CleanContextDiffVerifierResult,
   PostEditVerifierEventPhase,
   VerificationReport,
@@ -438,11 +439,12 @@ export interface AgentToolLoopCompactionOptions {
 }
 
 /**
- * Path C V10-4 watermark micro-compactor (prefix-preserving KV-cache).
+ * Path C V10-4 / V11-1 watermark micro-compactor (prefix-preserving KV-cache).
  * Distinct from AG-05 structured session compaction above.
+ * V11-1: on by default in AgentToolLoop (60k/35k watermarks).
  */
 export interface AgentToolLoopContextCompactorOptions {
-  /** Defaults to true when the contextCompactor object is provided. */
+  /** Defaults to true (V11-1). Set false to disable. */
   enabled?: boolean;
   contextWindowTokens?: number;
   highWatermarkRatio?: number;
@@ -593,9 +595,9 @@ export interface AgentToolLoopOptions {
    */
   compaction?: boolean | AgentToolLoopCompactionOptions;
   /**
-   * Opt-in Path C V10-4 watermark-based prefix-preserving micro-compactor.
-   * Off by default so existing tests stay unchanged. Prefer this over naive
-   * sliding-window truncation for long multi-turn coding sessions.
+   * Path C V10-4 / V11-1 watermark-based prefix-preserving micro-compactor.
+   * V11-1: **on by default** (high=60k, low=35k, keepRecentTurns=4,
+   * maxToolResultChars=1600). Pass `false` to disable.
    */
   contextCompactor?: boolean | AgentToolLoopContextCompactorOptions;
   /**
@@ -655,11 +657,12 @@ export interface AgentToolLoopOptions {
    */
   extraReadOnlyBinDirs?: readonly string[];
   /**
-   * V8-2 Git-Native Independent Clean-Context Verifier (`DiffVerifier`).
-   * Opt-in post-edit gate: when the coder attempts to stop after edits,
+   * V8-2 / V11-1 Git-Native Independent Clean-Context Verifier (`DiffVerifier`).
+   * Opt-in post-edit gate: when the coder attempts to stop after ANY workspace
+   * change (edit_file / write_file fileDiffs OR git-dirty bash mutations),
    * run deterministic `tsc`/tests (+ optional clean-context critic) and
-   * inject a bounded repair prompt on failure. Off by default; coding
-   * eval runners enable it explicitly.
+   * inject a bounded repair prompt on failure (default 1 repair pass).
+   * Off by default; coding eval runners enable it explicitly.
    */
   postEditVerifier?: boolean | AgentToolLoopPostEditVerifierOptions;
 }
@@ -728,6 +731,11 @@ export interface AgentToolLoopResult {
   messages?: AgentLoopMessage[];
   /** Resolved tool profile used for this run. */
   toolProfile?: AgentToolProfile;
+  /**
+   * Present whenever `postEditVerifier` was configured for the run
+   * (even if checksRun is 0 because no workspace mutation occurred).
+   */
+  verifierMetrics?: AgentToolLoopVerifierMetrics;
 }
 
 export type {
@@ -748,6 +756,7 @@ export type {
   AgentToolLoopCodingDisciplineOptions,
   CodingDisciplineNudgeKind,
   AgentToolLoopPostEditVerifierOptions,
+  AgentToolLoopVerifierMetrics,
   VerificationReport,
   CleanContextDiffVerifierResult,
   GitSnapshot,

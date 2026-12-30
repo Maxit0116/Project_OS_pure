@@ -14,14 +14,18 @@
  */
 
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { analyzeCommandTimeout } from "../../harness/hang-diagnostics.js";
 import { resolveProjectOsPackageRoot } from "../../harness/sandbox-toolchain.js";
 import {
-  hasWorkspaceTsconfig,
   parseTscDiagnostics,
   parseVitestDiagnostics,
 } from "../tools/diagnostics.js";
@@ -63,6 +67,69 @@ function isGitRepo(workspaceRoot: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * V11-1: true when `git status --porcelain` reports any change (tracked
+ * modifications, staged, or untracked). Used so postEditVerifier fires even
+ * when edits came from `bash` (sed/heredoc) without edit_file fileDiffs.
+ */
+export function workspaceHasUncommittedChanges(
+  workspaceRoot: string,
+): boolean {
+  if (!isGitRepo(workspaceRoot)) return false;
+  try {
+    const out = execFileSync("git", ["status", "--porcelain"], {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 10_000,
+    });
+    return out.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+const NESTED_PACKAGE_DIRS = ["packages", "apps", "services", "libs"] as const;
+
+/**
+ * Discover tsconfig projects: prefer root tsconfig.json /
+ * tsconfig.build.json, else shallow-scan packages|apps|services|libs
+ * child tsconfig.json files.
+ */
+export function discoverWorkspaceTsconfigProjects(
+  workspaceRoot: string,
+): string[] {
+  if (existsSync(join(workspaceRoot, "tsconfig.json"))) {
+    return ["tsconfig.json"];
+  }
+  if (existsSync(join(workspaceRoot, "tsconfig.build.json"))) {
+    return ["tsconfig.build.json"];
+  }
+  const projects: string[] = [];
+  for (const dir of NESTED_PACKAGE_DIRS) {
+    const base = join(workspaceRoot, dir);
+    if (!existsSync(base)) continue;
+    let entries: ReturnType<typeof readdirSync>;
+    try {
+      entries = readdirSync(base, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const rel = join(dir, entry.name, "tsconfig.json");
+      if (existsSync(join(workspaceRoot, rel))) {
+        projects.push(rel.replace(/\\/g, "/"));
+      }
+    }
+  }
+  return projects;
+}
+
+export function hasWorkspaceTsconfigProjects(workspaceRoot: string): boolean {
+  return discoverWorkspaceTsconfigProjects(workspaceRoot).length > 0;
 }
 
 function collectGitUnifiedDiff(
@@ -290,11 +357,8 @@ export function resolveVerificationTsc(
 }
 
 function resolveTsconfigArg(workspaceRoot: string): string {
-  if (existsSync(join(workspaceRoot, "tsconfig.json"))) return "tsconfig.json";
-  if (existsSync(join(workspaceRoot, "tsconfig.build.json"))) {
-    return "tsconfig.build.json";
-  }
-  return ".";
+  const projects = discoverWorkspaceTsconfigProjects(workspaceRoot);
+  return projects[0] ?? ".";
 }
 
 /**
@@ -518,7 +582,8 @@ export async function runWorkspaceVerification(
   let testsSkipped = false;
 
   const wantTypecheck = options.typecheck !== false;
-  const hasTsconfig = hasWorkspaceTsconfig(options.workspaceRoot);
+  const tsProjects = discoverWorkspaceTsconfigProjects(options.workspaceRoot);
+  const hasTsconfig = tsProjects.length > 0;
 
   if (wantTypecheck && hasTsconfig) {
     // Production never falls back to `npx tsc` (hang risk). Injectable test
@@ -540,45 +605,65 @@ export async function runWorkspaceVerification(
         "tsc unavailable locally (refusing npx fallback to avoid hangs); skipped typecheck",
       );
     } else {
-      const project = resolveTsconfigArg(options.workspaceRoot);
-      const result = await runner({
-        workspaceRoot: options.workspaceRoot,
-        command: tsc.command,
-        args: [...tsc.prefixArgs, "--noEmit", "--pretty", "false", "-p", project],
-        timeoutMs,
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
-      const combined = [result.stdout, result.stderr].filter(Boolean).join("\n");
-      if (result.timedOut) {
-        notes.push(
-          `tsc timed out after ${timeoutMs}ms; partial output:\n${combined.slice(0, 800)}`,
-        );
-        typecheckErrors.push({
-          path: project,
-          line: 1,
-          column: 1,
-          code: "TIMEOUT",
-          message: `tsc --noEmit timed out after ${timeoutMs}ms`,
-          severity: "error",
+      // Root tsconfig first (covers multi-package solution-style repos).
+      // When only nested package tsconfigs exist, typecheck each.
+      const projects =
+        tsProjects.length > 0
+          ? tsProjects
+          : [resolveTsconfigArg(options.workspaceRoot)];
+      for (const project of projects) {
+        const result = await runner({
+          workspaceRoot: options.workspaceRoot,
+          command: tsc.command,
+          args: [
+            ...tsc.prefixArgs,
+            "--noEmit",
+            "--pretty",
+            "false",
+            "-p",
+            project,
+          ],
+          timeoutMs,
+          ...(options.signal ? { signal: options.signal } : {}),
         });
-      } else if ((result.exitCode ?? 1) !== 0) {
-        const parsed = toTypecheckErrors(combined, options.workspaceRoot);
-        if (parsed.length > 0) {
-          typecheckErrors.push(...parsed);
-        } else {
+        const combined = [result.stdout, result.stderr]
+          .filter(Boolean)
+          .join("\n");
+        if (result.timedOut) {
+          notes.push(
+            `tsc -p ${project} timed out after ${timeoutMs}ms; partial output:\n${combined.slice(0, 800)}`,
+          );
           typecheckErrors.push({
             path: project,
             line: 1,
             column: 1,
-            message: combined.trim().slice(0, 800) || "tsc --noEmit failed",
+            code: "TIMEOUT",
+            message: `tsc --noEmit timed out after ${timeoutMs}ms`,
             severity: "error",
           });
+        } else if ((result.exitCode ?? 1) !== 0) {
+          const parsed = toTypecheckErrors(combined, options.workspaceRoot);
+          if (parsed.length > 0) {
+            typecheckErrors.push(...parsed);
+          } else {
+            typecheckErrors.push({
+              path: project,
+              line: 1,
+              column: 1,
+              message:
+                combined.trim().slice(0, 800) ||
+                `tsc --noEmit -p ${project} failed`,
+              severity: "error",
+            });
+          }
         }
       }
     }
   } else if (wantTypecheck && !hasTsconfig) {
     typecheckSkipped = true;
-    notes.push("typecheck skipped: no tsconfig.json in workspace");
+    notes.push(
+      "typecheck skipped: no tsconfig.json in workspace root or packages/*",
+    );
   } else {
     typecheckSkipped = true;
   }

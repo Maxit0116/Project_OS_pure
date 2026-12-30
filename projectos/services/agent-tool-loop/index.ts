@@ -17,6 +17,10 @@ export {
 export {
   TrajectoryRecorder,
   summarizeToolResultForModel,
+  truncateOversizedBashContent,
+  BASH_RESULT_SOFT_LIMIT_CHARS,
+  BASH_RESULT_HEAD_CHARS,
+  BASH_RESULT_TAIL_CHARS,
 } from "./trajectory.js";
 export {
   adaptReplacementIndentation,
@@ -527,7 +531,7 @@ export type {
   ResolvedCodingDiscipline,
 } from "./coding-discipline/index.js";
 
-/** V8-2 Git-Native Independent Clean-Context Verifier (`DiffVerifier`). */
+/** V8-2 / V11-1 Git-Native Independent Clean-Context Verifier (`DiffVerifier`). */
 export {
   DEFAULT_VERIFICATION_TIMEOUT_MS,
   DEFAULT_MAX_DIFF_CHARS,
@@ -535,6 +539,7 @@ export {
   DEFAULT_POST_EDIT_TIMEOUT_MS,
   DEFAULT_NODE_TEST_TIMEOUT_MS,
   CLEAN_CONTEXT_SYSTEM_PROMPT,
+  WORKSPACE_EDIT_TOOL_NAMES,
   collectDiffSummary,
   autoDetectTestCommand,
   ensureNodeTestTimeout,
@@ -553,6 +558,12 @@ export {
   createPostEditVerifierState,
   shouldRunPostEditVerifier,
   canInjectPostEditRepair,
+  isWorkspaceEditToolName,
+  workspaceHasUncommittedChanges,
+  discoverWorkspaceTsconfigProjects,
+  hasWorkspaceTsconfigProjects,
+  emptyVerifierMetrics,
+  verifierMetricsFromEvents,
 } from "./verifier/index.js";
 export type {
   VerificationTypecheckError,
@@ -570,6 +581,7 @@ export type {
   PostEditVerifierEventPhase,
   PostEditVerifierEventDetail,
   CleanContextDiffVerifierDeps,
+  AgentToolLoopVerifierMetrics,
 } from "./verifier/index.js";
 
 /** AG-12 Model Tiering Router & Prompt-Cache Stability. */
