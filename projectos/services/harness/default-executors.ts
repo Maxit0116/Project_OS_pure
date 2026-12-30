@@ -7,6 +7,7 @@ import {
   type CreateRuntimeAdaptersOptions,
   type RuntimePreference,
 } from "./runtime-adapters/index.js";
+import type { NodeExecutorAdapter } from "./executor-adapter.js";
 
 export interface CreateExecutorRegistryOptions {
   scripted: boolean;
@@ -26,6 +27,12 @@ export interface CreateExecutorRegistryOptions {
    * so the picker stays focused. Scripted remains independent.
    */
   registerAllAvailableRuntimes?: boolean;
+  /**
+   * Optional pre-built adapters to register after scripted/CLI (e.g. Path A
+   * `tool-loop`). Desktop/LocalApi normally register tool-loop themselves;
+   * this hook keeps createExecutorRegistry usable for composition in tests.
+   */
+  extraAdapters?: readonly NodeExecutorAdapter[];
 }
 
 /**
@@ -56,6 +63,9 @@ export function createExecutorRegistry(
           : {}),
       }),
     );
+  }
+  for (const adapter of options.extraAdapters ?? []) {
+    registry.register(adapter);
   }
   return registry;
 }

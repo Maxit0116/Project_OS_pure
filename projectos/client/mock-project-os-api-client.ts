@@ -54,7 +54,10 @@ import {
   type AgentRunEventPersistence,
   ProjectOSLocalApi,
 } from "../services/index.js";
-import type { LocalContextAssemblerDependency } from "../services/project-os-local-api.js";
+import type {
+  LocalContextAssemblerDependency,
+  ProjectOSLocalApiOptions,
+} from "../services/project-os-local-api.js";
 import { cloneJson } from "../utils/json.js";
 import { getSampleFileContent } from "./fixtures/sample-file-contents.js";
 import authBugfixScenarioFixture from "./sample-projectos-fixtures/demo-scenarios/auth-bugfix.json" with { type: "json" };
@@ -203,6 +206,8 @@ export interface MockProjectOSApiClientOptions {
   localContextAssembler?: LocalContextAssemblerDependency;
   modelGateway?: ModelGateway;
   executors?: ExecutorRegistry;
+  registerToolLoopExecutor?: boolean;
+  toolLoopCreateModel?: ProjectOSLocalApiOptions["toolLoopCreateModel"];
 }
 
 export class MockProjectOSApiClient extends ProjectOSLocalApi {
@@ -221,6 +226,12 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
         : {}),
       ...(options.modelGateway ? { modelGateway: options.modelGateway } : {}),
       ...(options.executors ? { executors: options.executors } : {}),
+      ...(options.registerToolLoopExecutor !== undefined
+        ? { registerToolLoopExecutor: options.registerToolLoopExecutor }
+        : {}),
+      ...(options.toolLoopCreateModel
+        ? { toolLoopCreateModel: options.toolLoopCreateModel }
+        : {}),
     });
   }
 

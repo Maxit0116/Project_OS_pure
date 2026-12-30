@@ -371,6 +371,8 @@ describe("SH-2 runtime executor selection", () => {
       workspace,
       modelGateway: gateway,
       executors: createExecutorRegistry({ scripted }),
+      // SH-2 suite isolates scripted/CLI selection; Path A has its own tests.
+      registerToolLoopExecutor: false,
     });
     const project = await api.openSampleWorkspace();
     return { api, project, complete, root, original };

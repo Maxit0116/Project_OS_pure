@@ -111,6 +111,37 @@ describe("ProjectOS production IPC installer", () => {
     expect(electron.handlers.size).toBe(0);
   });
 
+  it("forwards StreamingDeltaEvent frames on projectos:runEvent", () => {
+    const owners = createOwners();
+    installProjectOsProductionIpc(owners.projectOs);
+    const sender = event(88).sender;
+    let deliver:
+      | ((event: unknown) => void)
+      | undefined;
+    owners.projectOs.streamAgentRun.mockImplementationOnce(
+      (_runId: string, cb: (event: unknown) => void) => {
+        deliver = cb;
+        return { dispose: vi.fn() };
+      },
+    );
+
+    requireHandler("projectos:streamSubscribe")({ sender }, "run_stream");
+    const delta = {
+      version: "0.1.0",
+      eventId: "stream_1",
+      runId: "run_stream",
+      timestamp: new Date().toISOString(),
+      type: "assistant_text_delta",
+      delta: "hello",
+    };
+    deliver?.(delta);
+    expect(sender.send).toHaveBeenCalledWith(
+      "projectos:runEvent",
+      "run_stream",
+      delta,
+    );
+  });
+
   it("rolls back a partial install and keeps the singleton startup wrapper", () => {
     const failedOwners = createOwners();
     electron.failHandle = "projectos:streamUnsubscribe";

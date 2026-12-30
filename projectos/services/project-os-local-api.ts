@@ -3,6 +3,15 @@ import { spawnSync } from "node:child_process";
 import { resolveModelExecution, type ModelExecutionSnapshot } from "./harness/executor-selection.js";
 import { ExecutorRegistry } from "./harness/executor-registry.js";
 import type { ExecutorOption, ExecutorSelection } from "../contracts/executor-selection.js";
+import {
+  AgentToolLoopExecutorAdapter,
+  TOOL_LOOP_EXECUTOR_ID,
+} from "./agent-orchestrator/tool-loop-executor.js";
+import { createGatewayToolLoopModel } from "./agent-orchestrator/tool-loop-model-bridge.js";
+import { StreamingDeltaHub } from "./agent-orchestrator/tool-loop-streaming.js";
+import type { AgentToolLoopModel } from "./agent-tool-loop/types.js";
+import type { ProviderStreamDelta } from "./model-gateway/streaming.js";
+import type { ExecutorTask } from "../contracts/executor-adapter.js";
 import { DurableRunStateStore } from "./harness/durable-run-state.js";
 import {
   listRestoredPendingDecisions as queryRestoredPendingDecisions,
@@ -681,6 +690,20 @@ const MAX_RECENT_CHANGES = 50;
 export interface ProjectOSLocalApiOptions {
   /** Agent runtimes a request may choose instead of a model profile. Empty by default. */
   executors?: ExecutorRegistry;
+  /**
+   * When true (default), register the in-process `tool-loop` Path A executor if
+   * the registry does not already include it. Opt out in narrow harness tests.
+   */
+  registerToolLoopExecutor?: boolean;
+  /**
+   * Test override for the tool-loop model. Production builds the model from
+   * ModelGateway.completeAgentTurn + the workspace default profile.
+   */
+  toolLoopCreateModel?: (input: {
+    task: ExecutorTask;
+    signal: AbortSignal;
+    onDelta: (delta: ProviderStreamDelta) => void;
+  }) => AgentToolLoopModel | Promise<AgentToolLoopModel>;
   sampleWorkspaceRoot?: string;
   /**
    * DEV ONLY: when true, every opened workspace gets the Team Board wireframe
@@ -1097,6 +1120,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   /** In-flight Diff/API verification aborts keyed by runId (cancelAgentRun clears wait). */
   private readonly verificationAbortByRunId = new Map<string, AbortController>();
   private readonly orchestrator: AgentOrchestrator;
+  private readonly streamingDeltaHub = new StreamingDeltaHub();
+  private readonly toolLoopCreateModel:
+    | ProjectOSLocalApiOptions["toolLoopCreateModel"]
+    | undefined;
   /** Agent Pool index context keyed by runId (definition / pool / session). */
   private readonly agentPoolRunContextByRunId = new Map<
     string,
@@ -1175,6 +1202,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
 
   constructor(options: ProjectOSLocalApiOptions = {}) {
     this.executors = options.executors ?? new ExecutorRegistry();
+    this.toolLoopCreateModel = options.toolLoopCreateModel;
     this.sampleWorkspaceRoot = options.sampleWorkspaceRoot;
     this.seedDevWireframeSample = resolveSeedDevWireframeSample(
       options.seedDevWireframeSample,
@@ -1183,6 +1211,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     this.secretStore = options.secretStore ?? new InMemorySecretStore();
     this.settingsService = new SettingsService(this.secretStore);
     this.modelGateway = options.modelGateway ?? new ModelGateway({ secretStore: this.secretStore });
+    if (options.registerToolLoopExecutor !== false) {
+      this.ensureToolLoopExecutorRegistered();
+    }
     this.refinementService = new PromptRefinementService(this.modelGateway);
     this.chatTitleService = new ChatTitleService(this.modelGateway);
     this.codeFileUnderstandingService = new CodeFileUnderstandingService(
@@ -1419,6 +1450,53 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       assembleNodeContext: (workspace, nodeId, responseLanguage) =>
         this.assembleNodeLocalContext(workspace, nodeId, responseLanguage),
     });
+    this.streamingDeltaHub.setSink((runId, event) => {
+      this.orchestrator.emitStreamingDelta(runId, event);
+    });
+  }
+
+  /**
+   * Register the selectable in-process Path A `tool-loop` executor when missing.
+   * Default product path stays `kind:"model"`; callers opt in via
+   * `executorSelection: { kind: "runtime", runtimeProfileId: "tool-loop" }`.
+   */
+  private ensureToolLoopExecutorRegistered(): void {
+    if (this.executors.resolve(TOOL_LOOP_EXECUTOR_ID)) return;
+    this.executors.register(
+      new AgentToolLoopExecutorAdapter({
+        streamingHub: this.streamingDeltaHub,
+        resolveWorkspaceRoot: (task) => {
+          const workspace = this.workspacesByProjectId.get(task.projectId);
+          return workspace?.workspaceRoot;
+        },
+        createModel: async (input) => {
+          if (this.toolLoopCreateModel) {
+            return this.toolLoopCreateModel(input);
+          }
+          const workspace = this.workspacesByProjectId.get(input.task.projectId);
+          if (!workspace) {
+            throw new ProjectOSError(
+              "project_not_loaded",
+              `Workspace for project '${input.task.projectId}' is not loaded`,
+            );
+          }
+          const execution = resolveModelExecution(workspace.settings);
+          if (!execution) {
+            throw new ProjectOSError(
+              "settings_not_found",
+              "Agent Tool Loop needs a configured model profile",
+            );
+          }
+          return createGatewayToolLoopModel({
+            gateway: this.modelGateway,
+            profile: execution.profile,
+            projectId: input.task.projectId,
+            thinkingDepth: execution.thinkingDepth,
+            onDelta: input.onDelta,
+          });
+        },
+      }),
+    );
   }
 
   async openSampleWorkspace(): Promise<ProjectOSProject> {
@@ -6469,6 +6547,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       let disposed = false;
       const seenEventIds = new Set<string>();
       const seenTraceIds = new Set<string>();
+      const seenStreamIds = new Set<string>();
       const deliver = (event: AgentRunEvent): void => {
         if (disposed || seenEventIds.has(event.eventId)) {
           return;
@@ -6491,11 +6570,28 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           console.error("[projectos] streamAgentRun transient callback failed", error);
         }
       };
+      const deliverStreaming = (
+        event: import("../contracts/run-state.js").StreamingDeltaEvent,
+      ): void => {
+        if (disposed || seenStreamIds.has(event.eventId)) {
+          return;
+        }
+        seenStreamIds.add(event.eventId);
+        try {
+          cb(event);
+        } catch (error) {
+          console.error("[projectos] streamAgentRun streaming callback failed", error);
+        }
+      };
       const activeOrchestratorRuns = this.activeOrchestratorRuns;
       const unsubscribe = this.orchestrator.subscribe(runId, deliver);
       const unsubscribeTransient = transientCb
         ? this.orchestrator.subscribeTransient(runId, deliverTransient)
         : () => undefined;
+      const unsubscribeStreaming = this.orchestrator.subscribeStreaming(
+        runId,
+        deliverStreaming,
+      );
       this.orchestrator.streamExistingEvents(runId, deliver);
       if (transientCb) {
         this.orchestrator.streamExistingTransientTraces(runId, deliverTransient);
@@ -6505,6 +6601,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         unsubscribe: () => {
           unsubscribe();
           unsubscribeTransient();
+          unsubscribeStreaming();
         },
       });
       this.maybeStartPendingOrchestratorRun(runId);
@@ -6513,6 +6610,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           disposed = true;
           unsubscribe();
           unsubscribeTransient();
+          unsubscribeStreaming();
           activeOrchestratorRuns.delete(runId);
         },
       };
