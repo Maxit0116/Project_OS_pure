@@ -116,18 +116,28 @@ export {
   createCliRuntimeEvalRunner,
   createClaudeCodeEvalRunner,
   createCodexEvalRunner,
+  createDeepSeekEvalRunner,
+  createOpenAiCompatibleToolLoopModel,
   createOracleToolLoopModel,
+  resolveDeepSeekConfig,
+  redactSecrets,
   EVAL_RUNNER_ALIASES,
   canonicalRunnerId,
   createEvalRunnerByAlias,
   normalizeRunnerAlias,
+  DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_DEEPSEEK_MODEL,
+  MissingApiKeyError,
 } from "./runners/index.js";
 export type {
   AgentToolLoopEvalRunnerOptions,
   CliRuntimeEvalRunnerOptions,
   CliRuntimeProfile,
+  DeepSeekEvalRunnerOptions,
   EvalRunnerAlias,
+  OpenAiCompatibleModelOptions,
   ToolLoopEvalModelMode,
+  CreateEvalRunnerByAliasOptions,
 } from "./runners/index.js";
 
 export type { EvalRunTelemetry, EvalReportTelemetryTotals } from "./types.js";

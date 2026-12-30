@@ -11,6 +11,7 @@ import {
   readFileTool,
   runDiagnosticsTool,
   runShellTool,
+  selectImpactedTestsTool,
   buildMcpBridgeTools,
 } from "./tools/index.js";
 
@@ -27,6 +28,7 @@ export function createBuiltinTools(): AgentToolDefinition[] {
     codegraphQueryTool,
     lspDiagnosticsTool,
     runDiagnosticsTool,
+    selectImpactedTestsTool,
     mcpDispatchTool,
   ];
 }

@@ -8,10 +8,11 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - **3 endurance** multi-file coding tasks (AG-13) via `--suite endurance`.
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
-- Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B).
+- Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `deepseek` (live OpenAI-compatible / DeepSeek).
 - Deterministic grading via file assertions, touch/scope constraints, local commands, and tool-trajectory checks.
 - **AG-14** trajectory failure-taxonomy classifier + Markdown/JSON regression gate (`--gate`, `--report-md`, `--report-json`).
 - `--compare` scorecards via `compareReports(baseline, candidate)` for Pass@1 / Pass@k delta, regressions, turn/token/cost deltas, and gate checks.
+- **V5-4** `select_impacted_tests` coding tool (import-graph + convention test selection) for fast edit-fix loops.
 
 Scores are **offline only** — they never become user-task acceptance (same invariant as harness V-3 offline eval).
 
@@ -40,6 +41,11 @@ npm run eval:all
 npx tsx evals/cli.ts --runner claude-code --task bugfix-typo-constant
 npx tsx evals/cli.ts --runner codex --task bugfix-typo-constant
 
+# Live DeepSeek / OpenAI-compatible (requires DEEPSEEK_API_KEY; skips gracefully if unset)
+export DEEPSEEK_API_KEY=…   # or --env-file ./path/to/.env.local (not checked in)
+npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2 --max-tokens 2048
+npx tsx evals/cli.ts --runner deepseek --model deepseek-chat --task bugfix-typo-constant
+
 # Compare mock vs Path A and fail CI on regressions
 npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json --out /tmp/eval-cmp
 ```
@@ -61,6 +67,15 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 | `tool-loop` / `path-a-tool-loop` | `tool-loop` | Path A `runAgentToolLoop` (default oracle model) |
 | `claude-code` / `path-b-claude-code` | `claude-code` | Path B Claude Code CLI adapter |
 | `codex` / `path-b-codex` | `codex` | Path B Codex CLI adapter |
+| `deepseek` / `openai-compatible` | `deepseek` | Live DeepSeek / OpenAI-compatible chat-completions tool loop |
+
+Live DeepSeek env (never commit keys):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DEEPSEEK_API_KEY` | _(required)_ | Bearer token; runner skips tasks if unset |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible base URL |
+| `DEEPSEEK_MODEL` | `deepseek-chat` | Model id (override with `--model`) |
 
 ## Plug in an engine
 
