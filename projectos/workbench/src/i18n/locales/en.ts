@@ -97,6 +97,31 @@ const en = {
       views: 'Center views',
       graphs: 'Graph overlays',
     },
+    stageRadial: {
+      label: 'Workbench stage dial',
+      hub: 'Stage dial hub — drag to move, double-click to reset',
+      whereTo: 'Where to?',
+      sectors: {
+        graphs: 'Graphs',
+        reminders: 'Reminders',
+        tools: 'Tools',
+      },
+      actions: {
+        openSessions: 'Open Sessions',
+        diffReview: 'Diff Review',
+        notifications: 'Notifications',
+      },
+      preview: {
+        diff: 'Code / Diff',
+        diffReady: 'Diff ready for review',
+        diffIdle: 'No pending diff',
+        reminders: 'Reminders',
+        noUnread: 'No unread notifications',
+        agentFlow: 'Agent Flow',
+        agentRunning: 'Agent is running',
+        agentIdle: 'Agent idle',
+      },
+    },
   },
   /** DEV-ONLY notification playground — remove before production ship. */
   dev: {

@@ -99,6 +99,31 @@ const zh = {
       views: '中心视图',
       graphs: '图浮层',
     },
+    stageRadial: {
+      label: '工作台舞台拨盘',
+      hub: '舞台拨盘中心 — 拖动移动，双击复位',
+      whereTo: '前往哪里？',
+      sectors: {
+        graphs: '图谱',
+        reminders: '提醒',
+        tools: '工具',
+      },
+      actions: {
+        openSessions: '打开会话',
+        diffReview: 'Diff 审阅',
+        notifications: '通知',
+      },
+      preview: {
+        diff: '代码 / Diff',
+        diffReady: '有待审 Diff',
+        diffIdle: '暂无待审 Diff',
+        reminders: '提醒',
+        noUnread: '无未读通知',
+        agentFlow: 'Agent 流程',
+        agentRunning: 'Agent 运行中',
+        agentIdle: 'Agent 空闲',
+      },
+    },
   },
   /** 仅开发期 — 上线前删除 notification sample。 */
   dev: {

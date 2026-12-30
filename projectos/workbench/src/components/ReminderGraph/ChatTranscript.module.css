@@ -250,7 +250,7 @@
   max-width: 100%;
   padding: 10px 12px;
   border: 1px solid var(--tech-border);
-  border-left: 3px solid var(--card-accent, var(--tech-border-strong));
+  border-left: 3px solid var(--card-accent, var(--tech-border-strong)); /* accent-bar-ok: card accent */
   border-radius: var(--bubble-r);
   background: var(--bubble-other);
 }
@@ -570,7 +570,7 @@
 }
 
 .bubble.bubbleMention {
-  box-shadow: inset 3px 0 0 var(--tech-warning), 0 0 0 1px var(--tech-border-subtle);
+  box-shadow: inset 3px 0 0 var(--tech-warning), 0 0 0 1px var(--tech-border-subtle); /* accent-bar-ok: mention */
 }
 
 .pinnedMark {
@@ -604,7 +604,7 @@
   margin: 0 0 6px;
   padding: 4px 10px;
   border: none;
-  border-left: 3px solid hsl(var(--author-hue, 210) 60% 62%);
+  border-left: 3px solid hsl(var(--author-hue, 210) 60% 62%); /* accent-bar-ok: author identity */
   border-radius: 8px;
   background: color-mix(in srgb, hsl(var(--author-hue, 210) 60% 60%) 14%, transparent);
   font: inherit;

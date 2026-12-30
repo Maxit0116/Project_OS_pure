@@ -1,0 +1,307 @@
+import type { IconName } from '../../components/ui/iconRegistry'
+import { isDesktopApp } from '../../data/clientMode'
+import {
+  countUnreadNotifications,
+  openReminderNotifications,
+} from '../../notifications/openReminderNotifications'
+import { useChatSessionStore } from '../../state/chatSessionStore'
+import { useNotificationCenterStore } from '../../state/notificationCenterStore'
+import { useWorkbenchStore, type CenterTab } from '../../state/workbenchStore'
+
+/**
+ * Unique primary-sector icons for the Stage Radial dial.
+ * Checked by `npm run lint:icons` for distinct `view.*` navigation icons.
+ */
+export const STAGE_RADIAL_PRIMARY_ICONS = [
+  'view.functionMap',
+  'view.code',
+  'view.sessions',
+  'view.organization',
+  'view.diagramGraph',
+  'view.reminderGraph',
+  'view.agentFlow',
+  'view.marketplace',
+] as const satisfies readonly IconName[]
+
+export type StageRadialSectorId =
+  | 'function-map'
+  | 'code'
+  | 'sessions'
+  | 'organization'
+  | 'graphs'
+  | 'reminders'
+  | 'agent-flow'
+  | 'tools'
+
+export type StageRadialActionId =
+  | StageRadialSectorId
+  | 'spatial-captures'
+  | 'diff-review'
+  | 'diagram-graph'
+  | 'github-graph'
+  | 'notifications'
+  | 'reminder-graph'
+  | 'browser'
+  | 'marketplace'
+
+export interface StageRadialSecondaryAction {
+  id: StageRadialActionId
+  icon: IconName
+  /** i18n key resolved via `ts(...)`. */
+  labelKey: string
+  /** Optional desktop-only gate. */
+  desktopOnly?: boolean
+  run: () => void
+}
+
+export interface StageRadialSector {
+  id: StageRadialSectorId
+  icon: IconName
+  /** Short collapsed-pill / sector label. */
+  labelKey: string
+  /** Optional preview title override while hovering the sector. */
+  previewKey?: string
+  /** Primary click — same as first secondary when present. */
+  run: () => void
+  secondary: StageRadialSecondaryAction[]
+}
+
+function setCenterTab(tab: CenterTab): void {
+  useWorkbenchStore.getState().setCenterTab(tab)
+}
+
+function chat() {
+  return useChatSessionStore.getState()
+}
+
+function openRemindersPrimary(): void {
+  const reminderOpen = chat().reminderGraphOpen
+  const unread = countUnreadNotifications(useNotificationCenterStore.getState().items)
+  if (!reminderOpen && unread > 0) {
+    void openReminderNotifications()
+  } else {
+    chat().toggleReminderGraph()
+  }
+}
+
+/**
+ * Eight primary sectors + secondary bloom actions.
+ * Preserves every CenterTab / canvasOverlay entry point from the former stage rail.
+ */
+export function buildStageRadialSectors(): StageRadialSector[] {
+  const desktop = isDesktopApp()
+
+  const toolsSecondary: StageRadialSecondaryAction[] = []
+  if (desktop) {
+    toolsSecondary.push({
+      id: 'browser',
+      icon: 'view.browser',
+      labelKey: 'centerTabs.browser',
+      desktopOnly: true,
+      run: () => chat().toggleBrowserOverlay(),
+    })
+  }
+  toolsSecondary.push({
+    id: 'marketplace',
+    icon: 'view.marketplace',
+    labelKey: 'chat.marketplace.title',
+    run: () => chat().toggleMarketplace(),
+  })
+
+  return [
+    {
+      id: 'function-map',
+      icon: 'view.functionMap',
+      labelKey: 'centerTabs.functionMap',
+      run: () => setCenterTab('function-map'),
+      secondary: [
+        {
+          id: 'function-map',
+          icon: 'view.functionMap',
+          labelKey: 'centerTabs.functionMap',
+          run: () => setCenterTab('function-map'),
+        },
+      ],
+    },
+    {
+      id: 'code',
+      icon: 'view.code',
+      labelKey: 'centerTabs.codeDiff',
+      previewKey: 'topBar.stageRadial.preview.diff',
+      run: () => setCenterTab('code'),
+      secondary: [
+        {
+          id: 'code',
+          icon: 'view.code',
+          labelKey: 'centerTabs.codeDiff',
+          run: () => setCenterTab('code'),
+        },
+        {
+          id: 'diff-review',
+          icon: 'view.code',
+          labelKey: 'topBar.stageRadial.actions.diffReview',
+          run: () => setCenterTab('code'),
+        },
+      ],
+    },
+    {
+      id: 'sessions',
+      icon: 'view.sessions',
+      labelKey: 'centerTabs.sessions',
+      run: () => setCenterTab('sessions'),
+      secondary: [
+        {
+          id: 'sessions',
+          icon: 'view.sessions',
+          labelKey: 'topBar.stageRadial.actions.openSessions',
+          run: () => setCenterTab('sessions'),
+        },
+      ],
+    },
+    {
+      id: 'organization',
+      icon: 'view.organization',
+      labelKey: 'centerTabs.organization',
+      run: () => setCenterTab('organization'),
+      secondary: [
+        {
+          id: 'organization',
+          icon: 'view.organization',
+          labelKey: 'centerTabs.organization',
+          run: () => setCenterTab('organization'),
+        },
+      ],
+    },
+    {
+      id: 'graphs',
+      icon: 'view.diagramGraph',
+      labelKey: 'topBar.stageRadial.sectors.graphs',
+      run: () => chat().toggleDiagramGraph(),
+      secondary: [
+        {
+          id: 'diagram-graph',
+          icon: 'view.diagramGraph',
+          labelKey: 'chat.diagramGraph.title',
+          run: () => chat().toggleDiagramGraph(),
+        },
+        {
+          id: 'github-graph',
+          icon: 'view.githubGraph',
+          labelKey: 'chat.githubGraph.title',
+          run: () => chat().toggleGithubGraph(),
+        },
+        {
+          id: 'spatial-captures',
+          icon: 'view.spatialCaptures',
+          labelKey: 'centerTabs.spatialCaptures',
+          run: () => setCenterTab('spatial-captures'),
+        },
+      ],
+    },
+    {
+      id: 'reminders',
+      icon: 'view.reminderGraph',
+      labelKey: 'topBar.stageRadial.sectors.reminders',
+      previewKey: 'topBar.stageRadial.preview.reminders',
+      run: openRemindersPrimary,
+      secondary: [
+        {
+          id: 'notifications',
+          icon: 'view.reminderGraph',
+          labelKey: 'topBar.stageRadial.actions.notifications',
+          run: () => {
+            void openReminderNotifications()
+          },
+        },
+        {
+          id: 'reminder-graph',
+          icon: 'view.reminderGraph',
+          labelKey: 'chat.reminderGraph.title',
+          run: () => chat().toggleReminderGraph(),
+        },
+      ],
+    },
+    {
+      id: 'agent-flow',
+      icon: 'view.agentFlow',
+      labelKey: 'agentFlow.title',
+      previewKey: 'topBar.stageRadial.preview.agentFlow',
+      run: () => chat().toggleAgentFlow(),
+      secondary: [
+        {
+          id: 'agent-flow',
+          icon: 'view.agentFlow',
+          labelKey: 'agentFlow.title',
+          run: () => chat().toggleAgentFlow(),
+        },
+      ],
+    },
+    {
+      id: 'tools',
+      icon: desktop ? 'view.browser' : 'view.marketplace',
+      labelKey: 'topBar.stageRadial.sectors.tools',
+      run: () => {
+        if (desktop) chat().toggleBrowserOverlay()
+        else chat().toggleMarketplace()
+      },
+      secondary: toolsSecondary,
+    },
+  ]
+}
+
+/** Active hub icon / label from open overlay or center tab. */
+export function resolveActiveStageHub(state: {
+  centerTab: CenterTab
+  browserOverlayOpen: boolean
+  githubGraphOpen: boolean
+  diagramGraphOpen: boolean
+  reminderGraphOpen: boolean
+  marketplaceOpen: boolean
+  agentFlowOpen: boolean
+  spatialCaptureOpen: boolean
+}): { icon: IconName; labelKey: string; sectorId: StageRadialSectorId } {
+  if (state.browserOverlayOpen) {
+    return { icon: 'view.browser', labelKey: 'centerTabs.browser', sectorId: 'tools' }
+  }
+  if (state.marketplaceOpen) {
+    return { icon: 'view.marketplace', labelKey: 'chat.marketplace.title', sectorId: 'tools' }
+  }
+  if (state.diagramGraphOpen) {
+    return { icon: 'view.diagramGraph', labelKey: 'chat.diagramGraph.title', sectorId: 'graphs' }
+  }
+  if (state.githubGraphOpen) {
+    return { icon: 'view.githubGraph', labelKey: 'chat.githubGraph.title', sectorId: 'graphs' }
+  }
+  if (state.reminderGraphOpen) {
+    return { icon: 'view.reminderGraph', labelKey: 'chat.reminderGraph.title', sectorId: 'reminders' }
+  }
+  if (state.agentFlowOpen) {
+    return { icon: 'view.agentFlow', labelKey: 'agentFlow.title', sectorId: 'agent-flow' }
+  }
+  if (state.spatialCaptureOpen || state.centerTab === 'spatial-captures') {
+    return {
+      icon: 'view.spatialCaptures',
+      labelKey: 'centerTabs.spatialCaptures',
+      sectorId: 'graphs',
+    }
+  }
+  switch (state.centerTab) {
+    case 'code':
+      return { icon: 'view.code', labelKey: 'centerTabs.codeDiff', sectorId: 'code' }
+    case 'sessions':
+      return { icon: 'view.sessions', labelKey: 'centerTabs.sessions', sectorId: 'sessions' }
+    case 'organization':
+      return {
+        icon: 'view.organization',
+        labelKey: 'centerTabs.organization',
+        sectorId: 'organization',
+      }
+    case 'function-map':
+    default:
+      return {
+        icon: 'view.functionMap',
+        labelKey: 'centerTabs.functionMap',
+        sectorId: 'function-map',
+      }
+  }
+}
