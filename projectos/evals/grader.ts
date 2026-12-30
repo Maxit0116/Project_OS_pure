@@ -189,6 +189,7 @@ export function gradeTask(input: {
     turns: trace.turns,
     durationMs: trace.durationMs,
     changedPaths,
+    ...(trace.telemetry ? { telemetry: trace.telemetry } : {}),
   };
 }
 

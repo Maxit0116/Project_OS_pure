@@ -1,0 +1,5 @@
+{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"hello"
+{bad
+{"type":"error","message":"Reconnecting... 2/5"}
+{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"still going"}}
+{"type":"turn.completed","usage":{"input_tokens":4,"output_tokens":2}}
