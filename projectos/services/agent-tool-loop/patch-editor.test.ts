@@ -10,8 +10,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  adaptReplacementIndentation,
   applyHunksToText,
   applyWorkspacePatch,
+  findClosestPatchCandidates,
+  locatePatchMatches,
   SMALL_FILE_FULL_WRITE_BYTES,
 } from "./patch-editor.js";
 
@@ -31,7 +34,7 @@ function tempWorkspace(): string {
   return root;
 }
 
-describe("applyHunksToText", () => {
+describe("applyHunksToText — Tier 1 exact", () => {
   it("applies a unique str_replace", () => {
     const result = applyHunksToText("const x = 1;\n", [
       { oldText: "const x = 1;", newText: "const x = 2;" },
@@ -45,19 +48,22 @@ describe("applyHunksToText", () => {
     ]);
     expect(result.ok).toBe(false);
     if (!result.ok) {
+      expect(result.error).toMatch(/edit_mismatch/u);
       expect(result.error).toMatch(/matched 2 times/u);
       expect(result.error).toMatch(/match at line/u);
     }
   });
 
-  it("includes line-context when oldText is missing", () => {
+  it("includes closest candidate lines when oldText is missing", () => {
     const result = applyHunksToText("const alpha = 1;\nconst beta = 2;\n", [
       { oldText: "const gamma = 3;", newText: "const gamma = 4;" },
     ]);
     expect(result.ok).toBe(false);
     if (!result.ok) {
+      expect(result.error).toMatch(/edit_mismatch/u);
       expect(result.error).toMatch(/oldText not found/u);
-      expect(result.error).toMatch(/line/u);
+      expect(result.error).toMatch(/closest candidate/u);
+      expect(result.error).toMatch(/const alpha = 1;/u);
     }
   });
 
@@ -66,6 +72,135 @@ describe("applyHunksToText", () => {
       { oldText: "aa", newText: "bb", replaceAll: true },
     ]);
     expect(result).toEqual({ ok: true, next: "bb bb" });
+  });
+});
+
+describe("applyHunksToText — Tier 2 whitespace / indent", () => {
+  it("matches despite trailing whitespace drift (unique)", () => {
+    const file = "function add(a, b) {\n  return a + b;  \n}\n";
+    const result = applyHunksToText(file, [
+      {
+        oldText: "function add(a, b) {\n  return a + b;\n}",
+        newText: "function add(a, b) {\n  return a + b + 0;\n}",
+      },
+    ]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.next).toContain("return a + b + 0;");
+      expect(locatePatchMatches(file, "function add(a, b) {\n  return a + b;\n}").tier).toBe(
+        "line_trimmed",
+      );
+    }
+  });
+
+  it("matches despite CRLF vs LF drift", () => {
+    const file = "const x = 1;\r\nconst y = 2;\r\n";
+    const result = applyHunksToText(file, [
+      { oldText: "const x = 1;\nconst y = 2;", newText: "const x = 9;\nconst y = 2;" },
+    ]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.next).toContain("const x = 9;");
+      // Preserve original CRLF style.
+      expect(result.next).toContain("\r\n");
+    }
+  });
+
+  it("matches indent-normalized unique block and preserves target indent", () => {
+    const file = [
+      "export function run() {",
+      "    const value = 1;",
+      "    return value;",
+      "}",
+      "",
+    ].join("\n");
+    // LLM search block uses 2-space indent; file uses 4-space.
+    const result = applyHunksToText(file, [
+      {
+        oldText: "  const value = 1;\n  return value;",
+        newText: "  const value = 2;\n  return value;",
+      },
+    ]);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.next).toContain("    const value = 2;");
+      expect(result.next).toContain("    return value;");
+      // Must keep the file's 4-space indent (not the needle's 2-space indent).
+      expect(result.next).toMatch(/^    const value = 2;$/mu);
+      expect(result.next).not.toMatch(/^  const value = 2;$/mu);
+    }
+    expect(
+      locatePatchMatches(file, "  const value = 1;\n  return value;").tier,
+    ).toBe("indent_normalized");
+  });
+
+  it("never silently edits when indent-normalized match is ambiguous", () => {
+    const file = [
+      "function a() {",
+      "  return 1;",
+      "}",
+      "function b() {",
+      "  return 1;",
+      "}",
+      "",
+    ].join("\n");
+    const result = applyHunksToText(file, [
+      // Trimmed form matches both `return 1;` lines.
+      { oldText: "return 1;", newText: "return 2;" },
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/edit_mismatch/u);
+      expect(result.error).toMatch(/matched 2 times/u);
+    }
+    // File text unchanged by pure function (caller must not write on failure).
+    expect(file).toContain("return 1;");
+    expect(file).not.toContain("return 2;");
+  });
+
+  it("adaptReplacementIndentation rebases needle indent onto matched indent", () => {
+    const adapted = adaptReplacementIndentation(
+      "    const value = 1;",
+      "  const value = 1;",
+      "  const value = 2;",
+    );
+    expect(adapted).toBe("    const value = 2;");
+  });
+});
+
+describe("applyHunksToText — Tier 3 structured failure", () => {
+  it("returns closest candidate line range with exact file lines", () => {
+    const file = [
+      "export function greet(name) {",
+      "  const prefix = 'hi';",
+      "  return prefix + name;",
+      "}",
+      "",
+    ].join("\n");
+    const result = applyHunksToText(file, [
+      {
+        oldText: "  const prefix = 'hello';\n  return prefix + name;",
+        newText: "  const prefix = 'hey';\n  return prefix + name;",
+      },
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/edit_mismatch/u);
+      expect(result.error).toMatch(/closest candidate #1/u);
+      expect(result.error).toMatch(/lines 2-3/u);
+      expect(result.error).toMatch(/const prefix = 'hi';/u);
+      expect(result.error).toMatch(/return prefix \+ name;/u);
+    }
+  });
+
+  it("findClosestPatchCandidates ranks similar windows", () => {
+    const closest = findClosestPatchCandidates(
+      "alpha\nbravo\ncharlie\n",
+      "bravo\ncharli",
+      2,
+    );
+    expect(closest.length).toBeGreaterThan(0);
+    expect(closest[0]?.startLine).toBe(2);
   });
 });
 
@@ -120,6 +255,33 @@ describe("applyWorkspacePatch", () => {
     );
   });
 
+  it("applies Tier-2 trailing-ws match via workspace patch", async () => {
+    const root = tempWorkspace();
+    writeFileSync(
+      join(root, "src/ws.js"),
+      "export function add(a, b) {\n  return a + b;   \n}\n",
+      "utf8",
+    );
+    const result = await applyWorkspacePatch({
+      workspaceRoot: root,
+      projectId: "proj_test",
+      runId: "run_ws",
+      nodeId: "node_1",
+      projectOSRoot: join(root, ".projectos"),
+      path: "src/ws.js",
+      hunks: [
+        {
+          oldText: "export function add(a, b) {\n  return a + b;\n}",
+          newText: "export function add(a, b) {\n  return a + b + 0;\n}",
+        },
+      ],
+    });
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(root, "src/ws.js"), "utf8")).toContain(
+      "return a + b + 0;",
+    );
+  });
+
   it("rejects path traversal", async () => {
     const root = tempWorkspace();
     const result = await applyWorkspacePatch({
@@ -148,6 +310,7 @@ describe("applyWorkspacePatch", () => {
       hunks: [{ oldText: "foo", newText: "bar" }],
     });
     expect(result.ok).toBe(false);
+    expect(result.content).toMatch(/edit_mismatch/u);
     expect(readFileSync(join(root, "src/dup.ts"), "utf8")).toBe("foo\nfoo\n");
   });
 });

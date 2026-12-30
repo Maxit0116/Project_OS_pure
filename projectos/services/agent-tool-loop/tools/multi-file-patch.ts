@@ -107,9 +107,10 @@ export const applyMultiFilePatchTool: AgentToolDefinition = {
   description:
     "Atomically apply an ordered batch of file edits (search-replace hunks, " +
     "creates, writes, safe deletes) across multiple files. Validates all " +
-    "anchors and path bounds in memory first — if ANY edit fails, rolls back " +
-    "cleanly (zero partial writes) and returns which file/hunk mismatched " +
-    "with nearby line context. Prefer this for coordinated multi-file changes.",
+    "anchors (exact → line-trimmed → indent-normalized unique match) and path " +
+    "bounds in memory first — if ANY edit fails, rolls back cleanly (zero " +
+    "partial writes) and returns which file/hunk mismatched with closest " +
+    "candidate line context. Prefer this for coordinated multi-file changes.",
   readOnly: false,
   parameters: {
     type: "object",

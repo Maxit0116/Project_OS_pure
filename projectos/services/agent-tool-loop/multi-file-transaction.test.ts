@@ -236,6 +236,88 @@ describe("applyMultiFileTransaction", () => {
     expect(() => readFileSync(join(root, "src/gone.ts"), "utf8")).toThrow();
   });
 
+  it("applies Tier-2 trailing-ws / indent-normalized matches across files", async () => {
+    const root = tempWorkspace();
+    writeFileSync(
+      join(root, "src/a.js"),
+      "export function add(a, b) {\n  return a + b;  \n}\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "src/b.js"),
+      "export function run() {\n    const value = 1;\n    return value;\n}\n",
+      "utf8",
+    );
+
+    const result = await applyMultiFileTransaction({
+      workspaceRoot: root,
+      projectId: "proj_test",
+      runId: "run_tier2",
+      nodeId: "node_1",
+      projectOSRoot: join(root, ".projectos"),
+      edits: [
+        {
+          path: "src/a.js",
+          hunks: [
+            {
+              oldText: "export function add(a, b) {\n  return a + b;\n}",
+              newText: "export function add(a, b) {\n  return a + b + 0;\n}",
+            },
+          ],
+        },
+        {
+          path: "src/b.js",
+          hunks: [
+            {
+              oldText: "  const value = 1;\n  return value;",
+              newText: "  const value = 2;\n  return value;",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    expect(readFileSync(join(root, "src/a.js"), "utf8")).toContain(
+      "return a + b + 0;",
+    );
+    expect(readFileSync(join(root, "src/b.js"), "utf8")).toContain(
+      "    const value = 2;",
+    );
+  });
+
+  it("rejects ambiguous Tier-2 matches without writing any file", async () => {
+    const root = tempWorkspace();
+    const aBefore = "return 1;\nreturn 1;\n";
+    const bBefore = "export const b = 2;\n";
+    writeFileSync(join(root, "src/a.js"), aBefore, "utf8");
+    writeFileSync(join(root, "src/b.js"), bBefore, "utf8");
+
+    const result = await applyMultiFileTransaction({
+      workspaceRoot: root,
+      projectId: "proj_test",
+      runId: "run_ambig",
+      nodeId: "node_1",
+      projectOSRoot: join(root, ".projectos"),
+      edits: [
+        {
+          path: "src/b.js",
+          hunks: [{ oldText: "b = 2", newText: "b = 9" }],
+        },
+        {
+          path: "src/a.js",
+          hunks: [{ oldText: "return 1;", newText: "return 2;" }],
+        },
+      ],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.mismatch?.path).toBe("src/a.js");
+    expect(result.mismatch?.reason).toMatch(/edit_mismatch|matched 2 times/u);
+    expect(readFileSync(join(root, "src/a.js"), "utf8")).toBe(aBefore);
+    expect(readFileSync(join(root, "src/b.js"), "utf8")).toBe(bBefore);
+  });
+
   it("rejects syntax-breaking edits when checkSyntax is enabled", async () => {
     const root = tempWorkspace();
     writeFileSync(join(root, "src/a.ts"), "export const a = 1;\n", "utf8");

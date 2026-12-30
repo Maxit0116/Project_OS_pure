@@ -10,13 +10,18 @@ export {
   runDiagnosticsTool,
   parseTscDiagnostics,
   parseVitestDiagnostics,
+  parseNodeCheckDiagnostics,
+  detectDiagnosticsProjectMode,
+  hasWorkspaceTsconfig,
   summarizeDiagnostics,
   runIncrementalDiagnostics,
+  DEFAULT_DIAGNOSTICS_TIMEOUT_MS,
 } from "./diagnostics.js";
 export type {
   StructuredDiagnostic,
   DiagnosticsCommandResult,
   DiagnosticsCommandRunner,
+  DiagnosticsProjectMode,
 } from "./diagnostics.js";
 export { runShellTool } from "./run-shell.js";
 export { codegraphQueryTool } from "./codegraph-query.js";

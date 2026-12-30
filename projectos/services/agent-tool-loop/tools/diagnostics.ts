@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import { runHarnessShell } from "../../harness/run-shell.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
@@ -19,7 +18,7 @@ export interface StructuredDiagnostic {
   column: number;
   severity: DiagnosticsSeverity;
   message: string;
-  source: "tsc" | "vitest" | "unknown";
+  source: "tsc" | "vitest" | "node" | "unknown";
   code?: string;
 }
 
@@ -32,6 +31,7 @@ export interface DiagnosticsCommandResult {
   durationMs: number;
   timedOut?: boolean;
   blocked?: boolean;
+  cancelled?: boolean;
 }
 
 export type DiagnosticsCommandRunner = (input: {
@@ -43,9 +43,12 @@ export type DiagnosticsCommandRunner = (input: {
   ctx: AgentToolExecutionContext;
 }) => Promise<DiagnosticsCommandResult>;
 
-const DEFAULT_TIMEOUT_MS = 90_000;
+/** Strict default — must finish well under typical 60s task budgets. */
+export const DEFAULT_DIAGNOSTICS_TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = DEFAULT_DIAGNOSTICS_TIMEOUT_MS;
 const MAX_DIAGNOSTICS = 80;
 const MAX_OUTPUT_CHARS = 24_000;
+const DEFAULT_IDLE_TIMEOUT_MS = 8_000;
 
 /** TypeScript compiler pretty=false / classic diagnostic line. */
 const TSC_LINE_RE =
@@ -64,6 +67,13 @@ const VITEST_FAIL_HEADER_RE =
 
 const VITEST_ASSERT_RE =
   /^\s*(?:AssertionError|Error):\s*(?<message>.+)$/u;
+
+/** `node --check` / SyntaxError location: /abs/path/file.js:12 */
+const NODE_CHECK_LOC_RE =
+  /(?:^|\n)(?<file>[^\s:\n]+\.(?:[cm]?js|mjs)):(?<line>\d+)(?::(?<col>\d+))?/u;
+
+const NODE_SYNTAX_RE =
+  /^(?:(?<kind>SyntaxError|TypeError|ReferenceError|Error):\s*)(?<message>.+)$/mu;
 
 function mapSeverity(raw: string): DiagnosticsSeverity {
   switch (raw.toLowerCase()) {
@@ -170,28 +180,67 @@ export function parseVitestDiagnostics(
   return diagnostics;
 }
 
+/** Parse `node --check` SyntaxError output into structured diagnostics. */
+export function parseNodeCheckDiagnostics(
+  output: string,
+  workspaceRoot: string,
+  fallbackPath: string,
+): StructuredDiagnostic[] {
+  const trimmed = output.trim();
+  if (!trimmed) return [];
+
+  const syntax = NODE_SYNTAX_RE.exec(trimmed);
+  const message =
+    syntax?.groups?.message?.trim() ||
+    trimmed.split(/\r?\n/u).find((line) => line.trim())?.trim() ||
+    "syntax error";
+
+  const loc = NODE_CHECK_LOC_RE.exec(trimmed);
+  const path = loc?.groups?.file
+    ? normalizeDiagnosticPath(loc.groups.file, workspaceRoot)
+    : fallbackPath;
+  const line = Number(loc?.groups?.line ?? "1") || 1;
+  const column = Number(loc?.groups?.col ?? "1") || 1;
+
+  return [
+    {
+      path,
+      line,
+      column,
+      severity: "error",
+      message,
+      source: "node",
+      code: syntax?.groups?.kind ?? "SyntaxError",
+    },
+  ];
+}
+
 export function summarizeDiagnostics(input: {
   diagnostics: readonly StructuredDiagnostic[];
   typecheck?: DiagnosticsCommandResult;
   test?: DiagnosticsCommandResult;
   paths: readonly string[];
+  mode?: DiagnosticsProjectMode;
 }): {
   ok: boolean;
   errorCount: number;
   warningCount: number;
   diagnostics: StructuredDiagnostic[];
   summary: string;
+  mode?: DiagnosticsProjectMode;
   typecheck?: {
     exitCode: number | null;
     durationMs: number;
     timedOut?: boolean;
     blocked?: boolean;
+    cancelled?: boolean;
   };
   test?: {
     exitCode: number | null;
     durationMs: number;
     timedOut?: boolean;
     blocked?: boolean;
+    cancelled?: boolean;
   };
 } {
   const capped = input.diagnostics.slice(0, MAX_DIAGNOSTICS);
@@ -203,13 +252,21 @@ export function summarizeDiagnostics(input: {
     input.typecheck?.blocked === true || input.test?.blocked === true;
   const timedOut =
     input.typecheck?.timedOut === true || input.test?.timedOut === true;
+  const cancelled =
+    input.typecheck?.cancelled === true || input.test?.cancelled === true;
   const typecheckFailed =
     input.typecheck !== undefined &&
     (input.typecheck.exitCode === null || input.typecheck.exitCode !== 0);
   const testFailed =
     input.test !== undefined &&
     (input.test.exitCode === null || input.test.exitCode !== 0);
-  const ok = !blocked && !timedOut && !typecheckFailed && !testFailed && errorCount === 0;
+  const ok =
+    !blocked &&
+    !timedOut &&
+    !cancelled &&
+    !typecheckFailed &&
+    !testFailed &&
+    errorCount === 0;
 
   const parts: string[] = [];
   parts.push(
@@ -217,11 +274,13 @@ export function summarizeDiagnostics(input: {
       ? "Diagnostics clean"
       : `Diagnostics found ${errorCount} error(s), ${warningCount} warning(s)`,
   );
+  if (input.mode) parts.push(`mode=${input.mode}`);
   if (input.paths.length > 0) {
     parts.push(`scoped to ${input.paths.length} path(s)`);
   }
   if (blocked) parts.push("command blocked by policy/sandbox");
   if (timedOut) parts.push("command timed out");
+  if (cancelled) parts.push("command cancelled");
   for (const item of capped.slice(0, 12)) {
     parts.push(
       `${item.source} ${item.severity} ${item.path}:${item.line}:${item.column} ${item.message}`,
@@ -237,6 +296,7 @@ export function summarizeDiagnostics(input: {
     warningCount,
     diagnostics: capped,
     summary: parts.join("\n"),
+    ...(input.mode ? { mode: input.mode } : {}),
     ...(input.typecheck
       ? {
           typecheck: {
@@ -244,6 +304,7 @@ export function summarizeDiagnostics(input: {
             durationMs: input.typecheck.durationMs,
             ...(input.typecheck.timedOut ? { timedOut: true } : {}),
             ...(input.typecheck.blocked ? { blocked: true } : {}),
+            ...(input.typecheck.cancelled ? { cancelled: true } : {}),
           },
         }
       : {}),
@@ -254,6 +315,7 @@ export function summarizeDiagnostics(input: {
             durationMs: input.test.durationMs,
             ...(input.test.timedOut ? { timedOut: true } : {}),
             ...(input.test.blocked ? { blocked: true } : {}),
+            ...(input.test.cancelled ? { cancelled: true } : {}),
           },
         }
       : {}),
@@ -266,10 +328,46 @@ function truncateCombined(stdout: string, stderr: string): string {
   return `${combined.slice(0, MAX_OUTPUT_CHARS)}\n…[truncated]`;
 }
 
+export type DiagnosticsProjectMode = "typescript" | "node-check" | "skip";
+
+/** Detect whether the workspace should use tsc or fast `node --check`. */
+export function detectDiagnosticsProjectMode(
+  workspaceRoot: string,
+  paths: readonly string[] = [],
+): DiagnosticsProjectMode {
+  const hasTsconfig =
+    existsSync(join(workspaceRoot, "tsconfig.json")) ||
+    existsSync(join(workspaceRoot, "tsconfig.build.json"));
+  if (hasTsconfig) return "typescript";
+
+  const jsLike = paths.filter((path) =>
+    /\.(?:[cm]?js|mjs)$/u.test(path),
+  );
+  const tsLike = paths.filter((path) =>
+    /\.(?:[cm]?tsx?)$/u.test(path),
+  );
+  // Plain JS/ESM workspace (no tsconfig): never spawn tsc/npx.
+  if (jsLike.length > 0 && tsLike.length === 0) return "node-check";
+  if (paths.length === 0) return "node-check";
+  // .ts files without tsconfig — still avoid hanging npx tsc; fall back to
+  // node-check only for any accompanying JS, otherwise skip typecheck spawn.
+  if (tsLike.length > 0) {
+    return jsLike.length > 0 ? "node-check" : "skip";
+  }
+  return "node-check";
+}
+
+export function hasWorkspaceTsconfig(workspaceRoot: string): boolean {
+  return (
+    existsSync(join(workspaceRoot, "tsconfig.json")) ||
+    existsSync(join(workspaceRoot, "tsconfig.build.json"))
+  );
+}
+
 function resolveTypeScriptCommand(workspaceRoot: string): {
   command: string;
   prefixArgs: string[];
-} {
+} | null {
   const localTsc = join(workspaceRoot, "node_modules", "typescript", "bin", "tsc");
   if (existsSync(localTsc)) {
     return { command: process.execPath, prefixArgs: [localTsc] };
@@ -285,13 +383,15 @@ function resolveTypeScriptCommand(workspaceRoot: string): {
   if (existsSync(parentTsc)) {
     return { command: process.execPath, prefixArgs: [parentTsc] };
   }
-  return { command: "npx", prefixArgs: ["--yes", "tsc"] };
+  // Never fall back to `npx tsc` — it can hang on network / prompts and blow
+  // past task budgets. Callers should treat null as "tsc unavailable".
+  return null;
 }
 
 function resolveVitestCommand(workspaceRoot: string): {
   command: string;
   prefixArgs: string[];
-} {
+} | null {
   const localVitest = join(
     workspaceRoot,
     "node_modules",
@@ -305,11 +405,16 @@ function resolveVitestCommand(workspaceRoot: string): {
   if (existsSync(binVitest)) {
     return { command: binVitest, prefixArgs: [] };
   }
-  return { command: "npx", prefixArgs: ["--yes", "vitest"] };
+  // Same rationale as tsc: never hang on npx download prompts.
+  return null;
 }
 
 function isTestPath(path: string): boolean {
   return /\.(?:test|spec)\.[cm]?[jt]sx?$/u.test(path);
+}
+
+function isNodeCheckablePath(path: string): boolean {
+  return /\.(?:[cm]?js|mjs)$/u.test(path);
 }
 
 export const defaultDiagnosticsCommandRunner: DiagnosticsCommandRunner = async ({
@@ -320,50 +425,28 @@ export const defaultDiagnosticsCommandRunner: DiagnosticsCommandRunner = async (
   signal,
   ctx,
 }) => {
-  // Prefer AG-08 subprocess watchdog when the live loop armed it.
-  if (ctx.durability?.subprocessWatchdog?.enabled) {
-    const result = await runShellWithDurability({
-      workspaceRoot,
-      command,
-      args: [...args],
-      timeoutMs,
-      policyTool: "run_verification",
-      ctx: signal ? { ...ctx, signal } : ctx,
-      ...(ctx.durability.commandSandbox
-        ? { commandSandbox: ctx.durability.commandSandbox }
-        : {}),
-      watchdog: ctx.durability.subprocessWatchdog,
-    });
-    return {
-      command,
-      args: [...args],
-      exitCode: result.exitCode,
-      stdout: result.stdout ?? "",
-      stderr: result.stderr ?? "",
-      durationMs: result.durationMs,
-      ...(result.timedOut ? { timedOut: true } : {}),
-      ...(result.blocked ? { blocked: true } : {}),
-    };
-  }
+  // Always run under SubprocessWatchdog (stdin closed, wall+idle timeout,
+  // AbortSignal). Prefer the loop-armed durability config when present.
+  const watchdog = ctx.durability?.subprocessWatchdog?.enabled
+    ? ctx.durability.subprocessWatchdog
+    : {
+        enabled: true as const,
+        wallClockTimeoutMs: timeoutMs,
+        idleTimeoutMs: Math.min(DEFAULT_IDLE_TIMEOUT_MS, timeoutMs),
+        gracePeriodMs: 1_000,
+      };
 
-  const result = await runHarnessShell({
+  const result = await runShellWithDurability({
     workspaceRoot,
-    command: {
-      command,
-      args: [...args],
-      timeoutMs,
-    },
-    policy: ctx.policy,
+    command,
+    args: [...args],
+    timeoutMs,
     policyTool: "run_verification",
-    permissionRules: ctx.permissionRules,
-    ...(ctx.sandboxApprovalResolved !== undefined
-      ? { sandboxApprovalResolved: ctx.sandboxApprovalResolved }
+    ctx: signal ? { ...ctx, signal } : ctx,
+    ...(ctx.durability?.commandSandbox
+      ? { commandSandbox: ctx.durability.commandSandbox }
       : {}),
-    ...(ctx.policyAskResolved !== undefined
-      ? { policyAskResolved: ctx.policyAskResolved }
-      : {}),
-    ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
-    ...(signal ? { signal } : {}),
+    watchdog,
   });
   return {
     command,
@@ -374,8 +457,116 @@ export const defaultDiagnosticsCommandRunner: DiagnosticsCommandRunner = async (
     durationMs: result.durationMs,
     ...(result.timedOut ? { timedOut: true } : {}),
     ...(result.blocked ? { blocked: true } : {}),
+    ...(result.cancelled ? { cancelled: true } : {}),
   };
 };
+
+async function runNodeCheckDiagnostics(input: {
+  workspaceRoot: string;
+  paths: readonly string[];
+  timeoutMs: number;
+  ctx: AgentToolExecutionContext;
+  runner: DiagnosticsCommandRunner;
+}): Promise<{
+  result: DiagnosticsCommandResult;
+  diagnostics: StructuredDiagnostic[];
+  raw: string;
+}> {
+  const targets = input.paths.filter(
+    (path) =>
+      isNodeCheckablePath(path) &&
+      existsSync(join(input.workspaceRoot, path)),
+  );
+
+  if (targets.length === 0) {
+    // No JS files to check — return clean immediately (do not spawn tsc/npx).
+    return {
+      result: {
+        command: process.execPath,
+        args: ["--check"],
+        exitCode: 0,
+        stdout: "",
+        stderr: "node-check: no .js/.mjs/.cjs targets; skipped",
+        durationMs: 0,
+      },
+      diagnostics: [],
+      raw: "node-check: no .js/.mjs/.cjs targets; skipped",
+    };
+  }
+
+  const diagnostics: StructuredDiagnostic[] = [];
+  const rawChunks: string[] = [];
+  let aggregateExit: number | null = 0;
+  let durationMs = 0;
+  let timedOut = false;
+  let cancelled = false;
+  let blocked = false;
+
+  // Bound total work: one --check per file, shared timeout budget.
+  const perFileTimeout = Math.max(
+    1_000,
+    Math.floor(input.timeoutMs / Math.max(targets.length, 1)),
+  );
+
+  for (const path of targets) {
+    if (input.ctx.signal?.aborted) {
+      cancelled = true;
+      aggregateExit = null;
+      break;
+    }
+    const result = await input.runner({
+      workspaceRoot: input.workspaceRoot,
+      command: process.execPath,
+      args: ["--check", path],
+      timeoutMs: perFileTimeout,
+      ...(input.ctx.signal ? { signal: input.ctx.signal } : {}),
+      ctx: input.ctx,
+    });
+    durationMs += result.durationMs;
+    rawChunks.push(truncateCombined(result.stdout, result.stderr));
+    if (result.timedOut) timedOut = true;
+    if (result.cancelled) cancelled = true;
+    if (result.blocked) blocked = true;
+    if (result.exitCode !== 0 && result.exitCode !== null) {
+      aggregateExit = result.exitCode;
+      diagnostics.push(
+        ...parseNodeCheckDiagnostics(
+          truncateCombined(result.stdout, result.stderr),
+          input.workspaceRoot,
+          path,
+        ),
+      );
+    } else if (result.exitCode === null && (result.timedOut || result.cancelled)) {
+      aggregateExit = null;
+      diagnostics.push({
+        path,
+        line: 1,
+        column: 1,
+        severity: "error",
+        message: result.timedOut
+          ? `node --check timed out after ${perFileTimeout}ms`
+          : "node --check cancelled",
+        source: "node",
+      });
+    }
+  }
+
+  return {
+    result: {
+      command: process.execPath,
+      args: ["--check", ...targets],
+      exitCode: aggregateExit,
+      stdout: "",
+      stderr: rawChunks.join("\n"),
+      durationMs,
+      ...(timedOut ? { timedOut: true } : {}),
+      ...(cancelled ? { cancelled: true } : {}),
+      ...(blocked ? { blocked: true } : {}),
+    },
+    diagnostics,
+    raw: rawChunks.join("\n---\n"),
+  };
+}
 
 export async function runIncrementalDiagnostics(input: {
   workspaceRoot: string;
@@ -396,72 +587,122 @@ export async function runIncrementalDiagnostics(input: {
   let typecheckResult: DiagnosticsCommandResult | undefined;
   let testResult: DiagnosticsCommandResult | undefined;
   const rawChunks: string[] = [];
+  const mode = detectDiagnosticsProjectMode(
+    input.workspaceRoot,
+    input.paths,
+  );
 
   if (input.typecheck) {
-    const tsc = resolveTypeScriptCommand(input.workspaceRoot);
-    const args = [
-      ...tsc.prefixArgs,
-      "--noEmit",
-      "--pretty",
-      "false",
-      ...input.paths.filter((path) => /\.[cm]?[jt]sx?$/u.test(path)),
-    ];
-    // When scoping to files, still prefer project mode if tsconfig exists.
-    const hasTsconfig =
-      existsSync(join(input.workspaceRoot, "tsconfig.json")) ||
-      existsSync(join(input.workspaceRoot, "tsconfig.build.json"));
-    const projectArgs =
-      hasTsconfig && input.paths.length === 0
-        ? [...tsc.prefixArgs, "--noEmit", "--pretty", "false", "-p", "tsconfig.json"]
-        : hasTsconfig && input.paths.length > 0
-          ? [
-              ...tsc.prefixArgs,
-              "--noEmit",
-              "--pretty",
-              "false",
-              // Incremental scoped check: still use project for path mapping,
-              // then rely on parser + path filter below.
-              "-p",
-              existsSync(join(input.workspaceRoot, "tsconfig.json"))
-                ? "tsconfig.json"
-                : "tsconfig.build.json",
-            ]
-          : args;
+    if (mode === "node-check") {
+      const nodeCheck = await runNodeCheckDiagnostics({
+        workspaceRoot: input.workspaceRoot,
+        paths: input.paths,
+        timeoutMs: input.timeoutMs,
+        ctx: input.ctx,
+        runner,
+      });
+      typecheckResult = nodeCheck.result;
+      rawChunks.push(nodeCheck.raw);
+      diagnostics.push(...nodeCheck.diagnostics);
+    } else if (mode === "typescript") {
+      // Production never falls back to `npx tsc` (hang risk). Injectable test
+      // runners may still receive a synthetic `tsc` argv when no local binary
+      // exists so unit tests can stub compiler output.
+      const tsc =
+        resolveTypeScriptCommand(input.workspaceRoot) ??
+        (input.runner ? { command: "tsc", prefixArgs: [] as string[] } : null);
+      if (!tsc) {
+        typecheckResult = {
+          command: "tsc",
+          args: ["--noEmit"],
+          exitCode: 0,
+          stdout: "",
+          stderr:
+            "tsc unavailable locally (refusing npx fallback to avoid hangs); skipped typecheck",
+          durationMs: 0,
+        };
+        rawChunks.push(typecheckResult.stderr);
+      } else {
+        const hasTsconfig = hasWorkspaceTsconfig(input.workspaceRoot);
+        const projectArgs =
+          hasTsconfig && input.paths.length === 0
+            ? [
+                ...tsc.prefixArgs,
+                "--noEmit",
+                "--pretty",
+                "false",
+                "-p",
+                existsSync(join(input.workspaceRoot, "tsconfig.json"))
+                  ? "tsconfig.json"
+                  : "tsconfig.build.json",
+              ]
+            : hasTsconfig && input.paths.length > 0
+              ? [
+                  ...tsc.prefixArgs,
+                  "--noEmit",
+                  "--pretty",
+                  "false",
+                  "-p",
+                  existsSync(join(input.workspaceRoot, "tsconfig.json"))
+                    ? "tsconfig.json"
+                    : "tsconfig.build.json",
+                ]
+              : [
+                  ...tsc.prefixArgs,
+                  "--noEmit",
+                  "--pretty",
+                  "false",
+                  ...input.paths.filter((path) =>
+                    /\.[cm]?[jt]sx?$/u.test(path),
+                  ),
+                ];
 
-    typecheckResult = await runner({
-      workspaceRoot: input.workspaceRoot,
-      command: tsc.command,
-      args: projectArgs,
-      timeoutMs: input.timeoutMs,
-      ...(input.ctx.signal ? { signal: input.ctx.signal } : {}),
-      ctx: input.ctx,
-    });
-    const combined = truncateCombined(
-      typecheckResult.stdout,
-      typecheckResult.stderr,
-    );
-    rawChunks.push(combined);
-    const parsed = parseTscDiagnostics(combined, input.workspaceRoot);
-    const filtered =
-      input.paths.length === 0
-        ? parsed
-        : parsed.filter((item) =>
-            input.paths.some(
-              (path) =>
-                item.path === path ||
-                item.path.endsWith(`/${path}`) ||
-                path.endsWith(`/${item.path}`),
-            ),
-          );
-    diagnostics.push(...filtered);
+        typecheckResult = await runner({
+          workspaceRoot: input.workspaceRoot,
+          command: tsc.command,
+          args: projectArgs,
+          timeoutMs: input.timeoutMs,
+          ...(input.ctx.signal ? { signal: input.ctx.signal } : {}),
+          ctx: input.ctx,
+        });
+        const combined = truncateCombined(
+          typecheckResult.stdout,
+          typecheckResult.stderr,
+        );
+        rawChunks.push(combined);
+        const parsed = parseTscDiagnostics(combined, input.workspaceRoot);
+        const filtered =
+          input.paths.length === 0
+            ? parsed
+            : parsed.filter((item) =>
+                input.paths.some(
+                  (path) =>
+                    item.path === path ||
+                    item.path.endsWith(`/${path}`) ||
+                    path.endsWith(`/${item.path}`),
+                ),
+              );
+        diagnostics.push(...filtered);
+      }
+    } else {
+      // mode === "skip"
+      typecheckResult = {
+        command: "typecheck",
+        args: [],
+        exitCode: 0,
+        stdout: "",
+        stderr:
+          "typecheck skipped: no tsconfig.json and no plain JS targets for node --check",
+        durationMs: 0,
+      };
+      rawChunks.push(typecheckResult.stderr);
+    }
   }
 
   if (input.test) {
     const vitest = resolveVitestCommand(input.workspaceRoot);
     const testTargets =
-      input.paths.length > 0
-        ? input.paths.filter(isTestPath)
-        : [];
+      input.paths.length > 0 ? input.paths.filter(isTestPath) : [];
     // If caller passed implementation files, still attempt related *.test.* names.
     const inferred =
       testTargets.length > 0
@@ -481,16 +722,32 @@ export async function runIncrementalDiagnostics(input: {
           ? testTargets
           : [];
 
-    if (runTargets.length > 0 || input.paths.length === 0) {
+    const vitestResolved =
+      vitest ??
+      (input.runner ? { command: "vitest", prefixArgs: [] as string[] } : null);
+    if (!vitestResolved) {
+      if (runTargets.length > 0 || input.paths.length === 0) {
+        testResult = {
+          command: "vitest",
+          args: ["run"],
+          exitCode: 0,
+          stdout: "",
+          stderr:
+            "vitest unavailable locally (refusing npx fallback to avoid hangs); skipped tests",
+          durationMs: 0,
+        };
+        rawChunks.push(testResult.stderr);
+      }
+    } else if (runTargets.length > 0 || input.paths.length === 0) {
       const args = [
-        ...vitest.prefixArgs,
+        ...vitestResolved.prefixArgs,
         "run",
         "--reporter=verbose",
         ...runTargets,
       ];
       testResult = await runner({
         workspaceRoot: input.workspaceRoot,
-        command: vitest.command,
+        command: vitestResolved.command,
         args,
         timeoutMs: input.timeoutMs,
         ...(input.ctx.signal ? { signal: input.ctx.signal } : {}),
@@ -509,6 +766,7 @@ export async function runIncrementalDiagnostics(input: {
     ...(typecheckResult ? { typecheck: typecheckResult } : {}),
     ...(testResult ? { test: testResult } : {}),
     paths: input.paths,
+    mode,
   });
 
   return {
@@ -525,9 +783,12 @@ export async function runIncrementalDiagnostics(input: {
 export const runDiagnosticsTool: AgentToolDefinition = {
   name: "run_diagnostics",
   description:
-    "Run incremental diagnostics on modified files: scoped `tsc --noEmit` " +
-    "and/or targeted vitest. Returns a compact structured summary " +
-    "(file, line, column, message) for the agent self-heal loop.",
+    "Run incremental diagnostics on modified files. Uses scoped `tsc --noEmit` " +
+    "when tsconfig.json exists; for plain JS/ESM workspaces runs fast " +
+    "`node --check` on touched .js/.mjs files instead (never hangs on npx tsc). " +
+    "Optionally runs targeted vitest. Returns a compact structured summary " +
+    "(file, line, column, message) for the agent self-heal loop. " +
+    `Default per-command timeout: ${DEFAULT_TIMEOUT_MS}ms.`,
   readOnly: true,
   parameters: {
     type: "object",
@@ -540,7 +801,8 @@ export const runDiagnosticsTool: AgentToolDefinition = {
       },
       typecheck: {
         type: "boolean",
-        description: "Run TypeScript --noEmit (default true)",
+        description:
+          "Run type/syntax checks (default true). Auto-selects tsc vs node --check.",
       },
       test: {
         type: "boolean",
