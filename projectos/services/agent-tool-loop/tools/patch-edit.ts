@@ -110,36 +110,31 @@ export function resolveEditFilePatchHunks(
 export const editFilePatchTool: AgentToolDefinition = {
   name: "edit_file_patch",
   description:
-    "Precision Search/Replace file edit. Apply one or more exact old_string → " +
-    "new_string hunks with uniqueness checks (fails if 0 or >1 matches unless " +
-    "replace_all=true). Writes atomically and returns a unified diff summary — " +
-    "prefer this over rewriting entire files.",
+    "Precision Search/Replace edit (unique old_string → new_string hunks; " +
+    "atomic; returns unified diff). Prefer over full-file rewrites.",
   readOnly: false,
   parameters: {
     type: "object",
     properties: {
       path: {
         type: "string",
-        description: "Workspace-relative file path to edit",
+        description: "Workspace-relative path",
       },
       old_string: {
         type: "string",
-        description:
-          "Exact text to find (single-hunk form). Must be unique unless replace_all.",
+        description: "Exact text to find (must be unique unless replace_all)",
       },
       new_string: {
         type: "string",
-        description: "Replacement text (single-hunk form)",
+        description: "Replacement text",
       },
       replace_all: {
         type: "boolean",
-        description:
-          "When true, replace every occurrence of old_string (default false)",
+        description: "Replace every occurrence",
       },
       hunks: {
         type: "array",
-        description:
-          "Ordered multi-hunk Search/Replace edits. Mutually exclusive with top-level old_string/new_string.",
+        description: "Multi-hunk edits (exclusive with top-level old/new_string)",
         items: {
           type: "object",
           properties: {

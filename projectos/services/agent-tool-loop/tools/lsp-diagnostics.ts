@@ -12,9 +12,7 @@ const MAX_OUTPUT_CHARS = 16_000;
 export const lspDiagnosticsTool: AgentToolDefinition = {
   name: "lsp_diagnostics",
   description:
-    "Fetch TypeScript syntactic + semantic diagnostics via the in-process " +
-    "LanguageService bridge (or an injectable provider). Fast file-scoped " +
-    "checks after edits — returns file, line, column, code, message.",
+    "TS syntactic/semantic diagnostics (file, line, col, code, message).",
   readOnly: true,
   parameters: {
     type: "object",
@@ -22,7 +20,7 @@ export const lspDiagnosticsTool: AgentToolDefinition = {
       paths: {
         type: "array",
         items: { type: "string" },
-        description: "Optional workspace-relative paths to check",
+        description: "Optional paths to check",
       },
       files: {
         type: "array",

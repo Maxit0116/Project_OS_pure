@@ -1,4 +1,5 @@
 import type { ModelToolDefinition } from "../../contracts/model-gateway.js";
+import { slimToolParametersForModel } from "./coding-discipline/slim-schemas.js";
 import type {
   AgentToolDefinition,
   AgentToolExecutionContext,
@@ -34,7 +35,9 @@ export class AgentToolRegistry {
       function: {
         name: tool.name,
         description: tool.description,
-        parameters: tool.parameters,
+        // V6-3: drop nested param descriptions — names/types/enums carry the
+        // signal and cut per-turn tool schema tokens substantially.
+        parameters: slimToolParametersForModel(tool.parameters),
       },
     }));
   }

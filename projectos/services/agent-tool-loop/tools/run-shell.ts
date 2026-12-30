@@ -13,35 +13,34 @@ function shouldUseDurabilityRunner(ctx: AgentToolExecutionContext): boolean {
 export const runShellTool: AgentToolDefinition = {
   name: "run_shell",
   description:
-    "Run a sandboxed shell command (ToolPolicy + soft/Seatbelt sandbox). " +
-    "Returns structured stdout/stderr/exitCode/duration for self-healing loops.",
+    "Run a sandboxed argv command; returns stdout/stderr/exitCode/duration.",
   readOnly: false,
   parameters: {
     type: "object",
     properties: {
       command: {
         type: "string",
-        description: "Executable name (no shell metacharacters; argv form)",
+        description: "Executable (argv form; no shell metacharacters)",
       },
       args: {
         type: "array",
         items: { type: "string" },
-        description: "Argument vector",
+        description: "Argv",
       },
       cwd: {
         type: "string",
-        description: "Optional project-relative working directory",
+        description: "Project-relative cwd",
       },
       timeoutMs: {
         type: "integer",
         minimum: 100,
         maximum: 300_000,
-        description: "Timeout in ms (default 60_000)",
+        description: "Timeout ms (default 60000)",
       },
       policyTool: {
         type: "string",
         enum: ["shell", "run_verification"],
-        description: "Policy tool id (default shell)",
+        description: "Policy id (default shell)",
       },
     },
     required: ["command"],
