@@ -1,10 +1,21 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("electron", () => ({
+  ipcMain: {
+    on: vi.fn(),
+  },
+}));
+
 import {
   matchesMainPromptDesktopShortcut,
   setMainPromptShortcut,
 } from "./mainPromptShortcutState.js";
 
 describe("matchesMainPromptDesktopShortcut", () => {
+  beforeEach(() => {
+    setMainPromptShortcut({ key: "j", meta: true, ctrl: true, shift: false, alt: false });
+  });
+
   it("matches the default Mac chord", () => {
     setMainPromptShortcut({ key: "j", meta: true, ctrl: true, shift: false, alt: false });
     expect(
