@@ -84,7 +84,7 @@ describe("ClaudeCodeAdapter", () => {
     expect(calls[0]?.args.join(" ")).not.toMatch(/;|&&|\|/u);
     expect(result.ok).toBe(true);
     expect(result.resultText).toBe("Hello");
-    expect(seen).toEqual(["text_delta", "done"]);
+    expect(seen).toEqual(["text_delta", "usage", "done"]);
     expect(result.usage).toEqual({ inputTokens: 3, outputTokens: 1 });
   });
 
@@ -119,8 +119,29 @@ describe("CodexCliAdapter", () => {
       "--json",
       "--sandbox",
       "workspace-write",
-      "--ephemeral",
       prompt,
+    ]);
+  });
+
+  it("builds resume argv with thread id and optional ephemeral one-shot", () => {
+    const adapter = new CodexCliAdapter({ which: () => "/bin/codex" });
+    expect(adapter.buildArgv({
+      prompt: "continue",
+      cwd: "/repo",
+      sessionId: "thread_abc",
+    })).toEqual(["exec", "resume", "--json", "thread_abc", "continue"]);
+
+    const ephemeral = new CodexCliAdapter({
+      which: () => "/bin/codex",
+      ephemeral: true,
+    });
+    expect(ephemeral.buildArgv({ prompt: "once", cwd: "/repo" })).toEqual([
+      "exec",
+      "--json",
+      "--sandbox",
+      "workspace-write",
+      "--ephemeral",
+      "once",
     ]);
   });
 
@@ -150,8 +171,11 @@ describe("CodexCliAdapter", () => {
     expect(result.ok).toBe(true);
     expect(result.resultText).toBe("patched");
     expect(result.usage).toEqual({ inputTokens: 9, outputTokens: 2 });
+    expect(result.sessionId).toBe("t1");
+    expect(events).toContain("session_id");
     expect(events).toContain("text_delta");
     expect(events).toContain("file_change");
+    expect(events).toContain("diff_preview");
     expect(events).toContain("done");
   });
 
