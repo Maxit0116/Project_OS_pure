@@ -3,7 +3,8 @@
 .overlayHost {
   position: fixed;
   inset: 0;
-  z-index: var(--z-stage-radial-overlay, 1000);
+  /* Above body-portaled MainPrompt (1600); below command palette / dialogs (2000+). */
+  z-index: var(--z-stage-radial-overlay, 1850);
   pointer-events: none;
 }
 
@@ -17,20 +18,30 @@
   will-change: transform, left, top;
 }
 
+/*
+ * Collapsed resting control — must stay fully opaque and high-contrast.
+ * Never animate this pill from opacity: 0; users need a permanent wayfinding chip.
+ */
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 44px;
+  max-width: min(240px, calc(100vw - 24px));
   min-height: 36px;
-  padding: 6px 12px 6px 10px;
+  padding: 6px 14px 6px 10px;
   border-radius: 999px;
-  border: 1px solid var(--tech-border);
+  border: 1px solid color-mix(in srgb, var(--tech-border) 70%, var(--tech-text-primary));
   background: var(--tech-bg-elevated);
-  box-shadow: var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.18));
+  box-shadow:
+    var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.22)),
+    0 0 0 1px color-mix(in srgb, var(--tech-text-primary) 8%, transparent);
   color: var(--tech-text-primary);
   cursor: grab;
   user-select: none;
   white-space: nowrap;
+  opacity: 1;
+  visibility: visible;
 }
 
 .pill:active {
@@ -43,10 +54,27 @@
 }
 
 .pillLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--font-size-sm, 12px);
-  font-weight: 550;
+  font-weight: 600;
   letter-spacing: 0.01em;
-  color: var(--tech-text-secondary);
+  color: var(--tech-text-primary);
+  text-align: left;
+}
+
+.pillChevron {
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--tech-text-muted);
+  opacity: 0.9;
+  pointer-events: none;
 }
 
 .pillIconWrap {

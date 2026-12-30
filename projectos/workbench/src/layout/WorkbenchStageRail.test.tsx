@@ -1,8 +1,12 @@
 import type { ReactNode } from 'react'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isStageRailOverlayArmed } from './stageManagerHover'
 import styles from './WorkbenchStageRail.module.css'
+import radialStyles from './stageRadial/StageRadialMenu.module.css'
 import {
   STAGE_RADIAL_PRIMARY_ICONS,
   buildStageRadialSectors,
@@ -83,9 +87,32 @@ vi.mock('motion/react', () => {
   }
 })
 
+async function resetStageStores() {
+  const { useWorkbenchStore } = await import('../state/workbenchStore')
+  const { useChatSessionStore } = await import('../state/chatSessionStore')
+  useWorkbenchStore.setState({ centerTab: 'function-map' })
+  useChatSessionStore.setState({
+    canvasOverlay: 'none',
+    browserOverlayOpen: false,
+    githubGraphOpen: false,
+    diagramGraphOpen: false,
+    reminderGraphOpen: false,
+    marketplaceOpen: false,
+    agentFlowOpen: false,
+    spatialCaptureOpen: false,
+  })
+}
+
 describe('WorkbenchStageRail', () => {
-  beforeEach(() => {
-    vi.resetModules()
+  beforeEach(async () => {
+    // Avoid vi.resetModules() here — it forks Zustand store singletons away from
+    // the StageRadialMenu import graph, so later setState calls would not update
+    // the rendered collapsed pill label.
+    await resetStageStores()
+  })
+
+  afterEach(async () => {
+    await resetStageStores()
   })
 
   it('renders a collapsed floating stage dial hub with portal host markers', async () => {
@@ -94,9 +121,73 @@ describe('WorkbenchStageRail', () => {
     expect(html).toContain('data-workbench-stage-rail')
     expect(html).toContain('data-expanded="false"')
     expect(html).toContain('data-stage-radial-overlay')
-    expect(html).toContain('aria-label="工作台舞台拨盘"')
+    expect(html).toContain('data-stage-radial-collapsed-pill')
+    expect(html).toContain('data-stage-radial-page="function-map"')
+    expect(html).toContain('data-stage-radial-page-label="功能地图"')
+    expect(html).toContain('aria-label="工作台舞台拨盘: 功能地图"')
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('功能地图')
+    expect(html).not.toContain('data-stage-radial-expanded-dial')
+  })
+
+  it('keeps the collapsed pill visibly styled (never opacity/visibility hidden)', () => {
+    expect(radialStyles.pill).toBeTruthy()
+    expect(radialStyles.pillLabel).toBeTruthy()
+    const cssPath = join(
+      dirname(fileURLToPath(import.meta.url)),
+      'stageRadial/StageRadialMenu.module.css',
+    )
+    const css = readFileSync(cssPath, 'utf8')
+    expect(css).toMatch(/\.pill\s*\{[^}]*opacity:\s*1/s)
+    expect(css).toMatch(/\.pill\s*\{[^}]*visibility:\s*visible/s)
+    expect(css).toMatch(/\.pillLabel\s*\{[^}]*text-overflow:\s*ellipsis/s)
+  })
+
+  it('updates the collapsed pill label when the active page changes', async () => {
+    // renderToStaticMarkup uses Zustand's getServerSnapshot (initial state), so
+    // live store writes are not visible across static renders. Verify the hub
+    // resolver that StageRadialMenu binds into data-stage-radial-page-label,
+    // then confirm the collapsed pill markup wires those fields.
+    const base = {
+      browserOverlayOpen: false,
+      githubGraphOpen: false,
+      diagramGraphOpen: false,
+      reminderGraphOpen: false,
+      marketplaceOpen: false,
+      agentFlowOpen: false,
+      spatialCaptureOpen: false,
+    } as const
+
+    expect(
+      resolveActiveStageHub({ ...base, centerTab: 'function-map' }),
+    ).toMatchObject({
+      sectorId: 'function-map',
+      labelKey: 'centerTabs.functionMap',
+    })
+    expect(resolveActiveStageHub({ ...base, centerTab: 'code' })).toMatchObject({
+      sectorId: 'code',
+      labelKey: 'centerTabs.codeDiff',
+    })
+    expect(
+      resolveActiveStageHub({
+        ...base,
+        centerTab: 'function-map',
+        diagramGraphOpen: true,
+      }),
+    ).toMatchObject({
+      sectorId: 'graphs',
+      labelKey: 'chat.diagramGraph.title',
+    })
+
+    const { default: WorkbenchStageRail } = await import('./WorkbenchStageRail')
+    const html = renderToStaticMarkup(<WorkbenchStageRail />)
+    expect(html).toContain('data-stage-radial-collapsed-pill')
+    expect(html).toContain('data-stage-radial-page="function-map"')
+    expect(html).toContain('data-stage-radial-page-label="功能地图"')
+    // Collapsed pill text content is the resolved active page name.
+    expect(html).toMatch(
+      /data-stage-radial-collapsed-pill=""[^>]*>[\s\S]*<span class="[^"]*pillLabel[^"]*">功能地图<\/span>/,
+    )
   })
 
   it('keeps overlay-armed CSS hook for bleed / peep compat', () => {
