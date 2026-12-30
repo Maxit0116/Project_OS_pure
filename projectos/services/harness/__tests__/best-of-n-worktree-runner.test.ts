@@ -510,3 +510,116 @@ describe("BestOfNWorktreeRunner — maxAttempts=1 stays single-shot", () => {
     expect(result.attemptsRun).toBe(1);
   });
 });
+
+describe("BestOfNWorktreeRunner — V11-2 timeout salvage promotion", () => {
+  it("promotes an already-verified worktree when attempt times out after edits", async () => {
+    const root = initGitRepo({
+      "src/circuit.ts": "export const ready = false;\n",
+    });
+    const controller = new AbortController();
+    let hungResolve: (() => void) | undefined;
+    const hung = new Promise<void>((resolve) => {
+      hungResolve = resolve;
+    });
+
+    const runner = new BestOfNWorktreeRunner();
+    const resultPromise = runner.run({
+      targetWorkspace: root,
+      maxAttempts: 1,
+      signal: controller.signal,
+      runAttempt: async ({ workspaceDir, signal }) => {
+        // Agent already fixed the bug (official tests would pass).
+        writeFileSync(
+          join(workspaceDir, "src/circuit.ts"),
+          "export const ready = true;\n",
+          "utf8",
+        );
+        // Then an ad-hoc `node --test` hangs until outer wall-clock abort.
+        await new Promise<void>((resolve) => {
+          const onAbort = (): void => resolve();
+          if (signal?.aborted) {
+            resolve();
+            return;
+          }
+          signal?.addEventListener("abort", onAbort, { once: true });
+          void hung.then(() => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          });
+        });
+      },
+      verify: async (workspaceRoot) => {
+        const body = readFileSync(
+          join(workspaceRoot, "src/circuit.ts"),
+          "utf8",
+        );
+        const pass = body.includes("ready = true");
+        return report({
+          passed: pass,
+          ...(pass
+            ? {}
+            : { testFailures: [{ message: "circuit not ready" }] }),
+          diffSummary: {
+            changedFiles: ["src/circuit.ts"],
+            unifiedDiff: body,
+            truncated: false,
+            source: "git",
+          },
+        });
+      },
+    });
+
+    // Let the attempt write files, then fire wall-clock abort mid-flight.
+    await new Promise((r) => setTimeout(r, 30));
+    controller.abort("Exceeded task timeout (90000 ms)");
+
+    const result = await resultPromise;
+    hungResolve?.();
+
+    expect(result.attemptsRun).toBe(1);
+    expect(result.candidates[0]?.passed).toBe(true);
+    expect(result.promoted).toBe(true);
+    expect(result.winnerIndex).toBe(0);
+    expect(readFileSync(join(root, "src/circuit.ts"), "utf8")).toBe(
+      "export const ready = true;\n",
+    );
+  });
+
+  it("does not promote on timeout when the worktree has no edits", async () => {
+    const root = initGitRepo({ "a.ts": "export {};\n" });
+    const controller = new AbortController();
+
+    const runner = new BestOfNWorktreeRunner();
+    const resultPromise = runner.run({
+      targetWorkspace: root,
+      maxAttempts: 1,
+      signal: controller.signal,
+      runAttempt: async ({ signal }) => {
+        await new Promise<void>((resolve) => {
+          if (signal?.aborted) {
+            resolve();
+            return;
+          }
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+      verify: async () =>
+        report({
+          passed: true,
+          diffSummary: {
+            changedFiles: [],
+            unifiedDiff: "",
+            truncated: false,
+            source: "git",
+          },
+        }),
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    controller.abort("timeout");
+    const result = await resultPromise;
+
+    expect(result.candidates[0]?.passed).toBe(false);
+    expect(readFileSync(join(root, "a.ts"), "utf8")).toBe("export {};\n");
+  });
+});

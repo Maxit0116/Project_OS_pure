@@ -933,5 +933,215 @@ describe("createDeepSeekEvalRunner", () => {
     expect(trace.telemetry?.inputTokens).toBe(9);
     expect(trace.error).toMatch(/Exceeded task timeout/i);
   });
+
+  it("V11-2: preserves partial turns/tokens on Best-of-N wall-clock timeout", async () => {
+    const { BestOfNWorktreeRunner } = await import(
+      "../../services/harness/best-of-n-worktree-runner.js"
+    );
+    const bonSpy = vi
+      .spyOn(BestOfNWorktreeRunner.prototype, "run")
+      .mockImplementation(async (opts) => {
+        await opts.runAttempt({
+          attempt: 1,
+          workspaceDir: opts.targetWorkspace,
+          signal: opts.signal,
+        });
+        // Simulate BoN aborting after partial progress (no salvage winner).
+        throw new Error("BestOfNWorktreeRunner aborted");
+      });
+    let loopCalls = 0;
+    const loopSpy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options: AgentToolLoopOptions) => {
+        loopCalls += 1;
+        // First turn produces real telemetry, then hang until abort.
+        if (options.signal) {
+          await new Promise<void>((resolve) => {
+            if (options.signal!.aborted) {
+              resolve();
+              return;
+            }
+            options.signal!.addEventListener("abort", () => resolve(), {
+              once: true,
+            });
+          });
+        }
+        return stubLoopResult(options, {
+          status: "aborted",
+          stopReason: "aborted",
+          error: "Aborted",
+          turns: [
+            {
+              index: 0,
+              assistantText: "working",
+              toolCalls: [],
+              finishReason: "stop",
+            },
+          ],
+          usage: {
+            inputTokens: 120,
+            outputTokens: 40,
+            toolCalls: 1,
+            cacheReadInputTokens: 15,
+          },
+          events: [
+            {
+              kind: "post_edit_verifier",
+              phase: "deterministic",
+              passed: true,
+            },
+          ],
+        });
+      });
+
+    try {
+      const task = getEvalTask("bugfix-typo-constant");
+      const { workspaceDir, dispose } = materializeFixture(
+        task.fixtureId ?? task.id,
+      );
+      disposers.push(dispose);
+      const controller = new AbortController();
+      const runner = createDeepSeekEvalRunner({
+        bestOfN: 2,
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+
+      const runPromise = runner.runTask({
+        task,
+        workspaceDir,
+        signal: controller.signal,
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      controller.abort("Exceeded task timeout (90000 ms)");
+      const trace = await runPromise;
+
+      expect(loopCalls).toBeGreaterThanOrEqual(1);
+      expect(trace.turns).toBeGreaterThan(0);
+      expect(trace.telemetry?.inputTokens).toBeGreaterThan(0);
+      expect(trace.telemetry?.outputTokens).toBeGreaterThan(0);
+      expect(trace.telemetry?.promptCacheHitTokens).toBe(15);
+      expect(trace.telemetry?.verifierMetrics?.checksRun).toBeGreaterThan(0);
+      // Never the emptyTimeoutTrace zeros.
+      expect(trace.turns).not.toBe(0);
+      expect(trace.telemetry?.inputTokens).not.toBe(0);
+    } finally {
+      bonSpy.mockRestore();
+      loopSpy.mockRestore();
+    }
+  });
+
+  it("V11-2: timeout-salvage promotion clears timedOut when BoN winner is green", async () => {
+    const { BestOfNWorktreeRunner } = await import(
+      "../../services/harness/best-of-n-worktree-runner.js"
+    );
+    const bonSpy = vi
+      .spyOn(BestOfNWorktreeRunner.prototype, "run")
+      .mockImplementation(async (opts) => {
+        await opts.runAttempt({
+          attempt: 1,
+          workspaceDir: opts.targetWorkspace,
+          signal: opts.signal,
+        });
+        // Salvage path: worktree already passed official tests + tsc.
+        return {
+          winnerIndex: 0,
+          attemptsRun: 1,
+          escalated: false,
+          promoted: true,
+          candidates: [
+            {
+              attempt: 1,
+              passed: true,
+              tscClean: true,
+              score: 1210,
+              durationMs: 80,
+              summary: "PASSED files=1 (timeout salvage)",
+            },
+          ],
+        };
+      });
+    const loopSpy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options: AgentToolLoopOptions) => {
+        // Produce progress first, then notice the wall-clock abort.
+        if (options.signal && !options.signal.aborted) {
+          await new Promise<void>((resolve) => {
+            options.signal!.addEventListener("abort", () => resolve(), {
+              once: true,
+            });
+            // If abort never comes, don't hang the suite.
+            setTimeout(resolve, 200);
+          });
+        }
+        return stubLoopResult(options, {
+          status: "budget_exhausted",
+          stopReason: "wall_clock",
+          error: "Exceeded wall clock",
+          turns: [
+            {
+              turn: 1,
+              startedAt: new Date().toISOString(),
+              completedAt: new Date().toISOString(),
+              latencyMs: 1,
+              assistantOutput: "fixed then hung on ad-hoc test",
+              finishReason: "stop",
+              toolCalls: [],
+              fileDiffs: [],
+              verifications: [],
+            },
+          ],
+          usage: {
+            inputTokens: 200,
+            outputTokens: 50,
+            toolCalls: 3,
+          },
+          fileDiffs: [
+            {
+              path: "src/circuit.ts",
+              diff: "--- a/src/circuit.ts\n+++ b/src/circuit.ts\n+ok\n",
+            },
+          ],
+        });
+      });
+
+    try {
+      const task = getEvalTask("bugfix-typo-constant");
+      const { workspaceDir, dispose } = materializeFixture(
+        task.fixtureId ?? task.id,
+      );
+      disposers.push(dispose);
+      const controller = new AbortController();
+      const runner = createDeepSeekEvalRunner({
+        bestOfN: 2,
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+      const runPromise = runner.runTask({
+        task,
+        workspaceDir,
+        signal: controller.signal,
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      controller.abort("Exceeded task timeout");
+      const trace = await runPromise;
+
+      expect(trace.bestOfN?.winnerPassed).toBe(true);
+      expect(trace.timedOut).toBeUndefined();
+      expect(trace.error).toBeUndefined();
+      expect(trace.turns).toBeGreaterThan(0);
+      expect(trace.telemetry?.inputTokens).toBe(200);
+      expect(trace.notes).toMatch(/timeout-salvage=promoted-green-worktree/);
+    } finally {
+      bonSpy.mockRestore();
+      loopSpy.mockRestore();
+    }
+  });
 });
 
