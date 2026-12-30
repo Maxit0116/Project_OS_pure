@@ -43,9 +43,10 @@ describe('radialGeometry', () => {
     expect(path.length).toBeGreaterThan(40)
   })
 
-  it('classifies polar hit zones by radius', () => {
+  it('classifies polar hit zones by radius with no hub→ring dead band', () => {
     expect(hitZoneForRadius(STAGE_RADIAL_R_CENTER - 1)).toBe('center')
-    expect(hitZoneForRadius(STAGE_RADIAL_R_CENTER + 1)).toBe('ring1')
+    // Seam just outside the hub counts as ring1 (continuous hover into sectors).
+    expect(hitZoneForRadius(STAGE_RADIAL_R_CENTER + 0.5)).toBe('ring1')
     expect(hitZoneForRadius(STAGE_RADIAL_R_PRIMARY_OUTER - 1)).toBe('ring1')
     expect(hitZoneForRadius(STAGE_RADIAL_R_PRIMARY_OUTER + 1)).toBe('ring2')
     expect(hitZoneForRadius(STAGE_RADIAL_R_SECONDARY_OUTER + 1)).toBe('outside')

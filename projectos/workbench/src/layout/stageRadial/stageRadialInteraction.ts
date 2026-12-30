@@ -6,15 +6,19 @@
 
 import {
   anchorRatiosFromPoint,
+  clampExpandedDialCenter,
   clampHubPoint,
   type AnchorRatios,
   type Point,
   type ViewportSize,
 } from './radialGeometry'
 
-/** Local collapse grace — do not share with ComposerStageDock timing. */
-export const STAGE_RADIAL_COLLAPSE_DELAY_MS = 320
-export const STAGE_RADIAL_DRAG_THRESHOLD_PX = 4
+/** Leave-dial grace — long enough to cross hub→ring / sector gaps without flicker. */
+export const STAGE_RADIAL_COLLAPSE_DELAY_MS = 480
+/** Pointer travel before a press becomes a drag (avoids click/hover fights). */
+export const STAGE_RADIAL_DRAG_THRESHOLD_PX = 6
+/** Ignore hover-expand briefly after a drag so the pill does not instantly re-open. */
+export const STAGE_RADIAL_POST_DRAG_SUPPRESS_MS = 280
 
 export type StageRadialUiPhase = 'collapsed' | 'expanded' | 'dragging'
 
@@ -23,6 +27,8 @@ export interface StageRadialUiState {
   hubPoint: Point
   /** True while a collapse timer is conceptually armed (leave-dial grace). */
   collapseArmed: boolean
+  /** Epoch-ms until which expand-from-hover should be ignored (post-drag). */
+  suppressExpandUntil: number
 }
 
 export function createStageRadialUiState(hubPoint: Point): StageRadialUiState {
@@ -30,12 +36,17 @@ export function createStageRadialUiState(hubPoint: Point): StageRadialUiState {
     phase: 'collapsed',
     hubPoint,
     collapseArmed: false,
+    suppressExpandUntil: 0,
   }
 }
 
 /** Hover / focus on the collapsed pill expands the sector ring. */
-export function expandFromCollapsed(state: StageRadialUiState): StageRadialUiState {
+export function expandFromCollapsed(
+  state: StageRadialUiState,
+  nowMs = 0,
+): StageRadialUiState {
   if (state.phase === 'dragging') return state
+  if (nowMs > 0 && nowMs < state.suppressExpandUntil) return state
   return { ...state, phase: 'expanded', collapseArmed: false }
 }
 
@@ -132,6 +143,7 @@ export function endDragSession(
   state: StageRadialUiState,
   drag: DragSession,
   viewport: ViewportSize,
+  nowMs = 0,
 ): { state: StageRadialUiState; persisted: AnchorRatios | null } {
   if (!drag.moved) {
     return {
@@ -148,6 +160,7 @@ export function endDragSession(
       ...state,
       phase: 'collapsed',
       collapseArmed: false,
+      suppressExpandUntil: nowMs + STAGE_RADIAL_POST_DRAG_SUPPRESS_MS,
     },
     persisted: ratios,
   }
@@ -155,4 +168,36 @@ export function endDragSession(
 
 export function isCollapsedPillVisible(state: StageRadialUiState): boolean {
   return state.phase === 'collapsed' || state.phase === 'dragging'
+}
+
+/**
+ * Shared visual center for collapsed pill + expanded hub.
+ * Near viewport edges the expanded dial needs more clearance; commit that
+ * clamped center as the hub so expand/collapse stay aligned (no snap-back).
+ */
+export function alignedDialCenter(
+  hubPoint: Point,
+  viewport: ViewportSize,
+  expanded: boolean,
+  outerRadius: number,
+): Point {
+  if (!expanded) return clampHubPoint(hubPoint, viewport)
+  return clampExpandedDialCenter(hubPoint, viewport, outerRadius)
+}
+
+/** True when expand clamp would move the hub (edge proximity). */
+export function expandClampDelta(
+  hubPoint: Point,
+  viewport: ViewportSize,
+  outerRadius: number,
+): Point {
+  const clamped = clampExpandedDialCenter(hubPoint, viewport, outerRadius)
+  return {
+    x: clamped.x - hubPoint.x,
+    y: clamped.y - hubPoint.y,
+  }
+}
+
+export function shouldSuppressExpand(state: StageRadialUiState, nowMs: number): boolean {
+  return state.phase === 'dragging' || nowMs < state.suppressExpandUntil
 }

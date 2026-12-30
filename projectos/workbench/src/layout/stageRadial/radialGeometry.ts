@@ -3,16 +3,24 @@
 export const STAGE_RADIAL_SECTOR_COUNT = 8
 /** Degrees per primary sector before gap. */
 export const STAGE_RADIAL_SECTOR_SPAN_DEG = 360 / STAGE_RADIAL_SECTOR_COUNT
-/** Half-gap carved from each sector edge so arcs don't touch. */
-export const STAGE_RADIAL_GAP_HALF_DEG = 2.25
+/**
+ * Half-gap carved from each sector edge so arcs don't visually fuse.
+ * Kept small — hit-testing fills gaps via nearest-mid + hysteresis so the
+ * pointer never falls into a dead wedge between adjacent sectors.
+ */
+export const STAGE_RADIAL_GAP_HALF_DEG = 1.25
 /** Angular hysteresis (deg) to avoid flicker across sector gaps. */
-export const STAGE_RADIAL_ANGULAR_HYSTERESIS_DEG = 2.5
+export const STAGE_RADIAL_ANGULAR_HYSTERESIS_DEG = 3
 
 export const STAGE_RADIAL_R_CENTER = 52
-export const STAGE_RADIAL_R_PRIMARY_INNER = 64
+/**
+ * Primary ring starts just outside the hub so hub→sector travel has no
+ * hollow dead band (was 64 — a 12px visual/hit gutter).
+ */
+export const STAGE_RADIAL_R_PRIMARY_INNER = 54
 export const STAGE_RADIAL_R_PRIMARY_OUTER = 108
 export const STAGE_RADIAL_R_DASH_TRACK = 118
-export const STAGE_RADIAL_R_SECONDARY_INNER = 124
+export const STAGE_RADIAL_R_SECONDARY_INNER = 118
 export const STAGE_RADIAL_R_SECONDARY_OUTER = 158
 /** Keep expanded dial this far inside the viewport edge. */
 export const STAGE_RADIAL_EDGE_MARGIN = 16
@@ -171,14 +179,17 @@ export function hitZoneForRadius(
   r: number,
   radii: {
     center?: number
+    primaryInner?: number
     primaryOuter?: number
     secondaryOuter?: number
   } = {},
 ): PolarHitZone {
   const center = radii.center ?? STAGE_RADIAL_R_CENTER
+  const primaryInner = radii.primaryInner ?? STAGE_RADIAL_R_PRIMARY_INNER
   const primaryOuter = radii.primaryOuter ?? STAGE_RADIAL_R_PRIMARY_OUTER
   const secondaryOuter = radii.secondaryOuter ?? STAGE_RADIAL_R_SECONDARY_OUTER
-  if (r < center) return 'center'
+  // Treat the hub→ring seam as ring1 so there is no dead radius band.
+  if (r < Math.min(center, primaryInner)) return 'center'
   if (r < primaryOuter) return 'ring1'
   if (r < secondaryOuter) return 'ring2'
   return 'outside'
