@@ -1,0 +1,37 @@
+/**
+ * AG-08 Stuck-loop breaker & hung subprocess watchdog (standalone hooks).
+ *
+ * Import from `projectos/services/agent-tool-loop/watchdog` (or the parent
+ * agent-tool-loop barrel). Wire into tool execution wrappers / shell runners
+ * without coupling to checkpoint, sandbox, or eval packages.
+ */
+
+export {
+  StuckLoopBreaker,
+  createStuckLoopBreaker,
+  fingerprintToolObservation,
+  normalizeText,
+} from "./stuck-loop-breaker.js";
+
+export {
+  startWatchedProcess,
+  runWatchedProcess,
+  fingerprintCommand,
+  listProcessGroupPids,
+  pidAlive,
+} from "./process-watchdog.js";
+
+export type {
+  ToolCallObservation,
+  StuckLoopReason,
+  StuckLoopInterventionKind,
+  StuckLoopDiagnosticReport,
+  StuckLoopIntervention,
+  StuckLoopBreakerOptions,
+  ProcessRunMode,
+  ProcessWatchdogStopReason,
+  ProcessCleanupMode,
+  ProcessWatchdogOptions,
+  ProcessWatchdogResult,
+  ProcessWatchdogHandle,
+} from "./types.js";
