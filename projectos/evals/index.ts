@@ -96,6 +96,7 @@ export {
   classifyTrajectory,
   emptyTrajectoryTaxonomyCounts,
   fixHintFor,
+  isFatalTimeoutOrHang,
   normalizeFailureTaxonomy,
   pickPrimaryBucket,
 } from "./classifier.js";
