@@ -363,8 +363,9 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
   override async extractRequestIntent(
     request: ExtractRequestIntentRequest,
   ): Promise<RequestIntent> {
-    // Runtime executor selection must hit ProjectOSLocalApi validation / file
-    // binding (SH-2). The browser mock draft is only for model-less model paths.
+    // Runtime executor paths (SH-2) and configured-model paths need LocalApi
+    // durable intent + refinement registration. The browser mock draft below
+    // skips that and cannot confirmExecution.
     if (
       request.executorSelection?.kind === "runtime" ||
       (await this.mockHasConfiguredModel(request.projectId))
@@ -439,6 +440,12 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
   ): Promise<PromptRefinement> {
     const intent = this.mockIntents.get(intentId);
     if (!intent) {
+      return super.prepareIntentExecution(projectId, intentId);
+    }
+    // Runtime-backed intents must stay on LocalApi's refinement registry so
+    // confirmExecution can bind the scripted/dev executor. refinePrompt yields
+    // ref_generic_* scenario ids that are not executable here.
+    if (intent.executorSelection?.kind === "runtime") {
       return super.prepareIntentExecution(projectId, intentId);
     }
     return this.refinePrompt({

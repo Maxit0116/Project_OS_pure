@@ -1,0 +1,194 @@
+import {
+  applyExpectedOverlay,
+  materializeFixture,
+} from "./fixtures.js";
+import { gradeTask } from "./grader.js";
+import { buildReport, compareReports } from "./report.js";
+import type {
+  EvalAgentRunner,
+  EvalGradeResult,
+  EvalReport,
+  EvalRunTrace,
+  EvalTaskContext,
+  EvalTaskDefinition,
+  EvalToolCallTrace,
+  ReportComparison,
+} from "./types.js";
+
+export { compareReports } from "./report.js";
+
+function fixtureIdOf(task: EvalTaskDefinition): string {
+  return task.fixtureId ?? task.id;
+}
+
+function expectedIdOf(task: EvalTaskDefinition): string {
+  return task.expectedId ?? task.id;
+}
+
+/**
+ * Fast deterministic runner for CI self-tests of the eval harness.
+ * Applies the task's `expected/` overlay and records a realistic tool trajectory.
+ */
+export function createMockReferenceRunner(options?: {
+  id?: string;
+  /** When true, skip applying expected files (forces grade failures). */
+  sabotage?: boolean;
+  /** Inject consecutive tool failures for taxonomy tests. */
+  injectToolErrorLoop?: boolean;
+  /** Force a timeout flag. */
+  forceTimeout?: boolean;
+  /** Extra durationMs added to the trace. */
+  durationBiasMs?: number;
+}): EvalAgentRunner {
+  const id = options?.id ?? "mock-reference";
+  return {
+    id,
+    async runTask(ctx: EvalTaskContext): Promise<EvalRunTrace> {
+      const started = Date.now();
+      if (options?.forceTimeout) {
+        return {
+          taskId: ctx.task.id,
+          turns: 1,
+          durationMs: Date.now() - started + (options.durationBiasMs ?? 0),
+          toolCalls: [],
+          filesWritten: [],
+          timedOut: true,
+          error: "forced timeout",
+        };
+      }
+
+      const toolCalls: EvalToolCallTrace[] = [];
+      if (options?.injectToolErrorLoop) {
+        toolCalls.push(
+          { name: "read_file", ok: false, error: "ENOENT" },
+          { name: "read_file", ok: false, error: "ENOENT" },
+          { name: "read_file", ok: false, error: "ENOENT" },
+        );
+      }
+
+      // Tool-use tasks expect structured extraction tools in the trajectory.
+      if (ctx.task.category === "tool_use") {
+        toolCalls.push(
+          { name: "read_file", ok: true, path: "input.json" },
+          { name: "write_file", ok: true, path: "output.json" },
+        );
+      } else {
+        toolCalls.push({ name: "read_file", ok: true });
+      }
+
+      let filesWritten: string[] = [];
+      if (!options?.sabotage) {
+        filesWritten = applyExpectedOverlay(ctx.workspaceDir, expectedIdOf(ctx.task));
+        for (const path of filesWritten) {
+          toolCalls.push({ name: "write_file", ok: true, path });
+        }
+      } else {
+        toolCalls.push({ name: "write_file", ok: true, path: "broken.txt" });
+        filesWritten = ["broken.txt"];
+      }
+
+      // Multi-turn: primary prompt + follow-ups.
+      const turns = 1 + (ctx.task.followUps?.length ?? 0);
+
+      // Honor requiredTools that mock may need to claim.
+      for (const required of ctx.task.grading.requiredTools ?? []) {
+        if (!toolCalls.some((c) => c.name === required)) {
+          toolCalls.push({ name: required, ok: true });
+        }
+      }
+
+      return {
+        taskId: ctx.task.id,
+        turns,
+        durationMs: Math.max(1, Date.now() - started + (options?.durationBiasMs ?? 0)),
+        toolCalls,
+        filesWritten,
+        notes: options?.sabotage ? "sabotaged mock run" : "mock-reference applied expected overlay",
+      };
+    },
+  };
+}
+
+export interface RunSuiteResult {
+  report: EvalReport;
+  grades: readonly EvalGradeResult[];
+  traces: readonly EvalRunTrace[];
+}
+
+/**
+ * Run every task with the given agent runner in isolated temp workspaces.
+ */
+export async function runEvalSuite(input: {
+  runner: EvalAgentRunner;
+  tasks: readonly EvalTaskDefinition[];
+  signal?: AbortSignal;
+}): Promise<RunSuiteResult> {
+  const grades: EvalGradeResult[] = [];
+  const traces: EvalRunTrace[] = [];
+
+  for (const task of input.tasks) {
+    if (input.signal?.aborted) {
+      throw new Error("Eval suite aborted");
+    }
+    const { workspaceDir, dispose } = materializeFixture(fixtureIdOf(task));
+    try {
+      const timeoutMs = task.timeoutMs ?? 60_000;
+      const trace = await runWithTimeout(
+        input.runner.runTask({
+          task,
+          workspaceDir,
+          ...(input.signal ? { signal: input.signal } : {}),
+        }),
+        timeoutMs,
+        task.id,
+      );
+      traces.push(trace);
+      grades.push(gradeTask({ task, workspaceDir, trace }));
+    } finally {
+      dispose();
+    }
+  }
+
+  const report = buildReport({
+    runnerId: input.runner.id,
+    tasks: input.tasks,
+    grades,
+  });
+  return { report, grades, traces };
+}
+
+async function runWithTimeout(
+  promise: Promise<EvalRunTrace>,
+  timeoutMs: number,
+  taskId: string,
+): Promise<EvalRunTrace> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<EvalRunTrace>((resolve) => {
+        timer = setTimeout(() => {
+          resolve({
+            taskId,
+            turns: 0,
+            durationMs: timeoutMs,
+            toolCalls: [],
+            filesWritten: [],
+            timedOut: true,
+            error: `Exceeded task timeout (${timeoutMs} ms)`,
+          });
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Convenience: compare two suite reports with gate semantics. */
+export function gateCandidateAgainstBaseline(
+  baseline: EvalReport,
+  candidate: EvalReport,
+): ReportComparison {
+  return compareReports(baseline, candidate);
+}

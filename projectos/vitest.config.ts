@@ -12,6 +12,9 @@ export default defineConfig({
       '**/.{idea,git,cache,output,temp}/**',
       '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,tsup,build,eslint,prettier}.config.*',
       '**/e2e/**',
+      // Mini-repo fixtures/oracles for Agent Eval — never collect as Vitest suites.
+      '**/evals/tasks/fixtures/**',
+      '**/evals/tasks/expected/**',
     ],
   },
   resolve: {

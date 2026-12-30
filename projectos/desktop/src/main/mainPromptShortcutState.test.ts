@@ -4,6 +4,7 @@ vi.mock("electron", () => ({
   ipcMain: {
     on: vi.fn(),
   },
+  BrowserWindow: vi.fn(),
 }));
 
 import {
