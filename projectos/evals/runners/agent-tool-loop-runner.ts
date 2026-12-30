@@ -258,6 +258,13 @@ export function createAgentToolLoopEvalRunner(
             ],
             sandboxApprovalResolved: true,
             policyAskResolved: true,
+            // V8-2: independent post-edit DiffVerifier (tsc + tests, 1–2 repairs).
+            postEditVerifier: {
+              enabled: true,
+              maxRepairRounds: 2,
+              typecheck: true,
+              runTests: true,
+            },
             budget: {
               // Fresh per-prompt allocation so follow-ups are not starved.
               maxTurns: ctx.task.grading.maxTurns ?? 12,

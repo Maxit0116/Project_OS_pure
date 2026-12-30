@@ -289,6 +289,15 @@ export function createDeepSeekEvalRunner(
             ],
             sandboxApprovalResolved: true,
             policyAskResolved: true,
+            // V8-2: independent post-edit DiffVerifier (tsc + tests, 1–2 repairs).
+            // Catches confirmation-bias misses (e.g. node --test green but
+            // tsc exactOptionalPropertyTypes / barrel re-export failures).
+            postEditVerifier: {
+              enabled: true,
+              maxRepairRounds: 2,
+              typecheck: true,
+              runTests: true,
+            },
             budget: {
               // Fresh per-prompt step allocation for multi-turn follow-ups.
               maxTurns:

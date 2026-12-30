@@ -1,0 +1,555 @@
+/**
+ * Deterministic Verification Gate (`runWorkspaceVerification`).
+ *
+ * Fast, bounded post-edit checks:
+ * - git diff / changed-file summary (workspace file-diff fallback)
+ * - automatic `tsc --noEmit` when tsconfig.json exists (offline local tsc only)
+ * - targeted/project tests when configured or auto-detected
+ *
+ * Zero LLM cost. Strict timeouts. Never falls back to `npx` (hang risk).
+ */
+
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  hasWorkspaceTsconfig,
+  parseTscDiagnostics,
+  parseVitestDiagnostics,
+} from "../tools/diagnostics.js";
+import { listChangedFilesFromGit } from "../tools/select-impacted-tests.js";
+import type {
+  DiffSummary,
+  RunWorkspaceVerificationOptions,
+  VerificationCommandRunner,
+  VerificationReport,
+  VerificationTestFailure,
+  VerificationTypecheckError,
+} from "./types.js";
+
+export const DEFAULT_VERIFICATION_TIMEOUT_MS = 15_000;
+export const DEFAULT_MAX_DIFF_CHARS = 48_000;
+
+function truncate(text: string, maxChars: number): {
+  text: string;
+  truncated: boolean;
+} {
+  if (text.length <= maxChars) return { text, truncated: false };
+  return {
+    text: `${text.slice(0, maxChars)}\n…[truncated]`,
+    truncated: true,
+  };
+}
+
+function isGitRepo(workspaceRoot: string): boolean {
+  try {
+    const out = execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 5_000,
+    });
+    return out.trim() === "true";
+  } catch {
+    return false;
+  }
+}
+
+function collectGitUnifiedDiff(
+  workspaceRoot: string,
+  maxChars: number,
+): { unifiedDiff: string; truncated: boolean } {
+  const chunks: string[] = [];
+  try {
+    const unstaged = execFileSync("git", ["diff", "--no-ext-diff"], {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 15_000,
+      maxBuffer: maxChars + 8_192,
+    });
+    if (unstaged.trim()) chunks.push(unstaged);
+  } catch {
+    // ignore — empty / binary / too large
+  }
+  try {
+    const staged = execFileSync(
+      "git",
+      ["diff", "--cached", "--no-ext-diff"],
+      {
+        cwd: workspaceRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 15_000,
+        maxBuffer: maxChars + 8_192,
+      },
+    );
+    if (staged.trim()) chunks.push(staged);
+  } catch {
+    // ignore
+  }
+  // Untracked files: show as /dev/null → file additions when small enough.
+  try {
+    const untracked = execFileSync(
+      "git",
+      ["ls-files", "--others", "--exclude-standard"],
+      {
+        cwd: workspaceRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 10_000,
+      },
+    );
+    for (const rel of untracked.split("\n").map((l) => l.trim()).filter(Boolean)) {
+      try {
+        const body = readFileSync(join(workspaceRoot, rel), "utf8");
+        if (body.length > 32_000) {
+          chunks.push(`--- /dev/null\n+++ b/${rel}\n@@ (untracked, omitted large file) @@\n`);
+          continue;
+        }
+        const lines = body.split("\n");
+        const numbered = lines.map((line) => `+${line}`).join("\n");
+        chunks.push(
+          `--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,${lines.length} @@\n${numbered}\n`,
+        );
+      } catch {
+        chunks.push(`--- /dev/null\n+++ b/${rel}\n@@ (untracked, unreadable) @@\n`);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const truncated = truncate(chunks.join("\n"), maxChars);
+  return { unifiedDiff: truncated.text, truncated: truncated.truncated };
+}
+
+export function collectDiffSummary(input: {
+  workspaceRoot: string;
+  fallbackDiffs?: readonly { path: string; diff: string }[];
+  maxDiffChars?: number;
+}): DiffSummary {
+  const maxChars = input.maxDiffChars ?? DEFAULT_MAX_DIFF_CHARS;
+  if (isGitRepo(input.workspaceRoot)) {
+    let changedFiles: string[] = [];
+    try {
+      changedFiles = listChangedFilesFromGit(input.workspaceRoot);
+    } catch {
+      changedFiles = [];
+    }
+    const { unifiedDiff, truncated } = collectGitUnifiedDiff(
+      input.workspaceRoot,
+      maxChars,
+    );
+    return {
+      changedFiles,
+      unifiedDiff,
+      truncated,
+      source: "git",
+    };
+  }
+
+  const fallback = input.fallbackDiffs ?? [];
+  const changedFiles = [
+    ...new Set(fallback.map((d) => d.path.replace(/\\/g, "/"))),
+  ].sort();
+  const joined = fallback
+    .map((d) => {
+      const header = d.diff.includes("---")
+        ? d.diff
+        : `--- a/${d.path}\n+++ b/${d.path}\n${d.diff}`;
+      return header;
+    })
+    .join("\n");
+  const { text, truncated } = truncate(joined, maxChars);
+  return {
+    changedFiles,
+    unifiedDiff: text,
+    truncated,
+    source: "workspace_fallback",
+  };
+}
+
+function resolveLocalTsc(workspaceRoot: string): {
+  command: string;
+  prefixArgs: string[];
+} | null {
+  const candidates = [
+    join(workspaceRoot, "node_modules", "typescript", "bin", "tsc"),
+    join(workspaceRoot, "..", "node_modules", "typescript", "bin", "tsc"),
+    // Project OS monorepo: workspace fixtures often sit under evals/tasks/…
+    // while typescript is installed at projectos/node_modules.
+    join(workspaceRoot, "..", "..", "..", "node_modules", "typescript", "bin", "tsc"),
+    join(workspaceRoot, "..", "..", "..", "..", "node_modules", "typescript", "bin", "tsc"),
+  ];
+  for (const localTsc of candidates) {
+    if (existsSync(localTsc)) {
+      return { command: process.execPath, prefixArgs: [localTsc] };
+    }
+  }
+  return null;
+}
+
+function resolveTsconfigArg(workspaceRoot: string): string {
+  if (existsSync(join(workspaceRoot, "tsconfig.json"))) return "tsconfig.json";
+  if (existsSync(join(workspaceRoot, "tsconfig.build.json"))) {
+    return "tsconfig.build.json";
+  }
+  return ".";
+}
+
+export function autoDetectTestCommand(
+  workspaceRoot: string,
+): string[] | null {
+  if (existsSync(join(workspaceRoot, "test.ts"))) {
+    return [
+      process.execPath,
+      "--experimental-strip-types",
+      "--test",
+      "test.ts",
+    ];
+  }
+  if (existsSync(join(workspaceRoot, "test.mjs"))) {
+    return [process.execPath, "--test", "test.mjs"];
+  }
+  if (existsSync(join(workspaceRoot, "test.js"))) {
+    return [process.execPath, "--test", "test.js"];
+  }
+
+  const pkgPath = join(workspaceRoot, "package.json");
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+        scripts?: Record<string, string>;
+      };
+      const testScript = pkg.scripts?.test?.trim();
+      if (testScript) {
+        // Prefer direct node --test / vitest forms; avoid npm (network hooks).
+        if (/\bnode\b/.test(testScript) && /--test\b/.test(testScript)) {
+          return ["bash", "-lc", testScript];
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const localVitest = join(workspaceRoot, "node_modules", "vitest", "vitest.mjs");
+  if (existsSync(localVitest)) {
+    return [process.execPath, localVitest, "run", "--reporter=verbose"];
+  }
+  return null;
+}
+
+export const defaultVerificationCommandRunner: VerificationCommandRunner =
+  async ({ workspaceRoot, command, args, timeoutMs, signal }) => {
+    const started = Date.now();
+    return await new Promise((resolve) => {
+      const child = spawn(command, [...args], {
+        cwd: workspaceRoot,
+        env: { ...process.env, CI: "1", NO_COLOR: "1" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      let timedOut = false;
+
+      const finish = (exitCode: number | null) => {
+        if (settled) return;
+        settled = true;
+        resolve({
+          exitCode,
+          stdout,
+          stderr,
+          durationMs: Date.now() - started,
+          ...(timedOut ? { timedOut: true } : {}),
+        });
+      };
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        finish(null);
+      }, timeoutMs);
+
+      const onAbort = () => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        finish(null);
+      };
+      if (signal) {
+        if (signal.aborted) onAbort();
+        else signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      child.stdout?.on("data", (chunk: Buffer | string) => {
+        stdout += String(chunk);
+        if (stdout.length > 200_000) stdout = stdout.slice(0, 200_000);
+      });
+      child.stderr?.on("data", (chunk: Buffer | string) => {
+        stderr += String(chunk);
+        if (stderr.length > 200_000) stderr = stderr.slice(0, 200_000);
+      });
+      child.on("error", () => {
+        clearTimeout(timer);
+        finish(1);
+      });
+      child.on("close", (code) => {
+        clearTimeout(timer);
+        finish(code);
+      });
+    });
+  };
+
+function toTypecheckErrors(
+  output: string,
+  workspaceRoot: string,
+): VerificationTypecheckError[] {
+  return parseTscDiagnostics(output, workspaceRoot)
+    .filter((d) => d.severity === "error")
+    .map((d) => ({
+      path: d.path,
+      line: d.line,
+      column: d.column,
+      ...(d.code ? { code: d.code } : {}),
+      message: d.message,
+      severity: d.severity,
+    }));
+}
+
+function toTestFailures(
+  output: string,
+  workspaceRoot: string,
+): VerificationTestFailure[] {
+  const fromVitest = parseVitestDiagnostics(output, workspaceRoot)
+    .filter((d) => d.severity === "error")
+    .map((d) => ({
+      path: d.path,
+      line: d.line,
+      message: d.message,
+      raw: `${d.path}:${d.line}: ${d.message}`,
+    }));
+  if (fromVitest.length > 0) return fromVitest;
+
+  // node:test failure heuristics
+  const failures: VerificationTestFailure[] = [];
+  const failBlock =
+    /not ok\s+\d+\s+-\s+(?<name>.+)$/gmu;
+  let match: RegExpExecArray | null;
+  while ((match = failBlock.exec(output)) !== null) {
+    const name = match.groups?.name?.trim();
+    failures.push({
+      ...(name ? { name } : {}),
+      message: name || "test failed",
+      raw: match[0],
+    });
+  }
+  if (failures.length > 0) return failures;
+
+  // Generic: non-zero exit with stderr/stdout snippet
+  const snippet = output.trim().slice(0, 1_500);
+  if (snippet) {
+    return [{ message: "Tests failed", raw: snippet }];
+  }
+  return [{ message: "Tests failed (non-zero exit, empty output)" }];
+}
+
+/**
+ * Run the deterministic verification gate and return a structured report.
+ */
+export async function runWorkspaceVerification(
+  options: RunWorkspaceVerificationOptions,
+): Promise<VerificationReport> {
+  const started = Date.now();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_VERIFICATION_TIMEOUT_MS;
+  const maxDiffChars = options.maxDiffChars ?? DEFAULT_MAX_DIFF_CHARS;
+  const runner = options.runner ?? defaultVerificationCommandRunner;
+  const notes: string[] = [];
+
+  const diffSummary = collectDiffSummary({
+    workspaceRoot: options.workspaceRoot,
+    ...(options.fallbackDiffs ? { fallbackDiffs: options.fallbackDiffs } : {}),
+    maxDiffChars,
+  });
+
+  const typecheckErrors: VerificationTypecheckError[] = [];
+  const testFailures: VerificationTestFailure[] = [];
+  let typecheckSkipped = false;
+  let testsSkipped = false;
+
+  const wantTypecheck = options.typecheck !== false;
+  const hasTsconfig = hasWorkspaceTsconfig(options.workspaceRoot);
+
+  if (wantTypecheck && hasTsconfig) {
+    // Production never falls back to `npx tsc` (hang risk). Injectable test
+    // runners may still receive a synthetic `tsc` argv when no local binary
+    // exists so unit tests can stub compiler output.
+    const tsc =
+      resolveLocalTsc(options.workspaceRoot) ??
+      (options.runner
+        ? { command: "tsc", prefixArgs: [] as string[] }
+        : null);
+    if (!tsc) {
+      typecheckSkipped = true;
+      notes.push(
+        "tsc unavailable locally (refusing npx fallback to avoid hangs); skipped typecheck",
+      );
+    } else {
+      const project = resolveTsconfigArg(options.workspaceRoot);
+      const result = await runner({
+        workspaceRoot: options.workspaceRoot,
+        command: tsc.command,
+        args: [...tsc.prefixArgs, "--noEmit", "--pretty", "false", "-p", project],
+        timeoutMs,
+        ...(options.signal ? { signal: options.signal } : {}),
+      });
+      const combined = [result.stdout, result.stderr].filter(Boolean).join("\n");
+      if (result.timedOut) {
+        notes.push(`tsc timed out after ${timeoutMs}ms`);
+        typecheckErrors.push({
+          path: project,
+          line: 1,
+          column: 1,
+          code: "TIMEOUT",
+          message: `tsc --noEmit timed out after ${timeoutMs}ms`,
+          severity: "error",
+        });
+      } else if ((result.exitCode ?? 1) !== 0) {
+        const parsed = toTypecheckErrors(combined, options.workspaceRoot);
+        if (parsed.length > 0) {
+          typecheckErrors.push(...parsed);
+        } else {
+          typecheckErrors.push({
+            path: project,
+            line: 1,
+            column: 1,
+            message: combined.trim().slice(0, 800) || "tsc --noEmit failed",
+            severity: "error",
+          });
+        }
+      }
+    }
+  } else if (wantTypecheck && !hasTsconfig) {
+    typecheckSkipped = true;
+    notes.push("typecheck skipped: no tsconfig.json in workspace");
+  } else {
+    typecheckSkipped = true;
+  }
+
+  const wantTests = options.runTests !== false;
+  const testArgv =
+    options.testCommand && options.testCommand.length > 0
+      ? [...options.testCommand]
+      : wantTests
+        ? autoDetectTestCommand(options.workspaceRoot)
+        : null;
+
+  if (wantTests && testArgv && testArgv.length > 0) {
+    const [command, ...args] = testArgv;
+    const result = await runner({
+      workspaceRoot: options.workspaceRoot,
+      command: command!,
+      args,
+      timeoutMs,
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    const combined = [result.stdout, result.stderr].filter(Boolean).join("\n");
+    if (result.timedOut) {
+      notes.push(`tests timed out after ${timeoutMs}ms`);
+      testFailures.push({
+        message: `tests timed out after ${timeoutMs}ms`,
+        raw: combined.slice(0, 800),
+      });
+    } else if ((result.exitCode ?? 1) !== 0) {
+      testFailures.push(...toTestFailures(combined, options.workspaceRoot));
+    }
+  } else if (wantTests) {
+    testsSkipped = true;
+    notes.push("tests skipped: no testCommand configured and none auto-detected");
+  } else {
+    testsSkipped = true;
+  }
+
+  const passed = typecheckErrors.length === 0 && testFailures.length === 0;
+
+  return {
+    passed,
+    typecheckErrors,
+    testFailures,
+    diffSummary,
+    durationMs: Date.now() - started,
+    ...(typecheckSkipped ? { typecheckSkipped: true } : {}),
+    ...(testsSkipped ? { testsSkipped: true } : {}),
+    ...(notes.length > 0 ? { notes } : {}),
+  };
+}
+
+/** Compact one-line summary for repair prompts / events. */
+export function formatVerificationReportSummary(
+  report: VerificationReport,
+): string {
+  const parts: string[] = [];
+  parts.push(report.passed ? "PASSED" : "FAILED");
+  parts.push(
+    `files=${report.diffSummary.changedFiles.length}`,
+  );
+  if (report.typecheckErrors.length > 0) {
+    parts.push(`tsc_errors=${report.typecheckErrors.length}`);
+  }
+  if (report.testFailures.length > 0) {
+    parts.push(`test_failures=${report.testFailures.length}`);
+  }
+  if (report.typecheckSkipped) parts.push("tsc=skipped");
+  if (report.testsSkipped) parts.push("tests=skipped");
+  parts.push(`${report.durationMs}ms`);
+  return parts.join(" ");
+}
+
+/** Build a concise repair prompt from a failed VerificationReport. */
+export function buildDeterministicRepairPrompt(
+  report: VerificationReport,
+): string {
+  const lines: string[] = [
+    "Post-edit verification failed. Fix the exact issues below, then stop only after they are resolved.",
+    "",
+    `Changed files: ${report.diffSummary.changedFiles.join(", ") || "(none)"}`,
+  ];
+
+  if (report.typecheckErrors.length > 0) {
+    lines.push("", "Typecheck errors (`tsc --noEmit`):");
+    for (const err of report.typecheckErrors.slice(0, 20)) {
+      const loc = `${err.path}:${err.line}:${err.column}`;
+      const code = err.code ? ` ${err.code}` : "";
+      lines.push(`- ${loc}${code}: ${err.message}`);
+    }
+  }
+
+  if (report.testFailures.length > 0) {
+    lines.push("", "Test failures:");
+    for (const fail of report.testFailures.slice(0, 20)) {
+      const loc = fail.path
+        ? `${fail.path}${fail.line ? `:${fail.line}` : ""}`
+        : fail.name ?? "test";
+      lines.push(`- ${loc}: ${fail.message}`);
+    }
+  }
+
+  if (report.notes && report.notes.length > 0) {
+    lines.push("", "Notes:");
+    for (const note of report.notes) lines.push(`- ${note}`);
+  }
+
+  lines.push(
+    "",
+    "Do not restate the whole task. Apply minimal edits that clear these failures, then re-verify.",
+  );
+  return lines.join("\n");
+}

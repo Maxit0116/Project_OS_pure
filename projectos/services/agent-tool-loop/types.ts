@@ -31,6 +31,12 @@ import type {
   AgentToolLoopCodingDisciplineOptions,
   CodingDisciplineNudgeKind,
 } from "./coding-discipline/types.js";
+import type {
+  AgentToolLoopPostEditVerifierOptions,
+  CleanContextDiffVerifierResult,
+  PostEditVerifierEventPhase,
+  VerificationReport,
+} from "./verifier/types.js";
 import type { AgentToolProfile } from "./tool-profile.js";
 import {
   FULL_BUILTIN_TOOL_NAMES,
@@ -216,6 +222,20 @@ export type AgentToolLoopEvent =
       nudge: CodingDisciplineNudgeKind;
       turn: number;
       timestamp: string;
+    }
+  | {
+      kind: "post_edit_verifier";
+      phase: PostEditVerifierEventPhase;
+      turn: number;
+      repairRound: number;
+      maxRepairRounds: number;
+      timestamp: string;
+      passed?: boolean;
+      verdict?: CleanContextDiffVerifierResult["verdict"];
+      summary?: string;
+      repairInstructions?: string[];
+      report?: VerificationReport;
+      critic?: CleanContextDiffVerifierResult;
     };
 
 export interface AgentToolCallRequest {
@@ -612,6 +632,14 @@ export interface AgentToolLoopOptions {
    * (e.g. host `projectos/node_modules/.bin` for temp eval workspaces).
    */
   extraReadOnlyBinDirs?: readonly string[];
+  /**
+   * V8-2 Git-Native Independent Clean-Context Verifier (`DiffVerifier`).
+   * Opt-in post-edit gate: when the coder attempts to stop after edits,
+   * run deterministic `tsc`/tests (+ optional clean-context critic) and
+   * inject a bounded repair prompt on failure. Off by default; coding
+   * eval runners enable it explicitly.
+   */
+  postEditVerifier?: boolean | AgentToolLoopPostEditVerifierOptions;
 }
 
 export interface AgentToolLoopTurnRecord {
@@ -697,6 +725,9 @@ export type {
   StuckLoopIntervention,
   AgentToolLoopCodingDisciplineOptions,
   CodingDisciplineNudgeKind,
+  AgentToolLoopPostEditVerifierOptions,
+  VerificationReport,
+  CleanContextDiffVerifierResult,
   GitSnapshot,
   RollbackResult,
 };
