@@ -90,9 +90,22 @@ export function prepareCommandWithNodeTestTimeout(
   return command;
 }
 
+export interface RunOsSandboxedCommandInput extends RunSandboxedCommandInput {
+  /**
+   * Per-test timeout to inject into bare `node --test` commands.
+   * Default {@link DEFAULT_NODE_TEST_TIMEOUT_MS} (15000).
+   */
+  nodeTestTimeoutMs?: number;
+}
+
+export interface RunOsSandboxedCommandResult extends RunSandboxedCommandResult {
+  /** Present when the command timed out and hang analysis ran. */
+  hangDiagnostics?: ReturnType<typeof analyzeCommandTimeout>;
+}
+
 function attachHangDiagnostic(
   result: RunSandboxedCommandResult,
-): RunSandboxedCommandResult {
+): RunOsSandboxedCommandResult {
   if (!result.timedOut) return result;
   const stdout = result.stdout ?? "";
   const stderr = result.stderr ?? "";
@@ -120,19 +133,6 @@ function attachHangDiagnostic(
     output,
     hangDiagnostics: report,
   };
-}
-
-export interface RunOsSandboxedCommandInput extends RunSandboxedCommandInput {
-  /**
-   * Per-test timeout to inject into bare `node --test` commands.
-   * Default {@link DEFAULT_NODE_TEST_TIMEOUT_MS} (15000).
-   */
-  nodeTestTimeoutMs?: number;
-}
-
-export interface RunOsSandboxedCommandResult extends RunSandboxedCommandResult {
-  /** Present when the command timed out and hang analysis ran. */
-  hangDiagnostics?: ReturnType<typeof analyzeCommandTimeout>;
 }
 
 /**
