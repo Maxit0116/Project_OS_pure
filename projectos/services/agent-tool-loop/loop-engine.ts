@@ -66,6 +66,11 @@ import {
   shouldInjectExploreToEditNudge,
   shouldInjectPreFinishVerificationNudge,
 } from "./coding-discipline/index.js";
+import {
+  maybeCompactContextMessages,
+  type CompactorMessage,
+  type ContextCompactorConfig,
+} from "../harness/context-compactor.js";
 import type {
   AgentFileDiffRecord,
   AgentLoopMessage,
@@ -112,6 +117,70 @@ function isDurabilityArmed(runtime: DurabilityRuntime): boolean {
     runtime.hooks.commandSandbox.enabled ||
     runtime.hooks.gitSnapshot.enabled
   );
+}
+
+/** Resolve opt-in V10-4 watermark micro-compactor config (off by default). */
+function resolveContextCompactorOption(
+  raw: AgentToolLoopOptions["contextCompactor"],
+): { enabled: boolean; config: ContextCompactorConfig } {
+  if (raw === undefined || raw === false) {
+    return { enabled: false, config: {} };
+  }
+  if (raw === true) {
+    return { enabled: true, config: {} };
+  }
+  return {
+    enabled: raw.enabled !== false,
+    config: {
+      ...(raw.contextWindowTokens !== undefined
+        ? { contextWindowTokens: raw.contextWindowTokens }
+        : {}),
+      ...(raw.highWatermarkRatio !== undefined
+        ? { highWatermarkRatio: raw.highWatermarkRatio }
+        : {}),
+      ...(raw.lowWatermarkRatio !== undefined
+        ? { lowWatermarkRatio: raw.lowWatermarkRatio }
+        : {}),
+      ...(raw.highWatermarkTokens !== undefined
+        ? { highWatermarkTokens: raw.highWatermarkTokens }
+        : {}),
+      ...(raw.lowWatermarkTokens !== undefined
+        ? { lowWatermarkTokens: raw.lowWatermarkTokens }
+        : {}),
+      ...(raw.keepRecentTurns !== undefined
+        ? { keepRecentTurns: raw.keepRecentTurns }
+        : {}),
+      ...(raw.maxToolResultChars !== undefined
+        ? { maxToolResultChars: raw.maxToolResultChars }
+        : {}),
+    },
+  };
+}
+
+function applyMicroCompactorToMessages(
+  messages: AgentLoopMessage[],
+  option: { enabled: boolean; config: ContextCompactorConfig },
+): {
+  messages: AgentLoopMessage[];
+  compacted: boolean;
+  reason: string;
+  tokensBefore: number;
+  tokensAfter: number;
+} {
+  const result = maybeCompactContextMessages({
+    messages: messages as CompactorMessage[],
+    enabled: option.enabled,
+    config: option.config,
+  });
+  return {
+    messages: result.messages as AgentLoopMessage[],
+    compacted: result.compacted,
+    reason: result.compacted
+      ? `V10-4 micro-compactor strategy=${result.strategy} stubs=${result.stubsCreated} prefix=${result.prefixPreservedCount}`
+      : `V10-4 micro-compactor idle (${result.tokensBefore} tokens)`,
+    tokensBefore: result.tokensBefore,
+    tokensAfter: result.tokensAfter,
+  };
 }
 
 export class AgentToolLoopEngine {
@@ -328,6 +397,9 @@ export class AgentToolLoopEngine {
     let compactionState: CompactionSessionState | null = compactionHook
       ? compactionHook.initialState(options.userPrompt)
       : null;
+    const microCompactor = resolveContextCompactorOption(
+      options.contextCompactor,
+    );
 
     let messages: AgentLoopMessage[];
     const priorSession = options.sessionMessages;
@@ -615,6 +687,23 @@ export class AgentToolLoopEngine {
             relatedFiles: [],
           },
         });
+
+        // V10-4: watermark micro-compactor (prefix-preserving; opt-in).
+        if (microCompactor.enabled) {
+          const micro = applyMicroCompactorToMessages(messages, microCompactor);
+          messages = micro.messages;
+          if (micro.compacted) {
+            trajectory.emit({
+              kind: "compaction",
+              compacted: true,
+              reason: micro.reason,
+              turn,
+              timestamp: nowIso(),
+              tokenEstimateBefore: micro.tokensBefore,
+              tokenEstimateAfter: micro.tokensAfter,
+            });
+          }
+        }
 
         const modelResponse = await activeModel.completeTurn({
           turn,
