@@ -44,6 +44,7 @@
     "ensure:codegraph": "node scripts/ensure-codegraph-runtime.mjs",
     "eval:mock": "npx --yes tsx@4.19.2 evals/cli.ts --suite core --out ./eval-output",
     "eval:endurance": "npx --yes tsx@4.19.2 evals/cli.ts --suite endurance --out ./eval-output-endurance",
+    "eval:realworld": "npx --yes tsx@4.19.2 evals/cli.ts --suite realworld --out ./eval-output-realworld",
     "eval:stress": "npx --yes tsx@4.19.2 evals/cli.ts --suite stress --out ./eval-output-stress",
     "eval:all": "npx --yes tsx@4.19.2 evals/cli.ts --suite all --out ./eval-output-all",
     "eval:deepseek": "npx --yes tsx@4.19.2 evals/cli.ts --runner deepseek --suite core --concurrency 2 --out ./eval-output-deepseek",

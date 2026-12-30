@@ -37,6 +37,7 @@ export {
   EVAL_TASKS,
   CORE_EVAL_TASKS,
   ENDURANCE_EVAL_TASKS,
+  REALWORLD_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
@@ -79,7 +80,15 @@ export {
   writeWorkspaceFile,
 } from "./fixtures.js";
 
-export { emptyTaxonomyCounts, gradeTask } from "./grader.js";
+export {
+  FILE_MUTATION_TOOL_EQUIVALENTS,
+  effectiveMaxTurns,
+  emptyTaxonomyCounts,
+  gradeTask,
+  projectosRootDir,
+  trajectoryHasRequiredTool,
+  workspacePath,
+} from "./grader.js";
 
 export {
   TRAJECTORY_FAILURE_PRIORITY,

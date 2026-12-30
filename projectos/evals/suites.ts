@@ -7,11 +7,12 @@ import { EVAL_TASKS } from "./tasks/index.js";
 import type { EvalTaskDefinition } from "./types.js";
 
 /** Named suites selectable from the CLI. */
-export type EvalSuiteId = "core" | "endurance" | "stress" | "all";
+export type EvalSuiteId = "core" | "endurance" | "realworld" | "stress" | "all";
 
 export const EVAL_SUITE_IDS: readonly EvalSuiteId[] = [
   "core",
   "endurance",
+  "realworld",
   "stress",
   "all",
 ] as const;
@@ -35,7 +36,7 @@ export function normalizeSuiteId(raw: string): EvalSuiteId {
  */
 export function taskSuitesOf(
   task: EvalTaskDefinition,
-): readonly ("core" | "endurance")[] {
+): readonly ("core" | "endurance" | "realworld")[] {
   if (task.suites && task.suites.length > 0) return task.suites;
   return ["core"];
 }
