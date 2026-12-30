@@ -144,3 +144,30 @@ export type {
   LlmSummarizer,
   CompactOptions,
 } from "./compaction/index.js";
+
+/** AG-08 stuck-loop breaker & hung subprocess watchdog (standalone hooks). */
+export {
+  StuckLoopBreaker,
+  createStuckLoopBreaker,
+  fingerprintToolObservation,
+  normalizeText,
+  startWatchedProcess,
+  runWatchedProcess,
+  fingerprintCommand,
+  listProcessGroupPids,
+  pidAlive,
+} from "./watchdog/index.js";
+export type {
+  ToolCallObservation,
+  StuckLoopReason,
+  StuckLoopInterventionKind,
+  StuckLoopDiagnosticReport,
+  StuckLoopIntervention,
+  StuckLoopBreakerOptions,
+  ProcessRunMode,
+  ProcessWatchdogStopReason,
+  ProcessCleanupMode,
+  ProcessWatchdogOptions,
+  ProcessWatchdogResult,
+  ProcessWatchdogHandle,
+} from "./watchdog/index.js";
