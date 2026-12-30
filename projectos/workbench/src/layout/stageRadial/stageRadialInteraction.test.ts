@@ -13,6 +13,7 @@ import {
   endDragSession,
   expandClampDelta,
   expandFromCollapsed,
+  hubPointUnchangedOnPhaseToggle,
   isCollapsedPillVisible,
   moveDragSession,
   settleCollapseAfterDelay,
@@ -137,29 +138,48 @@ describe('stageRadialInteraction', () => {
     expect(dragged.state.hubPoint.y).toBeGreaterThan(0)
   })
 
-  it('keeps collapsed pill center aligned with expanded hub (edge clamp commit)', () => {
+  it('never mutates hubPoint on hover expand or leave-collapse (even near edges)', () => {
     const nearTop = { x: 640, y: 56 }
-    const collapsed = alignedDialCenter(nearTop, viewport, false, STAGE_RADIAL_R_SECONDARY_OUTER)
-    const expanded = alignedDialCenter(nearTop, viewport, true, STAGE_RADIAL_R_SECONDARY_OUTER)
-    expect(collapsed.x).toBe(nearTop.x)
-    expect(collapsed.y).toBe(nearTop.y)
-    // Expanded needs more clearance — center moves down, not sideways for top-center.
-    expect(expanded.y).toBeGreaterThan(collapsed.y)
-    expect(expanded.x).toBe(collapsed.x)
+    const nearCorner = { x: 80, y: 40 }
 
-    const delta = expandClampDelta(nearTop, viewport, STAGE_RADIAL_R_SECONDARY_OUTER)
-    expect(delta.y).toBe(expanded.y - nearTop.y)
-    expect(delta.x).toBe(0)
+    for (const point of [nearTop, nearCorner, hub]) {
+      const collapsed = alignedDialCenter(point, viewport, false, STAGE_RADIAL_R_SECONDARY_OUTER)
+      const expanded = alignedDialCenter(point, viewport, true, STAGE_RADIAL_R_SECONDARY_OUTER)
+      expect(hubPointUnchangedOnPhaseToggle(collapsed, expanded)).toBe(true)
+      expect(expanded).toEqual(collapsed)
 
-    // After committing the clamped center as hub, expand/collapse share one origin.
-    const committed = alignedDialCenter(
-      expanded,
+      const delta = expandClampDelta(point, viewport, STAGE_RADIAL_R_SECONDARY_OUTER)
+      expect(delta).toEqual({ x: 0, y: 0 })
+
+      let state = createStageRadialUiState(point)
+      const before = { ...state.hubPoint }
+      state = expandFromCollapsed(state)
+      expect(hubPointUnchangedOnPhaseToggle(before, state.hubPoint)).toBe(true)
+      state = armCollapse(state)
+      state = settleCollapseAfterDelay(state, STAGE_RADIAL_COLLAPSE_DELAY_MS)
+      expect(hubPointUnchangedOnPhaseToggle(before, state.hubPoint)).toBe(true)
+      expect(state.phase).toBe('collapsed')
+    }
+  })
+
+  it('only updates hubPoint when the center hub is dragged past threshold', () => {
+    let state = expandFromCollapsed(createStageRadialUiState(hub))
+    const origin = { ...state.hubPoint }
+    let drag = beginDragSession(hub, 640, 56)
+
+    const underThreshold = moveDragSession(
+      state,
+      drag,
+      640 + STAGE_RADIAL_DRAG_THRESHOLD_PX - 1,
+      56,
       viewport,
-      false,
-      STAGE_RADIAL_R_SECONDARY_OUTER,
     )
-    // Collapsed clamp is looser; hub may sit at the expanded center without jumping back up.
-    expect(committed.x).toBe(expanded.x)
-    expect(committed.y).toBe(expanded.y)
+    expect(underThreshold.state.hubPoint).toEqual(origin)
+    expect(underThreshold.drag.moved).toBe(false)
+
+    const dragged = moveDragSession(underThreshold.state, underThreshold.drag, 720, 140, viewport)
+    expect(dragged.drag.moved).toBe(true)
+    expect(dragged.state.hubPoint).not.toEqual(origin)
+    expect(dragged.state.hubPoint.x).toBeGreaterThan(origin.x)
   })
 })

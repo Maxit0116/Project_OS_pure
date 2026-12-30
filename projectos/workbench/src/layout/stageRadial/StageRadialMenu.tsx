@@ -9,7 +9,6 @@ import {
 import { createPortal } from 'react-dom'
 import {
   AnimatePresence,
-  animate,
   motion,
   useMotionTemplate,
   useMotionValue,
@@ -24,7 +23,6 @@ import { selectDiffReviewAttention } from '../../state/pendingChangesDrawer'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import {
   cartesianToPolar,
-  clampExpandedDialCenter,
   clampHubPoint,
   defaultStageRadialAnchor,
   defaultStageRadialAnchorRatios,
@@ -35,11 +33,13 @@ import {
   pointFromAnchorRatios,
   polarToCartesian,
   secondaryActionAngle,
+  secondarySubArcRange,
   sectorAngleRange,
   sectorMidAngle,
   STAGE_RADIAL_R_DASH_TRACK,
   STAGE_RADIAL_R_PRIMARY_INNER,
   STAGE_RADIAL_R_PRIMARY_OUTER,
+  STAGE_RADIAL_R_SECONDARY_INNER,
   STAGE_RADIAL_R_SECONDARY_OUTER,
   STAGE_RADIAL_SECTOR_COUNT,
   anchorRatiosFromPoint,
@@ -65,7 +65,6 @@ const DIAL_CENTER = DIAL_SIZE / 2
 /** Snappy expand / collapse — low mass, critically damped-ish. */
 const springExpand = { type: 'spring' as const, stiffness: 520, damping: 34, mass: 0.72 }
 const springSoft = { type: 'spring' as const, stiffness: 480, damping: 36, mass: 0.7 }
-const springSettle = { type: 'spring' as const, stiffness: 560, damping: 40, mass: 0.68 }
 
 function readStoredAnchor(): AnchorRatios | null {
   if (typeof window === 'undefined') return null
@@ -253,13 +252,12 @@ export default function StageRadialMenu() {
   useEffect(() => {
     const onResize = () => {
       if (draggingRef.current) return
+      // Resize may reclamp the docked pill — never apply expanded-dial clearance
+      // (that would shift hubPoint on hover near edges and cause leave flicker).
       const next = resolveHubPoint(anchorRatios ?? defaultStageRadialAnchorRatios(viewportSize()))
-      const visual = expandedRef.current
-        ? clampExpandedDialCenter(next, viewportSize(), STAGE_RADIAL_R_SECONDARY_OUTER)
-        : next
-      setHubPoint(visual)
-      posX.set(visual.x)
-      posY.set(visual.y)
+      setHubPoint(next)
+      posX.set(next.x)
+      posY.set(next.y)
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
@@ -278,40 +276,9 @@ export default function StageRadialMenu() {
   }, [expanded, collapseDial])
 
   /**
-   * On expand near edges: spring the shared center to the clamped dial origin and
-   * commit hubPoint so collapse does not snap back (pill ↔ hub stay aligned).
+   * Hit-test / visual center is always the committed hubPoint.
+   * Expand / collapse must never animate or rewrite x/y — only hub drag may.
    */
-  useEffect(() => {
-    if (!expanded || draggingRef.current) return
-    const vp = viewportSize()
-    const clamped = clampExpandedDialCenter(
-      hubPointRef.current,
-      vp,
-      STAGE_RADIAL_R_SECONDARY_OUTER,
-    )
-    const dx = Math.abs(clamped.x - hubPointRef.current.x)
-    const dy = Math.abs(clamped.y - hubPointRef.current.y)
-    if (dx < 0.5 && dy < 0.5) return
-
-    if (reduceMotion) {
-      posX.set(clamped.x)
-      posY.set(clamped.y)
-      setHubPoint(clamped)
-      return
-    }
-
-    const tx = animate(posX, clamped.x, springSettle)
-    const ty = animate(posY, clamped.y, springSettle)
-    setHubPoint(clamped)
-    return () => {
-      tx.stop()
-      ty.stop()
-    }
-    // Only re-run when expansion toggles — not on every hub tick.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional expand-edge settle
-  }, [expanded, posX, posY, reduceMotion])
-
-  /** Hit-test center follows the live motion values (incl. mid-spring / mid-drag). */
   const readVisualCenter = useCallback((): Point => {
     return { x: posX.get(), y: posY.get() }
   }, [posX, posY])
@@ -423,20 +390,31 @@ export default function StageRadialMenu() {
         const sector = hitPrimarySector(thetaDeg, lockedSectorRef.current)
         lockedSectorRef.current = sector
         setHoverSector((prev) => (prev === sector ? prev : sector))
-        setBloomSector((prev) => (prev == null ? prev : null))
+        const count = sectors[sector]?.secondary.length ?? 0
+        // Bloom outer sub-arcs as soon as a multi-subpage primary is hovered.
+        if (count > 1) {
+          setBloomSector((prev) => (prev === sector ? prev : sector))
+        } else {
+          setBloomSector((prev) => (prev == null ? prev : null))
+        }
         setHoverSecondary((prev) => (prev == null ? prev : null))
         return
       }
 
-      // ring2 — bloom secondary for the locked / nearest primary
+      // ring2 — keep parent bloom + hit-test angle-matched secondary sub-arcs
       const sector =
         lockedSectorRef.current ?? hitPrimarySector(thetaDeg, lockedSectorRef.current)
       lockedSectorRef.current = sector
       setHoverSector((prev) => (prev === sector ? prev : sector))
-      setBloomSector((prev) => (prev === sector ? prev : sector))
       const count = sectors[sector]?.secondary.length ?? 0
-      const nextSecondary = hitSecondaryAction(thetaDeg, sector, count)
-      setHoverSecondary((prev) => (prev === nextSecondary ? prev : nextSecondary))
+      if (count > 1) {
+        setBloomSector((prev) => (prev === sector ? prev : sector))
+        const nextSecondary = hitSecondaryAction(thetaDeg, sector, count)
+        setHoverSecondary((prev) => (prev === nextSecondary ? prev : nextSecondary))
+      } else {
+        setBloomSector((prev) => (prev == null ? prev : null))
+        setHoverSecondary((prev) => (prev == null ? prev : null))
+      }
     },
     [clearCollapseTimer, readVisualCenter, sectors],
   )
@@ -721,25 +699,99 @@ export default function StageRadialMenu() {
                           <Icon name={sector.icon} size="md" />
                         </div>
                       </foreignObject>
-                      {bloomed ? (
-                        <foreignObject
-                          x={polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR + 22, mid).x - 48}
-                          y={polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR + 22, mid).y - 12}
-                          width={96}
-                          height={24}
-                          style={{ pointerEvents: 'none', overflow: 'visible' }}
-                        >
-                          <div
-                            className={styles.sectorLabel}
-                            style={{ position: 'relative', transform: 'none' }}
-                          >
-                            {ts(sector.labelKey)}
-                          </div>
-                        </foreignObject>
-                      ) : null}
                     </g>
                   )
                 })}
+
+                {bloomSector != null &&
+                sectors[bloomSector] &&
+                sectors[bloomSector]!.secondary.length > 1
+                  ? sectors[bloomSector]!.secondary.map((action, actionIndex) => {
+                      const count = sectors[bloomSector]!.secondary.length
+                      const range = secondarySubArcRange(bloomSector, actionIndex, count)
+                      if (!range) return null
+                      const path = describeRoundedArcSector(
+                        DIAL_CENTER,
+                        DIAL_CENTER,
+                        STAGE_RADIAL_R_SECONDARY_INNER,
+                        STAGE_RADIAL_R_SECONDARY_OUTER,
+                        range.start,
+                        range.end,
+                        5,
+                      )
+                      const angle = secondaryActionAngle(bloomSector, actionIndex, count)
+                      const iconR =
+                        (STAGE_RADIAL_R_SECONDARY_INNER + STAGE_RADIAL_R_SECONDARY_OUTER) / 2
+                      const iconPos = polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR, angle)
+                      const active = hoverSecondary === actionIndex
+                      const toolAttr =
+                        action.id === 'diagram-graph'
+                          ? 'diagram-graph'
+                          : action.id === 'github-graph'
+                            ? 'github-graph'
+                            : action.id === 'reminder-graph'
+                              ? 'reminder-graph'
+                              : action.id === 'marketplace'
+                                ? 'marketplace'
+                                : action.id === 'browser'
+                                  ? 'browser'
+                                  : undefined
+                      return (
+                        <g key={`${sectors[bloomSector]!.id}-${action.id}-${actionIndex}`}>
+                          <motion.path
+                            d={path}
+                            className={`${styles.secondaryArc}${
+                              active ? ` ${styles.secondaryArcActive}` : ''
+                            }`}
+                            role="menuitem"
+                            tabIndex={-1}
+                            aria-label={ts(action.labelKey)}
+                            data-chat-tool={toolAttr}
+                            data-stage-radial-secondary={action.id}
+                            initial={
+                              reduceMotion
+                                ? { opacity: 0 }
+                                : { opacity: 0, scale: 0.92 }
+                            }
+                            animate={{ opacity: 1, scale: active ? 1.03 : 1 }}
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0 }
+                                : { opacity: 0, scale: 0.94 }
+                            }
+                            transition={softTransition}
+                            style={{ transformOrigin: `${DIAL_CENTER}px ${DIAL_CENTER}px` }}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              commitSecondary(sectors[bloomSector]!, actionIndex)
+                            }}
+                            onPointerEnter={() => {
+                              clearCollapseTimer()
+                              setHoverSecondary((prev) =>
+                                prev === actionIndex ? prev : actionIndex,
+                              )
+                            }}
+                          />
+                          <foreignObject
+                            x={iconPos.x - 12}
+                            y={iconPos.y - 12}
+                            width={24}
+                            height={24}
+                            style={{ pointerEvents: 'none', overflow: 'visible' }}
+                          >
+                            <div
+                              className={`${styles.secondaryArcIcon}${
+                                active ? ` ${styles.secondaryArcIconActive}` : ''
+                              }`}
+                              style={{ margin: 0, position: 'relative' }}
+                            >
+                              <Icon name={action.icon} size="sm" />
+                            </div>
+                          </foreignObject>
+                        </g>
+                      )
+                    })
+                  : null}
               </svg>
 
               <div
@@ -769,78 +821,6 @@ export default function StageRadialMenu() {
                     </motion.div>
                   </AnimatePresence>
                 </div>
-              </div>
-
-              <div className={styles.secondaryLayer}>
-                <AnimatePresence>
-                  {bloomSector != null && sectors[bloomSector]
-                    ? sectors[bloomSector]!.secondary.map((action, actionIndex) => {
-                        const angle = secondaryActionAngle(
-                          bloomSector,
-                          actionIndex,
-                          sectors[bloomSector]!.secondary.length,
-                        )
-                        const pos = polarToCartesian(
-                          DIAL_CENTER,
-                          DIAL_CENTER,
-                          (STAGE_RADIAL_R_PRIMARY_OUTER + STAGE_RADIAL_R_SECONDARY_OUTER) / 2 + 8,
-                          angle,
-                        )
-                        const active = hoverSecondary === actionIndex
-                        const toolAttr =
-                          action.id === 'diagram-graph'
-                            ? 'diagram-graph'
-                            : action.id === 'github-graph'
-                              ? 'github-graph'
-                              : action.id === 'reminder-graph'
-                                ? 'reminder-graph'
-                                : action.id === 'marketplace'
-                                  ? 'marketplace'
-                                  : action.id === 'browser'
-                                    ? 'browser'
-                                    : undefined
-                        return (
-                          <motion.button
-                            key={`${sectors[bloomSector]!.id}-${action.id}-${actionIndex}`}
-                            type="button"
-                            className={`${styles.secondaryPill}${
-                              active ? ` ${styles.secondaryPillActive}` : ''
-                            }`}
-                            style={{ left: pos.x, top: pos.y }}
-                            role="menuitem"
-                            aria-label={ts(action.labelKey)}
-                            data-chat-tool={toolAttr}
-                            data-stage-radial-secondary={action.id}
-                            initial={
-                              reduceMotion
-                                ? { opacity: 0 }
-                                : { opacity: 0, scale: 0.88 }
-                            }
-                            animate={{ opacity: 1, scale: active ? 1.05 : 1 }}
-                            exit={
-                              reduceMotion
-                                ? { opacity: 0 }
-                                : { opacity: 0, scale: 0.92 }
-                            }
-                            transition={softTransition}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              commitSecondary(sectors[bloomSector]!, actionIndex)
-                            }}
-                            onPointerEnter={() => {
-                              clearCollapseTimer()
-                              setHoverSecondary((prev) =>
-                                prev === actionIndex ? prev : actionIndex,
-                              )
-                            }}
-                          >
-                            <Icon name={action.icon} size="md" />
-                            <span>{ts(action.labelKey)}</span>
-                          </motion.button>
-                        )
-                      })
-                    : null}
-                </AnimatePresence>
               </div>
 
               <span className={styles.srOnly}>
