@@ -17,6 +17,9 @@ const PLANNING_TOOL_NAMES = new Set([
 const VERIFIER_TOOL_NAMES = new Set([
   "run_diagnostics",
   "lsp_diagnostics",
+  "lsp_definition",
+  "lsp_references",
+  "lsp_type_info",
   "run_shell",
 ]);
 

@@ -22,6 +22,11 @@ export { runShellTool } from "./run-shell.js";
 export { codegraphQueryTool } from "./codegraph-query.js";
 export { lspDiagnosticsTool } from "./lsp-diagnostics.js";
 export {
+  lspDefinitionTool,
+  lspReferencesTool,
+  lspTypeInfoTool,
+} from "../lsp/index.js";
+export {
   buildMcpBridgeTools,
   executeMcpTool,
   mcpDispatchTool,
