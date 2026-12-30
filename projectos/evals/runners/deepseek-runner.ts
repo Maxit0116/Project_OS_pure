@@ -12,6 +12,12 @@ import { fileURLToPath } from "node:url";
 
 import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
 import {
+  BestOfNWorktreeRunner,
+  formatPriorFailureBriefForPrompt,
+  type BestOfNMode,
+  type PriorFailureBrief,
+} from "../../services/harness/best-of-n-worktree-runner.js";
+import {
   runAgentToolLoop,
   resolveHostProjectOsBinDir,
   type AgentLoopMessage,
@@ -74,6 +80,14 @@ export interface DeepSeekEvalRunnerOptions {
   /** Injected fetch for the default model factory (unit tests). */
   fetchImpl?: typeof fetch;
   allowedPaths?: readonly string[];
+  /**
+   * Conditional Best-of-N worktree escalation (V9-2). Default `1` keeps
+   * existing single-shot runs unchanged. When `>= 2`, each task runs inside
+   * {@link BestOfNWorktreeRunner} (isolated worktrees + DiffVerifier gate).
+   */
+  bestOfN?: 1 | 2 | 3;
+  /** Default `"conditional"` (escalate only on verifier failure). */
+  bestOfNMode?: BestOfNMode;
 }
 
 function fixtureIdOf(ctx: EvalTaskContext): string {
@@ -213,6 +227,10 @@ function isWallClockStop(stopReason: string): boolean {
 
 /**
  * Path A live runner backed by DeepSeek (or any OpenAI-compatible endpoint).
+ *
+ * Optional V9-2 Best-of-N: when `bestOfN >= 2`, each task is wrapped in
+ * {@link BestOfNWorktreeRunner} so failed DiffVerifier attempts escalate into
+ * a fresh clean-slate worktree with only a structured priorFailureBrief.
  */
 export function createDeepSeekEvalRunner(
   options: DeepSeekEvalRunnerOptions = {},
@@ -221,6 +239,8 @@ export function createDeepSeekEvalRunner(
   const resolved = resolveModel(options);
   const maxRunTokens =
     options.maxRunTokens ?? DEFAULT_DEEPSEEK_MAX_RUN_TOKENS;
+  const bestOfN = Math.min(3, Math.max(1, options.bestOfN ?? 1)) as 1 | 2 | 3;
+  const bestOfNMode: BestOfNMode = options.bestOfNMode ?? "conditional";
 
   return {
     id,
@@ -238,9 +258,201 @@ export function createDeepSeekEvalRunner(
         };
       }
 
-      const prompts = [ctx.task.prompt, ...(ctx.task.followUps ?? [])];
-      const allToolCalls: EvalToolCallTrace[] = [];
-      const allFilesWritten = new Set<string>();
+      const runOnce = async (input: {
+        workspaceDir: string;
+        priorFailureBrief?: PriorFailureBrief;
+        attempt: number;
+      }): Promise<{
+        toolCalls: EvalToolCallTrace[];
+        filesWritten: string[];
+        turns: number;
+        timedOut: boolean;
+        error?: string;
+        stopReason?: string;
+        telemetry: EvalRunTelemetry;
+      }> => {
+        const prompts = [ctx.task.prompt, ...(ctx.task.followUps ?? [])];
+        const allToolCalls: EvalToolCallTrace[] = [];
+        const allFilesWritten = new Set<string>();
+        let totalTurns = 0;
+        let timedOut = false;
+        let error: string | undefined;
+        let stopReason: string | undefined;
+        let telemetry: EvalRunTelemetry = {
+          inputTokens: 0,
+          outputTokens: 0,
+          toolCalls: 0,
+        };
+        const events: AgentToolLoopEvent[] = [];
+
+        try {
+          const allowedPaths = resolveAllowedPaths(
+            { ...ctx, workspaceDir: input.workspaceDir },
+            options.allowedPaths,
+          );
+          const policy = {
+            ...writeCapabilityContext({
+              mode: "change",
+              allowedWritePaths: [...allowedPaths],
+            }),
+            allowedReadPaths: [...allowedPaths],
+          };
+
+          let sessionMessages: AgentLoopMessage[] | undefined;
+          for (let i = 0; i < prompts.length; i += 1) {
+            if (ctx.signal?.aborted) {
+              error = error ?? "Aborted";
+              stopReason = stopReason ?? "aborted";
+              break;
+            }
+            let prompt = prompts[i]!;
+            // Inject clean-slate failure brief only on the first prompt of a
+            // retry attempt — never the prior polluted tool trajectory.
+            if (i === 0 && input.priorFailureBrief) {
+              prompt = `${prompt}\n\n${formatPriorFailureBriefForPrompt(input.priorFailureBrief)}`;
+            }
+            const result = await runAgentToolLoop({
+              workspaceRoot: input.workspaceDir,
+              projectId: `eval_${ctx.task.id}`,
+              runId: `eval_${ctx.task.id}_deepseek_a${input.attempt}_${i + 1}`,
+              nodeId: `eval_node_${ctx.task.id}`,
+              userPrompt: prompt,
+              model: resolved.model,
+              policy,
+              // V7-1: default golden 6-primitive surface for coding evals.
+              toolProfile: "golden",
+              // V8-1: host toolchain for offline tsc/npx inside temp eval workspaces.
+              extraReadOnlyBinDirs: hostToolchainBinDirs(),
+              permissionRules: [
+                { effect: "allow", tool: "shell" },
+                { effect: "allow", tool: "grep_workspace" },
+              ],
+              sandboxApprovalResolved: true,
+              policyAskResolved: true,
+              // V8-2: independent post-edit DiffVerifier (tsc + tests, 1–2 repairs).
+              postEditVerifier: {
+                enabled: true,
+                maxRepairRounds: 2,
+                typecheck: true,
+                runTests: true,
+              },
+              budget: {
+                maxTurns:
+                  options.maxTurns ?? ctx.task.grading.maxTurns ?? 12,
+                maxWallClockMs: ctx.task.timeoutMs ?? 120_000,
+                maxTokens: maxRunTokens,
+              },
+              ...(sessionMessages ? { sessionMessages } : {}),
+              ...(ctx.signal ? { signal: ctx.signal } : {}),
+              onEvent: (event) => events.push(event),
+            });
+
+            totalTurns += Math.max(1, result.turns.length);
+            if (result.messages && result.messages.length > 0) {
+              sessionMessages = result.messages;
+            }
+            allToolCalls.push(...mapToolCalls(result));
+            for (const path of collectFilesWritten(
+              result,
+              events,
+              input.workspaceDir,
+              fixtureIdOf(ctx),
+            )) {
+              allFilesWritten.add(path);
+            }
+            const tel = telemetryFromResult(result);
+            telemetry = {
+              inputTokens: (telemetry.inputTokens ?? 0) + (tel.inputTokens ?? 0),
+              outputTokens:
+                (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
+              toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
+            };
+            stopReason = result.stopReason;
+
+            if (result.status === "aborted") {
+              error = redactSecrets(
+                result.error ?? result.stopReason ?? "aborted",
+              );
+              break;
+            }
+            if (result.status === "budget_exhausted") {
+              if (isWallClockStop(result.stopReason)) {
+                timedOut = true;
+                error = redactSecrets(
+                  result.error ?? result.stopReason ?? "budget",
+                );
+                break;
+              }
+              if (isNonFatalEvalStopReason(result.stopReason)) {
+                continue;
+              }
+              error = redactSecrets(
+                result.error ?? result.stopReason ?? "budget",
+              );
+              break;
+            }
+            if (result.status === "failed") {
+              error = redactSecrets(
+                result.error ?? result.stopReason ?? "failed",
+              );
+              break;
+            }
+          }
+        } catch (err) {
+          if (err instanceof MissingApiKeyError) {
+            error = err.message;
+          } else if (
+            ctx.signal?.aborted &&
+            err instanceof Error &&
+            /abort/i.test(err.message)
+          ) {
+            error = error ?? "Aborted";
+            stopReason = stopReason ?? "aborted";
+          } else {
+            error = redactSecrets(
+              err instanceof Error ? err.message : String(err),
+            );
+          }
+        }
+
+        return {
+          toolCalls: allToolCalls,
+          filesWritten: [...allFilesWritten].sort(),
+          turns: Math.max(0, totalTurns || (error ? 0 : prompts.length)),
+          timedOut,
+          ...(error ? { error } : {}),
+          ...(stopReason ? { stopReason } : {}),
+          telemetry,
+        };
+      };
+
+      const modelLabel =
+        options.model?.trim() ||
+        resolveDeepSeekConfig().model ||
+        DEFAULT_DEEPSEEK_MODEL;
+
+      if (bestOfN <= 1) {
+        const once = await runOnce({
+          workspaceDir: ctx.workspaceDir,
+          attempt: 1,
+        });
+        return {
+          taskId: ctx.task.id,
+          turns: once.turns,
+          durationMs: Math.max(1, Date.now() - started),
+          toolCalls: once.toolCalls,
+          filesWritten: once.filesWritten,
+          ...(once.timedOut ? { timedOut: true } : {}),
+          ...(once.error ? { error: once.error } : {}),
+          ...(once.stopReason ? { stopReason: once.stopReason } : {}),
+          telemetry: once.telemetry,
+          notes: `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
+        };
+      }
+
+      // V9-2: conditional (or parallel) Best-of-N worktree escalation.
+      const aggregateToolCalls: EvalToolCallTrace[] = [];
+      const aggregateFiles = new Set<string>();
       let totalTurns = 0;
       let timedOut = false;
       let error: string | undefined;
@@ -250,148 +462,65 @@ export function createDeepSeekEvalRunner(
         outputTokens: 0,
         toolCalls: 0,
       };
-      const events: AgentToolLoopEvent[] = [];
 
-      try {
-        const allowedPaths = resolveAllowedPaths(ctx, options.allowedPaths);
-        const policy = {
-          ...writeCapabilityContext({
-            mode: "change",
-            allowedWritePaths: [...allowedPaths],
-          }),
-          allowedReadPaths: [...allowedPaths],
-        };
-
-        let sessionMessages: AgentLoopMessage[] | undefined;
-        for (let i = 0; i < prompts.length; i += 1) {
-          if (ctx.signal?.aborted) {
-            // Preserve partial trajectory; suite timeout overlay may set timedOut.
-            error = error ?? "Aborted";
-            stopReason = stopReason ?? "aborted";
-            break;
-          }
-          const prompt = prompts[i]!;
-          const result = await runAgentToolLoop({
-            workspaceRoot: ctx.workspaceDir,
-            projectId: `eval_${ctx.task.id}`,
-            runId: `eval_${ctx.task.id}_deepseek_${i + 1}`,
-            nodeId: `eval_node_${ctx.task.id}`,
-            userPrompt: prompt,
-            model: resolved.model,
-            policy,
-            // V7-1: default golden 6-primitive surface for coding evals.
-            toolProfile: "golden",
-            // V8-1: host toolchain for offline tsc/npx inside temp eval workspaces.
-            extraReadOnlyBinDirs: hostToolchainBinDirs(),
-            permissionRules: [
-              { effect: "allow", tool: "shell" },
-              { effect: "allow", tool: "grep_workspace" },
-            ],
-            sandboxApprovalResolved: true,
-            policyAskResolved: true,
-            // V8-2: independent post-edit DiffVerifier (tsc + tests, 1–2 repairs).
-            // Catches confirmation-bias misses (e.g. node --test green but
-            // tsc exactOptionalPropertyTypes / barrel re-export failures).
-            postEditVerifier: {
-              enabled: true,
-              maxRepairRounds: 2,
-              typecheck: true,
-              runTests: true,
-            },
-            budget: {
-              // Fresh per-prompt step allocation for multi-turn follow-ups.
-              maxTurns:
-                options.maxTurns ?? ctx.task.grading.maxTurns ?? 12,
-              maxWallClockMs: ctx.task.timeoutMs ?? 120_000,
-              // Cumulative run budget — decoupled from per-completion max_tokens.
-              maxTokens: maxRunTokens,
-            },
-            ...(sessionMessages ? { sessionMessages } : {}),
-            ...(ctx.signal ? { signal: ctx.signal } : {}),
-            onEvent: (event) => events.push(event),
+      const bon = new BestOfNWorktreeRunner();
+      const bonResult = await bon.run({
+        targetWorkspace: ctx.workspaceDir,
+        maxAttempts: bestOfN,
+        mode: bestOfNMode,
+        ...(ctx.signal ? { signal: ctx.signal } : {}),
+        runAttempt: async ({ attempt, workspaceDir, priorFailureBrief }) => {
+          const once = await runOnce({
+            workspaceDir,
+            attempt,
+            ...(priorFailureBrief ? { priorFailureBrief } : {}),
           });
-
-          totalTurns += Math.max(1, result.turns.length);
-          if (result.messages && result.messages.length > 0) {
-            sessionMessages = result.messages;
-          }
-          allToolCalls.push(...mapToolCalls(result));
-          for (const path of collectFilesWritten(
-            result,
-            events,
-            ctx.workspaceDir,
-            fixtureIdOf(ctx),
-          )) {
-            allFilesWritten.add(path);
-          }
-          const tel = telemetryFromResult(result);
+          aggregateToolCalls.push(...once.toolCalls);
+          for (const f of once.filesWritten) aggregateFiles.add(f);
+          totalTurns += once.turns;
           telemetry = {
-            inputTokens: (telemetry.inputTokens ?? 0) + (tel.inputTokens ?? 0),
+            inputTokens:
+              (telemetry.inputTokens ?? 0) + (once.telemetry.inputTokens ?? 0),
             outputTokens:
-              (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
-            toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
+              (telemetry.outputTokens ?? 0) +
+              (once.telemetry.outputTokens ?? 0),
+            toolCalls:
+              (telemetry.toolCalls ?? 0) + (once.telemetry.toolCalls ?? 0),
           };
-          stopReason = result.stopReason;
+          if (once.timedOut) timedOut = true;
+          // Keep the latest attempt's error/stop — winner promotion is independent.
+          if (once.error) error = once.error;
+          if (once.stopReason) stopReason = once.stopReason;
+        },
+      });
 
-          if (result.status === "aborted") {
-            error = redactSecrets(result.error ?? result.stopReason ?? "aborted");
-            break;
-          }
-          if (result.status === "budget_exhausted") {
-            if (isWallClockStop(result.stopReason)) {
-              timedOut = true;
-              error = redactSecrets(
-                result.error ?? result.stopReason ?? "budget",
-              );
-              break;
-            }
-            // Soft stops: grade the workspace and continue follow-up prompts
-            // with a fresh per-prompt turn allocation.
-            if (isNonFatalEvalStopReason(result.stopReason)) {
-              continue;
-            }
-            error = redactSecrets(result.error ?? result.stopReason ?? "budget");
-            break;
-          }
-          if (result.status === "failed") {
-            error = redactSecrets(
-              result.error ?? result.stopReason ?? "failed",
-            );
-            break;
-          }
-        }
-      } catch (err) {
-        if (err instanceof MissingApiKeyError) {
-          error = err.message;
-        } else if (
-          ctx.signal?.aborted &&
-          err instanceof Error &&
-          /abort/i.test(err.message)
-        ) {
-          error = error ?? "Aborted";
-          stopReason = stopReason ?? "aborted";
-        } else {
-          error = redactSecrets(
-            err instanceof Error ? err.message : String(err),
-          );
-        }
+      const winner = bonResult.candidates[bonResult.winnerIndex];
+      // If the promoted winner verified green, clear soft attempt errors so the
+      // suite grades the promoted workspace rather than a stale failure note.
+      if (winner?.passed) {
+        error = undefined;
+        timedOut = false;
       }
 
       return {
         taskId: ctx.task.id,
-        turns: Math.max(0, totalTurns || (error ? 0 : prompts.length)),
+        turns: totalTurns,
         durationMs: Math.max(1, Date.now() - started),
-        toolCalls: allToolCalls,
-        filesWritten: [...allFilesWritten].sort(),
+        toolCalls: aggregateToolCalls,
+        filesWritten: [...aggregateFiles].sort(),
         ...(timedOut ? { timedOut: true } : {}),
         ...(error ? { error } : {}),
         ...(stopReason ? { stopReason } : {}),
         telemetry,
-        notes: `live DeepSeek / OpenAI-compatible AgentToolLoop (${
-          options.model?.trim() ||
-          resolveDeepSeekConfig().model ||
-          DEFAULT_DEEPSEEK_MODEL
-        })`,
+        notes: [
+          `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
+          `best-of-n=${bestOfN} mode=${bestOfNMode}`,
+          `attempts=${bonResult.attemptsRun} escalated=${bonResult.escalated}`,
+          `winner=${bonResult.winnerIndex} promoted=${bonResult.promoted}`,
+          winner
+            ? `winnerScore=${winner.score} winnerPassed=${winner.passed}`
+            : "winner=none",
+        ].join("; "),
       };
     },
   };

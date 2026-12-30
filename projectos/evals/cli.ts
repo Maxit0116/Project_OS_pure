@@ -87,6 +87,7 @@ function parseArgs(argv: string[]): {
   concurrency: number | null;
   maxTokens: number | null;
   maxRunTokens: number | null;
+  bestOfN: 1 | 2 | 3;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -103,6 +104,7 @@ function parseArgs(argv: string[]): {
   let concurrency: number | null = null;
   let maxTokens: number | null = null;
   let maxRunTokens: number | null = null;
+  let bestOfN: 1 | 2 | 3 = 1;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -151,6 +153,12 @@ function parseArgs(argv: string[]): {
       maxTokens = readInt("--max-tokens", argv[++i]);
     } else if (arg === "--max-run-tokens") {
       maxRunTokens = readInt("--max-run-tokens", argv[++i]);
+    } else if (arg === "--best-of-n") {
+      const n = readInt("--best-of-n", argv[++i]);
+      if (n !== 1 && n !== 2 && n !== 3) {
+        throw new Error("--best-of-n requires 1, 2, or 3");
+      }
+      bestOfN = n;
     } else if (arg === "--compare") {
       compare = true;
       const next = argv[i + 1];
@@ -253,6 +261,7 @@ function parseArgs(argv: string[]): {
     concurrency,
     maxTokens,
     maxRunTokens,
+    bestOfN,
   };
 }
 
@@ -291,6 +300,11 @@ Options:
                          runners (does NOT cap the cumulative run budget)
   --max-run-tokens N     Cumulative input+output token budget for a whole
                          AgentToolLoop run (default 150000 for deepseek)
+  --best-of-n <1|2|3>    V9-2 conditional Best-of-N worktree escalation for
+                         --runner deepseek (default 1 = single-shot / fast).
+                         When >=2, Attempt 1 runs in an isolated worktree;
+                         only on DiffVerifier failure does Attempt 2+ spawn
+                         in a fresh clean-slate worktree with a priorFailureBrief.
   --compare [LIST]       Run multiple runners and write scorecard diffs.
                          LIST is optional comma-separated runner ids;
                          default compare set is mock,tool-loop,claude-code,codex.
@@ -459,6 +473,7 @@ async function main(): Promise<void> {
                 ...(args.maxRunTokens
                   ? { maxRunTokens: args.maxRunTokens }
                   : {}),
+                ...(args.bestOfN > 1 ? { bestOfN: args.bestOfN } : {}),
               },
             }
           : {}),
