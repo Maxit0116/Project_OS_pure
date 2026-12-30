@@ -1,0 +1,165 @@
+import {
+  spawn,
+  type ChildProcessWithoutNullStreams,
+  type SpawnOptions,
+} from "node:child_process";
+
+export type SpawnImpl = (
+  command: string,
+  args: readonly string[],
+  options: SpawnOptions,
+) => ChildProcessWithoutNullStreams;
+
+export interface RunCliProcessInput {
+  command: string;
+  args: readonly string[];
+  cwd: string;
+  signal?: AbortSignal;
+  timeoutMs: number;
+  env?: NodeJS.ProcessEnv;
+  spawnImpl?: SpawnImpl;
+  onStdout?: (chunk: string) => void;
+  onStderr?: (chunk: string) => void;
+  /** Grace period between SIGTERM and SIGKILL. */
+  killGraceMs?: number;
+}
+
+export interface RunCliProcessResult {
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  timedOut: boolean;
+  cancelled: boolean;
+  stdout: string;
+  stderr: string;
+  spawnError?: string;
+}
+
+const DEFAULT_KILL_GRACE_MS = 1_000;
+const STDOUT_CAP = 8 * 1024 * 1024;
+
+/**
+ * Spawn a CLI with an argv array (`shell: false`), stream stdout/stderr, and
+ * enforce AbortSignal + wall-clock timeout with SIGTERM → SIGKILL cleanup.
+ */
+export function runCliProcess(
+  input: RunCliProcessInput,
+): Promise<RunCliProcessResult> {
+  const useProcessGroup = process.platform !== "win32";
+  const spawnImpl = input.spawnImpl ?? (spawn as SpawnImpl);
+  const killGraceMs = input.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
+
+  return new Promise((resolvePromise) => {
+    let settled = false;
+    let timedOut = false;
+    let cancelled = false;
+    let stdout = "";
+    let stderr = "";
+    let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
+    let spawnError: string | undefined;
+
+    const child = spawnImpl(input.command, [...input.args], {
+      cwd: input.cwd,
+      shell: false,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      env: input.env ?? process.env,
+      detached: useProcessGroup,
+    });
+
+    const append = (bucket: "stdout" | "stderr", chunk: Buffer | string): void => {
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (bucket === "stdout") {
+        input.onStdout?.(text);
+        if (stdout.length < STDOUT_CAP) {
+          stdout = (stdout + text).slice(0, STDOUT_CAP);
+        }
+      } else {
+        input.onStderr?.(text);
+        if (stderr.length < STDOUT_CAP) {
+          stderr = (stderr + text).slice(0, STDOUT_CAP);
+        }
+      }
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => append("stdout", chunk));
+    child.stderr?.on("data", (chunk: Buffer) => append("stderr", chunk));
+
+    const stopChild = (signalName: NodeJS.Signals): void => {
+      const pid = child.pid;
+      if (pid === undefined) {
+        try {
+          child.kill(signalName);
+        } catch {
+          // Ignore; finish still settles on close/error.
+        }
+        return;
+      }
+      if (useProcessGroup) {
+        try {
+          process.kill(-pid, signalName);
+          return;
+        } catch (error) {
+          // ESRCH: group already gone (or never existed in mocks) — fall through
+          // to the direct child handle so abort/timeout still settles.
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code !== "ESRCH") {
+            // Fall through to direct kill for other failures too.
+          }
+        }
+      }
+      try {
+        child.kill(signalName);
+      } catch {
+        // Ignore; finish still settles on close/error.
+      }
+    };
+
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      stopChild("SIGTERM");
+      forceKillTimer = setTimeout(() => stopChild("SIGKILL"), killGraceMs);
+    }, input.timeoutMs);
+
+    const onAbort = (): void => {
+      if (settled || cancelled || timedOut) return;
+      cancelled = true;
+      clearTimeout(timeout);
+      stopChild("SIGTERM");
+      forceKillTimer = setTimeout(() => stopChild("SIGKILL"), killGraceMs);
+    };
+
+    if (input.signal) {
+      if (input.signal.aborted) onAbort();
+      else input.signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const finish = (
+      exitCode: number | null,
+      signal: NodeJS.Signals | null,
+    ): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (forceKillTimer) clearTimeout(forceKillTimer);
+      input.signal?.removeEventListener("abort", onAbort);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolvePromise({
+        exitCode,
+        signal,
+        timedOut,
+        cancelled,
+        stdout,
+        stderr,
+        ...(spawnError ? { spawnError } : {}),
+      });
+    };
+
+    child.once("error", (error) => {
+      spawnError = error instanceof Error ? error.message : String(error);
+      finish(null, null);
+    });
+    child.once("close", (code, signal) => finish(code, signal));
+  });
+}
