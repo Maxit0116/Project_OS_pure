@@ -51,19 +51,6 @@ function sha256Hex(bytes: Uint8Array | string): string {
   return `sha256:${createHash("sha256").update(data).digest("hex")}`;
 }
 
-function countOccurrences(haystack: string, needle: string): number {
-  if (!needle) return 0;
-  let count = 0;
-  let from = 0;
-  while (from <= haystack.length) {
-    const idx = haystack.indexOf(needle, from);
-    if (idx < 0) break;
-    count += 1;
-    from = idx + needle.length;
-  }
-  return count;
-}
-
 /** 1-based line numbers where `needle` occurs in `haystack`. */
 export function findOccurrenceLines(haystack: string, needle: string): number[] {
   if (!needle) return [];
