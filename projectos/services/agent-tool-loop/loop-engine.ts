@@ -1,7 +1,14 @@
 import { join } from "node:path";
 
 import type { AgentRunEvent } from "../../contracts/events.js";
-import { createBuiltinTools, createBuiltinToolsWithMcp } from "./builtins.js";
+import {
+  createBuiltinToolsWithMcp,
+  createToolsForProfile,
+} from "./builtins.js";
+import {
+  DEFAULT_AGENT_TOOL_PROFILE,
+  resolveAgentToolProfile,
+} from "./tool-profile.js";
 import {
   appendRepoMapToSystemPrompt,
   appendTurnToCompactionState,
@@ -134,6 +141,10 @@ export class AgentToolLoopEngine {
     let repoMapIncluded = false;
 
     const includeBuiltins = options.includeBuiltins !== false;
+    const toolProfile = resolveAgentToolProfile(
+      options.toolProfile ??
+        (includeBuiltins ? DEFAULT_AGENT_TOOL_PROFILE : "full"),
+    );
     const codingDiscipline = resolveCodingDiscipline({
       includeBuiltins,
       ...(options.codingDiscipline !== undefined
@@ -144,8 +155,8 @@ export class AgentToolLoopEngine {
     let pendingDisciplineHint: string | null = null;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
-        ? await createBuiltinToolsWithMcp(options.mcpBridge)
-        : createBuiltinTools()
+        ? await createBuiltinToolsWithMcp(options.mcpBridge, toolProfile)
+        : createToolsForProfile(toolProfile)
       : [];
 
     const hookTools: AgentToolDefinition[] = [];
@@ -189,6 +200,7 @@ export class AgentToolLoopEngine {
           ...(options.policyAskResolved !== undefined
             ? { policyAskResolved: options.policyAskResolved }
             : {}),
+          toolProfile,
         },
         config: {
           ...delegationConfig,
@@ -264,7 +276,14 @@ export class AgentToolLoopEngine {
     }
 
     let effectiveSystemPrompt = systemPrompt;
-    if (hooks.repoMap.enabled && hooks.repoMap.injectOnFirstTurn !== false) {
+    const continuingSession = Boolean(
+      options.sessionMessages && options.sessionMessages.length > 0,
+    );
+    if (
+      !continuingSession &&
+      hooks.repoMap.enabled &&
+      hooks.repoMap.injectOnFirstTurn !== false
+    ) {
       const repoMap = buildInjectedRepoMap({
         workspaceRoot: options.workspaceRoot,
         config: hooks.repoMap,
@@ -292,10 +311,30 @@ export class AgentToolLoopEngine {
       ? compactionHook.initialState(options.userPrompt)
       : null;
 
-    let messages: AgentLoopMessage[] = [
-      { role: "system", content: effectiveSystemPrompt },
-      { role: "user", content: options.userPrompt },
-    ];
+    let messages: AgentLoopMessage[];
+    const priorSession = options.sessionMessages;
+    if (priorSession && priorSession.length > 0) {
+      // Multi-turn continuity: reuse prior transcript and append the follow-up.
+      messages = priorSession.map((message) => ({ ...message }));
+      const hasSystem = messages.some((message) => message.role === "system");
+      if (!hasSystem) {
+        messages.unshift({ role: "system", content: effectiveSystemPrompt });
+      } else if (hooks.repoMap.enabled && hooks.repoMap.injectOnFirstTurn !== false) {
+        // Keep the prior system message byte-stable for prompt-cache; repo map
+        // was already injected on the first prompt of the session.
+      }
+      const last = messages[messages.length - 1];
+      const alreadyHasPrompt =
+        last?.role === "user" && last.content === options.userPrompt;
+      if (!alreadyHasPrompt) {
+        messages.push({ role: "user", content: options.userPrompt });
+      }
+    } else {
+      messages = [
+        { role: "system", content: effectiveSystemPrompt },
+        { role: "user", content: options.userPrompt },
+      ];
+    }
 
     // Resume: rehydrate prior turns without re-running completed side effects.
     const hydration = tryHydrateFromCheckpoint(durability, options);
@@ -1137,6 +1176,8 @@ export class AgentToolLoopEngine {
       ...(isDurabilityArmed(durability) ? { durability: durabilityMeta } : {}),
       ...(budgetTotals ? { estimatedCostUsd: budgetTotals.costUsd } : {}),
       ...(tieringMetrics ? { tiering: tieringMetrics } : {}),
+      messages: [...messages],
+      toolProfile,
     });
   }
 

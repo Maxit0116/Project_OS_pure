@@ -11,6 +11,7 @@ import { readdirSync } from "node:fs";
 import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
 import {
   runAgentToolLoop,
+  type AgentLoopMessage,
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
   type AgentToolLoopResult,
@@ -118,13 +119,22 @@ function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
           : {}),
         ...(pathArg ? { path: pathArg } : {}),
       });
-      // Compatibility alias for graders that require write_file.
-      if (call.toolName === "edit_patch" && call.ok && call.isError !== true) {
-        out.push({
-          name: "write_file",
-          ok: true,
-          ...(pathArg ? { path: pathArg } : {}),
-        });
+      // Outcome-first compatibility: any file-mutation tool satisfies write_file
+      // (covers golden edit_file/write_file plus legacy edit_patch / apply_patch).
+      if (
+        /^(edit_patch|edit_file|edit_file_patch|apply_patch|apply_multi_file_patch|write_file)$/i.test(
+          call.toolName,
+        ) &&
+        call.ok &&
+        call.isError !== true
+      ) {
+        if (call.toolName !== "write_file") {
+          out.push({
+            name: "write_file",
+            ok: true,
+            ...(pathArg ? { path: pathArg } : {}),
+          });
+        }
       }
     }
   }
@@ -147,7 +157,12 @@ function collectFilesWritten(
   const fromDiffs = result.fileDiffs.map((d) => d.path);
   const fromEvents: string[] = [];
   for (const event of events) {
-    if (event.kind === "tool_call" && event.toolName === "edit_patch") {
+    if (
+      event.kind === "tool_call" &&
+      /^(edit_patch|edit_file|edit_file_patch|apply_patch|apply_multi_file_patch|write_file)$/i.test(
+        event.toolName,
+      )
+    ) {
       const path = extractPathFromEditPatchArgs(event);
       if (path) fromEvents.push(path);
     }
@@ -202,6 +217,7 @@ export function createAgentToolLoopEvalRunner(
           allowedReadPaths: [...allowedPaths],
         };
 
+        let sessionMessages: AgentLoopMessage[] | undefined;
         for (let i = 0; i < prompts.length; i += 1) {
           if (ctx.signal?.aborted) {
             error = error ?? "Aborted";
@@ -217,6 +233,8 @@ export function createAgentToolLoopEvalRunner(
             userPrompt: prompt,
             model,
             policy,
+            // V7-1: default golden 6-primitive surface for coding evals.
+            toolProfile: "golden",
             permissionRules: [
               { effect: "allow", tool: "shell" },
               { effect: "allow", tool: "grep_workspace" },
@@ -228,11 +246,16 @@ export function createAgentToolLoopEvalRunner(
               maxTurns: ctx.task.grading.maxTurns ?? 12,
               maxWallClockMs: ctx.task.timeoutMs ?? 60_000,
             },
+            ...(sessionMessages ? { sessionMessages } : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             onEvent: (event) => events.push(event),
           });
 
           totalTurns += Math.max(1, result.turns.length);
+          // Preserve conversation across multi-turn follow-ups.
+          if (result.messages && result.messages.length > 0) {
+            sessionMessages = result.messages;
+          }
           allToolCalls.push(...mapToolCalls(result));
           for (const path of collectFilesWritten(
             result,

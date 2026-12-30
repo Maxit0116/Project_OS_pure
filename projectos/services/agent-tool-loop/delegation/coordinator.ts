@@ -69,6 +69,8 @@ export interface SubagentCoordinatorParentContext {
   systemPrompt?: string;
   sandboxApprovalResolved?: boolean;
   policyAskResolved?: boolean;
+  /** Inherit parent's V7-1 tool profile (golden vs full). */
+  toolProfile?: AgentToolLoopOptions["toolProfile"];
   /** Turns / tool calls already spent in the parent (for remaining budget). */
   spent?: { turns?: number; toolCalls?: number; wallClockMs?: number };
 }
@@ -402,6 +404,9 @@ export class SubagentWorktreeCoordinator {
     }
     if (parent.policyAskResolved !== undefined) {
       options.policyAskResolved = parent.policyAskResolved;
+    }
+    if (parent.toolProfile) {
+      options.toolProfile = parent.toolProfile;
     }
     if (input.tools) options.tools = input.tools;
 

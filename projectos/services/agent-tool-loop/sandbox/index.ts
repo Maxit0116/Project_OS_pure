@@ -2,6 +2,9 @@
  * AG-09 + AG-11: Isolation, rollback & command permission sandbox.
  *
  * Standalone under `projectos/services/agent-tool-loop/sandbox/`.
+ * V7-1: also the canonical home for CommandSandbox + GitSnapshotGuard
+ * (durability/ re-exports these — do not fork implementations).
+ * V7-3: OS-native Seatbelt / bwrap wrapper + soft-policy fallback.
  */
 
 export {
@@ -51,3 +54,41 @@ export type {
   CommandPolicyInput,
   CommandPolicyDecision,
 } from "./command-policy.js";
+
+/** Canonical live command sandbox + git snapshot guard (V7-1). */
+export {
+  CommandSandbox,
+  createCommandSandbox,
+} from "./command-sandbox.js";
+export type {
+  CommandSandboxStrictness,
+  CommandSandboxOptions,
+  CommandSandboxVerdict,
+} from "./command-sandbox.js";
+
+export {
+  GitSnapshotGuard,
+  createGitSnapshotGuard,
+} from "./git-snapshot-guard.js";
+export type { GitSnapshotGuardOptions } from "./git-snapshot-guard.js";
+
+/** OS-native lightweight sandbox (V7-3). */
+export {
+  OsSandboxWrapper,
+  createOsSandboxWrapper,
+  resolveOsSandboxCapability,
+  getOsSandboxCapability,
+  resetOsSandboxCapabilityCache,
+  evaluateSoftPolicy,
+  buildBwrapArgv,
+  generateSeatbeltProfile,
+  wrapSpawnForSeatbelt,
+  wrapSpawnForOsSandbox,
+} from "./os-sandbox-wrapper.js";
+export type {
+  OsSandboxMode,
+  OsSandboxCapability,
+  OsSandboxWrapperOptions,
+  OsSandboxWrapInput,
+  OsSandboxWrapResult,
+} from "./os-sandbox-wrapper.js";

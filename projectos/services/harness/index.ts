@@ -83,14 +83,22 @@ export {
   networkPolicyFromConfig,
   resetSandboxCapabilityCache,
   resolveSandboxCapability,
+  resolveBwrapPath,
+  canonicalizeIsolationMode,
   wrapSpawnForSeatbelt,
+  wrapSpawnForOsSandbox,
+  buildBwrapArgv,
   SANDBOX_EXEC_PATH,
+  BWRAP_CANDIDATE_PATHS,
   SYSTEM_READ_PREFIXES,
+  SENSITIVE_HOME_SUFFIXES,
 } from "./seatbelt-profile.js";
 export type {
   SandboxCapability,
   SandboxNetworkPolicy,
   SeatbeltProfileInput,
+  BuildBwrapArgvInput,
+  WrapSpawnForOsSandboxInput,
 } from "./seatbelt-profile.js";
 export {
   projectNodeContextForTask,
@@ -161,6 +169,13 @@ export {
   whichOnPath,
 } from "./runtime-adapters/index.js";
 export type {
+  ApprovalDecision,
+  ApprovalRequest,
+  CodingEngineId,
+  CodingEnginePreference,
+  CodingRuntimeRunInput,
+  CodingRuntimeSession,
+  CodingRuntimeStreamEvent,
   RuntimeAdapter,
   RuntimePreference,
   RuntimeProbeResult,
@@ -169,6 +184,16 @@ export type {
   RuntimeRunResult,
   RuntimeStreamEvent,
   RuntimeUsage,
+  WorktreeBinding,
+} from "./runtime-adapters/index.js";
+export {
+  AcpJsonRpcAdapter,
+  AgentToolLoopAdapter,
+  CodingEngineSelector,
+  DEFAULT_CODING_ENGINE_ORDER,
+  probeAvailableRuntimes,
+  selectCodingEngine,
+  selectCodingEngineId,
 } from "./runtime-adapters/index.js";
 export { createExecutorRegistry } from "./default-executors.js";
 export type { CreateExecutorRegistryOptions } from "./default-executors.js";

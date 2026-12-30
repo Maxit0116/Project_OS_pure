@@ -11,6 +11,7 @@ import { readdirSync } from "node:fs";
 import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
 import {
   runAgentToolLoop,
+  type AgentLoopMessage,
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
   type AgentToolLoopResult,
@@ -113,12 +114,21 @@ function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
           : {}),
         ...(pathArg ? { path: pathArg } : {}),
       });
-      if (call.toolName === "edit_patch" && call.ok && call.isError !== true) {
-        out.push({
-          name: "write_file",
-          ok: true,
-          ...(pathArg ? { path: pathArg } : {}),
-        });
+      // Outcome-first compatibility: any file-mutation tool satisfies write_file.
+      if (
+        /^(edit_patch|edit_file|edit_file_patch|apply_patch|apply_multi_file_patch|write_file)$/i.test(
+          call.toolName,
+        ) &&
+        call.ok &&
+        call.isError !== true
+      ) {
+        if (call.toolName !== "write_file") {
+          out.push({
+            name: "write_file",
+            ok: true,
+            ...(pathArg ? { path: pathArg } : {}),
+          });
+        }
       }
     }
   }
@@ -134,7 +144,12 @@ function collectFilesWritten(
   const fromDiffs = result.fileDiffs.map((d) => d.path);
   const fromEvents: string[] = [];
   for (const event of events) {
-    if (event.kind === "tool_call" && event.toolName === "edit_patch") {
+    if (
+      event.kind === "tool_call" &&
+      /^(edit_patch|edit_file|edit_file_patch|apply_patch|apply_multi_file_patch|write_file)$/i.test(
+        event.toolName,
+      )
+    ) {
       const path = event.arguments.path;
       if (typeof path === "string") fromEvents.push(path);
     }
@@ -232,6 +247,7 @@ export function createDeepSeekEvalRunner(
           allowedReadPaths: [...allowedPaths],
         };
 
+        let sessionMessages: AgentLoopMessage[] | undefined;
         for (let i = 0; i < prompts.length; i += 1) {
           if (ctx.signal?.aborted) {
             // Preserve partial trajectory; suite timeout overlay may set timedOut.
@@ -248,6 +264,8 @@ export function createDeepSeekEvalRunner(
             userPrompt: prompt,
             model: resolved.model,
             policy,
+            // V7-1: default golden 6-primitive surface for coding evals.
+            toolProfile: "golden",
             permissionRules: [
               { effect: "allow", tool: "shell" },
               { effect: "allow", tool: "grep_workspace" },
@@ -262,11 +280,15 @@ export function createDeepSeekEvalRunner(
               // Cumulative run budget — decoupled from per-completion max_tokens.
               maxTokens: maxRunTokens,
             },
+            ...(sessionMessages ? { sessionMessages } : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             onEvent: (event) => events.push(event),
           });
 
           totalTurns += Math.max(1, result.turns.length);
+          if (result.messages && result.messages.length > 0) {
+            sessionMessages = result.messages;
+          }
           allToolCalls.push(...mapToolCalls(result));
           for (const path of collectFilesWritten(
             result,

@@ -96,6 +96,8 @@ export class TrajectoryRecorder {
     durability?: AgentToolLoopResult["durability"];
     estimatedCostUsd?: number;
     tiering?: AgentToolLoopTieringMetrics;
+    messages?: AgentToolLoopResult["messages"];
+    toolProfile?: AgentToolLoopResult["toolProfile"];
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -132,6 +134,8 @@ export class TrajectoryRecorder {
       ...(input.error ? { error: input.error } : {}),
       ...(input.durability ? { durability: input.durability } : {}),
       ...(input.tiering ? { tiering: input.tiering } : {}),
+      ...(input.messages ? { messages: input.messages } : {}),
+      ...(input.toolProfile ? { toolProfile: input.toolProfile } : {}),
     };
   }
 }

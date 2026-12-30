@@ -90,6 +90,7 @@ describe("AgentToolLoop AG-12 model tiering integration", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_stable_prefix",
@@ -170,6 +171,7 @@ describe("AgentToolLoop AG-12 model tiering integration", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_phases",
@@ -229,6 +231,7 @@ describe("AgentToolLoop AG-12 model tiering integration", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_cost_budget",
@@ -271,6 +274,7 @@ describe("AgentToolLoop AG-12 model tiering integration", () => {
       { output: "all done", finishReason: "stop" },
     ]);
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "p1",
       runId: "run_compat",

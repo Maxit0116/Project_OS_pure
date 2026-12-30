@@ -20,6 +20,21 @@ export interface RunCliProcessInput {
   spawnImpl?: SpawnImpl;
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
+  /**
+   * When true, attach a writable stdin pipe (ACP JSON-RPC). Default ignores
+   * stdin so one-shot CLI adapters cannot hang waiting for input.
+   */
+  pipeStdin?: boolean;
+  /**
+   * Invoked once the child is spawned with a write helper. Used by ACP to
+   * send newline-delimited JSON-RPC requests. Closing stdin after the
+   * conversation ends is the caller's responsibility via `closeStdin`.
+   */
+  onSpawned?: (handles: {
+    writeStdin: (chunk: string) => void;
+    closeStdin: () => void;
+    pid: number | undefined;
+  }) => void;
   /** Grace period between SIGTERM and SIGKILL. */
   killGraceMs?: number;
 }
@@ -39,7 +54,8 @@ const STDOUT_CAP = 8 * 1024 * 1024;
 
 /**
  * Spawn a CLI with an argv array (`shell: false`), stream stdout/stderr, and
- * enforce AbortSignal + wall-clock timeout with SIGTERM → SIGKILL cleanup.
+ * enforce AbortSignal + wall-clock timeout with SIGTERM → SIGKILL cleanup
+ * against the POSIX process group (when detached) so orphan children die too.
  */
 export function runCliProcess(
   input: RunCliProcessInput,
@@ -47,6 +63,7 @@ export function runCliProcess(
   const useProcessGroup = process.platform !== "win32";
   const spawnImpl = input.spawnImpl ?? (spawn as SpawnImpl);
   const killGraceMs = input.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
+  const stdinMode = input.pipeStdin ? "pipe" : "ignore";
 
   return new Promise((resolvePromise) => {
     let settled = false;
@@ -60,10 +77,33 @@ export function runCliProcess(
     const child = spawnImpl(input.command, [...input.args], {
       cwd: input.cwd,
       shell: false,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: [stdinMode, "pipe", "pipe"],
       windowsHide: true,
       env: input.env ?? process.env,
       detached: useProcessGroup,
+    });
+
+    const writeStdin = (chunk: string): void => {
+      if (!input.pipeStdin) return;
+      try {
+        child.stdin?.write(chunk);
+      } catch {
+        // Ignore write-after-close; finish still settles on close/error.
+      }
+    };
+    const closeStdin = (): void => {
+      if (!input.pipeStdin) return;
+      try {
+        child.stdin?.end();
+      } catch {
+        // Ignore.
+      }
+    };
+
+    input.onSpawned?.({
+      writeStdin,
+      closeStdin,
+      pid: child.pid,
     });
 
     const append = (bucket: "stdout" | "stderr", chunk: Buffer | string): void => {
@@ -85,6 +125,7 @@ export function runCliProcess(
     child.stderr?.on("data", (chunk: Buffer) => append("stderr", chunk));
 
     const stopChild = (signalName: NodeJS.Signals): void => {
+      closeStdin();
       const pid = child.pid;
       if (pid === undefined) {
         try {
@@ -145,6 +186,11 @@ export function runCliProcess(
       input.signal?.removeEventListener("abort", onAbort);
       child.stdout?.destroy();
       child.stderr?.destroy();
+      try {
+        child.stdin?.destroy();
+      } catch {
+        // Ignore.
+      }
       resolvePromise({
         exitCode,
         signal,

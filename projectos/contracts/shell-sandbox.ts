@@ -4,10 +4,13 @@ import { z } from "zod";
  * Agent Harness shell sandbox config (H3.B).
  * File: `.projectos/sandbox.json`
  *
- * Soft argv/env policy is always applied. On macOS, when `sandbox-exec` is
- * available, commands additionally run under a Seatbelt profile
- * (`isolationMode: "macos-seatbelt"`, `softOnly: false`). Elsewhere the
- * classification stays soft (`softOnly: true`) with an explicit `fallbackReason`.
+ * Soft argv/env policy is always applied. When an OS-native sandbox is
+ * available, commands additionally run under kernel confinement:
+ * - macOS Seatbelt via `sandbox-exec` → `isolationMode: "macos-seatbelt"`
+ * - Linux bubblewrap via `bwrap` → `isolationMode: "linux-bwrap"`
+ * Otherwise classification uses `soft-policy` (`softOnly: true`) with an
+ * explicit `fallbackReason`. Legacy alias `"soft"` is accepted as
+ * `"soft-policy"`.
  */
 
 export const ShellSandboxConfigSchema = z
@@ -34,8 +37,11 @@ export const ShellSandboxDecisionSchema = z.enum([
 ]);
 
 export const ShellSandboxIsolationModeSchema = z.enum([
+  /** @deprecated Prefer `"soft-policy"`. Kept for persisted envelopes. */
   "soft",
+  "soft-policy",
   "macos-seatbelt",
+  "linux-bwrap",
 ]);
 
 export const ShellSandboxClassificationSchema = z
@@ -44,15 +50,16 @@ export const ShellSandboxClassificationSchema = z
     reasons: z.array(z.string().min(1)).max(20),
     /**
      * True when no OS-level sandbox is active for this classification.
-     * False when macOS Seatbelt (`sandbox-exec`) wraps the spawn.
+     * False when macOS Seatbelt or Linux bwrap wraps the spawn.
      */
     softOnly: z.boolean(),
     platform: z.enum(["darwin", "linux", "win32", "other"]),
     /** How the command will (or would) be isolated at spawn time. */
     isolationMode: ShellSandboxIsolationModeSchema,
     /**
-     * Present when `isolationMode` is `"soft"` because OS isolation could not
-     * be applied (wrong platform, missing binary, forced soft, etc.).
+     * Present when `isolationMode` is `"soft-policy"` (or legacy `"soft"`)
+     * because OS isolation could not be applied (wrong platform, missing
+     * binary, forced soft, restricted container without userns, etc.).
      */
     fallbackReason: z.string().min(1).max(200).optional(),
   })

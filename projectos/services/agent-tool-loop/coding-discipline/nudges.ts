@@ -21,6 +21,7 @@ import type {
 export const VERIFICATION_TOOL_NAMES = new Set([
   "run_command",
   "run_shell",
+  "bash",
   "run_diagnostics",
   "lsp_diagnostics",
   "select_impacted_tests",
@@ -33,9 +34,9 @@ export const EXPLORE_TO_EDIT_NUDGE =
 
 export const PRE_FINISH_VERIFICATION_NUDGE =
   "Pre-finish check: you edited source files but have not run tests/diagnostics " +
-  "since the last edit. Before finishing, verify with run_diagnostics, " +
-  "lsp_diagnostics, select_impacted_tests, or run_shell, and ensure required " +
-  "test updates are complete.";
+  "since the last edit. Before finishing, verify with bash (tests/tsc), " +
+  "run_diagnostics, lsp_diagnostics, or select_impacted_tests, and ensure " +
+  "required test updates are complete.";
 
 export interface ResolvedCodingDiscipline {
   enabled: boolean;

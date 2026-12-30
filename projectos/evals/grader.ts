@@ -1,8 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { createRequire } from "node:module";
 
 import { emptyTrajectoryTaxonomyCounts } from "./classifier.js";
-import { diffChangedPaths, readWorkspaceFile } from "./fixtures.js";
+import { diffChangedPaths, evalsRootDir, readWorkspaceFile } from "./fixtures.js";
 import {
   isNonFatalEvalStopReason,
   type EvalGradeResult,
@@ -11,6 +13,29 @@ import {
   type EvalTaskDefinition,
   type FailureTaxonomy,
 } from "./types.js";
+
+/**
+ * File-mutation tools treated as equivalent for `requiredTools` checks.
+ * Live engines expose edit_patch / apply_multi_file_patch / edit_file rather
+ * than a literal `write_file` — outcome-first grading accepts any of these
+ * when the required output file exists and verification commands pass.
+ */
+export const FILE_MUTATION_TOOL_EQUIVALENTS: readonly string[] = [
+  "write_file",
+  "edit_file",
+  "edit_patch",
+  "edit_file_patch",
+  "apply_patch",
+  "apply_multi_file_patch",
+  "search_replace",
+  "Edit",
+  "Write",
+  "StrReplace",
+] as const;
+
+const FILE_MUTATION_TOOL_SET = new Set(
+  FILE_MUTATION_TOOL_EQUIVALENTS.map((n) => n.toLowerCase()),
+);
 
 function fixtureIdOf(task: EvalTaskDefinition): string {
   return task.fixtureId ?? task.id;
@@ -37,10 +62,96 @@ function hasToolErrorLoop(
   return false;
 }
 
+/**
+ * Live runners allocate `grading.maxTurns` fresh per prompt (primary + each
+ * follow-up). The grader must use the same total budget so multi-turn tasks
+ * are not falsely failed when summed trajectory turns exceed a single-prompt
+ * ceiling.
+ */
+export function effectiveMaxTurns(task: EvalTaskDefinition): number | undefined {
+  const max = task.grading.maxTurns;
+  if (max === undefined) return undefined;
+  const promptCount = 1 + (task.followUps?.length ?? 0);
+  return max * Math.max(1, promptCount);
+}
+
+function isFileMutationTool(name: string): boolean {
+  return FILE_MUTATION_TOOL_SET.has(name.toLowerCase());
+}
+
+/**
+ * Whether a required tool appears in the trajectory, treating file-mutation
+ * tools as interchangeable (write_file ≡ edit_file ≡ edit_patch ≡ …).
+ */
+export function trajectoryHasRequiredTool(
+  toolCalls: readonly { name: string }[],
+  required: string,
+): boolean {
+  if (toolCalls.some((c) => c.name === required)) return true;
+  if (!isFileMutationTool(required)) return false;
+  return toolCalls.some((c) => isFileMutationTool(c.name));
+}
+
+/**
+ * Outcome-first: a file-mutation `requiredTools` entry is satisfied when any
+ * equivalent mutating tool was used, OR the required output artifact already
+ * exists in the workspace (created/edited by any means) and will be verified
+ * by file assertions / commands.
+ */
+function requiredMutationToolSatisfied(input: {
+  required: string;
+  trace: EvalRunTrace;
+  workspaceDir: string;
+  grading: EvalGradingSpec;
+  changedPaths: readonly string[];
+}): boolean {
+  const { required, trace, workspaceDir, grading, changedPaths } = input;
+  if (trajectoryHasRequiredTool(trace.toolCalls, required)) return true;
+  if (!isFileMutationTool(required)) return false;
+
+  const outcomePaths = new Set<string>();
+  for (const p of grading.mustTouchPaths ?? []) outcomePaths.add(p);
+  for (const a of grading.fileAssertions ?? []) outcomePaths.add(a.path);
+  for (const p of trace.filesWritten) outcomePaths.add(p);
+
+  if (outcomePaths.size === 0) return false;
+
+  // At least one expected output path must exist (and preferably be modified).
+  for (const path of outcomePaths) {
+    const content = readWorkspaceFile(workspaceDir, path);
+    if (content === null) continue;
+    if (changedPaths.includes(path) || (grading.mustTouchPaths ?? []).includes(path)) {
+      return true;
+    }
+    // New files (e.g. output.json) may not appear in mustTouch until written.
+    if ((grading.fileAssertions ?? []).some((a) => a.path === path)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveTscBinary(): string | null {
+  try {
+    const require = createRequire(import.meta.url);
+    const pkg = require.resolve("typescript/package.json");
+    const bin = join(dirname(pkg), "bin", "tsc");
+    if (existsSync(bin)) return bin;
+  } catch {
+    // fall through
+  }
+  const fallback = join(evalsRootDir(), "..", "node_modules", "typescript", "bin", "tsc");
+  return existsSync(fallback) ? fallback : null;
+}
+
 function resolveCommand(command: string): string {
   // Prefer the same Node binary as the Vitest worker. A bare `node` on PATH can
   // resolve differently under CI runners / npm scripts and hide real exit codes.
   if (command === "node" || command === "nodejs") return process.execPath;
+  if (command === "tsc" || command === "typescript") {
+    const tsc = resolveTscBinary();
+    if (tsc) return tsc;
+  }
   return command;
 }
 
@@ -50,7 +161,17 @@ function runCommand(
   args: readonly string[],
   timeoutMs: number,
 ): { ok: boolean; detail: string } {
-  const result = spawnSync(resolveCommand(command), [...args], {
+  const resolved = resolveCommand(command);
+  // When invoking the TypeScript compiler via its JS entrypoint, run through
+  // node so shebang/PATH quirks never hide the real exit code.
+  const isTscJs =
+    command === "tsc" ||
+    command === "typescript" ||
+    /[/\\]typescript[/\\]bin[/\\]tsc$/.test(resolved);
+  const argv = isTscJs ? [resolved, ...args] : [...args];
+  const exe = isTscJs ? process.execPath : resolved;
+
+  const result = spawnSync(exe, argv, {
     cwd: workspaceDir,
     encoding: "utf8",
     timeout: timeoutMs,
@@ -79,6 +200,13 @@ function runCommand(
 
 /**
  * Deterministic grader: file assertions, touch constraints, commands, tool trajectory.
+ *
+ * V7-4 outcome-first rules:
+ * - File-mutation requiredTools accept write_file / edit_file / edit_patch /
+ *   apply_multi_file_patch equivalently when the output artifact exists.
+ * - Multi-turn maxTurns is per-prompt (matching live runners); the grader
+ *   compares against effectiveMaxTurns = maxTurns × promptCount.
+ * - Soft budget stops alone never fail Pass@1 when workspace assertions pass.
  */
 export function gradeTask(input: {
   task: EvalTaskDefinition;
@@ -125,8 +253,13 @@ export function gradeTask(input: {
     );
   }
 
-  if (grading.maxTurns !== undefined && trace.turns > grading.maxTurns) {
-    setFail("incomplete_plan", `Exceeded maxTurns (${trace.turns} > ${grading.maxTurns})`);
+  const maxTurnsBudget = effectiveMaxTurns(task);
+  if (maxTurnsBudget !== undefined && trace.turns > maxTurnsBudget) {
+    setFail(
+      "incomplete_plan",
+      `Exceeded maxTurns (${trace.turns} > ${maxTurnsBudget}; ` +
+        `per-prompt ${grading.maxTurns} × ${1 + (task.followUps?.length ?? 0)} prompts)`,
+    );
   }
 
   const changedPaths = diffChangedPaths(workspaceDir, fixtureIdOf(task));
@@ -171,7 +304,25 @@ export function gradeTask(input: {
   }
 
   for (const tool of grading.requiredTools ?? []) {
-    if (!trace.toolCalls.some((c) => c.name === tool)) {
+    if (isFileMutationTool(tool)) {
+      if (
+        !requiredMutationToolSatisfied({
+          required: tool,
+          trace,
+          workspaceDir,
+          grading,
+          changedPaths,
+        })
+      ) {
+        setFail(
+          "incomplete_plan",
+          `Required tool not used: ${tool} ` +
+            `(accepted equivalents: ${FILE_MUTATION_TOOL_EQUIVALENTS.join(", ")})`,
+        );
+      }
+      continue;
+    }
+    if (!trajectoryHasRequiredTool(trace.toolCalls, tool)) {
       setFail("incomplete_plan", `Required tool not used: ${tool}`);
     }
   }
@@ -215,4 +366,9 @@ export function emptyTaxonomyCounts(): Record<FailureTaxonomy, number> {
 /** Re-export join for tests that assert command cwd layout. */
 export function workspacePath(workspaceDir: string, rel: string): string {
   return join(workspaceDir, rel);
+}
+
+/** Absolute path to projectos/ for resolving local tooling. */
+export function projectosRootDir(): string {
+  return resolve(evalsRootDir(), "..");
 }

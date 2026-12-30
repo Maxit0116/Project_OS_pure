@@ -294,6 +294,7 @@ export function isMutatingToolName(
     lower.includes("patch") ||
     lower.includes("write") ||
     lower === "run_shell" ||
+    lower === "bash" ||
     lower.startsWith("mcp:")
   );
 }

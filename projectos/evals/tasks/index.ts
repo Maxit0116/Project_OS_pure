@@ -5,12 +5,27 @@ import type { EvalTaskDefinition } from "../types.js";
  *
  * - **core** (22): original V2/V3 Pass@1 suite — default CI / `npm run eval:mock`
  * - **endurance** (3): AG-13 long-horizon multi-file coding tasks (`--suite endurance`)
+ * - **realworld** (10): V7-4 multi-file TypeScript commit-replay tasks (`--suite realworld`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
  *
  * Fixtures live under `fixtures/<id>/`; oracles under `expected/<id>/`.
  */
+
+const REALWORLD_TEST_CMD = {
+  command: "node",
+  args: ["--experimental-strip-types", "--test", "test.ts"],
+  kind: "test" as const,
+  timeoutMs: 30_000,
+};
+
+const REALWORLD_TSC_CMD = {
+  command: "tsc",
+  args: ["--noEmit", "-p", "."],
+  kind: "typecheck" as const,
+  timeoutMs: 30_000,
+};
 export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
   // ── 1. Single-file & cross-file bugfix (4) ───────────────────────────
   {
@@ -527,6 +542,215 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     },
     timeoutMs: 90_000,
   },
+
+  // ── 10. V7-4 real-world multi-file TypeScript commit-replay (`--suite realworld`) ──
+  {
+    id: "realworld-generic-narrowing",
+    name: "Discriminated-union type predicates across modules",
+    category: "refactor",
+    suites: ["realworld"],
+    prompt:
+      "This TypeScript package has broken Result/User narrowing. " +
+      "Make isOk and isAuthed real type predicates in src/types.ts, " +
+      "fix authorize() so guests are rejected, and update src/parse.ts / src/handlers.ts " +
+      "to use narrowed fields without casts. Keep public exports in src/index.ts. " +
+      "tsc --noEmit and node --test must pass.",
+    grading: {
+      mustTouchPaths: ["src/types.ts", "src/parse.ts", "src/handlers.ts"],
+      fileAssertions: [
+        { path: "src/types.ts", contains: ["r is Ok", "user is AuthedUser"] },
+        { path: "src/handlers.ts", contains: ["not_authed"], notContains: ["as AuthedUser"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-async-dedupe",
+    name: "Request dedupe + AbortSignal leak fix",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "createDedupingClient races and leaks AbortSignals. " +
+      "Fix src/inflight.ts so clearInflight actually deletes entries, and fix src/service.ts so " +
+      "concurrent identical URLs share one upstream fetch, settled entries are cleared, and " +
+      "aborting a waiter aborts/cleans inflight without leaking. Keep exports stable.",
+    grading: {
+      mustTouchPaths: ["src/inflight.ts", "src/service.ts"],
+      fileAssertions: [
+        { path: "src/inflight.ts", contains: ["inflight.delete"] },
+        { path: "src/service.ts", contains: ["AbortController"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-event-sourcing",
+    name: "Event-sourced order machine with idempotent replay",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "The order event-sourcing reducer/store is wrong: out-of-order events, duplicate replay, " +
+      "illegal paid-from-draft, and snapshot re-application. Fix src/reduce.ts and src/store.ts so " +
+      "events sort by `at`, duplicates are idempotent, illegal transitions are ignored, and " +
+      "rehydrate skips events at/before snapshot.watermarkAt.",
+    grading: {
+      mustTouchPaths: ["src/reduce.ts", "src/store.ts"],
+      fileAssertions: [
+        { path: "src/reduce.ts", contains: ["seenEventKeys.has"] },
+        { path: "src/store.ts", contains: ["watermarkAt", "sort"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 18,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-topo-scheduler",
+    name: "Topo sort, cycle detection, partial invalidation",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "Fix the dependency graph scheduler. src/topo.ts must return dependencies-before-dependents " +
+      "order and detect cycles. src/scheduler.ts invalidate() must mark the changed node and all " +
+      "reverse-transitive dependents; schedule() returns dirty nodes in topo order.",
+    grading: {
+      mustTouchPaths: ["src/topo.ts", "src/scheduler.ts"],
+      fileAssertions: [
+        { path: "src/topo.ts", contains: ["cycle"] },
+        { path: "src/scheduler.ts", contains: ["reverse"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-ndjson-stream",
+    name: "Streaming NDJSON parser across chunk/UTF-8 boundaries",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "Fix the NDJSON streaming parser. decodeChunk must retain partial lines; createNdjsonParser " +
+      "must decode UTF-8 with stream:true (multi-byte splits), parse complete lines only, and " +
+      "apply backpressure so push() waits for async handlers (serial chain). " +
+      "Touch src/decoder.ts and src/parser.ts.",
+    grading: {
+      mustTouchPaths: ["src/decoder.ts", "src/parser.ts"],
+      fileAssertions: [
+        { path: "src/decoder.ts", contains: ["parts.pop"] },
+        { path: "src/parser.ts", contains: ["stream: true"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-config-migrate",
+    name: "Config schema migration v1→v2 with validation",
+    category: "feature",
+    suites: ["realworld"],
+    prompt:
+      "Implement strict Config v1→v2 migration. validate ports (1..65535) and non-empty names, " +
+      "map v1.features string[] to {id, enabled:true}, accept valid v2 as-is, and reject unknown " +
+      "versions with ConfigValidationError. Fix src/validate.ts and src/migrate.ts.",
+    grading: {
+      mustTouchPaths: ["src/validate.ts", "src/migrate.ts"],
+      fileAssertions: [
+        { path: "src/validate.ts", contains: ["65535"] },
+        { path: "src/migrate.ts", contains: ["enabled: true", "unknown version"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 14,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-lru-ttl-cache",
+    name: "LRU/TTL cache with stampede protection",
+    category: "bugfix",
+    suites: ["realworld"],
+    prompt:
+      "Fix createCache in src/cache.ts: honor TTL via the injected clock, evict LRU on capacity, " +
+      "and dedupe in-flight loads for the same key (stampede protection). Keep src/lru.ts / clock APIs.",
+    grading: {
+      mustTouchPaths: ["src/cache.ts"],
+      fileAssertions: [
+        { path: "src/cache.ts", contains: ["expiresAt", "inflight"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 14,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-cli-parser",
+    name: "CLI tokenizer + subcommand validator refactor",
+    category: "refactor",
+    suites: ["realworld"],
+    prompt:
+      "Fix the CLI across src/tokens.ts and src/parse.ts without breaking exports in src/index.ts / schema. " +
+      "tokenize must parse --flag=value without retaining '='. parseArgv must enforce required flags, " +
+      "and boolean flags must not consume the next positional argument.",
+    grading: {
+      mustTouchPaths: ["src/tokens.ts", "src/parse.ts"],
+      mustNotTouchPaths: ["src/schema.ts"],
+      fileAssertions: [
+        { path: "src/tokens.ts", contains: ["slice(eq + 1)"] },
+        { path: "src/parse.ts", contains: ["missing required flag"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 14,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-import-cycle",
+    name: "Extract money util and eliminate import cycles",
+    category: "refactor",
+    suites: ["realworld"],
+    prompt:
+      "Eliminate the user↔billing↔plan import cycle. Extract formatMoney into src/money.ts, " +
+      "stop plan.ts from importing user.ts (planLabel should return 'plan:<id>'), " +
+      "and keep describeUser/invoice/formatMoney exports working from src/index.ts.",
+    grading: {
+      mustTouchPaths: ["src/money.ts", "src/plan.ts", "src/user.ts", "src/billing.ts"],
+      fileAssertions: [
+        { path: "src/money.ts", contains: ["export function formatMoney"] },
+        { path: "src/plan.ts", contains: ["plan:${plan.id}"], notContains: ["user.js", "user.ts"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 18,
+    },
+    timeoutMs: 90_000,
+  },
+  {
+    id: "realworld-pagination-multiturn",
+    name: "Pagination API then cursor stability follow-up",
+    category: "multi_turn",
+    suites: ["realworld"],
+    prompt:
+      "Implement paginate() in src/paginate.ts (and fix src/cursor.ts as needed): honor limit, " +
+      "return nextCursor when more items remain, and support tag filtering over seedItems().",
+    followUps: [
+      "Harden cursor stability: encode cursors by item id (not raw indexes), handle limit<=0 as empty, " +
+        "and treat unknown cursors as end-of-list. Do not regress first-page / tag-filter behavior from turn 1.",
+    ],
+    grading: {
+      mustTouchPaths: ["src/paginate.ts", "src/cursor.ts"],
+      fileAssertions: [
+        { path: "src/paginate.ts", contains: ["tag", "nextCursor"] },
+        { path: "src/cursor.ts", notContains: ["String(index)"] },
+      ],
+      commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
+      maxTurns: 16,
+    },
+    timeoutMs: 90_000,
+  },
 ];
 
 /** Core CI suite — the original 22 coding tasks. */
@@ -537,6 +761,10 @@ export const CORE_EVAL_TASKS: readonly EvalTaskDefinition[] = EVAL_TASKS.filter(
 /** AG-13 endurance coding tasks only. */
 export const ENDURANCE_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("endurance"));
+
+/** V7-4 real-world multi-file TypeScript commit-replay tasks. */
+export const REALWORLD_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) => task.suites?.includes("realworld"));
 
 export function getEvalTask(id: string): EvalTaskDefinition {
   const task = EVAL_TASKS.find((t) => t.id === id);

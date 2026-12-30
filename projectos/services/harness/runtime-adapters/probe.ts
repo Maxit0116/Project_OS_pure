@@ -2,14 +2,18 @@ import { accessSync, constants } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 
 import {
+  ACP_RUNTIME_ID,
+  BUILTIN_TOOL_LOOP_RUNTIME_ID,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
+  type CodingEngineId,
   type RuntimeProbeResult,
   type RuntimeProfileId,
 } from "./types.js";
 
 export const CLAUDE_CODE_COMMAND = "claude";
 export const CODEX_COMMAND = "codex";
+export const ACP_DEFAULT_COMMAND = "acp-agent";
 
 export type WhichImpl = (command: string) => string | undefined;
 
@@ -60,7 +64,7 @@ function isExecutableFile(path: string): boolean {
 }
 
 export function probeCommand(
-  id: RuntimeProfileId,
+  id: CodingEngineId | RuntimeProfileId,
   command: string,
   which: WhichImpl = whichOnPath,
 ): RuntimeProbeResult {
@@ -94,5 +98,21 @@ export function probeRuntimeBinaries(
   return {
     [CLAUDE_CODE_RUNTIME_ID]: probeClaudeCode(which),
     [CODEX_RUNTIME_ID]: probeCodex(which),
+  };
+}
+
+export function probeAcp(
+  which: WhichImpl = whichOnPath,
+  command: string = ACP_DEFAULT_COMMAND,
+): RuntimeProbeResult {
+  return probeCommand(ACP_RUNTIME_ID, command, which);
+}
+
+export function probeBuiltinToolLoop(): RuntimeProbeResult {
+  return {
+    id: BUILTIN_TOOL_LOOP_RUNTIME_ID,
+    available: true,
+    command: "builtin-tool-loop",
+    detail: "In-process AgentToolLoop",
   };
 }

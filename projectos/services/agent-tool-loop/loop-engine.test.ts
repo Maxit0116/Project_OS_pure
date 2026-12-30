@@ -163,6 +163,7 @@ describe("AgentToolLoopEngine", () => {
     ]);
     const events: AgentToolLoopEvent[] = [];
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_loop",
       runId: "run_self_heal",
@@ -246,6 +247,7 @@ describe("AgentToolLoopEngine", () => {
     // Instrument by wrapping timestamps around turn tool_call events.
     const events: AgentToolLoopEvent[] = [];
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_par",
       runId: "run_par",
@@ -294,6 +296,7 @@ describe("AgentToolLoopEngine", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_esc",
       runId: "run_esc",
@@ -352,6 +355,7 @@ describe("AgentToolLoopEngine", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_deny",
       runId: "run_deny",
@@ -410,6 +414,7 @@ describe("AgentToolLoopEngine", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_mcp",
       runId: "run_mcp",
@@ -465,6 +470,7 @@ describe("AgentToolLoopEngine", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_lsp",
       runId: "run_lsp",
@@ -499,6 +505,7 @@ describe("AgentToolLoopEngine", () => {
     };
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_abort",
       runId: "run_abort",
@@ -539,6 +546,7 @@ describe("AgentToolLoopEngine", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_budget",
       runId: "run_budget",
@@ -570,6 +578,7 @@ describe("AgentToolLoopEngine", () => {
     ]);
 
     const result = await runAgentToolLoop({
+      toolProfile: "full",
       workspaceRoot: root,
       projectId: "proj_cg",
       runId: "run_cg",
