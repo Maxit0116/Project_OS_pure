@@ -14,9 +14,9 @@ name: Graph CI
 
 on:
   pull_request:
-    branches: [graph]
+    branches: [graph, agent]
   push:
-    branches: [graph]
+    branches: [graph, agent]
 
 concurrency:
   group: graph-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
