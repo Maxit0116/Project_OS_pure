@@ -201,6 +201,17 @@ export type AgentToolLoopEvent =
       cacheCreationInputTokens?: number;
       modelId: string;
       timestamp: string;
+    }
+  | {
+      kind: "subagent_delegation";
+      action: "started" | "completed" | "failed" | "conflict" | "cleanup";
+      taskId: string;
+      childRunId: string;
+      mode: "research" | "coding";
+      timestamp: string;
+      detail?: string;
+      changedFiles?: string[];
+      conflictFiles?: string[];
     };
 
 export interface AgentToolCallRequest {
@@ -439,6 +450,47 @@ export interface AgentToolLoopModelTieringOptions {
   }) => AgentToolLoopModel | undefined | Promise<AgentToolLoopModel | undefined>;
 }
 
+/**
+ * V5-3 opt-in sub-agent delegation / parallel worktree coordinator.
+ * Off by default so existing tests stay unchanged.
+ */
+export interface AgentToolLoopDelegationOptions {
+  /** Defaults to true when the delegation object is provided. */
+  enabled?: boolean;
+  /**
+   * Max concurrent child tasks inside one `delegate_subtask` call.
+   * Default: 3.
+   */
+  maxParallel?: number;
+  /**
+   * Max nesting depth for delegation. Parent runs at depth 0.
+   * Default: 1 (children cannot themselves delegate).
+   */
+  maxDepth?: number;
+  /**
+   * Current depth of this run (internal). Parents start at 0; children get
+   * parentDepth + 1. Callers should not set this unless nesting deliberately.
+   */
+  depth?: number;
+  /**
+   * Optional child model resolver. When omitted, children inherit the parent
+   * model instance.
+   */
+  resolveChildModel?: (task: {
+    id: string;
+    prompt: string;
+    mode: "research" | "coding";
+    ownedPaths?: string[];
+  }) => AgentToolLoopModel | undefined | Promise<AgentToolLoopModel | undefined>;
+  /**
+   * Injected child runner (avoids an import cycle with loop-engine).
+   * Defaults to the engine's own `run` when omitted.
+   */
+  runChild?: (
+    options: AgentToolLoopOptions,
+  ) => Promise<AgentToolLoopResult>;
+}
+
 export interface AgentToolLoopOptions {
   workspaceRoot: string;
   projectId: string;
@@ -522,6 +574,11 @@ export interface AgentToolLoopOptions {
    * Off by default so existing tests stay unchanged.
    */
   modelTiering?: boolean | AgentToolLoopModelTieringOptions;
+  /**
+   * Opt-in V5-3 sub-agent delegation (`delegate_subtask`) + parallel worktree
+   * coordinator. Off by default so existing tests stay unchanged.
+   */
+  delegation?: boolean | AgentToolLoopDelegationOptions;
 }
 
 export interface AgentToolLoopTurnRecord {

@@ -347,6 +347,7 @@ export type {
   AgentToolLoopDurabilityMeta,
   CommandSandboxStrictness,
   AgentToolLoopModelTieringOptions,
+  AgentToolLoopDelegationOptions,
   AgentModelTurnUsage,
   AgentToolLoopTieringMetrics,
 } from "./types.js";
@@ -378,6 +379,36 @@ export type {
   DurabilityShellRunResult,
   ResolvedDurabilityHooks,
 } from "./durability/index.js";
+
+/** V5-3 Sub-agent delegation & parallel worktree coordinator. */
+export {
+  remainingParentBudget,
+  partitionChildBudget,
+  budgetsForBatch,
+  collectChildPatch,
+  detectFileOverlapConflicts,
+  PatchCollectorError,
+  SubagentWorktreeCoordinator,
+  resolveDelegationConfig,
+  createDelegationTools,
+  DELEGATION_TOOL_NAMES,
+  DEFAULT_DELEGATION_MAX_PARALLEL,
+  DEFAULT_DELEGATION_MAX_DEPTH,
+} from "./delegation/index.js";
+export type {
+  CollectedChildPatch,
+  SubagentCoordinatorParentContext,
+  SubagentWorktreeCoordinatorOptions,
+  DelegationToolName,
+  SubagentMode,
+  SubagentTaskStatus,
+  SubagentTaskSpec,
+  SubagentUsage,
+  SubagentTaskResult,
+  ChildBudgetShare,
+  ResolvedDelegationConfig,
+  DelegationBatchResult,
+} from "./delegation/index.js";
 
 /** AG-12 Model Tiering Router & Prompt-Cache Stability. */
 export {
