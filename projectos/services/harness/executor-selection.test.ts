@@ -10,7 +10,11 @@ import { InMemorySecretStore } from '../../persistence/secret-store.js';
 import { ModelGateway } from '../model-gateway/gateway.js';
 import { SettingsService } from '../settings-service.js';
 import { AgentOrchestrator } from '../agent-orchestrator/index.js';
-import { resolveModelExecution, runExecutorMetadata } from './executor-selection.js';
+import {
+  resolveModelExecution,
+  resolveRuntimePreference,
+  runExecutorMetadata,
+} from './executor-selection.js';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -41,6 +45,13 @@ describe('executor selection and immutable run binding', () => {
     expect(() => resolveModelExecution(settings(), { kind: 'runtime', runtimeProfileId: 'external' })).toThrow(/need a model profile/);
     expect(ExecutorSelectionSchema.safeParse({ kind: 'runtime', runtimeProfileId: 'x', modelProfileId: 'a' }).success).toBe(false);
     expect(resolveModelExecution(createDefaultSettings('empty'))).toBeUndefined();
+  });
+
+  it('selects an installed CLI runtime preference without requiring model profiles', () => {
+    expect(resolveRuntimePreference([], 'auto')).toBeUndefined();
+    expect(resolveRuntimePreference(['codex'], 'auto')).toBe('codex');
+    expect(resolveRuntimePreference(['claude-code', 'codex'], 'codex')).toBe('codex');
+    expect(resolveRuntimePreference(['claude-code', 'codex'], 'auto', 'claude-code')).toBe('claude-code');
   });
 
   it('freezes a selected model and thinking depth across a delegated tree', () => {
