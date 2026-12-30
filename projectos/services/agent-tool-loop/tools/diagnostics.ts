@@ -1,7 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runShellWithDurability } from "../durability/shell-runner.js";
+import { checkSourceSyntax } from "../multi-file-transaction.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
 import type {
@@ -417,6 +419,75 @@ function isNodeCheckablePath(path: string): boolean {
   return /\.(?:[cm]?js|mjs)$/u.test(path);
 }
 
+/** Top-level `import` / `export` — Node 22 `--check` on `.js` skips ESM syntax. */
+export function looksLikeEsmSource(source: string): boolean {
+  return /(?:^|\n)\s*(?:import|export)\b/u.test(source);
+}
+
+function workspacePackageTypeModule(workspaceRoot: string): boolean {
+  const pkgPath = join(workspaceRoot, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  try {
+    const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+      type?: unknown;
+    };
+    return parsed.type === "module";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Node 22 `node --check file.js` returns 0 for ESM `import`/`export` files even
+ * when the source is syntactically invalid. Check those as a temp `.mjs` copy.
+ * Node 24+ `--check` already treats detected ESM `.js` correctly; the copy is
+ * still valid there.
+ */
+export function resolveNodeCheckTarget(input: {
+  workspaceRoot: string;
+  relativePath: string;
+}): { checkPath: string; cleanup?: () => void } {
+  const abs = join(input.workspaceRoot, input.relativePath);
+  if (input.relativePath.endsWith(".mjs") || input.relativePath.endsWith(".cjs")) {
+    return { checkPath: input.relativePath };
+  }
+  let source = "";
+  try {
+    source = readFileSync(abs, "utf8");
+  } catch {
+    return { checkPath: input.relativePath };
+  }
+  const asModule =
+    workspacePackageTypeModule(input.workspaceRoot) || looksLikeEsmSource(source);
+  if (!asModule) return { checkPath: input.relativePath };
+
+  const dir = mkdtempSync(join(tmpdir(), "atl-nodecheck-"));
+  const tmp = join(dir, "check.mjs");
+  writeFileSync(tmp, source, "utf8");
+  return {
+    checkPath: tmp,
+    cleanup: () => {
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+function diagnosticFromSyntaxMessage(
+  path: string,
+  message: string,
+): StructuredDiagnostic {
+  const lineMatch = /line (\d+)/u.exec(message);
+  return {
+    path,
+    line: Number(lineMatch?.[1] ?? "1") || 1,
+    column: 1,
+    severity: "error",
+    message,
+    source: "node",
+    code: "SyntaxError",
+  };
+}
+
 export const defaultDiagnosticsCommandRunner: DiagnosticsCommandRunner = async ({
   workspaceRoot,
   command,
@@ -514,14 +585,46 @@ async function runNodeCheckDiagnostics(input: {
       aggregateExit = null;
       break;
     }
-    const result = await input.runner({
+
+    // In-process parse is Node-version independent (Node 22 `--check` misses
+    // ESM `.js` syntax errors). Keep it as the first, hang-proof signal.
+    try {
+      const source = readFileSync(join(input.workspaceRoot, path), "utf8");
+      const syntaxError = checkSourceSyntax(path, source);
+      if (syntaxError) {
+        aggregateExit = 1;
+        diagnostics.push(diagnosticFromSyntaxMessage(path, syntaxError));
+        rawChunks.push(`${path}: ${syntaxError}`);
+      }
+    } catch (error) {
+      aggregateExit = 1;
+      diagnostics.push({
+        path,
+        line: 1,
+        column: 1,
+        severity: "error",
+        message: error instanceof Error ? error.message : String(error),
+        source: "node",
+      });
+    }
+
+    const target = resolveNodeCheckTarget({
       workspaceRoot: input.workspaceRoot,
-      command: process.execPath,
-      args: ["--check", path],
-      timeoutMs: perFileTimeout,
-      ...(input.ctx.signal ? { signal: input.ctx.signal } : {}),
-      ctx: input.ctx,
+      relativePath: path,
     });
+    let result: DiagnosticsCommandResult;
+    try {
+      result = await input.runner({
+        workspaceRoot: input.workspaceRoot,
+        command: process.execPath,
+        args: ["--check", target.checkPath],
+        timeoutMs: perFileTimeout,
+        ...(input.ctx.signal ? { signal: input.ctx.signal } : {}),
+        ctx: input.ctx,
+      });
+    } finally {
+      target.cleanup?.();
+    }
     durationMs += result.durationMs;
     rawChunks.push(truncateCombined(result.stdout, result.stderr));
     if (result.timedOut) timedOut = true;
@@ -529,13 +632,23 @@ async function runNodeCheckDiagnostics(input: {
     if (result.blocked) blocked = true;
     if (result.exitCode !== 0 && result.exitCode !== null) {
       aggregateExit = result.exitCode;
-      diagnostics.push(
-        ...parseNodeCheckDiagnostics(
-          truncateCombined(result.stdout, result.stderr),
-          input.workspaceRoot,
-          path,
-        ),
-      );
+      const parsed = parseNodeCheckDiagnostics(
+        truncateCombined(result.stdout, result.stderr),
+        input.workspaceRoot,
+        path,
+      ).map((item) => ({ ...item, path }));
+      for (const item of parsed) {
+        if (
+          !diagnostics.some(
+            (existing) =>
+              existing.path === item.path &&
+              existing.line === item.line &&
+              existing.source === "node",
+          )
+        ) {
+          diagnostics.push(item);
+        }
+      }
     } else if (result.exitCode === null && (result.timedOut || result.cancelled)) {
       aggregateExit = null;
       diagnostics.push({

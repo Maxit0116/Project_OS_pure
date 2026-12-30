@@ -100,6 +100,8 @@ export {
   parseNodeCheckDiagnostics,
   detectDiagnosticsProjectMode,
   hasWorkspaceTsconfig,
+  looksLikeEsmSource,
+  resolveNodeCheckTarget,
   summarizeDiagnostics,
   runIncrementalDiagnostics,
   DEFAULT_DIAGNOSTICS_TIMEOUT_MS,

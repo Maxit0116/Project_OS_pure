@@ -7,7 +7,9 @@ import { writeCapabilityContext } from "../harness/tool-policy.js";
 import {
   DEFAULT_DIAGNOSTICS_TIMEOUT_MS,
   detectDiagnosticsProjectMode,
+  looksLikeEsmSource,
   parseNodeCheckDiagnostics,
+  resolveNodeCheckTarget,
   parseTscDiagnostics,
   parseVitestDiagnostics,
   runDiagnosticsTool,
@@ -173,6 +175,26 @@ describe("detectDiagnosticsProjectMode", () => {
   it("skips typecheck spawn for .ts files without tsconfig", () => {
     const root = tempWorkspace();
     expect(detectDiagnosticsProjectMode(root, ["src/a.ts"])).toBe("skip");
+  });
+});
+
+describe("looksLikeEsmSource / resolveNodeCheckTarget", () => {
+  it("detects import/export ESM sources", () => {
+    expect(looksLikeEsmSource("export const x = 1;\n")).toBe(true);
+    expect(looksLikeEsmSource("import { a } from './a.js';\n")).toBe(true);
+    expect(looksLikeEsmSource("const x = 1;\nmodule.exports = x;\n")).toBe(false);
+  });
+
+  it("rewrites ESM .js checks onto a temp .mjs copy for Node 22", () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src/app.js"), "export const x = {\n", "utf8");
+    const resolved = resolveNodeCheckTarget({
+      workspaceRoot: root,
+      relativePath: "src/app.js",
+    });
+    expect(resolved.checkPath.endsWith(".mjs")).toBe(true);
+    expect(resolved.cleanup).toBeTypeOf("function");
+    resolved.cleanup?.();
   });
 });
 
@@ -357,6 +379,34 @@ describe("run_diagnostics tool", () => {
     expect(
       payload.diagnostics.some(
         (item) => item.source === "node" && item.path.endsWith("src/broken.js"),
+      ),
+    ).toBe(true);
+  });
+
+  it("catches ESM .js syntax errors even when Node 22 --check would exit 0", async () => {
+    const root = tempWorkspace();
+    // Node 22 `node --check broken-import.js` returns 0 for this ESM source.
+    writeFileSync(
+      join(root, "src/broken-import.js"),
+      "import { add from './lib.js';\nexport const n = 1;\n",
+      "utf8",
+    );
+
+    const { payload } = await runIncrementalDiagnostics({
+      workspaceRoot: root,
+      paths: ["src/broken-import.js"],
+      typecheck: true,
+      test: false,
+      timeoutMs: 10_000,
+      ctx: ctxFor(root),
+    });
+
+    expect(payload.mode).toBe("node-check");
+    expect(payload.ok).toBe(false);
+    expect(
+      payload.diagnostics.some(
+        (item) =>
+          item.source === "node" && item.path.endsWith("src/broken-import.js"),
       ),
     ).toBe(true);
   });
