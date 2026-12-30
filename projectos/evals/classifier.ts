@@ -45,20 +45,48 @@ const FIX_HINTS: Readonly<Record<FailureTaxonomy, string>> = {
     "Inspect the diagnostic excerpt and tool trajectory; add a more specific failure signal to the runner/grader if this recurs.",
 };
 
+/** Token / context pressure — includes live engine stopReason `token_budget`. */
 const CONTEXT_OVERFLOW_RE =
-  /context\s*(overflow|window|limit|full)|compaction|compacted|truncated\s*(prompt|context)|token\s*limit|dropped\s*(requirement|criteria)|summarizer\s*drop/i;
+  /context\s*(overflow|window|limit|full)|compaction|compacted|truncated\s*(prompt|context)|token\s*(limit|budget)|token_budget|cost_budget|dropped\s*(requirement|criteria)|summarizer\s*drop|budget_exhausted.*token/i;
+
+/**
+ * Patch / edit tool failures from real LLM traces (edit_patch, apply_patch,
+ * search_replace, StrReplace, fuzzy match, etc.).
+ */
 const EDIT_MISMATCH_RE =
-  /patch\s*(mismatch|failed|error)|search[_\s-]?replace|anchor\s*(not\s*found|mismatch)|malformed\s*(diff|patch)|hunk\s*failed|edit_patch.*fail|fuzzy\s*match\s*fail|ENOENT.*patch/i;
+  /patch\s*(mismatch|failed|error)|search[_\s-]?replace|str\s*replace|anchor\s*(not\s*found|mismatch)|malformed\s*(diff|patch)|hunk\s*failed|edit_patch.*fail|edit[_\s-]?file[_\s-]?patch.*fail|apply[_\s-]?(multi[_-]?)?file[_\s-]?patch.*fail|fuzzy\s*match\s*fail|ENOENT.*patch|old_string\s*(not\s*found|mismatch)|string\s*to\s*replace\s*not\s*found|did\s*not\s*find.*old[_ ]string|no\s*matching\s*(context|hunk)|failed\s*to\s*apply\s*(patch|diff)/i;
+
 const STUCK_LOOP_RE =
   /stuck\s*loop|identical\s*failure|repeated\s*(tool|edit)|oscillat|tool_error_loop|loop\s*breaker|no\s*progress/i;
+
+/** Compile / unit-test / assertion failures from grader + live tool output. */
 const TEST_REGRESSION_RE =
-  /typecheck|tsc\b|test_failed|tests?\s*failed|assert(ion)?\s*fail|compile\s*error|vitest|jest|exit\s*[1-9]/i;
+  /typecheck|tsc\b|test_failed|tests?\s*failed|assert(ion)?\s*fail|AssertionError|Expected\b|received\b|compile\s*error|vitest|jest|mocha|node:assert|exit\s*[1-9]|Command failed \((test|typecheck)\)/i;
+
 const PERMISSION_RE =
-  /permission\s*denied|EACCES|EPERM|sandbox|path\s*(escape|acl|policy)|command\s*(denied|blocked|not\s*allowed)|scope_violation|forbidden\s*(path|tool)/i;
+  /permission\s*denied|EACCES|EPERM|sandbox|path\s*(escape|acl|policy)|command\s*(denied|blocked|not\s*allowed)|scope_violation|forbidden\s*(path|tool)|Forbidden path was modified|Forbidden tool used/i;
+
 const TIMEOUT_RE =
   /timed?\s*out|timeout|watchdog|hung\s*(process|subprocess)|wall[- ]?clock|Exceeded task timeout|SIGKILL|process\s*group\s*kill/i;
+
+/**
+ * Plan incomplete / early stop — includes live engine stopReason `max_turns`
+ * (underscore form) which previously fell through to `unknown`.
+ */
 const INCOMPLETE_RE =
-  /required\s*(path|tool)\s*not|not\s*modified|stopped\s*early|acceptance\s*criteria|maxTurns|incomplete|missing\s*required/i;
+  /required\s*(path|tool)\s*not|not\s*modified|stopped\s*early|acceptance\s*criteria|max[_]?turns|incomplete|missing\s*required|Exceeded maxTurns|Required path not modified|Required tool not used|budget_exhausted/i;
+
+const MAX_TURNS_RE =
+  /\bmax[_]?turns\b|Exceeded maxTurns|turn\s*budget|ran\s*out\s*of\s*turns/i;
+
+const TOKEN_BUDGET_RE =
+  /\btoken[_]?budget\b|\bcost[_]?budget\b|token\s*limit|context\s*(overflow|window|limit)/i;
+
+const EXPLORE_ONLY_TOOLS_RE =
+  /^(read_file|list_dir|glob_files|grep_search|grep_workspace|codegraph_query|lsp_definition|lsp_references|lsp_type_info|lsp_diagnostics|run_diagnostics|select_impacted_tests|bash|shell|run_shell)$/i;
+
+const MUTATING_TOOLS_RE =
+  /^(write_file|edit_patch|edit_file_patch|apply_patch|apply_multi_file_patch|search_replace|refactor_symbol|Edit|Write|StrReplace)$/i;
 
 export function emptyTrajectoryTaxonomyCounts(): Record<FailureTaxonomy, number> {
   return {
@@ -141,6 +169,21 @@ function hasOscillatingEdits(trace: EvalRunTrace): boolean {
   return unique.size <= Math.max(2, Math.floor(recent.length / 2));
 }
 
+/** True when the agent only explored (read/list/grep) and never mutated source. */
+export function isExploreOnlyZeroEdit(trace: EvalRunTrace): boolean {
+  if (trace.filesWritten.length > 0) return false;
+  if (trace.toolCalls.length === 0) return false;
+  const hasMutatingAttempt = trace.toolCalls.some((c) => MUTATING_TOOLS_RE.test(c.name));
+  if (hasMutatingAttempt) return false;
+  return trace.toolCalls.every((c) => EXPLORE_ONLY_TOOLS_RE.test(c.name));
+}
+
+/** True when mutating tools were attempted but every attempt failed. */
+function hasOnlyFailedMutations(trace: EvalRunTrace): boolean {
+  const mutating = trace.toolCalls.filter((c) => MUTATING_TOOLS_RE.test(c.name));
+  return mutating.length > 0 && mutating.every((c) => !c.ok);
+}
+
 /**
  * Deterministically classify a single task trajectory.
  * Passed tasks return `null`.
@@ -162,7 +205,7 @@ export function classifyTrajectory(input: {
 
   // Runner never executed (missing CLI / auth) — do not let downstream
   // file/test grade noise override the unavailable root cause.
-  if (/unavailable on PATH|not on PATH|adapter unavailable|runner unavailable/i.test(text)) {
+  if (/unavailable on PATH|not on PATH|adapter unavailable|runner unavailable|DEEPSEEK_API_KEY is unset|MissingApiKey|API key.*(missing|unset)/i.test(text)) {
     return {
       primary: "unknown",
       allBuckets: ["unknown"],
@@ -193,35 +236,88 @@ export function classifyTrajectory(input: {
     evidence.push("Repeated failing tools or oscillating edits");
   }
 
-  if (CONTEXT_OVERFLOW_RE.test(text)) {
+  // Token / context budget exhaustion → context_overflow (before generic incomplete).
+  if (TOKEN_BUDGET_RE.test(text) || CONTEXT_OVERFLOW_RE.test(text)) {
     pushUnique(buckets, "context_overflow");
-    evidence.push("Context window / compaction pressure signal");
+    evidence.push(
+      TOKEN_BUDGET_RE.test(text)
+        ? "token_budget / context pressure (budget exhaustion)"
+        : "Context window / compaction pressure signal",
+    );
   }
 
   if (
     EDIT_MISMATCH_RE.test(text) ||
-    reasons.some((r) => /File contents mismatch|Missing expected file|forbidden substring|missing required substring/i.test(r))
+    hasOnlyFailedMutations(trace) ||
+    reasons.some((r) =>
+      /File contents mismatch|Missing expected file|forbidden substring|missing required substring/i.test(
+        r,
+      ),
+    )
   ) {
     pushUnique(buckets, "edit_mismatch");
-    evidence.push("Patch / file content mismatch signal");
+    evidence.push(
+      hasOnlyFailedMutations(trace)
+        ? "All mutating tool calls failed (patch / edit mismatch)"
+        : "Patch / file content mismatch signal",
+    );
   }
 
+  // Test failures after an edit → test_regression. When the agent never wrote
+  // source files, failing fixture tests are a consequence of an incomplete plan
+  // (not a regression introduced by a bad patch) — skip this bucket.
+  const attemptedEdit =
+    trace.filesWritten.length > 0 ||
+    trace.toolCalls.some((c) => MUTATING_TOOLS_RE.test(c.name) && c.ok);
   if (
-    TEST_REGRESSION_RE.test(text) ||
-    reasons.some((r) => /Command failed \((test|typecheck)\)/i.test(r))
+    attemptedEdit &&
+    (TEST_REGRESSION_RE.test(text) ||
+      reasons.some((r) => /Command failed \((test|typecheck)\)/i.test(r)))
   ) {
     pushUnique(buckets, "test_regression");
     evidence.push("Compile / typecheck / unit test left failing");
   }
 
-  if (
+  const mustTouchMissed = reasons.some((r) =>
+    /Required path not modified|Required tool not used/i.test(r),
+  );
+  const exploreOnly = isExploreOnlyZeroEdit(trace);
+
+  // max_turns exhaustion (live stopReason) → incomplete_plan with explicit reason.
+  if (MAX_TURNS_RE.test(text)) {
+    pushUnique(buckets, "incomplete_plan");
+    evidence.push(
+      exploreOnly
+        ? "max_turns exhausted after explore-only trajectory (no source edits)"
+        : "max_turns / turn budget exhausted before acceptance criteria met",
+    );
+    if (exploreOnly) {
+      evidence.push("agent explored without modifying any source file");
+    }
+  } else if (
     INCOMPLETE_RE.test(text) ||
-    reasons.some((r) =>
-      /Required path not modified|Required tool not used|Exceeded maxTurns/i.test(r),
-    )
+    mustTouchMissed ||
+    reasons.some((r) => /Exceeded maxTurns/i.test(r))
   ) {
     pushUnique(buckets, "incomplete_plan");
     evidence.push("Stopped before verifying acceptance criteria");
+  }
+
+  // Explore-only zero-edit only when grader also says must-touch / tools unmet
+  // (avoid classifying opaque provider aborts as incomplete_plan).
+  if (exploreOnly && mustTouchMissed) {
+    pushUnique(buckets, "incomplete_plan");
+    if (!evidence.some((e) => /without modifying/i.test(e))) {
+      evidence.push("agent explored without modifying any source file");
+    }
+  }
+
+  // Empty filesWritten + must-touch unmet (even if some non-explore tools ran).
+  if (trace.filesWritten.length === 0 && mustTouchMissed) {
+    pushUnique(buckets, "incomplete_plan");
+    if (!evidence.some((e) => /without modifying|explore-only|max_turns/i.test(e))) {
+      evidence.push("agent explored without modifying any source file");
+    }
   }
 
   // Map legacy grader taxonomy if present and still no buckets.
@@ -237,7 +333,11 @@ export function classifyTrajectory(input: {
 
   const primary = pickPrimaryBucket(buckets);
   const confidence: TrajectoryClassification["confidence"] =
-    evidence.length >= 2 || buckets.length === 1 ? "high" : buckets.length > 1 ? "medium" : "low";
+    evidence.length >= 2 || buckets.length === 1
+      ? "high"
+      : buckets.length > 1
+        ? "medium"
+        : "low";
 
   return {
     primary,
