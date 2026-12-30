@@ -1,0 +1,3 @@
+{"type":"item.started","item":{"id":"item_fail","type":"command_execution","command":"false","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_fail","type":"command_execution","command":"false","status":"failed","aggregated_output":"","exit_code":1}}
+{"type":"turn.failed","error":{"message":"command failed with exit code 1"}}

@@ -3,17 +3,61 @@
 export const STAGE_RADIAL_SECTOR_COUNT = 8
 /** Degrees per primary sector before gap. */
 export const STAGE_RADIAL_SECTOR_SPAN_DEG = 360 / STAGE_RADIAL_SECTOR_COUNT
-/** Half-gap carved from each sector edge so arcs don't touch. */
-export const STAGE_RADIAL_GAP_HALF_DEG = 2.25
-/** Angular hysteresis (deg) to avoid flicker across sector gaps. */
-export const STAGE_RADIAL_ANGULAR_HYSTERESIS_DEG = 2.5
 
+/**
+ * Single unified visual gap (px) enforced across:
+ * 1. hub outer edge ↔ primary inner edge
+ * 2. adjacent primary sectors (angular channel at mid-radius)
+ * 3. primary outer edge ↔ secondary inner edge
+ * 4. adjacent secondary sub-arcs (angular channel at mid-radius)
+ */
+export const STAGE_RADIAL_GAP_PX = 8
+
+/** Angular hysteresis (deg) to avoid flicker across sector gaps. */
+export const STAGE_RADIAL_ANGULAR_HYSTERESIS_DEG = 3
+
+/** Center hub visual radius (matches `.centerHub` half-size). */
 export const STAGE_RADIAL_R_CENTER = 52
-export const STAGE_RADIAL_R_PRIMARY_INNER = 64
-export const STAGE_RADIAL_R_PRIMARY_OUTER = 108
-export const STAGE_RADIAL_R_DASH_TRACK = 118
-export const STAGE_RADIAL_R_SECONDARY_INNER = 124
-export const STAGE_RADIAL_R_SECONDARY_OUTER = 158
+
+/** Primary ring — inner edge sits exactly GAP outside the hub. */
+export const STAGE_RADIAL_R_PRIMARY_INNER = STAGE_RADIAL_R_CENTER + STAGE_RADIAL_GAP_PX
+/** Primary ring outer edge (airy wedge thickness). */
+export const STAGE_RADIAL_R_PRIMARY_OUTER = 114
+/** Secondary ring — inner edge sits exactly GAP outside the primary outer edge. */
+export const STAGE_RADIAL_R_SECONDARY_INNER = STAGE_RADIAL_R_PRIMARY_OUTER + STAGE_RADIAL_GAP_PX
+export const STAGE_RADIAL_R_SECONDARY_OUTER = 162
+/** Decorative dashed track sits in the primary↔secondary channel. */
+export const STAGE_RADIAL_R_DASH_TRACK =
+  STAGE_RADIAL_R_PRIMARY_OUTER + STAGE_RADIAL_GAP_PX / 2
+
+/** Mid-radius used to convert the pixel GAP into an angular half-gap. */
+export const STAGE_RADIAL_PRIMARY_MID_R =
+  (STAGE_RADIAL_R_PRIMARY_INNER + STAGE_RADIAL_R_PRIMARY_OUTER) / 2
+export const STAGE_RADIAL_SECONDARY_MID_R =
+  (STAGE_RADIAL_R_SECONDARY_INNER + STAGE_RADIAL_R_SECONDARY_OUTER) / 2
+
+/**
+ * Half of the angular channel that yields a `gapPx` chord (visual gap) at
+ * `midRadius`. Carved evenly from each neighboring arc edge.
+ *
+ * Chord identity: `gapPx = 2 * midRadius * sin(halfGapRad)`.
+ */
+export function angularHalfGapDeg(
+  midRadius: number,
+  gapPx: number = STAGE_RADIAL_GAP_PX,
+): number {
+  if (midRadius <= 0) return 0
+  const ratio = Math.min(1, Math.max(0, gapPx / (2 * midRadius)))
+  return (Math.asin(ratio) * 180) / Math.PI
+}
+
+/** Angular half-gap between adjacent primary sectors. */
+export const STAGE_RADIAL_GAP_HALF_DEG = angularHalfGapDeg(STAGE_RADIAL_PRIMARY_MID_R)
+/** Angular half-gap between adjacent secondary sub-arcs. */
+export const STAGE_RADIAL_SECONDARY_GAP_HALF_DEG = angularHalfGapDeg(
+  STAGE_RADIAL_SECONDARY_MID_R,
+)
+
 /** Keep expanded dial this far inside the viewport edge. */
 export const STAGE_RADIAL_EDGE_MARGIN = 16
 
@@ -106,7 +150,7 @@ export function describeRoundedArcSector(
   rOuter: number,
   startAngle: number,
   endAngle: number,
-  cornerRadius = 6,
+  cornerRadius = 8,
 ): string {
   const sweep = normalizeAngle(endAngle - startAngle)
   if (sweep <= 0.01 || rOuter <= rInner) return ''
@@ -171,15 +215,19 @@ export function hitZoneForRadius(
   r: number,
   radii: {
     center?: number
+    primaryInner?: number
     primaryOuter?: number
     secondaryOuter?: number
   } = {},
 ): PolarHitZone {
   const center = radii.center ?? STAGE_RADIAL_R_CENTER
+  const primaryInner = radii.primaryInner ?? STAGE_RADIAL_R_PRIMARY_INNER
   const primaryOuter = radii.primaryOuter ?? STAGE_RADIAL_R_PRIMARY_OUTER
   const secondaryOuter = radii.secondaryOuter ?? STAGE_RADIAL_R_SECONDARY_OUTER
-  if (r < center) return 'center'
+  // Hub→primary GAP band counts as ring1 so the pointer never dies in the channel.
+  if (r < Math.min(center, primaryInner)) return 'center'
   if (r < primaryOuter) return 'ring1'
+  // Primary→secondary GAP band counts as ring2 (continuous hover into sub-arcs).
   if (r < secondaryOuter) return 'ring2'
   return 'outside'
 }
@@ -218,36 +266,85 @@ export function hitPrimarySector(
   return best
 }
 
-/** Secondary sub-action index along a bloom arc centered on the primary mid-angle. */
+/**
+ * Angular span of one secondary sub-arc inside a parent primary sector.
+ * Combined spans of all N sub-arcs (including inter-arc gaps) equal the parent's
+ * exact [start, end]. First sub-arc starts at parent.start; last ends at parent.end.
+ */
+export function secondarySubArcRange(
+  sectorIndex: number,
+  actionIndex: number,
+  actionCount: number,
+  gapHalfDeg = STAGE_RADIAL_SECONDARY_GAP_HALF_DEG,
+): { start: number; end: number } | null {
+  if (actionCount <= 0 || actionIndex < 0 || actionIndex >= actionCount) return null
+  const parent = sectorAngleRange(sectorIndex)
+  const parentSpan = normalizeAngle(parent.end - parent.start)
+  if (actionCount === 1) {
+    return { start: parent.start, end: parent.end }
+  }
+
+  const gapFull = gapHalfDeg * 2
+  const usable = Math.max(0, parentSpan - gapFull * (actionCount - 1))
+  const slice = usable / actionCount
+  const offset = actionIndex * (slice + gapFull)
+  return {
+    start: normalizeAngle(parent.start + offset),
+    end: normalizeAngle(parent.start + offset + slice),
+  }
+}
+
+/**
+ * Secondary sub-action under the pointer, constrained to the parent sector's
+ * exact angular span (subdivided evenly among N actions).
+ */
 export function hitSecondaryAction(
   thetaDeg: number,
   sectorIndex: number,
   actionCount: number,
-  arcSpanDeg = 56,
 ): number | null {
   if (actionCount <= 0) return null
-  if (actionCount === 1) return 0
-  const mid = sectorMidAngle(sectorIndex)
-  const half = arcSpanDeg / 2
-  const delta = shortestAngleDelta(mid, thetaDeg)
-  if (Math.abs(delta) > half + STAGE_RADIAL_ANGULAR_HYSTERESIS_DEG) return null
-  const t = (delta + half) / (arcSpanDeg || 1)
-  const index = Math.round(t * (actionCount - 1))
-  return Math.max(0, Math.min(actionCount - 1, index))
+  if (actionCount === 1) {
+    return angleInSector(thetaDeg, sectorIndex) ? 0 : null
+  }
+
+  const t = normalizeAngle(thetaDeg)
+  for (let i = 0; i < actionCount; i += 1) {
+    const range = secondarySubArcRange(sectorIndex, i, actionCount)
+    if (!range) continue
+    const { start, end } = range
+    if (start <= end) {
+      if (t >= start && t < end) return i
+    } else if (t >= start || t < end) {
+      return i
+    }
+  }
+
+  // Pointer in a secondary gap — snap to nearest mid while still inside parent.
+  if (!angleInSector(thetaDeg, sectorIndex)) return null
+  let best = 0
+  let bestDist = Infinity
+  for (let i = 0; i < actionCount; i += 1) {
+    const dist = Math.abs(shortestAngleDelta(secondaryActionAngle(sectorIndex, i, actionCount), t))
+    if (dist < bestDist) {
+      bestDist = dist
+      best = i
+    }
+  }
+  return best
 }
 
-/** Secondary action mid-angle for layout. */
+/** Mid-angle of a secondary sub-arc (for icon placement). */
 export function secondaryActionAngle(
   sectorIndex: number,
   actionIndex: number,
   actionCount: number,
-  arcSpanDeg = 56,
 ): number {
   if (actionCount <= 1) return sectorMidAngle(sectorIndex)
-  const mid = sectorMidAngle(sectorIndex)
-  const half = arcSpanDeg / 2
-  const t = actionIndex / (actionCount - 1)
-  return normalizeAngle(mid - half + t * arcSpanDeg)
+  const range = secondarySubArcRange(sectorIndex, actionIndex, actionCount)
+  if (!range) return sectorMidAngle(sectorIndex)
+  const span = normalizeAngle(range.end - range.start)
+  return normalizeAngle(range.start + span / 2)
 }
 
 /**

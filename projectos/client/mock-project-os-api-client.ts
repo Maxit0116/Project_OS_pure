@@ -203,6 +203,9 @@ export interface MockProjectOSApiClientOptions {
   localContextAssembler?: LocalContextAssemblerDependency;
   modelGateway?: ModelGateway;
   executors?: ExecutorRegistry;
+  /** Opt-in Path A AgentToolLoop executor (AG-02). */
+  enableToolLoop?: boolean;
+  toolLoopResolveModel?: import("../services/project-os-local-api.js").ProjectOSLocalApiOptions["toolLoopResolveModel"];
 }
 
 export class MockProjectOSApiClient extends ProjectOSLocalApi {
@@ -221,6 +224,10 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
         : {}),
       ...(options.modelGateway ? { modelGateway: options.modelGateway } : {}),
       ...(options.executors ? { executors: options.executors } : {}),
+      ...(options.enableToolLoop ? { enableToolLoop: true } : {}),
+      ...(options.toolLoopResolveModel
+        ? { toolLoopResolveModel: options.toolLoopResolveModel }
+        : {}),
     });
   }
 

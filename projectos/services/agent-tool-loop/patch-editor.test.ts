@@ -44,7 +44,21 @@ describe("applyHunksToText", () => {
       { oldText: "aa", newText: "bb" },
     ]);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/matched 2 times/u);
+    if (!result.ok) {
+      expect(result.error).toMatch(/matched 2 times/u);
+      expect(result.error).toMatch(/match at line/u);
+    }
+  });
+
+  it("includes line-context when oldText is missing", () => {
+    const result = applyHunksToText("const alpha = 1;\nconst beta = 2;\n", [
+      { oldText: "const gamma = 3;", newText: "const gamma = 4;" },
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toMatch(/oldText not found/u);
+      expect(result.error).toMatch(/line/u);
+    }
   });
 
   it("supports replaceAll", () => {

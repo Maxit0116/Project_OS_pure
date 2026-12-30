@@ -7,7 +7,13 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
+import {
+  AnimatePresence,
+  motion,
+  useMotionTemplate,
+  useMotionValue,
+  useReducedMotion,
+} from 'motion/react'
 import Icon from '../../components/ui/Icon'
 import { useI18n } from '../../i18n'
 import { countUnreadNotifications } from '../../notifications/openReminderNotifications'
@@ -17,7 +23,6 @@ import { selectDiffReviewAttention } from '../../state/pendingChangesDrawer'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import {
   cartesianToPolar,
-  clampExpandedDialCenter,
   clampHubPoint,
   defaultStageRadialAnchor,
   defaultStageRadialAnchorRatios,
@@ -28,11 +33,13 @@ import {
   pointFromAnchorRatios,
   polarToCartesian,
   secondaryActionAngle,
+  secondarySubArcRange,
   sectorAngleRange,
   sectorMidAngle,
   STAGE_RADIAL_R_DASH_TRACK,
   STAGE_RADIAL_R_PRIMARY_INNER,
   STAGE_RADIAL_R_PRIMARY_OUTER,
+  STAGE_RADIAL_R_SECONDARY_INNER,
   STAGE_RADIAL_R_SECONDARY_OUTER,
   STAGE_RADIAL_SECTOR_COUNT,
   anchorRatiosFromPoint,
@@ -44,18 +51,20 @@ import {
   resolveActiveStageHub,
   type StageRadialSector,
 } from './stageRadialConfig'
+import {
+  STAGE_RADIAL_COLLAPSE_DELAY_MS,
+  STAGE_RADIAL_DRAG_THRESHOLD_PX,
+  STAGE_RADIAL_POST_DRAG_SUPPRESS_MS,
+} from './stageRadialInteraction'
 import styles from './StageRadialMenu.module.css'
 
-/** Local collapse grace — do not share with ComposerStageDock timing. */
-const STAGE_RADIAL_COLLAPSE_DELAY_MS = 320
-const STAGE_RADIAL_DRAG_THRESHOLD_PX = 4
 const STAGE_RADIAL_ANCHOR_STORAGE_KEY = 'projectos_stage_radial_anchor'
 const DIAL_SIZE = 320
 const DIAL_CENTER = DIAL_SIZE / 2
 
-const springExpand = { type: 'spring' as const, stiffness: 420, damping: 28, mass: 0.85 }
-const springSoft = { type: 'spring' as const, stiffness: 380, damping: 32, mass: 0.9 }
-const springSettle = { type: 'spring' as const, stiffness: 520, damping: 36 }
+/** Snappy expand / collapse — low mass, critically damped-ish. */
+const springExpand = { type: 'spring' as const, stiffness: 520, damping: 34, mass: 0.72 }
+const springSoft = { type: 'spring' as const, stiffness: 480, damping: 36, mass: 0.7 }
 
 function readStoredAnchor(): AnchorRatios | null {
   if (typeof window === 'undefined') return null
@@ -106,6 +115,24 @@ interface PreviewModel {
   detail?: string
 }
 
+/** Precompute static sector paths once — never mutate `d` on hover (layout thrash). */
+function buildStaticSectorPaths(): string[] {
+  return Array.from({ length: STAGE_RADIAL_SECTOR_COUNT }, (_, index) => {
+    const { start, end } = sectorAngleRange(index)
+    return describeRoundedArcSector(
+      DIAL_CENTER,
+      DIAL_CENTER,
+      STAGE_RADIAL_R_PRIMARY_INNER,
+      STAGE_RADIAL_R_PRIMARY_OUTER,
+      start,
+      end,
+      8,
+    )
+  })
+}
+
+const STATIC_SECTOR_PATHS = buildStaticSectorPaths()
+
 export default function StageRadialMenu() {
   const { ts } = useI18n()
   const reduceMotion = useReducedMotion()
@@ -123,6 +150,7 @@ export default function StageRadialMenu() {
   const marketplaceOpen = useChatSessionStore((s) => s.marketplaceOpen)
   const agentFlowOpen = useChatSessionStore((s) => s.agentFlowOpen)
   const spatialCaptureOpen = useChatSessionStore((s) => s.spatialCaptureOpen)
+  const agentFlowViewMode = useWorkbenchStore((s) => s.agentFlowViewMode)
 
   const unreadNotifications = useNotificationCenterStore((s) =>
     countUnreadNotifications(s.items),
@@ -138,6 +166,7 @@ export default function StageRadialMenu() {
     marketplaceOpen,
     agentFlowOpen,
     spatialCaptureOpen,
+    agentFlowViewMode,
   })
 
   const [anchorRatios, setAnchorRatios] = useState<AnchorRatios | null>(() => readStoredAnchor())
@@ -157,8 +186,37 @@ export default function StageRadialMenu() {
     originY: number
     moved: boolean
   } | null>(null)
+  const shellRef = useRef<HTMLDivElement | null>(null)
   const dialRef = useRef<HTMLDivElement | null>(null)
   const lockedSectorRef = useRef<number | null>(null)
+  const hubPointRef = useRef(hubPoint)
+  const draggingRef = useRef(false)
+  const expandedRef = useRef(false)
+  const suppressExpandUntilRef = useRef(0)
+  const rafDragRef = useRef(0)
+
+  // GPU-composited position — updated imperatively during drag (no React re-render).
+  // Shell is a zero-size point; do NOT apply translate(-50%, -50%) here — that would
+  // shift the hub whenever a child (pill vs dial) changes width/height.
+  const posX = useMotionValue(hubPoint.x)
+  const posY = useMotionValue(hubPoint.y)
+  const shellTransform = useMotionTemplate`translate3d(${posX}px, ${posY}px, 0)`
+
+  hubPointRef.current = hubPoint
+  expandedRef.current = expanded
+  draggingRef.current = dragging
+
+  const dragHandlersRef = useRef({
+    move: (_event: PointerEvent) => {},
+    end: (_event: PointerEvent) => {},
+  })
+  // Stable identities so addEventListener / removeEventListener always pair.
+  const stableWindowDragMove = useRef((event: PointerEvent) => {
+    dragHandlersRef.current.move(event)
+  }).current
+  const stableWindowDragEnd = useRef((event: PointerEvent) => {
+    dragHandlersRef.current.end(event)
+  }).current
 
   const clearCollapseTimer = useCallback(() => {
     if (collapseTimerRef.current) {
@@ -177,28 +235,37 @@ export default function StageRadialMenu() {
   }, [clearCollapseTimer])
 
   const scheduleCollapse = useCallback(() => {
+    if (draggingRef.current) return
     clearCollapseTimer()
     collapseTimerRef.current = setTimeout(() => {
       collapseTimerRef.current = null
+      if (draggingRef.current) return
       collapseDial()
     }, STAGE_RADIAL_COLLAPSE_DELAY_MS)
   }, [clearCollapseTimer, collapseDial])
 
   const expandDial = useCallback(() => {
-    if (dragging) return
+    if (draggingRef.current) return
+    if (performance.now() < suppressExpandUntilRef.current) return
     clearCollapseTimer()
     setExpanded(true)
-  }, [clearCollapseTimer, dragging])
+  }, [clearCollapseTimer])
 
   useEffect(() => () => clearCollapseTimer(), [clearCollapseTimer])
 
   useEffect(() => {
     const onResize = () => {
-      setHubPoint(resolveHubPoint(anchorRatios ?? defaultStageRadialAnchorRatios(viewportSize())))
+      if (draggingRef.current) return
+      // Resize may reclamp the docked pill — never apply expanded-dial clearance
+      // (that would shift hubPoint on hover near edges and cause leave flicker).
+      const next = resolveHubPoint(anchorRatios ?? defaultStageRadialAnchorRatios(viewportSize()))
+      setHubPoint(next)
+      posX.set(next.x)
+      posY.set(next.y)
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [anchorRatios])
+  }, [anchorRatios, posX, posY])
 
   useEffect(() => {
     if (!expanded) return
@@ -212,14 +279,13 @@ export default function StageRadialMenu() {
     return () => window.removeEventListener('keydown', onKey)
   }, [expanded, collapseDial])
 
-  const displayCenter = useMemo(() => {
-    if (!expanded) return hubPoint
-    return clampExpandedDialCenter(
-      hubPoint,
-      viewportSize(),
-      STAGE_RADIAL_R_SECONDARY_OUTER,
-    )
-  }, [expanded, hubPoint])
+  /**
+   * Hit-test / visual center is always the committed hubPoint.
+   * Expand / collapse must never animate or rewrite x/y — only hub drag may.
+   */
+  const readVisualCenter = useCallback((): Point => {
+    return { x: posX.get(), y: posY.get() }
+  }, [posX, posY])
 
   const preview = useMemo((): PreviewModel => {
     const where = ts('topBar.stageRadial.whereTo')
@@ -300,118 +366,177 @@ export default function StageRadialMenu() {
 
   const updateHoverFromPointer = useCallback(
     (clientX: number, clientY: number) => {
-      const dx = clientX - displayCenter.x
-      const dy = clientY - displayCenter.y
+      const center = readVisualCenter()
+      const dx = clientX - center.x
+      const dy = clientY - center.y
       const { r, thetaDeg } = cartesianToPolar(dx, dy)
       const zone = hitZoneForRadius(r)
 
       if (zone === 'outside') {
-        setHoverSecondary(null)
-        scheduleCollapse()
+        // Dial shell is a square; polar "outside" includes the corners while the
+        // pointer is still over the dial. Never arm collapse here — only the
+        // shell's pointerleave owns leave-grace collapse.
+        setHoverSecondary((prev) => (prev == null ? prev : null))
         return
       }
 
       clearCollapseTimer()
 
       if (zone === 'center') {
-        setBloomSector(null)
-        setHoverSector(null)
-        setHoverSecondary(null)
         lockedSectorRef.current = null
+        setBloomSector((prev) => (prev == null ? prev : null))
+        setHoverSector((prev) => (prev == null ? prev : null))
+        setHoverSecondary((prev) => (prev == null ? prev : null))
         return
       }
 
       if (zone === 'ring1') {
         const sector = hitPrimarySector(thetaDeg, lockedSectorRef.current)
         lockedSectorRef.current = sector
-        setHoverSector(sector)
-        setBloomSector(null)
-        setHoverSecondary(null)
+        setHoverSector((prev) => (prev === sector ? prev : sector))
+        const count = sectors[sector]?.secondary.length ?? 0
+        // Bloom outer sub-arcs as soon as a multi-subpage primary is hovered.
+        if (count > 1) {
+          setBloomSector((prev) => (prev === sector ? prev : sector))
+        } else {
+          setBloomSector((prev) => (prev == null ? prev : null))
+        }
+        setHoverSecondary((prev) => (prev == null ? prev : null))
         return
       }
 
-      // ring2 — bloom secondary for the locked / nearest primary
+      // ring2 — keep parent bloom + hit-test angle-matched secondary sub-arcs
       const sector =
         lockedSectorRef.current ?? hitPrimarySector(thetaDeg, lockedSectorRef.current)
       lockedSectorRef.current = sector
-      setHoverSector(sector)
-      setBloomSector(sector)
+      setHoverSector((prev) => (prev === sector ? prev : sector))
       const count = sectors[sector]?.secondary.length ?? 0
-      setHoverSecondary(hitSecondaryAction(thetaDeg, sector, count))
+      if (count > 1) {
+        setBloomSector((prev) => (prev === sector ? prev : sector))
+        const nextSecondary = hitSecondaryAction(thetaDeg, sector, count)
+        setHoverSecondary((prev) => (prev === nextSecondary ? prev : nextSecondary))
+      } else {
+        setBloomSector((prev) => (prev == null ? prev : null))
+        setHoverSecondary((prev) => (prev == null ? prev : null))
+      }
     },
-    [clearCollapseTimer, displayCenter.x, displayCenter.y, scheduleCollapse, sectors],
+    [clearCollapseTimer, readVisualCenter, sectors],
   )
 
   const onDialPointerMove = useCallback(
     (event: ReactPointerEvent) => {
-      if (dragging || dragRef.current?.moved) return
-      if (!expanded) return
+      if (draggingRef.current || dragRef.current?.moved) return
+      if (!expandedRef.current) return
       updateHoverFromPointer(event.clientX, event.clientY)
     },
-    [dragging, expanded, updateHoverFromPointer],
+    [updateHoverFromPointer],
   )
+
+  const applyDragVisual = useCallback(
+    (point: Point) => {
+      hubPointRef.current = point
+      posX.set(point.x)
+      posY.set(point.y)
+    },
+    [posX, posY],
+  )
+
+  dragHandlersRef.current.move = (event: PointerEvent) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    event.preventDefault()
+    const dx = event.clientX - drag.startX
+    const dy = event.clientY - drag.startY
+    if (!drag.moved) {
+      if (Math.hypot(dx, dy) < STAGE_RADIAL_DRAG_THRESHOLD_PX) return
+      drag.moved = true
+      draggingRef.current = true
+      setDragging(true)
+      collapseDial()
+    }
+    const next = clampHubPoint(
+      { x: drag.originX + dx, y: drag.originY + dy },
+      viewportSize(),
+    )
+    // Coalesce to one visual write per frame — no React setState on the move path.
+    if (rafDragRef.current) cancelAnimationFrame(rafDragRef.current)
+    rafDragRef.current = requestAnimationFrame(() => {
+      rafDragRef.current = 0
+      applyDragVisual(next)
+    })
+  }
+
+  dragHandlersRef.current.end = (event: PointerEvent) => {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    dragRef.current = null
+
+    window.removeEventListener('pointermove', stableWindowDragMove)
+    window.removeEventListener('pointerup', stableWindowDragEnd)
+    window.removeEventListener('pointercancel', stableWindowDragEnd)
+
+    if (rafDragRef.current) {
+      cancelAnimationFrame(rafDragRef.current)
+      rafDragRef.current = 0
+    }
+
+    const shell = shellRef.current
+    if (shell) {
+      try {
+        shell.releasePointerCapture(event.pointerId)
+      } catch {
+        /* already released */
+      }
+    }
+
+    if (drag.moved) {
+      const finalPoint = hubPointRef.current
+      const ratios = anchorRatiosFromPoint(finalPoint, viewportSize())
+      setHubPoint(finalPoint)
+      setAnchorRatios(ratios)
+      persistAnchor(ratios)
+      suppressExpandUntilRef.current = performance.now() + STAGE_RADIAL_POST_DRAG_SUPPRESS_MS
+      draggingRef.current = false
+      setDragging(false)
+      return
+    }
+    draggingRef.current = false
+    setDragging(false)
+  }
 
   const beginDrag = useCallback(
     (event: ReactPointerEvent<HTMLElement>) => {
       if (event.button !== 0) return
       event.preventDefault()
-      const target = event.currentTarget
-      target.setPointerCapture(event.pointerId)
+      event.stopPropagation()
+
+      const origin = hubPointRef.current
       dragRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
         startY: event.clientY,
-        originX: hubPoint.x,
-        originY: hubPoint.y,
+        originX: origin.x,
+        originY: origin.y,
         moved: false,
       }
       clearCollapseTimer()
-    },
-    [clearCollapseTimer, hubPoint.x, hubPoint.y],
-  )
 
-  const onDragPointerMove = useCallback(
-    (event: ReactPointerEvent<HTMLElement>) => {
-      const drag = dragRef.current
-      if (!drag || drag.pointerId !== event.pointerId) return
-      const dx = event.clientX - drag.startX
-      const dy = event.clientY - drag.startY
-      if (!drag.moved) {
-        if (Math.hypot(dx, dy) < STAGE_RADIAL_DRAG_THRESHOLD_PX) return
-        drag.moved = true
-        setDragging(true)
-        collapseDial()
+      // Capture on the always-mounted shell so collapsing the dial mid-drag
+      // never drops the pointer stream (pill/hub swap used to lose capture).
+      const shell = shellRef.current
+      if (shell) {
+        try {
+          shell.setPointerCapture(event.pointerId)
+        } catch {
+          /* some environments reject capture on non-active pointers */
+        }
       }
-      const next = clampHubPoint(
-        { x: drag.originX + dx, y: drag.originY + dy },
-        viewportSize(),
-      )
-      setHubPoint(next)
-    },
-    [collapseDial],
-  )
 
-  const endDrag = useCallback(
-    (event: ReactPointerEvent<HTMLElement>) => {
-      const drag = dragRef.current
-      if (!drag || drag.pointerId !== event.pointerId) return
-      dragRef.current = null
-      try {
-        event.currentTarget.releasePointerCapture(event.pointerId)
-      } catch {
-        /* already released */
-      }
-      if (drag.moved) {
-        const ratios = anchorRatiosFromPoint(hubPoint, viewportSize())
-        setAnchorRatios(ratios)
-        persistAnchor(ratios)
-        setDragging(false)
-        return
-      }
-      setDragging(false)
-      // Treat as click on hub when expanded → no-op; collapsed click ignored (hover expands).
+      window.addEventListener('pointermove', stableWindowDragMove, { passive: false })
+      window.addEventListener('pointerup', stableWindowDragEnd)
+      window.addEventListener('pointercancel', stableWindowDragEnd)
     },
-    [hubPoint],
+    [clearCollapseTimer, stableWindowDragEnd, stableWindowDragMove],
   )
 
   const onHubDoubleClick = useCallback(() => {
@@ -420,72 +545,107 @@ export default function StageRadialMenu() {
     setHubPoint(defaults)
     setAnchorRatios(ratios)
     persistAnchor(ratios)
+    posX.set(defaults.x)
+    posY.set(defaults.y)
     collapseDial()
-  }, [collapseDial])
+  }, [collapseDial, posX, posY])
 
-  const motionTransition = reduceMotion ? { duration: 0.12 } : springExpand
-  const softTransition = reduceMotion ? { duration: 0.1 } : springSoft
+  useEffect(() => {
+    return () => {
+      window.removeEventListener('pointermove', stableWindowDragMove)
+      window.removeEventListener('pointerup', stableWindowDragEnd)
+      window.removeEventListener('pointercancel', stableWindowDragEnd)
+      if (rafDragRef.current) cancelAnimationFrame(rafDragRef.current)
+    }
+  }, [stableWindowDragEnd, stableWindowDragMove])
+
+  const motionTransition = reduceMotion ? { duration: 0.1 } : springExpand
+  const softTransition = reduceMotion ? { duration: 0.08 } : springSoft
 
   const showBadge = unreadNotifications > 0
   const showLive = !showBadge && (diffReviewAttention || agentFlowLive)
 
+  const activePageName = ts(activeHub.labelKey)
+  // Pill stays mounted and centered; hide only while the expanded dial is up
+  // (not during drag — drag collapses the dial and the pill is the live handle).
+  const pillHidden = expanded && !dragging
+
   const tree = (
     <div className={styles.overlayHost} data-stage-radial-overlay="">
       <motion.div
+        ref={shellRef}
         className={styles.interactive}
         data-workbench-stage-rail=""
+        data-stage-radial-zero-anchor=""
         data-expanded={expanded ? 'true' : 'false'}
         data-dragging={dragging ? 'true' : 'false'}
-        style={{ left: displayCenter.x, top: displayCenter.y }}
-        animate={{ left: displayCenter.x, top: displayCenter.y }}
-        transition={reduceMotion ? { duration: 0.12 } : springSettle}
+        data-stage-radial-page={activeHub.sectorId}
+        style={{ transform: shellTransform }}
+        onPointerEnter={() => {
+          if (!expandedRef.current && !draggingRef.current) expandDial()
+          else clearCollapseTimer()
+        }}
+        onPointerLeave={() => {
+          if (!draggingRef.current) scheduleCollapse()
+        }}
       >
-        <AnimatePresence mode="wait" initial={false}>
-          {!expanded ? (
-            <motion.button
-              key="pill"
-              type="button"
-              className={styles.pill}
-              aria-label={ts('topBar.stageRadial.label')}
-              aria-expanded={false}
-              aria-haspopup="menu"
-              title={ts(activeHub.labelKey)}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
-              transition={motionTransition}
-              onPointerEnter={expandDial}
-              onFocus={expandDial}
-              onPointerDown={beginDrag}
-              onPointerMove={onDragPointerMove}
-              onPointerUp={endDrag}
-              onPointerCancel={endDrag}
-              onDoubleClick={onHubDoubleClick}
-            >
-              <span className={styles.pillIconWrap}>
-                <Icon name={activeHub.icon} size="md" />
-                {showLive ? <span className={styles.liveDot} aria-hidden /> : null}
-              </span>
-              <span className={styles.pillLabel}>{ts(activeHub.labelKey)}</span>
-              {showBadge ? (
-                <span className={styles.unreadBadge} aria-hidden>
-                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
-                </span>
-              ) : null}
-            </motion.button>
+        {/*
+          Collapsed pill is always mounted at the (0,0) hub — never mount/unmount
+          on expand/collapse (that flash + size change caused leave flicker).
+          Cross-fade with pointer-events:none while the dial is expanded.
+        */}
+        <button
+          type="button"
+          className={`${styles.pill}${pillHidden ? ` ${styles.pillHidden}` : ''}`}
+          data-stage-radial-collapsed-pill=""
+          data-stage-radial-page-label={activePageName}
+          aria-label={`${ts('topBar.stageRadial.label')}: ${activePageName}`}
+          aria-expanded={expanded}
+          aria-haspopup="menu"
+          aria-hidden={pillHidden}
+          tabIndex={pillHidden ? -1 : 0}
+          title={activePageName}
+          onPointerEnter={expandDial}
+          onFocus={expandDial}
+          onPointerDown={beginDrag}
+          onDoubleClick={onHubDoubleClick}
+        >
+          <span className={styles.pillIconWrap}>
+            <Icon name={activeHub.icon} size="md" />
+            {showLive ? <span className={styles.liveDot} aria-hidden /> : null}
+          </span>
+          <span className={styles.pillLabel}>{activePageName}</span>
+          {showBadge ? (
+            <span className={styles.unreadBadge} aria-hidden>
+              {unreadNotifications > 99 ? '99+' : unreadNotifications}
+            </span>
           ) : (
+            <span className={styles.pillChevron} aria-hidden />
+          )}
+        </button>
+
+        {/* No mode="wait" — dial exit and pill reveal must overlap, not gap. */}
+        <AnimatePresence initial={false}>
+          {expanded ? (
             <motion.div
               key="dial"
               ref={dialRef}
               className={styles.dial}
               role="menu"
               aria-label={ts('topBar.stageRadial.label')}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
+              data-stage-radial-expanded-dial=""
+              initial={
+                reduceMotion
+                  ? { opacity: 0, x: '-50%', y: '-50%' }
+                  : { opacity: 0, scale: 0.88, x: '-50%', y: '-50%' }
+              }
+              animate={{ opacity: 1, scale: 1, x: '-50%', y: '-50%' }}
+              exit={
+                reduceMotion
+                  ? { opacity: 0, x: '-50%', y: '-50%' }
+                  : { opacity: 0, scale: 0.92, x: '-50%', y: '-50%' }
+              }
               transition={motionTransition}
-              onPointerEnter={clearCollapseTimer}
-              onPointerLeave={scheduleCollapse}
               onPointerMove={onDialPointerMove}
             >
               <svg
@@ -500,23 +660,13 @@ export default function StageRadialMenu() {
                   r={STAGE_RADIAL_R_DASH_TRACK}
                 />
                 {sectors.map((sector, index) => {
-                  const { start, end } = sectorAngleRange(index)
                   const active = hoverSector === index
                   const bloomed = bloomSector === index
                   const mid = sectorMidAngle(index)
                   const iconR =
-                    (STAGE_RADIAL_R_PRIMARY_INNER + STAGE_RADIAL_R_PRIMARY_OUTER) / 2 +
-                    (active || bloomed ? 6 : 0)
+                    (STAGE_RADIAL_R_PRIMARY_INNER + STAGE_RADIAL_R_PRIMARY_OUTER) / 2
                   const iconPos = polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR, mid)
-                  const path = describeRoundedArcSector(
-                    DIAL_CENTER,
-                    DIAL_CENTER,
-                    STAGE_RADIAL_R_PRIMARY_INNER,
-                    STAGE_RADIAL_R_PRIMARY_OUTER + (active || bloomed ? 4 : 0),
-                    start,
-                    end,
-                    7,
-                  )
+                  const path = STATIC_SECTOR_PATHS[index] ?? ''
                   return (
                     <g key={sector.id}>
                       <motion.path
@@ -534,10 +684,12 @@ export default function StageRadialMenu() {
                             : sector.id === 'reminders'
                               ? 'reminder-graph'
                               : sector.id === 'tools'
-                                ? sectors[index]?.icon === 'view.browser'
+                                ? sector.secondary.some((a) => a.id === 'browser')
                                   ? 'browser'
                                   : 'marketplace'
-                                : undefined
+                                : sector.id === 'agent-flow'
+                                  ? 'agent-flow'
+                                  : undefined
                         }
                         onClick={(event) => {
                           event.stopPropagation()
@@ -546,7 +698,7 @@ export default function StageRadialMenu() {
                         animate={
                           reduceMotion
                             ? undefined
-                            : { scale: active || bloomed ? 1.02 : 1 }
+                            : { scale: active || bloomed ? 1.045 : 1 }
                         }
                         transition={softTransition}
                         style={{ transformOrigin: `${DIAL_CENTER}px ${DIAL_CENTER}px` }}
@@ -567,51 +719,123 @@ export default function StageRadialMenu() {
                           <Icon name={sector.icon} size="md" />
                         </div>
                       </foreignObject>
-                      {bloomed ? (
-                        <foreignObject
-                          x={polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR + 22, mid).x - 48}
-                          y={polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR + 22, mid).y - 12}
-                          width={96}
-                          height={24}
-                          style={{ pointerEvents: 'none', overflow: 'visible' }}
-                        >
-                          <div className={styles.sectorLabel} style={{ position: 'relative', transform: 'none' }}>
-                            {ts(sector.labelKey)}
-                          </div>
-                        </foreignObject>
-                      ) : null}
                     </g>
                   )
                 })}
+
+                {bloomSector != null &&
+                sectors[bloomSector] &&
+                sectors[bloomSector]!.secondary.length > 1
+                  ? sectors[bloomSector]!.secondary.map((action, actionIndex) => {
+                      const count = sectors[bloomSector]!.secondary.length
+                      const range = secondarySubArcRange(bloomSector, actionIndex, count)
+                      if (!range) return null
+                      const path = describeRoundedArcSector(
+                        DIAL_CENTER,
+                        DIAL_CENTER,
+                        STAGE_RADIAL_R_SECONDARY_INNER,
+                        STAGE_RADIAL_R_SECONDARY_OUTER,
+                        range.start,
+                        range.end,
+                        6,
+                      )
+                      const angle = secondaryActionAngle(bloomSector, actionIndex, count)
+                      const iconR =
+                        (STAGE_RADIAL_R_SECONDARY_INNER + STAGE_RADIAL_R_SECONDARY_OUTER) / 2
+                      const iconPos = polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR, angle)
+                      const active = hoverSecondary === actionIndex
+                      const toolAttr =
+                        action.id === 'diagram-graph'
+                          ? 'diagram-graph'
+                          : action.id === 'github-graph'
+                            ? 'github-graph'
+                            : action.id === 'reminder-graph'
+                              ? 'reminder-graph'
+                              : action.id === 'marketplace'
+                                ? 'marketplace'
+                                : action.id === 'browser'
+                                  ? 'browser'
+                                  : action.id === 'agent-timeline'
+                                    ? 'agent-flow-timeline'
+                                    : action.id === 'agent-pool'
+                                      ? 'agent-flow-pool'
+                                      : undefined
+                      return (
+                        <g key={`${sectors[bloomSector]!.id}-${action.id}-${actionIndex}`}>
+                          <motion.path
+                            d={path}
+                            className={`${styles.secondaryArc}${
+                              active ? ` ${styles.secondaryArcActive}` : ''
+                            }`}
+                            role="menuitem"
+                            tabIndex={-1}
+                            aria-label={ts(action.labelKey)}
+                            data-chat-tool={toolAttr}
+                            data-stage-radial-secondary={action.id}
+                            initial={
+                              reduceMotion
+                                ? { opacity: 0 }
+                                : { opacity: 0, scale: 0.92 }
+                            }
+                            animate={{ opacity: 1, scale: active ? 1.03 : 1 }}
+                            exit={
+                              reduceMotion
+                                ? { opacity: 0 }
+                                : { opacity: 0, scale: 0.94 }
+                            }
+                            transition={softTransition}
+                            style={{ transformOrigin: `${DIAL_CENTER}px ${DIAL_CENTER}px` }}
+                            onClick={(event) => {
+                              event.stopPropagation()
+                              commitSecondary(sectors[bloomSector]!, actionIndex)
+                            }}
+                            onPointerEnter={() => {
+                              clearCollapseTimer()
+                              setHoverSecondary((prev) =>
+                                prev === actionIndex ? prev : actionIndex,
+                              )
+                            }}
+                          />
+                          <foreignObject
+                            x={iconPos.x - 12}
+                            y={iconPos.y - 12}
+                            width={24}
+                            height={24}
+                            style={{ pointerEvents: 'none', overflow: 'visible' }}
+                          >
+                            <div
+                              className={`${styles.secondaryArcIcon}${
+                                active ? ` ${styles.secondaryArcIconActive}` : ''
+                              }`}
+                              style={{ margin: 0, position: 'relative' }}
+                            >
+                              <Icon name={action.icon} size="sm" />
+                            </div>
+                          </foreignObject>
+                        </g>
+                      )
+                    })
+                  : null}
               </svg>
 
               <div
                 className={styles.centerHub}
                 onPointerDown={beginDrag}
-                onPointerMove={onDragPointerMove}
-                onPointerUp={endDrag}
-                onPointerCancel={endDrag}
                 onDoubleClick={onHubDoubleClick}
                 tabIndex={0}
                 role="button"
                 aria-label={ts('topBar.stageRadial.hub')}
               >
                 <div className={styles.previewStack}>
-                  <AnimatePresence mode="wait" initial={false}>
+                  <AnimatePresence mode="popLayout" initial={false}>
                     <motion.div
                       key={preview.key}
                       className={styles.previewCopy}
                       initial={
-                        reduceMotion
-                          ? { opacity: 0 }
-                          : { opacity: 0, y: 8 }
+                        reduceMotion ? { opacity: 0 } : { opacity: 0, y: 6 }
                       }
                       animate={{ opacity: 1, y: 0 }}
-                      exit={
-                        reduceMotion
-                          ? { opacity: 0 }
-                          : { opacity: 0, y: -8 }
-                      }
+                      exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
                       transition={softTransition}
                     >
                       <span className={styles.previewTitle}>{preview.title}</span>
@@ -623,76 +847,6 @@ export default function StageRadialMenu() {
                 </div>
               </div>
 
-              <div className={styles.secondaryLayer}>
-                <AnimatePresence>
-                  {bloomSector != null && sectors[bloomSector]
-                    ? sectors[bloomSector]!.secondary.map((action, actionIndex) => {
-                        const angle = secondaryActionAngle(
-                          bloomSector,
-                          actionIndex,
-                          sectors[bloomSector]!.secondary.length,
-                        )
-                        const pos = polarToCartesian(
-                          DIAL_CENTER,
-                          DIAL_CENTER,
-                          (STAGE_RADIAL_R_PRIMARY_OUTER + STAGE_RADIAL_R_SECONDARY_OUTER) / 2 + 8,
-                          angle,
-                        )
-                        const active = hoverSecondary === actionIndex
-                        const toolAttr =
-                          action.id === 'diagram-graph'
-                            ? 'diagram-graph'
-                            : action.id === 'github-graph'
-                              ? 'github-graph'
-                              : action.id === 'reminder-graph'
-                                ? 'reminder-graph'
-                                : action.id === 'marketplace'
-                                  ? 'marketplace'
-                                  : action.id === 'browser'
-                                    ? 'browser'
-                                    : undefined
-                        return (
-                          <motion.button
-                            key={`${sectors[bloomSector]!.id}-${action.id}-${actionIndex}`}
-                            type="button"
-                            className={`${styles.secondaryPill}${
-                              active ? ` ${styles.secondaryPillActive}` : ''
-                            }`}
-                            style={{ left: pos.x, top: pos.y }}
-                            role="menuitem"
-                            aria-label={ts(action.labelKey)}
-                            data-chat-tool={toolAttr}
-                            data-stage-radial-secondary={action.id}
-                            initial={
-                              reduceMotion
-                                ? { opacity: 0 }
-                                : { opacity: 0, scale: 0.85 }
-                            }
-                            animate={{ opacity: 1, scale: active ? 1.04 : 1 }}
-                            exit={
-                              reduceMotion
-                                ? { opacity: 0 }
-                                : { opacity: 0, scale: 0.9 }
-                            }
-                            transition={softTransition}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              commitSecondary(sectors[bloomSector]!, actionIndex)
-                            }}
-                            onPointerEnter={() => {
-                              clearCollapseTimer()
-                              setHoverSecondary(actionIndex)
-                            }}
-                          >
-                            <Icon name={action.icon} size="md" />
-                            <span>{ts(action.labelKey)}</span>
-                          </motion.button>
-                        )
-                      })
-                    : null}
-                </AnimatePresence>
-              </div>
-
               <span className={styles.srOnly}>
                 {Array.from({ length: STAGE_RADIAL_SECTOR_COUNT }, (_, i) => sectors[i]?.labelKey)
                   .filter(Boolean)
@@ -700,7 +854,7 @@ export default function StageRadialMenu() {
                   .join(', ')}
               </span>
             </motion.div>
-          )}
+          ) : null}
         </AnimatePresence>
       </motion.div>
     </div>

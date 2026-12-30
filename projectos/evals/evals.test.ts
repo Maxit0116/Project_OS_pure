@@ -7,6 +7,9 @@ import {
   applyExpectedOverlay,
   buildReport,
   compareReports,
+  createAgentToolLoopEvalRunner,
+  createCliRuntimeEvalRunner,
+  createEvalRunnerByAlias,
   createMockReferenceRunner,
   diffChangedPaths,
   EVAL_TASKS,
@@ -17,12 +20,24 @@ import {
   listEvalTaskIds,
   listFilesRecursive,
   materializeFixture,
+  normalizeRunnerAlias,
   renderMarkdownReport,
   runEvalSuite,
   writeReports,
   writeWorkspaceFile,
 } from "./index.js";
-import type { EvalGradeResult, EvalReport, EvalRunTrace, EvalTaskDefinition } from "./types.js";
+import type {
+  EvalGradeResult,
+  EvalReport,
+  EvalRunTrace,
+  EvalTaskDefinition,
+} from "./types.js";
+import type {
+  RuntimeAdapter,
+  RuntimeProbeResult,
+  RuntimeRunInput,
+  RuntimeRunResult,
+} from "../services/harness/runtime-adapters/index.js";
 
 const disposers: Array<() => void> = [];
 
@@ -39,19 +54,19 @@ function trackMaterialize(fixtureId: string): string {
 }
 
 describe("eval catalog", () => {
-  it("exposes exactly 16 tasks across 6 categories", () => {
-    expect(EVAL_TASKS).toHaveLength(16);
-    expect(listEvalTaskIds()).toHaveLength(16);
+  it("exposes exactly 22 tasks across 6 categories", () => {
+    expect(EVAL_TASKS).toHaveLength(22);
+    expect(listEvalTaskIds()).toHaveLength(22);
     const categories = new Set(EVAL_TASKS.map((t) => t.category));
     expect(categories).toEqual(
       new Set(["bugfix", "feature", "refactor", "self_heal", "multi_turn", "tool_use"]),
     );
     expect(EVAL_TASKS.filter((t) => t.category === "bugfix")).toHaveLength(4);
-    expect(EVAL_TASKS.filter((t) => t.category === "feature")).toHaveLength(3);
-    expect(EVAL_TASKS.filter((t) => t.category === "refactor")).toHaveLength(3);
+    expect(EVAL_TASKS.filter((t) => t.category === "feature")).toHaveLength(5);
+    expect(EVAL_TASKS.filter((t) => t.category === "refactor")).toHaveLength(4);
     expect(EVAL_TASKS.filter((t) => t.category === "self_heal")).toHaveLength(2);
-    expect(EVAL_TASKS.filter((t) => t.category === "multi_turn")).toHaveLength(2);
-    expect(EVAL_TASKS.filter((t) => t.category === "tool_use")).toHaveLength(2);
+    expect(EVAL_TASKS.filter((t) => t.category === "multi_turn")).toHaveLength(4);
+    expect(EVAL_TASKS.filter((t) => t.category === "tool_use")).toHaveLength(3);
   });
 
   it("has fixtures and expected overlays for every task", () => {
@@ -222,13 +237,13 @@ describe("grader", () => {
 });
 
 describe("mock-reference runner + suite", () => {
-  it("passes the full 16-task suite with mock-reference", async () => {
+  it("passes the full 22-task suite with mock-reference", async () => {
     const { report, grades } = await runEvalSuite({
       runner: createMockReferenceRunner(),
       tasks: EVAL_TASKS,
     });
-    expect(grades).toHaveLength(16);
-    expect(report.passed).toBe(16);
+    expect(grades).toHaveLength(22);
+    expect(report.passed).toBe(22);
     expect(report.failed).toBe(0);
     expect(report.passAt1).toBe(1);
     expect(report.runnerId).toBe("mock-reference");
@@ -329,5 +344,125 @@ describe("reports + compareReports gating", () => {
     expect(comparison.passAt1Delta).toBeCloseTo(0.5);
     expect(comparison.improvements).toEqual(["b"]);
     expect(comparison.regressions).toEqual([]);
+  });
+});
+
+describe("Path A / Path B eval runners", () => {
+  it("normalizes runner aliases", () => {
+    expect(normalizeRunnerAlias("mock")).toBe("mock");
+    expect(normalizeRunnerAlias("tool-loop")).toBe("tool-loop");
+    expect(normalizeRunnerAlias("path-a-tool-loop")).toBe("path-a-tool-loop");
+    expect(normalizeRunnerAlias("claude-code")).toBe("claude-code");
+    expect(normalizeRunnerAlias("codex")).toBe("codex");
+    expect(createEvalRunnerByAlias("mock").id).toBe("mock-reference");
+    expect(createEvalRunnerByAlias("tool-loop").id).toBe("tool-loop");
+  });
+
+  it("Path A oracle tool-loop runner passes a single-file bugfix via real AgentToolLoop", async () => {
+    const { report } = await runEvalSuite({
+      runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
+      tasks: [getEvalTask("bugfix-typo-constant")],
+    });
+    expect(report.passed).toBe(1);
+    expect(report.failed).toBe(0);
+    expect(report.tasks[0]?.telemetry?.toolCalls).toBeGreaterThan(0);
+  }, 60_000);
+
+  it("Path A oracle tool-loop runner passes the full 22-task suite", async () => {
+    const { report } = await runEvalSuite({
+      runner: createAgentToolLoopEvalRunner({ id: "tool-loop" }),
+      tasks: EVAL_TASKS,
+    });
+    expect(report.passed).toBe(22);
+    expect(report.failed).toBe(0);
+    expect(report.passAt1).toBe(1);
+  }, 180_000);
+
+  it("Path B runner reports unavailable when CLI binary is missing", async () => {
+    const missing: RuntimeAdapter = {
+      id: "claude-code",
+      label: "Claude Code CLI",
+      command: "claude",
+      buildArgv: ({ prompt }) => ["-p", prompt],
+      async probe(): Promise<RuntimeProbeResult> {
+        return {
+          id: "claude-code",
+          available: false,
+          command: "claude",
+          detail: "not on PATH",
+        };
+      },
+      async run(_input: RuntimeRunInput): Promise<RuntimeRunResult> {
+        throw new Error("should not run");
+      },
+    };
+    const { report } = await runEvalSuite({
+      runner: createCliRuntimeEvalRunner({
+        profile: "claude-code",
+        adapter: missing,
+      }),
+      tasks: [getEvalTask("bugfix-typo-constant")],
+    });
+    expect(report.passed).toBe(0);
+    expect(report.tasks[0]?.failureTaxonomy).toBe("other");
+    expect(report.tasks[0]?.reasons.some((r) => r.includes("unavailable") || r.includes("PATH"))).toBe(
+      true,
+    );
+  });
+
+  it("Path B runner maps injected adapter file_change + usage into trace/grade", async () => {
+    const fake: RuntimeAdapter = {
+      id: "codex",
+      label: "Codex CLI",
+      command: "codex",
+      buildArgv: ({ prompt }) => ["exec", prompt],
+      async probe(): Promise<RuntimeProbeResult> {
+        return { id: "codex", available: true, command: "/bin/codex" };
+      },
+      async run(input: RuntimeRunInput): Promise<RuntimeRunResult> {
+        // Apply oracle overlay so grading can pass — simulates a successful CLI edit.
+        applyExpectedOverlay(input.cwd, "bugfix-typo-constant");
+        const events = [
+          {
+            type: "tool_start" as const,
+            toolCallId: "t1",
+            name: "Edit",
+            input: { path: "src/greet.js" },
+          },
+          {
+            type: "file_change" as const,
+            path: "src/greet.js",
+            kind: "update" as const,
+          },
+          {
+            type: "done" as const,
+            result: "fixed",
+            usage: { inputTokens: 11, outputTokens: 5, totalCostUsd: 0.001 },
+          },
+        ];
+        for (const event of events) input.onEvent?.(event);
+        return {
+          ok: true,
+          cancelled: false,
+          timedOut: false,
+          exitCode: 0,
+          resultText: "fixed",
+          usage: { inputTokens: 11, outputTokens: 5, totalCostUsd: 0.001 },
+          events,
+        };
+      },
+    };
+    const { report, traces } = await runEvalSuite({
+      runner: createCliRuntimeEvalRunner({
+        profile: "codex",
+        adapter: fake,
+        id: "codex",
+      }),
+      tasks: [getEvalTask("bugfix-typo-constant")],
+    });
+    expect(report.passed).toBe(1);
+    expect(traces[0]?.telemetry?.inputTokens).toBe(11);
+    expect(traces[0]?.telemetry?.totalCostUsd).toBeCloseTo(0.001);
+    expect(traces[0]?.filesWritten).toContain("src/greet.js");
   });
 });

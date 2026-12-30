@@ -76,6 +76,9 @@ export function getProjectOsService(): ProjectOSLocalApi {
       executors: createExecutorRegistry({
         scripted: !app.isPackaged || process.env.PROJECTOS_SCRIPTED_EXECUTOR === '1',
       }),
+      // Opt-in Path A AgentToolLoop coding path — selectable alongside model + CLI runtimes.
+      // Default execution stays on the model profile until the user picks `tool-loop`.
+      enableToolLoop: true,
       // DEV ONLY: auto-seed Team Board wireframe sample into every opened project.
       // Remove / force false before shipping a packaged build.
       seedDevWireframeSample:

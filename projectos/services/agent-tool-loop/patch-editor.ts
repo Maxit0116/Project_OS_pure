@@ -51,17 +51,68 @@ function sha256Hex(bytes: Uint8Array | string): string {
   return `sha256:${createHash("sha256").update(data).digest("hex")}`;
 }
 
-function countOccurrences(haystack: string, needle: string): number {
-  if (!needle) return 0;
-  let count = 0;
+/** 1-based line numbers where `needle` occurs in `haystack`. */
+export function findOccurrenceLines(haystack: string, needle: string): number[] {
+  if (!needle) return [];
+  const lines: number[] = [];
   let from = 0;
   while (from <= haystack.length) {
     const idx = haystack.indexOf(needle, from);
     if (idx < 0) break;
-    count += 1;
-    from = idx + needle.length;
+    lines.push(haystack.slice(0, idx).split("\n").length);
+    from = idx + Math.max(needle.length, 1);
   }
-  return count;
+  return lines;
+}
+
+function formatSnippet(
+  text: string,
+  centerLine: number,
+  radius = 2,
+): string {
+  const lines = text.split("\n");
+  const start = Math.max(1, centerLine - radius);
+  const end = Math.min(lines.length, centerLine + radius);
+  const width = String(end).length;
+  const out: string[] = [];
+  for (let line = start; line <= end; line += 1) {
+    out.push(`${String(line).padStart(width, " ")}|${lines[line - 1] ?? ""}`);
+  }
+  return out.join("\n");
+}
+
+/** Best-effort line-context hint when oldText is missing or ambiguous. */
+export function buildMatchContextHint(
+  text: string,
+  oldText: string,
+  occurrenceLines: readonly number[],
+): string {
+  if (occurrenceLines.length > 0) {
+    const samples = occurrenceLines.slice(0, 5).map((line) => {
+      return `match at line ${line}:\n${formatSnippet(text, line)}`;
+    });
+    const extra =
+      occurrenceLines.length > 5
+        ? `\n… and ${occurrenceLines.length - 5} more match(es)`
+        : "";
+    return `${samples.join("\n")}${extra}`;
+  }
+
+  const firstLine = oldText.split("\n").find((line) => line.trim().length > 0);
+  if (firstLine) {
+    const partialLines = findOccurrenceLines(text, firstLine);
+    if (partialLines.length > 0) {
+      const line = partialLines[0]!;
+      return (
+        `oldText not found exactly; closest partial match of first line at line ${line}:\n` +
+        formatSnippet(text, line)
+      );
+    }
+  }
+
+  const total = text.split("\n").length;
+  const mid = Math.max(1, Math.floor(total / 2));
+  return `oldText not found; file has ${total} line(s). Mid-file context:\n${formatSnippet(text, mid)}`;
 }
 
 export function applyHunksToText(
@@ -82,11 +133,14 @@ export function applyHunksToText(
     if (!hunk.oldText) {
       return { ok: false, error: `hunk[${index}] oldText must be non-empty for str_replace` };
     }
-    const occurrences = countOccurrences(next, hunk.oldText);
+    const occurrenceLines = findOccurrenceLines(next, hunk.oldText);
+    const occurrences = occurrenceLines.length;
     if (occurrences === 0) {
       return {
         ok: false,
-        error: `hunk[${index}] oldText not found (uniqueness check failed)`,
+        error:
+          `hunk[${index}] oldText not found (uniqueness check failed).\n` +
+          buildMatchContextHint(next, hunk.oldText, occurrenceLines),
       };
     }
     if (!hunk.replaceAll && occurrences !== 1) {
@@ -94,7 +148,8 @@ export function applyHunksToText(
         ok: false,
         error:
           `hunk[${index}] oldText matched ${occurrences} times; ` +
-          "refuse ambiguous replace (set replaceAll=true to replace every occurrence)",
+          "refuse ambiguous replace (set replaceAll=true to replace every occurrence).\n" +
+          buildMatchContextHint(next, hunk.oldText, occurrenceLines),
       };
     }
     if (hunk.replaceAll) {
@@ -231,7 +286,7 @@ export async function applyWorkspacePatch(
       content: `Atomic write failed (${result.outcome}) for '${relativePath}'`,
       fileDiff: {
         path: relativePath,
-        beforeSha256: beforeBytes ? sha256Hex(beforeBytes) : undefined,
+        ...(beforeBytes ? { beforeSha256: sha256Hex(beforeBytes) } : {}),
         afterSha256: sha256Hex(afterBytes),
         diff: createTwoFilesPatch(
           relativePath,

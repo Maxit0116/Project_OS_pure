@@ -1,9 +1,9 @@
 /**
  * Standalone autonomous AgentToolLoop coding & general-task engine.
  *
- * Self-contained under `projectos/services/agent-tool-loop/`. Import this
- * module directly — do not wire through the large orchestrator / local-api
- * surfaces unless a later integration thread explicitly asks for it.
+ * Self-contained under `projectos/services/agent-tool-loop/`. The V2 AG-02
+ * integration registers an opt-in `tool-loop` executor via LocalApi /
+ * agent-orchestrator; import this module for the engine itself.
  */
 
 export {
@@ -21,6 +21,8 @@ export {
 export {
   applyHunksToText,
   applyWorkspacePatch,
+  buildMatchContextHint,
+  findOccurrenceLines,
   SMALL_FILE_FULL_WRITE_BYTES,
 } from "./patch-editor.js";
 export type { ApplyPatchInput, ApplyPatchResult, PatchHunk } from "./patch-editor.js";
@@ -49,9 +51,21 @@ export {
   globFilesTool,
   grepSearchTool,
   editPatchTool,
+  editFilePatchTool,
+  resolveEditFilePatchHunks,
+  runDiagnosticsTool,
+  parseTscDiagnostics,
+  parseVitestDiagnostics,
+  summarizeDiagnostics,
+  runIncrementalDiagnostics,
   runShellTool,
   codegraphQueryTool,
   lspDiagnosticsTool,
+} from "./tools/index.js";
+export type {
+  StructuredDiagnostic,
+  DiagnosticsCommandResult,
+  DiagnosticsCommandRunner,
 } from "./tools/index.js";
 export { AGENT_TOOL_LOOP_BUILTIN_NAMES } from "./types.js";
 export type {
@@ -77,3 +91,56 @@ export type {
   AgentToolLoopTurnRecord,
   AgentToolLoopResult,
 } from "./types.js";
+
+/** AG-04 Plan-Execute-Replan hooks (standalone; register via createPlanningTools). */
+export {
+  PlanExecuteReplanMachine,
+  getNextRunnableSubtasks,
+  computePlanProgress,
+  createPlanningTools,
+  PLANNING_TOOL_NAMES,
+  DEFAULT_REPLAN_POLICY,
+} from "./planning/index.js";
+export type {
+  PlanMachineOptions,
+  PlanningToolName,
+  SubtaskStatus,
+  PlanSubtask,
+  TaskPlan,
+  PlanEvent,
+  ReplanTriggerReason,
+  ReplanPolicy,
+  PlanProgress,
+  ReplanOp,
+  ReplanPatch,
+  ReplanPrompt,
+  CreatePlanInput,
+  UpdatePlanStepInput,
+} from "./planning/index.js";
+
+/** AG-05 structured context compaction hooks (standalone; invoke between turns). */
+export {
+  ContextCompactionEngine,
+  compactSession,
+  compactSessionSync,
+  buildDeterministicSummary,
+  estimateTokensFromText,
+  estimateTurnTokens,
+  estimateSessionTokens,
+  mergeBudget,
+  thresholdTokens,
+  summaryToPromptText,
+  DEFAULT_TOKEN_BUDGET,
+} from "./compaction/index.js";
+export type {
+  TaskPlanSnapshot,
+  ArtifactPointer,
+  CompactedSessionSummary,
+  CompactionTurn,
+  CompactionSessionState,
+  TokenBudgetConfig,
+  TokenEstimate,
+  CompactionResult,
+  LlmSummarizer,
+  CompactOptions,
+} from "./compaction/index.js";

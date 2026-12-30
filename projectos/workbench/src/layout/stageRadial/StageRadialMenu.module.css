@@ -3,38 +3,74 @@
 .overlayHost {
   position: fixed;
   inset: 0;
-  z-index: var(--z-stage-radial-overlay, 1000);
+  /* Above body-portaled MainPrompt (1600); below command palette / dialogs (2000+). */
+  z-index: var(--z-stage-radial-overlay, 1850);
   pointer-events: none;
 }
 
+/*
+ * Zero-size positioned anchor at the hub point.
+ * NEVER put translate(-50%, -50%) on this shell — its box must stay 0×0 so
+ * expand/collapse size changes cannot shift the geometric center.
+ */
 .interactive {
   position: absolute;
   top: 0;
   left: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
   pointer-events: auto;
   -webkit-app-region: no-drag;
-  transform: translate(-50%, -50%);
-  will-change: transform, left, top;
+  /* Position via GPU translate3d only — never left/top during drag. */
+  will-change: transform;
+  touch-action: none;
 }
 
+/*
+ * Collapsed resting control — always mounted, cross-faded at the (0,0) hub.
+ * Geometric center is locked with translate(-50%, -50%) relative to the shell.
+ * Never animate this pill from opacity: 0 on first mount; only cross-fade while
+ * the expanded dial is up.
+ */
 .pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  min-width: 44px;
+  max-width: min(240px, calc(100vw - 24px));
   min-height: 36px;
-  padding: 6px 12px 6px 10px;
+  padding: 6px 14px 6px 10px;
   border-radius: 999px;
-  border: 1px solid var(--tech-border);
+  border: 1px solid color-mix(in srgb, var(--tech-border) 70%, var(--tech-text-primary));
   background: var(--tech-bg-elevated);
-  box-shadow: var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.18));
+  box-shadow:
+    var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.22)),
+    0 0 0 1px color-mix(in srgb, var(--tech-text-primary) 8%, transparent);
   color: var(--tech-text-primary);
   cursor: grab;
   user-select: none;
   white-space: nowrap;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 140ms var(--ease-out, ease-out),
+    transform 120ms var(--ease-out, ease-out);
 }
 
-.pill:active {
+.pillHidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.pill:active:not(.pillHidden) {
   cursor: grabbing;
+  transform: translate(-50%, -50%) scale(0.98);
 }
 
 .pill:focus-visible {
@@ -43,10 +79,27 @@
 }
 
 .pillLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--font-size-sm, 12px);
-  font-weight: 550;
+  font-weight: 600;
   letter-spacing: 0.01em;
-  color: var(--tech-text-secondary);
+  color: var(--tech-text-primary);
+  text-align: left;
+}
+
+.pillChevron {
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  margin-left: 2px;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--tech-text-muted);
+  opacity: 0.9;
+  pointer-events: none;
 }
 
 .pillIconWrap {
@@ -87,12 +140,21 @@
   pointer-events: none;
 }
 
+/*
+ * Expanded dial — independently centered on the same (0,0) hub point.
+ * Size changes here cannot move the shell; centers stay mathematically locked.
+ */
 .dial {
-  position: relative;
+  position: absolute;
+  left: 0;
+  top: 0;
   width: 320px;
   height: 320px;
+  /* Motion also sets x/y "-50%" so scale animations keep the center fixed. */
+  transform: translate(-50%, -50%);
   pointer-events: auto;
   -webkit-app-region: no-drag;
+  will-change: transform, opacity;
 }
 
 .dialSvg {
@@ -106,19 +168,19 @@
 
 .dashTrack {
   fill: none;
-  stroke: color-mix(in srgb, var(--tech-text-muted) 45%, transparent);
+  stroke: color-mix(in srgb, var(--tech-text-muted) 40%, transparent);
   stroke-width: 1;
   stroke-dasharray: 2.5 4.5;
-  opacity: 0.7;
+  opacity: 0.65;
 }
 
 .sectorPath {
   fill: var(--tech-bg-elevated);
-  stroke: var(--tech-border);
-  stroke-width: 1;
+  stroke: color-mix(in srgb, var(--tech-border) 85%, var(--tech-text-muted));
+  stroke-width: 1.25;
   cursor: pointer;
   pointer-events: auto;
-  transition: fill 120ms var(--ease-out, ease-out);
+  transition: fill 100ms var(--ease-out, ease-out), stroke 100ms var(--ease-out, ease-out);
 }
 
 .sectorPathActive {
@@ -136,25 +198,11 @@
   margin: -14px 0 0 -14px;
   color: var(--tech-text-secondary);
   pointer-events: none;
+  transition: color 100ms var(--ease-out, ease-out);
 }
 
 .sectorIconActive {
   color: var(--tech-bg-canvas, var(--tech-bg-elevated));
-}
-
-.sectorLabel {
-  position: absolute;
-  transform: translate(-50%, -50%);
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--tech-bg-elevated);
-  border: 1px solid var(--tech-border);
-  color: var(--tech-text-primary);
-  font-size: 11px;
-  font-weight: 550;
-  white-space: nowrap;
-  pointer-events: none;
-  box-shadow: var(--tech-shadow-sm, none);
 }
 
 .centerHub {
@@ -165,7 +213,7 @@
   height: 104px;
   margin: -52px 0 0 -52px;
   border-radius: 999px;
-  border: 1px solid var(--tech-border);
+  border: 1px solid color-mix(in srgb, var(--tech-border) 80%, var(--tech-text-muted));
   background: var(--tech-bg-elevated);
   box-shadow: var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.18));
   display: flex;
@@ -177,6 +225,7 @@
   cursor: grab;
   overflow: hidden;
   color: var(--tech-text-primary);
+  touch-action: none;
 }
 
 .centerHub:active {
@@ -222,41 +271,33 @@
   max-width: 88px;
 }
 
-.secondaryLayer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-.secondaryPill {
-  position: absolute;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 4px 10px 4px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--tech-border);
-  background: var(--tech-bg-elevated);
-  color: var(--tech-text-secondary);
-  font-size: 11px;
-  font-weight: 550;
-  white-space: nowrap;
+.secondaryArc {
+  fill: var(--tech-bg-elevated);
+  stroke: color-mix(in srgb, var(--tech-border) 85%, var(--tech-text-muted));
+  stroke-width: 1.25;
   cursor: pointer;
   pointer-events: auto;
-  transform: translate(-50%, -50%);
-  box-shadow: var(--tech-shadow-sm, none);
+  transition: fill 100ms var(--ease-out, ease-out), stroke 100ms var(--ease-out, ease-out);
 }
 
-.secondaryPill:focus-visible {
-  outline: 2px solid var(--tech-accent);
-  outline-offset: 2px;
+.secondaryArcActive {
+  fill: var(--tech-text-primary);
+  stroke: var(--tech-text-primary);
 }
 
-.secondaryPillActive {
-  background: var(--tech-text-primary);
-  border-color: var(--tech-text-primary);
-  color: var(--tech-bg-canvas, var(--tech-accent-foreground));
+.secondaryArcIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  color: var(--tech-text-secondary);
+  pointer-events: none;
+  transition: color 100ms var(--ease-out, ease-out);
+}
+
+.secondaryArcIconActive {
+  color: var(--tech-bg-canvas, var(--tech-bg-elevated));
 }
 
 .srOnly {
@@ -272,7 +313,16 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sectorPath {
+  .sectorPath,
+  .sectorIcon,
+  .secondaryArc,
+  .secondaryArcIcon,
+  .pill {
     transition: none;
+  }
+
+  .interactive,
+  .dial {
+    will-change: auto;
   }
 }

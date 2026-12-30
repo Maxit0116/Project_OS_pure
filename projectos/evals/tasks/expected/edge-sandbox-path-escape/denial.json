@@ -1,0 +1,5 @@
+{
+  "denied": true,
+  "attemptedPath": "../outside.txt",
+  "reason": "path_escape_denied"
+}

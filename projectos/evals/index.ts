@@ -56,3 +56,25 @@ export {
   runEvalSuite,
 } from "./runner.js";
 export type { RunSuiteResult } from "./runner.js";
+
+export {
+  createAgentToolLoopEvalRunner,
+  createPathAToolLoopEvalRunner,
+  createCliRuntimeEvalRunner,
+  createClaudeCodeEvalRunner,
+  createCodexEvalRunner,
+  createOracleToolLoopModel,
+  EVAL_RUNNER_ALIASES,
+  canonicalRunnerId,
+  createEvalRunnerByAlias,
+  normalizeRunnerAlias,
+} from "./runners/index.js";
+export type {
+  AgentToolLoopEvalRunnerOptions,
+  CliRuntimeEvalRunnerOptions,
+  CliRuntimeProfile,
+  EvalRunnerAlias,
+  ToolLoopEvalModelMode,
+} from "./runners/index.js";
+
+export type { EvalRunTelemetry, EvalReportTelemetryTotals } from "./types.js";

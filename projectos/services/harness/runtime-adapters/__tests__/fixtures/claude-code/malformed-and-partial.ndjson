@@ -1,0 +1,4 @@
+{"type":"assistant","message":{"content":[{"type":"text","text":"partial-start"
+NOT_JSON_LINE
+{"type":"assistant","message":{"content":[{"type":"text","text":"recovered"}]}}
+{"type":"result","subtype":"success","result":"recovered","usage":{"input_tokens":5,"output_tokens":3}}
