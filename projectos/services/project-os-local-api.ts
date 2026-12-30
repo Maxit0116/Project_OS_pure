@@ -552,6 +552,12 @@ import {
   unmetRequirementsPayload,
 } from "./agent-orchestrator/index.js";
 import {
+  registerToolLoopExecutor,
+  TOOL_LOOP_EXECUTOR_ID,
+} from "./agent-orchestrator/register-tool-loop-executor.js";
+import type { AgentToolLoopExecutorResolveModelInput } from "./agent-orchestrator/tool-loop-executor.js";
+import type { AgentToolLoopModel } from "./agent-tool-loop/types.js";
+import {
   pickRefinementBackend,
   agentRunUsesModel,
 } from "./execution-router.js";
@@ -681,6 +687,19 @@ const MAX_RECENT_CHANGES = 50;
 export interface ProjectOSLocalApiOptions {
   /** Agent runtimes a request may choose instead of a model profile. Empty by default. */
   executors?: ExecutorRegistry;
+  /**
+   * Opt-in Path A AgentToolLoop executor slot (`tool-loop`). Default false so
+   * existing LocalApi tests and fixture builds stay on model/runtime only.
+   * Desktop enables this so coding runs can select Agent Tool Loop.
+   */
+  enableToolLoop?: boolean;
+  /**
+   * Tests inject a deterministic AgentToolLoop model. Production uses the
+   * configured model profile via model-gateway `completeStream`.
+   */
+  toolLoopResolveModel?: (
+    input: AgentToolLoopExecutorResolveModelInput,
+  ) => AgentToolLoopModel | Promise<AgentToolLoopModel>;
   sampleWorkspaceRoot?: string;
   /**
    * DEV ONLY: when true, every opened workspace gets the Team Board wireframe
@@ -1183,6 +1202,32 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     this.secretStore = options.secretStore ?? new InMemorySecretStore();
     this.settingsService = new SettingsService(this.secretStore);
     this.modelGateway = options.modelGateway ?? new ModelGateway({ secretStore: this.secretStore });
+    if (options.enableToolLoop) {
+      registerToolLoopExecutor({
+        registry: this.executors,
+        secretStore: this.secretStore,
+        resolveModelProfile: (task) => {
+          const workspace = this.workspacesByProjectId.get(task.projectId);
+          if (!workspace) return undefined;
+          return resolveModelExecution(workspace.settings)?.profile;
+        },
+        resolveWorkspaceRoot: (task) =>
+          this.workspacesByProjectId.get(task.projectId)?.workspaceRoot,
+        resolveProjectOSRoot: (task) =>
+          this.workspacesByProjectId.get(task.projectId)?.projectOSRoot,
+        resolvePermissionRules: (task) => {
+          const root = this.workspacesByProjectId.get(task.projectId)?.workspaceRoot;
+          if (!root) return [];
+          return loadToolPermissionDocument(root).rules;
+        },
+        ...(options.toolLoopResolveModel
+          ? { resolveModel: options.toolLoopResolveModel }
+          : {}),
+        ...(options.auditDirectory
+          ? { auditDirectory: options.auditDirectory }
+          : {}),
+      });
+    }
     this.refinementService = new PromptRefinementService(this.modelGateway);
     this.chatTitleService = new ChatTitleService(this.modelGateway);
     this.codeFileUnderstandingService = new CodeFileUnderstandingService(
@@ -3976,9 +4021,19 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     }
     // Fixed now so the card names who will see the file and diff, and the approval covers it.
     // A dev stand-in is never validated and never sends anything to a model, so it names none.
+    const isToolLoop = runtime.executorId === TOOL_LOOP_EXECUTOR_ID;
     const validator = this.executors.resolve(runtime.executorId)?.devOnly
       ? undefined
       : resolveModelExecution(workspace.settings);
+    if (isToolLoop && !validator) {
+      throw new ProjectOSError(
+        "settings_not_found",
+        "Agent Tool Loop needs a configured model profile before it can change a file",
+      );
+    }
+    const assumption = isToolLoop
+      ? `${runtime.label} uses the configured model with the AgentToolLoop engine and edits only ${request.filePath}.`
+      : `${runtime.label} runs without a model and edits only ${request.filePath}.`;
     return computeProjectGraphHash(workspace.graph).then((baseGraphHash) => {
       const draft = RequestIntentSchema.parse({
         version: "0.1.0",
@@ -3995,7 +4050,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           allow: { editExisting: true, addParts: false, deletePartIds: [] },
         }],
         structuralEffects: [],
-        assumptions: [`${runtime.label} runs without a model and edits only ${request.filePath}.`],
+        assumptions: [assumption],
         outOfScope: ["Other files, new nodes and deletions."],
         acceptance: [request.rawRequest],
         questions: [],
@@ -6469,6 +6524,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       let disposed = false;
       const seenEventIds = new Set<string>();
       const seenTraceIds = new Set<string>();
+      const seenStreamIds = new Set<string>();
       const deliver = (event: AgentRunEvent): void => {
         if (disposed || seenEventIds.has(event.eventId)) {
           return;
@@ -6478,6 +6534,19 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           cb(event);
         } catch (error) {
           console.error("[projectos] streamAgentRun callback failed", error);
+        }
+      };
+      const deliverStreaming = (
+        event: import("../contracts/run-state.js").StreamingDeltaEvent,
+      ): void => {
+        if (disposed || seenStreamIds.has(event.eventId)) {
+          return;
+        }
+        seenStreamIds.add(event.eventId);
+        try {
+          cb(event);
+        } catch (error) {
+          console.error("[projectos] streamAgentRun streaming callback failed", error);
         }
       };
       const deliverTransient = (trace: AgentTransientTrace): void => {
@@ -6493,6 +6562,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       };
       const activeOrchestratorRuns = this.activeOrchestratorRuns;
       const unsubscribe = this.orchestrator.subscribe(runId, deliver);
+      const unsubscribeStreaming = this.orchestrator.subscribeStreaming(
+        runId,
+        deliverStreaming,
+      );
       const unsubscribeTransient = transientCb
         ? this.orchestrator.subscribeTransient(runId, deliverTransient)
         : () => undefined;
@@ -6504,6 +6577,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         runId,
         unsubscribe: () => {
           unsubscribe();
+          unsubscribeStreaming();
           unsubscribeTransient();
         },
       });
@@ -6512,6 +6586,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         dispose(): void {
           disposed = true;
           unsubscribe();
+          unsubscribeStreaming();
           unsubscribeTransient();
           activeOrchestratorRuns.delete(runId);
         },
