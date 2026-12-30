@@ -20,6 +20,21 @@ export { runShellTool } from "./run-shell.js";
 export { codegraphQueryTool } from "./codegraph-query.js";
 export { lspDiagnosticsTool } from "./lsp-diagnostics.js";
 export {
+  selectImpactedTestsTool,
+  selectImpactedTests,
+  conventionTestCandidates,
+  isTestPath,
+  isSourcePath,
+  buildLenientImportGraph,
+  listChangedFilesFromGit,
+} from "./select-impacted-tests.js";
+export type {
+  SelectImpactedTestsInput,
+  SelectImpactedTestsResult,
+  ImpactedTestReason,
+  ImportGraphSnapshot,
+} from "./select-impacted-tests.js";
+export {
   buildMcpBridgeTools,
   executeMcpTool,
   mcpDispatchTool,

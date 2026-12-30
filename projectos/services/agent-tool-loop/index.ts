@@ -61,11 +61,22 @@ export {
   runShellTool,
   codegraphQueryTool,
   lspDiagnosticsTool,
+  selectImpactedTestsTool,
+  selectImpactedTests,
+  conventionTestCandidates,
+  isTestPath,
+  isSourcePath,
+  buildLenientImportGraph,
+  listChangedFilesFromGit,
 } from "./tools/index.js";
 export type {
   StructuredDiagnostic,
   DiagnosticsCommandResult,
   DiagnosticsCommandRunner,
+  SelectImpactedTestsInput,
+  SelectImpactedTestsResult,
+  ImpactedTestReason,
+  ImportGraphSnapshot,
 } from "./tools/index.js";
 export { AGENT_TOOL_LOOP_BUILTIN_NAMES } from "./types.js";
 export type {

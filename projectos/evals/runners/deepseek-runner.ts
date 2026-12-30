@@ -1,0 +1,313 @@
+/**
+ * Live DeepSeek / OpenAI-compatible eval runner (`--runner deepseek`).
+ *
+ * Reads credentials strictly from the environment (or an optional --env-file
+ * loaded by the CLI). Never hardcodes or logs API keys. When the key is
+ * missing, each task returns a graceful skip/error trace so CI can report
+ * without failing the process with an uncaught exception.
+ */
+import { readdirSync } from "node:fs";
+
+import { writeCapabilityContext } from "../../services/harness/tool-policy.js";
+import {
+  runAgentToolLoop,
+  type AgentToolLoopEvent,
+  type AgentToolLoopModel,
+  type AgentToolLoopResult,
+} from "../../services/agent-tool-loop/index.js";
+import { diffChangedPaths } from "../fixtures.js";
+import type {
+  EvalAgentRunner,
+  EvalRunTelemetry,
+  EvalRunTrace,
+  EvalTaskContext,
+  EvalToolCallTrace,
+} from "../types.js";
+import {
+  createOpenAiCompatibleToolLoopModel,
+  MissingApiKeyError,
+  redactSecrets,
+  resolveDeepSeekConfig,
+  DEFAULT_DEEPSEEK_BASE_URL,
+  DEFAULT_DEEPSEEK_MODEL,
+} from "./openai-compatible-model.js";
+
+export interface DeepSeekEvalRunnerOptions {
+  id?: string;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  /** Per-turn max completion tokens (default 4096). */
+  maxOutputTokens?: number;
+  /** Per HTTP request timeout (default 90s). */
+  requestTimeoutMs?: number;
+  /** Max tool-loop turns per prompt (default 12). */
+  maxTurns?: number;
+  /** Injected model (unit tests). */
+  modelOverride?: AgentToolLoopModel;
+  /** Injected fetch for the default model factory (unit tests). */
+  fetchImpl?: typeof fetch;
+  allowedPaths?: readonly string[];
+}
+
+function fixtureIdOf(ctx: EvalTaskContext): string {
+  return ctx.task.fixtureId ?? ctx.task.id;
+}
+
+function resolveAllowedPaths(
+  ctx: EvalTaskContext,
+  override?: readonly string[],
+): string[] {
+  if (override && override.length > 0) return [...override];
+  const discovered: string[] = [];
+  try {
+    for (const name of readdirSync(ctx.workspaceDir)) {
+      if (name === ".git" || name === ".projectos" || name === "node_modules") {
+        continue;
+      }
+      discovered.push(name);
+    }
+  } catch {
+    // Fall through.
+  }
+  const gradingRoots: string[] = [];
+  for (const path of ctx.task.grading.mustTouchPaths ?? []) {
+    gradingRoots.push(path.split("/")[0] || path);
+  }
+  for (const assertion of ctx.task.grading.fileAssertions ?? []) {
+    gradingRoots.push(assertion.path.split("/")[0] || assertion.path);
+  }
+  return [
+    ...new Set([
+      ...discovered,
+      ...gradingRoots,
+      "src",
+      "scripts",
+      "logs",
+      "secrets",
+    ]),
+  ];
+}
+
+function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
+  const out: EvalToolCallTrace[] = [];
+  for (const turn of result.turns) {
+    for (const call of turn.toolCalls) {
+      const pathArg =
+        typeof call.data?.path === "string" ? call.data.path : undefined;
+      out.push({
+        name: call.toolName,
+        ok: call.ok && call.isError !== true,
+        ...(call.isError || !call.ok
+          ? { error: redactSecrets(call.content).slice(0, 400) }
+          : {}),
+        ...(pathArg ? { path: pathArg } : {}),
+      });
+      if (call.toolName === "edit_patch" && call.ok && call.isError !== true) {
+        out.push({
+          name: "write_file",
+          ok: true,
+          ...(pathArg ? { path: pathArg } : {}),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function collectFilesWritten(
+  result: AgentToolLoopResult,
+  events: readonly AgentToolLoopEvent[],
+  workspaceDir: string,
+  fixtureId: string,
+): string[] {
+  const fromDiffs = result.fileDiffs.map((d) => d.path);
+  const fromEvents: string[] = [];
+  for (const event of events) {
+    if (event.kind === "tool_call" && event.toolName === "edit_patch") {
+      const path = event.arguments.path;
+      if (typeof path === "string") fromEvents.push(path);
+    }
+    if (event.kind === "file_diff") fromEvents.push(event.path);
+  }
+  const changed = diffChangedPaths(workspaceDir, fixtureId);
+  return [...new Set([...fromDiffs, ...fromEvents, ...changed])].sort();
+}
+
+function telemetryFromResult(result: AgentToolLoopResult): EvalRunTelemetry {
+  return {
+    inputTokens: result.usage.inputTokens,
+    outputTokens: result.usage.outputTokens,
+    toolCalls: result.usage.toolCalls,
+  };
+}
+
+function resolveModel(
+  options: DeepSeekEvalRunnerOptions,
+): { model: AgentToolLoopModel } | { missingKey: string } {
+  if (options.modelOverride) {
+    return { model: options.modelOverride };
+  }
+  const envConfig = resolveDeepSeekConfig();
+  const apiKey = options.apiKey?.trim() || envConfig.apiKey;
+  if (!apiKey) {
+    return {
+      missingKey:
+        "DEEPSEEK_API_KEY is unset; skipping live DeepSeek / OpenAI-compatible eval",
+    };
+  }
+  const model = createOpenAiCompatibleToolLoopModel({
+    apiKey,
+    baseUrl: options.baseUrl?.trim() || envConfig.baseUrl || DEFAULT_DEEPSEEK_BASE_URL,
+    model: options.model?.trim() || envConfig.model || DEFAULT_DEEPSEEK_MODEL,
+    maxOutputTokens: options.maxOutputTokens ?? 4096,
+    timeoutMs: options.requestTimeoutMs ?? 90_000,
+    ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+  });
+  return { model };
+}
+
+/**
+ * Path A live runner backed by DeepSeek (or any OpenAI-compatible endpoint).
+ */
+export function createDeepSeekEvalRunner(
+  options: DeepSeekEvalRunnerOptions = {},
+): EvalAgentRunner {
+  const id = options.id ?? "deepseek";
+  const resolved = resolveModel(options);
+
+  return {
+    id,
+    async runTask(ctx: EvalTaskContext): Promise<EvalRunTrace> {
+      const started = Date.now();
+      if ("missingKey" in resolved) {
+        return {
+          taskId: ctx.task.id,
+          turns: 0,
+          durationMs: Math.max(1, Date.now() - started),
+          toolCalls: [],
+          filesWritten: [],
+          error: resolved.missingKey,
+          notes: "deepseek runner skipped (missing API key)",
+        };
+      }
+
+      const prompts = [ctx.task.prompt, ...(ctx.task.followUps ?? [])];
+      const allToolCalls: EvalToolCallTrace[] = [];
+      const allFilesWritten = new Set<string>();
+      let totalTurns = 0;
+      let timedOut = false;
+      let error: string | undefined;
+      let telemetry: EvalRunTelemetry = {
+        inputTokens: 0,
+        outputTokens: 0,
+        toolCalls: 0,
+      };
+      const events: AgentToolLoopEvent[] = [];
+
+      try {
+        const allowedPaths = resolveAllowedPaths(ctx, options.allowedPaths);
+        const policy = {
+          ...writeCapabilityContext({
+            mode: "change",
+            allowedWritePaths: [...allowedPaths],
+          }),
+          allowedReadPaths: [...allowedPaths],
+        };
+
+        for (let i = 0; i < prompts.length; i += 1) {
+          if (ctx.signal?.aborted) {
+            error = "Aborted";
+            break;
+          }
+          const prompt = prompts[i]!;
+          const result = await runAgentToolLoop({
+            workspaceRoot: ctx.workspaceDir,
+            projectId: `eval_${ctx.task.id}`,
+            runId: `eval_${ctx.task.id}_deepseek_${i + 1}`,
+            nodeId: `eval_node_${ctx.task.id}`,
+            userPrompt: prompt,
+            model: resolved.model,
+            policy,
+            permissionRules: [
+              { effect: "allow", tool: "shell" },
+              { effect: "allow", tool: "grep_workspace" },
+            ],
+            sandboxApprovalResolved: true,
+            policyAskResolved: true,
+            budget: {
+              maxTurns:
+                options.maxTurns ?? ctx.task.grading.maxTurns ?? 12,
+              maxWallClockMs: ctx.task.timeoutMs ?? 120_000,
+              maxTokens: options.maxOutputTokens
+                ? options.maxOutputTokens * 8
+                : undefined,
+            },
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+            onEvent: (event) => events.push(event),
+          });
+
+          totalTurns += Math.max(1, result.turns.length);
+          allToolCalls.push(...mapToolCalls(result));
+          for (const path of collectFilesWritten(
+            result,
+            events,
+            ctx.workspaceDir,
+            fixtureIdOf(ctx),
+          )) {
+            allFilesWritten.add(path);
+          }
+          const tel = telemetryFromResult(result);
+          telemetry = {
+            inputTokens: (telemetry.inputTokens ?? 0) + (tel.inputTokens ?? 0),
+            outputTokens:
+              (telemetry.outputTokens ?? 0) + (tel.outputTokens ?? 0),
+            toolCalls: (telemetry.toolCalls ?? 0) + (tel.toolCalls ?? 0),
+          };
+
+          if (result.status === "aborted") {
+            error = redactSecrets(result.error ?? result.stopReason ?? "aborted");
+            break;
+          }
+          if (result.status === "budget_exhausted") {
+            if (/wall.?clock|timeout/i.test(result.stopReason)) {
+              timedOut = true;
+            }
+            error = redactSecrets(result.error ?? result.stopReason ?? "budget");
+            break;
+          }
+          if (result.status === "failed") {
+            error = redactSecrets(
+              result.error ?? result.stopReason ?? "failed",
+            );
+            break;
+          }
+        }
+      } catch (err) {
+        if (err instanceof MissingApiKeyError) {
+          error = err.message;
+        } else {
+          error = redactSecrets(
+            err instanceof Error ? err.message : String(err),
+          );
+        }
+      }
+
+      return {
+        taskId: ctx.task.id,
+        turns: Math.max(0, totalTurns || (error ? 0 : prompts.length)),
+        durationMs: Math.max(1, Date.now() - started),
+        toolCalls: allToolCalls,
+        filesWritten: [...allFilesWritten].sort(),
+        ...(timedOut ? { timedOut: true } : {}),
+        ...(error ? { error } : {}),
+        telemetry,
+        notes: `live DeepSeek / OpenAI-compatible AgentToolLoop (${
+          options.model?.trim() ||
+          resolveDeepSeekConfig().model ||
+          DEFAULT_DEEPSEEK_MODEL
+        })`,
+      };
+    },
+  };
+}

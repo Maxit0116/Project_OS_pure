@@ -18,6 +18,7 @@ const VERIFIER_TOOL_NAMES = new Set([
   "run_diagnostics",
   "lsp_diagnostics",
   "run_shell",
+  "select_impacted_tests",
 ]);
 
 export interface PhaseInferContext {

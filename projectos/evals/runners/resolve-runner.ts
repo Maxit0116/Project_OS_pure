@@ -8,6 +8,10 @@ import {
   createClaudeCodeEvalRunner,
   createCodexEvalRunner,
 } from "./cli-runtime-runner.js";
+import {
+  createDeepSeekEvalRunner,
+  type DeepSeekEvalRunnerOptions,
+} from "./deepseek-runner.js";
 
 export type EvalRunnerAlias =
   | "mock"
@@ -17,7 +21,9 @@ export type EvalRunnerAlias =
   | "claude-code"
   | "path-b-claude-code"
   | "codex"
-  | "path-b-codex";
+  | "path-b-codex"
+  | "deepseek"
+  | "openai-compatible";
 
 export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "mock",
@@ -28,6 +34,8 @@ export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "path-b-claude-code",
   "codex",
   "path-b-codex",
+  "deepseek",
+  "openai-compatible",
 ] as const;
 
 export function normalizeRunnerAlias(raw: string): EvalRunnerAlias {
@@ -54,10 +62,20 @@ export function canonicalRunnerId(alias: EvalRunnerAlias): string {
     case "codex":
     case "path-b-codex":
       return "codex";
+    case "deepseek":
+    case "openai-compatible":
+      return "deepseek";
   }
 }
 
-export function createEvalRunnerByAlias(alias: EvalRunnerAlias): EvalAgentRunner {
+export interface CreateEvalRunnerByAliasOptions {
+  deepseek?: DeepSeekEvalRunnerOptions;
+}
+
+export function createEvalRunnerByAlias(
+  alias: EvalRunnerAlias,
+  options: CreateEvalRunnerByAliasOptions = {},
+): EvalAgentRunner {
   switch (canonicalRunnerId(alias)) {
     case "mock-reference":
       return createMockReferenceRunner({ id: "mock-reference" });
@@ -67,6 +85,11 @@ export function createEvalRunnerByAlias(alias: EvalRunnerAlias): EvalAgentRunner
       return createClaudeCodeEvalRunner({ id: "claude-code" });
     case "codex":
       return createCodexEvalRunner({ id: "codex" });
+    case "deepseek":
+      return createDeepSeekEvalRunner({
+        id: "deepseek",
+        ...(options.deepseek ?? {}),
+      });
     default: {
       const _exhaustive: never = canonicalRunnerId(alias) as never;
       throw new Error(`Unhandled runner: ${_exhaustive}`);
