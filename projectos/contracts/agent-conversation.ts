@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MemoryWriteNoticeSchema } from "./agent-memory.js";
 import { ContextAssemblySchema } from "./context-assembly.js";
 
+import { DiagramProposalSchema, MAX_AGENT_DIAGRAMS_PER_TURN } from "./diagram-graph.js";
 import { ContextAssembledPayloadSchema } from "./events.js";
 import { ModelImagePartSchema } from "./model-gateway.js";
 import { PromptComposerFieldsSchema } from "./prompt-composer.js";
@@ -114,6 +115,11 @@ export const AgentAskRequestSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * Let the agent decide to draw a diagram (create_diagram tool). Omitted ⇒ off, so
+     * callers that cannot render DiagramRefs (voice, composer hub) never see proposals.
+     */
+    diagramTool: z.boolean().optional(),
   })
   .merge(PromptComposerFieldsSchema)
   .strict();
@@ -164,6 +170,8 @@ export const AgentAnswerResultSchema = z
     reasoning: AgentAnswerReasoningSchema.optional(),
     explorationTrace: AskExplorationTraceSchema.optional(),
     mcpToolCalls: z.array(AskMcpToolCallSchema).max(64).optional(),
+    /** Diagrams the agent decided to draw (create_diagram). Generation happens host-side after the answer. */
+    diagramProposals: z.array(DiagramProposalSchema).max(MAX_AGENT_DIAGRAMS_PER_TURN).optional(),
     retrievalSummary: RetrievalSummarySchema.optional(),
     responseLanguage: AgentResponseLanguageSchema,
     memoryWrite: MemoryWriteNoticeSchema.optional(),

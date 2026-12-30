@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -8,8 +8,93 @@ import { ProjectOSError } from "../errors.js";
 import { loadToolPermissionDocument } from "./harness/permissions.js";
 import { evaluateToolCall } from "./harness/tool-policy.js";
 import { deniedToolResult, sealToolResult } from "./harness/tool-result.js";
+import { pathHasCodeGraphComponent } from "./code-graph/ignore.js";
 
 const DEFAULT_MAX_DIFF_CHARS = 32_000;
+/** Keep Electron main responsive — hung `gh` must not beach-ball the UI. */
+const GH_SPAWN_TIMEOUT_MS = 8_000;
+const GH_SPAWN_MAX_BUFFER = 2 * 1024 * 1024;
+
+type GhSpawnResult = {
+  ok: boolean;
+  timedOut: boolean;
+  stdout: string;
+  stderr: string;
+  message: string;
+};
+
+/**
+ * Async `gh` — never use spawnSync for network-bound CLI on Electron main.
+ * A hung sync spawn freezes window chrome and shows the system wait cursor.
+ */
+function runGhAsync(
+  workspaceRoot: string,
+  args: string[],
+  timeoutMs: number = GH_SPAWN_TIMEOUT_MS,
+): Promise<GhSpawnResult> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const finish = (result: GhSpawnResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const child = spawn("gh", args, {
+      cwd: workspaceRoot,
+      env: process.env,
+    });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+    }, timeoutMs);
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => {
+      if (stdout.length < GH_SPAWN_MAX_BUFFER) {
+        stdout += chunk;
+        if (stdout.length > GH_SPAWN_MAX_BUFFER) {
+          stdout = stdout.slice(0, GH_SPAWN_MAX_BUFFER);
+        }
+      }
+    });
+    child.stderr?.on("data", (chunk: string) => {
+      if (stderr.length < GH_SPAWN_MAX_BUFFER) {
+        stderr += chunk;
+        if (stderr.length > GH_SPAWN_MAX_BUFFER) {
+          stderr = stderr.slice(0, GH_SPAWN_MAX_BUFFER);
+        }
+      }
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      finish({
+        ok: false,
+        timedOut: false,
+        stdout,
+        stderr,
+        message: error.message || "gh unavailable",
+      });
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      const failed = timedOut || signal === "SIGTERM" || code !== 0;
+      finish({
+        ok: !failed,
+        timedOut,
+        stdout,
+        stderr,
+        message: (
+          timedOut
+            ? "GitHub CLI timed out."
+            : stderr || stdout || (signal ? `gh killed (${signal})` : "gh unavailable")
+        ).trim(),
+      });
+    });
+  });
+}
 
 export interface GitDiffResult {
   diff: string;
@@ -139,9 +224,13 @@ export function readGitRepositoryStatus(
     };
   }
 
+  const porcelainLines = porcelain.stdout
+    .split(/\r?\n/u)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0 && !gitStatusLineIsCodeGraph(line));
   const status: GitReadOnlyStatus = {
     branch: branchResult.stdout.trim() || null,
-    dirty: porcelain.stdout.trim().length > 0,
+    dirty: porcelainLines.length > 0,
     diffTruncated: false,
   };
 
@@ -259,6 +348,12 @@ type TryGitOptions = {
   /** When set, injects a one-shot GitHub HTTPS Authorization header (never written to git config). */
   accessToken?: string | undefined;
 };
+
+function gitStatusLineIsCodeGraph(line: string): boolean {
+  const path = line.slice(3).trim().replace(/^"+|"+$/g, "");
+  const renamed = path.includes(" -> ") ? path.split(" -> ").pop() ?? path : path;
+  return pathHasCodeGraphComponent(renamed);
+}
 
 function tryGit(
   cwd: string,
@@ -465,10 +560,14 @@ function resolveBranchStartPoint(
   return requested;
 }
 
+export type GitMutationCode = "WORKING_TREE_DIRTY" | "MERGE_CONFLICT";
+
 export interface GitMutationResult {
   ok: boolean;
   branch?: string | null;
   message: string;
+  /** Stable code for UI recovery — prefer over parsing `message`. */
+  code?: GitMutationCode;
 }
 
 export type GitAuthOptions = {
@@ -508,6 +607,109 @@ function ensureRemoteTrackingBranch(
   return { ok: true, branch: name, message: `Fetched origin/${name}.` };
 }
 
+/**
+ * Stash tracked + untracked dirty files (recoverable). Does not switch branches.
+ * Used by GitHub Graph dirty-tree repair after explicit user confirmation.
+ */
+export function stashGitWorkingTree(
+  workspaceRoot: string,
+  message?: string,
+): GitMutationResult {
+  const status = readGitRepositoryStatus(workspaceRoot);
+  if (status.error && !status.branch) {
+    return { ok: false, message: status.error };
+  }
+  if (!status.dirty) {
+    return {
+      ok: true,
+      branch: status.branch,
+      message: "Working tree is already clean.",
+    };
+  }
+  const label = (message ?? "Project OS: stash before branch switch").trim();
+  const args = ["stash", "push", "-u", "-m", label];
+  const stashed = tryGit(workspaceRoot, args);
+  if (!stashed.ok) {
+    return {
+      ok: false,
+      branch: status.branch,
+      message: `Stash failed: ${stashed.message}`,
+    };
+  }
+  const after = readGitRepositoryStatus(workspaceRoot);
+  if (after.dirty) {
+    return {
+      ok: false,
+      branch: after.branch ?? status.branch,
+      message:
+        "Stash completed but the working tree is still dirty — changes remain recoverable in the worktree/stash.",
+    };
+  }
+  return {
+    ok: true,
+    branch: after.branch ?? status.branch,
+    message: `Stashed uncommitted changes (${label}).`,
+  };
+}
+
+/**
+ * Stage all changes and create a local WIP commit. Does not push.
+ * Used by GitHub Graph dirty-tree repair after explicit user confirmation.
+ */
+export function commitGitWorkingTree(
+  workspaceRoot: string,
+  message: string,
+): GitMutationResult {
+  const status = readGitRepositoryStatus(workspaceRoot);
+  if (status.error && !status.branch) {
+    return { ok: false, message: status.error };
+  }
+  if (!status.branch) {
+    return { ok: false, message: "Detached HEAD — checkout a branch first." };
+  }
+  if (!status.dirty) {
+    return {
+      ok: true,
+      branch: status.branch,
+      message: "Working tree is already clean.",
+    };
+  }
+  const commitMessage = message.trim();
+  if (!commitMessage) {
+    return { ok: false, message: "Commit message is required." };
+  }
+  const staged = tryGit(workspaceRoot, ["add", "-A"]);
+  if (!staged.ok) {
+    return {
+      ok: false,
+      branch: status.branch,
+      message: `Could not stage changes: ${staged.message}`,
+    };
+  }
+  const committed = tryGit(workspaceRoot, ["commit", "-m", commitMessage]);
+  if (!committed.ok) {
+    return {
+      ok: false,
+      branch: status.branch,
+      message: `Commit failed: ${committed.message}`,
+    };
+  }
+  const after = readGitRepositoryStatus(workspaceRoot);
+  if (after.dirty) {
+    return {
+      ok: false,
+      branch: after.branch ?? status.branch,
+      message:
+        "Commit finished but the working tree is still dirty — inspect remaining paths; prior changes should still be recoverable.",
+    };
+  }
+  return {
+    ok: true,
+    branch: after.branch ?? status.branch,
+    message: `Committed WIP on ${status.branch}.`,
+  };
+}
+
 /** Refuse when the working tree is dirty — no auto-stash in v1. */
 export function checkoutGitBranch(
   workspaceRoot: string,
@@ -523,6 +725,7 @@ export function checkoutGitBranch(
   if (status.dirty) {
     return {
       ok: false,
+      code: "WORKING_TREE_DIRTY",
       message:
         "Working tree is dirty. Commit or stash changes before switching branches.",
     };
@@ -592,6 +795,7 @@ export function createGitBranch(
     if (status.dirty) {
       return {
         ok: false,
+        code: "WORKING_TREE_DIRTY",
         message:
           "Working tree is dirty. Commit or stash changes before creating and switching to a branch.",
       };
@@ -822,6 +1026,7 @@ export function deleteGitBranch(
     if (status.dirty) {
       return {
         ok: false,
+        code: "WORKING_TREE_DIRTY",
         message:
           "Working tree is dirty. Commit or stash before deleting the current branch.",
       };
@@ -908,6 +1113,7 @@ export function rollbackGitBranch(
   if (status.dirty) {
     return {
       ok: false,
+      code: "WORKING_TREE_DIRTY",
       message:
         "Working tree is dirty. Commit or stash before rolling back a branch.",
     };
@@ -969,6 +1175,7 @@ export function pullGitBranch(
   if (status.dirty) {
     return {
       ok: false,
+      code: "WORKING_TREE_DIRTY",
       message:
         "Working tree is dirty. Commit or stash before pulling.",
     };
@@ -1018,6 +1225,7 @@ export function revertGitCommit(
   if (status.dirty) {
     return {
       ok: false,
+      code: "WORKING_TREE_DIRTY",
       message:
         "Working tree is dirty. Commit or stash before reverting.",
     };
@@ -1032,6 +1240,7 @@ export function revertGitCommit(
     return {
       ok: false,
       branch: status.branch,
+      code: "MERGE_CONFLICT",
       message: `Revert failed (often conflicts): ${reverted.message}`,
     };
   }
@@ -1067,7 +1276,33 @@ export interface ListedGitCommit {
   parentShas: string[];
   message: string;
   authorName?: string;
+  authorEmail?: string;
   authoredAt?: string;
+  additions?: number;
+  deletions?: number;
+}
+
+const SHORTSTAT_RE =
+  /^(\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?/u;
+
+function parseShortstat(line: string): {
+  additions?: number;
+  deletions?: number;
+} | null {
+  const match = line.trim().match(SHORTSTAT_RE);
+  if (!match) return null;
+  const additions =
+    match[2] !== undefined ? Number.parseInt(match[2], 10) : undefined;
+  const deletions =
+    match[3] !== undefined ? Number.parseInt(match[3], 10) : undefined;
+  return {
+    ...(typeof additions === "number" && Number.isFinite(additions)
+      ? { additions }
+      : {}),
+    ...(typeof deletions === "number" && Number.isFinite(deletions)
+      ? { deletions }
+      : {}),
+  };
 }
 
 export interface ListedGitCommitSet {
@@ -1121,7 +1356,9 @@ export function listGitCommits(
   const args: string[] = [
     "log",
     `--max-count=${limit + 1}`,
-    "--pretty=format:%H%x1f%P%x1f%an%x1f%aI%x1f%B%x1e",
+    // sha, parents, author, email, date, body + shortstat after each \x1e record
+    "--pretty=format:%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%B%x1e",
+    "--shortstat",
   ];
   if (options.firstParentOnly) {
     args.push("--first-parent");
@@ -1144,30 +1381,52 @@ export function listGitCommits(
   if (!result.ok) {
     return { commits: [], truncated: false, tips: revArgs };
   }
-  const records = result.stdout
-    .split("\x1e")
-    .map((record) => record.replace(/^\n/u, "").replace(/\n$/u, ""))
-    .filter((record) => record.length > 0);
-  const truncated = records.length > limit;
+  const records = result.stdout.split("\x1e");
   const commits: ListedGitCommit[] = [];
-  for (const record of truncated ? records.slice(0, limit) : records) {
-    const fields = record.split("\x1f");
+  for (const record of records) {
+    let body = record.replace(/^\n+/u, "").replace(/\n+$/u, "");
+    if (!body) continue;
+
+    // Shortstat for the previous commit is prepended to this chunk.
+    const firstLineEnd = body.indexOf("\n");
+    const firstLine =
+      firstLineEnd === -1 ? body : body.slice(0, firstLineEnd);
+    const shortstat = parseShortstat(firstLine);
+    if (shortstat && commits.length > 0) {
+      const prev = commits[commits.length - 1]!;
+      if (shortstat.additions !== undefined) prev.additions = shortstat.additions;
+      if (shortstat.deletions !== undefined) prev.deletions = shortstat.deletions;
+      body =
+        firstLineEnd === -1
+          ? ""
+          : body.slice(firstLineEnd + 1).replace(/^\n+/u, "");
+      if (!body) continue;
+    }
+
+    const fields = body.split("\x1f");
     const sha = fields[0]?.trim() ?? "";
-    if (!sha) continue;
+    if (!sha || !/^[0-9a-fA-F]{7,64}$/u.test(sha)) continue;
     const parentShas = (fields[1] ?? "")
       .trim()
       .split(/\s+/u)
       .filter(Boolean);
     const authorName = fields[2]?.trim() || undefined;
-    const authoredAt = fields[3]?.trim() || undefined;
-    const message = fields.slice(4).join("\x1f").trim() || "(empty)";
+    const authorEmail = fields[3]?.trim() || undefined;
+    const authoredAt = fields[4]?.trim() || undefined;
+    const message = fields.slice(5).join("\x1f").trim() || "(empty)";
     commits.push({
       sha,
       parentShas,
       message,
       ...(authorName ? { authorName } : {}),
+      ...(authorEmail ? { authorEmail } : {}),
       ...(authoredAt ? { authoredAt } : {}),
     });
+  }
+
+  const truncated = commits.length > limit;
+  if (truncated) {
+    commits.length = limit;
   }
 
   return { commits, truncated, tips: revArgs };
@@ -1211,7 +1470,7 @@ export function getGitCommitShow(
   const meta = tryGit(workspaceRoot, [
     "show",
     "-s",
-    "--format=%H%n%P%n%an%n%aI%n%B",
+    "--format=%H%n%P%n%an%n%ae%n%aI%n%B",
     name,
   ]);
   if (!meta.ok) return { ok: false, message: meta.message };
@@ -1222,8 +1481,9 @@ export function getGitCommitShow(
     .map((part) => part.trim())
     .filter(Boolean);
   const authorName = metaLines[2]?.trim() || undefined;
-  const authoredAt = metaLines[3]?.trim() || undefined;
-  const message = metaLines.slice(4).join("\n").trim() || "(empty)";
+  const authorEmail = metaLines[3]?.trim() || undefined;
+  const authoredAt = metaLines[4]?.trim() || undefined;
+  const message = metaLines.slice(5).join("\n").trim() || "(empty)";
 
   const files: GitCommitFileChange[] = [];
   const nameStatus = tryGit(workspaceRoot, [
@@ -1331,6 +1591,20 @@ export function getGitCommitShow(
     }
   }
 
+  let additionsSum = 0;
+  let deletionsSum = 0;
+  let hasStats = false;
+  for (const file of files) {
+    if (typeof file.additions === "number") {
+      additionsSum += file.additions;
+      hasStats = true;
+    }
+    if (typeof file.deletions === "number") {
+      deletionsSum += file.deletions;
+      hasStats = true;
+    }
+  }
+
   return {
     ok: true,
     message: `Loaded commit ${fullSha.slice(0, 12)}.`,
@@ -1339,7 +1613,11 @@ export function getGitCommitShow(
       parentShas,
       message,
       ...(authorName ? { authorName } : {}),
+      ...(authorEmail ? { authorEmail } : {}),
       ...(authoredAt ? { authoredAt } : {}),
+      ...(hasStats
+        ? { additions: additionsSum, deletions: deletionsSum }
+        : {}),
     },
     files,
     ...(patch !== undefined ? { patch, patchTruncated } : {}),
@@ -1363,6 +1641,10 @@ export interface ListedPullRequest {
   headRef: string;
   baseRef: string;
   state: "open" | "closed" | "merged";
+  /** Fork/head owner when the list source provides it (REST head.repo.owner). */
+  headOwner?: string;
+  /** Head commit SHA when the list source provides it. */
+  headSha?: string;
 }
 
 export type GithubApiOptions = {
@@ -1370,30 +1652,30 @@ export type GithubApiOptions = {
   fetchImpl?: typeof fetch | undefined;
 };
 
-function listGithubPullRequestsViaGh(workspaceRoot: string): {
+async function listGithubPullRequestsViaGh(workspaceRoot: string): Promise<{
   available: boolean;
   pullRequests: ListedPullRequest[];
   message?: string;
-} {
-  const result = spawnSync(
-    "gh",
-    [
-      "pr",
-      "list",
-      "--state",
-      "open",
-      "--json",
-      "number,title,url,headRefName,baseRefName,state",
-      "--limit",
-      "50",
-    ],
-    { cwd: workspaceRoot, encoding: "utf8", maxBuffer: 2 * 1024 * 1024 },
-  );
-  if (result.error || result.status !== 0) {
+}> {
+  const result = await runGhAsync(workspaceRoot, [
+    "pr",
+    "list",
+    "--state",
+    "open",
+    "--json",
+    "number,title,url,headRefName,baseRefName,state,headRepositoryOwner,headRefOid",
+    "--limit",
+    "50",
+  ]);
+  if (!result.ok) {
     return {
       available: false,
       pullRequests: [],
-      message: (result.stderr || result.error?.message || "gh unavailable").trim(),
+      message: (
+        result.timedOut
+          ? "GitHub CLI timed out listing pull requests."
+          : result.message || "gh unavailable"
+      ).trim(),
     };
   }
   try {
@@ -1404,17 +1686,34 @@ function listGithubPullRequestsViaGh(workspaceRoot: string): {
       headRefName: string;
       baseRefName: string;
       state?: string;
+      headRepositoryOwner?: { login?: string } | string | null;
+      headRefOid?: string | null;
     }>;
     return {
       available: true,
-      pullRequests: raw.map((item) => ({
-        number: item.number,
-        title: item.title,
-        url: item.url,
-        headRef: item.headRefName,
-        baseRef: item.baseRefName,
-        state: "open" as const,
-      })),
+      pullRequests: raw.map((item) => {
+        const ownerRaw = item.headRepositoryOwner;
+        const headOwner =
+          typeof ownerRaw === "string"
+            ? ownerRaw.trim()
+            : ownerRaw && typeof ownerRaw === "object" && ownerRaw.login
+              ? ownerRaw.login.trim()
+              : undefined;
+        const headSha =
+          typeof item.headRefOid === "string" && item.headRefOid.trim()
+            ? item.headRefOid.trim()
+            : undefined;
+        return {
+          number: item.number,
+          title: item.title,
+          url: item.url,
+          headRef: item.headRefName,
+          baseRef: item.baseRefName,
+          state: "open" as const,
+          ...(headOwner ? { headOwner } : {}),
+          ...(headSha ? { headSha } : {}),
+        };
+      }),
     };
   } catch (error) {
     return {
@@ -1455,7 +1754,7 @@ export async function listGithubPullRequests(
         "Signed in with GitHub, but could not parse owner/repo from the git remote. Sign in with GitHub still helps once a GitHub remote is set.",
     };
   }
-  const viaGh = listGithubPullRequestsViaGh(workspaceRoot);
+  const viaGh = await listGithubPullRequestsViaGh(workspaceRoot);
   if (!viaGh.available) {
     return {
       ...viaGh,
@@ -1569,19 +1868,15 @@ export async function createGithubPullRequest(
 
   const args = ["pr", "create", "--title", input.title, "--fill", "--head", head, "--base", base];
   if (input.body) args.push("--body", input.body);
-  const result = spawnSync("gh", args, {
-    cwd: workspaceRoot,
-    encoding: "utf8",
-    maxBuffer: 2 * 1024 * 1024,
-  });
-  if (result.error || result.status !== 0) {
+  const result = await runGhAsync(workspaceRoot, args);
+  if (!result.ok) {
     return {
       ok: false,
       message: (
-        result.stderr ||
-        result.stdout ||
-        result.error?.message ||
-        "gh pr create failed. Sign in with GitHub in Settings to use the API."
+        result.timedOut
+          ? "GitHub CLI timed out creating the pull request. Sign in with GitHub in Settings to use the API."
+          : result.message ||
+            "gh pr create failed. Sign in with GitHub in Settings to use the API."
       ).trim(),
     };
   }

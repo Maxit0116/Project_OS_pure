@@ -11,7 +11,16 @@ export {
 } from "./thesis-store.js";
 export { fallbackQuestionForLayer } from "./fallback-questions.js";
 export {
+  fallbackScopeRound,
+  knownFactsForScope,
+} from "./scope-questions.js";
+export {
+  answerFirstPrinciplesScopeRound,
   answerFirstPrinciplesTurn,
+  beginScopePhase,
+  decidedClausesFromSession,
+  inferVerdict,
+  replaceActiveScopeQuestions,
   attachActiveQuestion,
   buildDiagramPrompt,
   buildHandoffBrief,
@@ -34,7 +43,9 @@ export {
 } from "./explore-claims.js";
 export {
   generateFirstPrinciplesLlmTurn,
+  generateFirstPrinciplesScopeTurn,
   questionFromLlmTurn,
+  questionsFromScopeTurn,
   resolveQuestionWithFallback,
 } from "./llm-turn.js";
 export {

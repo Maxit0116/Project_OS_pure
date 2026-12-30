@@ -66,13 +66,8 @@
   border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
 
-.browserHidden {
+.slotHidden {
   display: none !important;
-}
-
-.browserVisible {
-  flex: 1;
-  min-height: 0;
 }
 
 .codePanel {
@@ -86,10 +81,6 @@
   box-shadow: var(--window-rim-center);
   overflow: hidden;
   position: relative;
-}
-
-.browserPanel {
-  border-radius: 0;
 }
 
 .codePanelHidden {

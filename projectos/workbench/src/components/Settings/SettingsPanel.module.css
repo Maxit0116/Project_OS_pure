@@ -191,13 +191,8 @@
 }
 
 .detailHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 12px 18px;
-  border-bottom: 1px solid var(--tech-border);
-  flex-shrink: 0;
+  padding-left: 18px;
+  padding-right: 18px;
 }
 
 .detailTitle {
@@ -330,6 +325,8 @@
 
 .settingRowStacked .settingRowAction {
   max-width: none;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: flex-start;
   width: 100%;
 }
@@ -499,6 +496,47 @@
 .inlineSelect {
   min-width: 140px;
   max-width: 240px;
+}
+
+.affinityModeRow {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 360px;
+}
+
+.affinityModeChip {
+  appearance: none;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.affinityModeChip:hover {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
+.affinityModeChipActive {
+  border-color: var(--tech-border-strong);
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+}
+
+.affinityModeChip:focus-visible {
+  box-shadow: var(--tech-shadow-focus);
+  outline: none;
+}
+
+.affinityBudget {
+  margin: 0 0 8px;
+  padding: 0 2px;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
 }
 
 .select:focus-visible,

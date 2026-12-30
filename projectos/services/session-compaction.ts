@@ -25,12 +25,15 @@ export function prepareSessionSlot(
   record: ChatSessionRecord | null,
   now = "1970-01-01T00:00:00.000Z",
   summarize: (older: ChatMessage[]) => string = buildSummary,
+  workspaceMarkdown = "",
 ): PreparedSessionSlot {
   if (!record) return { markdown: "", compaction: null, changed: false, omissions: [] };
   const transcript = transcriptOf(record.messages);
   if (transcript.length <= COMPACTION_TRANSCRIPT_CHARS) {
     return {
-      markdown: appendSessionContextMarkdown("", record),
+      markdown: [appendSessionContextMarkdown("", record), workspaceMarkdown.trim()]
+        .filter((part) => part.length > 0)
+        .join("\n\n"),
       compaction: record.compaction ?? null,
       changed: false,
       omissions: [],
@@ -57,7 +60,9 @@ export function prepareSessionSlot(
     const room = Math.max(0, COMPACTION_TRANSCRIPT_CHARS - compaction.summary.length - FENCE.length);
     const keptRecent = recentText.length > room ? recentText.slice(recentText.length - room) : recentText;
     return {
-      markdown: [FENCE, compaction.summary, "## Recent turns", keptRecent].filter(Boolean).join("\n\n"),
+      markdown: [FENCE, compaction.summary, "## Recent turns", keptRecent, workspaceMarkdown.trim()]
+        .filter(Boolean)
+        .join("\n\n"),
       compaction,
       changed: !reused,
       omissions: [],
@@ -65,7 +70,7 @@ export function prepareSessionSlot(
   } catch {
     const tail = transcript.slice(-COMPACTION_TRANSCRIPT_CHARS);
     return {
-      markdown: tail,
+      markdown: [tail, workspaceMarkdown.trim()].filter(Boolean).join("\n\n"),
       compaction: record.compaction ?? null,
       changed: false,
       omissions: [{ reason: "compaction_failed", count: 1 }],

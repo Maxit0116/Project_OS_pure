@@ -61,7 +61,7 @@ export default function ChatHistoryActions({
           title={ts('common.close')}
           onClick={onClose}
         >
-          <X size={16} strokeWidth={2.25} aria-hidden />
+          <X size={16} strokeWidth={1.75} aria-hidden />
         </Button>
       ) : null}
     </div>

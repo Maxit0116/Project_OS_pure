@@ -1,7 +1,10 @@
 import { useEffect } from 'react'
+import LabDesktopBridgeHost from './components/ProductLab/LabDesktopBridgeHost'
 import AppShell from './layout/AppShell'
 import WorkbenchErrorBoundary from './components/ui/WorkbenchErrorBoundary'
 import { useDesktopWindowFocus } from './hooks/useDesktopWindowFocus'
+import { useSessionSweepScheduler } from './hooks/useSessionSweepScheduler'
+import { installLoopWorkbenchBridges } from './lib/loopWorkbenchBridges'
 import { useWorkbenchStore } from './state/workbenchStore'
 import {
   applyThemeToDocument,
@@ -14,6 +17,11 @@ export default function App() {
   const setResolvedTheme = useWorkbenchStore((s) => s.setResolvedTheme)
 
   useDesktopWindowFocus()
+  useSessionSweepScheduler()
+
+  useEffect(() => {
+    installLoopWorkbenchBridges()
+  }, [])
 
   useEffect(() => {
     const resolved = resolveTheme(themePreference)
@@ -28,6 +36,7 @@ export default function App() {
 
   return (
     <WorkbenchErrorBoundary>
+      <LabDesktopBridgeHost />
       <AppShell />
     </WorkbenchErrorBoundary>
   )

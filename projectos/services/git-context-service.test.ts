@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { readCapabilityContext } from "./harness/tool-policy.js";
 import {
   checkoutGitBranch,
+  commitGitWorkingTree,
   createGitBranch,
   deleteGitBranch,
   getGitCommitShow,
@@ -20,6 +21,7 @@ import {
   renameGitBranch,
   revertGitCommit,
   rollbackGitBranch,
+  stashGitWorkingTree,
 } from "./git-context-service.js";
 
 function run(cwd: string, command: string, args: string[]): string {
@@ -118,7 +120,62 @@ describe("git-context-service", () => {
       writeFileSync(join(dir, "a.txt"), "dirty\n");
       const blocked = checkoutGitBranch(dir, "main");
       expect(blocked.ok).toBe(false);
+      expect(blocked.code).toBe("WORKING_TREE_DIRTY");
       expect(blocked.message).toMatch(/dirty/i);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stashes dirty tree then allows checkout; failure path keeps work recoverable", () => {
+    const dir = mkdtempSync(join(process.cwd(), ".tmp-projectos-git-stash-"));
+    try {
+      run(dir, "git", ["init", "-b", "main"]);
+      run(dir, "git", ["config", "user.email", "test@example.com"]);
+      run(dir, "git", ["config", "user.name", "Test"]);
+      writeFileSync(join(dir, "a.txt"), "hello\n");
+      run(dir, "git", ["add", "a.txt"]);
+      run(dir, "git", ["commit", "-m", "init"]);
+      run(dir, "git", ["branch", "feat/x"]);
+      writeFileSync(join(dir, "a.txt"), "dirty work\n");
+      writeFileSync(join(dir, "untracked.txt"), "keep me\n");
+
+      const blocked = checkoutGitBranch(dir, "feat/x");
+      expect(blocked.ok).toBe(false);
+      expect(blocked.code).toBe("WORKING_TREE_DIRTY");
+
+      const stashed = stashGitWorkingTree(dir, "WIP before checkout feat/x");
+      expect(stashed.ok).toBe(true);
+      expect(readGitRepositoryStatus(dir).dirty).toBe(false);
+
+      const checkedOut = checkoutGitBranch(dir, "feat/x");
+      expect(checkedOut.ok).toBe(true);
+      expect(readGitRepositoryStatus(dir).branch).toBe("feat/x");
+
+      run(dir, "git", ["stash", "pop"]);
+      expect(readGitRepositoryStatus(dir).dirty).toBe(true);
+      expect(run(dir, "git", ["status", "--porcelain"])).toMatch(/a\.txt|untracked/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("commits dirty tree as recoverable WIP without pushing", () => {
+    const dir = mkdtempSync(join(process.cwd(), ".tmp-projectos-git-commit-"));
+    try {
+      run(dir, "git", ["init", "-b", "main"]);
+      run(dir, "git", ["config", "user.email", "test@example.com"]);
+      run(dir, "git", ["config", "user.name", "Test"]);
+      writeFileSync(join(dir, "a.txt"), "hello\n");
+      run(dir, "git", ["add", "a.txt"]);
+      run(dir, "git", ["commit", "-m", "init"]);
+      writeFileSync(join(dir, "a.txt"), "committed wip\n");
+
+      const committed = commitGitWorkingTree(dir, "WIP: save before switch");
+      expect(committed.ok).toBe(true);
+      expect(readGitRepositoryStatus(dir).dirty).toBe(false);
+      const log = run(dir, "git", ["log", "-1", "--pretty=%s"]);
+      expect(log.trim()).toBe("WIP: save before switch");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -231,7 +288,9 @@ describe("git-context-service", () => {
       expect(listed.commits[0]?.message).toContain("subject line");
       expect(listed.commits[0]?.message).toContain("body paragraph two");
       expect(listed.commits[0]?.authorName).toBe("Test");
+      expect(listed.commits[0]?.authorEmail).toBe("test@example.com");
       expect(listed.commits[0]?.authoredAt).toBeTruthy();
+      expect(listed.commits[0]?.additions).toBe(1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

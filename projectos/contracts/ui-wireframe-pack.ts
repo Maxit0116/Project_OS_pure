@@ -144,6 +144,11 @@ export const WireframePackSchema = z
     nonGoals: z.array(z.string().max(500)).max(40).default([]),
     flow: z.array(ScreenFlowEdgeSchema).max(80).default([]),
     screens: z.array(WireframeScreenSchema).min(1).max(30),
+    /**
+     * Optional pack-level cover HTML shown when the pack (not a screen) is selected.
+     * When absent, the UI falls back to an intro card (title + prompt).
+     */
+    coverHtml: z.string().max(2_000_000).optional(),
     freezeMeta: WireframeFreezeMetaSchema.optional(),
     createdAt: z.string().min(1).max(64),
     updatedAt: z.string().min(1).max(64),
@@ -188,6 +193,9 @@ export const GenerateWireframePackInputSchema = z
     sourceSessionId: z.string().max(120).nullable().optional(),
     /** Optional screen titles; otherwise inferred from prompt. */
     screenHints: z.array(z.string().max(160)).max(12).optional(),
+    /** Existing pack to update. LocalApi already forwards the whole input object. */
+    currentPackId: z.string().min(1).max(120).optional(),
+    currentScreenId: z.string().min(1).max(120).optional(),
   })
   .strict();
 export type GenerateWireframePackInput = z.infer<
@@ -197,12 +205,15 @@ export type GenerateWireframePackInput = z.infer<
 export const UpdateWireframePackDraftInputSchema = z
   .object({
     title: z.string().min(1).max(240).optional(),
+    prompt: z.string().min(1).max(8_000).optional(),
     nonGoals: z.array(z.string().max(500)).max(40).optional(),
     scope: StencilGenerationScopeSchema.optional(),
     fidelity: WireframeFidelitySchema.optional(),
     featureId: z.string().max(120).nullable().optional(),
     screens: z.array(WireframeScreenSchema).min(1).max(30).optional(),
     flow: z.array(ScreenFlowEdgeSchema).max(80).optional(),
+    currentPackId: z.string().min(1).max(120).optional(),
+    currentScreenId: z.string().min(1).max(120).optional(),
   })
   .strict();
 export type UpdateWireframePackDraftInput = z.infer<

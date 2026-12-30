@@ -8,7 +8,7 @@ export type MapBlankDoubleClickAction =
 export type MapNodeDoubleClickAction =
   | 'open-code-file'
   | 'drill-in'
-  | 'open-node-agent'
+  | 'focus-node-composer'
 
 /**
  * Blank double-click:
@@ -26,7 +26,8 @@ export function resolveMapBlankDoubleClickAction(input: {
 
 /**
  * Node double-click:
- * code files open the editor; nodes with a child layer drill in; else node agent.
+ * code files open the editor; nodes with a child layer drill in; else keep the
+ * node composer so the matching Chat session can be opened from that prompt.
  */
 export function resolveMapNodeDoubleClickAction(input: {
   isCodeFileNode: boolean
@@ -34,5 +35,5 @@ export function resolveMapNodeDoubleClickAction(input: {
 }): MapNodeDoubleClickAction {
   if (input.isCodeFileNode) return 'open-code-file'
   if (input.canDrill) return 'drill-in'
-  return 'open-node-agent'
+  return 'focus-node-composer'
 }

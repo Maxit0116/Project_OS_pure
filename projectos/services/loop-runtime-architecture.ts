@@ -13,6 +13,10 @@ import {
   type LoopSpecNode,
 } from "../contracts/loop-graph.js";
 import type { LoopEvidenceView, LoopExecutionHooks } from "./loop-execution.js";
+import {
+  invalidatePendingApproval,
+  shouldInvalidateApprovalOnArtifactKind,
+} from "./loop-approval-binding.js";
 
 export function architectureOf(node: LoopSpecNode) {
   return withArchitectureDefaults(node);
@@ -61,6 +65,7 @@ export function controlIncomingIds(spec: LoopSpec): Set<string> {
   );
 }
 
+/** @deprecated Prefer dependsOutgoingIds — last-edge-wins map breaks Parallel fan-out. */
 export function dependsOutgoingMap(spec: LoopSpec): Map<string, string | undefined> {
   const map = new Map<string, string | undefined>();
   for (const node of spec.nodes) map.set(node.id, undefined);
@@ -68,6 +73,21 @@ export function dependsOutgoingMap(spec: LoopSpec): Map<string, string | undefin
     map.set(edge.from, edge.to);
   }
   return map;
+}
+
+/** All depends successors (Parallel fork may return multiple). */
+export function dependsOutgoingIds(spec: LoopSpec, fromId: string): string[] {
+  return spec.edges
+    .filter((edge) => edge.kind === "depends" && edge.from === fromId)
+    .map((edge) => edge.to);
+}
+
+export function fallbackOutgoing(spec: LoopSpec, fromId: string): LoopSpecEdge | undefined {
+  return spec.edges.find((edge) => edge.kind === "fallback" && edge.from === fromId);
+}
+
+export function feedbackEdges(spec: LoopSpec): LoopSpecEdge[] {
+  return spec.edges.filter((edge) => edge.kind === "feedback");
 }
 
 export function conditionalOutgoing(spec: LoopSpec, fromId: string): LoopSpecEdge[] {
@@ -100,10 +120,19 @@ export function pushArtifact(
     createdAt: artifact.createdAt ?? new Date().toISOString(),
     data: artifact.data,
   };
-  return {
+  let withArtifact: LoopInstance = {
     ...instance,
     artifacts: [...(instance.artifacts ?? []), next].slice(-100),
   };
+  // Engineering evidence mutation invalidates a delivery-gate approval so
+  // side-effect Actions cannot run against a stale ChangeSet/TestReport/Review.
+  if (shouldInvalidateApprovalOnArtifactKind(next.kind)) {
+    withArtifact = invalidatePendingApproval(
+      withArtifact,
+      `Engineering artifact updated (${next.kind}); prior approval invalidated`,
+    );
+  }
+  return withArtifact;
 }
 
 export function latestArtifact(
@@ -124,6 +153,7 @@ export function latestArtifact(
 export function evidenceToTestReport(
   evidence: LoopEvidenceView | null | undefined,
   command?: string,
+  validatedCodeDigest?: string,
 ): LoopTestReport | null {
   if (!evidence) return null;
   const status =
@@ -132,10 +162,22 @@ export function evidenceToTestReport(
       : evidence.status === "failed"
         ? "failed"
         : "not_run";
+  const resolvedCommand = evidence.command ?? command;
   return LoopTestReportSchema.parse({
     status,
     evidenceId: evidence.id,
-    ...(command ? { command } : {}),
+    ...(resolvedCommand ? { command: resolvedCommand } : {}),
+    ...(validatedCodeDigest ? { validatedCodeDigest } : {}),
+    ...(evidence.exitCode !== undefined
+      ? { exitCode: evidence.exitCode }
+      : {}),
+    ...(typeof evidence.exitCode === "number"
+      ? {
+          total: 1,
+          passed: evidence.status === "passed" ? 1 : 0,
+          failed: evidence.status === "failed" ? 1 : 0,
+        }
+      : {}),
   });
 }
 
@@ -247,11 +289,12 @@ export function humanQuestionId(node: LoopSpecNode): string {
 
 export function parseHumanModeFromQuestionId(
   questionId: string,
-): "approval" | "review" | "input" | "decision" | "legacy" {
+): "approval" | "review" | "input" | "decision" | "takeover" | "legacy" {
   if (questionId.startsWith("human_approval_")) return "approval";
   if (questionId.startsWith("human_review_")) return "review";
   if (questionId.startsWith("human_input_")) return "input";
   if (questionId.startsWith("human_decision_")) return "decision";
+  if (questionId.startsWith("human_takeover_")) return "takeover";
   if (questionId.startsWith("decide_")) return "legacy";
   return "legacy";
 }

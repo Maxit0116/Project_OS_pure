@@ -8,6 +8,26 @@
   gap: 8px;
 }
 
+.jumpRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.jumpActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.panelBodyCompact {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .section {
   display: flex;
   flex-direction: column;
@@ -32,6 +52,40 @@
   font-size: 12px;
   color: var(--color-text-secondary);
   line-height: 1.4;
+}
+
+.acceptanceRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.acceptanceRow input {
+  margin-top: 2px;
+}
+
+.checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.checklistRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.checklistField {
+  flex: 1;
+  min-width: 0;
 }
 
 .needList,
@@ -131,21 +185,9 @@
   gap: 8px;
 }
 
-.noteInput {
+.noteFieldGrow {
   flex: 1;
   min-width: 0;
-  height: 28px;
-  border-radius: 6px;
-  border: 1px solid var(--tech-border, var(--color-border));
-  background: var(--color-bg-elevated);
-  color: var(--color-text-primary);
-  padding: 0 10px;
-  font-size: 12px;
-}
-
-.noteInput:focus-visible {
-  outline: none;
-  box-shadow: var(--tech-shadow-focus, var(--glass-focus-ring));
 }
 
 .check {

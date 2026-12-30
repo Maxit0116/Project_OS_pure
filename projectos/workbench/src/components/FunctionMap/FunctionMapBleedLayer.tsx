@@ -15,6 +15,7 @@ export default function FunctionMapBleedLayer({ interactive = true }: { interact
       className={`${styles.layer} ${interactive ? '' : styles.layerPassive}`}
       data-function-map-backdrop
       data-map-layer="architecture"
+      data-prompt-surface="function-map"
     >
       <FunctionMapView bleed />
     </div>

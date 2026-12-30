@@ -264,6 +264,7 @@ export default function FileEditorPanel({ filePath, content, onChange, showHeade
                 min={(splitBodyWidth * MIN_SPLIT_PERCENT) / 100}
                 max={(splitBodyWidth * MAX_SPLIT_PERCENT) / 100}
                 ariaLabel={ts('editor.resizeSplit')}
+                centered
               />
             </div>
             <div className={styles.splitPreview}>{preview}</div>

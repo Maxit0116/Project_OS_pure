@@ -26,9 +26,11 @@ export function readReminderTimeline(
 export function writeReminderTimeline(
   workspaceRoot: string,
   document: ReminderTimelineDocument,
+  nowIso?: string,
 ): ReminderTimelineDocument {
   const normalized = normalizeTimeline(
     ReminderTimelineDocumentSchema.parse(document),
+    nowIso ?? new Date().toISOString(),
   );
   const path = reminderTimelinePath(workspaceRoot);
   mkdirSync(dirname(path), { recursive: true });
@@ -38,15 +40,29 @@ export function writeReminderTimeline(
 
 export function normalizeTimeline(
   document: ReminderTimelineDocument,
-  nowIso = new Date().toISOString(),
+  nowIso?: string,
 ): ReminderTimelineDocument {
+  const now = nowIso ?? new Date().toISOString();
   const items = sortReminderItems(
-    propagateReminderReadiness(document.items, nowIso),
+    propagateReminderReadiness(document.items, now),
   );
+  const sessionIds = new Set((document.sessions ?? []).map((s) => s.id));
+  const cleanedItems = items.map((item) => {
+    const withChecklist = {
+      ...item,
+      checklist: item.checklist ?? [],
+    };
+    if (withChecklist.sessionId && !sessionIds.has(withChecklist.sessionId)) {
+      return { ...withChecklist, sessionId: null };
+    }
+    return withChecklist;
+  });
   return {
     ...document,
     version: 1,
-    items,
+    items: cleanedItems,
+    sessions: document.sessions ?? [],
+    memos: document.memos ?? [],
     lastSyncChangelog: document.lastSyncChangelog ?? [],
     composerMode: document.composerMode ?? "ask",
     pendingEditOffer: document.pendingEditOffer ?? null,
@@ -57,6 +73,8 @@ export function toTimelineSnapshot(document: ReminderTimelineDocument) {
   return {
     version: 1 as const,
     items: document.items,
+    sessions: document.sessions ?? [],
+    memos: document.memos ?? [],
     lastSyncedAt: document.lastSyncedAt ?? null,
     lastSyncChangelog: document.lastSyncChangelog ?? [],
     composerMode: document.composerMode ?? ("ask" as const),

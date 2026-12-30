@@ -1,14 +1,13 @@
-.container {
-  position: fixed;
-  bottom: 48px;
-  right: var(--space-lg);
-  z-index: 1000;
+.rail {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
+  width: 100%;
   pointer-events: none;
+  overflow: visible;
+  overscroll-behavior: none;
 }
 
-.container > * {
+.rail > * {
   pointer-events: auto;
 }

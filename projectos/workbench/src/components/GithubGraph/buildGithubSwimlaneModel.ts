@@ -17,7 +17,10 @@ export interface GithubSwimlaneRow {
   parentShas: string[]
   subject: string
   authorName?: string
+  authorEmail?: string
   authoredAt?: string
+  additions?: number
+  deletions?: number
   isMerge: boolean
   refLabels: string[]
   prBadges: number[]
@@ -167,7 +170,14 @@ export function buildGithubSwimlaneModel(input: {
       parentShas: commit.parentShas,
       subject: shortSubject(commit.message),
       authorName: commit.authorName,
+      ...(commit.authorEmail ? { authorEmail: commit.authorEmail } : {}),
       authoredAt: commit.authoredAt,
+      ...(typeof commit.additions === 'number'
+        ? { additions: commit.additions }
+        : {}),
+      ...(typeof commit.deletions === 'number'
+        ? { deletions: commit.deletions }
+        : {}),
       isMerge: laid.isMerge,
       refLabels,
       prBadges: prsTouchingCommit(domainModel, commit.sha, scope),

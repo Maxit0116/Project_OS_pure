@@ -1,0 +1,16 @@
+---
+description: Keep local workbench UI verification from stalling on browser-tab listing or IPv6-only Vite
+alwaysApply: true
+---
+
+# Local UI verification
+
+When checking the Project OS workbench in a browser:
+
+- Open the page directly. Prefer Playwright `browser_navigate` to the known URL. Do not start with Cursor IDE `browser_tabs` list; that call has aborted and stalled sessions.
+- Mock workbench for agent checks: `http://127.0.0.1:5199/` when that server is running. Default Vite (`5173` / `5174` / `5176`) may listen on `[::1]` only, so `127.0.0.1` can fail even while `localhost` works.
+- After Vite config `server.host` is enabled, both `http://127.0.0.1:<port>/` and `http://localhost:<port>/` should work. Restart the Vite process after changing host bind.
+- Diagram / Wireframe generate in the browser mock needs the in-memory `node:fs` volume. If the overlay shows `fs.mkdirSync is not available`, the shim is stale — reload the page after the workbench Vite server has picked up `nodeBrowserShim`.
+- Marketplace local assemble must not depend on catalog signature crypto (`crypto.createPublicKey`). If compose fails with that error, reload after the mock client / LocalApi local-assemble path has loaded.
+- Workbench Vitest must keep real Node `fs`. Browser `node:fs` aliases belong to the Vite app only; if source-inspection tests fail with memory-FS `ENOENT`, the Vitest alias skip is missing.
+- Do not treat a welcome-screen snapshot as gold-sentence verification. Open the sample project, turn off DEV sample mode when the surface requires a real generate path, then click the prompt.

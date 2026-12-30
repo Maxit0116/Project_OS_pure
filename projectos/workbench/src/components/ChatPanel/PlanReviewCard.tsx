@@ -7,6 +7,8 @@ import type {
 } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
+import TextArea from '../ui/TextArea'
+import TextInput from '../ui/TextInput'
 import toneStyles from './composer/chatModeTone.module.css'
 import PlanClarificationQuestionItem from './PlanClarificationQuestionItem'
 import {
@@ -147,21 +149,19 @@ export default function PlanReviewCard({
       className={`${styles.card} ${toneStyles.modePlan} fade-slide-up ${confirmed ? styles.confirmed : ''}`}
       data-tour="plan-review"
       data-mode-tone="plan"
+      data-pending-confirm={`plan:${displayPlan.id}`}
     >
       <div className={styles.header}>
         <span className={styles.title}>{ts('plan.title')}</span>
         <span className={styles.badge}>{ts(`plan.status.${displayPlan.status}`)}</span>
       </div>
-      <p className={styles.explanation}>
-        {displayPlan.status === 'needs_clarification'
-          ? ts('plan.clarificationPanelIntro')
-          : ts('plan.explanation')}
-      </p>
+      {displayPlan.status !== 'needs_clarification' ? (
+        <p className={styles.explanation}>{ts('plan.explanation')}</p>
+      ) : null}
 
       {displayPlan.status === 'needs_clarification' && unansweredQuestions.length > 0 && (
         <section className={styles.section} data-plan-section="clarification">
           <h4>{ts('plan.clarificationTitle')}</h4>
-          <p className={styles.sectionHelp}>{ts('plan.clarificationHelp')}</p>
           <div className={styles.questionList}>
             {unansweredQuestions.map((question, index) => (
               <PlanClarificationQuestionItem
@@ -194,8 +194,9 @@ export default function PlanReviewCard({
           <section className={styles.section}>
             <h4>{ts('plan.objective')}</h4>
             {editing ? (
-              <textarea
+              <TextArea
                 className={styles.editArea}
+                resize="vertical"
                 value={objective}
                 onChange={(event) => setObjective(event.target.value)}
                 rows={2}
@@ -212,8 +213,9 @@ export default function PlanReviewCard({
                 {displayPlan.steps.map((step, index) => (
                   <li key={step.id}>
                     {editing ? (
-                      <textarea
+                      <TextArea
                         className={styles.editArea}
+                        resize="vertical"
                         value={stepTexts[index] ?? ''}
                         onChange={(event) => {
                           const next = [...stepTexts]
@@ -245,7 +247,7 @@ export default function PlanReviewCard({
                 {displayPlan.todos.map((todo, index) => (
                   <li key={todo.id}>
                     {editing ? (
-                      <input
+                      <TextInput
                         className={styles.editInput}
                         value={todoTexts[index] ?? ''}
                         onChange={(event) => {
@@ -277,8 +279,9 @@ export default function PlanReviewCard({
           <section className={styles.section}>
             <h4>{ts('plan.rationale')}</h4>
             {editing ? (
-              <textarea
+              <TextArea
                 className={styles.editArea}
+                resize="vertical"
                 value={rationale}
                 onChange={(event) => setRationale(event.target.value)}
                 rows={3}

@@ -11,6 +11,7 @@ import {
 } from '@contracts/hub-references'
 import type { ComposeHubStrings } from './composeHubStrings'
 import type { ComposeHubDataSource } from './hubActions'
+import TextInput from '../ui/TextInput'
 import {
   filterReferencesForTab,
   isLinksLibraryRef,
@@ -222,13 +223,14 @@ export default function ReferenceAddPanel({
           aria-label={strings.referencesClosePanel}
           onClick={onClose}
         >
-          <X size={13} strokeWidth={2} aria-hidden />
+          <X size={14} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
 
       <div className={styles.refUrlRow}>
-        <input
-          className={styles.refUrlInput}
+        <TextInput
+          fieldClassName={styles.refUrlFieldGrow}
+          size="sm"
           value={draft}
           placeholder={strings.referencesAddUrlPlaceholder}
           aria-label={strings.referencesAddUrl}
@@ -258,7 +260,7 @@ export default function ReferenceAddPanel({
         disabled={!dataSource?.pickReferenceFiles || picking}
         onClick={() => void addFromFinder()}
       >
-        <Plus size={12} strokeWidth={2} aria-hidden />
+        <Plus size={12} strokeWidth={1.75} aria-hidden />
         {picking ? strings.referencesPicking : strings.referencesAddFiles}
       </button>
 
@@ -343,8 +345,9 @@ export default function ReferenceAddPanel({
             ))}
           </div>
           <div className={styles.refUrlRow}>
-            <input
-              className={styles.refUrlInput}
+            <TextInput
+              fieldClassName={styles.refUrlFieldGrow}
+              size="sm"
               value={folderDraft}
               placeholder={strings.referencesFolderPlaceholder}
               aria-label={strings.referencesFolderNew}
@@ -363,7 +366,7 @@ export default function ReferenceAddPanel({
               onClick={createFolder}
               title={strings.referencesFolderNew}
             >
-              <FolderPlus size={12} strokeWidth={2} aria-hidden />
+              <FolderPlus size={12} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
         </div>

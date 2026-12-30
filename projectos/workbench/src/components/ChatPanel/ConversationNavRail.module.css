@@ -17,7 +17,7 @@
 .rail {
   position: fixed;
   right: auto;
-  z-index: var(--z-conversation-nav, 70);
+  z-index: var(--z-conversation-nav, 95);
   width: 40px;
   max-height: min(42vh, 320px);
   box-sizing: border-box;
@@ -105,6 +105,10 @@
   --mode-bar-color: var(--tech-text-muted, var(--tech-text-secondary));
 }
 
+.modeDeepTalk {
+  --mode-bar-color: var(--chat-mode-deeptalk, var(--color-info, #6ea8fe));
+}
+
 .modeDebug {
   --mode-bar-color: var(--chat-mode-debug, var(--color-error));
 }
@@ -150,7 +154,7 @@
  */
 .tooltip {
   position: fixed;
-  z-index: calc(var(--z-conversation-nav, 70) + 1);
+  z-index: calc(var(--z-conversation-nav, 95) + 1);
   min-width: 160px;
   max-width: min(280px, 40vw);
   padding: 8px 10px;

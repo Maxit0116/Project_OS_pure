@@ -76,7 +76,15 @@ export function featureNodeAccent(_elementType: string | undefined): string {
 /**
  * Presentational feature card shared by flat React Flow nodes and branch 3D cards.
  */
-export function FeatureNodeCard({ data }: { data: FeatureNodeData }) {
+export function FeatureNodeCard({
+  data,
+  liveBadgeExpanded,
+  onToggleLiveBadge,
+}: {
+  data: FeatureNodeData
+  liveBadgeExpanded?: boolean
+  onToggleLiveBadge?: () => void
+}) {
   const statusClass = STATUS_CLASS[data.status] ?? styles.statusSuggested
   const isError = data.status === 'error'
   const isSuggested = data.nodeType === 'suggested' || data.status === 'suggested'
@@ -102,7 +110,14 @@ export function FeatureNodeCard({ data }: { data: FeatureNodeData }) {
       data-live-kind={data.liveSummary?.primaryKind}
       key={data.flash}
     >
-      {data.liveSummary ? <LiveNodeBadge summary={data.liveSummary} compact /> : null}
+      {data.liveSummary ? (
+        <LiveNodeBadge
+          summary={data.liveSummary}
+          compact
+          expanded={liveBadgeExpanded}
+          onToggle={onToggleLiveBadge}
+        />
+      ) : null}
       {data.labFindingCount && data.labFindingCount > 0 ? (
         <span
           className={styles.labFindingBadge}
@@ -114,7 +129,7 @@ export function FeatureNodeCard({ data }: { data: FeatureNodeData }) {
       ) : null}
       <div className={styles.eyebrow}>
         <span className={styles.typeIcon} aria-hidden>
-          <TypeIcon size={12} strokeWidth={1.9} />
+          <TypeIcon size={12} strokeWidth={1.75} />
         </span>
         <span>{data.elementTypeLabel}</span>
         {data.layerLabel && <span className={styles.layerLabel}>· {data.layerLabel}</span>}

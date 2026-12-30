@@ -9,6 +9,7 @@ import type { ApplyResult, GeneratedDiff, RestoreApplyResult } from "../../contr
 import type { VerificationRunResult } from "../../contracts/exec-command.js";
 import type { VerificationCommandApprovalStatus } from "../../contracts/verification-command-approval.js";
 import type { AgentRunEvent, AgentTransientTrace } from "../../contracts/events.js";
+import type { StreamingDeltaEvent } from "../../contracts/run-state.js";
 import type { ProjectGraph, StructureScanOptions } from "../../contracts/graph.js";
 import type {
   StructureScanProgress,
@@ -344,6 +345,20 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("checkoutWorkspaceBranch", projectId, branch);
   }
 
+  stashWorkspaceChanges(
+    projectId: string,
+    input: { message?: string } = {},
+  ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    return this.invoke("stashWorkspaceChanges", projectId, input);
+  }
+
+  commitWorkspaceChanges(
+    projectId: string,
+    input: { message: string },
+  ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    return this.invoke("commitWorkspaceChanges", projectId, input);
+  }
+
   createWorkspaceBranch(
     projectId: string,
     input: {
@@ -506,6 +521,34 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("importGitHubAuthFromGhCli");
   }
 
+  getUserAccountStatus(): Promise<import("../../contracts/user-account.js").UserAccountStatus> {
+    return this.invoke("getUserAccountStatus");
+  }
+
+  getUserAccountProfile(): Promise<
+    import("../../contracts/user-account.js").UserAccountProfile | null
+  > {
+    return this.invoke("getUserAccountProfile");
+  }
+
+  beginGoogleOAuth(): Promise<import("../../contracts/user-account.js").BeginGoogleOAuthResult> {
+    return this.invoke("beginGoogleOAuth");
+  }
+
+  cancelGoogleOAuth(): Promise<import("../../contracts/user-account.js").UserAccountStatus> {
+    return this.invoke("cancelGoogleOAuth");
+  }
+
+  activateUserAccountProvider(
+    provider: import("../../contracts/user-account.js").UserAccountProvider,
+  ): Promise<import("../../contracts/user-account.js").UserAccountStatus> {
+    return this.invoke("activateUserAccountProvider", provider);
+  }
+
+  signOutUserAccount(): Promise<import("../../contracts/user-account.js").UserAccountStatus> {
+    return this.invoke("signOutUserAccount");
+  }
+
   getNodeContext(projectId: string, nodeId: string): Promise<ContextPayload> {
     return this.invoke("getNodeContext", projectId, nodeId);
   }
@@ -553,6 +596,21 @@ export class IpcTransport implements ApiTransport {
 
   getFileContent(projectId: string, path: string): Promise<string> {
     return this.invoke("getFileContent", projectId, path);
+  }
+
+  getCodeGraphStatus(projectId: string): Promise<import("../../contracts/code-graph.js").CodeGraphStatus> {
+    return this.invoke("getCodeGraphStatus", projectId);
+  }
+
+  getCodeGraphFileFacts(
+    projectId: string,
+    path: string,
+  ): Promise<import("../../contracts/code-graph.js").CodeGraphFileFacts> {
+    return this.invoke("getCodeGraphFileFacts", projectId, path);
+  }
+
+  rebuildCodeGraph(projectId: string): Promise<import("../../contracts/code-graph.js").CodeGraphStatus> {
+    return this.invoke("rebuildCodeGraph", projectId);
   }
 
   getWorkspaceFileDataUrl(projectId: string, path: string): Promise<string> {
@@ -637,6 +695,20 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("summarizeChatSessionTitle", projectId, sessionId);
   }
 
+  judgeSessionAffinityHygiene(
+    projectId: string,
+    request: import("../../contracts/session-affinity-llm.js").SessionAffinityHygieneJudgeRequest,
+  ): Promise<import("../../contracts/session-affinity-llm.js").SessionAffinityHygieneJudgeResponse> {
+    return this.invoke("judgeSessionAffinityHygiene", projectId, request);
+  }
+
+  judgeSessionAffinityRoute(
+    projectId: string,
+    request: import("../../contracts/session-affinity-llm.js").SessionAffinityRouteJudgeRequest,
+  ): Promise<import("../../contracts/session-affinity-llm.js").SessionAffinityRouteJudgeResponse> {
+    return this.invoke("judgeSessionAffinityRoute", projectId, request);
+  }
+
   forkChatSession(
     projectId: string,
     parentSessionId: string,
@@ -659,6 +731,77 @@ export class IpcTransport implements ApiTransport {
 
   setLastActiveChatSession(projectId: string, sessionId: string): Promise<void> {
     return this.invoke("setLastActiveChatSession", projectId, sessionId);
+  }
+
+  getSessionWorkspacePrefs(
+    projectId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return this.invoke("getSessionWorkspacePrefs", projectId);
+  }
+
+  setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<import("../../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return this.invoke("setSessionWorkspacePrefs", projectId, prefs);
+  }
+
+  listSessionWorkspaceDocs(
+    projectId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    return this.invoke("listSessionWorkspaceDocs", projectId);
+  }
+
+  getSessionWorkspaceDoc(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.invoke("getSessionWorkspaceDoc", projectId, graphId);
+  }
+
+  mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: import("../../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.invoke("mutateSessionWorkspace", projectId, graphId, mutation);
+  }
+
+  mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.invoke("mergeSessionWorkspaceGraphs", projectId, fromGraphId, toGraphId);
+  }
+
+  suggestSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePlan> {
+    return this.invoke("suggestSessionWorkspaces", projectId, graphId);
+  }
+
+  applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: import("../../contracts/session-workspace.js").SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.invoke(
+      "applySuggestedSessionWorkspaces",
+      projectId,
+      graphId,
+      plan,
+      acceptedIds,
+    );
+  }
+
+  matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    return this.invoke("matchChatSessionToWorkspace", projectId, sessionId);
   }
 
   getCurrentWork(projectId: string): Promise<CurrentWorkState> {
@@ -687,8 +830,127 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("askAgent", request);
   }
 
+  runDesktopComputerUse(
+    request: import("../../contracts/desktop-computer-use.js").DesktopComputerUseRequest,
+  ): Promise<import("../../contracts/desktop-computer-use.js").DesktopComputerUseResult> {
+    return this.invoke("runDesktopComputerUse", request);
+  }
+
+  getDesktopComputerUseProgress(
+    projectId: string,
+  ): Promise<import("../../contracts/desktop-computer-use.js").DesktopComputerUseProgress> {
+    return this.invoke("getDesktopComputerUseProgress", projectId);
+  }
+
   listSkills(projectId: string): Promise<ListSkillsResult> {
     return this.invoke("listSkills", projectId);
+  }
+
+  listAssetPacks(projectId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetPackManifest[]>(
+      "listAssetPacks",
+      projectId,
+    );
+  }
+
+  searchAssets(
+    projectId: string,
+    query: Partial<import("../../contracts/asset-library.js").AssetSearchQuery>,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetSearchResult>(
+      "searchAssets",
+      projectId,
+      query,
+    );
+  }
+
+  getAssetItem(projectId: string, itemId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetItemDetail | null>(
+      "getAssetItem",
+      projectId,
+      itemId,
+    );
+  }
+
+  installAsset(
+    projectId: string,
+    request: import("../../contracts/asset-library.js").InstallAssetRequest,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").InstallAssetResult>(
+      "installAsset",
+      projectId,
+      request,
+    );
+  }
+
+  capturePrivateAsset(
+    projectId: string,
+    request: import("../../contracts/asset-library.js").CapturePrivateAssetRequest,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetItemDetail>(
+      "capturePrivateAsset",
+      projectId,
+      request,
+    );
+  }
+
+  updatePrivateAsset(
+    projectId: string,
+    request: import("../../contracts/asset-library.js").UpdatePrivateAssetRequest,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetItemDetail | null>(
+      "updatePrivateAsset",
+      projectId,
+      request,
+    );
+  }
+
+  deletePrivateAsset(projectId: string, itemId: string) {
+    return this.invoke<boolean>("deletePrivateAsset", projectId, itemId);
+  }
+
+  scanRepoAssets(projectId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").RepoAssetScanCandidate[]>(
+      "scanRepoAssets",
+      projectId,
+    );
+  }
+
+  promoteAssetToPersonal(
+    projectId: string,
+    request: import("../../contracts/asset-library.js").PromoteAssetRequest,
+  ) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetItemDetail>(
+      "promoteAssetToPersonal",
+      projectId,
+      request,
+    );
+  }
+
+  deletePersonalAsset(projectId: string, itemId: string) {
+    return this.invoke<boolean>("deletePersonalAsset", projectId, itemId);
+  }
+
+  listAssetProviders(projectId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetProviderDescriptor[]>(
+      "listAssetProviders",
+      projectId,
+    );
+  }
+
+  getAssetCacheStats(projectId: string) {
+    return this.invoke<import("../../contracts/asset-library.js").AssetCacheStats>(
+      "getAssetCacheStats",
+      projectId,
+    );
+  }
+
+  clearAssetCache(projectId: string) {
+    return this.invoke<void>("clearAssetCache", projectId);
+  }
+
+  generateAssetCredits(projectId: string) {
+    return this.invoke<string>("generateAssetCredits", projectId);
   }
 
   listExecutors(projectId: string): Promise<ExecutorOption[]> {
@@ -852,6 +1114,13 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("listRunDecisions", projectId, rootRunId);
   }
 
+  listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<import("../../contracts/run-state.js").RestoredPendingDecisions> {
+    return this.invoke("listRestoredPendingDecisions", projectId, rootRunId);
+  }
+
   resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -867,6 +1136,12 @@ export class IpcTransport implements ApiTransport {
       answer,
       status,
     );
+  }
+
+  getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<import("../../contracts/delegate-live-wait.js").DelegateLiveWaitSnapshot | null> {
+    return this.invoke("getDelegateLiveWaitSnapshot", parentRunId);
   }
 
   getRunCheckpoint(
@@ -928,6 +1203,38 @@ export class IpcTransport implements ApiTransport {
     >;
   }
 
+  listDomainPlaybooks(
+    request: import("../../contracts/domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").ListDomainPlaybooksResult> {
+    return this.invoke("listDomainPlaybooks", request) as Promise<
+      import("../../contracts/domain-playbook.js").ListDomainPlaybooksResult
+    >;
+  }
+
+  getSpecialistState(
+    request: import("../../contracts/domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").SpecialistState> {
+    return this.invoke("getSpecialistState", request) as Promise<
+      import("../../contracts/domain-playbook.js").SpecialistState
+    >;
+  }
+
+  resolveSpecialistProposal(
+    request: import("../../contracts/domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").SpecialistState> {
+    return this.invoke("resolveSpecialistProposal", request) as Promise<
+      import("../../contracts/domain-playbook.js").SpecialistState
+    >;
+  }
+
+  updateSpecialistSettings(
+    request: import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsResult> {
+    return this.invoke("updateSpecialistSettings", request) as Promise<
+      import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsResult
+    >;
+  }
+
   draftWorkforceAgent(
     request: import("../../contracts/agent-workforce.js").DraftWorkforceAgentRequest,
   ): Promise<import("../../contracts/agent-workforce.js").DraftWorkforceAgentResult> {
@@ -971,13 +1278,13 @@ export class IpcTransport implements ApiTransport {
 
   streamAgentRun(
     runId: string,
-    cb: (event: AgentRunEvent) => void,
+    cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,
     transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable {
     const bridge = getBridge();
     let disposed = false;
 
-    const listener = (eventRunId: string, event: AgentRunEvent) => {
+    const listener = (eventRunId: string, event: AgentRunEvent | StreamingDeltaEvent) => {
       if (!disposed && eventRunId === runId) {
         cb(event);
       }
@@ -1285,7 +1592,7 @@ export class IpcTransport implements ApiTransport {
   installAgentFromCatalog(
     projectId: string,
     input: import("../../contracts/agent-marketplace.js").InstallAgentFromCatalogInput,
-  ): Promise<import("../../contracts/agent-pool-trace.js").AgentDefinition> {
+  ): Promise<import("../../contracts/agent-marketplace.js").InstallAgentFromCatalogResult> {
     return this.invoke("installAgentFromCatalog", projectId, input);
   }
 
@@ -1474,9 +1781,34 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("deleteSecret", ref);
   }
 
+  listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    return this.invoke("listLoopConnectorCredentials");
+  }
 
+  setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    return this.invoke("setLoopConnectorCredential", credentialRefId, secret);
+  }
 
-
+  deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    return this.invoke("deleteLoopConnectorCredential", credentialRefId);
+  }
 
   consumeFallbackNotice(projectId: string): Promise<string | undefined> {
     return this.invoke("consumeFallbackNotice", projectId);
@@ -1614,6 +1946,15 @@ export class IpcTransport implements ApiTransport {
       sessionId,
       placement,
     );
+  }
+
+  createSpatialCaptureFolder(
+    projectId: string,
+    name: string,
+  ): Promise<
+    import("../../contracts/spatial-capture-session.js").SpatialCaptureFolder
+  > {
+    return this.invoke("createSpatialCaptureFolder", projectId, name);
   }
 
   renameSpatialCaptureFolder(
@@ -1764,11 +2105,76 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("approveLoopSpec", projectId, loopId, spec);
   }
 
+  preflightLoopRun(
+    projectId: string,
+    loopId: string,
+    options?: {
+      specVersion?: string;
+      branch?: string;
+      materials?: import("../../contracts/loop-task-materials.js").LoopTaskMaterial[];
+    },
+  ): Promise<{
+    ok: boolean;
+    canStart: boolean;
+    items: Array<{
+      id: string;
+      severity: "blocker" | "warning" | "info";
+      code: string;
+      message: string;
+      nodeId?: string;
+      materialId?: string;
+    }>;
+  }> {
+    return this.invoke("preflightLoopRun", projectId, loopId, options ?? {});
+  }
+
+  ingestLoopTaskMaterial(
+    projectId: string,
+    input: {
+      fileName: string;
+      mimeType?: string;
+      bytesBase64: string;
+      materialId?: string;
+      xlsxSelection?: {
+        sheet?: string;
+        cellRange?: string;
+        role?: "requirement" | "test" | "business";
+      };
+      pdfSelection?: { pageStart?: number; pageEnd?: number };
+    },
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    material?: import("../../contracts/loop-task-materials.js").LoopTaskMaterial;
+  }> {
+    return this.invoke("ingestLoopTaskMaterial", projectId, input);
+  }
+
+  ingestLoopUrlMaterial(
+    projectId: string,
+    input: {
+      url: string;
+      materialId?: string;
+      title?: string;
+    },
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    material?: import("../../contracts/loop-task-materials.js").LoopTaskMaterial;
+  }> {
+    return this.invoke("ingestLoopUrlMaterial", projectId, input);
+  }
+
   startLoopInstance(
     projectId: string,
     loopId: string,
     specVersion?: string,
     featureNodeId?: string,
+    options?: {
+      branch?: string;
+      materials?: import("../../contracts/loop-task-materials.js").LoopTaskMaterial[];
+      skipPreflight?: boolean;
+    },
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
     return this.invoke(
       "startLoopInstance",
@@ -1776,7 +2182,165 @@ export class IpcTransport implements ApiTransport {
       loopId,
       specVersion ?? "",
       featureNodeId ?? "",
+      options ?? {},
     );
+  }
+
+  startLoopInstanceWithParams(
+    projectId: string,
+    loopId: string,
+    params: Record<string, unknown>,
+    options?: { specVersion?: string; idempotencyKey?: string },
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return this.invoke(
+      "startLoopInstanceWithParams",
+      projectId,
+      loopId,
+      params,
+      options ?? {},
+    );
+  }
+
+  startLoopInstanceFromEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return this.invoke("startLoopInstanceFromEvent", projectId, loopId, event);
+  }
+
+  enqueueOfflineLoopEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<{
+    outcome: "queued" | "dropped_duplicate";
+    dedupeKey: string;
+    queuedCount: number;
+  }> {
+    return this.invoke("enqueueOfflineLoopEvent", projectId, loopId, event);
+  }
+
+  listOfflineLoopEventQueue(projectId: string): Promise<
+    Array<{
+      dedupeKey: string;
+      loopId: string;
+      eventId: string;
+      eventType: string;
+      status: string;
+      enqueuedAt: string;
+      lastError?: string;
+    }>
+  > {
+    return this.invoke("listOfflineLoopEventQueue", projectId);
+  }
+
+  drainOfflineLoopEventQueue(
+    projectId: string,
+    options?: { max?: number },
+  ): Promise<{ drained: number; failed: number; queuedRemaining: number }> {
+    return this.invoke("drainOfflineLoopEventQueue", projectId, options ?? {});
+  }
+
+  listPendingLoopConnectorOps(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  > {
+    return this.invoke("listPendingLoopConnectorOps", projectId, loopId);
+  }
+
+  settleLoopConnectorOp(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }> {
+    return this.invoke(
+      "settleLoopConnectorOp",
+      projectId,
+      loopId,
+      instanceId,
+    );
+  }
+
+  recoverAndSettleLoopOfflineQueue(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary> {
+    return this.invoke(
+      "recoverAndSettleLoopOfflineQueue",
+      projectId,
+      options ?? {},
+    );
+  }
+
+  getLastLoopOfflineAutoSettleSummary(
+    projectId: string,
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary | null> {
+    return this.invoke("getLastLoopOfflineAutoSettleSummary", projectId);
+  }
+
+  restoreLoopInstanceFromCheckpoint(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return this.invoke(
+      "restoreLoopInstanceFromCheckpoint",
+      projectId,
+      loopId,
+      instanceId,
+    );
+  }
+
+  listLoopRunHistory(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      status: string;
+      specVersion: string;
+      startedAt: string;
+      completedAt?: string;
+      round: number;
+      errorMessage?: string;
+    }>
+  > {
+    return this.invoke("listLoopRunHistory", projectId, loopId);
+  }
+
+  deriveDraftFromLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return this.invoke("deriveDraftFromLoopInstance", projectId, loopId, instanceId);
   }
 
   pauseLoopInstance(
@@ -1785,6 +2349,14 @@ export class IpcTransport implements ApiTransport {
     instanceId: string,
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
     return this.invoke("pauseLoopInstance", projectId, loopId, instanceId);
+  }
+
+  cancelLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return this.invoke("cancelLoopInstance", projectId, loopId, instanceId);
   }
 
   resumeLoopInstance(
@@ -1802,6 +2374,43 @@ export class IpcTransport implements ApiTransport {
     answers: import("../../contracts/loop-graph.js").LoopHitlAnswer[],
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
     return this.invoke("resolveLoopHitl", projectId, loopId, instanceId, answers);
+  }
+
+  patchLoopDutyProgress(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      itemId: string;
+      status: import("../../contracts/loop-graph.js").LoopDutyItemStatus;
+    },
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return this.invoke(
+      "patchLoopDutyProgress",
+      projectId,
+      loopId,
+      instanceId,
+      input,
+    );
+  }
+
+  mutateLoopDutyChecklist(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      mutate: import("../../contracts/loop-graph.js").LoopDutyChecklistMutateOp;
+    },
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return this.invoke(
+      "mutateLoopDutyChecklist",
+      projectId,
+      loopId,
+      instanceId,
+      input,
+    );
   }
 
   getLoopInstanceEvents(
@@ -1828,12 +2437,31 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("sendLoopAuthoringTurn", projectId, loopId, request);
   }
 
+  setLoopExecutionLoopbackMode(
+    mode: "off" | "local_tools",
+  ): Promise<{ mode: "off" | "local_tools"; live: false; label: string }> {
+    return this.invoke("setLoopExecutionLoopbackMode", mode);
+  }
+
+  setLoopAuthoringLoopbackMode(
+    mode: "off" | "demo_edit",
+  ): Promise<{ mode: "off" | "demo_edit"; live: false }> {
+    return this.invoke("setLoopAuthoringLoopbackMode", mode);
+  }
+
   answerLoopGoalClarification(
     projectId: string,
     loopId: string,
     answers: import("../../contracts/loop-graph.js").LoopGoalClarificationAnswer[],
+    options?: import("../../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
-    return this.invoke("answerLoopGoalClarification", projectId, loopId, answers);
+    return this.invoke(
+      "answerLoopGoalClarification",
+      projectId,
+      loopId,
+      answers,
+      options ?? {},
+    );
   }
 
   cancelLoopGoalClarification(
@@ -1869,6 +2497,13 @@ export class IpcTransport implements ApiTransport {
     loopId: string,
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
     return this.invoke("undoLoopDraft", projectId, loopId);
+  }
+
+  redoLoopDraft(
+    projectId: string,
+    loopId: string,
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return this.invoke("redoLoopDraft", projectId, loopId);
   }
 
   setLoopComposerMode(
@@ -2148,6 +2783,208 @@ export class IpcTransport implements ApiTransport {
     mode: import("../../contracts/reminder-graph.js").ReminderComposerMode,
   ): Promise<import("../../contracts/reminder-graph.js").ReminderTimelineDocument> {
     return this.invoke("setReminderComposerMode", projectId, mode);
+  }
+
+  applyReminderDayMutation(
+    projectId: string,
+    mutation: import("../../contracts/reminder-graph.js").ReminderDayMutation,
+  ): Promise<import("../../contracts/reminder-graph.js").ReminderTimelineDocument> {
+    return this.invoke("applyReminderDayMutation", projectId, mutation);
+  }
+
+  getReminderSourceExcerpt(
+    projectId: string,
+    request: import("../../contracts/reminder-graph.js").ReminderSourceExcerptRequest,
+  ): Promise<import("../../contracts/reminder-graph.js").ReminderSourceExcerptResult> {
+    return this.invoke("getReminderSourceExcerpt", projectId, request);
+  }
+
+  getTeamBoard(
+    projectId: string,
+  ): Promise<import("../../contracts/team-board.js").TeamBoardDocument> {
+    return this.invoke("getTeamBoard", projectId);
+  }
+
+  saveTeamBoard(
+    projectId: string,
+    document: import("../../contracts/team-board.js").TeamBoardDocument,
+  ): Promise<import("../../contracts/team-board.js").TeamBoardDocument> {
+    return this.invoke("saveTeamBoard", projectId, document);
+  }
+
+  runChatBoardDigest(
+    projectId: string,
+    request: import("../../contracts/team-board.js").RunChatBoardDigestRequest,
+  ): Promise<import("../../contracts/team-board.js").RunChatBoardDigestResult> {
+    return this.invoke("runChatBoardDigest", projectId, request);
+  }
+
+  getTeamSnapshot(
+    projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("getTeamSnapshot", projectId);
+  }
+
+  setActiveTeamPerson(
+    projectId: string,
+    personId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("setActiveTeamPerson", projectId, personId);
+  }
+
+  upsertRosterPerson(
+    projectId: string,
+    input: import("../../contracts/team-cooperation.js").UpsertTeamPersonInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("upsertRosterPerson", projectId, input);
+  }
+
+  removeRosterPerson(
+    projectId: string,
+    personId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("removeRosterPerson", projectId, personId);
+  }
+
+  claimNode(
+    projectId: string,
+    nodeId: string,
+    _personId?: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    // Active person is resolved server-side from the team snapshot.
+    return this.invoke("claimNode", projectId, nodeId);
+  }
+
+  markNodePlanned(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("markNodePlanned", projectId, nodeId);
+  }
+
+  completeFeature(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("completeFeature", projectId, nodeId);
+  }
+
+  submitAcceptance(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("submitAcceptance", projectId, nodeId);
+  }
+
+  resolveAcceptance(
+    projectId: string,
+    input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("resolveAcceptance", projectId, input);
+  }
+
+  endWork(
+    projectId: string,
+    input?: import("../../contracts/team-cooperation.js").EndWorkInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("endWork", projectId, input ?? {});
+  }
+
+  continueHandoff(
+    projectId: string,
+    handoffId: string,
+    confirmOverwrite?: boolean,
+  ): Promise<import("../../contracts/team-cooperation.js").ContinueHandoffResult> {
+    return this.invoke(
+      "continueHandoff",
+      projectId,
+      handoffId,
+      confirmOverwrite ?? false,
+    );
+  }
+
+  saveDecision(
+    projectId: string,
+    input: import("../../contracts/team-cooperation.js").CreateDecisionInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("saveDecision", projectId, input);
+  }
+
+  updateDecision(
+    projectId: string,
+    input: import("../../contracts/team-cooperation.js").UpdateDecisionInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("updateDecision", projectId, input);
+  }
+
+  deleteDecision(
+    projectId: string,
+    decisionId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke("deleteDecision", projectId, decisionId);
+  }
+
+  createQuickIdea(
+    projectId: string,
+    input: import("../../contracts/team-cooperation.js").CreateIdeaInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    const payload =
+      typeof input === "string" ? { rawText: input } : input;
+    return this.invoke("createQuickIdea", projectId, payload);
+  }
+
+  importMeetingNotes(
+    projectId: string,
+    title: string,
+    text: string,
+  ): Promise<import("../../contracts/team-cooperation.js").ImportMeetingNotesResult> {
+    return this.invoke("importMeetingNotes", projectId, title, text);
+  }
+
+  applyMeetingDraft(
+    projectId: string,
+    meetingId: string,
+    acceptDecisionIds: string[],
+    acceptNodeTempRefs: string[],
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return this.invoke(
+      "applyMeetingDraft",
+      projectId,
+      meetingId,
+      acceptDecisionIds,
+      acceptNodeTempRefs,
+    );
+  }
+
+  getCollaborationDirectory(
+    projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationDirectory> {
+    return this.invoke("getCollaborationDirectory", projectId);
+  }
+
+  getCollaborationChat(
+    projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationChatDocument> {
+    return this.invoke("getCollaborationChat", projectId);
+  }
+
+  saveCollaborationChat(
+    projectId: string,
+    document: import("../../contracts/team-cooperation.js").CollaborationChatDocument,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationChatDocument> {
+    return this.invoke("saveCollaborationChat", projectId, document);
+  }
+
+  runCollaborationAgentTurn(
+    request: import("../../contracts/team-cooperation.js").CollaborationAgentTurnRequest,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationAgentTurnResult> {
+    return this.invoke("runCollaborationAgentTurn", request);
   }
 
   initMapArtifactStack(

@@ -14,10 +14,22 @@ import {
   type DiagramSkillPackStatus,
   type EnsureDiagramDesignSkillResult,
 } from "../../contracts/diagram-graph.js";
+import { ensureUnifiedDiagramStyle } from "./diagram-store.js";
 import { diagramSkillDir } from "./paths.js";
+import {
+  UNIFIED_DIAGRAM_STYLE_GUIDE,
+} from "./unified-style-guide.js";
 
-const UPSTREAM_TARBALL =
-  "https://codeload.github.com/cathrynlavery/diagram-design/tar.gz/refs/heads/main";
+/** Pinned upstream `cathrynlavery/diagram-design` commit for deterministic installs. */
+export const UPSTREAM_DIAGRAM_DESIGN_PINNED_REF =
+  "f2013f5efdaedc65706aaf4fecedce7687c1223e";
+
+function resolveUpstreamTarballUrl(): string {
+  const ref =
+    process.env.PROJECTOS_DIAGRAM_DESIGN_REF?.trim() ||
+    UPSTREAM_DIAGRAM_DESIGN_PINNED_REF;
+  return `https://codeload.github.com/cathrynlavery/diagram-design/tar.gz/${ref}`;
+}
 const MAX_EXAMPLE_BYTES = 120_000;
 
 export type EnsureDiagramDesignSkillPackOptions = {
@@ -91,18 +103,23 @@ async function extractSkillFromTarball(
   writeFileSync(tarballPath, buffer);
 
   const { spawnSync } = await import("node:child_process");
-  const result = spawnSync(
-    "tar",
-    ["-xzf", tarballPath, "-C", staging, "diagram-design-main/skills/diagram-design"],
-    { encoding: "utf8" },
-  );
+  const result = spawnSync("tar", ["-xzf", tarballPath, "-C", staging], {
+    encoding: "utf8",
+  });
   if (result.status !== 0) {
     rmSync(staging, { recursive: true, force: true });
     throw new Error(
       `Failed to extract diagram-design skill pack: ${result.stderr || result.stdout || "tar error"}`,
     );
   }
-  const extracted = join(staging, "diagram-design-main", "skills", "diagram-design");
+  const topDir = readdirSync(staging, { withFileTypes: true }).find(
+    (entry) =>
+      entry.isDirectory() &&
+      existsSync(join(staging, entry.name, "skills", "diagram-design", "SKILL.md")),
+  );
+  const extracted = topDir
+    ? join(staging, topDir.name, "skills", "diagram-design")
+    : join(staging, "diagram-design-main", "skills", "diagram-design");
   if (!existsSync(join(extracted, "SKILL.md"))) {
     rmSync(staging, { recursive: true, force: true });
     throw new Error("diagram-design tarball missing skills/diagram-design/SKILL.md");
@@ -116,7 +133,7 @@ async function downloadSkillPack(
   destDir: string,
   fetchImpl: typeof fetch,
 ): Promise<void> {
-  const response = await fetchImpl(UPSTREAM_TARBALL, {
+  const response = await fetchImpl(resolveUpstreamTarballUrl(), {
     headers: { Accept: "application/octet-stream" },
   });
   if (!response.ok) {
@@ -137,7 +154,8 @@ export async function ensureDiagramDesignSkillPack(
 ): Promise<EnsureDiagramDesignSkillResult> {
   const current = skillStatus(options.workspaceRoot);
   if (current.installed && current.hasReferences) {
-    return { status: current, installedNow: false };
+    ensureUnifiedDiagramStyle(options.workspaceRoot);
+    return { status: skillStatus(options.workspaceRoot), installedNow: false };
   }
 
   const dest = diagramSkillDir(options.workspaceRoot);
@@ -146,6 +164,7 @@ export async function ensureDiagramDesignSkillPack(
   if (options.vendorRoot && existsSync(join(options.vendorRoot, "SKILL.md"))) {
     if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
     copyTree(options.vendorRoot, dest);
+    ensureUnifiedDiagramStyle(options.workspaceRoot);
     return { status: skillStatus(options.workspaceRoot), installedNow: true };
   }
 
@@ -157,6 +176,7 @@ export async function ensureDiagramDesignSkillPack(
 
   const fetchImpl = options.fetchImpl ?? fetch;
   await downloadSkillPack(dest, fetchImpl);
+  ensureUnifiedDiagramStyle(options.workspaceRoot);
   return { status: skillStatus(options.workspaceRoot), installedNow: true };
 }
 
@@ -186,7 +206,7 @@ Create one self-contained HTML file with inline SVG.
   );
   writeFileSync(
     join(destDir, "references", "style-guide.md"),
-    `# Style guide\n\npaper #181818\nink #ebebeb\naccent #ececec\n`,
+    `${UNIFIED_DIAGRAM_STYLE_GUIDE}\n`,
     "utf8",
   );
 }

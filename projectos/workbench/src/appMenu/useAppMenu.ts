@@ -11,7 +11,7 @@ export function useAppMenu(): void {
   const locale = useWorkbenchStore((s) => s.locale)
   const phase = useWorkbenchStore((s) => s.phase)
   const workspaceRoot = useWorkbenchStore((s) => s.project?.workspaceRoot)
-  const editorPanes = useWorkbenchStore((s) => s.editorPanes)
+  const hasActiveEditor = useWorkbenchStore((s) => hasOpenEditorFiles(s.editorPanes))
 
   useEffect(() => {
     const bridge = window.projectOS?.menu
@@ -24,14 +24,14 @@ export function useAppMenu(): void {
           path: item.path,
         })),
         workspaceOpen: phase === 'ready',
-        hasActiveEditor: hasOpenEditorFiles(editorPanes),
+        hasActiveEditor,
         workspacePath: phase === 'ready' && workspaceRoot ? workspaceRoot : null,
       })
     }
     publish()
     const retry = window.setTimeout(publish, 300)
     return () => window.clearTimeout(retry)
-  }, [locale, phase, workspaceRoot, editorPanes])
+  }, [locale, phase, workspaceRoot, hasActiveEditor])
 
   useEffect(() => {
     const readInitialWorkspace = window.projectOS?.window.initialWorkspace

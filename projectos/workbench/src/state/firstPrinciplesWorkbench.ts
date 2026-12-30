@@ -2,10 +2,12 @@ import type {
   AskSubMode,
   FirstPrinciplesAnswerKind,
   FirstPrinciplesHandoffTarget,
+  FirstPrinciplesOrigin,
   FirstPrinciplesSession,
   FirstPrinciplesThesis,
 } from '@contracts/index'
 import {
+  answerFirstPrinciplesScopeRound,
   answerFirstPrinciplesTurn,
   buildDiagramPrompt,
   buildHandoffPayload,
@@ -44,11 +46,13 @@ export function startFirstPrinciplesSession(input: {
   projectId: string
   vision: string
   chatSessionId?: string | null
+  origin?: FirstPrinciplesOrigin
 }): FirstPrinciplesSession {
   return createFirstPrinciplesSession({
     projectId: input.projectId,
     vision: input.vision,
     ...(input.chatSessionId ? { chatSessionId: input.chatSessionId } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
   })
 }
 
@@ -69,6 +73,18 @@ export function applyFirstPrinciplesAnswer(
   })
 }
 
+export function applyFirstPrinciplesScopeRound(
+  session: FirstPrinciplesSession,
+  answers: Array<{
+    questionId: string
+    kind: FirstPrinciplesAnswerKind
+    selectedOptionId?: string
+    text?: string
+  }>,
+): FirstPrinciplesSession {
+  return answerFirstPrinciplesScopeRound(session, answers)
+}
+
 export function confirmThesisOnSession(
   session: FirstPrinciplesSession,
   thesis: FirstPrinciplesThesis,
@@ -84,6 +100,7 @@ export function pivotFirstPrinciplesSession(
     projectId: session.projectId,
     vision: session.rawVision,
     ...(session.chatSessionId ? { chatSessionId: session.chatSessionId } : {}),
+    ...(session.origin ? { origin: session.origin } : {}),
   })
   return {
     ...restarted,
@@ -109,10 +126,10 @@ export async function maybeGenerateFirstPrinciplesDiagram(
     await diagramStore.ensureSkill()
     await diagramStore.loadForWorkspace()
     if (!diagramStore.styleChosen) {
-      await diagramStore.chooseStyle('project-os-tech')
+      await diagramStore.ensureUnifiedStyle()
     }
     diagramStore.setComposerDraft(buildDiagramPrompt(session, kind))
-    const artifact = await diagramStore.generate('chat')
+    const artifact = await diagramStore.generate('chat', { asNew: true })
     if (!artifact) return session
     return {
       ...session,
@@ -143,7 +160,21 @@ export function assistantReflectMessage(
       ? getStoreMessage(locale, 'firstPrinciples.thesis.intro')
       : getStoreMessage(locale, 'firstPrinciples.started'))
   const question = session.activeQuestion?.question
-  const content = question ? `${reflect}\n\n**${question}**` : reflect
+  const scopeLead =
+    session.status === 'scope_active'
+      ? session.activeScopeQuestions?.[0]?.reflect || session.activeScopeQuestions?.[0]?.question
+      : undefined
+  const body = question
+    ? `${reflect}\n\n**${question}**`
+    : scopeLead
+      ? `${scopeLead}`
+      : reflect
+  // First turn of an inbox idea: say where it came from and what DeepTalk will do with it.
+  const isFirstTurn = session.turnCount === 0 && session.status === 'layer_active'
+  const content =
+    session.origin?.kind === 'reminder_memo' && isFirstTurn
+      ? `${getStoreMessage(locale, 'firstPrinciples.fromMemoIntro')}\n\n${body}`
+      : body
   return {
     id: msgId(),
     role: 'assistant',
@@ -153,30 +184,67 @@ export function assistantReflectMessage(
   }
 }
 
+export type SettledDeepTalk = {
+  brief: string
+  clarifyingAnswers: Array<{
+    questionId: string
+    answer: string
+    selectedOptionId?: string
+  }>
+  decidedClauses: string[]
+}
+
+export function settledDeepTalkFromPayload(
+  payload: ReturnType<typeof buildHandoffPayload>,
+): SettledDeepTalk {
+  return {
+    brief: payload.brief,
+    clarifyingAnswers: payload.clarifyingAnswers,
+    decidedClauses: payload.decidedClauses ?? [],
+  }
+}
+
+export function withSettledDeepTalkPrompt(
+  prompt: string,
+  settled: SettledDeepTalk | null,
+): string {
+  const trimmed = prompt.trim()
+  if (!settled?.brief) return trimmed
+  if (trimmed.includes('# Thesis (First Principles)')) return trimmed
+  return `${settled.brief}\n\nUser request:\n${trimmed}`.trim()
+}
+
 export async function runFirstPrinciplesHandoff(input: {
   session: FirstPrinciplesSession
   target: FirstPrinciplesHandoffTarget
   setAskSubMode: (mode: AskSubMode) => void
-  setChatMode: (mode: 'ask' | 'plan' | 'change', options?: { isolate?: boolean }) => Promise<void>
+  setChatMode: (
+    mode: 'ask' | 'plan' | 'change' | 'deeptalk' | 'debug' | 'anchored',
+    options?: { isolate?: boolean },
+  ) => Promise<void>
   setChatInput: (value: string) => void
+  setComposerPin?: (pin: 'auto' | 'answer' | 'plan' | 'build') => void
   sendPrompt?: (text: string) => Promise<void>
-}): Promise<void> {
+}): Promise<ReturnType<typeof buildHandoffPayload>> {
   const payload = buildHandoffPayload(input.session, input.target)
   if (input.target === 'ask_chat') {
     input.setAskSubMode('chat')
-    await input.setChatMode('ask', { isolate: false })
-    return
+    input.setComposerPin?.('answer')
+    await input.setChatMode('change', { isolate: false })
+    return payload
   }
   if (input.target === 'plan') {
     input.setAskSubMode('chat')
-    await input.setChatMode('plan', { isolate: false })
+    input.setComposerPin?.('plan')
+    await input.setChatMode('change', { isolate: false })
     input.setChatInput(payload.brief)
-    // Store clarifying answers on session via createPlan when user sends — brief is enough for MVP.
-    return
+    return payload
   }
   input.setAskSubMode('chat')
+  input.setComposerPin?.('build')
   await input.setChatMode('change', { isolate: false })
   input.setChatInput(payload.brief)
+  return payload
 }
 
 export function activeChatSessionId(): string | null {

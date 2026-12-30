@@ -1,13 +1,12 @@
-import { BrowserWindow, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain, screen } from 'electron'
 import { assertTrustedHostRenderer } from './ipcSenderTrust.js'
 import { createMainWindow } from './createWindow.js'
+import { NEW_WINDOW_CASCADE_OFFSET, resolveCascadedWindowBounds } from './mainWindowBounds.js'
 import {
   canonicalWorkspacePath,
   findWindowIdForWorkspace,
   initialWorkspacePath,
 } from './workspaceWindowRegistry.js'
-
-const NEW_WINDOW_OFFSET = 28
 
 export function registerWorkspaceWindowIpc(): void {
   ipcMain.handle('window:initialWorkspace', (event) => {
@@ -36,8 +35,24 @@ export function registerWorkspaceWindowIpc(): void {
     const created = createMainWindow(path)
     const source = BrowserWindow.fromWebContents(event.sender)
     if (source && !source.isDestroyed()) {
-      const [x = 0, y = 0] = source.getPosition()
-      created.setPosition(x + NEW_WINDOW_OFFSET, y + NEW_WINDOW_OFFSET)
+      const sourceBounds = source.getBounds()
+      const createdBounds = created.getBounds()
+      if (typeof screen?.getDisplayMatching === 'function') {
+        const workArea = screen.getDisplayMatching(sourceBounds).workArea
+        created.setBounds(
+          resolveCascadedWindowBounds(
+            sourceBounds,
+            { width: createdBounds.width, height: createdBounds.height },
+            workArea,
+            NEW_WINDOW_CASCADE_OFFSET,
+          ),
+        )
+      } else {
+        created.setPosition(
+          sourceBounds.x + NEW_WINDOW_CASCADE_OFFSET,
+          sourceBounds.y + NEW_WINDOW_CASCADE_OFFSET,
+        )
+      }
     }
   })
 }

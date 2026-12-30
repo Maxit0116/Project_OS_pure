@@ -183,6 +183,13 @@ export function canSkipAlignment(refinement: PromptRefinement): boolean {
   const alignment = ensureAlignmentOnRefinement(refinement).alignment;
   if (!alignment) return false;
   if (alignment.status === "confirmed") return true;
+  // Specialist playbook proposals (Default-fill / Gap / Fork) must always be shown.
+  if (
+    alignment.items.some((item) => item.id.startsWith("pb:")) ||
+    alignment.questions.some((question) => question.id.startsWith("pbq:"))
+  ) {
+    return false;
+  }
   const stated = alignment.items.filter((item) => item.kind === "stated");
   const guesses = alignment.items.filter((item) => item.kind === "guess");
   const blockingUnanswered = alignment.questions.filter(

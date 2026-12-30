@@ -28,14 +28,39 @@ export const LOOP_SATELLITE_KINDS = [
   "memory",
   "skill",
   "mcp",
+  /** Collapsed MCP bag when an agent has more than LOOP_WIRING_LIST_THRESHOLD. */
+  "mcp_list",
   "rules",
   "pack",
+  /** Collapsed Skills bag when an agent has more than LOOP_WIRING_LIST_THRESHOLD. */
+  "skill_list",
 ] as const;
 export type LoopSatelliteKind = (typeof LOOP_SATELLITE_KINDS)[number];
 
-/** Agent bottom config ports (n8n-style). */
-export const LOOP_AGENT_CONFIG_PORTS = ["model", "memory", "capability"] as const;
+/**
+ * MCP / Skills satellites stay individual while count ≤ this.
+ * At threshold+1 they collapse into one `mcp_list` / `skill_list` node.
+ */
+export const LOOP_WIRING_LIST_THRESHOLD = 3;
+
+/**
+ * Agent bottom config ports.
+ * UI strip uses model / mcp / skill. `memory` and `capability` remain for
+ * persisted graphs and fold (capability = legacy Skill+MCP shared port).
+ */
+export const LOOP_AGENT_CONFIG_PORTS = [
+  "model",
+  "memory",
+  "capability",
+  "mcp",
+  "skill",
+] as const;
 export type LoopAgentConfigPort = (typeof LOOP_AGENT_CONFIG_PORTS)[number];
+
+/** Ports shown as icon buttons on the Agent card (not workflow N/E/S/W). */
+export const LOOP_AGENT_WIRING_STRIP_PORTS = ["model", "mcp", "skill"] as const;
+export type LoopAgentWiringStripPort =
+  (typeof LOOP_AGENT_WIRING_STRIP_PORTS)[number];
 
 export const LOOP_MEMORY_MODES = ["project", "buffer", "none"] as const;
 export type LoopMemoryMode = (typeof LOOP_MEMORY_MODES)[number];
@@ -64,7 +89,27 @@ export const LOOP_HUMAN_MODES = [
 ] as const;
 export type LoopHumanMode = (typeof LOOP_HUMAN_MODES)[number];
 
-export const LOOP_ACTION_INTEGRATIONS = ["github", "test", "terminal"] as const;
+export const LOOP_ACTION_INTEGRATIONS = [
+  "github",
+  "test",
+  "terminal",
+  "slack",
+  "feishu",
+  "lark",
+  "sentry",
+  "gmail",
+  /** In-app Notification Center (+ system notify when unfocused). */
+  "notify",
+  /** Product Lab verification / acceptance orchestration. */
+  "lab",
+  /** Batch2/3 catalog vendors — same Action schema; settle via connector path. */
+  "linear",
+  "jira_cloud",
+  "notion",
+  "vercel",
+  "supabase",
+  "posthog",
+] as const;
 export type LoopActionIntegration = (typeof LOOP_ACTION_INTEGRATIONS)[number];
 
 export const LOOP_LOGIC_KINDS = [
@@ -74,8 +119,13 @@ export const LOOP_LOGIC_KINDS = [
   "exit",
   "retry",
   "wait",
+  /** Wall-clock schedule — arms createRun at fireAt (not graph-join wait). */
+  "schedule",
 ] as const;
 export type LoopLogicKind = (typeof LOOP_LOGIC_KINDS)[number];
+
+export const LOOP_SCHEDULE_MODES = ["delay", "at"] as const;
+export type LoopScheduleMode = (typeof LOOP_SCHEDULE_MODES)[number];
 
 /** Common GitHub operations exposed as Action shortcuts (same schema). */
 export const LOOP_GITHUB_OPERATIONS = [
@@ -256,5 +306,21 @@ export function configPortForSatelliteKind(
 ): LoopAgentConfigPort {
   if (kind === "model") return "model";
   if (kind === "memory") return "memory";
+  if (kind === "mcp" || kind === "mcp_list") return "mcp";
+  if (kind === "skill" || kind === "skill_list") return "skill";
+  // rules / pack still fold through the legacy shared capability port
   return "capability";
+}
+
+/** Normalize legacy `capability` edges onto skill/mcp when kind is known. */
+export function effectiveConfigPort(
+  port: LoopAgentConfigPort | undefined,
+  satelliteKind: LoopSatelliteKind | undefined,
+): LoopAgentConfigPort | undefined {
+  if (port && port !== "capability") return port;
+  if (satelliteKind === "mcp" || satelliteKind === "mcp_list") return "mcp";
+  if (satelliteKind === "skill" || satelliteKind === "skill_list") return "skill";
+  if (satelliteKind === "model") return "model";
+  if (satelliteKind === "memory") return "memory";
+  return port ?? (satelliteKind ? configPortForSatelliteKind(satelliteKind) : undefined);
 }

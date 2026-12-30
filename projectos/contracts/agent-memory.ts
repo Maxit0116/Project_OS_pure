@@ -19,6 +19,9 @@ export const MemoryAdmissionStateSchema = z.enum([
   "superseded",
 ]);
 
+/** Supporting quote stored in MEMORY.md meta (sanitized; no `;` / `]`). */
+export const MEMORY_SOURCE_QUOTE_MAX = 200;
+
 export const MemoryEntrySchema = z
   .object({
     text: z.string().min(1),
@@ -31,6 +34,16 @@ export const MemoryEntrySchema = z
     workspacePath: z.string().min(1).max(1_024).optional(),
     /** sha256 of that file the last time the note was verified. */
     verifiedContentHash: z.string().regex(/^sha256:[a-f0-9]{64}$/u).optional(),
+    /**
+     * Provenance quote from the source file/version (Mirabase-style).
+     * Display/audit only; never write authorization.
+     */
+    sourceQuote: z.string().min(1).max(MEMORY_SOURCE_QUOTE_MAX).optional(),
+    /**
+     * When this entry was superseded by a different note, the replacement text.
+     * Readers prefer the replacement; history keeps this row.
+     */
+    replacedByText: z.string().min(1).max(500).optional(),
   })
   .strict();
 
@@ -43,6 +56,9 @@ export const MemoryCandidateSchema = z
     sourceRunId: z.string().min(1).max(80).optional(),
     workspacePath: z.string().min(1).max(1_024).optional(),
     verifiedContentHash: z.string().regex(/^sha256:[a-f0-9]{64}$/u).optional(),
+    sourceQuote: z.string().min(1).max(MEMORY_SOURCE_QUOTE_MAX).optional(),
+    /** Supersede entries whose text matches this value and link replacedByText. */
+    replacesText: z.string().min(1).max(500).optional(),
   })
   .strict();
 

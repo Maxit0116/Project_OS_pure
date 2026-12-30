@@ -29,6 +29,7 @@ describe("ui-wireframe-pack routing", () => {
     expect(looksLikeWireframePackRequest("draw a sequence diagram of auth")).toBe(
       false,
     );
+    expect(looksLikeWireframePackRequest("画一张登录流程图")).toBe(false);
   });
 
   it("flags ambiguity when both UI pack and diagram words appear", () => {
@@ -53,7 +54,7 @@ describe("detectStructGaps", () => {
     const detectRoot = mkdtempSync(join(tmpdir(), "wfp-detect-"));
     try {
       const pack = generateWireframePack(detectRoot, {
-        prompt: "demo",
+        prompt: "从 0 做 Demo，需要列表、详情、空态与错误态",
         title: "Demo",
       });
       const main = pack.screens.find((s) => s.role === "main");
@@ -77,7 +78,7 @@ describe("ui-wireframe-pack store", () => {
   it("generates, freezes, briefs, gaps, and realizes", () => {
     root = mkdtempSync(join(tmpdir(), "wfp-"));
     const pack = generateWireframePack(root, {
-      prompt: "团队协作看板从 0 做前端",
+      prompt: "从 0 做团队协作看板，需要列表、详情、空态与错误态",
       title: "Team board",
       featureId: "feat_board",
     });
@@ -132,7 +133,7 @@ describe("ui-wireframe-pack store", () => {
   it("supports partial main_path freeze and feature rebind", () => {
     root = mkdtempSync(join(tmpdir(), "wfp-partial-"));
     const pack = generateWireframePack(root, {
-      prompt: "multi screen app",
+      prompt: "from scratch multi screen app with list and detail",
       title: "App",
     });
     const frozen = freezeWireframePack(root, pack.id, { mode: "main_path" });

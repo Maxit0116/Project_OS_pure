@@ -33,4 +33,29 @@ describe("draftWorkforceAgentFromPrompt", () => {
     expect(result.draft.roleLabel).toBe("QA");
     expect(result.draft.mcpServerIds).toContain("semgrep");
   });
+
+  it("matches Chinese capability names without stuffing unrelated skills", () => {
+    const result = draftWorkforceAgentFromPrompt({
+      prompt: "装配一个会做支付对账的专职 Agent",
+      skills: [
+        {
+          id: "payment-reconciliation",
+          name: "Payment Reconciliation",
+          description: "支付对账：核对支付流水与账本",
+          rootPath: ".projectos/skills/payment-reconciliation",
+          skillFilePath: ".projectos/skills/payment-reconciliation/SKILL.md",
+        },
+        {
+          id: "graphify",
+          name: "Graphify",
+          description: "Build architecture graphs",
+          rootPath: ".projectos/skills/graphify",
+          skillFilePath: ".projectos/skills/graphify/SKILL.md",
+        },
+      ],
+      mcpServers: [{ id: "srv_ledger", name: "支付对账" }],
+    });
+    expect(result.draft.skillIds).toEqual(["payment-reconciliation"]);
+    expect(result.draft.mcpServerIds).toEqual(["srv_ledger"]);
+  });
 });

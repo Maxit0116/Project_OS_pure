@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { sessionGraphShieldCssInsets, type ChatSessionHead } from '@contracts/index'
-import { Archive, MoreHorizontal, Pin, PinOff, RotateCcw, Search, Trash2 } from 'lucide-react'
+import { Archive, MoreHorizontal, Pin, PinOff, Search, Trash2, ArchiveRestore } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -10,6 +10,7 @@ import ChatHistoryEntryContextMenu, {
   type ChatHistoryEntryMenuState,
 } from './ChatHistoryEntryContextMenu'
 import {
+  chatHistoryStatusLabelKey,
   formatRelativeChatTime,
   groupChatHistorySessions,
 } from './chatHistoryGrouping'
@@ -134,6 +135,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
           role="dialog"
           aria-label={ts('chat.history.showHistory')}
           data-chat-history-drawer=""
+          data-prompt-surface="chat-history"
         >
           <div className={styles.searchRow}>
             <input
@@ -176,6 +178,15 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                   const isPinned = pinnedIds.includes(sessionId)
                   const isActive = activeSessionId === sessionId
                   const title = head.title.trim() || untitled
+                  const statusLabelKey = chatHistoryStatusLabelKey(head.status)
+                  const statusClass =
+                    head.status === 'running'
+                      ? styles.statusRunning
+                      : head.status === 'awaiting_review'
+                        ? styles.statusReview
+                        : head.status === 'error'
+                          ? styles.statusError
+                          : null
 
                   return (
                     <div key={sessionId} className={styles.itemRow}>
@@ -184,9 +195,22 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                         className={`${styles.itemButton} ${isActive ? styles.itemButtonActive : ''}`}
                         onClick={() => void switchSession(sessionId)}
                       >
-                        <ChatHistoryScrollingTitle title={title} />
+                        <span className={styles.itemTitleRow}>
+                          {statusClass ? (
+                            <span
+                              className={`${styles.statusDot} ${statusClass}`}
+                              aria-hidden
+                            />
+                          ) : null}
+                          <ChatHistoryScrollingTitle
+                            title={title}
+                            containerClassName={styles.titleFlex}
+                          />
+                        </span>
                         <span className={styles.itemMeta}>
-                          {head.subtitle ? (
+                          {statusLabelKey ? (
+                            <span className={styles.itemSubtitle}>{ts(statusLabelKey)}</span>
+                          ) : head.subtitle ? (
                             <span className={styles.itemSubtitle}>{head.subtitle}</span>
                           ) : (
                             <span />
@@ -206,7 +230,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                               void setPinned(sessionId, !isPinned)
                             }}
                           >
-                            {isPinned ? <PinOff size={13} /> : <Pin size={13} />}
+                            {isPinned ? <PinOff size={14} /> : <Pin size={14} />}
                           </button>
                         )}
                         <button
@@ -227,7 +251,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                             void setArchived(sessionId, !head.isArchived)
                           }}
                         >
-                          {head.isArchived ? <RotateCcw size={13} /> : <Archive size={13} />}
+                          {head.isArchived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
                         </button>
                         {head.isArchived && (
                           <button
@@ -240,7 +264,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                               void deleteSession(sessionId)
                             }}
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={14} />
                           </button>
                         )}
                         <button
@@ -257,7 +281,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
                             })
                           }}
                         >
-                          <MoreHorizontal size={13} />
+                          <MoreHorizontal size={14} />
                         </button>
                       </div>
                     </div>

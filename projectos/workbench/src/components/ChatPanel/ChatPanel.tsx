@@ -1,6 +1,7 @@
+import { ReminderGraphIcon, SessionForkIcon } from '../ui/customIcons'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { GitBranch } from 'lucide-react'
-import { CustomModeIcon } from './customModeIcons'
+import { History } from 'lucide-react'
+import ActiveCustomModeIcon from './ActiveCustomModeIcon'
 import { canSubmitAgentPrompt, useWorkbenchStore } from '../../state/workbenchStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import {
@@ -11,6 +12,8 @@ import PendingChangesDrawer from '../PendingChangesDrawer/PendingChangesDrawer'
 import { useI18n } from '../../i18n'
 import { modelProfileLabel } from '@contracts/index'
 import PromptRefinementCard from './PromptRefinementCard'
+import SpecialistPanel from './SpecialistPanel'
+import RoutingConfirmCard from './RoutingConfirmCard'
 import RequestIntentCard from './RequestIntentCard'
 import PlanReviewCard from './PlanReviewCard'
 import PendingRunDecisions from './PendingRunDecisions'
@@ -36,7 +39,7 @@ import { mergeBaseWithSpoken } from './voice/mergeTranscript'
 import { useChatVoiceBackend } from './voice/useChatVoiceBackend'
 import { useLocalWhisperStatus } from './voice/useLocalWhisperStatus'
 import { useVoiceInput } from './voice/useVoiceInput'
-import PromptComposer from './composer/PromptComposer'
+import PromptComposer, { draftHasContent } from './composer/PromptComposer'
 import { setComposerText } from './composer/composerTokens'
 import AttachmentChips from './composer/AttachmentChips'
 import {
@@ -44,6 +47,7 @@ import {
   parseSpatialPinChatContent,
 } from './spatialPinChatDisplay'
 import LoopAuthoringBanner from '../LoopGraph/LoopAuthoringBanner'
+import DiagramRefCard from '../DiagramGraph/DiagramRefCard'
 import DiagramSummaryCard from '../DiagramGraph/DiagramSummaryCard'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
 import WireframePackSummaryCard from '../WireframePack/WireframePackSummaryCard'
@@ -51,27 +55,54 @@ import { useWireframePackStore } from '../../state/wireframePackStore'
 import AgentDraftCard from '../AgentWorkforce/AgentDraftCard'
 import { shouldSuggestPlanMode } from './suggestPlanMode'
 import { isDebugFixPending } from '../../state/debugFixPending'
+import Button from '../ui/Button'
 import ConversationNavRail from './ConversationNavRail'
-import { collectUserTurns, scrollTurnIntoView } from './conversationNavTurns'
+import {
+  collectUserTurns,
+  flashTurnHighlight,
+  findTurnElement,
+  NAV_FLASH_MS,
+  prefersReducedMotion,
+  scrollTurnIntoView,
+  sweepScrollTurnIntoView,
+} from './conversationNavTurns'
 import FirstPrinciplesConflictCard from './FirstPrinciples/FirstPrinciplesConflictCard'
 import FirstPrinciplesLayerCard from './FirstPrinciples/FirstPrinciplesLayerCard'
-import FirstPrinciplesSuggestChip from './FirstPrinciples/FirstPrinciplesSuggestChip'
+import ScopeRoundCard from './FirstPrinciples/ScopeRoundCard'
 import ThesisHandoffBar from './FirstPrinciples/ThesisHandoffBar'
 import ThesisReviewCard from './FirstPrinciples/ThesisReviewCard'
-import { looksLikeVisionPrompt } from '@contracts/index'
+import SessionRoutePreview from './SessionRoutePreview'
+import { useSessionRouteStore } from '../../state/sessionRouteStore'
+import { resolveSessionForkPlacementFromMessages } from '../SessionGraph/sessionForkLayout'
+import { findPendingConfirmElement } from '../../state/sessionPendingConfirmation'
 import styles from './ChatPanel.module.css'
 
 export default function ChatPanel() {
   const messages = useWorkbenchStore((s) => s.messages)
   const inheritedDigest = useChatSessionStore((s) => s.inheritedDigest)
+  const sessionsLoading = useChatSessionStore((s) => s.loading)
   const activeSessionId = useChatSessionStore((s) => s.activeSessionId)
   const pendingRevealMessageId = useChatSessionStore((s) => s.pendingRevealMessageId)
+  const pendingRevealNonce = useChatSessionStore((s) => s.pendingRevealNonce)
+  const pendingRevealMotion = useChatSessionStore((s) => s.pendingRevealMotion)
+  const pendingRevealConfirmTarget = useChatSessionStore((s) => s.pendingRevealConfirmTarget)
+  const pendingRevealConfirmNonce = useChatSessionStore((s) => s.pendingRevealConfirmNonce)
   const clearPendingRevealMessage = useChatSessionStore((s) => s.clearPendingRevealMessage)
+  const clearPendingRevealConfirmTarget = useChatSessionStore(
+    (s) => s.clearPendingRevealConfirmTarget,
+  )
   const forkSession = useChatSessionStore((s) => s.forkSession)
+  const routeEnabled = useSessionRouteStore((s) => s.preferences.enabled)
+  const routeMatching = useSessionRouteStore((s) => s.matching)
+  const routePreview = useSessionRouteStore((s) => s.preview)
+  const routeFromDraft = useSessionRouteStore((s) => s.routeFromDraft)
   const composerDraft = useWorkbenchStore((s) => s.composerDraft)
   const setComposerDraft = useWorkbenchStore((s) => s.setComposerDraft)
   const setChatInput = useWorkbenchStore((s) => s.setChatInput)
   const sendPrompt = useWorkbenchStore((s) => s.sendPrompt)
+  const queuedPrompts = useWorkbenchStore((s) => s.queuedPrompts)
+  const removeQueuedPrompt = useWorkbenchStore((s) => s.removeQueuedPrompt)
+  const clearQueuedPrompts = useWorkbenchStore((s) => s.clearQueuedPrompts)
   const pendingRefinement = useWorkbenchStore((s) => s.pendingRefinement)
   const pendingIntent = useWorkbenchStore((s) => s.pendingIntent)
   const settings = useWorkbenchStore((s) => s.settings)
@@ -79,6 +110,7 @@ export default function ChatPanel() {
   const approveRequestIntent = useWorkbenchStore((s) => s.approveRequestIntent)
   const reviseRequestIntent = useWorkbenchStore((s) => s.reviseRequestIntent)
   const pendingPlan = useWorkbenchStore((s) => s.pendingPlan)
+  const pendingRoutingConfirm = useWorkbenchStore((s) => s.pendingRoutingConfirm)
   const activeChatSessionId = useChatSessionStore((s) => s.activeSessionId)
   const labChatSessionId = useProductLabStore((s) => {
     const id = s.document.activeSessionId
@@ -97,7 +129,9 @@ export default function ChatPanel() {
   const runDecisions = useWorkbenchStore((s) => s.runDecisions)
   const focusedDecisionId = useWorkbenchStore((s) => s.focusedDecisionId)
   const decisionResolvingIds = useWorkbenchStore((s) => s.decisionResolvingIds)
+  const restoredPendingDecisionIds = useWorkbenchStore((s) => s.restoredPendingDecisionIds)
   const resolveRunDecision = useWorkbenchStore((s) => s.resolveRunDecision)
+  const focusRestoredPendingDecision = useWorkbenchStore((s) => s.focusRestoredPendingDecision)
   const planConfirmed = useWorkbenchStore((s) => s.planConfirmed)
   const debugSession = useWorkbenchStore((s) => s.debugSession)
   const refinementConfirmed = useWorkbenchStore((s) => s.refinementConfirmed)
@@ -147,18 +181,16 @@ export default function ChatPanel() {
   const flowTransientTraces = useWorkbenchStore((s) => s.flowTransientTraces)
   const activeRunId = useWorkbenchStore((s) => s.activeRunId)
   const latestAskTrace = useWorkbenchStore((s) => s.latestAskTrace)
+  const agentFlowSubject = useWorkbenchStore((s) => s.agentFlowSubject)
   const latestPlanTrace = useWorkbenchStore((s) => s.latestPlanTrace)
   const chatMode = useWorkbenchStore((s) => s.chatMode)
   const askSubMode = useWorkbenchStore((s) => s.askSubMode)
   const pendingFirstPrinciples = useWorkbenchStore((s) => s.pendingFirstPrinciples)
   const firstPrinciplesBusy = useWorkbenchStore((s) => s.firstPrinciplesBusy)
-  const firstPrinciplesSuggestDismissed = useWorkbenchStore(
-    (s) => s.firstPrinciplesSuggestDismissed,
-  )
-  const setAskSubMode = useWorkbenchStore((s) => s.setAskSubMode)
-  const dismissFirstPrinciplesSuggest = useWorkbenchStore((s) => s.dismissFirstPrinciplesSuggest)
-  const beginFirstPrinciplesFromVision = useWorkbenchStore((s) => s.beginFirstPrinciplesFromVision)
+  // First DeepTalk turn is being generated (no layer card yet).
+  const firstPrinciplesStarting = firstPrinciplesBusy && !pendingFirstPrinciples && chatMode === 'deeptalk'
   const answerFirstPrinciplesQuestion = useWorkbenchStore((s) => s.answerFirstPrinciplesQuestion)
+  const answerFirstPrinciplesScopeRound = useWorkbenchStore((s) => s.answerFirstPrinciplesScopeRound)
   const confirmFirstPrinciplesThesis = useWorkbenchStore((s) => s.confirmFirstPrinciplesThesis)
   const resolveFirstPrinciplesConflict = useWorkbenchStore((s) => s.resolveFirstPrinciplesConflict)
   const pivotFirstPrinciples = useWorkbenchStore((s) => s.pivotFirstPrinciples)
@@ -194,16 +226,21 @@ export default function ChatPanel() {
     flowActions,
       flowTransientTraces,
       chatMode,
+      flowSubject: agentFlowSubject,
       debugExploration: debugSession?.explorationTrace ?? null,
+      ...(pendingPlan?.diagramRefs ? { planDiagramRefs: pendingPlan.diagramRefs } : {}),
+      ...(debugSession?.diagramRefs ? { debugDiagramRefs: debugSession.diagramRefs } : {}),
     }, buildActivityLabels(ts)), [
     messages,
     latestAskTrace,
     latestPlanTrace,
+    agentFlowSubject,
     activeRunId,
     flowActions,
     flowTransientTraces,
     chatMode,
     debugSession,
+    pendingPlan,
     ts,
   ])
   const openActivity = (id: string) => {
@@ -211,15 +248,27 @@ export default function ChatPanel() {
     useChatSessionStore.getState().presentAgentFlow()
   }
   const unanchoredActivities = liveActivities(agentActivities)
-  const planActivityRows = unanchoredActivities.filter((activity) => activity.mode === 'plan')
-  const debugActivityRows = unanchoredActivities.filter((activity) => activity.mode === 'debug')
+  // Diagram activities render as DiagramRefCards on the plan / debug card instead of as rows.
+  const planActivityRows = unanchoredActivities.filter(
+    (activity) => activity.mode === 'plan' && activity.kind !== 'diagram',
+  )
+  const debugActivityRows = unanchoredActivities.filter(
+    (activity) => activity.mode === 'debug' && activity.kind !== 'diagram',
+  )
   const runActivityRows = unanchoredActivities.filter(
-    (activity) => activity.mode !== 'plan' && activity.mode !== 'debug',
+    (activity) =>
+      activity.mode !== 'plan' && activity.mode !== 'debug' && activity.kind !== 'diagram',
   )
   const panelRef = useRef<HTMLDivElement>(null)
   const messagesRef = useRef<HTMLDivElement>(null)
   const baseInputRef = useRef('')
   const voiceUpdatingRef = useRef(false)
+  /** Avoid auto-scroll-to-bottom undoing a just-completed message reveal. */
+  const pendingRevealRef = useRef<string | null>(pendingRevealMessageId)
+  pendingRevealRef.current = pendingRevealMessageId
+  const pendingConfirmRevealRef = useRef(pendingRevealConfirmTarget)
+  pendingConfirmRevealRef.current = pendingRevealConfirmTarget
+  const suppressBottomScrollUntilRef = useRef(0)
   const voiceBackend = useChatVoiceBackend(locale)
   const navTurns = useMemo(
     () => collectUserTurns(messages, agentActivities),
@@ -228,14 +277,16 @@ export default function ChatPanel() {
 
   const chatModeNavLabel = useMemo(() => {
     switch (chatMode) {
-      case 'ask':
-        return ts('chat.askMode')
+      case 'deeptalk':
+        return ts('chat.deeptalkMode')
       case 'change':
         return ts('chat.changeMode')
-      case 'plan':
-        return ts('chat.planMode')
       case 'debug':
         return ts('chat.debugMode')
+      case 'ask':
+        return ts('chat.askMode')
+      case 'plan':
+        return ts('chat.planMode')
       case 'anchored':
         return ts('chat.anchoredMode')
       default:
@@ -310,24 +361,151 @@ export default function ChatPanel() {
   useEffect(() => {
     const el = messagesRef.current
     if (!el) return
-    if (pendingRevealMessageId) return
+    // Read pending via ref so clearing a successful reveal does not re-trigger
+    // this effect and jump to the latest reply.
+    if (pendingRevealRef.current) return
+    if (pendingConfirmRevealRef.current) return
+    if (performance.now() < suppressBottomScrollUntilRef.current) return
     el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-  }, [messages, pendingRefinement, pendingIntent, pendingPlan, debugSession, refineLoading, pendingRevealMessageId])
+  }, [messages, pendingRefinement, pendingIntent, pendingPlan, debugSession, refineLoading, firstPrinciplesStarting])
 
   useEffect(() => {
     if (!pendingRevealMessageId) return
     const el = messagesRef.current
     if (!el) return
     const messageId = pendingRevealMessageId
-    const frame = window.requestAnimationFrame(() => {
-      const found = scrollTurnIntoView(el, messageId)
-      clearPendingRevealMessage()
-      if (!found) {
-        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    const motion = pendingRevealMotion
+    let cancelled = false
+    let settled = false
+    let frame = 0
+    const startedAt = performance.now()
+    // Session Graph → Chat can wait on switchSession + overlay close layout.
+    const deadlineMs = 4000
+
+    const finish = (found: boolean) => {
+      if (cancelled || settled) return
+      settled = true
+      if (found) {
+        // Cover smooth travel (and sweep origin) so auto-scroll-to-bottom cannot win.
+        suppressBottomScrollUntilRef.current =
+          performance.now() + (motion === 'sweep' ? 2000 : 1200)
+        flashTurnHighlight(el, messageId, styles.navFlash)
       }
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [pendingRevealMessageId, messages, clearPendingRevealMessage, activeSessionId])
+      clearPendingRevealMessage()
+    }
+
+    const tick = () => {
+      if (cancelled) return
+      if (!findTurnElement(el, messageId)) {
+        if (performance.now() - startedAt > deadlineMs) {
+          finish(false)
+          return
+        }
+        frame = window.requestAnimationFrame(tick)
+        return
+      }
+      // Same session: from current position (Conversation Nav style).
+      // Cross session: nearer end → smooth travel to the turn.
+      const scrolled =
+        motion === 'sweep'
+          ? sweepScrollTurnIntoView(el, messageId)
+          : scrollTurnIntoView(el, messageId)
+      if (scrolled) {
+        finish(true)
+        return
+      }
+      if (performance.now() - startedAt > deadlineMs) {
+        finish(false)
+        return
+      }
+      frame = window.requestAnimationFrame(tick)
+    }
+
+    frame = window.requestAnimationFrame(tick)
+    const timeout = window.setTimeout(() => finish(false), deadlineMs)
+    return () => {
+      cancelled = true
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timeout)
+    }
+  }, [
+    pendingRevealMessageId,
+    pendingRevealNonce,
+    pendingRevealMotion,
+    messages,
+    clearPendingRevealMessage,
+    activeSessionId,
+  ])
+
+  useEffect(() => {
+    if (!pendingRevealConfirmTarget) return
+    const root = panelRef.current
+    if (!root) return
+    const target = pendingRevealConfirmTarget
+    let cancelled = false
+    let settled = false
+    let frame = 0
+    const startedAt = performance.now()
+    const deadlineMs = 4000
+
+    if (target.kind === 'diff') {
+      setPendingChangesDrawerExpanded(true)
+    }
+
+    const finish = (found: boolean) => {
+      if (cancelled || settled) return
+      settled = true
+      if (found) {
+        suppressBottomScrollUntilRef.current = performance.now() + 1200
+        const el = findPendingConfirmElement(root, target)
+        if (el && styles.confirmFlash) {
+          el.classList.add(styles.confirmFlash)
+          window.setTimeout(() => {
+            el.classList.remove(styles.confirmFlash)
+          }, prefersReducedMotion() ? Math.min(NAV_FLASH_MS, 200) : NAV_FLASH_MS)
+        }
+      }
+      clearPendingRevealConfirmTarget()
+    }
+
+    const tick = () => {
+      if (cancelled) return
+      const el = findPendingConfirmElement(root, target)
+      if (!el) {
+        if (performance.now() - startedAt > deadlineMs) {
+          finish(false)
+          return
+        }
+        frame = window.requestAnimationFrame(tick)
+        return
+      }
+      el.scrollIntoView({
+        block: 'center',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
+      finish(true)
+    }
+
+    frame = window.requestAnimationFrame(tick)
+    const timeout = window.setTimeout(() => finish(false), deadlineMs)
+    return () => {
+      cancelled = true
+      window.cancelAnimationFrame(frame)
+      window.clearTimeout(timeout)
+    }
+  }, [
+    pendingRevealConfirmTarget,
+    pendingRevealConfirmNonce,
+    messages,
+    pendingIntent,
+    pendingRefinement,
+    pendingPlan,
+    runDecisions,
+    pendingChangesDrawerVisible,
+    clearPendingRevealConfirmTarget,
+    setPendingChangesDrawerExpanded,
+    activeSessionId,
+  ])
 
   useEffect(() => {
     if (!isRecording && !isTranscribing) return
@@ -388,6 +566,7 @@ export default function ChatPanel() {
   }, [activeCustomModeSkillId, client, project])
 
   const showGlobalAgentHint =
+    !sessionsLoading &&
     (globalAgentActive || (!selectedNodeId && !selectedFilePath)) &&
     (chatMode === 'change' || chatMode === 'plan')
   const pendingIntentRuntimeId =
@@ -409,6 +588,8 @@ export default function ChatPanel() {
     <div className={styles.panel} ref={panelRef}>
       <div className={styles.messagesShell}>
         <div className={styles.messages} ref={messagesRef}>
+        {sessionsLoading ? null : (
+        <>
         {showGlobalAgentHint ? (
           <div className={styles.suggestPlanBanner}>{ts('context.globalAgentEmptyHint')}</div>
         ) : null}
@@ -418,6 +599,8 @@ export default function ChatPanel() {
           decisions={runDecisions}
           resolvingIds={decisionResolvingIds}
           focusedDecisionId={focusedDecisionId}
+          restoredPendingDecisionIds={restoredPendingDecisionIds}
+          onFocusRestored={() => focusRestoredPendingDecision()}
           onResolve={(decision, optionId, text, status) =>
             void resolveRunDecision(decision, optionId, text, status)}
         />
@@ -441,6 +624,17 @@ export default function ChatPanel() {
               {...(canAnchor ? { 'data-message-id': msg.id } : {})}
             >
               <div className={styles.messageBody}>
+                {msg.role === 'user' && msg.source?.kind === 'reminder_memo' ? (
+                  <button
+                    type="button"
+                    className={styles.sourceChip}
+                    title={ts('chat.reminderGraph.memoIdea.sourceOpen')}
+                    onClick={() => useChatSessionStore.getState().setReminderGraphOpen(true)}
+                  >
+                    <ReminderGraphIcon size={12} aria-hidden />
+                    {ts('chat.reminderGraph.memoIdea.sourceChip')}
+                  </button>
+                ) : null}
                 {msg.role === 'user' && (attachments.length || msg.invokedSkillId) ? (
                   <AttachmentChips
                     attachments={attachments}
@@ -451,27 +645,36 @@ export default function ChatPanel() {
                   />
                 ) : null}
                 <div className={styles.bubble} title={formatTime(msg.timestamp)}>
-                  {activitiesForMessage(agentActivities, msg.id).map((activity) => (
-                    <AgentActivitySummaryRow
-                      key={activity.id}
-                      id={activity.id}
-                      status={activity.status}
-                      summary={activity.summary}
-                      onOpen={() => openActivity(activity.id)}
-                    />
-                  ))}
+                  {activitiesForMessage(agentActivities, msg.id)
+                    // Diagram activities render as the message's DiagramRefCard below the bubble.
+                    .filter((activity) => activity.kind !== 'diagram')
+                    .map((activity) => (
+                      <AgentActivitySummaryRow
+                        key={activity.id}
+                        id={activity.id}
+                        status={activity.status}
+                        summary={activity.summary}
+                        onOpen={() => openActivity(activity.id)}
+                      />
+                    ))}
                   <ChatMessageContent message={msg} />
                 </div>
+                {msg.diagramRefs?.map((diagramRef) => (
+                  <DiagramRefCard key={diagramRef.refId} diagramRef={diagramRef} from="chat" />
+                ))}
                 {(showCopy || showBranch || msg.checkpointId) && (
                   <div className={styles.messageActions}>
                     {msg.checkpointId ? (
-                      <button
-                        type="button"
-                        className={styles.copyButton}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className={styles.restoreCheckpointButton}
+                        title={ts('chat.restoreCheckpoint')}
                         onClick={() => void restoreConversationCheckpoint(msg.checkpointId!)}
                       >
-                        {ts('chat.restoreCheckpoint')}
-                      </button>
+                        <History size={14} strokeWidth={1.75} aria-hidden />
+                        <span>{ts('chat.restoreCheckpoint')}</span>
+                      </Button>
                     ) : null}
                     {showBranch ? (
                       <button
@@ -479,9 +682,15 @@ export default function ChatPanel() {
                         className={styles.copyButton}
                         aria-label={ts('chat.sessionGraph.branchFromHere')}
                         title={ts('chat.sessionGraph.branchFromHere')}
-                        onClick={() => void forkSession(activeSessionId!, msg.id)}
+                        onClick={() => {
+                          const placement = resolveSessionForkPlacementFromMessages(
+                            messages,
+                            msg.id,
+                          )
+                          void forkSession(activeSessionId!, msg.id, placement)
+                        }}
                       >
-                        <GitBranch size={14} aria-hidden />
+                        <SessionForkIcon size={14} aria-hidden />
                       </button>
                     ) : null}
                     {showCopy && <ChatMessageCopyButton content={msg.content} />}
@@ -509,6 +718,7 @@ export default function ChatPanel() {
             onRevise={reviseRequestIntent}
           />
         )}
+        {chatMode === 'change' ? <SpecialistPanel /> : null}
         {chatMode === 'change' && pendingRefinement && !pendingIntent && !refinementConfirmed && (
           <PromptRefinementCard
             refinement={pendingRefinement}
@@ -519,6 +729,7 @@ export default function ChatPanel() {
             onRevise={handleRevise}
           />
         )}
+        {pendingRoutingConfirm ? <RoutingConfirmCard /> : null}
         {reviewingPoolTask &&
         (!reviewingPoolTask.chatSessionId ||
           reviewingPoolTask.chatSessionId === activeSessionId) ? (
@@ -539,7 +750,7 @@ export default function ChatPanel() {
         {pendingWireframeSummary ? (
           <WireframePackSummaryCard summary={pendingWireframeSummary} />
         ) : null}
-        {chatMode === 'plan' && pendingPlan && (
+        {pendingPlan && (chatMode === 'plan' || chatMode === 'change') && (
           <PlanReviewCard
             plan={pendingPlan}
             confirmed={planConfirmed}
@@ -573,7 +784,14 @@ export default function ChatPanel() {
             onSubmitClarification={(answers) => void submitPlanClarification(answers)}
           />
         )}
-        {chatMode === 'plan' && !pendingPlan && (
+        {pendingPlan?.diagramRefs?.length && (chatMode === 'plan' || chatMode === 'change') ? (
+          <div className={styles.modeDiagramRefs}>
+            {pendingPlan.diagramRefs.map((diagramRef) => (
+              <DiagramRefCard key={diagramRef.refId} diagramRef={diagramRef} from="chat" />
+            ))}
+          </div>
+        ) : null}
+        {(chatMode === 'plan' || chatMode === 'change') && !pendingPlan && (
           <div className={styles.returnToPlanBar}>
             <button
               type="button"
@@ -644,6 +862,13 @@ export default function ChatPanel() {
             onMarkBugFixed={(bugId) => void markBugFixed(bugId)}
           />
         )}
+        {chatMode === 'debug' && debugSession?.diagramRefs?.length ? (
+          <div className={styles.modeDiagramRefs}>
+            {debugSession.diagramRefs.map((diagramRef) => (
+              <DiagramRefCard key={diagramRef.refId} diagramRef={diagramRef} from="chat" />
+            ))}
+          </div>
+        ) : null}
         {chatMode === 'debug' && debugSession && !refineLoading && flowStatus !== 'running' ? (
           <div className={styles.debugChatCta}>
             {debugSession.phase === 'hypothesize' ? (
@@ -684,8 +909,8 @@ export default function ChatPanel() {
             ) : null}
           </div>
         ) : null}
-        {chatMode === 'ask' &&
-        askSubMode === 'first_principles' &&
+        {(chatMode === 'deeptalk' ||
+          (chatMode === 'ask' && askSubMode === 'first_principles')) &&
         pendingFirstPrinciples?.status === 'layer_active' ? (
           <FirstPrinciplesLayerCard
             session={pendingFirstPrinciples}
@@ -693,8 +918,18 @@ export default function ChatPanel() {
             onAnswer={(input) => void answerFirstPrinciplesQuestion(input)}
           />
         ) : null}
-        {chatMode === 'ask' &&
-        askSubMode === 'first_principles' &&
+        {(chatMode === 'deeptalk' ||
+          (chatMode === 'ask' && askSubMode === 'first_principles')) &&
+        pendingFirstPrinciples?.status === 'scope_active' ? (
+          <ScopeRoundCard
+            key={`${pendingFirstPrinciples.id}-${pendingFirstPrinciples.scopeRoundIndex ?? 0}`}
+            session={pendingFirstPrinciples}
+            submitting={firstPrinciplesBusy}
+            onSubmit={(answers) => void answerFirstPrinciplesScopeRound(answers)}
+          />
+        ) : null}
+        {(chatMode === 'deeptalk' ||
+          (chatMode === 'ask' && askSubMode === 'first_principles')) &&
         pendingFirstPrinciples?.status === 'conflict' ? (
           <FirstPrinciplesConflictCard
             session={pendingFirstPrinciples}
@@ -704,8 +939,8 @@ export default function ChatPanel() {
             }
           />
         ) : null}
-        {chatMode === 'ask' &&
-        askSubMode === 'first_principles' &&
+        {(chatMode === 'deeptalk' ||
+          (chatMode === 'ask' && askSubMode === 'first_principles')) &&
         pendingFirstPrinciples &&
         (pendingFirstPrinciples.status === 'thesis_review' ||
           pendingFirstPrinciples.status === 'concluded') ? (
@@ -742,6 +977,16 @@ export default function ChatPanel() {
             label={ts('chat.refining')}
           />
         )}
+        {firstPrinciplesStarting && (
+          <AgentActivityIndicator
+            className={styles.refiningStatus}
+            variant="pill"
+            state="composing"
+            label={ts('firstPrinciples.startingLabel')}
+          />
+        )}
+        </>
+        )}
         </div>
         <ConversationNavRail
           turns={navTurns}
@@ -777,7 +1022,9 @@ export default function ChatPanel() {
                   : undefined
               }
             >
-              <CustomModeIcon
+              <ActiveCustomModeIcon
+                key={`${project?.projectId ?? ''}:${activeCustomModeSkillId}`}
+                storageId={`${project?.projectId ?? ''}:${activeCustomModeSkillId}`}
                 icon={customModeMeta?.icon}
                 className={styles.customModeIcon}
                 color={customModeMeta?.color}
@@ -799,6 +1046,7 @@ export default function ChatPanel() {
             </div>
           ) : null}
           {!suggestPlanDismissed &&
+          (chatMode === 'change' || chatMode === 'ask') &&
           shouldSuggestPlanMode(composerDraft.text, chatMode) ? (
             <div className={styles.suggestPlanBanner}>
               <span>{ts('plan.suggestBanner')}</span>
@@ -806,7 +1054,10 @@ export default function ChatPanel() {
                 <button
                   type="button"
                   className={styles.returnToPlanBtn}
-                  onClick={() => void setChatMode('plan')}
+                  onClick={() => {
+                    useWorkbenchStore.getState().setComposerPin('plan')
+                    setSuggestPlanDismissed(true)
+                  }}
                 >
                   {ts('plan.suggestBannerAction')}
                 </button>
@@ -819,22 +1070,6 @@ export default function ChatPanel() {
                 </button>
               </div>
             </div>
-          ) : null}
-          {chatMode === 'ask' &&
-          askSubMode === 'chat' &&
-          !firstPrinciplesSuggestDismissed &&
-          looksLikeVisionPrompt(composerDraft.text) ? (
-            <FirstPrinciplesSuggestChip
-              onAccept={() => {
-                const vision = composerDraft.text.trim()
-                if (!vision) {
-                  setAskSubMode('first_principles')
-                  return
-                }
-                void beginFirstPrinciplesFromVision(vision)
-              }}
-              onDismiss={() => dismissFirstPrinciplesSuggest()}
-            />
           ) : null}
           <VoiceInputErrorBanner
             errorKey={voiceState.error}
@@ -856,6 +1091,49 @@ export default function ChatPanel() {
               }}
             />
           ) : null}
+          {routePreview ? (
+            <SessionRoutePreview
+              suggestion={routePreview}
+              canSend={Boolean(composerDraft.text.trim()) && canSubmit}
+              onConfirmAndSend={() => {
+                const latestDraft = useWorkbenchStore.getState().composerDraft
+                if (latestDraft.text.trim()) void sendPrompt(latestDraft)
+              }}
+            />
+          ) : null}
+          {queuedPrompts.length > 0 ? (
+            <div className={styles.queuedPrompts} data-testid="queued-prompts">
+              <div className={styles.queuedPromptsHeader}>
+                <span className={styles.queuedPromptsTitle}>
+                  {ts('chat.queuedPromptsTitle')}
+                </span>
+                <button
+                  type="button"
+                  className={styles.queuedPromptsClear}
+                  onClick={() => clearQueuedPrompts()}
+                >
+                  {ts('chat.queuedPromptsClear')}
+                </button>
+              </div>
+              <ul className={styles.queuedPromptList}>
+                {queuedPrompts.map((item) => (
+                  <li key={item.id} className={styles.queuedPromptItem}>
+                    <span className={styles.queuedPromptText} title={item.draft.text}>
+                      {item.draft.text}
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.queuedPromptRemove}
+                      aria-label={ts('chat.queuedPromptRemove')}
+                      onClick={() => removeQueuedPrompt(item.id)}
+                    >
+                      ×
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <PromptComposer
             draft={composerDraft}
             onDraftChange={setComposerDraft}
@@ -869,11 +1147,45 @@ export default function ChatPanel() {
             chatMode={chatMode}
             submitDisabled={
               !composerDraft.text.trim() ||
-              refineLoading ||
-              (!createAgentComposerActive && !canSubmit)
+              (refineLoading && !agentStopVisible) ||
+              (!createAgentComposerActive && !canSubmit && !agentStopVisible)
             }
             stopVisible={agentStopVisible}
             onStop={() => void stopAgentRun()}
+            onSubmit={() => {
+              if (isRecording || isTranscribing) stopVoice()
+              if (createAgentComposerActive) {
+                if (composerDraft.text.trim()) void sendPrompt(composerDraft)
+                return
+              }
+              // sendPrompt queues when a turn is active; otherwise requires canSubmit.
+              if (composerDraft.text.trim() && (canSubmit || agentStopVisible)) {
+                void sendPrompt(composerDraft)
+              }
+            }}
+            onQueue={() => {
+              if (isRecording || isTranscribing) stopVoice()
+              if (composerDraft.text.trim()) void sendPrompt(composerDraft)
+            }}
+            routeVisible={routeEnabled}
+            routeDisabled={
+              !draftHasContent(composerDraft) ||
+              refineLoading ||
+              createAgentComposerActive
+            }
+            routeBusy={routeMatching}
+            routeTitle={
+              !draftHasContent(composerDraft)
+                ? ts('chat.sessionRoute.disabledEmpty')
+                : refineLoading
+                  ? ts('chat.sessionRoute.disabledRefining')
+                  : createAgentComposerActive
+                    ? ts('chat.sessionRoute.disabledCreateAgent')
+                    : ts('chat.sessionRoute.buttonTitle')
+            }
+            onRoute={() => {
+              void routeFromDraft(composerDraft)
+            }}
             voice={{
               isRecording,
               isTranscribing,
@@ -887,12 +1199,11 @@ export default function ChatPanel() {
               createAgentComposerActive
                 ? ts('workforce.createAgentPlaceholder')
                 : ts(
-                    chatMode === 'ask'
-                      ? askSubMode === 'first_principles'
-                        ? 'chat.firstPrinciplesPlaceholder'
-                        : 'chat.askPlaceholder'
-                      : chatMode === 'anchored'
-                        ? 'chat.anchoredPlaceholder'
+                    chatMode === 'deeptalk' ||
+                      (chatMode === 'ask' && askSubMode === 'first_principles')
+                      ? 'chat.deeptalkPlaceholder'
+                      : chatMode === 'ask'
+                        ? 'chat.askPlaceholder'
                         : chatMode === 'plan'
                           ? pendingPlan?.status === 'needs_clarification'
                             ? 'plan.planClarificationPlaceholder'
@@ -922,18 +1233,6 @@ export default function ChatPanel() {
               if (event.key === 'Tab' && event.shiftKey) {
                 event.preventDefault()
                 void setChatMode(cycleChatMode(chatMode))
-                return
-              }
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                event.preventDefault()
-                if (isRecording) stopVoice()
-                if (
-                  composerDraft.text.trim() &&
-                  !refineLoading &&
-                  (createAgentComposerActive || canSubmit)
-                ) {
-                  void sendPrompt(composerDraft)
-                }
               }
             }}
           />

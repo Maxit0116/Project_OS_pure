@@ -1,0 +1,385 @@
+/* Embedded collapsible section docked at the bottom of LeftPanel on Function Map. */
+.hud {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 0;
+  max-height: 240px;
+  border-top: 1px solid var(--tech-border);
+  background: transparent;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-height: 30px;
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-md);
+}
+
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  flex: 1;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  padding: 2px 0;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  transition: color 140ms var(--ease-out, ease-out);
+}
+
+.toggle:hover {
+  color: var(--tech-text-primary);
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--tech-text-muted);
+}
+
+.title {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.runningBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 2px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--tech-text-primary);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.headerPulse {
+  flex-shrink: 0;
+  background-color: var(--tech-warning);
+}
+
+.count {
+  margin-left: 2px;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-regular);
+  color: var(--tech-text-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.headerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 140ms var(--ease-out, ease-out);
+}
+
+.hud:hover .headerActions,
+.hud:focus-within .headerActions,
+.headerActionsVisible {
+  opacity: 1;
+}
+
+.list {
+  margin: 0;
+  padding: 2px var(--space-sm) var(--space-sm);
+  list-style: none;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: listFade 140ms var(--ease-out, ease-out);
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: 6px;
+  background: transparent;
+  transition:
+    background-color 140ms var(--ease-out, ease-out),
+    box-shadow 140ms var(--ease-out, ease-out);
+}
+
+.row:hover {
+  background: var(--tech-bg-muted);
+}
+
+.rowFocused {
+  background: var(--tech-bg-muted);
+  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
+}
+
+.rowChild {
+  margin-left: 16px;
+}
+
+/* Subtle tree guide linking child runs to their parent. */
+.rowChild::after {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: -2px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--tech-border);
+  pointer-events: none;
+}
+
+.rowMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--tech-text-primary);
+}
+
+.rowChild .rowMain {
+  padding-left: 8px;
+}
+
+.rowComplete .label {
+  color: var(--tech-text-secondary);
+}
+
+.rowComplete:hover .label,
+.rowComplete.rowFocused .label {
+  color: var(--tech-text-primary);
+}
+
+.statusSlot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.dot {
+  flex-shrink: 0;
+}
+
+.dot_running {
+  background-color: var(--tech-warning);
+}
+
+.dot_needs_approval {
+  background-color: var(--live-approval);
+}
+
+.dot_complete {
+  background-color: var(--tech-success);
+}
+
+.dot_error {
+  background-color: var(--tech-error);
+}
+
+.completeIcon {
+  color: var(--tech-text-muted);
+}
+
+.errorIcon {
+  color: var(--tech-error);
+}
+
+.rowText {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.rowTop {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 140ms var(--ease-out, ease-out);
+}
+
+/* Agent identity: small rounded-square swatch (distinct in shape from the round status dot). */
+.label::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 2px;
+  background-color: var(--agent-accent, var(--tech-border-strong));
+  vertical-align: 1px;
+  transition: opacity 140ms var(--ease-out, ease-out);
+}
+
+.rowChild .label::before {
+  display: none;
+}
+
+.rowComplete .label::before {
+  opacity: 0.4;
+}
+
+.rowComplete:hover .label::before,
+.rowComplete.rowFocused .label::before {
+  opacity: 1;
+}
+
+.conflictIcon {
+  color: var(--tech-error);
+  flex-shrink: 0;
+  align-self: center;
+}
+
+.phase {
+  margin-left: auto;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-regular);
+  line-height: 1.35;
+  color: var(--tech-text-muted);
+  flex-shrink: 0;
+  transition: opacity 120ms var(--ease-out, ease-out);
+}
+
+.phase_running {
+  color: var(--tech-warning);
+}
+
+.phase_needs_approval {
+  color: var(--live-approval);
+}
+
+.phase_error {
+  color: var(--tech-error);
+}
+
+.rowHasActions:hover .phase,
+.rowHasActions:focus-within .phase,
+.rowHasActions.rowFocused .phase {
+  opacity: 0;
+}
+
+.meta {
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
+  color: var(--tech-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reveal action controls in place on hover/focus without shifting row text. */
+.actions {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px 2px 2px 12px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, transparent 0%, var(--tech-bg-muted) 12px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms var(--ease-out, ease-out);
+}
+
+.row:hover .actions,
+.row:focus-within .actions,
+.rowFocused .actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.iconBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-out, ease-out),
+    color 140ms var(--ease-out, ease-out);
+}
+
+.iconBtn:hover {
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+}
+
+.spin {
+  animation: spinOnce 500ms var(--ease-out, ease-out);
+}
+
+@keyframes listFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes spinOnce {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle,
+  .headerActions,
+  .list,
+  .row,
+  .row::before,
+  .label,
+  .phase,
+  .actions,
+  .iconBtn,
+  .spin {
+    animation: none !important;
+    transition: none !important;
+  }
+}

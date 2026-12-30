@@ -18,6 +18,14 @@ import {
 import { ProjectOSSettingsSchema } from "../contracts/settings.js";
 import { SemanticTreeSchema } from "../contracts/semantic-tree.js";
 import { MapContentDocumentSchema } from "../contracts/map-content.js";
+import type { WorkspaceGitStatus } from "../contracts/workspace-git.js";
+import type { ListSkillsResult } from "../contracts/skills.js";
+import type { AgentCatalogView } from "../contracts/agent-marketplace.js";
+import type { SkillCatalogView } from "../contracts/skill-marketplace.js";
+import type { McpCatalogView } from "../contracts/mcp-catalog.js";
+import type { RulesCatalogView } from "../contracts/rules-marketplace.js";
+import type { WorkflowCatalogView } from "../contracts/workflow-marketplace.js";
+import type { StencilCatalogView } from "../contracts/stencil-marketplace.js";
 import type { DemoScenario } from "../validation/index.js";
 import {
   DemoResetSchema,
@@ -27,10 +35,18 @@ import {
   type LoadedProjectOSWorkspace,
   ProjectOSWorkspaceStore,
 } from "../persistence/index.js";
-import type {
-  AgentAnswerResult,
-  AgentAskRequest,
+import {
+  AgentAnswerResultSchema,
+  AgentAskRequestSchema,
+  type AgentAnswerResult,
+  type AgentAskRequest,
 } from "../contracts/agent-conversation.js";
+import {
+  RequestIntentSchema,
+  type ExtractRequestIntentRequest,
+  type RequestIntent,
+} from "../contracts/request-intent.js";
+import type { PromptRefinement } from "../contracts/prompt-refinement.js";
 import type { RestoreApplyResult } from "../contracts/diff.js";
 import type { VerificationRunResult } from "../contracts/exec-command.js";
 import type { ModelGateway } from "../services/model-gateway/index.js";
@@ -65,6 +81,19 @@ import {
   mockUpsertChatSession,
 } from "./mock-chat-session-store.js";
 import {
+  mockApplySuggestedSessionWorkspaces,
+  mockGetSessionWorkspaceDoc,
+  mockGetSessionWorkspacePrefs,
+  mockInheritSessionWorkspaceFork,
+  mockListSessionWorkspaceDocs,
+  mockMatchChatSessionToWorkspace,
+  mockMergeSessionWorkspaceGraphs,
+  mockMutateSessionWorkspace,
+  mockPruneSessionWorkspacesForSession,
+  mockSetSessionWorkspacePrefs,
+  mockSuggestSessionWorkspaces,
+} from "./mock-session-workspace-store.js";
+import {
   mockDeleteSpatialPin,
   mockGetSpatialPin,
   mockListSpatialPins,
@@ -72,6 +101,7 @@ import {
   mockUpsertSpatialPin,
 } from "./mock-spatial-pin-store.js";
 import {
+  mockCreateSpatialCaptureFolder,
   mockDeleteSpatialCaptureFolder,
   mockDeleteSpatialCaptureSession,
   mockGetSpatialCaptureSession,
@@ -99,17 +129,40 @@ import {
   mockGetLoopInstanceEvents,
   mockLinkLoopGraphToSession,
   mockListLoopGraphs,
+  mockCancelLoopInstance,
+  mockDeriveDraftFromLoopInstance,
+  mockListLoopRunHistory,
   mockPauseLoopInstance,
   mockResolveLoopHitl,
+  mockPatchLoopDutyProgress,
+  mockMutateLoopDutyChecklist,
+  mockRestoreLoopInstanceFromCheckpoint,
   mockResumeLoopInstance,
   mockSendLoopAuthoringTurn,
   mockSetLastActiveLoopGraph,
   mockSetLoopComposerMode,
   mockStartLoopInstance,
+  mockStartLoopInstanceFromEvent,
+  mockStartLoopInstanceWithParams,
   mockUndoLoopDraft,
+  mockRedoLoopDraft,
   mockUnlinkLoopGraphFromSession,
   mockUpsertLoopGraph,
 } from "./mock-loop-graph-store.js";
+import {
+  mockAcceptReminderEditOffer,
+  mockDismissReminderEditOffer,
+  mockGetReminderTimeline,
+  mockSendReminderAuthoringTurn,
+  mockSetReminderComposerMode,
+  mockSyncReminderTimeline,
+} from "./mock-reminder-graph-store.js";
+import type {
+  ReminderAuthoringTurnRequest,
+  ReminderAuthoringTurnResult,
+  ReminderComposerMode,
+  ReminderTimelineDocument,
+} from "../contracts/reminder-graph.js";
 import type {
   LoopAuthoringTurnRequest,
   LoopCompileResult,
@@ -135,11 +188,14 @@ import type {
 } from "../contracts/spatial-pin.js";
 import {
   buildForkedChatSession,
+  deriveSessionContextDigest,
   messagesThroughFork,
 } from "../contracts/chat-session-context.js";
 import { summarizeChatSessionContextForRecord } from "../services/chat-session-title-summarize.js";
 
 export const MOCK_SAMPLE_WORKSPACE_ROOT = "mock://sample-graph-saas";
+export const MOCK_FIXTURE_MODEL_PROFILE_ID = "mock-fixture";
+const MOCK_CONTEXT_HASH = `sha256:${"0".repeat(64)}`;
 
 export interface MockProjectOSApiClientOptions {
   workspace?: LoadedProjectOSWorkspace;
@@ -150,6 +206,8 @@ export interface MockProjectOSApiClientOptions {
 }
 
 export class MockProjectOSApiClient extends ProjectOSLocalApi {
+  private readonly mockIntents = new Map<string, RequestIntent>();
+
   constructor(options: MockProjectOSApiClientOptions = {}) {
     super({
       sampleWorkspaceRoot: options.workspace?.workspaceRoot ?? MOCK_SAMPLE_WORKSPACE_ROOT,
@@ -166,6 +224,81 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     });
   }
 
+  override async getWorkspaceGitStatus(_projectId: string): Promise<WorkspaceGitStatus> {
+    return {
+      branch: null,
+      dirty: false,
+      error: "Git status is unavailable in the browser mock workspace.",
+    };
+  }
+
+  override async listSkills(projectId: string): Promise<ListSkillsResult> {
+    this.requireLoadedWorkspace(projectId);
+    return {
+      skills: [
+        {
+          id: "payment-reconciliation",
+          name: "支付对账",
+          description: "核对支付流水与订单金额是否一致。",
+          rootPath: `${MOCK_SAMPLE_WORKSPACE_ROOT}/.projectos/skills/payment-reconciliation`,
+          skillFilePath: `${MOCK_SAMPLE_WORKSPACE_ROOT}/.projectos/skills/payment-reconciliation/SKILL.md`,
+        },
+        {
+          id: "docs-search",
+          name: "文档检索",
+          description: "检索项目文档并返回相关段落。",
+          rootPath: `${MOCK_SAMPLE_WORKSPACE_ROOT}/.projectos/skills/docs-search`,
+          skillFilePath: `${MOCK_SAMPLE_WORKSPACE_ROOT}/.projectos/skills/docs-search/SKILL.md`,
+        },
+      ],
+    };
+  }
+
+  override async listAgentCatalog(projectId: string): Promise<AgentCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listSkillCatalog(projectId: string): Promise<SkillCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listMcpCatalog(projectId: string): Promise<McpCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listRulesCatalog(projectId: string): Promise<RulesCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listWorkflowCatalog(projectId: string): Promise<WorkflowCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listStencilCatalog(projectId: string): Promise<StencilCatalogView> {
+    this.requireLoadedWorkspace(projectId);
+    return mockEmptyCatalogView();
+  }
+
+  override async listInstalledRulesPackIds(projectId: string): Promise<string[]> {
+    this.requireLoadedWorkspace(projectId);
+    return [];
+  }
+
+  override async listInstalledWorkflowListingIds(projectId: string): Promise<string[]> {
+    this.requireLoadedWorkspace(projectId);
+    return [];
+  }
+
+  override async listInstalledStencilListingIds(projectId: string): Promise<string[]> {
+    this.requireLoadedWorkspace(projectId);
+    return [];
+  }
+
   override async getFileContent(_projectId: string, path: string): Promise<string> {
     return getSampleFileContent(path);
   }
@@ -175,8 +308,156 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     void content
   }
 
-  override askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
-    return super.askAgent(request);
+  override async askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
+    const parsed = AgentAskRequestSchema.parse(request);
+    // Runtime selection must hit LocalApi model-profile checks (SH-2).
+    if (
+      parsed.executorSelection?.kind === "runtime" ||
+      (await this.mockHasConfiguredModel(parsed.projectId))
+    ) {
+      return super.askAgent(parsed);
+    }
+    const graph = await this.getProjectGraph(parsed.projectId);
+    const zh = /[\u3400-\u9fff]/u.test(parsed.question);
+    let answer: string;
+    if (parsed.scope.kind === "node" || parsed.scope.kind === "file") {
+      const nodeId = parsed.scope.nodeId;
+      const node = graph.nodes.find((item) => item.id === nodeId);
+      const name = node?.name ?? nodeId;
+      const summary =
+        node?.summary?.trim() ||
+        node?.description?.trim() ||
+        node?.responsibility?.trim() ||
+        (zh ? "这个节点还没有摘要。" : "This node has no summary yet.");
+      const summaryText = summary.replace(/[。.]$/u, "");
+      answer = zh
+        ? `「${name}」：${summaryText}。这是浏览器 mock 根据当前节点写出的说明，不是实时模型回答。地图节点字段没有被改动。`
+        : `"${name}": ${summaryText}. This browser mock described the current node; it is not a live model answer. Map node fields were not changed.`;
+    } else {
+      answer = zh
+        ? `当前是整个项目范围。这是浏览器 mock 的回答，不是实时模型。问题：${parsed.question}`
+        : `This is a whole-project mock answer, not a live model. Question: ${parsed.question}`;
+    }
+    return AgentAnswerResultSchema.parse({
+      id: `mock_ask_${Date.now().toString(36)}`,
+      projectId: parsed.projectId,
+      scope: parsed.scope,
+      answer,
+      backend: "model",
+      modelProfileId: MOCK_FIXTURE_MODEL_PROFILE_ID,
+      contextBundleHash: MOCK_CONTEXT_HASH,
+      contextSummary: {
+        files: [],
+        synopsisPresent: true,
+        bundleHash: MOCK_CONTEXT_HASH,
+      },
+      responseLanguage: {
+        tag: zh ? "zh" : "en",
+        source: "detected",
+        validation: "not_checkable",
+      },
+      createdAt: new Date().toISOString(),
+    });
+  }
+
+  override async extractRequestIntent(
+    request: ExtractRequestIntentRequest,
+  ): Promise<RequestIntent> {
+    // Runtime executor paths (SH-2) and configured-model paths need LocalApi
+    // durable intent + refinement registration. The browser mock draft below
+    // skips that and cannot confirmExecution.
+    if (
+      request.executorSelection?.kind === "runtime" ||
+      (await this.mockHasConfiguredModel(request.projectId))
+    ) {
+      return super.extractRequestIntent(request);
+    }
+    const graph = await this.getProjectGraph(request.projectId);
+    const nodeId = request.nodeId ?? graph.nodes[0]?.id ?? "project";
+    const node = graph.nodes.find((item) => item.id === nodeId);
+    const intent = RequestIntentSchema.parse({
+      version: "0.1.0",
+      id: `mock_intent_${Date.now().toString(36)}`,
+      projectId: request.projectId,
+      rawRequest: request.rawRequest,
+      goal: request.rawRequest,
+      kind: "change",
+      entryNodeId: nodeId,
+      touches: [
+        {
+          nodeId,
+          reason: node
+            ? `Apply the requested change on ${node.name}`
+            : "Apply the requested change on the selected node",
+          allow: { editExisting: true, addParts: true, deletePartIds: [] },
+        },
+      ],
+      structuralEffects: [],
+      assumptions: [
+        "Browser mock drafted this intent without a live model.",
+      ],
+      outOfScope: ["Live model planning"],
+      acceptance: ["The selected node change is confirmed before any write."],
+      questions: [],
+      executorSelection: request.executorSelection ?? {
+        kind: "model",
+        modelProfileId: MOCK_FIXTURE_MODEL_PROFILE_ID,
+      },
+      baseGraphHash: "sha256:mock-graph",
+      revision: 1,
+      status: "draft",
+    });
+    this.mockIntents.set(intent.id, intent);
+    return intent;
+  }
+
+  override async approveRequestIntent(
+    projectId: string,
+    intentId: string,
+    expectedRevision: number,
+    answers: Array<{ questionId: string; answer: string; selectedOptionId?: string }> = [],
+  ): Promise<RequestIntent> {
+    const current = this.mockIntents.get(intentId);
+    if (!current) {
+      return super.approveRequestIntent(projectId, intentId, expectedRevision, answers);
+    }
+    if (current.projectId !== projectId || current.revision !== expectedRevision) {
+      throw new Error("Intent changed before approval");
+    }
+    const approved = RequestIntentSchema.parse({
+      ...current,
+      status: "approved",
+      approvalHash: `sha256:${"1".repeat(64)}`,
+      approvedAt: new Date().toISOString(),
+    });
+    this.mockIntents.set(intentId, approved);
+    return approved;
+  }
+
+  override async prepareIntentExecution(
+    projectId: string,
+    intentId: string,
+  ): Promise<PromptRefinement> {
+    const intent = this.mockIntents.get(intentId);
+    if (!intent) {
+      return super.prepareIntentExecution(projectId, intentId);
+    }
+    // Runtime-backed intents must stay on LocalApi's refinement registry so
+    // confirmExecution can bind the scripted/dev executor. refinePrompt yields
+    // ref_generic_* scenario ids that are not executable here.
+    if (intent.executorSelection?.kind === "runtime") {
+      return super.prepareIntentExecution(projectId, intentId);
+    }
+    return this.refinePrompt({
+      projectId,
+      ...(intent.entryNodeId ? { nodeId: intent.entryNodeId } : {}),
+      rawPrompt: intent.rawRequest,
+    });
+  }
+
+  private async mockHasConfiguredModel(projectId: string): Promise<boolean> {
+    const settings = await this.getSettings(projectId);
+    return settings.modelProfiles.some((profile) => profile.id.trim().length > 0);
   }
 
   override getCurrentWork(projectId: string): Promise<CurrentWorkState> {
@@ -328,6 +609,10 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     );
   }
 
+  override createSpatialCaptureFolder(projectId: string, name: string) {
+    return Promise.resolve(mockCreateSpatialCaptureFolder(projectId, name));
+  }
+
   override renameSpatialCaptureFolder(
     projectId: string,
     folderId: string,
@@ -410,6 +695,36 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     return Promise.resolve(mockGetLoopGraphIndex(projectId));
   }
 
+  override getReminderTimeline(projectId: string): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockGetReminderTimeline(projectId));
+  }
+
+  override syncReminderTimeline(projectId: string): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockSyncReminderTimeline(projectId));
+  }
+
+  override sendReminderAuthoringTurn(
+    projectId: string,
+    request: ReminderAuthoringTurnRequest,
+  ): Promise<ReminderAuthoringTurnResult> {
+    return mockSendReminderAuthoringTurn(projectId, request);
+  }
+
+  override acceptReminderEditOffer(projectId: string): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockAcceptReminderEditOffer(projectId));
+  }
+
+  override dismissReminderEditOffer(projectId: string): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockDismissReminderEditOffer(projectId));
+  }
+
+  override setReminderComposerMode(
+    projectId: string,
+    mode: ReminderComposerMode,
+  ): Promise<ReminderTimelineDocument> {
+    return Promise.resolve(mockSetReminderComposerMode(projectId, mode));
+  }
+
   override getLoopGraph(
     projectId: string,
     loopId: string,
@@ -473,13 +788,231 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     return Promise.resolve(mockApproveLoopSpec(projectId, loopId, spec));
   }
 
+  override async preflightLoopRun(
+    _projectId: string,
+    _loopId: string,
+    _options?: {
+      specVersion?: string;
+      branch?: string;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+    },
+  ): Promise<import("../services/loop-run-preflight.js").LoopPreflightResult> {
+    // Browser mock has no LocalApi document — honest empty checklist, not a fake pass.
+    return {
+      ok: false,
+      canStart: false,
+      items: [
+        {
+          id: "pf_mock_host",
+          severity: "blocker",
+          code: "no_approved_spec",
+          message:
+            "preflightLoopRun requires Electron LocalApi host — browser mock cannot certify run readiness",
+        },
+      ],
+    };
+  }
+
+  override async ingestLoopTaskMaterial(
+    _projectId: string,
+    input: {
+      fileName: string;
+      mimeType?: string;
+      bytesBase64: string;
+      materialId?: string;
+      xlsxSelection?: {
+        sheet?: string;
+        cellRange?: string;
+        role?: "requirement" | "test" | "business";
+      };
+      pdfSelection?: { pageStart?: number; pageEnd?: number };
+    },
+  ): Promise<import("../services/loop-material-ingest.js").IngestLoopMaterialResult> {
+    // Node/vitest mock can run parsers; real browser without host still fails inside ingest.
+    const { ingestLoopTaskMaterial } = await import(
+      "../services/loop-material-ingest.js"
+    );
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(input.bytesBase64, "base64");
+    } catch {
+      return { ok: false, error: "Invalid bytesBase64" };
+    }
+    return ingestLoopTaskMaterial({
+      fileName: input.fileName,
+      ...(input.mimeType ? { mimeType: input.mimeType } : {}),
+      bytes: new Uint8Array(bytes),
+      ...(input.materialId ? { materialId: input.materialId } : {}),
+      ...(input.xlsxSelection ? { xlsxSelection: input.xlsxSelection } : {}),
+      ...(input.pdfSelection ? { pdfSelection: input.pdfSelection } : {}),
+    });
+  }
+
+  override async ingestLoopUrlMaterial(
+    _projectId: string,
+    input: {
+      url: string;
+      materialId?: string;
+      title?: string;
+    },
+  ): Promise<import("../services/loop-material-ingest.js").IngestLoopMaterialResult> {
+    const { ingestLoopUrlMaterial } = await import(
+      "../services/loop-material-ingest.js"
+    );
+    return ingestLoopUrlMaterial({
+      url: input.url,
+      ...(input.materialId ? { materialId: input.materialId } : {}),
+      ...(input.title ? { title: input.title } : {}),
+    });
+  }
+
   override startLoopInstance(
     projectId: string,
     loopId: string,
     specVersion?: string,
     _featureNodeId?: string,
+    _options?: {
+      branch?: string;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+      skipPreflight?: boolean;
+    },
   ): Promise<LoopGraphDocument> {
     return Promise.resolve(mockStartLoopInstance(projectId, loopId, specVersion));
+  }
+
+  override startLoopInstanceWithParams(
+    projectId: string,
+    loopId: string,
+    params: Record<string, unknown>,
+    options?: { specVersion?: string; idempotencyKey?: string },
+  ): Promise<LoopGraphDocument> {
+    return Promise.resolve(
+      mockStartLoopInstanceWithParams(projectId, loopId, params, options),
+    );
+  }
+
+  override startLoopInstanceFromEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<LoopGraphDocument> {
+    return Promise.resolve(mockStartLoopInstanceFromEvent(projectId, loopId, event));
+  }
+
+  override enqueueOfflineLoopEvent(
+    _projectId: string,
+    _loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<{
+    outcome: "queued" | "dropped_duplicate";
+    dedupeKey: string;
+    queuedCount: number;
+  }> {
+    return Promise.resolve({
+      outcome: "queued",
+      dedupeKey: `event:${event.eventType}:${event.eventId}`,
+      queuedCount: 1,
+    });
+  }
+
+  override listOfflineLoopEventQueue(_projectId: string): Promise<
+    Array<{
+      dedupeKey: string;
+      loopId: string;
+      eventId: string;
+      eventType: string;
+      status: string;
+      enqueuedAt: string;
+      lastError?: string;
+    }>
+  > {
+    return Promise.resolve([]);
+  }
+
+  override drainOfflineLoopEventQueue(
+    _projectId: string,
+    _options?: { max?: number },
+  ): Promise<{ drained: number; failed: number; queuedRemaining: number }> {
+    return Promise.resolve({ drained: 0, failed: 0, queuedRemaining: 0 });
+  }
+
+  override listPendingLoopConnectorOps(
+    _projectId: string,
+    _loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  > {
+    return Promise.resolve([]);
+  }
+
+  override settleLoopConnectorOp(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }> {
+    return Promise.resolve({
+      ok: false,
+      vendorId: "unknown",
+      capabilityId: "unknown",
+      code: "unconfigured",
+      message: "No connector configured in mock mode",
+      pendingRemaining: 0,
+    });
+  }
+
+  override restoreLoopInstanceFromCheckpoint(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<LoopGraphDocument> {
+    return Promise.resolve(
+      mockRestoreLoopInstanceFromCheckpoint(projectId, loopId, instanceId),
+    );
+  }
+
+  override listLoopRunHistory(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      status: string;
+      specVersion: string;
+      startedAt: string;
+      completedAt?: string;
+      round: number;
+      errorMessage?: string;
+    }>
+  > {
+    return Promise.resolve(mockListLoopRunHistory(projectId, loopId));
+  }
+
+  override deriveDraftFromLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<LoopGraphDocument> {
+    return Promise.resolve(
+      mockDeriveDraftFromLoopInstance(projectId, loopId, instanceId),
+    );
   }
 
   override pauseLoopInstance(
@@ -488,6 +1021,14 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     instanceId: string,
   ): Promise<LoopGraphDocument> {
     return Promise.resolve(mockPauseLoopInstance(projectId, loopId, instanceId));
+  }
+
+  override cancelLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<LoopGraphDocument> {
+    return Promise.resolve(mockCancelLoopInstance(projectId, loopId, instanceId));
   }
 
   override resumeLoopInstance(
@@ -509,6 +1050,35 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     );
   }
 
+  override patchLoopDutyProgress(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      itemId: string;
+      status: import("../contracts/loop-graph.js").LoopDutyItemStatus;
+    },
+  ): Promise<LoopGraphDocument> {
+    return Promise.resolve(
+      mockPatchLoopDutyProgress(projectId, loopId, instanceId, input),
+    );
+  }
+
+  override mutateLoopDutyChecklist(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      mutate: import("../contracts/loop-graph.js").LoopDutyChecklistMutateOp;
+    },
+  ): Promise<LoopGraphDocument> {
+    return Promise.resolve(
+      mockMutateLoopDutyChecklist(projectId, loopId, instanceId, input),
+    );
+  }
+
   override getLoopInstanceEvents(
     projectId: string,
     loopId: string,
@@ -527,19 +1097,51 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     return Promise.resolve(mockAdvanceLoopInstance(projectId, loopId, instanceId));
   }
 
-  override sendLoopAuthoringTurn(
+  override async sendLoopAuthoringTurn(
     projectId: string,
     loopId: string,
     request: LoopAuthoringTurnRequest,
   ): Promise<LoopGraphDocument> {
-    return Promise.resolve(mockSendLoopAuthoringTurn(projectId, loopId, request));
+    // useProvider:true must not silently heuristic-pretend AI in the browser mock.
+    if (request.useProvider === true) {
+      throw new Error(
+        "Provider authoring is not available in the browser mock without a LocalApi ModelGateway / loopback complete. Refusing silent heuristic fallback. Use Electron LocalApi or omit useProvider for honest heuristics.",
+      );
+    }
+    return mockSendLoopAuthoringTurn(projectId, loopId, request);
+  }
+
+  override async setLoopExecutionLoopbackMode(
+    _mode: "off" | "local_tools",
+  ): Promise<{ mode: "off" | "local_tools"; live: false; label: string }> {
+    throw new Error(
+      "setLoopExecutionLoopbackMode requires Electron LocalApi host (loopback·local_tools).",
+    );
+  }
+
+  override async setLoopAuthoringLoopbackMode(
+    mode: "off" | "demo_edit",
+  ): Promise<{ mode: "off" | "demo_edit"; live: false }> {
+    // Browser mock has no LocalApi host — loopback injection is Electron-only.
+    if (mode === "off") return { mode: "off", live: false };
+    throw new Error(
+      "setLoopAuthoringLoopbackMode requires Electron LocalApi host (loopback·not live).",
+    );
   }
 
   override answerLoopGoalClarification(
     projectId: string,
     loopId: string,
     answers: LoopGoalClarificationAnswer[],
+    options?: import("../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<LoopGraphDocument> {
+    if (options?.useProvider === true) {
+      return Promise.reject(
+        new Error(
+          "Provider authoring is not available in the browser mock without a LocalApi ModelGateway / loopback complete. Refusing silent heuristic fallback. Use Electron LocalApi or omit useProvider for honest heuristics.",
+        ),
+      );
+    }
     return Promise.resolve(mockAnswerLoopGoalClarification(projectId, loopId, answers));
   }
 
@@ -573,6 +1175,10 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
 
   override undoLoopDraft(projectId: string, loopId: string): Promise<LoopGraphDocument> {
     return Promise.resolve(mockUndoLoopDraft(projectId, loopId));
+  }
+
+  override redoLoopDraft(projectId: string, loopId: string): Promise<LoopGraphDocument> {
+    return Promise.resolve(mockRedoLoopDraft(projectId, loopId));
   }
 
   override setLoopComposerMode(
@@ -610,7 +1216,9 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     sessionId: string,
     archived: boolean,
   ): Promise<ChatSessionHead | null> {
-    return Promise.resolve(mockSetChatSessionArchived(projectId, sessionId, archived));
+    const head = mockSetChatSessionArchived(projectId, sessionId, archived);
+    if (archived) mockPruneSessionWorkspacesForSession(projectId, sessionId);
+    return Promise.resolve(head);
   }
 
   override setChatSessionPinned(
@@ -658,11 +1266,15 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     const workspace = this.requireLoadedWorkspace(projectId);
     if (!workspace) return null;
     const forkId = forkMessageId.trim() || undefined;
-    let inherited = parent.contextDigest ?? null;
-    if (forkId) {
-      const slice = messagesThroughFork(parent.messages, forkId);
-      if (!slice) return null;
-      const update = await summarizeChatSessionContextForRecord(
+    const slice = messagesThroughFork(parent.messages, forkId);
+    if (!slice) return null;
+    const inherited =
+      deriveSessionContextDigest(slice) ?? parent.contextDigest ?? null;
+    const child = buildForkedChatSession(parent, inherited, forkId);
+    const saved = mockUpsertChatSession(projectId, child);
+    mockInheritSessionWorkspaceFork(projectId, parentSessionId, saved.head.id);
+    if (slice.length > 0) {
+      void summarizeChatSessionContextForRecord(
         projectId,
         { ...parent, messages: slice },
         {
@@ -670,11 +1282,23 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
           settingsService: this.settingsService,
           settings: workspace.settings,
         },
-      );
-      inherited = update?.digest ?? null;
+      ).then((update) => {
+        if (!update?.digest) return;
+        const current = mockGetChatSession(projectId, saved.head.id);
+        if (!current) return;
+        mockUpsertChatSession(projectId, {
+          ...current,
+          inheritedDigest: update.digest,
+          head: {
+            ...current.head,
+            ...(update.responsibility?.trim()
+              ? { responsibility: update.responsibility.trim() }
+              : {}),
+          },
+        });
+      });
     }
-    const child = buildForkedChatSession(parent, inherited, forkId);
-    return mockUpsertChatSession(projectId, child);
+    return saved;
   }
 
   override setChatSessionClassification(
@@ -682,16 +1306,87 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
     sessionId: string,
     classification: "topic" | "misc",
   ): Promise<ChatSessionHead | null> {
-    return Promise.resolve(mockSetChatSessionClassification(projectId, sessionId, classification));
+    const head = mockSetChatSessionClassification(projectId, sessionId, classification);
+    if (classification === "misc") mockPruneSessionWorkspacesForSession(projectId, sessionId);
+    return Promise.resolve(head);
   }
 
   override deleteChatSession(projectId: string, sessionId: string): Promise<boolean> {
-    return Promise.resolve(mockDeleteChatSession(projectId, sessionId));
+    const deleted = mockDeleteChatSession(projectId, sessionId);
+    if (deleted) mockPruneSessionWorkspacesForSession(projectId, sessionId);
+    return Promise.resolve(deleted);
   }
 
   override setLastActiveChatSession(projectId: string, sessionId: string): Promise<void> {
     mockSetLastActiveChatSession(projectId, sessionId);
     return Promise.resolve();
+  }
+
+  override getSessionWorkspacePrefs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return Promise.resolve(mockGetSessionWorkspacePrefs(projectId));
+  }
+
+  override setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<import("../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return Promise.resolve(mockSetSessionWorkspacePrefs(projectId, prefs));
+  }
+
+  override listSessionWorkspaceDocs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    return Promise.resolve(mockListSessionWorkspaceDocs(projectId));
+  }
+
+  override getSessionWorkspaceDoc(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return Promise.resolve(mockGetSessionWorkspaceDoc(projectId, graphId));
+  }
+
+  override mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: import("../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return Promise.resolve(mockMutateSessionWorkspace(projectId, graphId, mutation));
+  }
+
+  override mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return Promise.resolve(mockMergeSessionWorkspaceGraphs(projectId, fromGraphId, toGraphId));
+  }
+
+  override suggestSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlan> {
+    return Promise.resolve(mockSuggestSessionWorkspaces(projectId, graphId));
+  }
+
+  override applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: import("../contracts/session-workspace.js").SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return Promise.resolve(
+      mockApplySuggestedSessionWorkspaces(projectId, graphId, plan, acceptedIds),
+    );
+  }
+
+  override matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    return Promise.resolve(mockMatchChatSessionToWorkspace(projectId, sessionId));
   }
 
 }
@@ -790,6 +1485,18 @@ class InMemoryProjectOSWorkspaceStore extends ProjectOSWorkspaceStore {
     return cloneJson(parsed);
   }
 
+}
+
+function mockEmptyCatalogView(): {
+  document: { version: string; listings: [] };
+  source: "bundled";
+  fetchedAt: string;
+} {
+  return {
+    document: { version: "0.0.0", listings: [] },
+    source: "bundled",
+    fetchedAt: "2026-01-01T00:00:00.000Z",
+  };
 }
 
 function cloneWorkspace(

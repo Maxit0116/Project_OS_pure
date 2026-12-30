@@ -16,6 +16,17 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* Product Lab desktop rail: click-through shell; only the Lab panel receives hits. */
+.overlay-root-lab-rail {
+  cursor: default;
+  background: transparent;
+  pointer-events: none;
+}
+
+.overlay-root-lab-rail > :not([data-testid='lab-desktop-panel']) {
+  display: none !important;
+}
+
 /* Workbench Spatial Capture detail — stay inside GraphOverlayFrame (sticky squeeze). */
 .overlay-root-embedded {
   position: absolute;
@@ -1066,25 +1077,13 @@
 .overlay-resize-handle {
   position: absolute;
   z-index: 28;
-  width: 10px;
-  height: 10px;
-  margin: -5px 0 0 -5px;
-  border-radius: 2px;
-  border: 1.5px solid #fff;
-  background: var(--tech-accent, var(--color-accent));
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   pointer-events: auto;
   touch-action: none;
-}
-
-.overlay-resize-handle[data-handle='topLeft'],
-.overlay-resize-handle[data-handle='bottomRight'] {
-  cursor: nwse-resize;
-}
-
-.overlay-resize-handle[data-handle='topRight'],
-.overlay-resize-handle[data-handle='bottomLeft'] {
-  cursor: nesw-resize;
+  user-select: none;
 }
 
 .overlay-region-tools {

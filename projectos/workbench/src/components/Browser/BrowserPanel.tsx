@@ -27,7 +27,7 @@ export default function BrowserPanel() {
           <BrowserHtmlDocView />
         ) : isHome ? (
           <EmptyState
-            icon={<Globe size={16} strokeWidth={1.5} aria-hidden />}
+            icon={<Globe size={16} strokeWidth={1.75} aria-hidden />}
             title={ts('browser.emptyTitle')}
             description={ts('browser.emptyDesc')}
           />

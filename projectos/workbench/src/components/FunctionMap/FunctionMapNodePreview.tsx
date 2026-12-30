@@ -4,12 +4,16 @@ import { useWorkbenchStore } from '../../state/workbenchStore'
 import { codeNodeDisplayTitle, codeNodeFilePath, isCodeElementNode } from './codeNodeInteraction'
 import { nodePreviewBody } from './nodeCopy'
 import { useFunctionMap } from './FunctionMapContext'
+import { useLiveQuickCardStore } from './liveQuickCardStore'
+import { useMapNodeComposerStore } from '../../state/mapNodeComposerStore'
 import styles from './FunctionMap.module.css'
 
 export default function FunctionMapNodePreview() {
   const { hoverPreview, canDrillIntoNode, architecture, reportPreviewMetrics } = useFunctionMap()
   const previewRef = useRef<HTMLElement>(null)
   const locale = useWorkbenchStore((s) => s.locale)
+  const quickCardOpen = useLiveQuickCardStore((s) => s.openNodeId !== null)
+  const mapComposerOpen = useMapNodeComposerStore((s) => s.open)
   const { ts } = useI18n()
 
   const layerLabelById = useMemo(
@@ -34,7 +38,7 @@ export default function FunctionMapNodePreview() {
     return () => observer.disconnect()
   }, [hoverPreview, reportPreviewMetrics])
 
-  if (!hoverPreview) return null
+  if (!hoverPreview || quickCardOpen || mapComposerOpen) return null
 
   if (hoverPreview.kind === 'cluster') {
     const { cluster } = hoverPreview
@@ -77,7 +81,7 @@ export default function FunctionMapNodePreview() {
           {filePath}
         </div>
       )}
-      {!isCodeElement && locale === 'en' && node.nameEn && (
+      {!isCodeElement && locale === 'en' && node.nameEn && node.nameEn !== displayTitle && (
         <div className={styles.nodePreviewSubtitle}>{node.nameEn}</div>
       )}
       {previewText ? <p className={styles.nodePreviewSummary}>{previewText}</p> : null}

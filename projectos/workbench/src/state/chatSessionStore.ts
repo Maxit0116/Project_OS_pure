@@ -5,22 +5,33 @@ import type {
   SessionGraphPlacement,
 } from '@contracts/index'
 import {
+  composerPinFromLegacyMode,
   demoteChatSessionToMisc,
   emptyComposerDraft,
   extractSubtreeToNewGraph,
   mergeSessionGraphs,
+  normalizeChatSessionMode,
   orderSessionIdsForDeletion,
   placeChatSessionOnGraph,
+  preserveChatSessionContext,
   shouldDisposeEmptySessionRecord,
+  withSessionGraphHeadProjection,
 } from '@contracts/index'
 import { create } from 'zustand'
-import { resolveClientMode } from '../data/clientMode'
+import { isDesktopApp, resolveClientMode } from '../data/clientMode'
 import {
   createSampleChatSessionFixtures,
   sampleActiveSessionId,
   samplePinnedSessionId,
 } from '../fixtures/sampleChatSessions'
 import { getStoreMessage } from '../i18n/storeMessages'
+import {
+  getSampleSession,
+  hasSampleSessions,
+  isSampleSession,
+  isSessionGraphSampleActive,
+  sampleSessionHeads,
+} from './sampleSessionRegistry'
 import { applyRunEventsToState } from './handleRunEvent'
 import {
   buildChatSessionRecord,
@@ -29,9 +40,39 @@ import {
   hydrateChatSessionState,
 } from './chatSessionSync'
 import { reconcileStaleFlowStatus, useWorkbenchStore, type ChatMode } from './workbenchStore'
+import { selectPendingChangesDrawerVisible } from './pendingChangesDrawer'
+import {
+  earliestPendingConfirmation,
+  pendingConfirmInputFromRecord,
+  type PendingConfirmTarget,
+} from './sessionPendingConfirmation'
+import {
+  clearLeftPanelOverlaySnapshot,
+  graphTabVisibility,
+  syncLeftPanelWithOverlayTransition,
+} from './overlaySidebarFocus'
 
 const PERSIST_DEBOUNCE_MS = 500
 const TITLE_SUMMARIZE_DEBOUNCE_MS = 1500
+/** Sessions removed in this renderer turn — persist must not upsert them back. */
+const deletedSessionIds = new Set<string>()
+const persistInFlight = new Set<Promise<void>>()
+
+async function waitForPersistInFlight(): Promise<void> {
+  while (persistInFlight.size > 0) {
+    await Promise.all([...persistInFlight])
+  }
+}
+
+function cancelPendingPersistFor(sessionId: string): void {
+  if (scheduledPersistSessionId !== sessionId) return
+  if (persistTimer) {
+    clearTimeout(persistTimer)
+    persistTimer = null
+  }
+  scheduledPersistSessionId = null
+}
+
 /** Legacy keys — overlays must not auto-restore; clear on boot / project open. */
 const CANVAS_OVERLAY_KEY = 'projectos_canvas_overlay'
 const SESSION_GRAPH_OPEN_KEY = 'projectos_session_graph_open'
@@ -40,6 +81,7 @@ export type CanvasOverlay =
   | 'none'
   | 'session'
   | 'loop'
+  | 'browser'
   | 'spatial'
   | 'agent-flow'
   | 'github'
@@ -70,7 +112,45 @@ function clearPersistedCanvasOverlay(): void {
 clearPersistedCanvasOverlay()
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null
+/** Session id captured when the debounced persist was scheduled. */
+let scheduledPersistSessionId: string | null = null
 let titleSummarizeTimer: ReturnType<typeof setTimeout> | null = null
+/** Prevent concurrent forkSession races (slow summarize + switchSession). */
+let forkSessionInFlight = false
+/**
+ * True after conversation activity schedules a persist. Leave-flush without this
+ * flag must not bump lastUpdatedAt (keeps parallel working-set order stable).
+ */
+let activityDirty = false
+/**
+ * Bumped on intentional session navigation (switch / graph jump). A concurrent
+ * `createSession({ activate: true })` that started earlier must not steal Chat
+ * back to a fresh untitled empty shell after the jump has already landed.
+ */
+let sessionNavEpoch = 0
+/** Bumped only by `openSessionAtMessage` so rapid strip jumps supersede stale reveals. */
+let sessionJumpEpoch = 0
+/**
+ * Bumped when a session hydrate / Agent Flow jump starts, and when a workspace
+ * opens. In-flight `restoreRunFlow` calls with an older epoch must not write
+ * missing-run errors into the newly opened project.
+ */
+let runRestoreEpoch = 0
+
+function bumpSessionNavEpoch(): number {
+  sessionNavEpoch += 1
+  return sessionNavEpoch
+}
+
+function bumpRunRestoreEpoch(): number {
+  runRestoreEpoch += 1
+  return runRestoreEpoch
+}
+
+/** Drop in-flight session run restores (e.g. while opening another workspace). */
+export function invalidatePendingRunRestores(): void {
+  bumpRunRestoreEpoch()
+}
 
 /** Silent GC for empty shells — no toast; caller must ensure session is not active. */
 async function tryDeleteDisposableEmptySession(
@@ -128,9 +208,18 @@ interface ChatSessionStore {
   activeSessionId: string | null
   historyOpen: boolean
   canvasOverlay: CanvasOverlay
-  /** Derived: canvasOverlay === 'session' (kept for existing callers). */
+  /**
+   * Sessions center tab is current and no floating overlay covers it.
+   * Kept for existing callers; no longer `canvasOverlay === 'session'`.
+   */
   sessionGraphOpen: boolean
+  /**
+   * Organization center tab is current and no floating overlay covers it.
+   * The tab temporarily embeds the Loop graph.
+   */
   loopGraphOpen: boolean
+  /** Derived: canvasOverlay === 'browser'. Desktop-only surface. */
+  browserOverlayOpen: boolean
   spatialCaptureOpen: boolean
   agentFlowOpen: boolean
   githubGraphOpen: boolean
@@ -148,9 +237,33 @@ interface ChatSessionStore {
   /** Run id the user hid for this round. Auto-open skips that id until a new present. */
   agentFlowDismissedRunId: string | null
   inheritedDigest: SessionContextDigest | null
+  /** True until the workspace conversation is hydrated. Empty messages during this window are not a real empty chat. */
   loading: boolean
   /** One-shot: after switchSession, ChatPanel scrolls to this message id. */
   pendingRevealMessageId: string | null
+  /** Bumped on every openSessionAtMessage so same-id reveals still retrigger. */
+  pendingRevealNonce: number
+  /**
+   * `direct` = same-session smooth travel from current scroll (nav-rail style).
+   * `sweep` = cross-session: snap to nearer end, then smooth to the turn.
+   */
+  pendingRevealMotion: 'direct' | 'sweep'
+  /**
+   * One-shot: Session Graph 「等你确认」 lands on this ChatPanel gate
+   * (decision / intent / refinement / plan / diff drawer).
+   */
+  pendingRevealConfirmTarget: PendingConfirmTarget | null
+  /** Bumped with pendingRevealConfirmTarget so same-target jumps retrigger. */
+  pendingRevealConfirmNonce: number
+  /**
+   * One-shot: Session Graph places a freshly forked child relative to its parent
+   * (below vs aside) once layout is ready.
+   */
+  pendingSessionForkPlacement: {
+    parentSessionId: string
+    childSessionId: string
+    placement: { forkLayout: 'below' | 'aside'; forkAnchorOffsetY?: number }
+  } | null
 
   loadForWorkspace: () => Promise<void>
   clear: () => void
@@ -161,6 +274,8 @@ interface ChatSessionStore {
   toggleSessionGraph: () => void
   setLoopGraphOpen: (open: boolean) => void
   toggleLoopGraph: () => void
+  setBrowserOverlayOpen: (open: boolean) => void
+  toggleBrowserOverlay: () => void
   setSpatialCaptureOpen: (open: boolean) => void
   toggleSpatialCapture: () => void
   setAgentFlowOpen: (open: boolean) => void
@@ -188,7 +303,14 @@ interface ChatSessionStore {
   closeAgentFlow: () => void
   /** Open a session and optionally scroll to a message after load. */
   openSessionAtMessage: (sessionId: string, messageId?: string | null) => Promise<void>
+  /**
+   * Open AI Chat on `sessionId` and focus the earliest pending user confirmation.
+   * Returns false when there is no real pending gate (no empty jump).
+   */
+  openSessionAtPendingConfirmation: (sessionId: string) => Promise<boolean>
   clearPendingRevealMessage: () => void
+  clearPendingRevealConfirmTarget: () => void
+  clearPendingSessionForkPlacement: () => void
   switchSession: (sessionId: string) => Promise<void>
   createSession: (options?: {
     seedWelcome?: boolean
@@ -200,13 +322,26 @@ interface ChatSessionStore {
   }) => Promise<string>
   persistActiveSession: () => Promise<void>
   schedulePersist: () => void
+  /**
+   * Immediately project workbench messages/status onto the active head so
+   * Session Graph strip + running state update before debounced persist lands.
+   */
+  syncActiveHeadFromWorkbench: () => void
   scheduleTitleSummarize: (sessionId?: string) => void
   summarizeSessionTitle: (sessionId: string) => Promise<void>
   setPinned: (sessionId: string, pinned: boolean) => Promise<void>
   setArchived: (sessionId: string, archived: boolean) => Promise<void>
   renameSession: (sessionId: string, title: string) => Promise<void>
   deleteSession: (sessionId: string) => Promise<boolean>
-  forkSession: (parentSessionId: string, forkMessageId?: string) => Promise<string | null>
+  setSessionForkRelation: (
+    sessionId: string,
+    relation: { forkLayout: 'below' | 'aside'; forkMessageId?: string; forkAnchorOffsetY?: number },
+  ) => Promise<void>
+  forkSession: (
+    parentSessionId: string,
+    forkMessageId?: string,
+    layout?: { forkLayout?: 'below' | 'aside'; forkAnchorOffsetY?: number },
+  ) => Promise<string | null>
   setSessionClassification: (
     sessionId: string,
     classification: 'topic' | 'misc',
@@ -227,24 +362,80 @@ interface ChatSessionStore {
   resetForDemo: () => Promise<void>
 }
 
-async function restoreRunFlow(activeRunId: string): Promise<void> {
+function runRestoreStillCurrent(runId: string, epoch: number): boolean {
+  return (
+    epoch === runRestoreEpoch &&
+    useWorkbenchStore.getState().activeRunId === runId
+  )
+}
+
+function markAssociatedRunMissing(runId: string, epoch: number): void {
+  // GC-6.6: missing durable run must look like an honest error — not the idle
+  // empty "success" page that previously masqueraded as a jump.
+  if (!runRestoreStillCurrent(runId, epoch)) return
+  useWorkbenchStore.setState({
+    activeRunId: runId,
+    flowStatus: 'error',
+    flowSteps: [],
+    flowActions: [],
+    flowCorrections: [],
+    flowTransientTraces: [],
+    flowDelegationEvents: [],
+    refineLoading: false,
+    runDisposable: null,
+    error: `Agent run '${runId}' was not found`,
+  })
+}
+
+/**
+ * Session snapshots keep `activeRunId` after the durable run is gone (deleted,
+ * never registered, or left behind when switching projects). Opening another
+ * repo must heal that pointer quietly — a modal is only for an explicit jump.
+ */
+function clearStaleAssociatedRun(runId: string, epoch: number): void {
+  if (!runRestoreStillCurrent(runId, epoch)) return
+  const currentError = useWorkbenchStore.getState().error
+  useWorkbenchStore.setState({
+    activeRunId: null,
+    flowStatus: 'idle',
+    flowSteps: [],
+    flowActions: [],
+    flowCorrections: [],
+    flowTransientTraces: [],
+    flowDelegationEvents: [],
+    refineLoading: false,
+    runDisposable: null,
+    error:
+      typeof currentError === 'string' && currentError.includes(runId)
+        ? null
+        : currentError,
+  })
+  // Drop the dangling pointer so the next open of this project stays clean.
+  useChatSessionStore.getState().schedulePersist()
+}
+
+type RestoreRunMissingBehavior = 'error' | 'clear'
+
+async function restoreRunFlow(
+  activeRunId: string,
+  options?: { onMissing?: RestoreRunMissingBehavior; epoch?: number },
+): Promise<void> {
+  const onMissing = options?.onMissing ?? 'error'
+  const epoch = options?.epoch ?? runRestoreEpoch
   const { client } = useWorkbenchStore.getState()
   if (!client) return
   let rootRunId = activeRunId
   try {
     const run = await client.getAgentRun(activeRunId)
+    if (!runRestoreStillCurrent(activeRunId, epoch)) return
     rootRunId = run.rootRunId ?? run.runId
   } catch (error) {
     const code = typeof error === 'object' && error !== null && 'code' in error
       ? (error as { code?: string }).code
       : null
     if (code === 'run_not_found') {
-      useWorkbenchStore.setState({
-        activeRunId: null,
-        flowStatus: 'idle',
-        refineLoading: false,
-        runDisposable: null,
-      })
+      if (onMissing === 'clear') clearStaleAssociatedRun(activeRunId, epoch)
+      else markAssociatedRunMissing(activeRunId, epoch)
       return
     }
     console.error('[chatSessionStore] failed to resolve run before restore', error)
@@ -252,9 +443,13 @@ async function restoreRunFlow(activeRunId: string): Promise<void> {
   }
 
   // The run's questions live on the server; the screen was just cleared of the previous conversation's.
-  void useWorkbenchStore.getState().loadRunDecisions(rootRunId)
+  void useWorkbenchStore.getState().loadRunDecisions(rootRunId).then(() => {
+    if (!runRestoreStillCurrent(activeRunId, epoch)) return
+    void useWorkbenchStore.getState().loadRestoredPendingDecisions(rootRunId)
+  })
   try {
     const events = await client.getAgentRunEvents(activeRunId)
+    if (!runRestoreStillCurrent(activeRunId, epoch)) return
     if (events.length > 0) {
       useWorkbenchStore.setState((state) => ({
         ...state,
@@ -265,9 +460,12 @@ async function restoreRunFlow(activeRunId: string): Promise<void> {
     // Replaying the events leaves a run "running" from its start event on, and the saved status can be
     // stale too. The run on disk says where it actually ended: a finished run must not reopen with a Stop button.
     const current = useWorkbenchStore.getState()
-    if (current.activeRunId === activeRunId) {
+    if (current.activeRunId === activeRunId && epoch === runRestoreEpoch) {
       const reconciled = await reconcileStaleFlowStatus(client, activeRunId, current.flowStatus)
-      if (reconciled !== current.flowStatus && useWorkbenchStore.getState().activeRunId === activeRunId) {
+      if (
+        reconciled !== current.flowStatus &&
+        runRestoreStillCurrent(activeRunId, epoch)
+      ) {
         useWorkbenchStore.setState({ flowStatus: reconciled })
       }
     }
@@ -276,12 +474,8 @@ async function restoreRunFlow(activeRunId: string): Promise<void> {
       ? (error as { code?: string }).code
       : null
     if (code === 'run_not_found') {
-      useWorkbenchStore.setState({
-        activeRunId: null,
-        flowStatus: 'idle',
-        refineLoading: false,
-        runDisposable: null,
-      })
+      if (onMissing === 'clear') clearStaleAssociatedRun(activeRunId, epoch)
+      else markAssociatedRunMissing(activeRunId, epoch)
       return
     }
     console.error('[chatSessionStore] failed to restore run flow', error)
@@ -290,13 +484,20 @@ async function restoreRunFlow(activeRunId: string): Promise<void> {
 
 function applySessionToWorkbench(record: ChatSessionRecord): void {
   const hydrated = hydrateChatSessionState(record)
+  const restoreEpoch = bumpRunRestoreEpoch()
   useChatSessionStore.setState({
     inheritedDigest: record.inheritedDigest ?? null,
   })
+  const normalizedMode = normalizeChatSessionMode(hydrated.chatMode)
   useWorkbenchStore.setState({
     messages: hydrated.messages,
     composerDraft: hydrated.composerDraft,
-    chatMode: hydrated.chatMode,
+    chatMode: normalizedMode,
+    composerPin: composerPinFromLegacyMode(hydrated.chatMode),
+    askSubMode:
+      hydrated.chatMode === 'deeptalk' || normalizedMode === 'deeptalk'
+        ? 'first_principles'
+        : 'chat',
     pendingRefinement: hydrated.pendingRefinement,
     refinementConfirmed: hydrated.refinementConfirmed,
     pendingPlan: hydrated.pendingPlan,
@@ -337,20 +538,27 @@ function applySessionToWorkbench(record: ChatSessionRecord): void {
     decisionRootRunId: null,
     focusedDecisionId: null,
     decisionResolvingIds: [],
+    restoredPendingDecisionIds: [],
+    delegateLiveWaitSnapshot: null,
+    // A previous project's missing-run modal must not survive into this hydrate.
+    error: null,
   })
   // Restore run evidence into the store, but do not open the Agent Flow overlay.
   // Project open / session hydrate must land on Function Map (C4); overlays open
   // only via explicit user action or a newly started in-session run.
   if (hydrated.activeRunId) {
-    void restoreRunFlow(hydrated.activeRunId)
+    // Dangling session pointers are healed quietly; DutyCard jumps still error.
+    void restoreRunFlow(hydrated.activeRunId, {
+      onMissing: 'clear',
+      epoch: restoreEpoch,
+    })
   }
 }
 
 function overlayState(overlay: CanvasOverlay) {
   return {
     canvasOverlay: overlay,
-    sessionGraphOpen: overlay === 'session',
-    loopGraphOpen: overlay === 'loop',
+    browserOverlayOpen: overlay === 'browser',
     spatialCaptureOpen: overlay === 'spatial',
     agentFlowOpen: overlay === 'agent-flow',
     githubGraphOpen: overlay === 'github',
@@ -374,13 +582,36 @@ function closeSettingsUnlessOverlay(overlay: CanvasOverlay) {
   useWorkbenchStore.setState({ settingsOpen: false, settingsFocusView: null })
 }
 
+function leftPanelApiForOverlayFocus() {
+  return {
+    getLeftPanelOpen: () => useWorkbenchStore.getState().leftPanelOpen,
+    setLeftPanelOpen: (open: boolean) => {
+      const wb = useWorkbenchStore.getState()
+      if (wb.leftPanelOpen === open) return
+      // Bypass setLeftPanelOpen so programmatic collapse/restore does not
+      // rewrite the overlay sidebar snapshot as a user override.
+      useWorkbenchStore.setState({ leftPanelOpen: open })
+      if (open && typeof window !== 'undefined') {
+        useWorkbenchStore.getState().reclampPanelLayout()
+      }
+    },
+  }
+}
+
 function setCanvasOverlayState(
   set: (partial: ReturnType<typeof overlayState> | Record<string, unknown>) => void,
   overlay: CanvasOverlay,
   extra?: Record<string, unknown>,
 ) {
+  // Action methods only — store is already created when this runs.
+  const previous = useChatSessionStore.getState().canvasOverlay
   set(extra ? { ...overlayState(overlay), ...extra } : overlayState(overlay))
   closeSettingsUnlessOverlay(overlay)
+  syncLeftPanelWithOverlayTransition(previous, overlay, leftPanelApiForOverlayFocus())
+  // Organization / Sessions stay mounted in the center tab and hide while a
+  // floating overlay (including Browser) covers them.
+  const centerTab = useWorkbenchStore.getState().centerTab
+  set(graphTabVisibility(centerTab, overlay))
 }
 
 export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
@@ -389,6 +620,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   activeSessionId: null,
   historyOpen: false,
   ...overlayState('none'),
+  sessionGraphOpen: false,
+  loopGraphOpen: false,
   githubGraphRefreshNonce: 0,
   githubGraphFocusBranch: null,
   githubGraphFocusPrNumber: null,
@@ -396,36 +629,170 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   inheritedDigest: null,
   loading: false,
   pendingRevealMessageId: null,
+  pendingRevealNonce: 0,
+  pendingRevealMotion: 'direct' as const,
+  pendingRevealConfirmTarget: null,
+  pendingRevealConfirmNonce: 0,
+  pendingSessionForkPlacement: null,
 
   clear: () => {
     if (persistTimer) {
       clearTimeout(persistTimer)
       persistTimer = null
     }
+    scheduledPersistSessionId = null
     if (titleSummarizeTimer) {
       clearTimeout(titleSummarizeTimer)
       titleSummarizeTimer = null
     }
+    deletedSessionIds.clear()
     clearPersistedCanvasOverlay()
+    // Project wipe — drop sidebar snapshot; do not resurrect the prior rail.
+    clearLeftPanelOverlaySnapshot()
     setCanvasOverlayState(set, 'none', {
       heads: [],
       pinnedIds: [],
       activeSessionId: null,
       historyOpen: false,
       inheritedDigest: null,
-      loading: false,
+      // Workspace open always hydrates next. Keep Chat from treating the gap as an empty session.
+      loading: true,
       pendingRevealMessageId: null,
+      pendingRevealNonce: 0,
+      pendingRevealMotion: 'direct',
+      pendingRevealConfirmTarget: null,
+      pendingRevealConfirmNonce: 0,
+      pendingSessionForkPlacement: null,
     })
   },
 
-  clearPendingRevealMessage: () => set({ pendingRevealMessageId: null }),
+  clearPendingRevealMessage: () =>
+    set({ pendingRevealMessageId: null, pendingRevealMotion: 'direct' }),
+
+  clearPendingRevealConfirmTarget: () => set({ pendingRevealConfirmTarget: null }),
+
+  clearPendingSessionForkPlacement: () => set({ pendingSessionForkPlacement: null }),
 
   openSessionAtMessage: async (sessionId, messageId) => {
-    set({
-      pendingRevealMessageId: messageId?.trim() ? messageId.trim() : null,
-    })
+    const trimmed = messageId?.trim() ? messageId.trim() : null
+    const sameSession = get().activeSessionId === sessionId
+    // Same session: stay on this session — only scroll (Conversation Nav style).
+    // Cross session: switch once to the target, then sweep to the turn.
+    // Never create an intermediate untitled session on the way.
+    const motion = trimmed && !sameSession ? 'sweep' : 'direct'
+    const jumpEpoch = ++sessionJumpEpoch
+    // Beat a concurrent blank-canvas createSession even when same-session
+    // switchSession early-returns without bumping nav.
+    bumpSessionNavEpoch()
+    // Set before switch so ChatPanel suppresses auto-scroll-to-bottom while loading.
+    set((state) => ({
+      pendingRevealMessageId: trimmed,
+      pendingRevealNonce: state.pendingRevealNonce + 1,
+      pendingRevealMotion: motion,
+      pendingRevealConfirmTarget: null,
+    }))
     useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
     await get().switchSession(sessionId)
+    // A newer strip jump superseded this one — do not re-arm a stale reveal.
+    if (jumpEpoch !== sessionJumpEpoch) return
+    // Bump again after the target transcript is applied so ChatPanel re-runs
+    // reveal against the loaded messages (cross-session jumps).
+    if (trimmed) {
+      set((state) => ({
+        pendingRevealMessageId: trimmed,
+        pendingRevealNonce: state.pendingRevealNonce + 1,
+        pendingRevealMotion: motion,
+      }))
+    }
+  },
+
+  openSessionAtPendingConfirmation: async (sessionId) => {
+    const { client, project } = useWorkbenchStore.getState()
+    if (!client || !project) return false
+
+    const sameSession = get().activeSessionId === sessionId
+    let target: PendingConfirmTarget | null = null
+
+    if (sameSession) {
+      const wb = useWorkbenchStore.getState()
+      target = earliestPendingConfirmation({
+        pendingIntent: wb.pendingIntent,
+        pendingRefinement: wb.pendingRefinement,
+        refinementConfirmed: wb.refinementConfirmed,
+        pendingPlan: wb.pendingPlan,
+        planConfirmed: wb.planConfirmed,
+        flowStatus: wb.flowStatus,
+        runDecisions: wb.runDecisions,
+        diffReviewPending: selectPendingChangesDrawerVisible(wb),
+      })
+      if (!target && wb.activeRunId) {
+        await wb.loadRunDecisions(wb.activeRunId)
+        const refreshed = useWorkbenchStore.getState()
+        target = earliestPendingConfirmation({
+          pendingIntent: refreshed.pendingIntent,
+          pendingRefinement: refreshed.pendingRefinement,
+          refinementConfirmed: refreshed.refinementConfirmed,
+          pendingPlan: refreshed.pendingPlan,
+          planConfirmed: refreshed.planConfirmed,
+          flowStatus: refreshed.flowStatus,
+          runDecisions: refreshed.runDecisions,
+          diffReviewPending: selectPendingChangesDrawerVisible(refreshed),
+        })
+      }
+    } else {
+      const record = await client.getChatSession(project.projectId, sessionId)
+      if (!record) return false
+      const rootRunId = record.snapshot?.activeRunId ?? null
+      const decisions = rootRunId
+        ? await client.listRunDecisions(project.projectId, rootRunId).catch(() => [])
+        : []
+      target = earliestPendingConfirmation(
+        pendingConfirmInputFromRecord(record, decisions),
+      )
+      if (!target) return false
+    }
+
+    if (!target) return false
+
+    // Hydrate the session first, then re-check live ChatPanel gates before
+    // opening the sidebar or committing a reveal target. Peek alone can be
+    // stale relative to hydrate (flag-only snapshots, cleared intents).
+    await get().switchSession(sessionId)
+
+    const wb = useWorkbenchStore.getState()
+    if (wb.activeRunId) {
+      await wb.loadRunDecisions(wb.activeRunId)
+    }
+    const live = useWorkbenchStore.getState()
+    const liveTarget = earliestPendingConfirmation({
+      pendingIntent: live.pendingIntent,
+      pendingRefinement: live.pendingRefinement,
+      refinementConfirmed: live.refinementConfirmed,
+      pendingPlan: live.pendingPlan,
+      planConfirmed: live.planConfirmed,
+      flowStatus: live.flowStatus,
+      runDecisions: live.runDecisions,
+      diffReviewPending: selectPendingChangesDrawerVisible(live),
+    })
+
+    if (!liveTarget) {
+      set({ pendingRevealConfirmTarget: null })
+      return false
+    }
+
+    if (liveTarget.kind === 'decision') {
+      useWorkbenchStore.setState({ focusedDecisionId: liveTarget.id })
+    }
+
+    // Suppress message reveal so confirm focus wins; open chat with a real card.
+    set((state) => ({
+      pendingRevealMessageId: null,
+      pendingRevealMotion: 'direct',
+      pendingRevealConfirmTarget: liveTarget,
+      pendingRevealConfirmNonce: state.pendingRevealConfirmNonce + 1,
+    }))
+    useWorkbenchStore.setState({ rightPanelTab: 'chat', rightPanelOpen: true })
+    return true
   },
 
   setHistoryOpen: (open) => set({ historyOpen: open }),
@@ -433,23 +800,68 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   toggleHistory: () => set((state) => ({ historyOpen: !state.historyOpen })),
 
   setCanvasOverlay: (overlay) => {
+    // Legacy overlay ids now land on center tabs. Do not open a floating card.
+    if (overlay === 'session') {
+      useWorkbenchStore.getState().setCenterTab('sessions')
+      return
+    }
+    if (overlay === 'loop') {
+      useWorkbenchStore.getState().setCenterTab('organization')
+      return
+    }
     setCanvasOverlayState(set, overlay)
   },
 
   setSessionGraphOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'session' : 'none')
+    const wb = useWorkbenchStore.getState()
+    if (open) {
+      wb.setCenterTab('sessions')
+      return
+    }
+    if (wb.centerTab === 'sessions') {
+      wb.setCenterTab('function-map')
+      return
+    }
+    set({ sessionGraphOpen: false })
   },
 
   toggleSessionGraph: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'session' ? 'none' : 'session')
+    const wb = useWorkbenchStore.getState()
+    const showing = wb.centerTab === 'sessions' && get().canvasOverlay === 'none'
+    wb.setCenterTab(showing ? 'function-map' : 'sessions')
   },
 
   setLoopGraphOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'loop' : 'none')
+    const wb = useWorkbenchStore.getState()
+    if (open) {
+      wb.setCenterTab('organization')
+      return
+    }
+    if (wb.centerTab === 'organization') {
+      wb.setCenterTab('function-map')
+      return
+    }
+    set({ loopGraphOpen: false })
   },
 
   toggleLoopGraph: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'loop' ? 'none' : 'loop')
+    const wb = useWorkbenchStore.getState()
+    const showing = wb.centerTab === 'organization' && get().canvasOverlay === 'none'
+    wb.setCenterTab(showing ? 'function-map' : 'organization')
+  },
+
+  setBrowserOverlayOpen: (open) => {
+    if (open) {
+      if (!isDesktopApp()) return
+      setCanvasOverlayState(set, 'browser')
+      return
+    }
+    if (get().canvasOverlay === 'browser') setCanvasOverlayState(set, 'none')
+  },
+
+  toggleBrowserOverlay: () => {
+    if (!isDesktopApp()) return
+    setCanvasOverlayState(set, get().canvasOverlay === 'browser' ? 'none' : 'browser')
   },
 
   setGithubGraphOpen: (open) => {
@@ -555,6 +967,13 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     if (runId && dismissed === runId) return
     if (!runId && dismissed === AGENT_FLOW_DISMISS_IDLE) return
     setCanvasOverlayState(set, 'agent-flow')
+    // GC-6.6: opening the associated Agent Run must bind that run into the
+    // Agent Flow surface — overlay-only open leaves the idle empty page.
+    if (runId) {
+      const epoch = bumpRunRestoreEpoch()
+      useWorkbenchStore.setState({ activeRunId: runId })
+      void restoreRunFlow(runId, { onMissing: 'error', epoch })
+    }
   },
 
   closeAgentFlow: () => {
@@ -571,10 +990,16 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 
   loadForWorkspace: async () => {
     const { client, project, locale } = useWorkbenchStore.getState()
-    if (!client || !project) return
+    if (!client || !project) {
+      set({ loading: false })
+      return
+    }
 
+    // Drop any restore still finishing for the previous workspace/session.
+    bumpRunRestoreEpoch()
     // Project open always lands on C4; overlays only after explicit user/run open.
     clearPersistedCanvasOverlay()
+    clearLeftPanelOverlaySnapshot()
     setCanvasOverlayState(set, 'none', { loading: true })
     try {
       let index = await client.getChatSessionIndex(project.projectId)
@@ -601,7 +1026,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
             title: '',
             createdAt: new Date().toISOString(),
             lastUpdatedAt: new Date().toISOString(),
-            chatMode: 'ask',
+            chatMode: 'change',
             isArchived: false,
             status: 'idle',
             classification: 'misc',
@@ -622,7 +1047,10 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
           : heads[0]?.id ?? null
 
       // Scope B: clear leftover empty shells (and expired deferred ones) before hydrate.
-      await pruneDisposableEmptySessionsViaClient(activeId)
+      // Do not keep a disposable empty lastActive — that scratch chat is what
+      // resurfaces the specialist CTA after reopen, and prune used to skip it.
+      await pruneDisposableEmptySessionsViaClient(null)
+      deletedSessionIds.clear()
       index = await client.getChatSessionIndex(project.projectId)
       heads = index.heads
       if (activeId && !heads.some((head) => head.id === activeId)) {
@@ -640,7 +1068,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
             title: '',
             createdAt: new Date().toISOString(),
             lastUpdatedAt: new Date().toISOString(),
-            chatMode: 'ask',
+            chatMode: 'change',
             isArchived: false,
             status: 'idle',
             classification: 'misc',
@@ -659,8 +1087,10 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
         heads,
         pinnedIds: index.pinnedIds,
         activeSessionId: activeId,
-        loading: false,
       })
+
+      const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+      await useSessionWorkspaceStore.getState().loadForProject()
 
       if (activeId) {
         const record = await client.getChatSession(project.projectId, activeId)
@@ -669,7 +1099,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 
       // Hard guarantee: opening a project never leaves a center overlay up.
       clearPersistedCanvasOverlay()
-      setCanvasOverlayState(set, 'none')
+      setCanvasOverlayState(set, 'none', { loading: false })
     } catch (error) {
       console.error('[chatSessionStore] failed to load sessions', error)
       clearPersistedCanvasOverlay()
@@ -679,27 +1109,104 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
 
   persistActiveSession: async () => {
     const { client, project } = useWorkbenchStore.getState()
-    const { activeSessionId, heads } = get()
+    const { activeSessionId, heads, loading } = get()
+    if (loading) return
     if (!client || !project || !activeSessionId) return
+    // DEV sample sessions live only in memory — never write them to the project.
+    // Session Graph sample is the exception: persist into the in-memory sandbox client.
+    // Do not persist the previously open project session into that sandbox.
+    if (isSessionGraphSampleActive()) {
+      if (!isSampleSession(activeSessionId)) return
+    } else if (isSampleSession(activeSessionId)) {
+      return
+    }
+    if (deletedSessionIds.has(activeSessionId)) return
 
+    // Capture id + workbench snapshot synchronously. After the first await the
+    // user may have forked/switched; never write activeSessionId back from a
+    // stale persist (that sent post-fork chat to the parent node).
+    const sessionId = activeSessionId
     const workbench = useWorkbenchStore.getState()
-    const existingHead = heads.find((head) => head.id === activeSessionId)
-    const record = buildChatSessionRecord(workbench, activeSessionId, existingHead)
-    await client.upsertChatSession(project.projectId, record)
-    await client.setLastActiveChatSession(project.projectId, activeSessionId)
+    const existingHead = heads.find((head) => head.id === sessionId)
+    const touchActivity = activityDirty || !existingHead
+    activityDirty = false
+    const record = buildChatSessionRecord(workbench, sessionId, existingHead, {
+      touchActivity,
+    })
+    const projectId = project.projectId
+    const run = (async () => {
+      if (deletedSessionIds.has(sessionId)) return
+      await client.upsertChatSession(projectId, record)
+      if (deletedSessionIds.has(sessionId)) {
+        await client.deleteChatSession(projectId, sessionId)
+        return
+      }
 
-    const index = await client.getChatSessionIndex(project.projectId)
+      if (get().activeSessionId === sessionId) {
+        await client.setLastActiveChatSession(projectId, sessionId)
+      }
+
+      const index = await client.getChatSessionIndex(projectId)
+      set({
+        heads: index.heads,
+        pinnedIds: index.pinnedIds,
+      })
+    })()
+    persistInFlight.add(run)
+    try {
+      await run
+    } finally {
+      persistInFlight.delete(run)
+    }
+  },
+
+  syncActiveHeadFromWorkbench: () => {
+    const { activeSessionId, heads, inheritedDigest } = get()
+    if (!activeSessionId) return
+    const existingHead = heads.find((head) => head.id === activeSessionId)
+    if (!existingHead) return
+    const workbench = useWorkbenchStore.getState()
+    // Optimistic head projection always floats the session for the working set.
+    const draft = buildChatSessionRecord(workbench, activeSessionId, existingHead, {
+      touchActivity: true,
+    })
+    const existingRecord: ChatSessionRecord = {
+      version: '0.2.0',
+      head: existingHead,
+      messages: [],
+      ...(inheritedDigest ? { inheritedDigest } : {}),
+    }
+    const merged = preserveChatSessionContext(existingRecord, {
+      ...draft,
+      ...(inheritedDigest ? { inheritedDigest } : {}),
+    })
+    const projected = withSessionGraphHeadProjection(merged)
     set({
-      heads: index.heads,
-      pinnedIds: index.pinnedIds,
-      activeSessionId,
+      heads: heads.map((head) =>
+        head.id === activeSessionId ? projected.head : head,
+      ),
     })
   },
 
   schedulePersist: () => {
+    if (get().loading) return
+    const sessionId = get().activeSessionId
+    if (!sessionId) return
+    if (deletedSessionIds.has(sessionId)) return
+    activityDirty = true
+    // Optimistic Session Graph update before the debounced disk write.
+    get().syncActiveHeadFromWorkbench()
     if (persistTimer) clearTimeout(persistTimer)
+    scheduledPersistSessionId = sessionId
     persistTimer = setTimeout(() => {
       persistTimer = null
+      const targetId = scheduledPersistSessionId
+      scheduledPersistSessionId = null
+      // If the user forked/switched before the debounce fired, the leave path
+      // already flushed the old session — do not write this workbench under a
+      // different active id (that was sending child chat onto the parent card).
+      if (!targetId || get().activeSessionId !== targetId) return
+      if (deletedSessionIds.has(targetId)) return
       void get().persistActiveSession()
     }, PERSIST_DEBOUNCE_MS)
   },
@@ -720,6 +1227,15 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     if (!client || !project) return
 
     try {
+      // Skip until a user turn exists — summarizing an empty fork was demoting
+      // it to misc and removing the new node from the Session Graph.
+      const existing = await client.getChatSession(project.projectId, sessionId)
+      if (!existing) return
+      const hasUser = existing.messages.some(
+        (message) => message.role === 'user' && message.content.trim().length > 0,
+      )
+      if (!hasUser) return
+
       const updatedHead = await client.summarizeChatSessionTitle(project.projectId, sessionId)
       if (!updatedHead) return
 
@@ -739,27 +1255,39 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       return
     }
 
+    bumpSessionNavEpoch()
+
+    // Drop queued debounced persist so it cannot run mid-switch against a
+    // mixed activeSessionId / workbench pairing.
+    if (persistTimer) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
+    scheduledPersistSessionId = null
+
     const leavingId = get().activeSessionId
     await get().persistActiveSession()
 
     const { client, project } = useWorkbenchStore.getState()
     if (!client || !project) return
 
-    const record = await client.getChatSession(project.projectId, sessionId)
+    const sampleRecord = getSampleSession(sessionId)
+    const record = sampleRecord ?? (await client.getChatSession(project.projectId, sessionId))
     if (!record) return
 
+    // Flip active id before hydrating workbench so concurrent
+    // schedulePersist / sendPrompt never target the parent with child state.
+    set({ activeSessionId: sessionId, historyOpen: false })
     applySessionToWorkbench(record)
-    await client.setLastActiveChatSession(project.projectId, sessionId)
+    if (!sampleRecord) await client.setLastActiveChatSession(project.projectId, sessionId)
 
     let index = await client.getChatSessionIndex(project.projectId)
     set({
-      activeSessionId: sessionId,
       heads: index.heads,
       pinnedIds: index.pinnedIds,
-      historyOpen: false,
     })
 
-    if (leavingId && leavingId !== sessionId) {
+    if (leavingId && leavingId !== sessionId && !isSampleSession(leavingId)) {
       const deleted = await tryDeleteDisposableEmptySession(
         leavingId,
         index.heads,
@@ -780,6 +1308,14 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
       activate = true,
       title = '',
     } = options
+
+    if (persistTimer) {
+      clearTimeout(persistTimer)
+      persistTimer = null
+    }
+    scheduledPersistSessionId = null
+
+    const navEpochAtStart = sessionNavEpoch
     const leavingId = get().activeSessionId
     await get().persistActiveSession()
 
@@ -808,14 +1344,34 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     await client.upsertChatSession(project.projectId, record)
 
     let index = await client.getChatSessionIndex(project.projectId)
-    set({
-      heads: index.heads,
-      pinnedIds: index.pinnedIds,
-      activeSessionId: activate ? sessionId : get().activeSessionId,
-      historyOpen: false,
-    })
+    // Graph strip jump (or another switch) landed while we were creating —
+    // keep Chat on the navigated session; dispose this never-shown empty shell.
+    if (activate && navEpochAtStart !== sessionNavEpoch) {
+      set({
+        heads: index.heads,
+        pinnedIds: index.pinnedIds,
+        historyOpen: false,
+      })
+      const deleted = await tryDeleteDisposableEmptySession(
+        sessionId,
+        index.heads,
+        index.pinnedIds,
+      )
+      if (deleted) {
+        index = await client.getChatSessionIndex(project.projectId)
+        set({ heads: index.heads, pinnedIds: index.pinnedIds })
+      }
+      return sessionId
+    }
 
     if (activate) {
+      // Activate before hydrate — same race window as switchSession.
+      set({
+        heads: index.heads,
+        pinnedIds: index.pinnedIds,
+        activeSessionId: sessionId,
+        historyOpen: false,
+      })
       applySessionToWorkbench(record)
       await client.setLastActiveChatSession(project.projectId, sessionId)
 
@@ -830,6 +1386,12 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
           set({ heads: index.heads, pinnedIds: index.pinnedIds })
         }
       }
+    } else {
+      set({
+        heads: index.heads,
+        pinnedIds: index.pinnedIds,
+        historyOpen: false,
+      })
     }
 
     return sessionId
@@ -873,13 +1435,23 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     const { client, project, locale, pushToast } = useWorkbenchStore.getState()
     if (!client || !project) return false
 
+    // Drop a queued write for this id, then wait out an in-flight upsert so
+    // persist cannot recreate the session after the graph delete returns.
+    cancelPendingPersistFor(sessionId)
+    deletedSessionIds.add(sessionId)
+    await waitForPersistInFlight()
+
     const deleted = await client.deleteChatSession(project.projectId, sessionId)
     if (!deleted) {
-      pushToast({
-        type: 'warning',
-        message: getStoreMessage(locale, 'chat.sessionGraph.deleteBlocked'),
-      })
-      return false
+      const stillThere = await client.getChatSession(project.projectId, sessionId)
+      if (stillThere) {
+        deletedSessionIds.delete(sessionId)
+        pushToast({
+          type: 'warning',
+          message: getStoreMessage(locale, 'chat.sessionGraph.deleteBlocked'),
+        })
+        return false
+      }
     }
 
     const wasActive = get().activeSessionId === sessionId
@@ -892,6 +1464,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
         set({ activeSessionId: nextId })
         const record = await client.getChatSession(project.projectId, nextId)
         if (record) applySessionToWorkbench(record)
+        await client.setLastActiveChatSession(project.projectId, nextId)
       } else {
         await get().createSession({ seedWelcome: true })
       }
@@ -899,22 +1472,99 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     return true
   },
 
-  forkSession: async (parentSessionId, forkMessageId) => {
+  forkSession: async (parentSessionId, forkMessageId, layout) => {
+    // Concurrent forks race on switchSession + canvas placement; keep one at a time.
+    if (forkSessionInFlight) return null
+    forkSessionInFlight = true
+    try {
+      const { client, project } = useWorkbenchStore.getState()
+      if (!client || !project) return null
+      if (persistTimer) {
+        clearTimeout(persistTimer)
+        persistTimer = null
+      }
+      scheduledPersistSessionId = null
+      if (titleSummarizeTimer) {
+        clearTimeout(titleSummarizeTimer)
+        titleSummarizeTimer = null
+      }
+      // Flush the parent, then fork. API returns the child immediately (LLM
+      // digest upgrade is background) so we can activate before any new chat.
+      await get().persistActiveSession()
+      let child = await client.forkChatSession(
+        project.projectId,
+        parentSessionId,
+        forkMessageId ?? '',
+      )
+      if (!child) return null
+      const forkLayout = layout?.forkLayout ?? 'below'
+      const nextHead = {
+        ...child.head,
+        forkLayout,
+        ...(forkLayout === 'aside' && typeof layout?.forkAnchorOffsetY === 'number'
+          ? { forkAnchorOffsetY: layout.forkAnchorOffsetY }
+          : {}),
+      }
+      if (forkLayout !== 'aside') {
+        delete nextHead.forkAnchorOffsetY
+      }
+      // Always persist layout so Session Graph edges/positions see aside vs below
+      // even when the API seeded the child with the default `below`.
+      if (
+        nextHead.forkLayout !== child.head.forkLayout ||
+        nextHead.forkAnchorOffsetY !== child.head.forkAnchorOffsetY
+      ) {
+        const withLayout = { ...child, head: nextHead }
+        const saved = await client.upsertChatSession(project.projectId, withLayout)
+        child = saved ?? withLayout
+      }
+      const index = await client.getChatSessionIndex(project.projectId)
+      // Activate the child in the same tick the card appears. Previously we only
+      // pushed heads then awaited switchSession — users could click/send while
+      // activeSessionId was still the parent, so new chat landed on the father.
+      set({
+        heads: index.heads,
+        pinnedIds: index.pinnedIds,
+        activeSessionId: child.head.id,
+        historyOpen: false,
+        pendingSessionForkPlacement: {
+          parentSessionId,
+          childSessionId: child.head.id,
+          placement: {
+            forkLayout,
+            ...(forkLayout === 'aside' && typeof layout?.forkAnchorOffsetY === 'number'
+              ? { forkAnchorOffsetY: layout.forkAnchorOffsetY }
+              : {}),
+          },
+        },
+      })
+      applySessionToWorkbench(child)
+      await client.setLastActiveChatSession(project.projectId, child.head.id)
+      return child.head.id
+    } finally {
+      forkSessionInFlight = false
+    }
+  },
+
+  setSessionForkRelation: async (sessionId, relation) => {
     const { client, project } = useWorkbenchStore.getState()
-    if (!client || !project) return null
+    if (!client || !project) throw new Error('No project is open')
     await get().persistActiveSession()
-    const child = await client.forkChatSession(
-      project.projectId,
-      parentSessionId,
-      forkMessageId ?? '',
-    )
-    if (!child) return null
-    // Refresh heads immediately so Session Graph can draw the parent→child edge
-    // before switchSession finishes its persist/load round-trip.
+    const record = await client.getChatSession(project.projectId, sessionId)
+    if (!record || !record.head.parentSessionId) throw new Error('Session branch is unavailable')
+    const head = { ...record.head, forkLayout: relation.forkLayout }
+    if (relation.forkMessageId !== undefined) {
+      head.forkDisplayMessageId = relation.forkMessageId
+    }
+    if (relation.forkLayout === 'aside' && typeof relation.forkAnchorOffsetY === 'number') {
+      head.forkAnchorOffsetY = relation.forkAnchorOffsetY
+    } else {
+      delete head.forkAnchorOffsetY
+    }
+    const saved = await client.upsertChatSession(project.projectId, { ...record, head })
+    if (!saved) throw new Error('Could not save session branch')
     const index = await client.getChatSessionIndex(project.projectId)
     set({ heads: index.heads, pinnedIds: index.pinnedIds })
-    await get().switchSession(child.head.id)
-    return child.head.id
   },
 
   setSessionClassification: async (sessionId, classification) => {
@@ -957,6 +1607,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     }
     const index = await client.getChatSessionIndex(project.projectId)
     set({ heads: index.heads, pinnedIds: index.pinnedIds })
+    const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+    await useSessionWorkspaceStore.getState().loadForProject()
     return { newGraphId, movedIds }
   },
 
@@ -975,6 +1627,8 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     }
     const index = await client.getChatSessionIndex(project.projectId)
     set({ heads: index.heads, pinnedIds: index.pinnedIds })
+    const { useSessionWorkspaceStore } = await import('./sessionWorkspaceStore')
+    await useSessionWorkspaceStore.getState().mergeGraphs(fromGraphId, toGraphId)
     return true
   },
 
@@ -1009,7 +1663,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
         title: '',
         createdAt: new Date().toISOString(),
         lastUpdatedAt: new Date().toISOString(),
-        chatMode: 'ask',
+        chatMode: 'change',
         isArchived: false,
         status: 'idle',
         classification: 'misc',
@@ -1031,3 +1685,25 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
     applySessionToWorkbench(record)
   },
 }))
+
+// DEV sample sessions: every `set({ heads })` above comes from the API client's index, which has
+// never heard of them. Keep them listed while the registry holds them.
+useChatSessionStore.subscribe((state) => {
+  if (!hasSampleSessions()) return
+  if (isSessionGraphSampleActive()) {
+    const sampleHeads = sampleSessionHeads()
+    const same =
+      state.heads.length === sampleHeads.length &&
+      sampleHeads.every((head, index) => state.heads[index]?.id === head.id)
+    if (!same) {
+      useChatSessionStore.setState({ heads: sampleHeads, pinnedIds: [] })
+    }
+    return
+  }
+  const missing = sampleSessionHeads().filter(
+    (sample) => !state.heads.some((head) => head.id === sample.id),
+  )
+  if (missing.length > 0) {
+    useChatSessionStore.setState({ heads: [...missing, ...state.heads] })
+  }
+})

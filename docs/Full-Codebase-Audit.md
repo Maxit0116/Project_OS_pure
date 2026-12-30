@@ -2,6 +2,13 @@
 
 Method: 11 parallel deep read-only passes across every source area (374 non-test files), consolidated and deduplicated here. Items marked **[VERIFIED]** were confirmed firsthand (code trace or executed probe). Items marked **[REGRESSION]** were introduced by the recent A1 review-fix cycle. Nothing was modified.
 
+> **Status note (2026-11-30, stream D re-verify against `graph` tip `35b56f75`):** This document is a historical audit, **not** a current defect list. Re-checked areas only:
+> - **CR-1 / HS-7 path containment** — `deleteMapAsset`, `resolveMapImageBytes`, and `getFileContent` now go through `resolveContainedPath` / protected-path gates; the traversal holes described below were **not present** on tip.
+> - **HS-4 / HS-5 IPC** — privileged shell/terminal/projectos channels call `assertTrustedHostRenderer`; `shell:openExternal` uses `assertAllowedExternalUrl`. Described holes **not present** on tip.
+> - **CR-2 / HR-1 preview measurement** — `designPreviewRuntimeOwner` / main-owned measurement subsystem is **gone** from the tree (citations below are historical).
+> - **Connector / material SSRF** — production fetch DNS-pins; classify-layer gap for **bracketed IPv6 literals** (`[::1]`, `[::ffff:7f00:1]`) was confirmed still open and fixed in `services/loop-url-fetch-policy.ts` with tests (HS-3's removed `external-agent-connector.ts` path is unrelated).
+> Other items below were **not** re-audited in stream D.
+
 Severity: **CRITICAL** = data loss / RCE / hard hang / core feature broken in normal use; **HIGH** = security/correctness hole reachable in realistic conditions; **MEDIUM/LOW** = robustness, races, a11y, resource, defense-in-depth.
 
 ---

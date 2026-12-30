@@ -10,23 +10,37 @@ import type {
 import { X } from 'lucide-react'
 import {
   agentFlowActivityIdsForLive,
-  listEditedPathsForNode,
-  listNodeActivities,
-  listTouchedPathsForNode,
+  buildNodeHierarchy,
+  detectConflictKind,
+  listChangeEntriesFromActivities,
+  listSubtreeActivities,
+  listSubtreePlannedPaths,
+  summarizeNodeLiveActivityRolledUp,
 } from '../../../../services/live-graph/index.js'
+import { impactStructureGraph } from '../../../../services/structure-graph-impact.js'
+import { useMergedLiveOverlay } from './useMergedLiveOverlay'
 import { useI18n } from '../../i18n'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import Button from '../ui/Button'
 import Chip from '../ui/Chip'
 import TabBar from '../ui/TabBar'
+import CompletedAgentActivityStack from './CompletedAgentActivityStack'
+import CompletedChangesStack from './CompletedChangesStack'
 import { isTrivialCodeDescription } from './codeFileDescription'
 import {
   buildNodeUnderstanding,
   type ChangeRiskLevel,
 } from './codeFileUnderstanding'
 import { codeNodeDisplayTitle, codeNodeFilePath, isCodeElementNode } from './codeNodeInteraction'
+import CodeGraphFactsSection from './CodeGraphFactsSection'
+import NodeLiveActivityCard from './NodeLiveActivityCard'
+import NodeLiveChangeCard from './NodeLiveChangeCard'
 import { nodeDetailCopy } from './nodeCopy'
+import {
+  partitionNodeActivities,
+  partitionNodeChanges,
+} from './partitionNodeActivities'
 import styles from './C4NodeDetailDrawer.module.css'
 
 interface Props {
@@ -37,7 +51,7 @@ interface Props {
   fileIndex: FileEntry[]
   fileRelations: FileRelation[]
   durableGraph: ProjectGraph | null
-  onClose: () => void
+  onClose?: () => void
   /** `sidebar` fills the Function Map left panel; `overlay` is the legacy floating card. */
   layout?: 'overlay' | 'sidebar'
 }
@@ -76,7 +90,7 @@ export default function C4NodeDetailDrawer({
   const { ts } = useI18n()
   const client = useWorkbenchStore((s) => s.client)
   const project = useWorkbenchStore((s) => s.project)
-  const executionOverlay = useWorkbenchStore((s) => s.executionOverlay)
+  const executionOverlay = useMergedLiveOverlay(false)
   const verificationResult = useWorkbenchStore((s) => s.verificationResult)
   const liveGraphFocusTaskId = useWorkbenchStore((s) => s.liveGraphFocusTaskId)
   const setLiveGraphFocusTask = useWorkbenchStore((s) => s.setLiveGraphFocusTask)
@@ -85,34 +99,99 @@ export default function C4NodeDetailDrawer({
   const flowStatus = useWorkbenchStore((s) => s.flowStatus)
   const liveGraphPausedRunId = useWorkbenchStore((s) => s.liveGraphPausedRunId)
   const verificationCommandApproval = useWorkbenchStore((s) => s.verificationCommandApproval)
-  const addGraphContextFromNode = useWorkbenchStore((s) => s.addGraphContextFromNode)
-  const sendGraphInstructionFromNode = useWorkbenchStore((s) => s.sendGraphInstructionFromNode)
   const pauseAgentFromGraph = useWorkbenchStore((s) => s.pauseAgentFromGraph)
   const resumeAgentFromGraph = useWorkbenchStore((s) => s.resumeAgentFromGraph)
   const approveFromGraph = useWorkbenchStore((s) => s.approveFromGraph)
   const rejectFromGraph = useWorkbenchStore((s) => s.rejectFromGraph)
+  const selectNode = useWorkbenchStore((s) => s.selectNode)
   const [llmUnderstanding, setLlmUnderstanding] =
     useState<CodeFileUnderstandingEntry | null>(null)
   const [llmLoading, setLlmLoading] = useState(false)
   const [llmError, setLlmError] = useState<string | null>(null)
   const [tab, setTab] = useState<DetailTab>('inspect')
-  const [instruction, setInstruction] = useState('')
+  const [completedStackExpanded, setCompletedStackExpanded] = useState(false)
+  const [changesStackExpanded, setChangesStackExpanded] = useState(false)
+  const [impactDepth, setImpactDepth] = useState<1 | 2>(1)
 
   const isCodeNode = node ? isCodeElementNode(node) : false
   const filePath = node && isCodeNode ? codeNodeFilePath(node) : null
 
-  const liveActivities = useMemo(
-    () => (node ? listNodeActivities(executionOverlay, node.id) : []),
-    [executionOverlay, node],
+  const nodeHierarchy = useMemo(
+    () => buildNodeHierarchy(durableGraph?.nodes ?? []),
+    [durableGraph?.nodes],
+  )
+  const { activities: liveActivities, isRolledUp } = useMemo(
+    () =>
+      node
+        ? listSubtreeActivities(executionOverlay, node.id, nodeHierarchy)
+        : { activities: [], isRolledUp: false },
+    [executionOverlay, node, nodeHierarchy],
+  )
+  const nodeLiveSummary = useMemo(
+    () =>
+      node
+        ? summarizeNodeLiveActivityRolledUp(executionOverlay, node.id, nodeHierarchy)
+        : null,
+    [executionOverlay, node, nodeHierarchy],
+  )
+  const { active: activeActivities, completed: completedActivities } = useMemo(
+    () => partitionNodeActivities(liveActivities),
+    [liveActivities],
+  )
+  const changeEntries = useMemo(
+    () => listChangeEntriesFromActivities(liveActivities),
+    [liveActivities],
+  )
+  const { active: activeChanges, completed: completedChanges } = useMemo(
+    () => partitionNodeChanges(changeEntries),
+    [changeEntries],
   )
   const editedPaths = useMemo(
-    () => (node ? listEditedPathsForNode(executionOverlay, node.id) : []),
-    [executionOverlay, node],
+    () => changeEntries.map((entry) => entry.path),
+    [changeEntries],
   )
-  const touchedPaths = useMemo(
-    () => (node ? listTouchedPathsForNode(executionOverlay, node.id) : []),
-    [executionOverlay, node],
+  const pendingPlannedPaths = useMemo(
+    () =>
+      node ? listSubtreePlannedPaths(executionOverlay, node.id, nodeHierarchy) : [],
+    [executionOverlay, node, nodeHierarchy],
   )
+  const conflictKind = useMemo(
+    () => detectConflictKind(liveActivities),
+    [liveActivities],
+  )
+  const conflictAgents = useMemo(() => {
+    if (!conflictKind) return ''
+    const labels = new Set<string>()
+    for (const a of liveActivities) {
+      if (a.status !== 'running') continue
+      if (a.kind === 'editing' || a.kind === 'creating' || a.kind === 'reading') {
+        const label =
+          executionOverlay?.agentMetaByRunId?.[a.runId]?.label ??
+          a.agentId ??
+          executionOverlay?.agentLabelByRunId[a.runId] ??
+          a.runId.slice(0, 6)
+        labels.add(label)
+      }
+    }
+    return [...labels].join(', ')
+  }, [conflictKind, liveActivities, executionOverlay])
+  const touchedPaths = useMemo(() => {
+    const paths = new Set<string>()
+    for (const a of liveActivities) {
+      if (a.path) paths.add(a.path)
+    }
+    return [...paths]
+  }, [liveActivities])
+  const impactedDependents = useMemo(() => {
+    if (!node || !durableGraph) return []
+    const byId = new Map(durableGraph.nodes.map((n) => [n.id, n.name]))
+    return impactStructureGraph(durableGraph, node.id, { depth: impactDepth }).dependents
+      .map((dep) => ({
+        id: dep.id,
+        distance: dep.distance,
+        name: byId.get(dep.id) ?? dep.id,
+      }))
+  }, [node, durableGraph, impactDepth])
   const taskIds = useMemo(() => {
     const ids = new Set<string>()
     for (const activity of liveActivities) {
@@ -158,11 +237,12 @@ export default function C4NodeDetailDrawer({
   }, [executionOverlay?.verificationNarrative, verificationResult?.evidence])
 
   useEffect(() => {
-    setInstruction('')
+    setCompletedStackExpanded(false)
+    setChangesStackExpanded(false)
+    setImpactDepth(1)
     const hasLive =
       Boolean(node) &&
-      (listNodeActivities(executionOverlay, node!.id).length > 0 ||
-        listEditedPathsForNode(executionOverlay, node!.id).length > 0)
+      (liveActivities.length > 0 || editedPaths.length > 0)
     setTab(hasLive ? 'live' : 'inspect')
     // Only re-pick default tab when the selected node changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: node id gate
@@ -241,8 +321,18 @@ export default function C4NodeDetailDrawer({
     useChatSessionStore.getState().presentAgentFlow()
   }
 
+  const chipTokens = new Set(
+    [
+      understanding.stereotype,
+      understanding.fileType ? ts(`map.fileTypes.${understanding.fileType}`) : undefined,
+      understanding.fileType,
+    ]
+      .filter((v): v is string => Boolean(v))
+      .map((v) => v.trim().toLowerCase()),
+  )
   const metaLine = [node.elementType, node.level, node.technology]
-    .filter(Boolean)
+    .filter((v): v is string => Boolean(v))
+    .filter((v) => !chipTokens.has(v.trim().toLowerCase()))
     .join(' · ')
 
   return (
@@ -252,30 +342,34 @@ export default function C4NodeDetailDrawer({
       data-testid="c4-node-detail-drawer"
       data-layout={layout}
     >
-      <header className={styles.header}>
-        <div className={styles.heading}>
-          <h2 className={styles.title}>{title}</h2>
-          {metaLine ? <p className={styles.meta}>{metaLine}</p> : null}
-          {understanding.stereotype || understanding.fileType ? (
-            <div className={styles.chips}>
-              {understanding.stereotype ? (
-                <Chip asButton={false}>{understanding.stereotype}</Chip>
-              ) : null}
-              {understanding.fileType ? (
-                <Chip asButton={false}>{ts(`map.fileTypes.${understanding.fileType}`)}</Chip>
-              ) : null}
-            </div>
+      {layout === 'sidebar' ? null : (
+        <header className={styles.header}>
+          <div className={styles.heading}>
+            <h2 className={styles.title}>{title}</h2>
+            {metaLine ? <p className={styles.meta}>{metaLine}</p> : null}
+            {understanding.stereotype || understanding.fileType ? (
+              <div className={styles.chips}>
+                {understanding.stereotype ? (
+                  <Chip asButton={false}>{understanding.stereotype}</Chip>
+                ) : null}
+                {understanding.fileType ? (
+                  <Chip asButton={false}>{ts(`map.fileTypes.${understanding.fileType}`)}</Chip>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          {onClose ? (
+            <button
+              type="button"
+              className={`${styles.close} tech-focus`}
+              onClick={onClose}
+              aria-label={ts('map.c4Detail.close')}
+            >
+              <X size={16} aria-hidden />
+            </button>
           ) : null}
-        </div>
-        <button
-          type="button"
-          className={`${styles.close} tech-focus`}
-          onClick={onClose}
-          aria-label={ts('map.c4Detail.close')}
-        >
-          <X size={16} aria-hidden />
-        </button>
-      </header>
+        </header>
+      )}
 
       <div className={styles.tabRail}>
         <TabBar
@@ -305,6 +399,10 @@ export default function C4NodeDetailDrawer({
                 <h3 className={styles.sectionTitle}>{ts('map.c4Detail.path')}</h3>
                 <p className={styles.pathBlock}>{understanding.filePath}</p>
               </section>
+            ) : null}
+
+            {understanding.isCodeNode && understanding.filePath ? (
+              <CodeGraphFactsSection path={understanding.filePath} />
             ) : null}
 
             <section className={styles.section}>
@@ -478,53 +576,170 @@ export default function C4NodeDetailDrawer({
 
         {tab === 'live' ? (
           <>
+            {nodeLiveSummary?.phase ? (
+              <ol
+                className={styles.phaseStepper}
+                aria-label={ts('map.liveGraph.phaseStepAria')}
+              >
+                {(['plan', 'read', 'edit', 'verify', 'done'] as const).map((step, idx) => {
+                  const phase = nodeLiveSummary.phase!
+                  const order = ['plan', 'read', 'edit', 'verify', 'done'] as const
+                  const currentIdx = phase === 'failed' ? -1 : order.indexOf(phase)
+                  const state =
+                    phase === 'failed'
+                      ? idx === order.length - 1
+                        ? 'failed'
+                        : 'pending'
+                      : idx < currentIdx
+                        ? 'done'
+                        : idx === currentIdx
+                          ? 'active'
+                          : 'pending'
+                  return (
+                    <li
+                      key={step}
+                      className={styles.phaseStep}
+                      data-step-state={state}
+                    >
+                      {ts(`map.liveGraph.phase.${state === 'failed' ? 'failed' : step}`)}
+                    </li>
+                  )
+                })}
+              </ol>
+            ) : null}
+
+            {conflictKind ? (
+              <div className={styles.conflictBanner} role="alert" data-testid="live-graph-conflict">
+                {ts('map.liveGraph.conflictBanner', {
+                  agents: conflictAgents,
+                  kind:
+                    conflictKind === 'read_write'
+                      ? ts('map.liveGraph.conflictReadWrite')
+                      : ts('map.liveGraph.conflictWriteWrite'),
+                })}
+              </div>
+            ) : null}
+
+            {pendingPlannedPaths.length > 0 ||
+            editedPaths.length > 0 ||
+            impactedDependents.length > 0 ||
+            isRolledUp ? (
+              <section className={styles.section}>
+                <h3 className={styles.sectionTitle}>{ts('map.liveGraph.scopeSummary')}</h3>
+                <div className={styles.scopeRow}>
+                  {pendingPlannedPaths.length + editedPaths.length > 0 ? (
+                    <Chip asButton={false}>
+                      {ts('map.liveGraph.scopePlanned', {
+                        count: pendingPlannedPaths.length + editedPaths.length,
+                      })}
+                    </Chip>
+                  ) : null}
+                  {editedPaths.length > 0 ? (
+                    <Chip asButton={false}>
+                      {ts('map.liveGraph.scopeEdited', { count: editedPaths.length })}
+                    </Chip>
+                  ) : null}
+                  {impactedDependents.length > 0 ? (
+                    <Chip asButton={false}>
+                      {ts('map.liveGraph.scopeImpacted', {
+                        count: impactedDependents.length,
+                      })}
+                    </Chip>
+                  ) : null}
+                  {isRolledUp ? (
+                    <span className={styles.scopeHint}>
+                      {ts('map.liveGraph.scopeRolledUpHint')}
+                    </span>
+                  ) : null}
+                </div>
+                {pendingPlannedPaths.length > 0 ? (
+                  <>
+                    <h4 className={styles.sectionTitle}>
+                      {ts('map.liveGraph.scopePendingFiles')}
+                    </h4>
+                    <ul className={styles.softList}>
+                      {pendingPlannedPaths.map((item) => (
+                        <li
+                          key={item}
+                          className={`${styles.softItem} ${styles.softItemMono}`}
+                        >
+                          <button
+                            type="button"
+                            className={`${styles.impactLink} tech-focus`}
+                            onClick={() => void navigateToDiffReviewFile(item)}
+                          >
+                            {item}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+                {impactedDependents.length > 0 ? (
+                  <>
+                    <div className={styles.impactHeader}>
+                      <h4 className={styles.sectionTitle}>
+                        {ts('map.liveGraph.scopeImpactedTitle')}
+                      </h4>
+                      <button
+                        type="button"
+                        className={`${styles.depthToggle} tech-focus`}
+                        onClick={() => setImpactDepth((d) => (d === 1 ? 2 : 1))}
+                      >
+                        {impactDepth === 1
+                          ? ts('map.liveGraph.scopeImpactDepth1')
+                          : ts('map.liveGraph.scopeImpactDepth2')}
+                      </button>
+                    </div>
+                    <ul className={styles.softList}>
+                      {impactedDependents.slice(0, 12).map((dep) => (
+                        <li key={dep.id} className={styles.softItem}>
+                          <button
+                            type="button"
+                            className={`${styles.impactLink} tech-focus`}
+                            onClick={() => selectNode(dep.id)}
+                          >
+                            <span>{dep.name}</span>
+                            <span className={styles.impactDist}>d{dep.distance}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+              </section>
+            ) : null}
+
             <section className={styles.section}>
               <h3 className={styles.sectionTitle}>{ts('map.c4Detail.activityTitle')}</h3>
               {liveActivities.length === 0 ? (
                 <p className={styles.empty}>{ts('map.c4Detail.activityEmpty')}</p>
               ) : (
-                <ul className={styles.actionList}>
-                  {liveActivities.map((activity) => (
-                    <li key={activity.id} className={styles.actionCard}>
-                      <div className={styles.activityMeta}>
-                        <div className={styles.activityTitle}>
-                          <span
-                            className={`${styles.statusDot} ${activityStatusClass(activity.status)}`}
-                            aria-hidden
-                          />
-                          <span className={styles.activityTitleText}>
-                            {activity.agentId
-                              ? `${ts('map.liveGraph.agentLabel', { agent: activity.agentId })} · `
-                              : ''}
-                            {ts(`map.liveGraph.kind.${activity.kind}`)} · {activity.label}
-                          </span>
-                        </div>
-                        <span className={styles.activitySub}>
-                          {ts(
-                            `map.liveGraph.status.${
-                              activity.status === 'error'
-                                ? 'error'
-                                : activity.status === 'running'
-                                  ? 'running'
-                                  : 'complete'
-                            }`,
-                          )}
-                          {activity.taskId ? ` · ${activity.taskId}` : ''}
-                          {activity.runId ? ` · ${activity.runId.slice(0, 8)}` : ''}
-                        </span>
-                      </div>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          openActivityInAgentFlow(agentFlowActivityIdsForLive(activity))
-                        }
-                      >
-                        {ts('map.c4Detail.openInAgentFlow')}
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
+                <div className={styles.activityFeed}>
+                  <CompletedAgentActivityStack
+                    activities={completedActivities}
+                    expanded={completedStackExpanded}
+                    onToggle={() => setCompletedStackExpanded((open) => !open)}
+                    onOpenInAgentFlow={(activity) =>
+                      openActivityInAgentFlow(agentFlowActivityIdsForLive(activity))
+                    }
+                    statusClass={activityStatusClass}
+                  />
+                  {activeActivities.length > 0 ? (
+                    <ul className={styles.actionList}>
+                      {activeActivities.map((activity) => (
+                        <NodeLiveActivityCard
+                          key={activity.id}
+                          activity={activity}
+                          onOpenInAgentFlow={(item) =>
+                            openActivityInAgentFlow(agentFlowActivityIdsForLive(item))
+                          }
+                          statusClass={activityStatusClass}
+                        />
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
               )}
             </section>
 
@@ -627,27 +842,32 @@ export default function C4NodeDetailDrawer({
 
             <section className={styles.section}>
               <h3 className={styles.sectionTitle}>{ts('map.c4Detail.diffTitle')}</h3>
-              {editedPaths.length === 0 ? (
+              {changeEntries.length === 0 ? (
                 <p className={styles.empty}>{ts('map.c4Detail.diffEmpty')}</p>
               ) : (
-                <ul className={styles.actionList}>
-                  {editedPaths.map((path) => (
-                    <li key={path} className={styles.actionCard}>
-                      <div className={styles.diffRow}>
-                        <span className={styles.diffPath}>{path}</span>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => void navigateToDiffReviewFile(path)}
-                        >
-                          {ts('map.c4Detail.openDiff')}
-                        </Button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                <div className={styles.activityFeed}>
+                  <CompletedChangesStack
+                    changes={completedChanges}
+                    expanded={changesStackExpanded}
+                    onToggle={() => setChangesStackExpanded((open) => !open)}
+                    onOpenDiff={(path) => void navigateToDiffReviewFile(path)}
+                    statusClass={activityStatusClass}
+                  />
+                  {activeChanges.length > 0 ? (
+                    <ul className={styles.actionList}>
+                      {activeChanges.map((change) => (
+                        <NodeLiveChangeCard
+                          key={change.path}
+                          change={change}
+                          onOpenDiff={(path) => void navigateToDiffReviewFile(path)}
+                          statusClass={activityStatusClass}
+                        />
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
               )}
-              {understanding.filePath && editedPaths.length === 0 ? (
+              {understanding.filePath && changeEntries.length === 0 ? (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -661,7 +881,8 @@ export default function C4NodeDetailDrawer({
         ) : null}
       </div>
 
-      <footer className={styles.controls} aria-label={ts('map.c4Detail.controlsLabel')}>
+      {needsApproval || flowStatus === 'running' || liveGraphPausedRunId ? (
+        <footer className={styles.controls} aria-label={ts('map.c4Detail.controlsLabel')}>
         {needsApproval ? (
           <div className={styles.approvalBanner} data-testid="live-graph-approval">
             <p className={styles.approvalTitle}>{ts('map.liveGraph.controlsApproval')}</p>
@@ -670,7 +891,6 @@ export default function C4NodeDetailDrawer({
                 variant="primary"
                 size="sm"
                 onClick={() => void approveFromGraph()}
-                disabled={verificationCommandApproval?.status !== 'approval_required'}
               >
                 {ts('map.liveGraph.approve')}
               </Button>
@@ -678,7 +898,6 @@ export default function C4NodeDetailDrawer({
                 variant="danger"
                 size="sm"
                 onClick={() => rejectFromGraph()}
-                disabled={verificationCommandApproval?.status !== 'approval_required'}
               >
                 {ts('map.liveGraph.reject')}
               </Button>
@@ -686,24 +905,9 @@ export default function C4NodeDetailDrawer({
           </div>
         ) : null}
 
-        <div className={styles.composer}>
-          <textarea
-            className={`tech-field ${styles.instructionInput}`}
-            rows={3}
-            value={instruction}
-            onChange={(event) => setInstruction(event.target.value)}
-            placeholder={ts('map.liveGraph.instructionPlaceholder')}
-            aria-label={ts('map.liveGraph.controlsInstruction')}
-          />
+        {flowStatus === 'running' || liveGraphPausedRunId ? (
           <div className={styles.composerActions}>
             <div className={styles.actionRow}>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => addGraphContextFromNode(node.id)}
-              >
-                {ts('map.liveGraph.addContext')}
-              </Button>
               {flowStatus === 'running' ? (
                 <Button
                   variant="secondary"
@@ -723,20 +927,10 @@ export default function C4NodeDetailDrawer({
                 </Button>
               ) : null}
             </div>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!instruction.trim()}
-              onClick={() => {
-                sendGraphInstructionFromNode(node.id, instruction)
-                setInstruction('')
-              }}
-            >
-              {ts('map.liveGraph.sendInstruction')}
-            </Button>
           </div>
-        </div>
-      </footer>
+        ) : null}
+        </footer>
+      ) : null}
     </aside>
   )
 }

@@ -1,16 +1,15 @@
+import { SkillIcon, ScopeIcon, McpIcon, AssetIcon } from '../../ui/iconRegistry'
 import {
   Bookmark,
   Folder,
-  GitBranch,
-  Layers,
   Link2,
-  Minus,
   Plus,
-  Plug,
   Search,
-  Sparkles,
   type LucideIcon,
+  RefreshCw,
+  ChevronDown,
 } from 'lucide-react'
+import GithubIcon from '../../ui/GithubIcon'
 import {
   useCallback,
   useEffect,
@@ -21,6 +20,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type { PinComposerHub } from '@contracts/spatial-pin'
+import { REPO_ASSET_PACK_ID } from '@contracts/index'
 import { useI18n } from '../../../i18n'
 import { useWorkbenchStore } from '../../../state/workbenchStore'
 import { createWorkbenchComposeHubDataSource } from '../../SpatialComposeHub/createWorkbenchComposeHubDataSource'
@@ -58,10 +58,11 @@ const SLOT_META: Record<
   ComposerStageSlot,
   { icon: LucideIcon; labelKey: ComposerStageSlot }
 > = {
-  repo: { icon: GitBranch, labelKey: 'repo' },
-  scope: { icon: Layers, labelKey: 'scope' },
-  mcp: { icon: Plug, labelKey: 'mcp' },
-  skills: { icon: Sparkles, labelKey: 'skills' },
+  repo: { icon: GithubIcon, labelKey: 'repo' },
+  scope: { icon: ScopeIcon, labelKey: 'scope' },
+  mcp: { icon: McpIcon, labelKey: 'mcp' },
+  skills: { icon: SkillIcon, labelKey: 'skills' },
+  assets: { icon: AssetIcon, labelKey: 'assets' },
   references: { icon: Link2, labelKey: 'references' },
   research: { icon: Bookmark, labelKey: 'research' },
 }
@@ -98,6 +99,9 @@ export default function ComposerStageDock({
   const project = useWorkbenchStore((s) => s.project)
   const hub = useWorkbenchStore((s) => s.composerHub)
   const setComposerHub = useWorkbenchStore((s) => s.setComposerHub)
+  const ensureDefaultRepoAssetPack = useWorkbenchStore(
+    (s) => s.ensureDefaultRepoAssetPack,
+  )
   const composerDraft = useWorkbenchStore((s) => s.composerDraft)
   const [researchLines, setResearchLines] = useState<string[]>([])
   const [hovering, setHovering] = useState(false)
@@ -114,6 +118,26 @@ export default function ComposerStageDock({
     () => createWorkbenchComposeHubDataSource({ client, project }),
     [client, project],
   )
+
+  useEffect(() => {
+    const projectId = project?.projectId
+    if (!projectId || !client?.listAssetPacks) return
+    let cancelled = false
+    void client
+      .listAssetPacks(projectId)
+      .then((packs) => {
+        if (cancelled) return
+        if (packs.some((p) => p.id === REPO_ASSET_PACK_ID)) {
+          ensureDefaultRepoAssetPack(projectId)
+        }
+      })
+      .catch(() => {
+        // Ignore when transport is unavailable
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [client, project?.projectId, ensureDefaultRepoAssetPack])
 
   const onHubChange = useCallback(
     (next: PinComposerHub) => {
@@ -266,6 +290,8 @@ export default function ComposerStageDock({
         return strings.mcp
       case 'skills':
         return strings.skills
+      case 'assets':
+        return strings.assets
       case 'references':
         return strings.references
       case 'research':
@@ -304,7 +330,7 @@ export default function ComposerStageDock({
                   ctrl.setBranchLocatorOpen((open) => !open)
                 }}
               >
-                <Search size={13} strokeWidth={2} aria-hidden />
+                <Search size={14} strokeWidth={1.75} aria-hidden />
               </button>
             ) : null}
             {dataSource.listRepoCandidates || dataSource.getGitStatus ? (
@@ -318,7 +344,7 @@ export default function ComposerStageDock({
                   void ctrl.openRepoPicker()
                 }}
               >
-                <Plus size={13} strokeWidth={2} aria-hidden />
+                <Plus size={14} strokeWidth={1.75} aria-hidden />
               </button>
             ) : null}
           </>
@@ -337,7 +363,7 @@ export default function ComposerStageDock({
               else void ctrl.openFoldersPicker(ctrl.folderPath || '')
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         ) : null
       case 'mcp':
@@ -352,7 +378,7 @@ export default function ComposerStageDock({
               void ctrl.openMcpPicker()
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
       case 'skills':
@@ -367,7 +393,22 @@ export default function ComposerStageDock({
               void ctrl.openSkillsPicker()
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+        )
+      case 'assets':
+        return (
+          <button
+            type="button"
+            className={styles.headerIconBtn}
+            aria-label={strings.assetsAdd}
+            title={strings.assetsAdd}
+            onClick={() => {
+              measureAnchor()
+              void ctrl.openAssetsPicker()
+            }}
+          >
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
       case 'references':
@@ -382,7 +423,7 @@ export default function ComposerStageDock({
               ctrl.setReferencePanelOpen((open) => !open)
             }}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <Plus size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
       case 'research':
@@ -394,7 +435,7 @@ export default function ComposerStageDock({
             title={ts('composer.stageResearchRefresh')}
             onClick={() => void ctrl.refreshResearchLines()}
           >
-            <Plus size={13} strokeWidth={2} aria-hidden />
+            <RefreshCw size={14} strokeWidth={1.75} aria-hidden />
           </button>
         )
     }
@@ -463,9 +504,9 @@ export default function ComposerStageDock({
                   >
                     <span className={styles.rowIcon}>
                       {scope.kind === 'folder' ? (
-                        <Folder size={12} strokeWidth={2} aria-hidden />
+                        <Folder size={12} strokeWidth={1.75} aria-hidden />
                       ) : (
-                        <Layers size={12} strokeWidth={2} aria-hidden />
+                        <ScopeIcon size={12} strokeWidth={1.75} aria-hidden />
                       )}
                     </span>
                     <span className={styles.rowLabel}>
@@ -516,7 +557,7 @@ export default function ComposerStageDock({
                   }
                 >
                   <span className={styles.rowIcon}>
-                    <Plug size={12} strokeWidth={2} aria-hidden />
+                    <McpIcon size={12} strokeWidth={1.75} aria-hidden />
                   </span>
                   <span className={styles.rowLabel}>
                     {server?.name ?? serverId}
@@ -566,7 +607,7 @@ export default function ComposerStageDock({
                   }
                 >
                   <span className={styles.rowIcon}>
-                    <Sparkles size={12} strokeWidth={2} aria-hidden />
+                    <SkillIcon size={12} strokeWidth={1.75} aria-hidden />
                   </span>
                   <span className={styles.rowLabel}>
                     {skill?.name ?? skillId}
@@ -576,6 +617,77 @@ export default function ComposerStageDock({
             })}
           </div>
         )
+      case 'assets': {
+        const equippedPacks = ctrl.hub.assetPackIds ?? []
+        const equippedItems = ctrl.hub.assetItemRefs ?? []
+        if (equippedPacks.length === 0 && equippedItems.length === 0) {
+          return (
+            <button
+              type="button"
+              className={styles.emptyHint}
+              onClick={() => {
+                if (
+                  ctrl.assetPackLibrary.length === 0 &&
+                  dataSource.openMarketplace
+                ) {
+                  dataSource.openMarketplace('assets')
+                  return
+                }
+                void ctrl.openAssetsPicker()
+              }}
+            >
+              {ctrl.assetPackLibrary.length === 0
+                ? strings.assetsLibraryEmpty
+                : strings.assetsEmpty}
+            </button>
+          )
+        }
+        return (
+          <div className={styles.rowList}>
+            {equippedPacks.map((packId) => {
+              const pack = ctrl.assetPackLibrary.find((item) => item.id === packId)
+              return (
+                <button
+                  key={packId}
+                  type="button"
+                  className={styles.rowItem}
+                  title={`Remove ${pack?.name ?? packId}`}
+                  onClick={() =>
+                    ctrl.patch({
+                      assetPackIds: equippedPacks.filter((id) => id !== packId),
+                    })
+                  }
+                >
+                  <span className={styles.rowIcon}>
+                    <AssetIcon size={12} strokeWidth={1.75} aria-hidden />
+                  </span>
+                  <span className={styles.rowLabel}>
+                    {pack?.name ?? packId}
+                  </span>
+                </button>
+              )
+            })}
+            {equippedItems.map((itemRef) => (
+              <button
+                key={itemRef}
+                type="button"
+                className={styles.rowItem}
+                title={`Remove ${itemRef}`}
+                onClick={() =>
+                  ctrl.patch({
+                    assetItemRefs: equippedItems.filter((id) => id !== itemRef),
+                  })
+                }
+              >
+                <span className={styles.rowIcon}>
+                  <AssetIcon size={12} strokeWidth={1.75} aria-hidden />
+                </span>
+                <span className={styles.rowLabel}>{itemRef}</span>
+              </button>
+            ))}
+          </div>
+        )
+      }
       case 'references':
         return ctrl.hub.references.length === 0 ? (
           <button
@@ -649,7 +761,7 @@ export default function ComposerStageDock({
                 {researchLines.slice(0, 6).map((line) => (
                   <div key={line} className={styles.rowItem}>
                     <span className={styles.rowIcon}>
-                      <Bookmark size={12} strokeWidth={2} aria-hidden />
+                      <Bookmark size={12} strokeWidth={1.75} aria-hidden />
                     </span>
                     <span className={styles.rowLabel}>{line}</span>
                   </div>
@@ -666,11 +778,13 @@ export default function ComposerStageDock({
   const pickerTitle =
     ctrl.picker === 'skills'
       ? strings.skills
-      : ctrl.picker === 'mcp'
-        ? strings.mcp
-        : ctrl.picker === 'folders'
-          ? strings.scopeModeFolders
-          : strings.repo
+      : ctrl.picker === 'assets'
+        ? strings.assets
+        : ctrl.picker === 'mcp'
+          ? strings.mcp
+          : ctrl.picker === 'folders'
+            ? strings.scopeModeFolders
+            : strings.repo
 
   const floatPortal =
     typeof document !== 'undefined' &&
@@ -689,9 +803,11 @@ export default function ComposerStageDock({
                 emptyLabel={
                   ctrl.picker === 'skills'
                     ? strings.skillsLibraryEmpty
-                    : ctrl.picker === 'mcp'
-                      ? strings.mcpLibraryEmpty
-                      : undefined
+                    : ctrl.picker === 'assets'
+                      ? strings.assetsLibraryEmpty
+                      : ctrl.picker === 'mcp'
+                        ? strings.mcpLibraryEmpty
+                        : undefined
                 }
                 anchorRect={anchorRect}
                 preferredSide="left"
@@ -806,7 +922,7 @@ export default function ComposerStageDock({
               <div className={styles.panelTitleRow}>
                 {(() => {
                   const Icon = SLOT_META[openSlot].icon
-                  return <Icon size={14} strokeWidth={2} aria-hidden />
+                  return <Icon size={14} strokeWidth={1.75} aria-hidden />
                 })()}
                 <span className={styles.panelTitle}>{slotTitle(openSlot)}</span>
               </div>
@@ -819,7 +935,7 @@ export default function ComposerStageDock({
                   aria-label={ts('context.collapse')}
                   title={ts('context.collapse')}
                 >
-                  <Minus size={14} strokeWidth={2.25} aria-hidden />
+                  <ChevronDown size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               </div>
             </div>
@@ -848,7 +964,7 @@ export default function ComposerStageDock({
                 title={slotTooltip(slot)}
                 onClick={() => toggleSlot(slot)}
               >
-                <Icon size={14} strokeWidth={2} aria-hidden />
+                <Icon size={14} strokeWidth={1.75} aria-hidden />
                 {count > 0 ? (
                   <span
                     className={`${styles.badge}${count === 1 && (slot === 'repo' || slot === 'research') ? ` ${styles.badgeDot}` : ''}`}

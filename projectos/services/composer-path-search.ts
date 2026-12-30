@@ -11,6 +11,7 @@ const SKIP_DIRECTORIES = new Set([
   "coverage",
   ".git",
   ".projectos",
+  ".codegraph",
 ]);
 
 export function searchComposerFilePaths(
@@ -31,7 +32,7 @@ export function searchComposerFilePaths(
     }
     for (const entry of entries) {
       if (matches.length >= limit * 4) return;
-      if (SKIP_DIRECTORIES.has(entry.name)) continue;
+      if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith(".codegraph")) continue;
       const absolute = join(directory, entry.name);
       if (entry.isDirectory()) {
         walk(absolute);

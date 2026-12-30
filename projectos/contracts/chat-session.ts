@@ -8,6 +8,7 @@ import {
   AskExplorationTraceSchema,
 } from "./agent-conversation.js";
 import { RetrievalSummarySchema } from "./retrieval.js";
+import { DiagramRefSchema } from "./diagram-graph.js";
 import { DebugSessionSnapshotSchema } from "./debug-session.js";
 import { ImplementationPlanSchema, LatestPlanTraceSchema } from "./implementation-plan.js";
 import { PromptRefinementSchema } from "./prompt-refinement.js";
@@ -43,6 +44,11 @@ export const ChatSessionStatusSchema = z.enum([
   "error",
 ]);
 
+/**
+ * Persisted chat modes. Canonical UI stances are `change` | `deeptalk` | `debug`.
+ * Legacy ask/plan/anchored/team_memory remain parseable for hydrate; normalize via
+ * `normalizeChatSessionMode` (see chat-mode-normalize.ts / Consolidation Dev Plan).
+ */
 export const ChatSessionModeSchema = z.enum([
   "ask",
   "change",
@@ -50,6 +56,7 @@ export const ChatSessionModeSchema = z.enum([
   "debug",
   "team_memory",
   "anchored",
+  "deeptalk",
 ]);
 
 export const ChatSessionTitleSourceSchema = z.enum(["auto", "manual"]);
@@ -68,7 +75,8 @@ export const SessionGraphStripKindSchema = z.enum([
 ]);
 
 export const SESSION_GRAPH_STRIP_TITLE_MAX = 80;
-export const SESSION_GRAPH_STRIP_MAX_ITEMS = 5;
+/** Visible rows before the node-card strip scrolls; also caps persisted previewStrip. */
+export const SESSION_GRAPH_STRIP_MAX_ITEMS = 10;
 
 export const SessionGraphStripItemSchema = z
   .object({
@@ -76,7 +84,10 @@ export const SessionGraphStripItemSchema = z
     kind: SessionGraphStripKindSchema,
     title: z.string().trim().min(1).max(SESSION_GRAPH_STRIP_TITLE_MAX),
     ts: z.string().min(1),
+    /** Prefer the user prompt id so ChatPanel / conversation nav can reveal the same turn. */
     messageId: z.string().min(1).optional(),
+    /** Chat mode of the linked user turn — matches Conversation Nav stack-bar color. */
+    chatMode: ChatSessionModeSchema.optional(),
   })
   .strict();
 
@@ -91,6 +102,15 @@ export const SessionContextDigestSchema = z
   })
   .strict();
 
+/** Where a user turn originated outside the composer (e.g. a Reminder Graph memo). */
+export const ChatMessageSourceSchema = z
+  .object({
+    kind: z.literal("reminder_memo"),
+    memoId: z.string().min(1).max(120),
+  })
+  .strict();
+export type ChatMessageSource = z.infer<typeof ChatMessageSourceSchema>;
+
 export const ChatMessageSchema = z
   .object({
     id: z.string().min(1),
@@ -101,8 +121,11 @@ export const ChatMessageSchema = z
     timestamp: z.string().min(1),
     attachments: z.array(PromptAttachmentSchema).optional(),
     invokedSkillId: z.string().min(1).optional(),
+    source: ChatMessageSourceSchema.optional(),
     explorationTrace: AskExplorationTraceSchema.optional(),
     retrievalSummary: RetrievalSummarySchema.optional(),
+    /** Diagrams the agent chose to draw for this turn (jump targets in chat + Agent Flow). */
+    diagramRefs: z.array(DiagramRefSchema).max(8).optional(),
     checkpointId: z.string().min(1).optional(),
     /** Mode active when this user turn was sent (nav rail color / history). */
     chatMode: ChatSessionModeSchema.optional(),
@@ -123,8 +146,20 @@ export const ChatSessionHeadSchema = z
     titleGeneratedAt: z.string().min(1).optional(),
     parentSessionId: z.string().min(1).optional(),
     forkMessageId: z.string().min(1).optional(),
+    /**
+     * How the parent→child edge is drawn on Session Graph.
+     * `below` = full-context / title / latest-turn fork under the parent.
+     * `aside` = mid-turn fork attached to a strip row on the parent's right.
+     */
+    forkLayout: z.enum(["below", "aside"]).optional(),
+    /** Display-only anchor for a changed graph relationship; preserves original fork context. */
+    forkDisplayMessageId: z.string().optional(),
+    /** Y offset (px) from parent card top for aside-edge attachment. */
+    forkAnchorOffsetY: z.number().finite().optional(),
     /** Shared canvas group for topic sessions. Multi-root forests share one graphId. */
     graphId: z.string().min(1).optional(),
+    /** Cache of Session Workspace membership. Authoritative list lives in the workspace doc. */
+    workspaceId: z.string().min(1).optional(),
     classification: ChatSessionClassificationSchema.optional(),
     classificationSource: ChatSessionClassificationSourceSchema.optional(),
     responsibility: z.string().trim().min(1).max(240).optional(),

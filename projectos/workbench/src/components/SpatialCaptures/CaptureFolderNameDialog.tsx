@@ -1,16 +1,21 @@
 import { useEffect, useId, useState } from 'react'
 import { useI18n } from '../../i18n'
 import Checkbox from '../ui/Checkbox'
+import TextInput from '../ui/TextInput'
 import styles from './CaptureFolderNameDialog.module.css'
 
-export type CaptureNamePromptKind = 'merge_misc' | 'new_folder' | 'merge_folders'
+export type CaptureNamePromptKind =
+  | 'merge_misc'
+  | 'new_folder'
+  | 'rename_folder'
+  | 'merge_folders'
 
 export interface CaptureNamePromptState {
   kind: CaptureNamePromptKind
   defaultName: string
   sourceName?: string
   targetName?: string
-  /** When merging misc, offer to keep original capture titles. */
+  /** When merging ungrouped captures, offer to keep original capture titles. */
   allowKeepTitles?: boolean
 }
 
@@ -48,16 +53,27 @@ export default function CaptureFolderNameDialog({
   const title =
     prompt.kind === 'merge_folders'
       ? ts('spatialCaptures.dragMergeFoldersTitle')
-      : prompt.kind === 'new_folder'
-        ? ts('spatialCaptures.dragNewFolderTitle')
-        : ts('spatialCaptures.dragMergeMiscTitle')
+      : prompt.kind === 'rename_folder'
+        ? ts('spatialCaptures.renameFolderTitle')
+        : prompt.kind === 'new_folder'
+          ? ts('spatialCaptures.newFolder')
+          : ts('spatialCaptures.dragMergeMiscTitle')
 
   const hint =
     prompt.kind === 'merge_folders'
       ? ts('spatialCaptures.dragMergeFoldersHint')
-      : prompt.kind === 'new_folder'
-        ? ts('spatialCaptures.dragNewFolderHint')
-        : ts('spatialCaptures.dragMergeMiscHint')
+      : prompt.kind === 'merge_misc'
+        ? ts('spatialCaptures.dragMergeMiscHint')
+        : null
+
+  const submit = () => {
+    const trimmed = name.trim()
+    if (!trimmed) {
+      setError(ts('spatialCaptures.folderNameRequired'))
+      return
+    }
+    onConfirm({ name: trimmed, keepTitles })
+  }
 
   return (
     <div className={styles.backdrop} role="presentation" onClick={onCancel}>
@@ -71,27 +87,23 @@ export default function CaptureFolderNameDialog({
         <h3 id={titleId} className={styles.title}>
           {title}
         </h3>
-        <p className={styles.hint}>{hint}</p>
-        <label className={styles.field}>
-          <span className={styles.label}>{ts('spatialCaptures.folderNamePlaceholder')}</span>
-          <input
-            className={styles.input}
-            value={name}
-            autoFocus
-            onChange={(event) => setName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                const trimmed = name.trim()
-                if (!trimmed) {
-                  setError(ts('spatialCaptures.folderNameRequired'))
-                  return
-                }
-                onConfirm({ name: trimmed, keepTitles })
-              }
-            }}
-          />
-        </label>
+        {hint ? <p className={styles.hint}>{hint}</p> : null}
+        <TextInput
+          fieldClassName={styles.field}
+          label={ts('spatialCaptures.folderNamePlaceholder')}
+          value={name}
+          autoFocus
+          onChange={(event) => {
+            setName(event.target.value)
+            if (error) setError(null)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              submit()
+            }
+          }}
+        />
         {prompt.kind === 'merge_folders' &&
         (prompt.sourceName || prompt.targetName) ? (
           <div className={styles.presets}>
@@ -137,14 +149,7 @@ export default function CaptureFolderNameDialog({
           <button
             type="button"
             className={`${styles.btn} ${styles.primary}`}
-            onClick={() => {
-              const trimmed = name.trim()
-              if (!trimmed) {
-                setError(ts('spatialCaptures.folderNameRequired'))
-                return
-              }
-              onConfirm({ name: trimmed, keepTitles })
-            }}
+            onClick={submit}
           >
             {ts('common.confirm')}
           </button>

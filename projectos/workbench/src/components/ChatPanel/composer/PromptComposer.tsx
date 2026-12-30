@@ -10,6 +10,7 @@ import ComposerStageDock from './ComposerStageDock'
 import ComposerTriggerMenu from './ComposerTriggerMenu'
 import ContextUsageCard from './ContextUsageCard'
 import { CONTEXT_USAGE_CARD_ID, buildContextUsageMetrics } from './contextUsageMetrics'
+import { handleComposerReactKeyDown } from './composerKeyboard'
 import {
   appendAttachment,
   detectComposerTrigger,
@@ -50,8 +51,20 @@ interface PromptComposerProps {
   submitDisabled: boolean
   stopVisible?: boolean
   onStop?: () => void
+  /** Called on Enter when send is allowed (after menu handling). */
+  onSubmit?: () => void
+  /**
+   * Called on Enter while a run is active (stop visible) to queue a follow-up.
+   * Defaults to `onSubmit` so sendPrompt can decide whether to queue or send.
+   */
+  onQueue?: () => void
   voice: VoiceProps
   onKeyDownExtra?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
+  routeVisible?: boolean
+  routeDisabled?: boolean
+  routeBusy?: boolean
+  routeTitle?: string
+  onRoute?: () => void
 }
 
 export default function PromptComposer({
@@ -66,8 +79,15 @@ export default function PromptComposer({
   submitDisabled,
   stopVisible = false,
   onStop,
+  onSubmit,
+  onQueue,
   voice,
   onKeyDownExtra,
+  routeVisible = false,
+  routeDisabled = true,
+  routeBusy = false,
+  routeTitle,
+  onRoute,
 }: PromptComposerProps) {
   const { ts } = useI18n()
   const textareaRef = useAutoResizeTextarea(draft.text, 240, chatMode)
@@ -185,6 +205,26 @@ export default function PromptComposer({
       }
     }
     onKeyDownExtra?.(event)
+    if (event.defaultPrevented) return
+
+    handleComposerReactKeyDown(event, {
+      canSend: !submitDisabled && !stopVisible,
+      stopVisible,
+      canQueue: Boolean(draft.text.trim()),
+      onSend: () => onSubmit?.(),
+      onQueue: () => (onQueue ?? onSubmit)?.(),
+      getValue: () => draft.text,
+      setValue: (next, cursor) => {
+        onDraftChange(setComposerText(draft, next))
+        requestAnimationFrame(() => {
+          const el = textareaRef.current
+          if (!el) return
+          el.selectionStart = cursor
+          el.selectionEnd = cursor
+        })
+      },
+      getTextarea: () => textareaRef.current,
+    })
   }
 
   return (
@@ -252,6 +292,11 @@ export default function PromptComposer({
             setStageSlot(null)
             setUsageOpen((value) => !value)
           }}
+          routeVisible={routeVisible}
+          routeDisabled={routeDisabled}
+          routeBusy={routeBusy}
+          routeTitle={routeTitle}
+          onRoute={onRoute}
         />
       </div>
     </div>

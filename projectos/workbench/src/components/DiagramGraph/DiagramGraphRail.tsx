@@ -1,3 +1,4 @@
+import { DataFlowIcon } from '../ui/customIcons'
 import {
   useEffect,
   useRef,
@@ -12,14 +13,13 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
-  GitBranch,
-  Layers,
   Network,
   Plus,
-  Share2,
   Waypoints,
   Workflow,
-  X,
+  ToggleRight,
+  WandSparkles,
+  Trash2,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import {
@@ -29,7 +29,7 @@ import {
   type DiagramGraphRailFolderEntry,
   type DiagramGraphRailLayout,
 } from './diagramGraphRailLayout'
-import styles from './DiagramGraphRail.module.css'
+import styles from '../GraphOverlay/graphOverlayRail.module.css'
 
 const EXPAND_DELAY_MS = 350
 const COLLAPSE_DELAY_MS = 180
@@ -40,9 +40,9 @@ const TYPE_ICON: Record<string, typeof Network> = {
   architecture: Network,
   sequence: Waypoints,
   flowchart: Workflow,
-  'data-flow': Share2,
-  state: GitBranch,
-  auto: Layers,
+  'data-flow': DataFlowIcon,
+  state: ToggleRight,
+  auto: WandSparkles,
 }
 
 function iconForVisualType(visualType: string) {
@@ -64,12 +64,12 @@ interface Props {
   onCreateFolder: () => void
   onRenameFolder: (folderId: string, title: string) => void
   onCancelRenameFolder: () => void
+  onRemoveDiagram: (diagramId: string) => void
   onRemoveFolder: (folderId: string) => void
   onMoveIntoFolder: (diagramId: string, folderId: string) => void
   onMoveFolderIntoFolder: (folderId: string, targetFolderId: string) => void
   onMoveToRail: (diagramId: string) => void
   onMoveFolderToRail: (folderId: string) => void
-  onDeleteDiagram?: (diagramId: string) => void
 }
 
 export default function DiagramGraphRail({
@@ -82,12 +82,12 @@ export default function DiagramGraphRail({
   onCreateFolder,
   onRenameFolder,
   onCancelRenameFolder,
+  onRemoveDiagram,
   onRemoveFolder,
   onMoveIntoFolder,
   onMoveFolderIntoFolder,
   onMoveToRail,
   onMoveFolderToRail,
-  onDeleteDiagram,
 }: Props) {
   const { ts } = useI18n()
   const [expanded, setExpanded] = useState(false)
@@ -208,7 +208,8 @@ export default function DiagramGraphRail({
   ) => {
     const item = byId.get(diagramId)
     if (!item) return null
-    const TypeIcon = iconForVisualType(item.visualType)
+    const visualTypeKey = item.visualType.trim().toLowerCase() || 'auto'
+    const TypeIcon = iconForVisualType(visualTypeKey)
     const active = item.id === activeDiagramId
     return (
       <div
@@ -222,6 +223,10 @@ export default function DiagramGraphRail({
         data-rail-nested={options.nested ? 'true' : undefined}
         draggable
         onDragStart={(event) => {
+          if ((event.target as Element | null)?.closest?.('[data-rail-drag-ignore]')) {
+            event.preventDefault()
+            return
+          }
           event.stopPropagation()
           event.dataTransfer.setData('text/diagram-id', diagramId)
           event.dataTransfer.effectAllowed = 'move'
@@ -237,35 +242,41 @@ export default function DiagramGraphRail({
           className={`${styles.item} ${options.nested ? styles.folderChild : ''} ${
             active ? styles.itemActive : ''
           }`}
-          data-visual-type={item.visualType}
+          data-visual-type={visualTypeKey}
           aria-current={active ? 'true' : undefined}
           aria-label={item.title}
           title={item.title}
           onClick={() => onOpen(item.id)}
         >
           <span className={styles.icon}>
-            <TypeIcon size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+            <TypeIcon size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
           </span>
           {isExpanded ? (
             <span className={styles.label}>
               <span className={styles.labelTitle}>{item.title}</span>
               {!options.nested ? (
-                <span className={styles.labelMeta}>{item.visualType}</span>
+                <span className={styles.labelMeta}>
+                  <span className={styles.statusDot} aria-hidden />
+                  {item.visualType}
+                </span>
               ) : null}
             </span>
           ) : null}
         </button>
-        {onDeleteDiagram && isExpanded ? (
-          <button
-            type="button"
-            className={styles.deleteButton}
-            aria-label={ts('chat.diagramGraph.removeDiagram')}
-            title={ts('chat.diagramGraph.removeDiagram')}
-            onClick={() => onDeleteDiagram(diagramId)}
-          >
-            <X size={12} strokeWidth={2.25} aria-hidden />
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className={styles.deleteButton}
+          data-rail-drag-ignore=""
+          aria-label={ts('chat.diagramGraph.removeDiagram')}
+          title={ts('chat.diagramGraph.removeDiagram')}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            onRemoveDiagram(diagramId)
+          }}
+        >
+          <Trash2 size={12} strokeWidth={1.75} aria-hidden />
+        </button>
       </div>
     )
   }
@@ -296,6 +307,10 @@ export default function DiagramGraphRail({
         onPointerEnter={() => scheduleReveal(entry.id)}
         onPointerLeave={() => scheduleRevealCollapse(entry.id)}
         onDragStart={(event) => {
+          if ((event.target as Element | null)?.closest?.('[data-rail-drag-ignore]')) {
+            event.preventDefault()
+            return
+          }
           event.stopPropagation()
           event.dataTransfer.setData('text/folder-id', entry.id)
           event.dataTransfer.effectAllowed = 'move'
@@ -343,7 +358,8 @@ export default function DiagramGraphRail({
         }}
       >
         <div className={styles.itemWrap}>
-          <div
+          <button
+            type="button"
             className={`${styles.item} ${styles.folderHeader} ${
               options.nested ? styles.folderChild : ''
             } ${containsActive ? styles.itemActive : ''}`}
@@ -355,14 +371,14 @@ export default function DiagramGraphRail({
               <span
                 className={`${styles.folderIcon} ${showOpen ? styles.folderIconHidden : ''}`}
               >
-                <Folder size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+                <Folder size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
               </span>
               <span
                 className={`${styles.folderIcon} ${styles.folderIconOpen} ${
                   showOpen ? '' : styles.folderIconHidden
                 }`}
               >
-                <FolderOpen size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+                <FolderOpen size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
               </span>
             </span>
             {isExpanded ? (
@@ -386,15 +402,20 @@ export default function DiagramGraphRail({
                 {itemCount}
               </span>
             ) : null}
-          </div>
+          </button>
           <button
             type="button"
             className={styles.deleteButton}
+            data-rail-drag-ignore=""
             aria-label={ts('chat.diagramGraph.removeFolder')}
             title={ts('chat.diagramGraph.removeFolder')}
-            onClick={() => onRemoveFolder(entry.id)}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation()
+              onRemoveFolder(entry.id)
+            }}
           >
-            <X size={12} strokeWidth={2.25} aria-hidden />
+            <Trash2 size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
         {isExpanded ? (
@@ -470,7 +491,7 @@ export default function DiagramGraphRail({
             onClick={onCreateFolder}
           >
             <span className={styles.createIcon}>
-              <FolderPlus size={18} strokeWidth={2} aria-hidden />
+              <FolderPlus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.diagramGraph.createFolder')}</span>
           </button>
@@ -482,7 +503,7 @@ export default function DiagramGraphRail({
             onClick={onCreate}
           >
             <span className={styles.createIcon}>
-              <Plus size={18} strokeWidth={2} aria-hidden />
+              <Plus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.diagramGraph.create')}</span>
           </button>

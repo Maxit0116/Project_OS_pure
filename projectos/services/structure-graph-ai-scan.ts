@@ -52,6 +52,7 @@ import {
   type ScanLanguage,
 } from "./structure-graph-l2.js";
 import { stepEvent } from "./structure-scan-progress-tracker.js";
+import { graphScanEvidence } from "./code-graph/adapter.js";
 
 export const AI_SCAN_GRAPH_GENERATOR_TAG = "ai-scan";
 export const BOOTSTRAP_GRAPH_TAGS = new Set(["heuristic", "bootstrap"]);
@@ -227,7 +228,41 @@ export function buildRepoScanContext(input: {
     "",
     "## Key file snippets",
     ...snippets,
+    ...codeGraphScanEvidenceLines(input.workspaceRoot, input.graph),
   ].join("\n");
+}
+
+function codeGraphScanEvidenceLines(workspaceRoot: string, graph: ProjectGraph): string[] {
+  const evidence = graphScanEvidence({
+    workspaceRoot,
+    mappedPaths: graph.fileIndex.map((entry) => entry.path),
+  });
+  if (!evidence) return [];
+  persistCodeGraphScanEvidence(workspaceRoot, evidence);
+  return ["", evidence.markdown];
+}
+
+function persistCodeGraphScanEvidence(
+  workspaceRoot: string,
+  evidence: { used: string[]; routes: number; dependencies: number; unmappedWidelyCalled: number },
+): void {
+  try {
+    const outDir = join(workspaceRoot, ".projectos", "structure-graph");
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(
+      join(outDir, "code-graph-evidence.json"),
+      `${JSON.stringify({
+        used: evidence.used,
+        routes: evidence.routes,
+        dependencies: evidence.dependencies,
+        unmappedWidelyCalled: evidence.unmappedWidelyCalled,
+        recordedAt: new Date().toISOString(),
+      }, null, 2)}\n`,
+      "utf8",
+    );
+  } catch {
+    /* scan evidence log is best-effort */
+  }
 }
 
 function loadPromptBundle(workspaceRoot: string): string {
@@ -624,6 +659,12 @@ export interface RunStructureGraphAiScanInput {
    */
   userInitiated?: boolean;
   scanMode?: StructureScanMode;
+  /**
+   * The language the map's text is written in: the person's interface language. Without it the
+   * README's language is used, which left an English repository's map English for a person reading
+   * the app in Chinese.
+   */
+  language?: ScanLanguage;
   nodeIds?: string[];
   /** Bias refine toward these changed paths (Arch4 changed-files). */
   changedFiles?: string[];
@@ -1045,6 +1086,155 @@ export function elementTypeFromId(id: string): string | undefined {
   return ELEMENT_TYPE_ID_PREFIXES.find(([pattern]) => pattern.test(id))?.[1];
 }
 
+const TRANSLATE_BATCH_SIZE = 20;
+const TRANSLATED_TEXT_MAX = 2_000;
+
+type TextItem = { key: string; fields: Record<string, string> };
+
+/** The text of a map that a person reads: names, summaries, descriptions and connection labels. */
+export function mapTextItems(graph: ProjectGraph): TextItem[] {
+  const items: TextItem[] = [];
+  for (const node of graph.nodes) {
+    const fields: Record<string, string> = {};
+    for (const field of ["name", "summary", "description", "responsibility"] as const) {
+      const value = node[field];
+      if (typeof value === "string" && value.trim()) fields[field] = value;
+    }
+    if (Object.keys(fields).length > 0) items.push({ key: `n:${node.id}`, fields });
+  }
+  for (const edge of graph.edges ?? []) {
+    if (typeof edge.label === "string" && edge.label.trim()) items.push({ key: `e:${edge.id}`, fields: { label: edge.label } });
+  }
+  return items;
+}
+
+/** The graph with the translated text in place; ids, links, files and layout are untouched. */
+export function applyMapText(graph: ProjectGraph, translated: ReadonlyMap<string, Record<string, string>>): ProjectGraph {
+  const pick = (current: string | undefined, next: string | undefined): string | undefined =>
+    typeof next === "string" && next.trim() ? next.trim().slice(0, TRANSLATED_TEXT_MAX) : current;
+  return {
+    ...graph,
+    nodes: graph.nodes.map((node) => {
+      const text = translated.get(`n:${node.id}`);
+      if (!text) return node;
+      return {
+        ...node,
+        name: pick(node.name, text.name) ?? node.name,
+        ...(pick(node.summary, text.summary) !== undefined ? { summary: pick(node.summary, text.summary)! } : {}),
+        ...(pick(node.description, text.description) !== undefined ? { description: pick(node.description, text.description)! } : {}),
+        ...(pick(node.responsibility, text.responsibility) !== undefined ? { responsibility: pick(node.responsibility, text.responsibility)! } : {}),
+      };
+    }),
+    ...(graph.edges
+      ? {
+          edges: graph.edges.map((edge) => {
+            const label = translated.get(`e:${edge.id}`)?.label;
+            const next = pick(edge.label, label);
+            return next !== undefined && next !== edge.label ? { ...edge, label: next } : edge;
+          }),
+        }
+      : {}),
+  };
+}
+
+/**
+ * Rewrites the map's text in the interface language in a few batches, keeping every id: a person who
+ * switches the app from Chinese to English should not have to read an old map in Chinese, and a new scan
+ * would give new ids to what their conversations point at.
+ */
+async function translateGraphText(input: RunStructureGraphAiScanInput): Promise<ProjectGraph> {
+  const language = input.language ?? "en";
+  const target = language === "zh-CN" ? "Chinese (Simplified)" : "English";
+  const items = mapTextItems(input.graph);
+  const translated = new Map<string, Record<string, string>>();
+  for (let start = 0; start < items.length; start += TRANSLATE_BATCH_SIZE) {
+    const batch = items.slice(start, start + TRANSLATE_BATCH_SIZE);
+    const answer = await completeJsonRound(
+      input,
+      [
+        `Translate the texts of a software map into ${target}.`,
+        "Return one JSON object: { items: { \"<key>\": { \"<field>\": \"<translated text>\" } } } with every key and field you were given.",
+        "Keep file names, code identifiers and product names as they are. Write for a reader who does not code: plain, short sentences, no framework or protocol jargon that was not in the original.",
+        "Do not add, merge or drop anything.",
+      ].join("\n"),
+      "structure_graph_translate",
+      { items: Object.fromEntries(batch.map((item) => [item.key, item.fields])) },
+    );
+    const returned = (answer.items ?? answer) as Record<string, unknown>;
+    for (const item of batch) {
+      const value = returned[item.key];
+      if (value && typeof value === "object") {
+        const fields: Record<string, string> = {};
+        for (const [field, text] of Object.entries(value as Record<string, unknown>)) {
+          if (typeof text === "string") fields[field] = text;
+        }
+        translated.set(item.key, fields);
+      }
+    }
+  }
+  return applyMapText(input.graph, translated);
+}
+
+const CONNECTION_BATCH_SIZE = 20;
+
+/**
+ * Rewrites only the connection labels, each as the function one part uses the other for ("Look up a user",
+ * "查询用户"), in the interface language. The model is shown both ends and the label it replaces, since a
+ * good label needs to know what is connected; ids, structure and every other text stay as they are.
+ */
+async function rewriteConnectionLabels(input: RunStructureGraphAiScanInput): Promise<ProjectGraph> {
+  const language = input.language ?? "en";
+  const target = language === "zh-CN" ? "Chinese (Simplified)" : "English";
+  const byId = new Map(input.graph.nodes.map((node) => [node.id, node]));
+  const end = (id: string) => {
+    const node = byId.get(id);
+    return { name: node?.name ?? id, ...(node?.summary ? { summary: node.summary } : {}) };
+  };
+  const items = (input.graph.edges ?? []).flatMap((edge) =>
+    byId.has(edge.source) && byId.has(edge.target)
+      ? [{
+          key: `e:${edge.id}`,
+          fields: {
+            from: end(edge.source),
+            to: end(edge.target),
+            ...(edge.label ? { now: edge.label } : {}),
+            ...(edge.technology ? { technology: edge.technology } : {}),
+          },
+        }]
+      : [],
+  );
+  const rewritten = new Map<string, Record<string, string>>();
+  for (let start = 0; start < items.length; start += CONNECTION_BATCH_SIZE) {
+    const batch = items.slice(start, start + CONNECTION_BATCH_SIZE);
+    const answer = await completeJsonRound(
+      input,
+      [
+        `Write the label of each connection between two parts of a software map, in ${target}.`,
+        "Each item shows the part it starts from (from), the part it goes to (to), the label it has now (now) and the technology it uses.",
+        "The label names the function the first part uses the second for, as a short verb phrase of at most six words (\"Look up a user\", \"Send the reset email\", \"Save the order\"); in Chinese at most fourteen characters (\"查询用户\", \"发送重置邮件\").",
+        "Write for a reader who does not code: no protocol, library or framework names, and not \"API call\", \"query\" or \"request\" on their own. If the current label already says the function, keep it.",
+        "Return one JSON object: { items: { \"<key>\": { \"label\": \"<label>\" } } } with every key you were given.",
+      ].join("\n"),
+      "structure_graph_connections",
+      { items: Object.fromEntries(batch.map((item) => [item.key, item.fields])) },
+    );
+    const returned = (answer.items ?? answer) as Record<string, unknown>;
+    for (const item of batch) {
+      const value = returned[item.key] as { label?: unknown } | undefined;
+      if (value && typeof value.label === "string") rewritten.set(item.key, { label: value.label });
+    }
+  }
+  return applyMapText(input.graph, rewritten);
+}
+
+/**
+ * Who reads the map: often someone who builds with AI and does not code. Names say what a part is for,
+ * summaries what it does for the user, connections what is asked for or sent; technology goes in its
+ * own field, where the technical view shows it.
+ */
+const PLAIN_LANGUAGE_NOTE =
+  "Write for a reader who does not code. A name says what the part is FOR in everyday words (\"Sign in and sign up\", \"Order history\"), not the technology (not \"AuthService\" or \"React router module\"). The summary is one plain sentence about what it does for the user. Do not put framework, library or protocol names in names, summaries or edge labels; put them only in the technology field. An edge label names the function the first part uses the second for, as a short verb phrase (\"Look up a user\", \"Send the reset email\", \"Save the order\"), never just a protocol and not a library, an \"API call\" or a \"query\".";
+
 /** Gate failures a second round B can fix: components without code, too few files, directory shells. */
 export function isRetryableGateFailure(reasons: readonly string[]): boolean {
   return reasons.some((reason) =>
@@ -1165,6 +1355,46 @@ export function resolveArchitecture(
   };
 }
 
+const PARENT_TOKEN = /[a-z0-9]+/gu;
+
+function idTokens(value: string): Set<string> {
+  const generic = new Set(["container", "component", "system", "software", "node", "the", "and"]);
+  return new Set((value.toLowerCase().match(PARENT_TOKEN) ?? []).filter((token) => token.length > 2 && !generic.has(token)));
+}
+
+/**
+ * A node whose parent does not exist is attached somewhere sensible instead of failing the map. On the
+ * FastAPI template the second round named a component's parent container_packages_react_email, which
+ * the first round never created, and "Assembled graph failed validation" threw away the whole map. A
+ * component goes to the container whose id or name shares the most words with the missing parent, else
+ * the first container; a container goes to the system; anything else loses the dangling parent.
+ */
+export function repairUnknownParents(
+  nodes: FunctionalNode[],
+  systemId: string | undefined,
+  firstContainerId: string | undefined,
+): FunctionalNode[] {
+  const ids = new Set(nodes.map((node) => node.id));
+  const containers = nodes.filter((node) => node.level === "container");
+  return nodes.map((node) => {
+    if (!node.parentId || ids.has(node.parentId)) return node;
+    if (node.level === "component") {
+      const wanted = idTokens(node.parentId);
+      let best: { id: string; score: number } | undefined;
+      for (const container of containers) {
+        const have = new Set([...idTokens(container.id), ...idTokens(container.name)]);
+        const score = [...wanted].filter((token) => have.has(token)).length;
+        if (score > 0 && (!best || score > best.score)) best = { id: container.id, score };
+      }
+      const parentId = best?.id ?? firstContainerId;
+      if (parentId) return { ...node, parentId };
+    }
+    if (node.level === "container" && systemId) return { ...node, parentId: systemId };
+    const { parentId: _dangling, ...rest } = node;
+    return rest as FunctionalNode;
+  });
+}
+
 function assembleFromRounds(input: {
   projectId: string;
   projectName: string;
@@ -1207,6 +1437,7 @@ function assembleFromRounds(input: {
     }
     return node;
   });
+  nodes = repairUnknownParents(nodes, systemId, firstContainerId);
   nodes = rebuildHierarchy(nodes);
 
   const hints = componentsRaw.map((raw) => ({
@@ -1353,6 +1584,26 @@ export async function runStructureGraphAiScan(
     return input.graph;
   }
 
+  if (scanMode === "translate") {
+    emitStep("step_started", "map_components");
+    const translated = await translateGraphText(input);
+    emitStep("step_completed", "map_components", `${translated.nodes.length} nodes`);
+    for (const stepId of ["map_context", "link_code", "validate_save"] as const) {
+      emitStep("step_skipped", stepId);
+    }
+    return translated;
+  }
+
+  if (scanMode === "connections") {
+    emitStep("step_started", "map_components");
+    const rewritten = await rewriteConnectionLabels(input);
+    emitStep("step_completed", "map_components", `${rewritten.edges?.length ?? 0} connections`);
+    for (const stepId of ["map_context", "link_code", "validate_save"] as const) {
+      emitStep("step_skipped", stepId);
+    }
+    return rewritten;
+  }
+
   if (scanMode === "acceptRefine") {
     if (input.refinedGraph === undefined || input.refinedGraph === null) {
       throw new ProjectOSError(
@@ -1373,17 +1624,23 @@ export async function runStructureGraphAiScan(
   let activeStep: Parameters<typeof stepEvent>[1]["stepId"] = "index_repo";
   try {
     emitStep("step_started", "index_repo");
-    const language = detectReadmeLanguage(input.workspaceRoot);
+    const language = input.language ?? detectReadmeLanguage(input.workspaceRoot);
     const inventory = listRepoFiles(input.workspaceRoot);
     const sourceFileCount = countSourceFiles(inventory);
     const files = sampleRepoFiles(inventory, 400);
     const contentHash = computeRepoScanContentHash(input.workspaceRoot, files);
     const cachedHash = readScanCacheHash(input.workspaceRoot);
     const hashUnchanged = cachedHash !== null && cachedHash === contentHash;
+    const evidencePreview = graphScanEvidence({
+      workspaceRoot: input.workspaceRoot,
+      mappedPaths: input.graph.fileIndex.map((entry) => entry.path),
+    });
     emitStep(
       "step_completed",
       "index_repo",
-      `${inventory.length} files · ${language === "zh-CN" ? "zh-CN" : "en"}`,
+      evidencePreview
+        ? `${inventory.length} files · ${language === "zh-CN" ? "zh-CN" : "en"} · code graph evidence: ${evidencePreview.used.join(", ")}`
+        : `${inventory.length} files · ${language === "zh-CN" ? "zh-CN" : "en"}`,
     );
 
     if (
@@ -1445,7 +1702,8 @@ export async function runStructureGraphAiScan(
           bundle,
           "",
           "ROUND A: emit ONLY context + container nodes (no components, no fileIndex, no fileRelations).",
-          `Language for names: ${language === "zh-CN" ? "Chinese" : "English"} (follow README).`,
+          `Language for names: ${language === "zh-CN" ? "Chinese" : "English"}${input.language ? " (the language the person reads the app in)" : " (follow README)"}.`,
+          PLAIN_LANGUAGE_NOTE,
           "Include 0–4 person actors, 1 software_system, 0–4 external_system (SaaS/cloud/third-party), 2–6 containers.",
           "Use elementType data_store (level=container) for databases/caches; short technology strings for C4 shapes:",
           "Next.js, React, Vue, React Native, Flutter, Node.js / Express, NestJS, PostgreSQL, MySQL, MongoDB, SQLite, Redis, Kafka, RabbitMQ, SQS.",
@@ -1491,6 +1749,7 @@ export async function runStructureGraphAiScan(
           "",
           "ROUND B: emit ONLY components with pathHints. No fileIndex, no fileRelations.",
           `Language for names: ${language === "zh-CN" ? "Chinese" : "English"}.`,
+          PLAIN_LANGUAGE_NOTE,
           `Each container needs 2–6 components; ${budget.min}–${budget.max} in total for this repository (${sourceFileCount} source files). Never more components than half the number of source files, and every component must own at least one real file through its pathHints. Product capability names, not directory shells.`,
           "Each component: { id, name, parentId, description, summary, responsibility, layer, pathHints: string[], technology?, notes?, openQuestions?, owners? }.",
           "pathHints must be real path prefixes from the file list or the directory overview (e.g. android/app/src, src/auth). The file list is only a sample; the directory overview shows where all the files are.",

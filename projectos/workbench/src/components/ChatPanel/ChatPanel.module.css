@@ -34,8 +34,18 @@
   transition: box-shadow var(--duration-normal, 250ms) var(--ease-out);
 }
 
+.confirmFlash {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tech-accent) 55%, transparent);
+  border-radius: var(--radius-md, 8px);
+  transition: box-shadow var(--duration-normal, 250ms) var(--ease-out);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .navFlash .bubble {
+    transition: none;
+  }
+
+  .confirmFlash {
     transition: none;
   }
 }
@@ -61,6 +71,31 @@
   align-items: flex-end;
 }
 
+.sourceChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 999px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.sourceChip:hover {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.sourceChip:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
 .bubble {
   max-width: 100%;
   padding: 10px 12px;
@@ -81,6 +116,23 @@
 .message:hover .messageActions,
 .message:focus-within .messageActions {
   opacity: 1;
+}
+
+.restoreCheckpointButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+
+.restoreCheckpointButton svg {
+  flex-shrink: 0;
 }
 
 .copyButton {
@@ -158,11 +210,11 @@
 
 .assistant .bubble,
 .system .bubble {
+  /* Plain text on canvas — role is carried by alignment, not by a decorative rail. */
   background: transparent;
   border: none;
-  border-left: 2px solid var(--tech-border);
   border-radius: 0;
-  padding-left: 12px;
+  padding: 4px 0;
   color: var(--tech-text-primary);
 }
 
@@ -190,6 +242,13 @@
 .explorationTrace ul {
   margin: 4px 0 0;
   padding-left: 16px;
+}
+
+.modeDiagramRefs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 12px 8px;
 }
 
 .returnToPlanBar {
@@ -238,7 +297,6 @@
   background: var(--tech-bg-muted);
   font-size: var(--font-size-sm);
   color: var(--tech-text-primary);
-  box-shadow: inset 3px 0 0 var(--custom-mode-accent, var(--tech-accent));
 }
 
 .customModeIcon {
@@ -274,8 +332,7 @@
 }
 
 .inputArea {
-  padding: var(--space-md);
-  border-top: 1px solid var(--tech-border);
+  padding: var(--space-sm) var(--space-md) var(--space-md);
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
@@ -322,14 +379,15 @@
   position: relative;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--tech-border);
-  border-radius: 6px;
-  background: var(--tech-bg-muted);
-  transition: border-color var(--duration-fast) var(--ease-out);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  transition: box-shadow var(--duration-fast) var(--ease-out);
 }
 
 .inputComposer:focus-within {
-  border-color: var(--tech-accent);
+  box-shadow: var(--tech-float-shadow-focus);
 }
 
 .input {
@@ -361,4 +419,82 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.queuedPrompts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--tech-border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--tech-bg-elevated);
+}
+
+.queuedPromptsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.queuedPromptsTitle {
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-secondary);
+}
+
+.queuedPromptsClear {
+  border: 0;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  padding: 0;
+}
+
+.queuedPromptsClear:hover {
+  color: var(--tech-text-primary);
+}
+
+.queuedPromptList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.queuedPromptItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.queuedPromptText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-primary);
+}
+
+.queuedPromptRemove {
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.queuedPromptRemove:hover {
+  color: var(--tech-text-primary);
 }

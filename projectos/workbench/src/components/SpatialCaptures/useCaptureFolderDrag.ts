@@ -9,14 +9,9 @@ import {
 export const CAPTURE_DRAG_HOLD_MS = 120
 export const CAPTURE_DRAG_MOVE_PX = 4
 
-export type CaptureDropKind =
-  | 'misc'
-  | 'folder'
-  | 'session'
-  | 'workspace-empty'
-  | 'drill-folder'
+export type CaptureDropKind = 'ungrouped' | 'folder' | 'session'
 
-export type CaptureDragSource = 'misc' | 'folder' | 'drill'
+export type CaptureDragSource = 'session' | 'folder'
 
 export interface CaptureDropTarget {
   kind: CaptureDropKind
@@ -26,6 +21,7 @@ export interface CaptureDropTarget {
 
 export interface CaptureDragState {
   sessionId: string | null
+  sessionIds: string[]
   folderId: string | null
   title: string
   source: CaptureDragSource
@@ -39,7 +35,7 @@ function readDropTarget(element: Element | null): CaptureDropTarget | null {
   if (!host) return null
   const kind = host.dataset.captureDrop as CaptureDropKind | undefined
   if (!kind) return null
-  if (kind === 'folder' || kind === 'drill-folder') {
+  if (kind === 'folder') {
     const folderId = host.dataset.folderId
     return folderId ? { kind, folderId } : null
   }
@@ -51,7 +47,9 @@ function readDropTarget(element: Element | null): CaptureDropTarget | null {
 }
 
 interface Options {
-  onDragStart?: (state: Pick<CaptureDragState, 'sessionId' | 'folderId' | 'source'>) => void
+  onDragStart?: (
+    state: Pick<CaptureDragState, 'sessionId' | 'sessionIds' | 'folderId' | 'source'>,
+  ) => void
   onDragEnd?: () => void
   onDrop: (state: CaptureDragState, target: CaptureDropTarget) => void
 }
@@ -60,6 +58,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
   const [drag, setDrag] = useState<CaptureDragState | null>(null)
   const pendingRef = useRef<{
     sessionId: string | null
+    sessionIds: string[]
     folderId: string | null
     title: string
     source: CaptureDragSource
@@ -72,6 +71,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
   const dragRef = useRef<CaptureDragState | null>(null)
   const activePointerRef = useRef<number | null>(null)
   const suppressClickRef = useRef(false)
+  const suppressResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const onDragStartRef = useRef(onDragStart)
   const onDragEndRef = useRef(onDragEnd)
   const onDropRef = useRef(onDrop)
@@ -89,6 +89,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
   const beginDrag = useCallback(
     (
       sessionId: string | null,
+      sessionIds: string[],
       folderId: string | null,
       title: string,
       source: CaptureDragSource,
@@ -98,6 +99,10 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
       captureTarget: EventTarget | null,
     ) => {
       clearPending()
+      if (suppressResetTimerRef.current) {
+        clearTimeout(suppressResetTimerRef.current)
+        suppressResetTimerRef.current = null
+      }
       suppressClickRef.current = true
       if (captureTarget instanceof Element) {
         try {
@@ -108,6 +113,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
       }
       const next: CaptureDragState = {
         sessionId,
+        sessionIds,
         folderId,
         title,
         source,
@@ -118,7 +124,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
       dragRef.current = next
       activePointerRef.current = pointerId
       setDrag(next)
-      onDragStartRef.current?.({ sessionId, folderId, source })
+      onDragStartRef.current?.({ sessionId, sessionIds, folderId, source })
     },
     [clearPending],
   )
@@ -129,11 +135,27 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
       dragRef.current = null
       setDrag(null)
       onDragEndRef.current?.()
+      // Auto-clear suppression if pointerup released outside the source without emitting click.
+      if (suppressResetTimerRef.current) {
+        clearTimeout(suppressResetTimerRef.current)
+      }
+      suppressResetTimerRef.current = setTimeout(() => {
+        suppressClickRef.current = false
+        suppressResetTimerRef.current = null
+      }, 50)
     }
     activePointerRef.current = null
   }, [clearPending])
 
-  useEffect(() => () => clearPending(), [clearPending])
+  useEffect(
+    () => () => {
+      clearPending()
+      if (suppressResetTimerRef.current) {
+        clearTimeout(suppressResetTimerRef.current)
+      }
+    },
+    [clearPending],
+  )
 
   useEffect(() => {
     if (!drag) return undefined
@@ -159,18 +181,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
       const el = document.elementFromPoint(event.clientX, event.clientY)
       const target = current?.target ?? readDropTarget(el)
       if (current && target) {
-        const selfFolder =
-          (target.kind === 'folder' || target.kind === 'drill-folder') &&
-          current.source === 'folder' &&
-          current.folderId &&
-          target.folderId === current.folderId
-        const selfSession =
-          target.kind === 'session' &&
-          current.sessionId &&
-          target.sessionId === current.sessionId
-        if (!selfFolder && !selfSession) {
-          onDropRef.current(current, target)
-        }
+        onDropRef.current(current, target)
       }
       endDrag()
     }
@@ -196,6 +207,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
       event: ReactPointerEvent,
       payload: {
         sessionId?: string | null
+        sessionIds?: string[]
         folderId?: string | null
         title: string
         source: CaptureDragSource
@@ -209,9 +221,16 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
       const pointerId = event.pointerId
       const target = event.currentTarget
       const sessionId = payload.sessionId ?? null
+      const sessionIds =
+        payload.sessionIds && payload.sessionIds.length > 0
+          ? payload.sessionIds
+          : sessionId
+            ? [sessionId]
+            : []
       const folderId = payload.folderId ?? null
       pendingRef.current = {
         sessionId,
+        sessionIds,
         folderId,
         title: payload.title,
         source: payload.source,
@@ -224,6 +243,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
           if (!pending || pending.pointerId !== pointerId) return
           beginDrag(
             sessionId,
+            sessionIds,
             folderId,
             payload.title,
             payload.source,
@@ -247,6 +267,7 @@ export function useCaptureFolderDrag({ onDragStart, onDragEnd, onDrop }: Options
       if (dx * dx + dy * dy >= CAPTURE_DRAG_MOVE_PX * CAPTURE_DRAG_MOVE_PX) {
         beginDrag(
           pending.sessionId,
+          pending.sessionIds,
           pending.folderId,
           pending.title,
           pending.source,

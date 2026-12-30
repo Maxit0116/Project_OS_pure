@@ -30,7 +30,7 @@ import {
   type LoopGraphRailFolderEntry,
   type LoopGraphRailLayout,
 } from './loopGraphRailLayout'
-import styles from './LoopGraphRail.module.css'
+import styles from '../GraphOverlay/graphOverlayRail.module.css'
 
 const EXPAND_DELAY_MS = 350
 const COLLAPSE_DELAY_MS = 180
@@ -65,12 +65,19 @@ interface Props {
   layout: LoopGraphRailLayout
   items: LoopGraphHead[]
   activeLoopId: string | null
+  /**
+   * `overlay` — Stage Manager hover rail inside the organization canvas.
+   * `sidebar` — docked LeftPanel replacement (always expanded).
+   */
+  variant?: 'overlay' | 'sidebar'
+  forceExpanded?: boolean
   renamingFolderId?: string | null
   onOpen: (loopId: string) => void
   onCreate: () => void
   onCreateFolder: () => void
   onRenameFolder: (folderId: string, title: string) => void
   onCancelRenameFolder: () => void
+  onRemoveLoop: (loopId: string) => void
   onRemoveFolder: (folderId: string) => void
   onMoveIntoFolder: (loopId: string, folderId: string) => void
   onMoveFolderIntoFolder: (folderId: string, targetFolderId: string) => void
@@ -82,12 +89,15 @@ export default function LoopGraphRail({
   layout,
   items,
   activeLoopId,
+  variant = 'overlay',
+  forceExpanded = false,
   renamingFolderId = null,
   onOpen,
   onCreate,
   onCreateFolder,
   onRenameFolder,
   onCancelRenameFolder,
+  onRemoveLoop,
   onRemoveFolder,
   onMoveIntoFolder,
   onMoveFolderIntoFolder,
@@ -104,8 +114,9 @@ export default function LoopGraphRail({
   const revealTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const collapseTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
 
+  const docked = variant === 'sidebar'
   const renaming = renamingFolderId != null
-  const isExpanded = expanded || renaming
+  const isExpanded = docked || forceExpanded || expanded || renaming
   const byId = new Map(items.map((item) => [item.id, item]))
 
   useEffect(() => {
@@ -150,13 +161,13 @@ export default function LoopGraphRail({
   }
 
   const onEnter = () => {
-    if (renaming) return
+    if (docked || renaming) return
     clearExpandTimers()
     expandTimer.current = setTimeout(() => setExpanded(true), EXPAND_DELAY_MS)
   }
 
   const onLeave = () => {
-    if (renaming) return
+    if (docked || renaming) return
     clearExpandTimers()
     collapseTimer.current = setTimeout(() => {
       setExpanded(false)
@@ -227,6 +238,10 @@ export default function LoopGraphRail({
         data-rail-nested={options.nested ? 'true' : undefined}
         draggable
         onDragStart={(event) => {
+          if ((event.target as Element | null)?.closest?.('[data-rail-drag-ignore]')) {
+            event.preventDefault()
+            return
+          }
           event.stopPropagation()
           event.dataTransfer.setData('text/loop-id', loopId)
           event.dataTransfer.effectAllowed = 'move'
@@ -249,7 +264,7 @@ export default function LoopGraphRail({
           onClick={() => onOpen(item.id)}
         >
           <span className={styles.icon}>
-            <StatusIcon size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+            <StatusIcon size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
           </span>
           {isExpanded ? (
             <span className={styles.label}>
@@ -265,6 +280,20 @@ export default function LoopGraphRail({
               ) : null}
             </span>
           ) : null}
+        </button>
+        <button
+          type="button"
+          className={styles.deleteButton}
+          data-rail-drag-ignore=""
+          aria-label={ts('chat.loopGraph.removeLoop')}
+          title={ts('chat.loopGraph.removeLoop')}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation()
+            onRemoveLoop(loopId)
+          }}
+        >
+          <X size={12} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
     )
@@ -296,6 +325,10 @@ export default function LoopGraphRail({
         onPointerEnter={() => scheduleReveal(entry.id)}
         onPointerLeave={() => scheduleRevealCollapse(entry.id)}
         onDragStart={(event) => {
+          if ((event.target as Element | null)?.closest?.('[data-rail-drag-ignore]')) {
+            event.preventDefault()
+            return
+          }
           event.stopPropagation()
           event.dataTransfer.setData('text/folder-id', entry.id)
           event.dataTransfer.effectAllowed = 'move'
@@ -343,7 +376,8 @@ export default function LoopGraphRail({
         }}
       >
         <div className={styles.itemWrap}>
-          <div
+          <button
+            type="button"
             className={`${styles.item} ${styles.folderHeader} ${
               options.nested ? styles.folderChild : ''
             } ${containsActive ? styles.itemActive : ''}`}
@@ -355,14 +389,14 @@ export default function LoopGraphRail({
               <span
                 className={`${styles.folderIcon} ${showOpen ? styles.folderIconHidden : ''}`}
               >
-                <Folder size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+                <Folder size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
               </span>
               <span
                 className={`${styles.folderIcon} ${styles.folderIconOpen} ${
                   showOpen ? '' : styles.folderIconHidden
                 }`}
               >
-                <FolderOpen size={options.nested ? 16 : 18} strokeWidth={2} aria-hidden />
+                <FolderOpen size={options.nested ? 16 : 20} strokeWidth={1.75} aria-hidden />
               </span>
             </span>
             {isExpanded ? (
@@ -386,15 +420,20 @@ export default function LoopGraphRail({
                 {itemCount}
               </span>
             ) : null}
-          </div>
+          </button>
           <button
             type="button"
             className={styles.deleteButton}
+            data-rail-drag-ignore=""
             aria-label={ts('chat.loopGraph.removeFolder')}
             title={ts('chat.loopGraph.removeFolder')}
-            onClick={() => onRemoveFolder(entry.id)}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation()
+              onRemoveFolder(entry.id)
+            }}
           >
-            <X size={12} strokeWidth={2.25} aria-hidden />
+            <X size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
         {isExpanded ? (
@@ -425,24 +464,38 @@ export default function LoopGraphRail({
   }
 
   return (
-    <div className={styles.slot} data-loop-graph-rail-slot="">
+    <div
+      className={`${styles.slot} ${docked ? styles.slotSidebar : ''}`}
+      data-loop-graph-rail-slot=""
+      data-rail-variant={variant}
+    >
       <nav
-        className={`${styles.rail} ${isExpanded ? styles.railExpanded : ''}`}
+        className={`${styles.rail} ${isExpanded ? styles.railExpanded : ''} ${
+          docked ? styles.railSidebar : ''
+        }`}
         aria-label={ts('chat.loopGraph.rail')}
         data-loop-graph-rail=""
         data-expanded={isExpanded ? 'true' : 'false'}
-        onPointerEnter={onEnter}
-        onPointerLeave={onLeave}
-        onFocusCapture={() => {
-          clearExpandTimers()
-          setExpanded(true)
-        }}
-        onBlurCapture={(event) => {
-          if (renaming) return
-          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-            onLeave()
-          }
-        }}
+        onPointerEnter={docked ? undefined : onEnter}
+        onPointerLeave={docked ? undefined : onLeave}
+        onFocusCapture={
+          docked
+            ? undefined
+            : () => {
+                clearExpandTimers()
+                setExpanded(true)
+              }
+        }
+        onBlurCapture={
+          docked
+            ? undefined
+            : (event) => {
+                if (renaming) return
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  onLeave()
+                }
+              }
+        }
         onDragOver={(event) => {
           if (!dragPayload) return
           event.preventDefault()
@@ -470,7 +523,7 @@ export default function LoopGraphRail({
             onClick={onCreateFolder}
           >
             <span className={styles.createIcon}>
-              <FolderPlus size={18} strokeWidth={2} aria-hidden />
+              <FolderPlus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.loopGraph.createFolder')}</span>
           </button>
@@ -482,7 +535,7 @@ export default function LoopGraphRail({
             onClick={onCreate}
           >
             <span className={styles.createIcon}>
-              <Plus size={18} strokeWidth={2} aria-hidden />
+              <Plus size={20} strokeWidth={1.75} aria-hidden />
             </span>
             <span className={styles.createLabel}>{ts('chat.loopGraph.create')}</span>
           </button>

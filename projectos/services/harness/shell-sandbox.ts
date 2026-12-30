@@ -3,13 +3,16 @@ import * as childProcess from "node:child_process";
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
-import { basename, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
+import { tmpdir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 import type { ExecCommand, VerificationCommandResult } from "../../contracts/exec-command.js";
 import {
@@ -17,7 +20,15 @@ import {
   ShellSandboxConfigSchema,
   type ShellSandboxClassification,
   type ShellSandboxConfig,
+  type ShellSandboxConfigInput,
 } from "../../contracts/shell-sandbox.js";
+import {
+  ensureSeatbeltProfileFile,
+  getSandboxCapability,
+  networkPolicyFromConfig,
+  wrapSpawnForSeatbelt,
+  type SandboxCapability,
+} from "./seatbelt-profile.js";
 
 const SANDBOX_FILE = ".projectos/sandbox.json";
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
@@ -56,7 +67,10 @@ const NETWORK_BINARIES = new Set([
   "fetch",
 ]);
 
-/** Binaries we are willing to soft-run without OS isolation (v0). */
+/**
+ * Binaries we are willing to soft-run without OS isolation. With macOS Seatbelt
+ * active, non-network binaries outside this set may still run under the profile.
+ */
 const SOFT_SAFE_BINARIES = new Set([
   "node",
   "nodejs",
@@ -79,7 +93,200 @@ const SOFT_SAFE_BINARIES = new Set([
   "rustc",
   "make",
   "cmake",
+  "sh",
+  "bash",
+  "zsh",
+  "git",
 ]);
+
+/**
+ * Node-family binaries that `--require` a soft-sandbox preload. Defense in depth
+ * alongside Seatbelt: non-Node tools (python, go, cargo, sh, …) rely on OS isolation
+ * when available, and soft argv/env policy otherwise.
+ */
+const NODE_RUNTIME_BINARIES = new Set(["node", "nodejs", "npm", "npx", "pnpm", "yarn", "bun", "deno", "vitest", "tsc", "eslint", "prettier"]);
+
+/** Env var holding the `path.delimiter`-joined real roots the child may write under. */
+const SANDBOX_WRITE_ROOTS_ENV = "PROJECTOS_SANDBOX_WRITE_ROOTS";
+
+/**
+ * A soft, in-process guard that is `require`d into allow-listed Node runtimes. On platforms without
+ * Seatbelt it is the only write/network confinement (`softOnly: true`). On macOS with `sandbox-exec`
+ * it remains defense in depth under `isolationMode: "macos-seatbelt"`. What it closes for Node:
+ *   - when networkAccess is false, outbound network (net/tls/http/https/dns/fetch/WebSocket) throws;
+ *   - writes (fs / fs/promises write family) are confined to the workspace, temp, and configured
+ *     additional roots; reads are untouched.
+ * It is written to a temp file and passed via NODE_OPTIONS so it also reaches child Node processes.
+ */
+const NODE_SOFT_SANDBOX_PRELOAD = String.raw`'use strict';
+// Project OS soft sandbox Node preload. Soft only: a determined process can bypass it.
+try {
+  if (process.env.PROJECTOS_SANDBOX === '1') {
+    const path = require('node:path');
+    const fs = require('node:fs');
+    const networkBlocked = process.env.PROJECTOS_SANDBOX_NETWORK === '0';
+    const rootsRaw = process.env.PROJECTOS_SANDBOX_WRITE_ROOTS || '';
+    const roots = rootsRaw ? rootsRaw.split(path.delimiter).filter(Boolean) : [];
+    const enforceWrites = roots.length > 0;
+
+    const denyError = (code, message) => { const e = new Error(message); e.code = code; return e; };
+    const netDenial = (what) => denyError('EPERM', 'ProjectOS soft sandbox: ' + what + ' blocked (networkAccess:false)');
+
+    if (networkBlocked) {
+      const block = (what) => function () { throw netDenial(what); };
+      try { const net = require('node:net');
+        net.Socket.prototype.connect = function () { throw netDenial('socket connect'); };
+        net.connect = block('net.connect'); net.createConnection = block('net.createConnection');
+      } catch (e) {}
+      try { const tls = require('node:tls'); tls.connect = block('tls.connect'); } catch (e) {}
+      try { const http = require('node:http'); http.request = block('http.request'); http.get = block('http.get'); } catch (e) {}
+      try { const https = require('node:https'); https.request = block('https.request'); https.get = block('https.get'); } catch (e) {}
+      try { const dns = require('node:dns');
+        const cbBlock = function () { const a = arguments; const cb = a[a.length - 1]; const err = netDenial('dns lookup');
+          if (typeof cb === 'function') { process.nextTick(() => cb(err)); return; } throw err; };
+        for (const n of ['lookup','resolve','resolve4','resolve6','resolveAny','resolveCname','resolveMx','resolveTxt','resolveSrv','resolveNs','resolvePtr','reverse'])
+          if (typeof dns[n] === 'function') dns[n] = cbBlock;
+        if (dns.promises) for (const n of ['lookup','resolve','resolve4','resolve6'])
+          if (typeof dns.promises[n] === 'function') dns.promises[n] = () => Promise.reject(netDenial('dns lookup'));
+      } catch (e) {}
+      try { globalThis.fetch = () => Promise.reject(netDenial('fetch')); } catch (e) {}
+      if (typeof globalThis.WebSocket === 'function') { try { globalThis.WebSocket = function () { throw netDenial('WebSocket'); }; } catch (e) {} }
+    }
+
+    if (enforceWrites) {
+      const origExistsSync = fs.existsSync;
+      const origRealpathSync = fs.realpathSync;
+      const fileURLToPath = require('node:url').fileURLToPath;
+      const effectiveReal = (target) => {
+        const abs = path.resolve(target); let existing = abs; const tail = [];
+        for (let i = 0; i < 4096; i++) {
+          let ok = false; try { ok = origExistsSync(existing); } catch (e) { ok = false; }
+          if (ok) break;
+          const parent = path.dirname(existing); tail.unshift(path.basename(existing));
+          if (parent === existing) { existing = parent; break; } existing = parent;
+        }
+        let real; try { real = origRealpathSync(existing); } catch (e) { real = existing; }
+        return tail.length ? path.join(real, ...tail) : real;
+      };
+      const isAllowed = (p) => { const real = effectiveReal(p);
+        for (const root of roots) if (real === root || real.startsWith(root + path.sep)) return true; return false; };
+      const toPath = (target) => {
+        if (typeof target === 'string') return target;
+        if (target instanceof URL) { try { return fileURLToPath(target); } catch (e) { return undefined; } }
+        if (Buffer.isBuffer(target)) return target.toString();
+        return undefined;
+      };
+      const assertWrite = (target) => { const p = toPath(target); if (p === undefined) return;
+        if (!isAllowed(p)) throw denyError('EPERM', "ProjectOS soft sandbox: write to '" + p + "' is outside the allowed workspace roots"); };
+      const flagsAreWrite = (flags) => { if (flags == null) return false;
+        if (typeof flags === 'number') { const O = fs.constants; return Boolean(flags & (O.O_WRONLY | O.O_RDWR | O.O_CREAT | O.O_TRUNC | O.O_APPEND)); }
+        return /[wa+]/.test(String(flags)); };
+
+      const wrapCb = (obj, name, check) => { const orig = obj[name]; if (typeof orig !== 'function') return;
+        obj[name] = function () { const args = arguments;
+          try { check(args); } catch (err) { const cb = args[args.length - 1];
+            if (typeof cb === 'function') { process.nextTick(() => cb(err)); return; } throw err; }
+          return orig.apply(this, args); }; };
+      const wrapSync = (obj, name, check) => { const orig = obj[name]; if (typeof orig !== 'function') return;
+        obj[name] = function () { check(arguments); return orig.apply(this, arguments); }; };
+      const wrapPromise = (obj, name, check) => { const orig = obj[name]; if (typeof orig !== 'function') return;
+        obj[name] = function () { try { check(arguments); } catch (err) { return Promise.reject(err); } return orig.apply(this, arguments); }; };
+
+      const one = (a) => assertWrite(a[0]);
+      const two = (a) => { assertWrite(a[0]); assertWrite(a[1]); };
+      const dest = (a) => assertWrite(a[1]);
+      const openCheck = (a) => { if (flagsAreWrite(a[1])) assertWrite(a[0]); };
+
+      const singles = ['writeFile','appendFile','truncate','mkdir','rmdir','rm','unlink','chmod','lchmod','chown','lchown','utimes','lutimes','mkdtemp'];
+      const twoBoth = ['rename'];
+      const destOnly = ['copyFile','cp','link','symlink'];
+      for (const n of singles) { wrapCb(fs, n, one); wrapSync(fs, n + 'Sync', one); }
+      for (const n of twoBoth) { wrapCb(fs, n, two); wrapSync(fs, n + 'Sync', two); }
+      for (const n of destOnly) { wrapCb(fs, n, dest); wrapSync(fs, n + 'Sync', dest); }
+      wrapCb(fs, 'open', openCheck); wrapSync(fs, 'openSync', openCheck);
+      { const orig = fs.createWriteStream; if (typeof orig === 'function')
+        fs.createWriteStream = function () { assertWrite(arguments[0]); return orig.apply(this, arguments); }; }
+
+      for (const fsp of [fs.promises, (() => { try { return require('node:fs/promises'); } catch (e) { return undefined; } })()]) {
+        if (!fsp) continue;
+        for (const n of singles) wrapPromise(fsp, n, one);
+        for (const n of twoBoth) wrapPromise(fsp, n, two);
+        for (const n of destOnly) wrapPromise(fsp, n, dest);
+        wrapPromise(fsp, 'open', openCheck);
+      }
+    }
+  }
+} catch (e) { /* a preload failure must never crash the child */ }
+`;
+
+let cachedPreloadPath: string | undefined;
+
+/** Writes the Node soft-sandbox preload to a cached temp file and returns its absolute path. */
+export function ensureNodeSandboxPreload(): string {
+  if (cachedPreloadPath && existsSync(cachedPreloadPath)) return cachedPreloadPath;
+  const digest = createHash("sha256").update(NODE_SOFT_SANDBOX_PRELOAD).digest("hex").slice(0, 16);
+  const dir = join(tmpdir(), "projectos-soft-sandbox");
+  const file = join(dir, `node-preload-${digest}.cjs`);
+  try {
+    mkdirSync(dir, { recursive: true });
+    if (!existsSync(file)) writeFileSync(file, NODE_SOFT_SANDBOX_PRELOAD, "utf8");
+    cachedPreloadPath = file;
+  } catch {
+    // If the preload cannot be materialized, fall back to env-only tightening (still soft).
+  }
+  return cachedPreloadPath ?? file;
+}
+
+/** Real absolute roots a sandboxed command may write under: workspace, temp (opt), and config roots. */
+/**
+ * Canonical path of `candidate` even when it does not exist yet: the nearest existing ancestor is
+ * resolved through symlinks and the missing tail is re-appended. A root that is created later (e.g.
+ * `vendor/`) must compare equal to the real path the kernel reports (macOS: /var -> /private/var).
+ */
+function realpathThroughMissingTail(candidate: string): string {
+  const absolute = resolve(candidate);
+  let existing = absolute;
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync(existing), ...tail);
+    } catch {
+      const parent = dirname(existing);
+      if (parent === existing) return absolute;
+      tail.unshift(basename(existing));
+      existing = parent;
+    }
+  }
+}
+
+export function resolveWritableRoots(
+  workspaceRoot: string,
+  config: ShellSandboxConfig | ShellSandboxConfigInput,
+): string[] {
+  const resolved = ShellSandboxConfigSchema.parse(config);
+  const roots = new Set<string>();
+  const addReal = (candidate: string): void => {
+    roots.add(realpathThroughMissingTail(candidate));
+  };
+  addReal(workspaceRoot);
+  if (resolved.allowTempWrites) addReal(tmpdir());
+  for (const extra of resolved.additionalWritableRoots) {
+    const abs = isAbsolute(extra) ? extra : resolve(workspaceRoot, extra);
+    addReal(abs);
+  }
+  return [...roots];
+}
+
+function isNodeRuntimeCommand(command: string): boolean {
+  const base = commandBaseName(command);
+  if (NODE_RUNTIME_BINARIES.has(base)) return true;
+  try {
+    if (resolve(command) === resolve(process.execPath)) return true;
+  } catch {
+    /* ignore */
+  }
+  return base === commandBaseName(process.execPath);
+}
 
 export function loadShellSandboxConfig(workspaceRoot: string): ShellSandboxConfig {
   const absolute = join(workspaceRoot, SANDBOX_FILE);
@@ -184,23 +391,41 @@ function argsEscapeWorkspace(
   return false;
 }
 
+function classificationMeta(capability: SandboxCapability): {
+  softOnly: boolean;
+  isolationMode: ShellSandboxClassification["isolationMode"];
+  platform: ShellSandboxClassification["platform"];
+  fallbackReason?: string;
+} {
+  return {
+    softOnly: capability.softOnly,
+    isolationMode: capability.isolationMode,
+    platform: detectPlatform(),
+    ...(capability.fallbackReason ? { fallbackReason: capability.fallbackReason } : {}),
+  };
+}
+
 /**
- * Classify a structured argv invocation for soft sandbox execution.
- * Unknown / unsafe → `ask`. Protected / hard-block → `deny`.
- * Never returns a "full access" path.
+ * Classify a structured argv invocation for sandboxed execution.
+ * Unknown / unsafe under soft-only → `ask`. Protected / hard-block → `deny`.
+ * With macOS Seatbelt available, non-network binaries outside the soft allow-list
+ * may still be `sandboxed` under the OS profile. Never returns a "full access" path.
  */
 export function classifyShellInvocation(input: {
   workspaceRoot: string;
   command: string;
   args: readonly string[];
-  config?: ShellSandboxConfig;
+  config?: ShellSandboxConfigInput;
   /** The folder the command runs in, when not the workspace root. */
   commandDirectory?: string;
+  /** Override capability probe (tests). Defaults to process-wide detection. */
+  capability?: SandboxCapability;
 }): ShellSandboxClassification {
-  const config = input.config ?? ShellSandboxConfigSchema.parse({ version: "0.1.0" });
+  const config = ShellSandboxConfigSchema.parse(input.config ?? { version: "0.1.0" });
+  const capability = input.capability ?? getSandboxCapability();
+  const meta = classificationMeta(capability);
   const reasons: string[] = [];
-  const platform = detectPlatform();
-  const softOnly = true; // v0: no Seatbelt/Landlock integration yet
+  const seatbeltActive = capability.isolationMode === "macos-seatbelt";
 
   const protectedHit = touchesProtectedPath(input.workspaceRoot, [
     input.command,
@@ -210,8 +435,7 @@ export function classifyShellInvocation(input: {
     return ShellSandboxClassificationSchema.parse({
       decision: "deny",
       reasons: [`protected_path:${protectedHit}`],
-      softOnly,
-      platform,
+      ...meta,
     });
   }
 
@@ -219,8 +443,7 @@ export function classifyShellInvocation(input: {
     return ShellSandboxClassificationSchema.parse({
       decision: "ask",
       reasons: ["network_binary_requires_approval_or_networkAccess"],
-      softOnly,
-      platform,
+      ...meta,
     });
   }
 
@@ -229,35 +452,50 @@ export function classifyShellInvocation(input: {
     return ShellSandboxClassificationSchema.parse({
       decision: "ask",
       reasons,
-      softOnly,
-      platform,
+      ...meta,
     });
   }
 
   if (!isSoftSafeBinary(input.command)) {
-    reasons.push("unknown_binary_requires_approval");
-    reasons.push("os_sandbox_unavailable_soft_only");
-    return ShellSandboxClassificationSchema.parse({
-      decision: "ask",
-      reasons,
-      softOnly,
-      platform,
-    });
+    if (!seatbeltActive) {
+      reasons.push("unknown_binary_requires_approval");
+      reasons.push("os_sandbox_unavailable_soft_only");
+      return ShellSandboxClassificationSchema.parse({
+        decision: "ask",
+        reasons,
+        ...meta,
+      });
+    }
+    // Seatbelt confines FS writes / network for arbitrary binaries (python, go, cargo, sh, …).
+    reasons.push("macos_seatbelt:unknown_binary_confined");
   }
 
-  if (softOnly) {
+  if (seatbeltActive) {
+    reasons.push("macos_seatbelt");
+  } else {
     reasons.push("soft_sandbox_v0");
+    if (capability.fallbackReason) {
+      reasons.push(`fallback:${capability.fallbackReason}`);
+    }
+  }
+  // Node-family runtimes additionally get the in-process network/write guard (defense in depth).
+  if (isNodeRuntimeCommand(input.command)) {
+    reasons.push(config.networkAccess
+      ? "node_soft_guard:write-confined"
+      : "node_soft_guard:no-network,write-confined");
   }
 
   return ShellSandboxClassificationSchema.parse({
     decision: "sandboxed",
     reasons,
-    softOnly,
-    platform,
+    ...meta,
   });
 }
 
-function buildSandboxedEnv(config: ShellSandboxConfig): NodeJS.ProcessEnv {
+function buildSandboxedEnv(
+  config: ShellSandboxConfig,
+  context: { workspaceRoot: string; command: string },
+): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   env.PROJECTOS_SANDBOX = "1";
   env.PROJECTOS_SANDBOX_NETWORK = config.networkAccess ? "1" : "0";
@@ -275,13 +513,22 @@ function buildSandboxedEnv(config: ShellSandboxConfig): NodeJS.ProcessEnv {
       delete env[key];
     }
   }
+  // Confine writes to the workspace (+ temp + configured roots) for every sandboxed run, and, for
+  // Node-family runtimes, `--require` the in-process guard as defense in depth (Seatbelt when active).
+  const roots = resolveWritableRoots(context.workspaceRoot, config);
+  env[SANDBOX_WRITE_ROOTS_ENV] = roots.join(delimiter);
+  if (isNodeRuntimeCommand(context.command)) {
+    const preload = ensureNodeSandboxPreload();
+    const requireFlag = `--require "${preload}"`;
+    env.NODE_OPTIONS = [env.NODE_OPTIONS, requireFlag].filter(Boolean).join(" ");
+  }
   return env;
 }
 
 export interface RunSandboxedCommandInput {
   command: ExecCommand;
   cwd: string;
-  config?: ShellSandboxConfig;
+  config?: ShellSandboxConfigInput;
   /**
    * When true, `ask` classifications may soft-run (caller already obtained
    * human approval, e.g. verification command-set approval). `deny` still blocks.
@@ -289,6 +536,8 @@ export interface RunSandboxedCommandInput {
   approvalResolved?: boolean;
   /** Cancelling uses the same process cleanup as a timeout. */
   signal?: AbortSignal;
+  /** Override capability probe (tests). Defaults to process-wide detection. */
+  capability?: SandboxCapability;
 }
 
 export interface RunSandboxedCommandResult extends VerificationCommandResult {
@@ -333,18 +582,23 @@ export function resolveCommandDirectory(
 }
 
 /**
- * Run a command under soft sandbox policy. Does not escalate to full access.
+ * Run a command under sandbox policy (Seatbelt on macOS when available, else soft).
+ * Does not escalate to full access.
  */
 export async function runSandboxedCommand(
   input: RunSandboxedCommandInput,
 ): Promise<RunSandboxedCommandResult> {
-  const config = input.config ?? loadShellSandboxConfig(input.cwd);
+  const config = ShellSandboxConfigSchema.parse(
+    input.config ?? loadShellSandboxConfig(input.cwd),
+  );
+  const capability = input.capability ?? getSandboxCapability();
   const directory = resolveCommandDirectory(input.cwd, input.command.cwd);
   const classification = classifyShellInvocation({
     workspaceRoot: input.cwd,
     command: input.command.command,
     args: input.command.args,
     config,
+    capability,
     ...("path" in directory ? { commandDirectory: directory.path } : {}),
   });
 
@@ -423,7 +677,14 @@ export async function runSandboxedCommand(
 
   try {
     const before = fingerprintProtectedPaths(input.cwd);
-    const result = await spawnCaptured(input.command, directory.path, config, input.signal);
+    const result = await spawnCaptured(
+      input.command,
+      directory.path,
+      config,
+      input.cwd,
+      capability,
+      input.signal,
+    );
     const protectedPathsChanged = fingerprintProtectedPaths(input.cwd) !== before;
     const notice = "protected_paths_changed: review sandbox and permission files";
     return {
@@ -509,6 +770,8 @@ function spawnCaptured(
   command: ExecCommand,
   cwd: string,
   config: ShellSandboxConfig,
+  workspaceRoot: string,
+  capability: SandboxCapability,
   signal?: AbortSignal,
 ): Promise<
   VerificationCommandResult & {
@@ -529,12 +792,31 @@ function spawnCaptured(
       ? "process-group"
       : "direct-child-only";
 
-    const child = childProcess.spawn(command.command, command.args, {
+    const writableRoots = resolveWritableRoots(workspaceRoot, config);
+    let spawnCommand = command.command;
+    let spawnArgs = [...command.args];
+    if (capability.isolationMode === "macos-seatbelt") {
+      const profilePath = ensureSeatbeltProfileFile({
+        workspaceRoot: realpathThroughMissingTail(workspaceRoot),
+        writableRoots,
+        network: networkPolicyFromConfig(config),
+      });
+      const wrapped = wrapSpawnForSeatbelt({
+        command: command.command,
+        args: command.args,
+        capability,
+        profilePath,
+      });
+      spawnCommand = wrapped.command;
+      spawnArgs = wrapped.args;
+    }
+
+    const child = childProcess.spawn(spawnCommand, spawnArgs, {
       cwd,
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      env: buildSandboxedEnv(config),
+      env: buildSandboxedEnv(config, { workspaceRoot, command: command.command }),
       detached: useProcessGroup,
     });
 

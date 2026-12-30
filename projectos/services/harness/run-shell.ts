@@ -20,6 +20,7 @@ import {
   runSandboxedCommand,
   type RunSandboxedCommandResult,
 } from "./shell-sandbox.js";
+import { getSandboxCapability } from "./seatbelt-profile.js";
 
 export interface RunHarnessShellInput {
   workspaceRoot: string;
@@ -99,6 +100,7 @@ export async function runHarnessShell(
   const verificationApproved = policyTool === "run_verification" &&
     input.policyAskResolved === true;
   if (decision.decision === "ask" && !shellApproved && !verificationApproved) {
+    const capability = getSandboxCapability();
     return withToolResult(policyTool, {
       command: input.command,
       status: "failed",
@@ -110,7 +112,8 @@ export async function runHarnessShell(
       sandbox: {
         decision: "ask",
         reasons: ["tool_policy_ask", decision.reason],
-        softOnly: true,
+        softOnly: capability.softOnly,
+        isolationMode: capability.isolationMode,
         platform:
           process.platform === "darwin"
             ? "darwin"
@@ -119,6 +122,9 @@ export async function runHarnessShell(
               : process.platform === "win32"
                 ? "win32"
                 : "other",
+        ...(capability.fallbackReason
+          ? { fallbackReason: capability.fallbackReason }
+          : {}),
       },
       blocked: true,
     });

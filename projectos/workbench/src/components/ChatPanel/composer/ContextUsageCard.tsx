@@ -1,4 +1,4 @@
-import { Minus } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import type { ContextAssembly } from '@contracts/index'
 import { useI18n } from '../../../i18n'
 import {
@@ -62,7 +62,7 @@ export default function ContextUsageCard({
             aria-label={ts('context.collapse')}
             title={ts('context.collapse')}
           >
-            <Minus size={14} strokeWidth={2.25} aria-hidden />
+            <ChevronDown size={14} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       </div>

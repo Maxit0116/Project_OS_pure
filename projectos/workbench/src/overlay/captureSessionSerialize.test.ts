@@ -61,8 +61,10 @@ describe('captureSessionSerialize', () => {
       viewport: { width: 1000, height: 800 },
       regions: [region],
       backdropAssetPath: '.projectos/spatial-captures/assets/cap_abc-backdrop.png',
+      folderId: 'folder_1',
     })
     expect(session.id).toBe('cap_abc')
+    expect(session.folderId).toBe('folder_1')
     expect(session.regions).toHaveLength(1)
     expect(session.regions[0]?.arrows[0]?.prompt).toBe('Hello')
     expect(session.title).toBe('Hello')

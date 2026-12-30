@@ -1,5 +1,6 @@
 import {
   FIRST_PRINCIPLES_LAYER_ORDER,
+  FIRST_PRINCIPLES_SCOPE_ROUND_COUNT,
   FIRST_PRINCIPLES_TURN_SOFT_LIMIT,
   FirstPrinciplesSessionSchema,
   type FirstPrinciplesAnswer,
@@ -9,6 +10,7 @@ import {
   type FirstPrinciplesHandoffTarget,
   type FirstPrinciplesLayerId,
   type FirstPrinciplesLayerState,
+  type FirstPrinciplesOrigin,
   type FirstPrinciplesQuestion,
   type FirstPrinciplesSession,
   type FirstPrinciplesThesis,
@@ -16,6 +18,10 @@ import {
 } from "../../contracts/first-principles.js";
 import { ProjectOSError } from "../../errors.js";
 import { fallbackQuestionForLayer } from "./fallback-questions.js";
+import {
+  fallbackScopeRound,
+  knownFactsForScope,
+} from "./scope-questions.js";
 
 export interface AnswerTurnOptions {
   /** Override fallback when advancing to the next layer / retry. */
@@ -109,7 +115,7 @@ function applyAnswerSideEffects(
   return next;
 }
 
-function inferVerdict(session: FirstPrinciplesSession): FirstPrinciplesVerdict {
+export function inferVerdict(session: FirstPrinciplesSession): FirstPrinciplesVerdict {
   const killAnswers = session.layers
     .find((l) => l.id === "L2")
     ?.answers.at(-1);
@@ -121,12 +127,44 @@ function inferVerdict(session: FirstPrinciplesSession): FirstPrinciplesVerdict {
   return "go";
 }
 
+function scopeAnswerLines(session: FirstPrinciplesSession): string[] {
+  const lines: string[] = [];
+  for (const round of session.scopeRounds ?? []) {
+    for (const answer of round.answers) {
+      const question = round.questions.find((item) => item.id === answer.questionId);
+      if (!question) continue;
+      const text = answerText(answer, question).trim();
+      if (!text) continue;
+      const key = question.decisionKey ? `${question.decisionKey}: ` : "";
+      lines.push(`${key}${text}`);
+    }
+  }
+  return lines.slice(0, 16);
+}
+
+export function decidedClausesFromSession(session: FirstPrinciplesSession): string[] {
+  const thesis = session.thesis;
+  if (thesis?.decidedClauses?.length) return thesis.decidedClauses.slice(0, 16);
+  return scopeAnswerLines(session);
+}
+
 export function buildThesisDraft(session: FirstPrinciplesSession): FirstPrinciplesThesis {
   const verdict = inferVerdict(session);
   const title =
     session.problemStatement?.slice(0, 80) ||
     session.rawVision.slice(0, 80) ||
     "Untitled thesis";
+  const clauses = scopeAnswerLines(session);
+  const termLine = clauses.find((line) => line.startsWith("term: "));
+  const successLine = clauses.find((line) => line.startsWith("success: "));
+  const boundaryLine = clauses.find((line) => line.startsWith("boundary: "));
+  const triggerLine = clauses.find((line) => line.startsWith("trigger: "));
+  const nonGoals = [
+    ...session.nonGoals,
+    ...(boundaryLine ? [boundaryLine.replace(/^boundary:\s*/, "").slice(0, 240)] : []),
+  ]
+    .map((item) => item.trim())
+    .filter(Boolean);
   return {
     title,
     thesis:
@@ -141,12 +179,35 @@ export function buildThesisDraft(session: FirstPrinciplesSession): FirstPrincipl
             ? "尚不清晰（跟风风险）"
             : "待明确",
     whyNow: "当前愿景冲动需要被最小切片验证，而不是直接铺开开发",
-    mvp: session.mvpObligation || "尚未定义最小切片",
+    mvp: triggerLine
+      ? `${session.mvpObligation || "尚未定义最小切片"}；触发：${triggerLine.replace(/^trigger:\s*/, "")}`
+      : session.mvpObligation || "尚未定义最小切片",
     successSignal:
-      session.acceptanceSignals[0] || "有一次真实使用证明核心假设成立或失败",
-    nonGoals: session.nonGoals.length > 0 ? session.nonGoals : ["本次不做完整产品化"],
+      successLine?.replace(/^success:\s*/, "") ||
+      session.acceptanceSignals[0] ||
+      "有一次真实使用证明核心假设成立或失败",
+    nonGoals: (nonGoals.length > 0 ? [...new Set(nonGoals)] : ["本次不做完整产品化"]).slice(0, 12),
     confidence: verdict === "go" ? 3 : 2,
     verdict,
+    ...(termLine
+      ? {
+          terms: [
+            {
+              term: termLine.replace(/^term:\s*/, "").slice(0, 80),
+              definition: `本功能在本项目中的约定叫法：${termLine.replace(/^term:\s*/, "")}`.slice(0, 400),
+            },
+          ],
+        }
+      : {}),
+    ...(clauses.length
+      ? {
+          inScope: clauses
+            .filter((line) => /^(trigger|success|failure|scenario):/.test(line))
+            .map((line) => line.replace(/^[a-z]+:\s*/, "").slice(0, 240))
+            .slice(0, 12),
+          decidedClauses: clauses.map((line) => line.slice(0, 400)),
+        }
+      : {}),
   };
 }
 
@@ -167,8 +228,21 @@ export function buildHandoffBrief(session: FirstPrinciplesSession): string {
     session.diagramIds.length
       ? `Diagrams: ${session.diagramIds.join(", ")}`
       : "",
+    t.terms?.length
+      ? `Terms:\n${t.terms.map((item) => `- ${item.term}: ${item.definition}`).join("\n")}`
+      : "",
+    t.inScope?.length ? `In scope:\n${t.inScope.map((item) => `- ${item}`).join("\n")}` : "",
+    decidedClausesFromSession(session).length
+      ? `Decided clauses:\n${decidedClausesFromSession(session)
+          .map((item) => `- ${item}`)
+          .join("\n")}`
+      : "",
+    session.knownFacts?.length
+      ? `Known facts:\n${session.knownFacts.map((item) => `- ${item.text}`).join("\n")}`
+      : "",
     "",
     "Do not re-ask synonymous clarifying questions already decided above.",
+    "If a later plan or implementation drops one of the decided clauses, call that out before continuing.",
   ]
     .filter(Boolean)
     .join("\n");
@@ -193,13 +267,165 @@ export function collectClarifyingAnswers(
       });
     }
   }
-  return out;
+  for (const round of session.scopeRounds ?? []) {
+    for (const answer of round.answers) {
+      const question = round.questions.find((q) => q.id === answer.questionId);
+      if (!question) continue;
+      const text = answerText(answer, question);
+      if (!text.trim()) continue;
+      out.push({
+        questionId: answer.questionId,
+        answer: text,
+        ...(answer.selectedOptionId
+          ? { selectedOptionId: answer.selectedOptionId }
+          : {}),
+      });
+    }
+  }
+  return out.slice(0, 48);
+}
+
+function finishToThesis(session: FirstPrinciplesSession): FirstPrinciplesSession {
+  const thesis = buildThesisDraft(session);
+  return FirstPrinciplesSessionSchema.parse({
+    ...session,
+    status: "thesis_review",
+    activeQuestion: null,
+    activeScopeQuestions: [],
+    pendingConflict: null,
+    thesis,
+  });
+}
+
+export function beginScopePhase(
+  session: FirstPrinciplesSession,
+  questions?: FirstPrinciplesQuestion[],
+): FirstPrinciplesSession {
+  const roundIndex = 0;
+  const active = (questions?.length ? questions : fallbackScopeRound(session, roundIndex)).slice(0, 4);
+  const facts = session.knownFacts?.length ? session.knownFacts : knownFactsForScope(session);
+  return FirstPrinciplesSessionSchema.parse({
+    ...session,
+    status: "scope_active",
+    currentLayerId: "L4",
+    activeQuestion: null,
+    activeScopeQuestions: active,
+    scopeRoundIndex: roundIndex,
+    knownFacts: facts,
+    scopeRounds: [
+      {
+        index: roundIndex,
+        questions: active,
+        answers: [],
+      },
+    ],
+    pendingConflict: null,
+    updatedAt: nowIso(),
+  });
+}
+
+export function replaceActiveScopeQuestions(
+  session: FirstPrinciplesSession,
+  questions: FirstPrinciplesQuestion[],
+  facts?: FirstPrinciplesSession["knownFacts"],
+): FirstPrinciplesSession {
+  if (session.status !== "scope_active") return session;
+  const active = questions.slice(0, 4);
+  const roundIndex = session.scopeRoundIndex ?? 0;
+  const rounds = [...(session.scopeRounds ?? [])];
+  const existing = rounds.findIndex((round) => round.index === roundIndex);
+  const nextRound = {
+    index: roundIndex,
+    questions: active,
+    answers: existing >= 0 ? rounds[existing]!.answers : [],
+  };
+  if (existing >= 0) rounds[existing] = nextRound;
+  else rounds.push(nextRound);
+  return FirstPrinciplesSessionSchema.parse({
+    ...session,
+    activeScopeQuestions: active,
+    scopeRounds: rounds,
+    ...(facts?.length ? { knownFacts: facts.slice(0, 8) } : {}),
+    updatedAt: nowIso(),
+  });
+}
+
+type ScopeAnswerInput = Omit<FirstPrinciplesAnswer, "answeredAt"> & {
+  answeredAt?: string | undefined;
+};
+
+export function answerFirstPrinciplesScopeRound(
+  session: FirstPrinciplesSession,
+  rawAnswers: ScopeAnswerInput[],
+  options: { nextQuestions?: FirstPrinciplesQuestion[]; skipToThesis?: boolean } = {},
+): FirstPrinciplesSession {
+  if (session.status !== "scope_active") {
+    throw new ProjectOSError(
+      "plan_not_ready",
+      `Cannot answer scope round in status ${session.status}`,
+    );
+  }
+  const questions = session.activeScopeQuestions ?? [];
+  if (questions.length === 0) {
+    throw new ProjectOSError("plan_not_ready", "No active scope questions");
+  }
+  const answers: FirstPrinciplesAnswer[] = rawAnswers.map((raw) => ({
+    ...raw,
+    answeredAt: raw.answeredAt ?? nowIso(),
+  }));
+  for (const question of questions) {
+    const answer = answers.find((item) => item.questionId === question.id);
+    if (!answer) {
+      throw new ProjectOSError(
+        "invalid_settings",
+        `Missing answer for scope question ${question.id}`,
+      );
+    }
+  }
+
+  const roundIndex = session.scopeRoundIndex ?? 0;
+  const rounds = [...(session.scopeRounds ?? [])];
+  const existing = rounds.findIndex((round) => round.index === roundIndex);
+  const recorded = { index: roundIndex, questions, answers };
+  if (existing >= 0) rounds[existing] = recorded;
+  else rounds.push(recorded);
+
+  let next: FirstPrinciplesSession = {
+    ...session,
+    scopeRounds: rounds,
+    turnCount: session.turnCount + 1,
+    updatedAt: nowIso(),
+    activeScopeQuestions: [],
+  };
+
+  const forceThesis =
+    options.skipToThesis || next.turnCount >= FIRST_PRINCIPLES_TURN_SOFT_LIMIT;
+  const nextRound = roundIndex + 1;
+  if (forceThesis || nextRound >= FIRST_PRINCIPLES_SCOPE_ROUND_COUNT) {
+    return finishToThesis(next);
+  }
+
+  const upcoming = (options.nextQuestions?.length
+    ? options.nextQuestions
+    : fallbackScopeRound(next, nextRound)
+  ).slice(0, 4);
+  return FirstPrinciplesSessionSchema.parse({
+    ...next,
+    status: "scope_active",
+    scopeRoundIndex: nextRound,
+    activeScopeQuestions: upcoming,
+    scopeRounds: [
+      ...rounds,
+      { index: nextRound, questions: upcoming, answers: [] },
+    ],
+  });
 }
 
 export function createFirstPrinciplesSession(input: {
   projectId: string;
   chatSessionId?: string;
   vision: string;
+  origin?: FirstPrinciplesOrigin;
 }): FirstPrinciplesSession {
   const createdAt = nowIso();
   const id = `fp_${globalThis.crypto.randomUUID()}`;
@@ -208,6 +434,7 @@ export function createFirstPrinciplesSession(input: {
     id,
     projectId: input.projectId,
     ...(input.chatSessionId ? { chatSessionId: input.chatSessionId } : {}),
+    ...(input.origin ? { origin: input.origin } : {}),
     status: "layer_active",
     currentLayerId: "L0",
     rawVision: input.vision.trim(),
@@ -246,7 +473,8 @@ export function answerFirstPrinciplesTurn(
     session.status === "concluded" ||
     session.status === "abandoned" ||
     session.status === "thesis_review" ||
-    session.status === "conflict"
+    session.status === "conflict" ||
+    session.status === "scope_active"
   ) {
     throw new ProjectOSError(
       "plan_not_ready",
@@ -335,36 +563,32 @@ export function answerFirstPrinciplesTurn(
     answer.kind === "unsure";
 
   if (forceThesis || !advance) {
-    const thesis = buildThesisDraft(next);
-    return FirstPrinciplesSessionSchema.parse({
+    const completed = {
       ...next,
-      status: "thesis_review",
-      activeQuestion: null,
-      pendingConflict: null,
-      thesis,
       layers: next.layers.map((layer) =>
         layer.id === session.currentLayerId && layer.status === "active"
           ? { ...layer, status: "complete" as const }
           : layer,
       ),
-    });
+    };
+    return finishToThesis(completed);
   }
 
   const nxtLayer = nextLayerId(session.currentLayerId);
   if (!nxtLayer) {
-    const thesis = buildThesisDraft(next);
-    return FirstPrinciplesSessionSchema.parse({
+    const completed = {
       ...next,
-      status: "thesis_review",
       activeQuestion: null,
-      pendingConflict: null,
-      thesis,
       layers: next.layers.map((layer) =>
         layer.id === session.currentLayerId
           ? { ...layer, status: "complete" as const }
           : layer,
       ),
-    });
+    };
+    if (inferVerdict(completed) === "go") {
+      return beginScopePhase(completed);
+    }
+    return finishToThesis(completed);
   }
 
   const completedCurrent = next.layers.map((layer) => {
@@ -462,6 +686,25 @@ export function resolveFirstPrinciplesConflict(
       ),
       rephrased,
     ].slice(-24);
+  }
+
+  const resumeScope =
+    (session.scopeRounds?.length ?? 0) > 0 ||
+    (session.activeScopeQuestions?.length ?? 0) > 0;
+  if (resumeScope) {
+    const questions =
+      session.activeScopeQuestions?.length
+        ? session.activeScopeQuestions
+        : fallbackScopeRound({ ...session, atomicClaims }, session.scopeRoundIndex ?? 0);
+    return FirstPrinciplesSessionSchema.parse({
+      ...session,
+      status: "scope_active",
+      pendingConflict: null,
+      atomicClaims,
+      activeQuestion: null,
+      activeScopeQuestions: questions,
+      updatedAt: nowIso(),
+    });
   }
 
   const question =
@@ -567,6 +810,7 @@ export function buildHandoffPayload(
     target,
     brief: buildHandoffBrief(session),
     clarifyingAnswers: collectClarifyingAnswers(session),
+    decidedClauses: decidedClausesFromSession(session),
     session,
   };
 }

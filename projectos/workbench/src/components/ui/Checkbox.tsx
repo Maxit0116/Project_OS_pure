@@ -31,7 +31,7 @@ export default function Checkbox({
       {...rest}
     >
       <span className={`${styles.box} ${checked ? styles.boxChecked : ''}`} aria-hidden>
-        {checked ? <Check size={iconSize} strokeWidth={3} /> : null}
+        {checked ? <Check size={iconSize} strokeWidth={1.75} /> : null}
       </span>
       {label != null ? <span className={styles.label}>{label}</span> : null}
     </button>

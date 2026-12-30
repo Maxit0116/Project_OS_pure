@@ -5,6 +5,19 @@ import { ExecutorRegistry } from "./harness/executor-registry.js";
 import type { ExecutorOption, ExecutorSelection } from "../contracts/executor-selection.js";
 import { DurableRunStateStore } from "./harness/durable-run-state.js";
 import {
+  listRestoredPendingDecisions as queryRestoredPendingDecisions,
+  type RestoredPendingDecisions,
+} from "./harness/decision-lifecycle.js";
+import {
+  sharedDelegateLiveWaitRegistry,
+  type DelegateLiveWaitSnapshot,
+} from "./harness/delegate-live-wait.js";
+import {
+  askPlanDiscoveryMarkdown,
+  graphDiscoveryHostFromAssembler,
+  runAskPlanGraphDiscovery,
+} from "./harness/ask-plan-graph-discovery.js";
+import {
   interfaceContractsForHierarchyChild,
   mergeInterfaceContracts,
   normalizeHierarchyDelegationPlan,
@@ -55,6 +68,15 @@ import {
   type AgentAskRequest,
   type AgentConversationScope,
 } from "../contracts/agent-conversation.js";
+import {
+  DesktopComputerUseProgressSchema,
+  DesktopComputerUseRequestSchema,
+  DesktopComputerUseResultSchema,
+  type DesktopComputerUseProgress,
+  type DesktopComputerUseRequest,
+  type DesktopComputerUseResult,
+} from "../contracts/desktop-computer-use.js";
+import { DesktopComputerUseService } from "./desktop-computer-use-service.js";
 import type {
   PromptRefineRequest,
   PromptRefinement,
@@ -114,6 +136,21 @@ import {
 import { ToolResultSchema, type ToolResult } from "../contracts/tool-result.js";
 import type { AgentRunEvent, AgentTransientTrace } from "../contracts/events.js";
 import {
+  GetSpecialistStateRequestSchema,
+  ListDomainPlaybooksRequestSchema,
+  ResolveSpecialistProposalRequestSchema,
+  UpdateSpecialistSettingsRequestSchema,
+} from "../contracts/domain-playbook.js";
+import {
+  augmentRefinementForSpecialist,
+  buildSpecialistRuntimeBrief,
+  getSpecialistStateView,
+  listPlaybookSummaries,
+  recordSpecialistDecisionsFromAlignment,
+  resolveSpecialistProposal as resolveSpecialistProposalOnDisk,
+  updateSpecialistSettings as applySpecialistSettings,
+} from "./domain-playbook/index.js";
+import {
   createWorkforceAgent as createWorkforceAgentOnDisk,
   ensureAgentPoolRun as ensureAgentPoolRunOnDisk,
   listAgentRunsByDefinition as listAgentRunsByDefinitionOnDisk,
@@ -151,6 +188,7 @@ import {
 import { HarnessRecordSchema, type HarnessRecord } from "../contracts/harness.js";
 import type { ContextAssembly } from "../contracts/context-assembly.js";
 import { assembleRunContext } from "./context-assembly.js";
+import { extractEquippedAssetPacksFromTexts } from "./harness/instructions.js";
 import {
   AgentMemoryDocumentSchema,
   MemoryAdmissionStateSchema,
@@ -172,6 +210,21 @@ import {
   resolveLoopLeafWriteScope,
   type LoopExecutionHooks,
 } from "./loop-execution.js";
+import { LoopExecutionLoopbackHost } from "./loop-execution-loopback.js";
+import {
+  appendLoopbackDurableVerification,
+  persistLoopbackDurableAgentRun,
+} from "./loop-execution-loopback-durable.js";
+import { createWorkspacePathDigester } from "./loop-approval-binding.js";
+import { getLoopGraph } from "./loop-graph-service.js";
+import {
+  getLoopLabVerifyBridge,
+  getLoopNotifyBridge,
+} from "./loop-workbench-bridges.js";
+
+function createLoopExecutionLoopbackHost(): LoopExecutionLoopbackHost {
+  return new LoopExecutionLoopbackHost();
+}
 import {
   evaluateTerminalPolicyDecision,
   isHighRiskTerminalCommand,
@@ -242,11 +295,18 @@ import {
 } from "../contracts/settings.js";
 import { McpSessionManager } from "./mcp/index.js";
 import { GitHubAuthSessionManager } from "./github-auth/session-manager.js";
+import { UserAccountSessionManager } from "./user-account/session-manager.js";
 import type {
   AccountProfile,
   BeginGitHubOAuthResult,
   GitHubAuthStatus,
 } from "../contracts/github-auth.js";
+import type {
+  BeginGoogleOAuthResult,
+  UserAccountProfile,
+  UserAccountProvider,
+  UserAccountStatus,
+} from "../contracts/user-account.js";
 import {
   filterInstallableListings,
   findCatalogListing,
@@ -273,6 +333,7 @@ import {
   exportRulesPackFromDisk,
   installProjectRulesPack,
   listInstalledRulesPackIds as listInstalledRulesPackIdsOnDisk,
+  rulesPackExists,
   RulesInstallError,
   uninstallProjectRulesPack,
 } from "./rules-catalog-service.js";
@@ -284,6 +345,7 @@ import {
   withAgentCatalogReport,
 } from "./agent-marketplace/index.js";
 import {
+  collectAgentListingDependencyIds,
   exportWorkforceAgentPack,
   installAgentFromListing,
   listInstalledMarketplaceAgentListingIds as listInstalledMarketplaceAgentListingIdsOnDisk,
@@ -454,6 +516,17 @@ import { ProjectOSError } from "../errors.js";
 import { assignFileToNode } from "./file-owner-assignment.js";
 import { buildVerificationEvidence } from "./verification-evidence.js";
 import { suggestedTestsFromIndex } from "./code-intelligence/index.js";
+import { graphContextMarkdown, graphFileFacts } from "./code-graph/adapter.js";
+import {
+  getCodeGraphSessionStatus,
+  hookCodeGraphProcessExit,
+  rebuildCodeGraphWorkspace,
+  setCodeGraphWorkspaceEnabled,
+  shouldAutoStartCodeGraph,
+  startCodeGraphWorkspace,
+  stopCodeGraphWorkspace,
+} from "./code-graph/lifecycle.js";
+import { emptyCodeGraphStatus } from "../contracts/code-graph.js";
 import { reconcileInterruptedAgentRuns } from "./harness/interrupted-runs.js";
 import {
   loadPersistedAgentRun,
@@ -467,6 +540,9 @@ import {
   ProjectOSWorkspaceStore,
   InMemorySecretStore,
   createMcpAuthRef,
+  createLoopConnectorCredentialRef,
+  LOOP_CONNECTOR_CREDENTIAL_PREFIX,
+  parseLoopConnectorCredentialRef,
   type SecretStore,
 } from "../persistence/index.js";
 import {
@@ -494,8 +570,17 @@ import {
 } from "./code-file-understanding-store.js";
 import { GroundedAnswerService } from "./grounded-answer-service.js";
 import { PlanService, buildPromptFromPlan } from "./plan-service.js";
-import { exploreForAskQuestion } from "./ask-exploration-service.js";
-import { retrieveForUtterance } from "./retrieval/broker.js";
+import {
+  exploreForAskQuestion,
+  resolveExplorationAllowList,
+} from "./ask-exploration-service.js";
+import { applyCodeGraphContextToRetrievalSummary, retrieveForUtterance } from "./retrieval/broker.js";
+import {
+  compileMirabaseContext,
+  hashRetrievalFence,
+  mergeRetrievalFences,
+  resolveMirabaseEndpoint,
+} from "./mirabase/mirabase-context-adapter.js";
 import {
   parsePlanMarkdown,
   serializePlanMarkdown,
@@ -540,6 +625,7 @@ import {
   getProjectSkill,
   installProjectSkill,
   listProjectSkills,
+  skillExists,
   SkillInstallError,
   uninstallProjectSkill,
 } from "./skill-catalog-service.js";
@@ -596,6 +682,13 @@ export interface ProjectOSLocalApiOptions {
   /** Agent runtimes a request may choose instead of a model profile. Empty by default. */
   executors?: ExecutorRegistry;
   sampleWorkspaceRoot?: string;
+  /**
+   * DEV ONLY: when true, every opened workspace gets the Team Board wireframe
+   * sample under `.projectos/wireframes/`. Desktop sets this for unpackaged
+   * builds; production/packaged must leave it false/undefined.
+   * Override with PROJECTOS_SEED_WIREFRAME_SAMPLE=0|1.
+   */
+  seedDevWireframeSample?: boolean;
   workspaceStore?: ProjectOSWorkspaceStore;
   secretStore?: SecretStore;
   runEventPersistence?: AgentRunEventPersistence;
@@ -660,6 +753,8 @@ export interface ProjectOSLocalApiOptions {
   userDataPath?: string;
   /** Tests inject a fake GitHub auth session manager. */
   githubAuthSessionManager?: GitHubAuthSessionManager;
+  /** Tests inject a fake product-account session manager. */
+  userAccountSessionManager?: UserAccountSessionManager;
 }
 
 export interface VerificationRunnerDependency {
@@ -936,8 +1031,37 @@ export function wholeTreeLeafEvidenceAccepted(
     task.criteria.every((criterion, index) => criterion.criterion === expectedCriteria[index] && criterionOk(criterion.status));
 }
 
+function toWorkspaceGitMutationResult(result: {
+  ok: boolean;
+  message: string;
+  branch?: string | null;
+  code?: import("../contracts/workspace-git.js").WorkspaceGitMutationCode;
+}): import("../contracts/workspace-git.js").WorkspaceGitMutationResult {
+  return {
+    ok: result.ok,
+    message: result.message,
+    ...(result.branch !== undefined ? { branch: result.branch } : {}),
+    ...(result.code ? { code: result.code } : {}),
+  };
+}
+
+/**
+ * DEV wireframe sample gate. Explicit option wins; else PROJECTOS_SEED_WIREFRAME_SAMPLE;
+ * default off so unit tests / packaged builds stay clean.
+ */
+export function resolveSeedDevWireframeSample(explicit?: boolean): boolean {
+  if (explicit === true) return true;
+  if (explicit === false) return false;
+  const env = process.env.PROJECTOS_SEED_WIREFRAME_SAMPLE?.trim();
+  if (env === "1" || env === "true") return true;
+  if (env === "0" || env === "false") return false;
+  return false;
+}
+
 export class ProjectOSLocalApi implements ProjectOSApi {
   private readonly sampleWorkspaceRoot: string | undefined;
+  /** DEV ONLY — see ProjectOSLocalApiOptions.seedDevWireframeSample. */
+  private readonly seedDevWireframeSample: boolean;
   private readonly workspaceStore: ProjectOSWorkspaceStore;
   private readonly secretStore: SecretStore;
   protected readonly settingsService: SettingsService;
@@ -946,6 +1070,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   protected readonly chatTitleService: ChatTitleService;
   protected readonly codeFileUnderstandingService: CodeFileUnderstandingService;
   private readonly groundedAnswerService: GroundedAnswerService;
+  private desktopComputerUseService: DesktopComputerUseService | undefined;
   private readonly mcpSessionManager: McpSessionManager;
   private readonly mcpCatalogClient: McpCatalogClient;
   private readonly skillCatalogClient: SkillCatalogClient;
@@ -954,6 +1079,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   private readonly workflowCatalogClient: WorkflowCatalogClient;
   private readonly stencilCatalogClient: StencilCatalogClient;
   private readonly githubAuthSessionManager: GitHubAuthSessionManager;
+  private readonly userAccountSessionManager: UserAccountSessionManager;
   private readonly planService: PlanService;
   private readonly intentExtractionService: RequestIntentExtractionService;
   private readonly requestIntentService: RequestIntentService;
@@ -985,6 +1111,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     string,
     LoadedProjectOSWorkspace
   >();
+  /**
+   * Deferred S-1 interrupt reconcile per `.projectos` root. openWorkspace schedules
+   * it so large agent-runs dirs do not block welcome→ready; disk event/status reads
+   * await the same promise so status and events stay consistent.
+   */
+  private readonly interruptedRecoveryByRoot = new Map<string, Promise<void>>();
   private readonly registriesByProjectId = new Map<string, ScenarioRegistry>();
   private readonly registeredRunsByRunId = new Map<string, RegisteredScenarioRun>();
   private readonly refinementsById = new Map<string, StoredRefinement>();
@@ -1003,6 +1135,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     { workspace: LoadedProjectOSWorkspace; runId: string }
   >();
   private readonly fallbackNotices = new Map<string, string>();
+  /** Explicit loopback·local_tools host (not live/paid model). */
+  private readonly loopExecutionLoopback = createLoopExecutionLoopbackHost();
   private readonly codeFileUnderstandingInflight = new Map<
     string,
     Promise<CodeFileUnderstandingEntry>
@@ -1042,6 +1176,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   constructor(options: ProjectOSLocalApiOptions = {}) {
     this.executors = options.executors ?? new ExecutorRegistry();
     this.sampleWorkspaceRoot = options.sampleWorkspaceRoot;
+    this.seedDevWireframeSample = resolveSeedDevWireframeSample(
+      options.seedDevWireframeSample,
+    );
     this.workspaceStore = options.workspaceStore ?? new ProjectOSWorkspaceStore();
     this.secretStore = options.secretStore ?? new InMemorySecretStore();
     this.settingsService = new SettingsService(this.secretStore);
@@ -1132,6 +1269,16 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       new GitHubAuthSessionManager({
         secretStore: this.secretStore,
         userDataPath: githubUserDataPath,
+        ...(options.openExternalUrl
+          ? { openExternalUrl: options.openExternalUrl }
+          : {}),
+      });
+    this.userAccountSessionManager =
+      options.userAccountSessionManager ??
+      new UserAccountSessionManager({
+        secretStore: this.secretStore,
+        userDataPath: githubUserDataPath,
+        githubAuth: this.githubAuthSessionManager,
         ...(options.openExternalUrl
           ? { openExternalUrl: options.openExternalUrl }
           : {}),
@@ -1269,6 +1416,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       ...(options.auditDirectory ? { auditDirectory: options.auditDirectory } : {}),
       ...(options.pipelineBudget ? { pipelineBudget: options.pipelineBudget } : {}),
       createDecisionStore: (workspace) => this.durableRunStateFor(workspace),
+      assembleNodeContext: (workspace, nodeId, responseLanguage) =>
+        this.assembleNodeLocalContext(workspace, nodeId, responseLanguage),
     });
   }
 
@@ -1281,6 +1430,90 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     }
 
     return this.openWorkspace(this.sampleWorkspaceRoot);
+  }
+
+  /**
+   * Startup reconcile of unfinished agent-runs. Scheduled after open returns so
+   * large `.projectos/agent-runs` directories do not block the welcome → ready
+   * transition. Safe to run after the workspace is registered.
+   * Callers that read disk run events/status must await
+   * {@link ensureInterruptedAgentRunsReconciled} so they do not observe
+   * `interrupted` status without a durable `run_interrupted` event yet.
+   */
+  private scheduleInterruptedAgentRunRecovery(projectOSRoot: string): void {
+    if (this.interruptedRecoveryByRoot.has(projectOSRoot)) return;
+    const promise = new Promise<void>((resolve) => {
+      const run = () => {
+        try {
+          const recoveredRuns = reconcileInterruptedAgentRuns(projectOSRoot);
+          let legacyTerminalCount = 0;
+          for (const note of recoveredRuns) {
+            if (
+              !note.corruptLines?.length &&
+              !note.legacyNormalizedLines?.length &&
+              !note.snapshotUpdateFailed
+            ) {
+              continue;
+            }
+            if (note.corruptLines?.length || note.snapshotUpdateFailed) {
+              console.warn(
+                "[projectos] agent run recovery skipped unreadable log lines",
+                {
+                  runId: note.runId,
+                  lines: note.corruptLines ?? [],
+                  snapshotUpdateFailed: note.snapshotUpdateFailed === true,
+                  alreadyTerminal: note.alreadyTerminal === true,
+                },
+              );
+            }
+            if (
+              note.legacyNormalizedLines?.length &&
+              note.alreadyTerminal &&
+              !note.corruptLines?.length
+            ) {
+              legacyTerminalCount += 1;
+              continue;
+            }
+            if (note.legacyNormalizedLines?.length) {
+              console.info(
+                "[projectos] agent run recovery kept legacy model_request lines",
+                {
+                  runId: note.runId,
+                  lines: note.legacyNormalizedLines,
+                  alreadyTerminal: note.alreadyTerminal === true,
+                },
+              );
+            }
+          }
+          if (legacyTerminalCount > 0) {
+            console.info(
+              `[projectos] agent run recovery: ${legacyTerminalCount} terminal log(s) kept legacy model_request lines`,
+            );
+          }
+        } catch (error) {
+          console.warn("[projectos] deferred agent run recovery failed", error);
+        } finally {
+          resolve();
+        }
+      };
+      if (typeof setImmediate === "function") {
+        setImmediate(run);
+        return;
+      }
+      void Promise.resolve().then(run);
+    });
+    this.interruptedRecoveryByRoot.set(projectOSRoot, promise);
+  }
+
+  /** Wait for deferred S-1 interrupt reconcile (no-op when none is pending). */
+  private async ensureInterruptedAgentRunsReconciled(
+    projectOSRoot?: string,
+  ): Promise<void> {
+    if (projectOSRoot) {
+      await this.interruptedRecoveryByRoot.get(projectOSRoot);
+      return;
+    }
+    await Promise.all(this.interruptedRecoveryByRoot.values());
   }
 
   async openWorkspace(path: string): Promise<ProjectOSProject> {
@@ -1314,34 +1547,16 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     if (!workspace.workspaceRoot.startsWith("mock://")) {
       seedProjectSkills(workspace.workspaceRoot);
       refreshProjectStencilOverlay(workspace.workspaceRoot);
-      const recoveredRuns = reconcileInterruptedAgentRuns(workspace.projectOSRoot);
-      for (const note of recoveredRuns) {
-        if (
-          !note.corruptLines?.length &&
-          !note.legacyNormalizedLines?.length &&
-          !note.snapshotUpdateFailed
-        ) {
-          continue;
-        }
-        if (note.corruptLines?.length || note.snapshotUpdateFailed) {
-          console.warn("[projectos] agent run recovery skipped unreadable log lines", {
-            runId: note.runId,
-            lines: note.corruptLines ?? [],
-            snapshotUpdateFailed: note.snapshotUpdateFailed === true,
-            alreadyTerminal: note.alreadyTerminal === true,
-          });
-        }
-        if (note.legacyNormalizedLines?.length) {
-          console.info("[projectos] agent run recovery kept legacy model_request lines", {
-            runId: note.runId,
-            lines: note.legacyNormalizedLines,
-            alreadyTerminal: note.alreadyTerminal === true,
-          });
-        }
-      }
+      await this.ensureDevWireframeSample(
+        this.wireframeWorkspaceRoot(workspace.workspaceRoot, projectId),
+      );
+      // Do not block workspace open on scanning every agent-runs/*.jsonl —
+      // large history dirs were keeping the welcome screen stuck on loading.
+      this.scheduleInterruptedAgentRunRecovery(workspace.projectOSRoot);
     }
+    const reopen = this.workspacesByProjectId.has(projectId);
     if (this.workspacesByProjectId.size > 0) {
-      if (this.workspacesByProjectId.has(projectId)) {
+      if (reopen) {
         this.clearProjectExecutionState(projectId);
       }
     }
@@ -1350,6 +1565,19 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       projectId,
       new ScenarioRegistry(workspace),
     );
+
+    // Loops offline queue + pending connector auto-recover/settle (bounded,
+    // idempotent). Deferred so openWorkspace stays fast; manual Recover/Settle
+    // LocalApi methods remain available. Summary is queryable for UI banners.
+    if (!workspace.workspaceRoot.startsWith("mock://")) {
+      this.scheduleLoopOfflineQueueAutoSettle(
+        projectId,
+        reopen ? "reopen" : "startup",
+      );
+      // Background schedule runner: catch up missed due schedules on open, then
+      // tick all armed Loops without requiring the Loops overlay to be open.
+      this.startLoopScheduleRunner(projectId);
+    }
 
     // TTFT: return heuristic/bootstrap graph immediately; AI scan upgrades in background.
     if (
@@ -1364,6 +1592,20 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           scanMode: "regenerate",
         });
       }
+    }
+
+    if (
+      !workspace.workspaceRoot.startsWith("mock://") &&
+      shouldAutoStartCodeGraph()
+    ) {
+      hookCodeGraphProcessExit();
+      const enabled = workspace.settings.codeGraph?.enabled !== false;
+      queueMicrotask(() => {
+        startCodeGraphWorkspace({
+          workspaceRoot: workspace.workspaceRoot,
+          enabled,
+        });
+      });
     }
 
     // project.json keeps a portable relative root ("."); the client needs the
@@ -1584,6 +1826,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         force: options.force,
         userInitiated: options.userInitiated,
         scanMode: options.scanMode,
+        // The map's text is written in the language the person reads the app in.
+        ...(workspace.settings.interfaceLanguage
+          ? { language: workspace.settings.interfaceLanguage === "zh" ? ("zh-CN" as const) : ("en" as const) }
+          : {}),
         ...(options.nodeIds !== undefined ? { nodeIds: options.nodeIds } : {}),
         ...(options.changedFiles !== undefined ? { changedFiles: options.changedFiles } : {}),
         refinedGraph: options.refinedGraph,
@@ -1936,11 +2182,20 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     });
     let listed = listGitBranches(workspace.workspaceRoot);
     if (accessToken) {
-      const remote = await listGithubRemoteBranchNames(workspace.workspaceRoot, {
-        accessToken,
-      });
-      if (remote.available) {
-        listed = mergeRemoteApiBranches(listed, remote.branches);
+      try {
+        const remote = await listGithubRemoteBranchNames(workspace.workspaceRoot, {
+          accessToken,
+        });
+        if (remote.available) {
+          listed = mergeRemoteApiBranches(listed, remote.branches);
+        }
+      } catch (error) {
+        // Local refs are enough to open Git Graph — never fail the IPC on
+        // GitHub connect timeouts / offline networks.
+        console.warn(
+          "[projectos] GitHub remote branch list failed; using local refs",
+          error instanceof Error ? error.message : error,
+        );
       }
     }
     return {
@@ -2056,11 +2311,27 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const result = checkoutGitBranch(workspace.workspaceRoot, branch, {
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
+  }
+
+  async stashWorkspaceChanges(
+    projectId: string,
+    input: { message?: string } = {},
+  ): Promise<import("../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { stashGitWorkingTree } = await import("./git-context-service.js");
+    const result = stashGitWorkingTree(workspace.workspaceRoot, input.message);
+    return toWorkspaceGitMutationResult(result);
+  }
+
+  async commitWorkspaceChanges(
+    projectId: string,
+    input: { message: string },
+  ): Promise<import("../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { commitGitWorkingTree } = await import("./git-context-service.js");
+    const result = commitGitWorkingTree(workspace.workspaceRoot, input.message);
+    return toWorkspaceGitMutationResult(result);
   }
 
   async createWorkspaceBranch(
@@ -2082,11 +2353,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       push: input.push !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async renameWorkspaceBranch(
@@ -2106,11 +2373,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       deleteRemoteOld: input.deleteRemoteOld !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async deleteWorkspaceBranch(
@@ -2129,11 +2392,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       force: input.force !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async rollbackWorkspaceBranch(
@@ -2154,11 +2413,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       push: input.push !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async fetchWorkspaceGit(
@@ -2170,7 +2425,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const result = fetchGitRemote(workspace.workspaceRoot, {
       ...(accessToken ? { accessToken } : {}),
     });
-    return { ok: result.ok, message: result.message };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async pushWorkspaceBranch(
@@ -2183,11 +2438,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const result = pushGitBranch(workspace.workspaceRoot, branch, {
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async pullWorkspaceBranch(
@@ -2200,11 +2451,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const result = pullGitBranch(workspace.workspaceRoot, branch, {
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async revertWorkspaceCommit(
@@ -2218,11 +2465,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       push: input.push !== false,
       ...(accessToken ? { accessToken } : {}),
     });
-    return {
-      ok: result.ok,
-      message: result.message,
-      ...(result.branch !== undefined ? { branch: result.branch } : {}),
-    };
+    return toWorkspaceGitMutationResult(result);
   }
 
   async listWorkspacePullRequests(
@@ -2351,11 +2594,53 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       ? this.settingsService.getSettings(workspace).presentationMode
       : false;
     this.githubAuthSessionManager.setMockMode(Boolean(presentationMode));
+    this.userAccountSessionManager.setMockMode(Boolean(presentationMode));
   }
 
   async getGitHubAuthStatus(): Promise<GitHubAuthStatus> {
     this.syncGitHubAuthMockMode();
     return this.githubAuthSessionManager.getStatus();
+  }
+
+  async getUserAccountStatus(): Promise<UserAccountStatus> {
+    this.syncGitHubAuthMockMode();
+    return this.userAccountSessionManager.getStatus();
+  }
+
+  async getUserAccountProfile(): Promise<UserAccountProfile | null> {
+    this.syncGitHubAuthMockMode();
+    return this.userAccountSessionManager.getProfile();
+  }
+
+  async beginGoogleOAuth(): Promise<BeginGoogleOAuthResult> {
+    this.syncGitHubAuthMockMode();
+    const result = await this.userAccountSessionManager.beginGoogleOAuth();
+    if (result.kind === "pending") {
+      void this.userAccountSessionManager.waitForGoogleOAuth().catch(() => undefined);
+    }
+    return result;
+  }
+
+  async cancelGoogleOAuth(): Promise<UserAccountStatus> {
+    return this.userAccountSessionManager.cancelGoogleOAuth();
+  }
+
+  async activateUserAccountProvider(
+    provider: UserAccountProvider,
+  ): Promise<UserAccountStatus> {
+    this.syncGitHubAuthMockMode();
+    if (provider !== "google" && provider !== "github") {
+      throw new ProjectOSError(
+        "invalid_request",
+        "User account provider must be google or github",
+      );
+    }
+    return this.userAccountSessionManager.activateProvider(provider);
+  }
+
+  async signOutUserAccount(): Promise<UserAccountStatus> {
+    this.syncGitHubAuthMockMode();
+    return this.userAccountSessionManager.signOut();
   }
 
   async beginGitHubOAuth(): Promise<BeginGitHubOAuthResult> {
@@ -2485,6 +2770,50 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         `Unable to read file '${path}' from workspace`,
       );
     }
+  }
+
+  async getCodeGraphStatus(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    if (workspace.workspaceRoot.startsWith("mock://")) {
+      return emptyCodeGraphStatus("mock workspace");
+    }
+    const enabled = workspace.settings.codeGraph?.enabled !== false;
+    if (!enabled) {
+      return { ...emptyCodeGraphStatus("disabled"), enabled: false };
+    }
+    return getCodeGraphSessionStatus(workspace.workspaceRoot);
+  }
+
+  async getCodeGraphFileFacts(projectId: string, path: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const facts = graphFileFacts({
+      workspaceRoot: workspace.workspaceRoot,
+      path,
+      nodeIdsByPath: new Map(
+        workspace.graph.fileIndex.map((entry) => [entry.path, entry.nodeIds]),
+      ),
+    });
+    if (facts) return facts;
+    return {
+      path,
+      status: await this.getCodeGraphStatus(projectId),
+      stale: false,
+      symbols: [],
+      callers: [],
+      callees: [],
+      omissions: [],
+    };
+  }
+
+  async rebuildCodeGraph(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    if (workspace.workspaceRoot.startsWith("mock://")) {
+      return emptyCodeGraphStatus("mock workspace");
+    }
+    if (workspace.settings.codeGraph?.enabled === false) {
+      return { ...emptyCodeGraphStatus("disabled"), enabled: false };
+    }
+    return rebuildCodeGraphWorkspace(workspace.workspaceRoot);
   }
 
   async getWorkspaceFileDataUrl(projectId: string, path: string): Promise<string> {
@@ -2657,7 +2986,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   ): Promise<import("../contracts/chat-session.js").ChatSessionHead | null> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { setChatSessionArchived } = await import("./chat-session-service.js");
-    return setChatSessionArchived(workspace.workspaceRoot, sessionId, archived);
+    const head = setChatSessionArchived(workspace.workspaceRoot, sessionId, archived);
+    if (archived) {
+      const { pruneSessionWorkspacesForSession } = await import("./session-workspace-service.js");
+      pruneSessionWorkspacesForSession(workspace.workspaceRoot, sessionId);
+    }
+    return head;
   }
 
   async setChatSessionPinned(
@@ -2703,6 +3037,102 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return saveChatSessionContext(workspace.workspaceRoot, sessionId, update);
   }
 
+  async judgeSessionAffinityHygiene(
+    projectId: string,
+    request: import("../contracts/session-affinity-llm.js").SessionAffinityHygieneJudgeRequest,
+  ): Promise<import("../contracts/session-affinity-llm.js").SessionAffinityHygieneJudgeResponse> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const mode = request.mode ?? "off";
+    if (mode === "off") {
+      return { tidyJudgments: {}, sweepJudgments: {}, calls: 0 };
+    }
+    const { getChatSession, listChatSessionHeads } = await import(
+      "./chat-session-service.js"
+    );
+    const {
+      judgeTidyClusters,
+      judgeSweepCandidates,
+    } = await import("./session-affinity/session-affinity-judge.js");
+    const profile = this.settingsService.resolveModelProfile(workspace.settings);
+    const heads = listChatSessionHeads(workspace.workspaceRoot);
+    const recordsById = new Map<
+      string,
+      import("../contracts/chat-session.js").ChatSessionRecord
+    >();
+    for (const head of heads) {
+      const record = getChatSession(workspace.workspaceRoot, head.id);
+      if (record) recordsById.set(head.id, record);
+    }
+    const deps = {
+      gateway: this.modelGateway,
+      profile: profile ?? null,
+      projectId,
+      mode,
+      callsUsedToday: Math.max(0, request.callsUsedToday ?? 0),
+    };
+    let calls = 0;
+    const tidyJudgments: Record<
+      string,
+      import("../contracts/session-affinity-llm.js").AffinityJudgeResult
+    > = {};
+    const sweepJudgments: Record<
+      string,
+      import("../contracts/session-affinity-llm.js").AffinityJudgeResult
+    > = {};
+    if (request.tidyPlan) {
+      const tidy = await judgeTidyClusters(request.tidyPlan, recordsById, {
+        ...deps,
+        callsUsedToday: deps.callsUsedToday + calls,
+      });
+      calls += tidy.calls;
+      for (const [id, judgment] of tidy.judgments) tidyJudgments[id] = judgment;
+    }
+    if (request.sweepPlan) {
+      const sweep = await judgeSweepCandidates(request.sweepPlan, recordsById, {
+        ...deps,
+        callsUsedToday: deps.callsUsedToday + calls,
+      });
+      calls += sweep.calls;
+      for (const [id, judgment] of sweep.judgments) sweepJudgments[id] = judgment;
+    }
+    return { tidyJudgments, sweepJudgments, calls };
+  }
+
+  async judgeSessionAffinityRoute(
+    projectId: string,
+    request: import("../contracts/session-affinity-llm.js").SessionAffinityRouteJudgeRequest,
+  ): Promise<import("../contracts/session-affinity-llm.js").SessionAffinityRouteJudgeResponse> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const mode = request.mode ?? "off";
+    if (mode === "off") return { judgment: null, calls: 0 };
+    const { getChatSession } = await import("./chat-session-service.js");
+    const { judgeRouteSuggestion } = await import(
+      "./session-affinity/session-affinity-judge.js"
+    );
+    const profile = this.settingsService.resolveModelProfile(workspace.settings);
+    const candidateIds = new Set<string>(
+      request.suggestion.alternatives.slice(0, mode === "accurate" ? 5 : 3).map((item) => item.sessionId),
+    );
+    if (request.suggestion.targetSessionId) {
+      candidateIds.add(request.suggestion.targetSessionId);
+    }
+    const recordsById = new Map<
+      string,
+      import("../contracts/chat-session.js").ChatSessionRecord
+    >();
+    for (const id of candidateIds) {
+      const record = getChatSession(workspace.workspaceRoot, id);
+      if (record) recordsById.set(id, record);
+    }
+    return judgeRouteSuggestion(request.prompt, request.suggestion, recordsById, {
+      gateway: this.modelGateway,
+      profile: profile ?? null,
+      projectId,
+      mode,
+      callsUsedToday: Math.max(0, request.callsUsedToday ?? 0),
+    });
+  }
+
   async forkChatSession(
     projectId: string,
     parentSessionId: string,
@@ -2710,20 +3140,44 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   ): Promise<import("../contracts/chat-session.js").ChatSessionRecord | null> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { getChatSession, upsertChatSession } = await import("./chat-session-service.js");
-    const { summarizeChatSessionContextForRecord } = await import(
-      "./chat-session-title-summarize.js"
-    );
     const {
       buildForkedChatSession,
+      deriveSessionContextDigest,
       messagesThroughFork,
     } = await import("../contracts/chat-session-context.js");
     const parent = getChatSession(workspace.workspaceRoot, parentSessionId);
     if (!parent) return null;
     const forkId = forkMessageId.trim() || undefined;
-    let inherited = parent.contextDigest ?? null;
-    if (forkId) {
-      const slice = messagesThroughFork(parent.messages, forkId);
-      if (!slice) return null;
+    // Title / latest branch: full parent transcript. Mid-strip branch: through fork point.
+    const slice = messagesThroughFork(parent.messages, forkId);
+    if (!slice) return null;
+    // Return the child immediately so the renderer can activate it before any
+    // LLM summarize. Waiting on summarize left activeSessionId on the parent
+    // and post-branch chat kept writing to the father node.
+    const inherited =
+      deriveSessionContextDigest(slice) ?? parent.contextDigest ?? null;
+    const child = buildForkedChatSession(parent, inherited, forkId);
+    const saved = upsertChatSession(workspace.workspaceRoot, child);
+    const { inheritSessionWorkspaceFork } = await import("./session-workspace-service.js");
+    inheritSessionWorkspaceFork(workspace.workspaceRoot, parentSessionId, saved.head.id);
+    if (slice.length > 0) {
+      void this.upgradeForkInheritedDigest(projectId, saved.head.id, parent, slice);
+    }
+    return saved;
+  }
+
+  private async upgradeForkInheritedDigest(
+    projectId: string,
+    childSessionId: string,
+    parent: import("../contracts/chat-session.js").ChatSessionRecord,
+    slice: import("../contracts/chat-session.js").ChatMessage[],
+  ): Promise<void> {
+    try {
+      const workspace = this.requireLoadedWorkspace(projectId);
+      const { getChatSession, upsertChatSession } = await import("./chat-session-service.js");
+      const { summarizeChatSessionContextForRecord } = await import(
+        "./chat-session-title-summarize.js"
+      );
       const update = await summarizeChatSessionContextForRecord(
         projectId,
         { ...parent, messages: slice },
@@ -2733,10 +3187,23 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           settings: workspace.settings,
         },
       );
-      inherited = update?.digest ?? null;
+      if (!update?.digest) return;
+      const current = getChatSession(workspace.workspaceRoot, childSessionId);
+      if (!current) return;
+      await upsertChatSession(workspace.workspaceRoot, {
+        ...current,
+        inheritedDigest: update.digest,
+        head: {
+          ...current.head,
+          ...(update.responsibility?.trim()
+            ? { responsibility: update.responsibility.trim() }
+            : {}),
+          lastUpdatedAt: new Date().toISOString(),
+        },
+      });
+    } catch (error) {
+      console.error("[projectos] fork inherited digest upgrade failed", error);
     }
-    const child = buildForkedChatSession(parent, inherited, forkId);
-    return upsertChatSession(workspace.workspaceRoot, child);
   }
 
   async setChatSessionClassification(
@@ -2747,19 +3214,177 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     if (classification !== "topic" && classification !== "misc") return null;
     const workspace = this.requireLoadedWorkspace(projectId);
     const { setChatSessionClassification } = await import("./chat-session-service.js");
-    return setChatSessionClassification(workspace.workspaceRoot, sessionId, classification);
+    const head = setChatSessionClassification(workspace.workspaceRoot, sessionId, classification);
+    if (classification === "misc") {
+      const { pruneSessionWorkspacesForSession } = await import("./session-workspace-service.js");
+      pruneSessionWorkspacesForSession(workspace.workspaceRoot, sessionId);
+    }
+    return head;
   }
 
   async deleteChatSession(projectId: string, sessionId: string): Promise<boolean> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { deleteChatSession } = await import("./chat-session-service.js");
-    return deleteChatSession(workspace.workspaceRoot, sessionId);
+    const deleted = deleteChatSession(workspace.workspaceRoot, sessionId);
+    if (deleted) {
+      const { pruneSessionWorkspacesForSession } = await import("./session-workspace-service.js");
+      pruneSessionWorkspacesForSession(workspace.workspaceRoot, sessionId);
+    }
+    return deleted;
   }
 
   async setLastActiveChatSession(projectId: string, sessionId: string): Promise<void> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { setLastActiveChatSession } = await import("./chat-session-service.js");
     setLastActiveChatSession(workspace.workspaceRoot, sessionId);
+  }
+
+  async getSessionWorkspacePrefs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getSessionWorkspacePrefs } = await import("./session-workspace-service.js");
+    return getSessionWorkspacePrefs(workspace.workspaceRoot);
+  }
+
+  async setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<import("../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { setSessionWorkspacePrefs } = await import("./session-workspace-service.js");
+    return setSessionWorkspacePrefs(workspace.workspaceRoot, prefs);
+  }
+
+  async listSessionWorkspaceDocs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { listSessionWorkspaceDocs } = await import("./session-workspace-service.js");
+    return listSessionWorkspaceDocs(workspace.workspaceRoot);
+  }
+
+  async getSessionWorkspaceDoc(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getSessionWorkspaceDoc } = await import("./session-workspace-service.js");
+    return getSessionWorkspaceDoc(workspace.workspaceRoot, graphId);
+  }
+
+  async mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: import("../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { mutateSessionWorkspace } = await import("./session-workspace-service.js");
+    return mutateSessionWorkspace(workspace.workspaceRoot, graphId, mutation);
+  }
+
+  async mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { mergeSessionWorkspaceGraphs } = await import("./session-workspace-service.js");
+    return mergeSessionWorkspaceGraphs(workspace.workspaceRoot, fromGraphId, toGraphId);
+  }
+
+  async suggestSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlan> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { suggestSessionWorkspaces } = await import("./session-workspace-service.js");
+    return suggestSessionWorkspaces(workspace.workspaceRoot, graphId);
+  }
+
+  async applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: import("../contracts/session-workspace.js").SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { applySuggestedSessionWorkspaces } = await import("./session-workspace-service.js");
+    return applySuggestedSessionWorkspaces(
+      workspace.workspaceRoot,
+      graphId,
+      plan,
+      acceptedIds,
+    );
+  }
+
+  async matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { matchChatSessionToWorkspace } = await import("./session-workspace-service.js");
+    return matchChatSessionToWorkspace(workspace.workspaceRoot, sessionId);
+  }
+
+  private getDesktopComputerUseService(): DesktopComputerUseService {
+    if (!this.desktopComputerUseService) {
+      this.desktopComputerUseService = new DesktopComputerUseService({
+        gateway: this.modelGateway,
+        getClient: async ({ projectId, config }) => {
+          const workspace = this.requireLoadedWorkspace(projectId);
+          return this.mcpSessionManager.getClient({
+            projectId,
+            config,
+            workspaceRoot: workspace.workspaceRoot,
+            secretStore: this.secretStore,
+          });
+        },
+        resolveProfile: (projectId) => {
+          const workspace = this.requireLoadedWorkspace(projectId);
+          return resolveModelExecution(workspace.settings)?.profile ?? null;
+        },
+        getMcpServers: (projectId) => {
+          const workspace = this.requireLoadedWorkspace(projectId);
+          return workspace.settings.mcpServers ?? [];
+        },
+        getWorkspaceRoot: (projectId) =>
+          this.requireLoadedWorkspace(projectId).workspaceRoot,
+      });
+    }
+    return this.desktopComputerUseService;
+  }
+
+  async runDesktopComputerUse(
+    request: DesktopComputerUseRequest,
+  ): Promise<DesktopComputerUseResult> {
+    const parsed = DesktopComputerUseRequestSchema.parse(request);
+    this.requireLoadedWorkspace(parsed.projectId);
+    const abort = this.beginProjectModelTurnAbort(parsed.projectId);
+    try {
+      if (abort.signal.aborted) {
+        throw new ProjectOSError(
+          "operation_cancelled",
+          "Model request cancelled",
+        );
+      }
+      const result = await this.getDesktopComputerUseService().run(
+        parsed,
+        abort.signal,
+      );
+      return DesktopComputerUseResultSchema.parse(result);
+    } finally {
+      this.endProjectModelTurnAbort(parsed.projectId, abort);
+    }
+  }
+
+  async getDesktopComputerUseProgress(
+    projectId: string,
+  ): Promise<DesktopComputerUseProgress> {
+    this.requireLoadedWorkspace(projectId);
+    return DesktopComputerUseProgressSchema.parse(
+      this.getDesktopComputerUseService().getProgress(projectId),
+    );
   }
 
   async askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
@@ -2850,18 +3475,42 @@ export class ProjectOSLocalApi implements ProjectOSApi {
             maxReads: Math.max(5, explorationMaxRounds + 3),
           })
         : null;
+    const askGraphDiscovery = await this.runComposerGraphDiscovery(
+      workspace,
+      resolvedScope,
+      parsedRequest.question,
+    );
     const retrieval = retrieveForUtterance(
       workspace,
       parsedRequest.question,
       "ask",
       this.retrievalOptions(workspace),
     );
+    const retrievalForAsk = await this.augmentRetrievalWithMirabase(
+      workspace,
+      parsedRequest.question,
+      retrieval.fence,
+      retrieval.summary.searched,
+      retrieval.summary.contentHash,
+      askAbort.signal,
+    );
+    const askCodeGraph = graphContextMarkdown({
+      workspaceRoot: workspace.workspaceRoot,
+      question: parsedRequest.question,
+      allowedReadPaths: resolveExplorationAllowList(
+        workspace,
+        localContext.allowedReadPaths,
+      ),
+    });
+    const askTrace = explorationTraceWithGraphContext(exploration?.trace ?? null, askCodeGraph);
     const supplementalMarkdown = [
       largeFileNote ?? "",
       augmented.supplementalMarkdown,
       sessionContext,
       exploration?.supplementalMarkdown ?? "",
-      retrieval.fence,
+      askCodeGraph?.markdown ?? "",
+      askGraphDiscovery,
+      retrievalForAsk.fence,
     ]
       .filter((part) => part.trim().length > 0)
       .join("\n\n");
@@ -2881,6 +3530,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const reminderCommitments = await this.loadReminderCommitmentsMarkdown(
       workspace.workspaceRoot,
     );
+    const askEquippedAssetPacks = extractEquippedAssetPacksFromTexts(
+      parsedRequest.question,
+      augmented.supplementalMarkdown,
+    );
     const assembled = assembleRunContext({
       harness: {
         baseSystemPrompt: "",
@@ -2889,15 +3542,18 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         ...(materials.walk.markdown ? { walkMarkdown: materials.walk.markdown } : {}),
         ...(memoryTurn.index ? { memoryIndexMarkdown: memoryTurn.index } : {}),
         ...(reminderCommitments ? { reminderCommitmentsMarkdown: reminderCommitments } : {}),
+        ...(askEquippedAssetPacks.length > 0
+          ? { equippedAssetPacks: askEquippedAssetPacks }
+          : {}),
         ...(modelDelta ? { modelDelta } : {}),
       },
       bundle: augmented.bundle,
       pinsMarkdown: augmented.supplementalMarkdown,
       explorationMarkdown: exploration?.supplementalMarkdown ?? "",
       retrieval: {
-        searched: retrieval.summary.searched,
-        fence: retrieval.fence,
-        contentHash: retrieval.summary.contentHash,
+        searched: retrievalForAsk.searched,
+        fence: retrievalForAsk.fence,
+        contentHash: retrievalForAsk.contentHash,
       },
       memoryMarkdown: memoryTurn.index,
       sessionMarkdown: sessionContext,
@@ -2931,6 +3587,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           ? { images: parsedRequest.images }
           : {}),
         ...(mcp ? { mcp } : {}),
+        ...(parsedRequest.diagramTool ? { diagramTool: true } : {}),
       });
     const usedMcp = (result.mcpToolCalls?.length ?? 0) > 0;
     const contextSummary = summarizeLocalContext(augmented.bundle);
@@ -2950,9 +3607,14 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       ...(result.mcpToolCalls?.length
         ? { mcpToolCalls: result.mcpToolCalls }
         : {}),
+      ...(result.diagramProposals?.length
+        ? { diagramProposals: result.diagramProposals }
+        : {}),
       ...(memoryTurn.notice ? { memoryWrite: memoryTurn.notice } : {}),
-      ...(exploration ? { explorationTrace: exploration.trace } : {}),
-      ...(retrieval.summary.searched ? { retrievalSummary: retrieval.summary } : {}),
+      ...(askTrace ? { explorationTrace: askTrace } : {}),
+      ...(retrieval.summary.searched
+        ? { retrievalSummary: applyCodeGraphContextToRetrievalSummary(retrieval.summary, askCodeGraph) }
+        : {}),
       responseLanguage: {
         tag: responseLanguage.tag,
         source: responseLanguage.source,
@@ -3360,6 +4022,136 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return { skills: listProjectSkills(workspace.workspaceRoot) };
   }
 
+  private assetLibraryServicePromise:
+    | Promise<import("./asset-library/index.js").AssetLibraryService>
+    | undefined;
+
+  private getAssetLibraryService() {
+    if (!this.assetLibraryServicePromise) {
+      this.assetLibraryServicePromise = import("./asset-library/index.js").then(
+        ({ AssetLibraryService }) => {
+          const rawMode = process.env.PROJECTOS_ASSET_REGISTRY_MODE;
+          const mode =
+            rawMode === "prod" || rawMode === "offline" || rawMode === "dev"
+              ? rawMode
+              : "dev";
+          const cloudCdnUrl = process.env.PROJECTOS_ASSET_CLOUD_URL;
+          const cloudPublicKeySpkiBase64 =
+            process.env.PROJECTOS_ASSET_CLOUD_PUBKEY;
+          const proxyBaseUrl = process.env.PROJECTOS_ASSET_PROXY_URL;
+          return new AssetLibraryService({
+            mode,
+            ...(cloudCdnUrl ? { cloudCdnUrl } : {}),
+            ...(cloudPublicKeySpkiBase64 ? { cloudPublicKeySpkiBase64 } : {}),
+            ...(proxyBaseUrl ? { proxyBaseUrl } : {}),
+          });
+        },
+      );
+    }
+    return this.assetLibraryServicePromise;
+  }
+
+  async listAssetPacks(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.listPacksForWorkspace(workspace.workspaceRoot);
+  }
+
+  async searchAssets(
+    projectId: string,
+    query: Partial<import("../contracts/asset-library.js").AssetSearchQuery>,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.search(query, workspace.workspaceRoot);
+  }
+
+  async getAssetItem(projectId: string, itemId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.getItem(itemId, workspace.workspaceRoot);
+  }
+
+  async installAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").InstallAssetRequest,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.install(workspace.workspaceRoot, request);
+  }
+
+  async capturePrivateAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").CapturePrivateAssetRequest,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.capturePrivateAsset(workspace.workspaceRoot, request);
+  }
+
+  async updatePrivateAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").UpdatePrivateAssetRequest,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.updatePrivateAsset(workspace.workspaceRoot, request);
+  }
+
+  async deletePrivateAsset(projectId: string, itemId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.deletePrivateAsset(workspace.workspaceRoot, itemId);
+  }
+
+  async scanRepoAssets(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.scanRepoAssets(workspace.workspaceRoot);
+  }
+
+  async promoteAssetToPersonal(
+    projectId: string,
+    request: import("../contracts/asset-library.js").PromoteAssetRequest,
+  ) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.promoteToPersonalLibrary(workspace.workspaceRoot, {
+      ...request,
+      sourceRepoName:
+        request.sourceRepoName ??
+        workspace.project.displayName ??
+        workspace.project.projectId,
+    });
+  }
+
+  async deletePersonalAsset(_projectId: string, itemId: string) {
+    const svc = await this.getAssetLibraryService();
+    return svc.deletePersonalAsset(itemId);
+  }
+
+  async listAssetProviders(_projectId: string) {
+    const svc = await this.getAssetLibraryService();
+    return svc.listProviders();
+  }
+
+  async getAssetCacheStats(_projectId: string) {
+    const svc = await this.getAssetLibraryService();
+    return svc.getCacheStats();
+  }
+
+  async clearAssetCache(_projectId: string) {
+    const svc = await this.getAssetLibraryService();
+    await svc.clearCache();
+  }
+
+  async generateAssetCredits(projectId: string) {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const svc = await this.getAssetLibraryService();
+    return svc.generateCreditsMarkdown(workspace.workspaceRoot);
+  }
+
   async getComposerMentions(
     projectId: string,
     query: string,
@@ -3589,7 +4381,26 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     if (!chatSessionId) return { markdown: "", omissions: [] };
     const record = await this.getChatSession(projectId, chatSessionId);
     const { prepareSessionSlot } = await import("./session-compaction.js");
-    const prepared = prepareSessionSlot(record, new Date().toISOString());
+    let workspaceMarkdown = "";
+    if (record?.head.workspaceId && record.head.graphId) {
+      const { getSessionWorkspaceDoc } = await import("./session-workspace-service.js");
+      const { formatSessionWorkspaceContextMarkdown } = await import(
+        "../contracts/session-workspace.js"
+      );
+      const workspace = this.requireLoadedWorkspace(projectId);
+      const doc = getSessionWorkspaceDoc(workspace.workspaceRoot, record.head.graphId);
+      workspaceMarkdown = formatSessionWorkspaceContextMarkdown(
+        doc,
+        record.head.workspaceId,
+        (await this.getChatSessionIndex(projectId)).heads,
+      );
+    }
+    const prepared = prepareSessionSlot(
+      record,
+      new Date().toISOString(),
+      undefined,
+      workspaceMarkdown,
+    );
     if (prepared.changed && record && prepared.compaction) {
       await this.upsertChatSession(projectId, {
         ...record,
@@ -3711,11 +4522,24 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       maxRounds: 2,
       maxReads: 5,
     });
+    const planGraphDiscovery = await this.runComposerGraphDiscovery(
+      workspace,
+      resolvedScope,
+      parsedRequest.objective,
+    );
     const planRetrieval = retrieveForUtterance(
       workspace,
       parsedRequest.objective,
       "plan",
       this.retrievalOptions(workspace),
+    );
+    const planRetrievalAugmented = await this.augmentRetrievalWithMirabase(
+      workspace,
+      parsedRequest.objective,
+      planRetrieval.fence,
+      planRetrieval.summary.searched,
+      planRetrieval.summary.contentHash,
+      planAbort.signal,
     );
     const planSession = await this.sessionContextMarkdown(
       parsedRequest.projectId,
@@ -3732,6 +4556,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const planReminderCommitments = await this.loadReminderCommitmentsMarkdown(
       workspace.workspaceRoot,
     );
+    const planEquippedAssetPacks = extractEquippedAssetPacksFromTexts(
+      parsedRequest.objective,
+      augmented.supplementalMarkdown,
+    );
     const planAssembly = assembleRunContext({
       harness: {
         baseSystemPrompt: "",
@@ -3741,14 +4569,17 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         ...(planReminderCommitments
           ? { reminderCommitmentsMarkdown: planReminderCommitments }
           : {}),
+        ...(planEquippedAssetPacks.length > 0
+          ? { equippedAssetPacks: planEquippedAssetPacks }
+          : {}),
       },
       bundle: augmented.bundle,
       pinsMarkdown: augmented.supplementalMarkdown,
       explorationMarkdown: planExploration.supplementalMarkdown,
       retrieval: {
-        searched: planRetrieval.summary.searched,
-        fence: planRetrieval.fence,
-        contentHash: planRetrieval.summary.contentHash,
+        searched: planRetrievalAugmented.searched,
+        fence: planRetrievalAugmented.fence,
+        contentHash: planRetrievalAugmented.contentHash,
       },
       sessionMarkdown: planSession.markdown,
       deliverInstructions: true,
@@ -3764,6 +4595,14 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         "Model request cancelled",
       );
     }
+    const planCodeGraph = graphContextMarkdown({
+      workspaceRoot: workspace.workspaceRoot,
+      question: parsedRequest.objective,
+      allowedReadPaths: resolveExplorationAllowList(
+        workspace,
+        localContext.allowedReadPaths,
+      ),
+    });
     const created = await this.planService.createPlan({
       projectId: parsedRequest.projectId,
       scope: resolvedScope,
@@ -3773,6 +4612,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       thinkingDepth: modelExecution?.thinkingDepth,
       clarifyingAnswers: parsedRequest.clarifyingAnswers,
       signal: planAbort.signal,
+      ...(parsedRequest.diagramTool ? { diagramTool: true } : {}),
       ...(parsedRequest.existingQuestions !== undefined
         ? { existingQuestions: parsedRequest.existingQuestions }
         : {}),
@@ -3781,6 +4621,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         augmented.supplementalMarkdown,
         planSession.markdown,
         planExploration.supplementalMarkdown,
+        planCodeGraph?.markdown ?? "",
+        planGraphDiscovery,
         planRetrieval.fence,
       ]
         .filter((part) => part.trim().length > 0)
@@ -3797,14 +4639,18 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           }
         : {}),
     });
+    const planTrace = explorationTraceWithGraphContext(
+      planExploration.trace.rounds.length > 0 ? planExploration.trace : null,
+      planCodeGraph,
+    );
     const plan = ImplementationPlanSchema.parse({
       ...created,
-      ...(planExploration.trace.rounds.length > 0
-        ? { explorationTrace: planExploration.trace }
-        : {}),
+      ...(planTrace ? { explorationTrace: planTrace } : {}),
       contextAssembly: planAssembly.assembly,
     });
-    this.persistPlan(workspace, plan);
+    // Proposals are a one-shot hand-off to the host; never store them or they would be re-delivered.
+    const { diagramProposals: _handedOff, ...storablePlan } = plan;
+    this.persistPlan(workspace, storablePlan);
     if (modelExecution) this.planExecutions.set(plan.id, cloneJson(modelExecution));
     await this.rememberContextAssembly(
       parsedRequest.projectId,
@@ -4153,6 +4999,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       this.debugExecutions.get(stored.session.sessionId) ??
       resolveModelExecution(workspace.settings);
     const profile = modelExecution?.profile;
+    let diagramProposals: NonNullable<DebugSession["diagramProposals"]> = [];
     if (profile && collected.length > 0) {
       try {
         const analyzed = await this.debugHypothesisService.chooseRootCauseFromLogs({
@@ -4161,6 +5008,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           logs: collected,
           profile,
           thinkingDepth: modelExecution?.thinkingDepth,
+          ...(parsedRequest.diagramTool ? { diagramTool: true } : {}),
         });
         session = {
           ...session,
@@ -4169,6 +5017,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           phase: "fix",
           updatedAt: new Date().toISOString(),
         };
+        diagramProposals = analyzed.diagramProposals ?? [];
       } catch (error) {
         console.error("[projectos] debug root-cause analysis failed", error);
         session = chooseRootCause(session);
@@ -4178,7 +5027,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     }
     stored.session = session;
     this.persistDebugSession(workspace, session);
-    return DebugSessionSchema.parse(session);
+    // Proposals are a one-shot hand-off to the host; they are not part of the stored session.
+    return DebugSessionSchema.parse(
+      diagramProposals.length > 0 ? { ...session, diagramProposals } : session,
+    );
   }
 
   async proposeDebugFix(sessionId: string): Promise<DebugSession> {
@@ -4428,7 +5280,85 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   }
 
   async refinePrompt(request: PromptRefineRequest): Promise<PromptRefinement> {
-    return this.refinePromptWithExecution(request);
+    const refinement = await this.refinePromptWithExecution(request);
+    return this.applySpecialistPlaybook(request, refinement);
+  }
+
+  /**
+   * Specialist Domain Playbook: when the turn is bound to a specialist that
+   * carries playbooks, merge relevant Gap / Default-fill / Fork proposals into
+   * the Alignment contract. No-op for General Agent and playbook-less agents.
+   */
+  private applySpecialistPlaybook(
+    request: PromptRefineRequest,
+    refinement: PromptRefinement,
+  ): PromptRefinement {
+    const definitionId = request.workforceAgentDefinitionId?.trim();
+    if (!definitionId) return refinement;
+    const workspace = this.workspacesByProjectId.get(request.projectId);
+    if (!workspace) return refinement;
+    const definition = readAgentDefinition(workspace.projectOSRoot, definitionId);
+    const playbookIds = definition?.config.playbookIds ?? [];
+    if (playbookIds.length === 0) return refinement;
+    try {
+      const augmented = augmentRefinementForSpecialist({
+        projectOSRoot: workspace.projectOSRoot,
+        workspaceRoot: workspace.workspaceRoot,
+        playbookIds,
+        refinement,
+        rawPrompt: request.rawPrompt,
+      });
+      const stored = this.refinementsById.get(refinement.id);
+      if (stored) stored.refinement = augmented;
+      return augmented;
+    } catch (error) {
+      console.error("[projectos] specialist playbook augmentation failed", error);
+      return refinement;
+    }
+  }
+
+  async listDomainPlaybooks(
+    request: import("../contracts/domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("../contracts/domain-playbook.js").ListDomainPlaybooksResult> {
+    const parsed = ListDomainPlaybooksRequestSchema.parse(request);
+    const workspace = this.requireLoadedWorkspace(parsed.projectId);
+    return listPlaybookSummaries(parsed.language ?? "en", workspace.projectOSRoot);
+  }
+
+  async getSpecialistState(
+    request: import("../contracts/domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("../contracts/domain-playbook.js").SpecialistState> {
+    const parsed = GetSpecialistStateRequestSchema.parse(request);
+    const workspace = this.requireLoadedWorkspace(parsed.projectId);
+    return getSpecialistStateView({
+      projectOSRoot: workspace.projectOSRoot,
+      workspaceRoot: workspace.workspaceRoot,
+      playbookId: parsed.playbookId,
+      ...(parsed.language ? { language: parsed.language } : {}),
+    });
+  }
+
+  async resolveSpecialistProposal(
+    request: import("../contracts/domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("../contracts/domain-playbook.js").SpecialistState> {
+    const parsed = ResolveSpecialistProposalRequestSchema.parse(request);
+    const workspace = this.requireLoadedWorkspace(parsed.projectId);
+    return resolveSpecialistProposalOnDisk({
+      projectOSRoot: workspace.projectOSRoot,
+      workspaceRoot: workspace.workspaceRoot,
+      playbookId: parsed.playbookId,
+      topicId: parsed.topicId,
+      resolution: parsed.resolution,
+      ...(parsed.language ? { language: parsed.language } : {}),
+    });
+  }
+
+  async updateSpecialistSettings(
+    request: import("../contracts/domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("../contracts/domain-playbook.js").UpdateSpecialistSettingsResult> {
+    const parsed = UpdateSpecialistSettingsRequestSchema.parse(request);
+    const workspace = this.requireLoadedWorkspace(parsed.projectId);
+    return applySpecialistSettings(workspace.projectOSRoot, parsed);
   }
 
   private async refinePromptWithExecution(
@@ -4560,12 +5490,34 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       const confirmed = applyAlignmentConfirmation(stored.refinement, parsed);
       stored.refinement = confirmed;
       this.refinementsById.set(parsed.refinementId, stored);
+      this.recordSpecialistDecisions(stored.projectId, confirmed);
       return cloneJson(confirmed);
     } catch (error) {
       throw new ProjectOSError(
         "agent_orchestration_failed",
         error instanceof Error ? error.message : "Alignment confirmation failed",
       );
+    }
+  }
+
+  /** Persist playbook decisions the user just made on the Alignment Card (best effort). */
+  private recordSpecialistDecisions(
+    projectId: string,
+    refinement: PromptRefinement,
+  ): void {
+    const workspace = this.workspacesByProjectId.get(projectId);
+    if (!workspace || !refinement.alignment) return;
+    const touchesPlaybook =
+      refinement.alignment.items.some((item) => item.id.startsWith("pb:")) ||
+      refinement.alignment.questions.some((question) => question.id.startsWith("pbq:"));
+    if (!touchesPlaybook) return;
+    try {
+      recordSpecialistDecisionsFromAlignment({
+        projectOSRoot: workspace.projectOSRoot,
+        refinement,
+      });
+    } catch (error) {
+      console.error("[projectos] recording specialist decisions failed", error);
     }
   }
 
@@ -5017,6 +5969,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       return cloneJson(registeredRun.run);
     }
 
+    await this.ensureInterruptedAgentRunsReconciled();
     const disk = this.loadDiskRun(runId);
     if (disk?.run) return cloneJson(disk.run);
     if (disk?.snapshotCorrupt) {
@@ -5049,6 +6002,27 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return this.durableRunStateFor(workspace).listDecisions(rootRunId);
   }
 
+  /**
+   * Restart-recovery: pending/submitting decisions for a root, plus count for UI badges.
+   */
+  async listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<RestoredPendingDecisions> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    return queryRestoredPendingDecisions(this.durableRunStateFor(workspace), rootRunId);
+  }
+
+  /**
+   * In-run planner delegate live-wait snapshot (child name/status/elapsed).
+   * Null when the parent is not currently waiting on delegated children.
+   */
+  async getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<DelegateLiveWaitSnapshot | null> {
+    return sharedDelegateLiveWaitRegistry.snapshot(parentRunId);
+  }
+
   async resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -5071,7 +6045,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         `Run decision '${decisionId}' was not found in project '${projectId}'`,
       );
     }
-    if (current.status !== "pending") {
+    // pending/submitting continue; identical re-resolve of an answered decision is
+    // idempotent in the store. expired/superseded never authorize continuation.
+    if (current.status === "expired" || current.status === "superseded") {
       throw new ProjectOSError(
         "agent_orchestration_failed",
         `Run decision '${decisionId}' is '${current.status}' and cannot be answered again`,
@@ -5123,6 +6099,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     // Wake the same-process waiter when present. No waiter (restart) means the
     // answer is durable for the card/history only — never auto-resume writes.
     this.orchestrator.notifyDecisionAnswer(resolved);
+    // A question the agent put to the person mid-run waits in a separate list (decision ids differ), so
+    // it has to be woken too; each call returns false for an id it does not hold.
+    this.orchestrator.deliverDecision(resolved);
     return resolved;
   }
 
@@ -5145,6 +6124,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       return cloneJson(registeredRun.events);
     }
 
+    await this.ensureInterruptedAgentRunsReconciled();
     const disk = this.loadDiskRun(runId);
     if (disk) return cloneJson(disk.log.events);
     throw new ProjectOSError(
@@ -5310,12 +6290,24 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         : {}),
     }));
 
+    let agentCatalog: import("../contracts/agent-marketplace.js").AgentCatalogListing[] =
+      [];
+    try {
+      const agentCatalogView = await this.listAgentCatalog(parsed.projectId);
+      agentCatalog = agentCatalogView.document.listings;
+    } catch (error) {
+      // Local assembly matches installed inventory. Catalog templates are optional
+      // and must not block a local-only proposal when catalog verify is unavailable.
+      if (parsed.scope !== "local") throw error;
+    }
+
     if (parsed.scope === "local") {
       return assembleWorkforceAgentFromPrompt({
         prompt: parsed.prompt,
         scope: "local",
         skills: skillsResult.skills,
         mcpServers,
+        agentCatalog,
         ...(parsed.seedSkillIds ? { seedSkillIds: parsed.seedSkillIds } : {}),
         ...(parsed.seedMcpServerIds
           ? { seedMcpServerIds: parsed.seedMcpServerIds }
@@ -5348,6 +6340,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       scope: "local_and_catalog",
       skills: skillsResult.skills,
       mcpServers,
+      agentCatalog,
       ...(parsed.seedSkillIds ? { seedSkillIds: parsed.seedSkillIds } : {}),
       ...(parsed.seedMcpServerIds
         ? { seedMcpServerIds: parsed.seedMcpServerIds }
@@ -5441,10 +6434,14 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         skillBodies.push({ name: skill.descriptor.name, body: skill.body });
       }
     }
+    const playbookBrief = def.config.playbookIds?.length
+      ? buildSpecialistRuntimeBrief(workspace.projectOSRoot, def.config.playbookIds)
+      : "";
+    const instructions = [def.config.instructions?.trim() ?? "", playbookBrief]
+      .filter((part) => part.length > 0)
+      .join("\n\n");
     return {
-      ...(def.config.instructions?.trim()
-        ? { workforceInstructions: def.config.instructions.trim() }
-        : {}),
+      ...(instructions ? { workforceInstructions: instructions } : {}),
       ...(skillBodies.length ? { workforceSkillBodies: skillBodies } : {}),
     };
   }
@@ -5464,7 +6461,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
 
   streamAgentRun(
     runId: string,
-    cb: (event: AgentRunEvent) => void,
+    cb: (event: AgentRunEvent | import("../contracts/run-state.js").StreamingDeltaEvent) => void,
     transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable {
     const orchestratorRun = this.orchestrator.getRun(runId);
@@ -6154,6 +7151,28 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       });
     }
     return approved;
+  }
+
+  async resolveToolPolicyApproval(
+    projectId: string,
+    input: {
+      runId: string;
+      tool: string;
+      decision: "allow" | "deny";
+      match?: string;
+    },
+  ): Promise<{ approvalId?: string; recorded: boolean }> {
+    this.requireLoadedWorkspace(projectId);
+    if (!this.auditDirectory) {
+      return { recorded: false };
+    }
+    const recorded = recordAuditApproval(this.auditDirectory, {
+      runId: input.runId,
+      tool: input.tool,
+      decision: input.decision,
+      ...(input.match ? { match: input.match } : {}),
+    });
+    return { approvalId: recorded.approvalId, recorded: true };
   }
 
   /**
@@ -7523,6 +8542,27 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     }
   }
 
+  async createSpatialCaptureFolder(
+    projectId: string,
+    name: string,
+  ): Promise<
+    import("../contracts/spatial-capture-session.js").SpatialCaptureFolder
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const {
+      createSpatialCaptureFolder,
+      SpatialCaptureSessionError,
+    } = await import("./spatial-capture-session-service.js");
+    try {
+      return createSpatialCaptureFolder(workspace.workspaceRoot, name);
+    } catch (error) {
+      if (error instanceof SpatialCaptureSessionError) {
+        throw new ProjectOSError("spatial_pin_invalid", error.message);
+      }
+      throw error;
+    }
+  }
+
   async renameSpatialCaptureFolder(
     projectId: string,
     folderId: string,
@@ -8345,78 +9385,637 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     };
   }
 
-  private async settlePendingGithubOp(
-    workspace: LoadedProjectOSWorkspace,
-    _loopId: string,
-    document: import("../contracts/loop-graph.js").LoopGraphDocument,
-    instanceId: string,
-    completePendingGithubOp: typeof import("./loop-runtime-service.js").completePendingGithubOp,
-    upsertLoopGraph: typeof import("./loop-graph-service.js").upsertLoopGraph,
-  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
-    const instance = document.instances.find((item) => item.id === instanceId);
-    const pending = instance?.pendingGithubOp;
-    if (!pending) return document;
+  /**
+   * Optional DI for GitHub prepare/transport (tests). Production resolves token +
+   * git-context create/push. Prepare must not push; transport owns side effects.
+   */
+  private loopGithubTransportOverride:
+    | {
+        prepare?: () =>
+          | Promise<{ accessToken?: string }>
+          | { accessToken?: string };
+        transportCreatePr?: (input: {
+          title: string;
+          head?: string;
+          base?: string;
+          body?: string;
+          accessToken?: string;
+        }) => Promise<{
+          ok: boolean;
+          message: string;
+          url?: string;
+          number?: number;
+        }>;
+        transportCreateBranch?: (input: {
+          branch: string;
+          from?: string;
+          accessToken?: string;
+        }) => Promise<{ ok: boolean; message: string }>;
+        listPullRequests?: (accessToken?: string) => Promise<{
+          available: boolean;
+          pullRequests: import("./git-context-service.js").ListedPullRequest[];
+          incomplete?: boolean;
+          message?: string;
+        }>;
+      }
+    | undefined;
 
-    const payload = pending.payload;
-    let result: import("./loop-execution.js").LoopGithubOperationResult;
+  /** Test-only: inject prepare/transport for LocalApi settle without live GitHub. */
+  replaceLoopGithubTransportForTests(
+    transport:
+      | NonNullable<ProjectOSLocalApi["loopGithubTransportOverride"]>
+      | undefined,
+  ): void {
+    this.loopGithubTransportOverride = transport;
+  }
 
-    if (pending.operation === "create_pr") {
-      const { createGithubPullRequest } = await import("./git-context-service.js");
-      const token = await this.resolveGithubAccessToken();
-      const title =
-        typeof payload.title === "string" && payload.title.trim()
-          ? payload.title.trim()
-          : "Loop Graph pull request";
-      const remote = await createGithubPullRequest(
-        workspace.workspaceRoot,
-        {
-          title,
-          ...(typeof payload.head === "string" ? { head: payload.head } : {}),
-          ...(typeof payload.base === "string" ? { base: payload.base } : {}),
-          ...(typeof payload.body === "string" ? { body: payload.body } : {}),
-        },
-        {
-          ...(token ? { accessToken: token } : {}),
-          pushHead: true,
-        },
+  private loopConnectorTransportOverride:
+    | import("./loop-connectors/http-transport.js").LoopConnectorTransport
+    | undefined;
+
+  private loopConnectorSecretResolver:
+    | ((credentialRefId: string) => string | null)
+    | undefined;
+
+  /** Last startup/reopen/manual offline auto-settle summary per project (UI poll). */
+  private readonly loopOfflineAutoSettleByProjectId = new Map<
+    string,
+    import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+  >();
+
+  /**
+   * Background Loops schedule runners (one interval per loaded project).
+   * Started on workspace open; cleared on reopen/shutdown so ticks stop cleanly.
+   */
+  private readonly loopScheduleTimersByProjectId = new Map<
+    string,
+    ReturnType<typeof setInterval>
+  >();
+  /** In-flight schedule tick promises — avoid overlapping ticks per project. */
+  private readonly loopScheduleTickInflightByProjectId = new Map<
+    string,
+    Promise<void>
+  >();
+
+  /**
+   * Runtime-active localhost webhook receivers (127.0.0.1 only).
+   * Not a 24/7 cloud inbox — stopped with stopLoopWebhookReceiver / process exit.
+   */
+  private readonly loopWebhookReceiversByProjectId = new Map<
+    string,
+    {
+      handle: import("./loop-webhook-receiver.js").LoopWebhookReceiverHandle;
+      signingSecret: string;
+    }
+  >();
+
+  /** Test/loopback: inject SaaS connector HTTP transport (no live OAuth). */
+  replaceLoopConnectorTransportForTests(
+    transport:
+      | import("./loop-connectors/http-transport.js").LoopConnectorTransport
+      | undefined,
+  ): void {
+    this.loopConnectorTransportOverride = transport;
+  }
+
+  replaceLoopConnectorSecretResolverForTests(
+    resolve: ((credentialRefId: string) => string | null) | undefined,
+  ): void {
+    this.loopConnectorSecretResolver = resolve;
+  }
+
+  /**
+   * Resolve a connector credential secret for settle.
+   * Prefer per-call / test overrides; otherwise read from the encrypted secret store.
+   * Prefetches asynchronously so settleConnectorOperation can keep a sync resolver.
+   */
+  private async resolveLoopConnectorSecretFn(
+    credentialRefId: string,
+    perCall?: (credentialRefId: string) => string | null,
+  ): Promise<(credentialRefId: string) => string | null> {
+    if (perCall) return perCall;
+    if (this.loopConnectorSecretResolver) return this.loopConnectorSecretResolver;
+    const secret =
+      (await this.secretStore.get(
+        createLoopConnectorCredentialRef(credentialRefId),
+      )) ?? null;
+    return (id: string) => (id === credentialRefId ? secret : null);
+  }
+
+  /** Test helper: resolve one connector secret via the production default path. */
+  async resolveLoopConnectorSecretForTests(
+    credentialRefId: string,
+  ): Promise<string | null> {
+    const resolve = await this.resolveLoopConnectorSecretFn(credentialRefId);
+    return resolve(credentialRefId);
+  }
+
+  private normalizeConnectorCredentialRefId(credentialRefId: string): string {
+    const id = credentialRefId.trim();
+    if (!id || id.length > 120) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "credentialRefId must be 1–120 characters",
       );
-      result = {
-        ok: remote.ok,
-        message: remote.message,
-        ...(remote.url ? { url: remote.url } : {}),
-        ...(typeof remote.number === "number" ? { number: remote.number } : {}),
-        refs: Object.fromEntries(
-          Object.entries(payload).map(([key, value]) => [key, String(value)]),
-        ),
-      };
-    } else if (pending.operation === "create_branch") {
-      const { createGitBranch } = await import("./git-context-service.js");
-      const token = await this.resolveGithubAccessToken();
-      const branch =
-        (typeof payload.branch === "string" && payload.branch.trim()) ||
-        (typeof payload.name === "string" && payload.name.trim()) ||
-        "";
-      const created = createGitBranch(workspace.workspaceRoot, branch, {
-        ...(typeof payload.from === "string" ? { from: payload.from } : {}),
-        push: true,
-        ...(token ? { accessToken: token } : {}),
-      });
-      result = {
-        ok: created.ok,
-        message: created.message,
-        refs: { branch, ...(typeof payload.from === "string" ? { from: payload.from } : {}) },
-      };
-    } else {
-      result = {
-        ok: false,
-        message: `Unsupported deferred GitHub operation: ${pending.operation}`,
-      };
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(id)) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "credentialRefId has invalid characters",
+      );
+    }
+    return id;
+  }
+
+  /**
+   * Metadata-only list of connector credentials (catalog vendors + any extra
+   * configured refs). Never returns raw secret values.
+   */
+  async listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    const { listConnectorVendors } = await import("./loop-connectors/catalog.js");
+    const storedRefs = await this.secretStore.listRefs(
+      LOOP_CONNECTOR_CREDENTIAL_PREFIX,
+    );
+    const configuredIds = new Map<string, string | undefined>();
+    for (const secretRef of storedRefs) {
+      const id = parseLoopConnectorCredentialRef(secretRef);
+      if (!id) continue;
+      const meta = await this.secretStore.getRefMeta(secretRef);
+      configuredIds.set(id, meta?.updatedAt);
     }
 
-    return upsertLoopGraph(
-      workspace.workspaceRoot,
-      completePendingGithubOp(document, instanceId, result),
+    const rows: Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }> = [];
+    const seen = new Set<string>();
+
+    for (const vendor of listConnectorVendors()) {
+      // GitHub product auth is managed under Team / GitHub — skip here.
+      if (vendor.id === "github") continue;
+      const credentialRefId = `cred_${vendor.id}`;
+      seen.add(credentialRefId);
+      const updatedAt = configuredIds.get(credentialRefId);
+      const configured = configuredIds.has(credentialRefId);
+      rows.push({
+        credentialRefId,
+        vendorId: vendor.id,
+        displayName: vendor.displayName,
+        configured,
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    }
+
+    for (const [credentialRefId, updatedAt] of configuredIds) {
+      if (seen.has(credentialRefId)) continue;
+      rows.push({
+        credentialRefId,
+        vendorId: "custom",
+        displayName: credentialRefId,
+        configured: true,
+        ...(updatedAt ? { updatedAt } : {}),
+      });
+    }
+
+    return rows;
+  }
+
+  async setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    const id = this.normalizeConnectorCredentialRefId(credentialRefId);
+    const value = secret.trim();
+    if (!value) {
+      throw new ProjectOSError(
+        "invalid_request",
+        "Connector credential secret must be non-empty",
+      );
+    }
+    const ref = createLoopConnectorCredentialRef(id);
+    await this.secretStore.set(ref, value);
+    const meta = await this.secretStore.getRefMeta(ref);
+    const updatedAt = meta?.updatedAt ?? new Date().toISOString();
+    return { credentialRefId: id, configured: true, updatedAt };
+  }
+
+  async deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    const id = this.normalizeConnectorCredentialRefId(credentialRefId);
+    await this.secretStore
+      .delete(createLoopConnectorCredentialRef(id))
+      .catch(() => undefined);
+    return { credentialRefId: id, configured: false };
+  }
+
+  /**
+   * Test-only: run production settlePendingGithubOp for one instance
+   * (persisted load/save + DI transport).
+   */
+  async settlePendingGithubOpForTests(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getLoopGraph, upsertLoopGraph } = await import(
+      "./loop-graph-service.js"
     );
+    const { completePendingGithubOp } = await import("./loop-runtime-service.js");
+    const document = getLoopGraph(workspace.workspaceRoot, loopId);
+    if (!document) throw new Error(`Loop not found: ${loopId}`);
+    return this.settlePendingGithubOp(
+      workspace,
+      loopId,
+      document,
+      instanceId,
+      completePendingGithubOp,
+      upsertLoopGraph,
+    );
+  }
+
+  /**
+   * Production SaaS connector settle — LocalApi → settleConnectorOperation →
+   * adapter → transport → audit. Tests inject transport/secret via overrides.
+   */
+  async settlePendingConnectorOp(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    options?: {
+      resolveSecret?: (credentialRefId: string) => string | null;
+    },
+  ): Promise<{
+    document: import("../contracts/loop-graph.js").LoopGraphDocument;
+    result: import("./loop-connectors/types.js").LoopConnectorResult;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getLoopGraph, upsertLoopGraph } = await import(
+      "./loop-graph-service.js"
+    );
+    const { settleConnectorOperation } = await import(
+      "./loop-connectors/settle-connector.js"
+    );
+    const document = getLoopGraph(workspace.workspaceRoot, loopId);
+    if (!document) throw new Error(`Loop not found: ${loopId}`);
+    const instance = document.instances.find((item) => item.id === instanceId);
+    const pending = instance?.pendingConnectorOp;
+    if (!pending) throw new Error(`No pendingConnectorOp on ${instanceId}`);
+    const transport =
+      this.loopConnectorTransportOverride ??
+      (await import("./loop-connectors/http-transport.js")).createFetchTransport();
+    const settled = await settleConnectorOperation(
+      {
+        nodeId: pending.nodeId,
+        vendorId: pending.vendorId as import("./loop-connectors/types.js").LoopConnectorVendorId,
+        capabilityId: pending.capabilityId,
+        payload: pending.payload,
+        credentialRefId: pending.credentialRefId,
+        idempotencyKey: pending.idempotencyKey,
+        queuedAt: pending.queuedAt,
+        ...(pending.dispatchState
+          ? { dispatchState: pending.dispatchState }
+          : {}),
+      },
+      {
+        instanceId,
+        loadDocument: () => getLoopGraph(workspace.workspaceRoot, loopId),
+        saveDocument: (doc) => upsertLoopGraph(workspace.workspaceRoot, doc),
+        ctx: { transport },
+        resolveSecret: await this.resolveLoopConnectorSecretFn(
+          pending.credentialRefId,
+          options?.resolveSecret,
+        ),
+      },
+    );
+    // Clear pending on success/known failure after audit write.
+    const after = settled.doc;
+    const inst = after.instances.find((item) => item.id === instanceId);
+    if (inst?.pendingConnectorOp) {
+      const cleared = {
+        ...after,
+        instances: after.instances.map((item) =>
+          item.id === instanceId
+            ? { ...item, pendingConnectorOp: undefined }
+            : item,
+        ),
+      };
+      return {
+        document: upsertLoopGraph(workspace.workspaceRoot, cleared),
+        result: settled.result,
+      };
+    }
+    return { document: settled.doc, result: settled.result };
+  }
+
+  /** @deprecated Use settlePendingConnectorOp — same production path. */
+  settlePendingConnectorOpForTests(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    options?: {
+      resolveSecret?: (credentialRefId: string) => string | null;
+    },
+  ): Promise<{
+    document: import("../contracts/loop-graph.js").LoopGraphDocument;
+    result: import("./loop-connectors/types.js").LoopConnectorResult;
+  }> {
+    return this.settlePendingConnectorOp(projectId, loopId, instanceId, options);
+  }
+
+  /**
+   * Desktop recover/settle surface (read-only): list connector operations queued
+   * for async settle across this loop's instances, joined with the catalog's
+   * impl/live status so the UI can state honestly that a contract-tested or
+   * unconfigured connector is not live. Does not execute or auto-settle.
+   */
+  async listPendingLoopConnectorOps(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getLoopGraph } = await import("./loop-graph-service.js");
+    const { LOOP_CONNECTOR_CATALOG } = await import(
+      "./loop-connectors/catalog.js"
+    );
+    const document = getLoopGraph(workspace.workspaceRoot, loopId);
+    if (!document) return [];
+    const catalog = LOOP_CONNECTOR_CATALOG as Record<
+      string,
+      import("./loop-connectors/types.js").LoopConnectorVendorMeta | undefined
+    >;
+    const ops: Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }> = [];
+    for (const instance of document.instances) {
+      const pending = instance.pendingConnectorOp;
+      if (!pending) continue;
+      const meta = catalog[pending.vendorId];
+      const capability = meta?.capabilities.find(
+        (item) => item.id === pending.capabilityId,
+      );
+      ops.push({
+        instanceId: instance.id,
+        nodeId: pending.nodeId,
+        vendorId: pending.vendorId,
+        displayName: meta?.displayName ?? pending.vendorId,
+        capabilityId: pending.capabilityId,
+        queuedAt: pending.queuedAt,
+        ...(pending.dispatchState
+          ? { dispatchState: pending.dispatchState }
+          : {}),
+        implStatus: meta?.implStatus ?? "catalog_only",
+        liveStatus: meta?.liveStatus ?? "unconfigured",
+        ...(capability?.risk ? { risk: capability.risk } : {}),
+      });
+    }
+    return ops;
+  }
+
+  /**
+   * Desktop recover/settle surface: settle one queued connector op through the
+   * shared production settle path (loopback transport; fail-closed without
+   * credentials / RunBinding freeze). Returns a redacted UI summary — never raw
+   * secrets or success payloads.
+   */
+  async settleLoopConnectorOp(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }> {
+    const settled = await this.settlePendingConnectorOp(
+      projectId,
+      loopId,
+      instanceId,
+    );
+    const { redactSecretsInText } = await import(
+      "./loop-connectors/http-transport.js"
+    );
+    const pendingRemaining = settled.document.instances.filter(
+      (item) => item.pendingConnectorOp,
+    ).length;
+    const result = settled.result;
+    return {
+      ok: result.ok,
+      vendorId: result.vendorId,
+      capabilityId: result.capabilityId,
+      ...(result.ok ? {} : { code: result.code }),
+      message: result.ok ? "ok" : redactSecretsInText(result.message).slice(0, 500),
+      pendingRemaining,
+    };
+  }
+
+  /**
+   * Production GitHub settle — prepare (token) → final gate inside scheduler →
+   * transport (push/create). Shared `settleGithubDispatch` is the only path.
+   */
+  private async settlePendingGithubOp(
+    workspace: LoadedProjectOSWorkspace,
+    loopId: string,
+    document: import("../contracts/loop-graph.js").LoopGraphDocument,
+    instanceId: string,
+    _completePendingGithubOp: typeof import("./loop-runtime-service.js").completePendingGithubOp,
+    upsertLoopGraph: typeof import("./loop-graph-service.js").upsertLoopGraph,
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const { settleGithubDispatch } = await import("./loop-github-dispatch.js");
+    const { getLoopGraph } = await import("./loop-graph-service.js");
+    void document;
+    const override = this.loopGithubTransportOverride;
+    return settleGithubDispatch({
+      instanceId,
+      loadDocument: () => getLoopGraph(workspace.workspaceRoot, loopId),
+      saveDocument: (doc) => upsertLoopGraph(workspace.workspaceRoot, doc),
+      hooksFor: (doc) =>
+        this.loopHooksFor(
+          workspace,
+          loopId,
+          doc.instances.find((item) => item.id === instanceId)?.id ?? instanceId,
+        ),
+      prepareOperation: async () => {
+        if (override?.prepare) return override.prepare();
+        const token = await this.resolveGithubAccessToken();
+        return token ? { accessToken: token } : {};
+      },
+      listPullRequests: async (prepared) => {
+        if (override?.listPullRequests) {
+          return override.listPullRequests(prepared?.accessToken);
+        }
+        const { listGithubPullRequests } = await import("./git-context-service.js");
+        const listed = await listGithubPullRequests(workspace.workspaceRoot, {
+          ...(prepared?.accessToken
+            ? { accessToken: prepared.accessToken }
+            : {}),
+        });
+        return {
+          available: listed.available,
+          pullRequests: listed.pullRequests,
+          incomplete: listed.pullRequests.length >= 50,
+          ...(listed.message ? { message: listed.message } : {}),
+        };
+      },
+      transportOperation: async (pending, prepared) => {
+        const payload = pending.payload;
+        if (pending.operation === "create_pr") {
+          const title =
+            typeof payload.title === "string" && payload.title.trim()
+              ? payload.title.trim()
+              : "Loop Graph pull request";
+          const head =
+            typeof payload.head === "string" ? payload.head : undefined;
+          const base =
+            typeof payload.base === "string" ? payload.base : undefined;
+          const body =
+            typeof payload.body === "string" ? payload.body : undefined;
+          if (override?.transportCreatePr) {
+            const remote = await override.transportCreatePr({
+              title,
+              ...(head ? { head } : {}),
+              ...(base ? { base } : {}),
+              ...(body ? { body } : {}),
+              ...(prepared.accessToken
+                ? { accessToken: prepared.accessToken }
+                : {}),
+            });
+            return {
+              ok: remote.ok,
+              message: remote.message,
+              ...(remote.url ? { url: remote.url } : {}),
+              ...(typeof remote.number === "number"
+                ? { number: remote.number }
+                : {}),
+              refs: Object.fromEntries(
+                Object.entries(payload).map(([key, value]) => [
+                  key,
+                  String(value),
+                ]),
+              ),
+            };
+          }
+          const { createGithubPullRequest } = await import(
+            "./git-context-service.js"
+          );
+          const remote = await createGithubPullRequest(
+            workspace.workspaceRoot,
+            {
+              title,
+              ...(head ? { head } : {}),
+              ...(base ? { base } : {}),
+              ...(body ? { body } : {}),
+            },
+            {
+              ...(prepared.accessToken
+                ? { accessToken: prepared.accessToken }
+                : {}),
+              pushHead: true,
+            },
+          );
+          return {
+            ok: remote.ok,
+            message: remote.message,
+            ...(remote.url ? { url: remote.url } : {}),
+            ...(typeof remote.number === "number"
+              ? { number: remote.number }
+              : {}),
+            refs: Object.fromEntries(
+              Object.entries(payload).map(([key, value]) => [
+                key,
+                String(value),
+              ]),
+            ),
+          };
+        }
+        if (pending.operation === "create_branch") {
+          const branch =
+            (typeof payload.branch === "string" && payload.branch.trim()) ||
+            (typeof payload.name === "string" && payload.name.trim()) ||
+            "";
+          const from =
+            typeof payload.from === "string" ? payload.from : undefined;
+          if (override?.transportCreateBranch) {
+            const created = await override.transportCreateBranch({
+              branch,
+              ...(from ? { from } : {}),
+              ...(prepared.accessToken
+                ? { accessToken: prepared.accessToken }
+                : {}),
+            });
+            return {
+              ok: created.ok,
+              message: created.message,
+              refs: {
+                branch,
+                ...(from ? { from } : {}),
+              },
+            };
+          }
+          const { createGitBranch } = await import("./git-context-service.js");
+          const created = createGitBranch(workspace.workspaceRoot, branch, {
+            ...(from ? { from } : {}),
+            push: true,
+            ...(prepared.accessToken
+              ? { accessToken: prepared.accessToken }
+              : {}),
+          });
+          return {
+            ok: created.ok,
+            message: created.message,
+            refs: {
+              branch,
+              ...(from ? { from } : {}),
+            },
+          };
+        }
+        return {
+          ok: false,
+          message: `Unsupported deferred GitHub operation: ${pending.operation}`,
+        };
+      },
+    });
   }
 
   private async settleLoopRuns(
@@ -8433,7 +10032,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       const instance = [...current.instances].reverse().find((item) =>
         item.status === "queued" ||
         item.status === "running" ||
-        item.status === "awaiting_review",
+        item.status === "awaiting_review" ||
+        // Unknown in_flight may sit in awaiting_hitl while still needing lookup settle.
+        (item.status === "awaiting_hitl" && Boolean(item.pendingGithubOp)),
       );
       if (!instance) return current;
 
@@ -8449,8 +10050,28 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         continue;
       }
 
-      const hooks = this.loopExecutionHooks(workspace, instance.featureNodeId);
-      if (!instance.activeRunId) {
+      if (
+        instance.pendingConnectorOp &&
+        (this.loopConnectorTransportOverride ||
+          this.loopConnectorSecretResolver)
+      ) {
+        const settled = await this.settlePendingConnectorOp(
+          workspace.project.projectId,
+          loopId,
+          instance.id,
+        );
+        current = settled.document;
+        continue;
+      }
+
+      const hooks = this.loopHooksFor(workspace, loopId, instance.id);
+      const inFlightRunIds = [
+        ...new Set([
+          ...(instance.activeRunId ? [instance.activeRunId] : []),
+          ...(instance.activeRunIds ?? []),
+        ]),
+      ];
+      if (inFlightRunIds.length === 0) {
         if (instance.status === "awaiting_review") return current;
         const stepped = advanceLoopInstance(
           workspace.workspaceRoot,
@@ -8464,32 +10085,32 @@ export class ProjectOSLocalApi implements ProjectOSApi {
         current = stepped;
         continue;
       }
-      const state = this.orchestrator.getRun(instance.activeRunId);
-      if (!state) return current;
-      if (state.run.status === "queued") {
-        try {
-          await this.orchestrator.startRun(workspace, instance.activeRunId);
-        } catch {
-          // executeRun already records the run error for the next poll.
+      let progressed = false;
+      for (const runId of inFlightRunIds) {
+        const state = this.orchestrator.getRun(runId);
+        if (!state) continue;
+        if (state.run.status === "queued") {
+          try {
+            await this.orchestrator.startRun(workspace, runId);
+          } catch {
+            // executeRun already records the run error for the next poll.
+          }
+          const after = this.orchestrator.getRun(runId);
+          if (after && after.run.status !== "queued") progressed = true;
+          continue;
         }
-        const after = this.orchestrator.getRun(instance.activeRunId);
-        if (!after || after.run.status === "queued") return current;
-        current = advanceLoopInstance(
-          workspace.workspaceRoot,
-          loopId,
-          instance.id,
-          hooks,
-        );
-        continue;
+        if (
+          instance.status === "running" &&
+          (state.run.status === "awaiting_review" ||
+            state.run.status === "complete" ||
+            state.run.status === "error" ||
+            state.run.status === "cancelled" ||
+            state.run.status === "interrupted")
+        ) {
+          progressed = true;
+        }
       }
-      if (
-        instance.status === "running" &&
-        (state.run.status === "awaiting_review" ||
-          state.run.status === "complete" ||
-          state.run.status === "error" ||
-          state.run.status === "cancelled" ||
-          state.run.status === "interrupted")
-      ) {
+      if (progressed) {
         current = advanceLoopInstance(
           workspace.workspaceRoot,
           loopId,
@@ -8503,18 +10124,55 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return current;
   }
 
+  private loopHooksFor(
+    workspace: LoadedProjectOSWorkspace,
+    loopId: string,
+    instanceId?: string,
+  ): LoopExecutionHooks {
+    const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+    const instance = instanceId
+      ? doc?.instances.find((item) => item.id === instanceId)
+      : doc?.instances.find((item) =>
+          item.status === "queued" ||
+          item.status === "running" ||
+          item.status === "paused" ||
+          item.status === "awaiting_hitl" ||
+          item.status === "awaiting_review" ||
+          item.status === "blocked",
+        );
+    const spec = instance
+      ? doc?.approvedSpecs.find((item) => item.version === instance.specVersion)
+      : doc?.approvedSpecs[doc.approvedSpecs.length - 1];
+    return this.loopExecutionHooks(workspace, instance?.featureNodeId, {
+      allowConcurrentLoopRuns: spec?.parallelMode === "multi_run",
+      ...(instance?.runBinding?.materials
+        ? { materials: instance.runBinding.materials }
+        : {}),
+    });
+  }
+
   private loopExecutionHooks(
     workspace: LoadedProjectOSWorkspace,
     featureNodeId?: string,
+    options?: {
+      allowConcurrentLoopRuns?: boolean;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+    },
   ): LoopExecutionHooks {
-    const leaf = resolveLoopLeafWriteScope(
-      workspace.graph.nodes.map((node) => ({
-        id: node.id,
-        ...(node.children !== undefined ? { children: node.children } : {}),
-        linkedFiles: node.linkedFiles.map((file) => ({ path: file.path })),
-      })),
-      featureNodeId,
-    );
+    const allowConcurrentLoopRuns = Boolean(options?.allowConcurrentLoopRuns);
+    const graphNodes = workspace.graph.nodes.map((node) => ({
+      id: node.id,
+      ...(node.children !== undefined ? { children: node.children } : {}),
+      linkedFiles: node.linkedFiles.map((file) => ({ path: file.path })),
+    }));
+    const leaf =
+      this.loopExecutionLoopback.mode === "local_tools"
+        ? this.loopExecutionLoopback.resolveLeaf({
+            nodes: graphNodes,
+            ...(featureNodeId ? { featureNodeId } : {}),
+            ...(options?.materials ? { materials: options.materials } : {}),
+          })
+        : resolveLoopLeafWriteScope(graphNodes, featureNodeId);
     const emptyMemory: MemoryInjectionSnapshot = {
       markdown: "",
       hash: hashMemoryIndex(""),
@@ -8522,12 +10180,31 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       entryCount: 0,
       skippedStaleCount: 0,
     };
-    return {
+    const productionHooks: LoopExecutionHooks = {
       leaf,
+      digestWorkspacePaths: createWorkspacePathDigester(workspace.workspaceRoot),
       executeGithubOperation: (input) => {
         const payloadRefs = Object.fromEntries(
           Object.entries(input.payload).map(([key, value]) => [key, String(value)]),
         );
+        const credentialRefId =
+          typeof input.payload.credentialRefId === "string"
+            ? input.payload.credentialRefId.trim()
+            : "";
+        // Write-high GitHub ops require an explicit credential *ref* (offline contract).
+        // Catalog presence / brand ≠ authorized; no silent simulate without ref.
+        if (
+          (input.operation === "create_pr" ||
+            input.operation === "create_branch") &&
+          !credentialRefId
+        ) {
+          return {
+            ok: false,
+            message:
+              "Missing credentialRefId — GitHub write Action not runnable (configured ≠ authorized; offline fail-closed)",
+            refs: payloadRefs,
+          };
+        }
         // Sync stepper cannot await REST; queue create_pr/create_branch for settleLoopRuns.
         if (
           input.operation === "create_pr" ||
@@ -8536,8 +10213,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           return {
             ok: true,
             deferred: true,
-            message: `GitHub ${input.operation} queued for settle`,
-            refs: payloadRefs,
+            message: `GitHub ${input.operation} queued for settle (credentialRef=${credentialRefId})`,
+            refs: { ...payloadRefs, credentialRefId },
           };
         }
         return {
@@ -8545,6 +10222,37 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           simulated: true,
           message: `GitHub ${input.operation} simulated after approval`,
           refs: payloadRefs,
+        };
+      },
+      executeConnectorOperation: (input) => {
+        const cred =
+          input.credentialRefId ??
+          (typeof input.payload.credentialRefId === "string"
+            ? input.payload.credentialRefId
+            : undefined);
+        if (!cred) {
+          return {
+            ok: false,
+            message:
+              "Missing credentialRefId — connector Action is not runnable (configured ≠ authorized)",
+          };
+        }
+        // Only queue when a settle transport/secret path is wired (tests/loopback).
+        // Otherwise fail closed — brand presence ≠ executable.
+        if (
+          !this.loopConnectorTransportOverride &&
+          !this.loopConnectorSecretResolver
+        ) {
+          return {
+            ok: false,
+            message: `${input.vendorId} connector offline/unconfigured for settle (no transport DI)`,
+          };
+        }
+        return {
+          ok: true,
+          deferred: true,
+          credentialRefId: cred,
+          message: `${input.vendorId}.${input.capabilityId} queued for settle`,
         };
       },
       executeTerminalCommand: (input) => {
@@ -8660,8 +10368,34 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           status: evidence.status,
         };
       },
+      /** Read-only verification kick — never starts a writable fix/change agent. */
+      requestVerification: (runId) => {
+        void this.runVerification(runId).catch(() => {
+          // Evidence stays not_run / prior status; verify stepper polls readEvidence.
+        });
+      },
+      allowConcurrentLoopRuns,
+      pushAppNotification: (input) => {
+        const bridge = getLoopNotifyBridge();
+        if (bridge) {
+          bridge(input);
+          return;
+        }
+        // Headless / tests: no-op success (fire-and-forget still advances).
+      },
+      startLabVerification: (input) => {
+        const bridge = getLoopLabVerifyBridge();
+        if (bridge) return bridge(input);
+        return {
+          ok: true,
+          message: "Lab verification bridge unset — headless accept",
+        };
+      },
       startAgentRun: (input) => {
-        if (this.orchestrator.hasInFlightWork(workspace.project.projectId)) {
+        if (
+          !allowConcurrentLoopRuns &&
+          this.orchestrator.hasInFlightWork(workspace.project.projectId)
+        ) {
           throw new ProjectOSError(
             "agent_orchestration_failed",
             "A loop instance cannot start a second agent run while one is in flight",
@@ -8765,7 +10499,204 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           applySucceeded: false,
         };
       },
+      pauseAgentRun: (runId) => {
+        void this.pauseAgentRun(runId).catch((error) => {
+          console.error("[projectos] loop pauseAgentRun failed", error);
+        });
+      },
+      cancelAgentRun: (runId) => {
+        void this.cancelAgentRun(runId).catch((error) => {
+          console.error("[projectos] loop cancelAgentRun failed", error);
+        });
+      },
+      continueAgentRun: (runId) => {
+        void this.continueAgentRun(runId).catch((error) => {
+          console.error("[projectos] loop continueAgentRun failed", error);
+        });
+      },
     };
+
+    if (this.loopExecutionLoopback.mode !== "local_tools") {
+      return productionHooks;
+    }
+    // Explicit loopback·local_tools — real local file/test tools, not live provider.
+    // Wrap start/verify so DI runs land on the formal durable AgentRun path
+    // (snapshot + jsonl + run index), not memory-only Map masquerading as restoreable.
+    const hooks = this.loopExecutionLoopback.buildHooks({
+      workspaceRoot: workspace.workspaceRoot,
+      nodes: graphNodes,
+      ...(featureNodeId ? { featureNodeId } : {}),
+      ...(options?.materials ? { materials: options.materials } : {}),
+      fallback: productionHooks,
+    });
+    const memoryStart = hooks.startAgentRun;
+    const memoryVerify = hooks.requestVerification;
+    return {
+      ...hooks,
+      startAgentRun: (input) => {
+        const view = memoryStart(input);
+        const audit = this.loopExecutionLoopback.getLastAudit();
+        try {
+          persistLoopbackDurableAgentRun({
+            projectOSRoot: workspace.projectOSRoot,
+            projectId: workspace.project.projectId,
+            runId: view.runId,
+            featureNodeId: input.featureNodeId,
+            filePath: input.filePath,
+            ...(view.unifiedDiff
+              ? { unifiedDiff: view.unifiedDiff }
+              : audit?.unifiedDiff
+                ? { unifiedDiff: audit.unifiedDiff }
+                : {}),
+            status: view.status === "error" ? "error" : "complete",
+          });
+        } catch (error) {
+          console.error(
+            "[projectos] loopback·local_tools durable persist failed",
+            error,
+          );
+          throw new ProjectOSError(
+            "agent_orchestration_failed",
+            `loopback·local_tools could not persist durable AgentRun '${view.runId}'`,
+            { cause: error },
+          );
+        }
+        return view;
+      },
+      requestVerification: (runId) => {
+        memoryVerify?.(runId);
+        const evidence = hooks.readEvidence(runId);
+        if (!evidence) return;
+        const audit = this.loopExecutionLoopback.getLastAudit();
+        try {
+          appendLoopbackDurableVerification({
+            projectOSRoot: workspace.projectOSRoot,
+            runId,
+            command: audit?.command ?? evidence.command ?? "loopback-verify",
+            status: evidence.status,
+            exitCode:
+              audit?.exitCode !== undefined
+                ? audit.exitCode
+                : evidence.exitCode !== undefined
+                  ? evidence.exitCode
+                  : null,
+            ...(audit?.stdout ? { stdout: audit.stdout } : {}),
+            ...(audit?.stderr ? { stderr: audit.stderr } : {}),
+            evidenceId: evidence.id,
+          });
+        } catch (error) {
+          console.error(
+            "[projectos] loopback·local_tools durable verify append failed",
+            error,
+          );
+        }
+      },
+    };
+  }
+
+  /**
+   * Project-workflow preflight — does not start a run.
+   * Confirm checklist; approval presence ≠ start authorization.
+   */
+  async preflightLoopRun(
+    projectId: string,
+    loopId: string,
+    options?: {
+      specVersion?: string;
+      branch?: string;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+    },
+  ): Promise<import("./loop-run-preflight.js").LoopPreflightResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getLoopGraph } = await import("./loop-graph-service.js");
+    const { preflightLoopRunStart } = await import("./loop-run-preflight.js");
+    const document = getLoopGraph(workspace.workspaceRoot, loopId);
+    if (!document) {
+      throw new ProjectOSError("loop_graph_invalid", `Loop not found: ${loopId}`);
+    }
+    let modelProfile = null as
+      | import("../contracts/settings.js").ModelProfile
+      | null;
+    try {
+      const settings = await this.getSettings(projectId);
+      const profiles = settings.modelProfiles ?? [];
+      const defaultId = settings.execution?.defaultModelProfileId;
+      modelProfile =
+        (defaultId ? profiles.find((p) => p.id === defaultId) : undefined) ??
+        profiles.find((p) => p.isDefault) ??
+        profiles[0] ??
+        null;
+    } catch {
+      modelProfile = null;
+    }
+    return preflightLoopRunStart({
+      document,
+      ...(options?.specVersion ? { specVersion: options.specVersion } : {}),
+      ...(options?.branch ? { branch: options.branch } : {}),
+      ...(options?.materials ? { materials: options.materials } : {}),
+      modelProfile,
+    });
+  }
+
+  /**
+   * Electron/LocalApi host ingest for multi-type task materials (xlsx/pdf/csv/image/text).
+   * Browser mock must not claim parse success for host-only formats.
+   */
+  async ingestLoopTaskMaterial(
+    projectId: string,
+    input: {
+      fileName: string;
+      mimeType?: string;
+      bytesBase64: string;
+      materialId?: string;
+      xlsxSelection?: {
+        sheet?: string;
+        cellRange?: string;
+        role?: "requirement" | "test" | "business";
+      };
+      pdfSelection?: { pageStart?: number; pageEnd?: number };
+    },
+  ): Promise<import("./loop-material-ingest.js").IngestLoopMaterialResult> {
+    this.requireLoadedWorkspace(projectId);
+    const { ingestLoopTaskMaterial } = await import("./loop-material-ingest.js");
+    let bytes: Buffer;
+    try {
+      bytes = Buffer.from(input.bytesBase64, "base64");
+    } catch {
+      return { ok: false, error: "Invalid bytesBase64" };
+    }
+    if (!bytes.byteLength) {
+      return { ok: false, error: "Empty file bytes" };
+    }
+    return ingestLoopTaskMaterial({
+      fileName: input.fileName,
+      ...(input.mimeType ? { mimeType: input.mimeType } : {}),
+      bytes: new Uint8Array(bytes),
+      ...(input.materialId ? { materialId: input.materialId } : {}),
+      ...(input.xlsxSelection ? { xlsxSelection: input.xlsxSelection } : {}),
+      ...(input.pdfSelection ? { pdfSelection: input.pdfSelection } : {}),
+    });
+  }
+
+  /**
+   * URL task material via DNS-pinned production fetch. No Cookie/Auth forwarding.
+   * Failures return material cards with honest codes (SSRF / login_wall / …).
+   */
+  async ingestLoopUrlMaterial(
+    projectId: string,
+    input: {
+      url: string;
+      materialId?: string;
+      title?: string;
+    },
+  ): Promise<import("./loop-material-ingest.js").IngestLoopMaterialResult> {
+    this.requireLoadedWorkspace(projectId);
+    const { ingestLoopUrlMaterial } = await import("./loop-material-ingest.js");
+    return ingestLoopUrlMaterial({
+      url: input.url,
+      ...(input.materialId ? { materialId: input.materialId } : {}),
+      ...(input.title ? { title: input.title } : {}),
+    });
   }
 
   async startLoopInstance(
@@ -8773,23 +10704,841 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     loopId: string,
     specVersion?: string,
     featureNodeId?: string,
+    options?: {
+      branch?: string;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+      /**
+       * Compatibility flag only. LocalApi project starts always require preflight;
+       * skipPreflight:true is ignored (never a production bypass).
+       */
+      skipPreflight?: boolean;
+      /** When true, skip schedule arming and start immediately. */
+      forceImmediate?: boolean;
+    },
   ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { startLoopInstance } = await import("./loop-runtime-service.js");
+    const {
+      armLoopScheduleIfNeeded,
+    } = await import("./loop-schedule-service.js");
     const version = specVersion?.trim() || undefined;
     const selectedFeatureNodeId = featureNodeId?.trim() || undefined;
+    const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+    const spec = version
+      ? doc?.approvedSpecs.find((item) => item.version === version)
+      : doc?.approvedSpecs[doc.approvedSpecs.length - 1];
     try {
-      const started = startLoopInstance(
-        workspace.workspaceRoot,
-        loopId,
-        version,
-        this.loopExecutionHooks(workspace, selectedFeatureNodeId),
-      );
+      if (!options?.forceImmediate) {
+        const armed = armLoopScheduleIfNeeded(workspace.workspaceRoot, loopId);
+        if (armed.kind === "error") {
+          throw new Error(armed.reason);
+        }
+        if (armed.kind === "armed") {
+          return armed.document;
+        }
+      }
+      // Production project entry: preflight + runBinding snapshot (definition edits
+      // cannot rewrite the instance binding after start).
+      const started = startLoopInstance(workspace.workspaceRoot, loopId, {
+        ...(version ? { specVersion: version } : {}),
+        execution: this.loopExecutionHooks(workspace, selectedFeatureNodeId, {
+          allowConcurrentLoopRuns: spec?.parallelMode === "multi_run",
+          ...(options?.materials ? { materials: options.materials } : {}),
+        }),
+        launch: { kind: "manual" },
+        projectId,
+        requirePreflight: true,
+        ...(options?.branch ? { branch: options.branch } : {}),
+        ...(options?.materials ? { materials: options.materials } : {}),
+      });
       return await this.settleLoopRuns(workspace, loopId, started);
     } catch (error) {
       throw new ProjectOSError(
         "loop_graph_invalid",
         error instanceof Error ? error.message : "Failed to start loop instance",
+      );
+    }
+  }
+
+  async fireDueLoopSchedules(
+    projectId: string,
+    loopId: string,
+  ): Promise<{
+    document: import("../contracts/loop-graph.js").LoopGraphDocument;
+    fired: string[];
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { fireDueLoopSchedules } = await import("./loop-schedule-service.js");
+    const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+    const spec = doc?.approvedSpecs[doc.approvedSpecs.length - 1];
+    const result = fireDueLoopSchedules(workspace.workspaceRoot, loopId, {
+      projectId,
+      requirePreflight: true,
+      execution: this.loopExecutionHooks(workspace, undefined, {
+        allowConcurrentLoopRuns: spec?.parallelMode === "multi_run",
+      }),
+    });
+    if (result.fired.length === 0) return result;
+    const settled = await this.settleLoopRuns(
+      workspace,
+      loopId,
+      result.document,
+    );
+    return { document: settled, fired: result.fired };
+  }
+
+  /**
+   * Fire due schedules across every loop in the workspace (background tick /
+   * startup catch-up). Returns per-loop fired schedule ids.
+   */
+  async fireDueLoopSchedulesForWorkspace(
+    projectId: string,
+    nowMs?: number,
+  ): Promise<{
+    firedByLoopId: Record<string, string[]>;
+    firedCount: number;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { fireDueLoopSchedulesForWorkspace } = await import(
+      "./loop-schedule-service.js"
+    );
+    const result = fireDueLoopSchedulesForWorkspace(
+      workspace.workspaceRoot,
+      (loopId) => {
+        const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+        const spec = doc?.approvedSpecs[doc.approvedSpecs.length - 1];
+        return {
+          projectId,
+          requirePreflight: true,
+          materials: [],
+          execution: this.loopExecutionHooks(workspace, undefined, {
+            allowConcurrentLoopRuns: spec?.parallelMode === "multi_run",
+          }),
+        };
+      },
+      nowMs ?? Date.now(),
+    );
+    for (const loopId of Object.keys(result.firedByLoopId)) {
+      const doc = getLoopGraph(workspace.workspaceRoot, loopId);
+      if (doc) {
+        await this.settleLoopRuns(workspace, loopId, doc);
+      }
+    }
+    return result;
+  }
+
+  /**
+   * Start (or restart) the background Loops schedule runner for a project.
+   * Immediate catch-up tick, then a recurring interval. Vitest-gated like
+   * offline auto-settle unless PROJECTOS_LOOP_SCHEDULE_RUNNER=1.
+   */
+  private startLoopScheduleRunner(projectId: string): void {
+    this.stopLoopScheduleRunner(projectId);
+    const vitest = Boolean(process.env.VITEST);
+    const forced = process.env.PROJECTOS_LOOP_SCHEDULE_RUNNER === "1";
+    const disabled = process.env.PROJECTOS_LOOP_SCHEDULE_RUNNER === "0";
+    if (disabled || (vitest && !forced)) {
+      return;
+    }
+    const tick = () => {
+      if (this.loopScheduleTickInflightByProjectId.has(projectId)) return;
+      if (!this.workspacesByProjectId.has(projectId)) {
+        this.stopLoopScheduleRunner(projectId);
+        return;
+      }
+      const promise = this.fireDueLoopSchedulesForWorkspace(projectId)
+        .then(() => undefined)
+        .catch((error) => {
+          console.warn(
+            "[projectos] loop schedule runner tick failed",
+            error,
+          );
+        })
+        .finally(() => {
+          this.loopScheduleTickInflightByProjectId.delete(projectId);
+        });
+      this.loopScheduleTickInflightByProjectId.set(projectId, promise);
+    };
+    // Startup catch-up for missed due schedules (non-blocking).
+    if (typeof setImmediate === "function") {
+      setImmediate(tick);
+    } else {
+      void Promise.resolve().then(tick);
+    }
+    const timer = setInterval(tick, 5_000);
+    this.loopScheduleTimersByProjectId.set(projectId, timer);
+  }
+
+  /** Stop the background schedule runner for a project (reopen / shutdown). */
+  private stopLoopScheduleRunner(projectId: string): void {
+    const timer = this.loopScheduleTimersByProjectId.get(projectId);
+    if (timer !== undefined) {
+      clearInterval(timer);
+      this.loopScheduleTimersByProjectId.delete(projectId);
+    }
+    this.loopScheduleTickInflightByProjectId.delete(projectId);
+  }
+
+  /**
+   * Test helper: start the schedule runner even under Vitest (bypasses env gate).
+   * Returns a dispose fn that stops the timer.
+   */
+  startLoopScheduleRunnerForTests(
+    projectId: string,
+    options?: { intervalMs?: number },
+  ): () => void {
+    this.stopLoopScheduleRunner(projectId);
+    this.requireLoadedWorkspace(projectId);
+    const intervalMs = options?.intervalMs ?? 5_000;
+    const tick = () => {
+      if (this.loopScheduleTickInflightByProjectId.has(projectId)) return;
+      if (!this.workspacesByProjectId.has(projectId)) {
+        this.stopLoopScheduleRunner(projectId);
+        return;
+      }
+      const promise = this.fireDueLoopSchedulesForWorkspace(projectId)
+        .then(() => undefined)
+        .catch(() => undefined)
+        .finally(() => {
+          this.loopScheduleTickInflightByProjectId.delete(projectId);
+        });
+      this.loopScheduleTickInflightByProjectId.set(projectId, promise);
+    };
+    tick();
+    const timer = setInterval(tick, intervalMs);
+    this.loopScheduleTimersByProjectId.set(projectId, timer);
+    return () => this.stopLoopScheduleRunner(projectId);
+  }
+
+  async startLoopInstanceWithParams(
+    projectId: string,
+    loopId: string,
+    params: Record<string, unknown>,
+    options?: {
+      specVersion?: string;
+      idempotencyKey?: string;
+      branch?: string;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+      /** Compatibility only — LocalApi always requires preflight. */
+      skipPreflight?: boolean;
+    },
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { startLoopInstanceWithParams } = await import("./loop-runtime-service.js");
+    const version = options?.specVersion?.trim() || undefined;
+    try {
+      // Same shared create/preflight/RunBinding path as manual start — no sneak-past.
+      const started = startLoopInstanceWithParams(
+        workspace.workspaceRoot,
+        loopId,
+        params,
+        {
+          ...(version ? { specVersion: version } : {}),
+          ...(options?.idempotencyKey
+            ? { idempotencyKey: options.idempotencyKey }
+            : {}),
+          execution: this.loopHooksFor(workspace, loopId),
+          projectId,
+          requirePreflight: true,
+          ...(options?.branch ? { branch: options.branch } : {}),
+          ...(options?.materials ? { materials: options.materials } : {}),
+        },
+      );
+      return await this.settleLoopRuns(workspace, loopId, started);
+    } catch (error) {
+      throw new ProjectOSError(
+        "loop_graph_invalid",
+        error instanceof Error ? error.message : "Failed to start loop with params",
+      );
+    }
+  }
+
+  async startLoopInstanceFromEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+    options?: {
+      branch?: string;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+      /** Compatibility only — LocalApi always requires preflight. */
+      skipPreflight?: boolean;
+    },
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { startLoopInstanceFromEvent } = await import("./loop-runtime-service.js");
+    try {
+      // Event entry shares the same preflight + frozen RunBinding — missing
+      // context/permissions surface as blockers, not silent bypass.
+      const started = startLoopInstanceFromEvent(
+        workspace.workspaceRoot,
+        loopId,
+        event,
+        {
+          execution: this.loopHooksFor(workspace, loopId),
+          projectId,
+          requirePreflight: true,
+          ...(options?.branch ? { branch: options.branch } : {}),
+          ...(options?.materials ? { materials: options.materials } : {}),
+        },
+      );
+      return await this.settleLoopRuns(workspace, loopId, started);
+    } catch (error) {
+      throw new ProjectOSError(
+        "loop_graph_invalid",
+        error instanceof Error ? error.message : "Failed to start loop from event",
+      );
+    }
+  }
+
+  /**
+   * PW-8: persist an internal event while offline / before drain.
+   * Dedupes by eventType:eventId across restarts. Not an external webhook inbox.
+   */
+  async enqueueOfflineLoopEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<{
+    outcome: "queued" | "dropped_duplicate";
+    dedupeKey: string;
+    queuedCount: number;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const {
+      enqueueOfflineLoopEvent,
+      listQueuedOfflineLoopEvents,
+    } = await import("./loop-event-offline-queue.js");
+    const result = enqueueOfflineLoopEvent(workspace.workspaceRoot, {
+      loopId,
+      eventId: event.eventId,
+      eventType: event.eventType,
+      ...(event.payload ? { payload: event.payload } : {}),
+    });
+    return {
+      outcome: result.outcome,
+      dedupeKey: result.entry.dedupeKey,
+      queuedCount: listQueuedOfflineLoopEvents(workspace.workspaceRoot).length,
+    };
+  }
+
+  async listOfflineLoopEventQueue(projectId: string): Promise<
+    Array<{
+      dedupeKey: string;
+      loopId: string;
+      eventId: string;
+      eventType: string;
+      status: string;
+      enqueuedAt: string;
+      lastError?: string;
+    }>
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { loadOfflineLoopEventQueue } = await import(
+      "./loop-event-offline-queue.js"
+    );
+    return loadOfflineLoopEventQueue(workspace.workspaceRoot).entries.map((e) => ({
+      dedupeKey: e.dedupeKey,
+      loopId: e.loopId,
+      eventId: e.eventId,
+      eventType: e.eventType,
+      status: e.status,
+      enqueuedAt: e.enqueuedAt,
+      ...(e.lastError ? { lastError: e.lastError } : {}),
+    }));
+  }
+
+  /**
+   * Recover + drain persisted offline events into startLoopInstanceFromEvent.
+   * Same-run preflight/RunBinding apply per start; duplicates stay dropped.
+   */
+  async drainOfflineLoopEventQueue(
+    projectId: string,
+    options?: { max?: number },
+  ): Promise<{
+    drained: number;
+    failed: number;
+    queuedRemaining: number;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const {
+      drainOfflineLoopEventQueue,
+      listQueuedOfflineLoopEvents,
+      recoverOfflineLoopEventQueue,
+    } = await import("./loop-event-offline-queue.js");
+    const { startLoopInstanceFromEvent } = await import("./loop-runtime-service.js");
+    recoverOfflineLoopEventQueue(workspace.workspaceRoot);
+    const result = drainOfflineLoopEventQueue(
+      workspace.workspaceRoot,
+      (ev) => {
+        const started = startLoopInstanceFromEvent(
+          workspace.workspaceRoot,
+          ev.loopId,
+          {
+            eventId: ev.eventId,
+            eventType: ev.eventType,
+            ...(ev.payload ? { payload: ev.payload } : {}),
+          },
+          {
+            execution: this.loopHooksFor(workspace, ev.loopId),
+            projectId,
+            requirePreflight: true,
+          },
+        );
+        const instance = started.instances[started.instances.length - 1];
+        return instance?.id ? { instanceId: instance.id } : {};
+      },
+      { max: options?.max ?? 50 },
+    );
+    return {
+      drained: result.drained.length,
+      failed: result.failed.length,
+      queuedRemaining: listQueuedOfflineLoopEvents(workspace.workspaceRoot).length,
+    };
+  }
+
+  /**
+   * Start a localhost-only (127.0.0.1) signed webhook receiver that enqueues
+   * verified events into the offline queue. Runtime-active only — not a 24/7
+   * cloud inbox; bind never uses 0.0.0.0.
+   */
+  async startLoopWebhookReceiver(
+    projectId: string,
+    options?: {
+      signingSecret?: string;
+      port?: number;
+      defaultLoopId?: string;
+      maxBodyBytes?: number;
+    },
+  ): Promise<{
+    host: "127.0.0.1";
+    port: number;
+    url: string;
+    /** Present only when the caller did not supply a secret (generated). */
+    signingSecretGenerated?: boolean;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const existing = this.loopWebhookReceiversByProjectId.get(projectId);
+    if (existing) {
+      return {
+        host: "127.0.0.1",
+        port: existing.handle.port,
+        url: existing.handle.url,
+      };
+    }
+    const {
+      startLoopWebhookReceiver,
+      generateLoopWebhookSigningSecret,
+    } = await import("./loop-webhook-receiver.js");
+    const generated = !options?.signingSecret;
+    const signingSecret =
+      options?.signingSecret?.trim() || generateLoopWebhookSigningSecret();
+    const handle = await startLoopWebhookReceiver({
+      workspaceRoot: workspace.workspaceRoot,
+      signingSecret,
+      ...(options?.port != null ? { port: options.port } : { port: 0 }),
+      ...(options?.defaultLoopId
+        ? { defaultLoopId: options.defaultLoopId }
+        : {}),
+      ...(options?.maxBodyBytes != null
+        ? { maxBodyBytes: options.maxBodyBytes }
+        : {}),
+    });
+    this.loopWebhookReceiversByProjectId.set(projectId, {
+      handle,
+      signingSecret,
+    });
+    return {
+      host: "127.0.0.1",
+      port: handle.port,
+      url: handle.url,
+      ...(generated ? { signingSecretGenerated: true } : {}),
+    };
+  }
+
+  /** Stop the runtime-active localhost webhook receiver for a project. */
+  async stopLoopWebhookReceiver(projectId: string): Promise<{ stopped: boolean }> {
+    this.requireLoadedWorkspace(projectId);
+    const existing = this.loopWebhookReceiversByProjectId.get(projectId);
+    if (!existing) return { stopped: false };
+    this.loopWebhookReceiversByProjectId.delete(projectId);
+    await existing.handle.stop();
+    return { stopped: true };
+  }
+
+  /**
+   * Pull-based complement: enqueue a connector poll tick into the offline
+   * queue (same recover→drain path). Does not open sockets / claim 24/7.
+   */
+  async triggerLoopConnectorPoll(
+    projectId: string,
+    input: {
+      loopId: string;
+      connectorId: string;
+      pollId: string;
+      payload?: Record<string, unknown>;
+    },
+  ): Promise<{
+    outcome: "queued" | "dropped_duplicate";
+    dedupeKey: string;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { triggerLoopConnectorPoll } = await import(
+      "./loop-webhook-receiver.js"
+    );
+    const result = triggerLoopConnectorPoll({
+      workspaceRoot: workspace.workspaceRoot,
+      loopId: input.loopId,
+      connectorId: input.connectorId,
+      pollId: input.pollId,
+      ...(input.payload ? { payload: input.payload } : {}),
+    });
+    return { outcome: result.outcome, dedupeKey: result.entry.dedupeKey };
+  }
+
+  /**
+   * Product Gmail incremental sync (online-only; NOT 24/7).
+   * Manual + scheduled Loop runs call this; cursor persists under
+   * `.projectos/loop-gmail-sync-state.json`. Unit tests inject scripted
+   * transport via replaceLoopConnectorTransportForTests — no live Google creds.
+   */
+  async gmailIncrementalSync(
+    projectId: string,
+    input: {
+      credentialRefId: string;
+      idempotencyKey: string;
+      startHistoryId?: string;
+      accessToken?: string;
+      resyncQuery?: string;
+      maxResults?: number;
+      /** When false, skip disk cursor I/O (tests). Default true. */
+      persistCursor?: boolean;
+      dedup?: { seenIds: string[]; cursor?: string };
+    },
+  ): Promise<{
+    ok: boolean;
+    mode?: "history" | "full_resync";
+    novelMessageIds?: string[];
+    dedup?: { seenIds: string[]; cursor?: string };
+    historyId?: string;
+    persisted?: { cursor?: string; seenCount: number };
+    code?: string;
+    message?: string;
+    onlineOnly: true;
+  }> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { runGmailIncrementalSync } = await import(
+      "./loop-connectors/gmail-incremental-sync.js"
+    );
+    const { createFetchTransport } = await import(
+      "./loop-connectors/http-transport.js"
+    );
+    const transport =
+      this.loopConnectorTransportOverride ?? createFetchTransport();
+    const accessToken =
+      input.accessToken ??
+      this.loopConnectorSecretResolver?.(input.credentialRefId) ??
+      undefined;
+    const result = await runGmailIncrementalSync(
+      {
+        workspaceRoot: workspace.workspaceRoot,
+        credential: {
+          credentialId: input.credentialRefId,
+          vendorId: "gmail",
+          scheme: "oauth_token_ref",
+          label: "Gmail incremental sync",
+        },
+        idempotencyKey: input.idempotencyKey,
+        ...(input.startHistoryId
+          ? { startHistoryId: input.startHistoryId }
+          : {}),
+        ...(accessToken ? { accessToken } : {}),
+        ...(input.resyncQuery ? { resyncQuery: input.resyncQuery } : {}),
+        ...(input.maxResults != null ? { maxResults: input.maxResults } : {}),
+        ...(input.persistCursor === false ? { persistCursor: false } : {}),
+        ...(input.dedup
+          ? {
+              dedup: {
+                seenIds: input.dedup.seenIds,
+                ...(input.dedup.cursor ? { cursor: input.dedup.cursor } : {}),
+              },
+            }
+          : {}),
+      },
+      { transport },
+    );
+    if (!result.ok) {
+      return {
+        ok: false,
+        code: result.code,
+        message: result.message,
+        onlineOnly: true,
+      };
+    }
+    return {
+      ok: true,
+      mode: result.data.mode,
+      novelMessageIds: result.data.novelMessageIds,
+      dedup: result.data.dedup,
+      ...(result.data.historyId ? { historyId: result.data.historyId } : {}),
+      ...(result.persisted ? { persisted: result.persisted } : {}),
+      onlineOnly: true,
+    };
+  }
+
+  /**
+   * Startup/reopen/manual: recover + drain offline events and optionally settle
+   * pending connector ops (loopback only). Returns a summary payload so the UI
+   * can stay silent on full success and surface "X settled, Y pending" with
+   * per-item retry/skip details otherwise. Manual drain/settle methods remain.
+   */
+  async recoverAndSettleLoopOfflineQueue(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      /** Override trigger label (default manual). */
+      trigger?: "startup" | "reopen" | "manual";
+      /**
+       * Force connector settle attempts even without DI transport/secret.
+       * Default: only when transport override or secret resolver is present.
+       */
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<
+    import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const {
+      recoverAndSettleLoopOfflineQueue,
+      formatLoopOfflineAutoSettleBanner,
+    } = await import("./loop-offline-queue-auto-settle.js");
+    const { listLoopGraphHeads } = await import("./loop-graph-service.js");
+    const { startLoopInstanceFromEvent } = await import(
+      "./loop-runtime-service.js"
+    );
+    const attemptConnectorSettle =
+      options?.forceConnectorSettle === true ||
+      Boolean(
+        this.loopConnectorTransportOverride || this.loopConnectorSecretResolver,
+      );
+    const summary = await recoverAndSettleLoopOfflineQueue({
+      workspaceRoot: workspace.workspaceRoot,
+      trigger: options?.trigger ?? "manual",
+      ...(options?.maxEvents !== undefined ? { maxEvents: options.maxEvents } : {}),
+      ...(options?.maxConnectorSettles !== undefined
+        ? { maxConnectorSettles: options.maxConnectorSettles }
+        : {}),
+      ...(options?.maxEventDrainPasses !== undefined
+        ? { maxEventDrainPasses: options.maxEventDrainPasses }
+        : {}),
+      attemptConnectorSettle,
+      startFromEvent: (ev) => {
+        const started = startLoopInstanceFromEvent(
+          workspace.workspaceRoot,
+          ev.loopId,
+          {
+            eventId: ev.eventId,
+            eventType: ev.eventType,
+            ...(ev.payload ? { payload: ev.payload } : {}),
+          },
+          {
+            execution: this.loopHooksFor(workspace, ev.loopId),
+            projectId,
+            requirePreflight: true,
+          },
+        );
+        const instance = started.instances[started.instances.length - 1];
+        return instance?.id ? { instanceId: instance.id } : {};
+      },
+      listLoopIds: () => listLoopGraphHeads(workspace.workspaceRoot).map((h) => h.id),
+      listPendingConnectorOps: async (loopId) => {
+        const ops = await this.listPendingLoopConnectorOps(projectId, loopId);
+        return ops.map((op) => ({
+          instanceId: op.instanceId,
+          nodeId: op.nodeId,
+          vendorId: op.vendorId,
+          capabilityId: op.capabilityId,
+          queuedAt: op.queuedAt,
+        }));
+      },
+      settleConnectorOp: async (loopId, instanceId) => {
+        try {
+          const settled = await this.settleLoopConnectorOp(
+            projectId,
+            loopId,
+            instanceId,
+          );
+          if (settled.ok) {
+            return { ok: true, message: settled.message, retryable: false };
+          }
+          const code = settled.code ?? "";
+          const retryable =
+            code === "auth_missing" ||
+            code === "unconfigured" ||
+            code === "timeout" ||
+            code === "transport_error" ||
+            code === "rate_limited";
+          const conflict =
+            code === "approval_drift" || code === "replay_detected";
+          return {
+            ok: false,
+            message: settled.message,
+            ...(settled.code ? { code: settled.code } : {}),
+            retryable,
+            conflict,
+          };
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          // Missing secret / no pending op → leave pending for manual retry.
+          return {
+            ok: false,
+            message,
+            retryable: true,
+          };
+        }
+      },
+    });
+    this.loopOfflineAutoSettleByProjectId.set(projectId, summary);
+    const banner = formatLoopOfflineAutoSettleBanner(summary);
+    if (banner) {
+      console.info(
+        `[projectos] loop offline auto-settle (${summary.trigger}): ${banner}`,
+      );
+    }
+    return summary;
+  }
+
+  /** Last auto-settle summary for the project (startup/reopen/manual); null if none. */
+  async getLastLoopOfflineAutoSettleSummary(
+    projectId: string,
+  ): Promise<
+    | import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+    | null
+  > {
+    this.requireLoadedWorkspace(projectId);
+    return this.loopOfflineAutoSettleByProjectId.get(projectId) ?? null;
+  }
+
+  /**
+   * Mark one auto-settle attention item as skipped in the stored summary
+   * (UI Retry/Skip). Does not drop durable queue entries — drain/settle remain.
+   */
+  async skipLoopOfflineAutoSettleItem(
+    projectId: string,
+    itemId: string,
+  ): Promise<
+    | import("./loop-offline-queue-auto-settle.js").LoopOfflineAutoSettleSummary
+    | null
+  > {
+    this.requireLoadedWorkspace(projectId);
+    const current = this.loopOfflineAutoSettleByProjectId.get(projectId);
+    if (!current) return null;
+    const { skipLoopOfflineAutoSettleItem } = await import(
+      "./loop-offline-queue-auto-settle.js"
+    );
+    const next = skipLoopOfflineAutoSettleItem(current, itemId);
+    this.loopOfflineAutoSettleByProjectId.set(projectId, next);
+    return next;
+  }
+
+  /**
+   * Deferred startup/reopen recover+settle — mirrors interrupted agent-run
+   * recovery so workspace open is not blocked on drain/settle work.
+   *
+   * Under Vitest, deferred scheduling is off by default so enqueue→drain
+   * product-path tests are not raced; set PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE=1
+   * to exercise the openWorkspace hook in-process. Desktop / non-vitest always
+   * schedules. Manual recoverAndSettleLoopOfflineQueue remains available.
+   */
+  private scheduleLoopOfflineQueueAutoSettle(
+    projectId: string,
+    trigger: "startup" | "reopen",
+  ): void {
+    const vitest = Boolean(process.env.VITEST);
+    const forced = process.env.PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE === "1";
+    const disabled = process.env.PROJECTOS_LOOP_OFFLINE_AUTO_SETTLE === "0";
+    if (disabled || (vitest && !forced)) {
+      return;
+    }
+    const run = () => {
+      void this.recoverAndSettleLoopOfflineQueue(projectId, { trigger }).catch(
+        (error) => {
+          console.warn(
+            "[projectos] deferred loop offline auto-settle failed",
+            error,
+          );
+        },
+      );
+    };
+    if (typeof setImmediate === "function") {
+      setImmediate(run);
+      return;
+    }
+    void Promise.resolve().then(run);
+  }
+
+  async restoreLoopInstanceFromCheckpoint(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { restoreLoopInstanceFromCheckpoint } = await import(
+      "./loop-runtime-service.js"
+    );
+    const restored = restoreLoopInstanceFromCheckpoint(
+      workspace.workspaceRoot,
+      loopId,
+      instanceId,
+      this.loopHooksFor(workspace, loopId, instanceId),
+    );
+    return this.settleLoopRuns(workspace, loopId, restored);
+  }
+
+  async listLoopRunHistory(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      status: string;
+      specVersion: string;
+      startedAt: string;
+      completedAt?: string;
+      round: number;
+      errorMessage?: string;
+    }>
+  > {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { listLoopRunHistory } = await import("./loop-runtime-service.js");
+    const rows = listLoopRunHistory(workspace.workspaceRoot, loopId);
+    // Map to the public history shape — do not leak launch payload through this API.
+    return rows.map((item) => ({
+      id: item.id,
+      status: item.status,
+      specVersion: item.specVersion,
+      startedAt: item.startedAt,
+      ...(item.completedAt ? { completedAt: item.completedAt } : {}),
+      round: item.round,
+      ...(item.errorMessage ? { errorMessage: item.errorMessage } : {}),
+    }));
+  }
+
+  async deriveDraftFromLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { deriveDraftFromInstance } = await import("./loop-runtime-service.js");
+    try {
+      return deriveDraftFromInstance(workspace.workspaceRoot, loopId, instanceId);
+    } catch (error) {
+      throw new ProjectOSError(
+        "loop_graph_invalid",
+        error instanceof Error ? error.message : "Failed to derive draft from instance",
       );
     }
   }
@@ -8801,7 +11550,27 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const { pauseLoopInstance } = await import("./loop-runtime-service.js");
-    return pauseLoopInstance(workspace.workspaceRoot, loopId, instanceId);
+    return pauseLoopInstance(
+      workspace.workspaceRoot,
+      loopId,
+      instanceId,
+      this.loopHooksFor(workspace, loopId, instanceId),
+    );
+  }
+
+  async cancelLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { cancelLoopInstance } = await import("./loop-runtime-service.js");
+    return cancelLoopInstance(
+      workspace.workspaceRoot,
+      loopId,
+      instanceId,
+      this.loopHooksFor(workspace, loopId, instanceId),
+    );
   }
 
   async resumeLoopInstance(
@@ -8810,15 +11579,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     instanceId: string,
   ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
     const workspace = this.requireLoadedWorkspace(projectId);
-    const { getLoopGraph } = await import("./loop-graph-service.js");
     const { resumeLoopInstance } = await import("./loop-runtime-service.js");
-    const featureNodeId = getLoopGraph(workspace.workspaceRoot, loopId)
-      ?.instances.find((item) => item.id === instanceId)?.featureNodeId;
     const resumed = resumeLoopInstance(
       workspace.workspaceRoot,
       loopId,
       instanceId,
-      this.loopExecutionHooks(workspace, featureNodeId),
+      this.loopHooksFor(workspace, loopId, instanceId),
     );
     return this.settleLoopRuns(workspace, loopId, resumed);
   }
@@ -8830,18 +11596,54 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     answers: import("../contracts/loop-graph.js").LoopHitlAnswer[],
   ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
     const workspace = this.requireLoadedWorkspace(projectId);
-    const { getLoopGraph } = await import("./loop-graph-service.js");
     const { resolveLoopHitl } = await import("./loop-runtime-service.js");
-    const featureNodeId = getLoopGraph(workspace.workspaceRoot, loopId)
-      ?.instances.find((item) => item.id === instanceId)?.featureNodeId;
     const resolved = resolveLoopHitl(
       workspace.workspaceRoot,
       loopId,
       instanceId,
       answers,
-      this.loopExecutionHooks(workspace, featureNodeId),
+      this.loopHooksFor(workspace, loopId, instanceId),
     );
     return this.settleLoopRuns(workspace, loopId, resolved);
+  }
+
+  async patchLoopDutyProgress(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      itemId: string;
+      status: import("../contracts/loop-graph.js").LoopDutyItemStatus;
+    },
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { patchLoopDutyProgress } = await import("./loop-runtime-service.js");
+    return patchLoopDutyProgress(
+      workspace.workspaceRoot,
+      loopId,
+      instanceId,
+      input,
+    );
+  }
+
+  async mutateLoopDutyChecklist(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      mutate: import("../contracts/loop-graph.js").LoopDutyChecklistMutateOp;
+    },
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { mutateLoopDutyChecklist } = await import("./loop-runtime-service.js");
+    return mutateLoopDutyChecklist(
+      workspace.workspaceRoot,
+      loopId,
+      instanceId,
+      input,
+    );
   }
 
   async getLoopInstanceEvents(
@@ -8860,15 +11662,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     instanceId: string,
   ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
     const workspace = this.requireLoadedWorkspace(projectId);
-    const { getLoopGraph } = await import("./loop-graph-service.js");
     const { advanceLoopInstance } = await import("./loop-runtime-service.js");
-    const featureNodeId = getLoopGraph(workspace.workspaceRoot, loopId)
-      ?.instances.find((item) => item.id === instanceId)?.featureNodeId;
     const advanced = advanceLoopInstance(
       workspace.workspaceRoot,
       loopId,
       instanceId,
-      this.loopExecutionHooks(workspace, featureNodeId),
+      this.loopHooksFor(workspace, loopId, instanceId),
     );
     return this.settleLoopRuns(workspace, loopId, advanced);
   }
@@ -8879,10 +11678,46 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     request: import("../contracts/loop-graph.js").LoopAuthoringTurnRequest,
   ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
     const workspace = this.requireLoadedWorkspace(projectId);
-    const { sendLoopAuthoringTurn } = await import("./loop-graph-service.js");
+    const {
+      sendLoopAuthoringTurnAsync,
+      getLoopAuthoringCompleteOverride,
+    } = await import("./loop-graph-service.js");
+    const { createGatewayAuthoringComplete } = await import(
+      "./loop-goal-authoring-provider.js"
+    );
     try {
-      return sendLoopAuthoringTurn(workspace.workspaceRoot, loopId, request);
+      const wantProvider = request.useProvider === true;
+      const override = getLoopAuthoringCompleteOverride();
+      let complete = override ?? undefined;
+      if (wantProvider && !complete) {
+        const profile = this.settingsService.resolveModelProfile(
+          workspace.settings,
+        );
+        if (!profile) {
+          throw new ProjectOSError(
+            "model_connection_failed",
+            "No model profile configured for Loop authoring. Configure a model in Settings. Refusing silent heuristic fallback.",
+          );
+        }
+        if (!this.settingsService.hasConfiguredModel(workspace.settings)) {
+          throw new ProjectOSError(
+            "model_connection_failed",
+            "Model profile has no API key ref configured for Loop authoring. Refusing silent heuristic fallback.",
+          );
+        }
+        // Production wiring: same ModelGateway as the rest of LocalApi.
+        // Loopback/tests inject override or a scripted gateway — no auto-read of
+        // unrelated user key files beyond the project's configured secretStore ref.
+        complete = createGatewayAuthoringComplete(this.modelGateway, profile);
+      }
+      return await sendLoopAuthoringTurnAsync(
+        workspace.workspaceRoot,
+        loopId,
+        request,
+        complete ? { complete } : undefined,
+      );
     } catch (error) {
+      if (error instanceof ProjectOSError) throw error;
       throw new ProjectOSError(
         "loop_graph_invalid",
         error instanceof Error ? error.message : "Failed to send authoring turn",
@@ -8890,16 +11725,280 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     }
   }
 
+  /**
+   * Test/loopback: inject authoring complete fn. Null clears.
+   * Does not read user API keys or make paid live calls.
+   */
+  async setLoopAuthoringCompleteOverride(
+    complete:
+      | ((input: {
+          system: string;
+          user: string;
+          signal?: AbortSignal;
+        }) => Promise<string>)
+      | null,
+  ): Promise<void> {
+    const mod = await import("./loop-graph-service.js");
+    mod.setLoopAuthoringCompleteOverride(complete);
+  }
+
+  /**
+   * Serializable loopback authoring mode for Electron IPC (no paid live model).
+   * `off` clears override so unconfigured provider fails closed.
+   * `demo_edit` returns deterministic JSON patches from the user prompt text.
+   */
+  /**
+   * Explicit loopback·local_tools for Loop implement/verify (real local file +
+   * project test script). DI/evidence only — requires
+   * PROJECTOS_ALLOW_LOOP_EXECUTION_LOOPBACK=1; ordinary production stays off.
+   * Not a live/paid model provider and must not silently bypass permissions.
+   */
+  async setLoopExecutionLoopbackMode(
+    mode: "off" | "local_tools",
+  ): Promise<{ mode: "off" | "local_tools"; live: false; label: string }> {
+    const next = this.loopExecutionLoopback.setMode(mode);
+    return {
+      ...next,
+      label:
+        mode === "local_tools"
+          ? "loopback·local_tools·not live provider·DI-only"
+          : "loopback·off",
+    };
+  }
+
+  /** Test/evidence: last local_tools write+verify audit (null when off/unused). */
+  getLoopExecutionLoopbackAudit(): import("./loop-execution-loopback.js").LoopbackRunAudit | null {
+    return this.loopExecutionLoopback.getLastAudit();
+  }
+
+  async setLoopAuthoringLoopbackMode(
+    mode: "off" | "demo_edit",
+  ): Promise<{ mode: "off" | "demo_edit"; live: false }> {
+    if (mode === "off") {
+      await this.setLoopAuthoringCompleteOverride(null);
+      return { mode: "off", live: false };
+    }
+    const { createLoopbackAuthoringComplete } = await import(
+      "./loop-goal-authoring-provider.js"
+    );
+    await this.setLoopAuthoringCompleteOverride(
+      createLoopbackAuthoringComplete((userPrompt) => {
+        // Only the user_request line — full authoring prompt embeds Human nodes
+        // and would false-match /human|approval/ against draft context.
+        const requestMatch = /^user_request:\s*(.*)$/m.exec(userPrompt);
+        const request = (requestMatch?.[1] ?? userPrompt).trim();
+        const timeoutMatch = /timeout\s*[:=]?\s*(\d{2,7})/i.exec(request);
+        const nodeIdMatch = /nodeId[:=]\s*([a-zA-Z0-9_-]+)/i.exec(request);
+        const wantsApproval =
+          /(?:\binsert\b[^\n]{0,40}\bapproval\b|\bapproval\b\s*node|\b审批\b)/i.test(
+            request,
+          );
+        if (timeoutMatch && nodeIdMatch && !wantsApproval) {
+          return {
+            kind: "node_patch",
+            nodeId: nodeIdMatch[1]!,
+            patch: { timeoutMs: Number(timeoutMatch[1]) },
+            summary: `loopback: set timeoutMs=${timeoutMatch[1]} on ${nodeIdMatch[1]}`,
+            assistantMessage:
+              "[loopback·not live] Patched timeout only; untargeted nodes/edges preserved.",
+          };
+        }
+        if (wantsApproval) {
+          // Explicit gate target from prompt — do not overclaim write gating.
+          const beforeWrite =
+            /before\s+(?:code|coding|write|implement|coder)|编码前|写前|实现前/i.test(
+              request,
+            );
+          const beforeExternal =
+            /before\s+(?:external|github|pr|terminal|saas)|外发前|PR前/i.test(
+              request,
+            );
+          const gate = beforeWrite
+            ? ("before_write" as const)
+            : beforeExternal
+              ? ("before_external" as const)
+              : ("before_test" as const);
+          const gateLabel =
+            gate === "before_write"
+              ? "before coder writes (not after)"
+              : gate === "before_external"
+                ? "before external/github/terminal Action"
+                : "before test only (does not gate prior coder writes)";
+          return {
+            kind: "approval_insert",
+            gate,
+            summary: `loopback: insert approval gate (${gate})`,
+            assistantMessage: `[loopback·not live] Inserted human approval ${gateLabel}; review Accept/Dismiss.`,
+            approvalNodeId: "n_loopback_approval",
+          };
+        }
+        const wantsScaffold =
+          /(?:\bgenerate\b|\bscaffold\b|\bcreate\b[^\n]{0,40}\bworkflow\b|\bempty\b|\b生成\b|\b创建流程\b)/i.test(
+            request,
+          );
+        if (wantsScaffold) {
+          return {
+            kind: "graph",
+            summary: "loopback: scaffold Agent/Action/Logic/Human workflow",
+            assistantMessage:
+              "[loopback·not live] Scaffolded mixed graph from empty; review Accept/Dismiss.",
+            draft: {
+              revision: 1,
+              graphPrompt: "Ship a small feature with review and tests",
+              nodes: [
+                {
+                  id: "n_planner",
+                  title: "Planner",
+                  prompt: "Analyze goal and write a DevPlan",
+                  type: "agent",
+                  agentRole: "planner",
+                  position: { x: 80, y: 40 },
+                  timeoutMs: 60_000,
+                },
+                {
+                  id: "n_retry",
+                  title: "Retry gate",
+                  prompt: "Retry failed implementation up to limit",
+                  type: "logic",
+                  logicKind: "retry",
+                  retryLimit: 1,
+                  position: { x: 80, y: 160 },
+                },
+                {
+                  id: "n_coder",
+                  title: "Coder",
+                  prompt: "Implement the next DevPlan task",
+                  type: "agent",
+                  agentRole: "coder",
+                  position: { x: 80, y: 280 },
+                  timeoutMs: 120_000,
+                },
+                {
+                  id: "n_test",
+                  title: "Run Tests",
+                  prompt: "Execute the project test command and produce a TestReport.",
+                  type: "action",
+                  actionIntegration: "test",
+                  actionOperation: "run",
+                  position: { x: 80, y: 400 },
+                  timeoutMs: 90_000,
+                },
+                {
+                  id: "n_sentry",
+                  title: "Sentry Issues",
+                  prompt: "List recent Sentry issues for triage context.",
+                  type: "action",
+                  actionIntegration: "sentry",
+                  actionOperation: "list_issues",
+                  position: { x: 320, y: 280 },
+                  timeoutMs: 30_000,
+                },
+                {
+                  id: "n_human",
+                  title: "Human Review",
+                  prompt: "Review plan before coding",
+                  type: "human",
+                  humanMode: "review",
+                  humanAssignee: "operator",
+                  position: { x: 320, y: 100 },
+                },
+              ],
+              edges: [
+                {
+                  id: "e1",
+                  source: "n_planner",
+                  target: "n_human",
+                  kind: "depends",
+                  prompt: "Hand DevPlan to human review",
+                },
+                {
+                  id: "e2",
+                  source: "n_human",
+                  target: "n_retry",
+                  kind: "depends",
+                  prompt: "On accept, enter retry-bounded implement",
+                },
+                {
+                  id: "e3",
+                  source: "n_retry",
+                  target: "n_coder",
+                  kind: "depends",
+                  prompt: "Implement next task",
+                },
+                {
+                  id: "e4",
+                  source: "n_coder",
+                  target: "n_test",
+                  kind: "depends",
+                  prompt: "Run tests after implementation",
+                },
+              ],
+            },
+          };
+        }
+        return {
+          kind: "clarify",
+          openQuestions: [
+            {
+              question:
+                "[loopback·not live] Say generate workflow, nodeId=… timeout=…, or insert approval.",
+            },
+          ],
+          assistantMessage: "[loopback·not live] Need a concrete edit target.",
+        };
+      }),
+    );
+    return { mode: "demo_edit", live: false };
+  }
+
   async answerLoopGoalClarification(
     projectId: string,
     loopId: string,
     answers: import("../contracts/loop-graph.js").LoopGoalClarificationAnswer[],
+    options?: import("../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
     const workspace = this.requireLoadedWorkspace(projectId);
-    const { answerLoopGoalClarification } = await import("./loop-graph-service.js");
+    const {
+      answerLoopGoalClarification,
+      answerLoopGoalClarificationAsync,
+      getLoopAuthoringCompleteOverride,
+    } = await import("./loop-graph-service.js");
+    const { createGatewayAuthoringComplete } = await import(
+      "./loop-goal-authoring-provider.js"
+    );
     try {
-      return answerLoopGoalClarification(workspace.workspaceRoot, loopId, answers);
+      const wantProvider = options?.useProvider === true;
+      if (!wantProvider) {
+        return answerLoopGoalClarification(workspace.workspaceRoot, loopId, answers);
+      }
+      const override = getLoopAuthoringCompleteOverride();
+      let complete = override ?? undefined;
+      if (!complete) {
+        const profile = this.settingsService.resolveModelProfile(
+          workspace.settings,
+        );
+        if (!profile) {
+          throw new ProjectOSError(
+            "model_connection_failed",
+            "No model profile configured for Loop authoring. Configure a model in Settings. Refusing silent heuristic fallback.",
+          );
+        }
+        if (!this.settingsService.hasConfiguredModel(workspace.settings)) {
+          throw new ProjectOSError(
+            "model_connection_failed",
+            "Model profile has no API key ref configured for Loop authoring. Refusing silent heuristic fallback.",
+          );
+        }
+        complete = createGatewayAuthoringComplete(this.modelGateway, profile);
+      }
+      return await answerLoopGoalClarificationAsync(
+        workspace.workspaceRoot,
+        loopId,
+        answers,
+        { useProvider: true, complete },
+      );
     } catch (error) {
+      if (error instanceof ProjectOSError) throw error;
       throw new ProjectOSError(
         "loop_graph_invalid",
         error instanceof Error ? error.message : "Failed to answer clarification",
@@ -8980,6 +12079,22 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     }
   }
 
+  async redoLoopDraft(
+    projectId: string,
+    loopId: string,
+  ): Promise<import("../contracts/loop-graph.js").LoopGraphDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { redoLoopDraft } = await import("./loop-graph-service.js");
+    try {
+      return redoLoopDraft(workspace.workspaceRoot, loopId);
+    } catch (error) {
+      throw new ProjectOSError(
+        "loop_graph_invalid",
+        error instanceof Error ? error.message : "Failed to redo draft",
+      );
+    }
+  }
+
   async setLoopComposerMode(
     projectId: string,
     loopId: string,
@@ -9004,6 +12119,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       writeMinimalDiagramSkillPack(
         join(root, ".projectos", "skills", "community.diagram-design"),
       );
+      const { ensureUnifiedDiagramStyle } = await import("./diagram-graph/index.js");
+      ensureUnifiedDiagramStyle(root);
       return {
         status: {
           installed: true,
@@ -9113,6 +12230,16 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     );
     const root = this.diagramWorkspaceRoot(workspace.workspaceRoot, projectId);
     const isMock = workspace.workspaceRoot.startsWith("mock://");
+    // Agent-initiated diagrams are unrequested: a fake sample diagram would be worse than none.
+    if (
+      input.origin?.trigger === "agent" &&
+      (isMock || !this.settingsService.resolveModelProfile(workspace.settings))
+    ) {
+      throw new ProjectOSError(
+        "model_not_configured",
+        "A configured model profile is required for agent-generated diagrams",
+      );
+    }
     if (isMock) {
       const { writeMinimalDiagramSkillPack, chooseDiagramStyle } = await import(
         "./diagram-graph/index.js"
@@ -9133,7 +12260,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       useSample: isMock || !profile,
       vendorRoot: isMock
         ? undefined
-        : undefined,
+        : process.env.PROJECTOS_DIAGRAM_DESIGN_VENDOR?.trim() || undefined,
     });
   }
 
@@ -9153,14 +12280,30 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return root;
   }
 
+  /**
+   * DEV ONLY: ensure the Team Board wireframe sample exists for walkthrough.
+   * No-op when seedDevWireframeSample is false (packaged / production).
+   */
+  private async ensureDevWireframeSample(workspaceRoot: string): Promise<void> {
+    if (!this.seedDevWireframeSample) return;
+    try {
+      const { seedSampleWireframePack } = await import(
+        "./ui-wireframe-pack/seed-sample-pack.js"
+      );
+      seedSampleWireframePack(workspaceRoot);
+    } catch (error) {
+      console.warn("[projectos] DEV wireframe sample seed failed", error);
+    }
+  }
+
   async listWireframePacks(
     projectId: string,
   ): Promise<import("../contracts/ui-wireframe-pack.js").WireframePackMeta[]> {
     const workspace = this.requireLoadedWorkspace(projectId);
+    const root = this.wireframeWorkspaceRoot(workspace.workspaceRoot, projectId);
+    await this.ensureDevWireframeSample(root);
     const { listWireframePacks } = await import("./ui-wireframe-pack/index.js");
-    return listWireframePacks(
-      this.wireframeWorkspaceRoot(workspace.workspaceRoot, projectId),
-    );
+    return listWireframePacks(root);
   }
 
   async getWireframePackIndex(
@@ -9360,6 +12503,17 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return root;
   }
 
+  /** Resolve a filesystem root for Local Team Cooperation (mock workspaces use tmp). */
+  private teamCooperationWorkspaceRoot(
+    workspaceRoot: string,
+    projectId: string,
+  ): string {
+    if (!workspaceRoot.startsWith("mock://")) return workspaceRoot;
+    const root = join(tmpdir(), "projectos-mock-team", projectId);
+    mkdirSync(join(root, ".projectos", "team"), { recursive: true });
+    return root;
+  }
+
   private async loadReminderCommitmentsMarkdown(
     workspaceRoot: string,
   ): Promise<string> {
@@ -9484,11 +12638,13 @@ export class ProjectOSLocalApi implements ProjectOSApi {
           projectId: parsed.projectId,
           vision: parsed.vision,
           ...(parsed.chatSessionId ? { chatSessionId: parsed.chatSessionId } : {}),
+          ...(parsed.origin ? { origin: parsed.origin } : {}),
         })
       : await startFirstPrinciplesWithIntelligence({
           projectId: parsed.projectId,
           vision: parsed.vision,
           ...(parsed.chatSessionId ? { chatSessionId: parsed.chatSessionId } : {}),
+          ...(parsed.origin ? { origin: parsed.origin } : {}),
           workspace,
           profile,
           thinkingDepth: workspace.settings.execution.thinkingDepth,
@@ -9524,11 +12680,19 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       throw new ProjectOSError("plan_not_found", "First Principles session not found");
     }
     const profile = this.settingsService.resolveModelProfile(workspace.settings);
+    const { answerFirstPrinciplesScopeRound } = await import(
+      "./first-principles/index.js"
+    );
     const next = workspace.workspaceRoot.startsWith("mock://")
-      ? answerLocal(existing, parsed.answer)
+      ? parsed.roundAnswers?.length
+        ? answerFirstPrinciplesScopeRound(existing, parsed.roundAnswers)
+        : answerLocal(existing, parsed.answer!)
       : await advanceFirstPrinciplesWithIntelligence({
           session: existing,
-          answer: parsed.answer,
+          ...(parsed.answer ? { answer: parsed.answer } : {}),
+          ...(parsed.roundAnswers?.length
+            ? { roundAnswers: parsed.roundAnswers }
+            : {}),
           workspace,
           profile,
           thinkingDepth: workspace.settings.execution.thinkingDepth,
@@ -9740,6 +12904,395 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     );
   }
 
+  async applyReminderDayMutation(
+    projectId: string,
+    mutation: import("../contracts/reminder-graph.js").ReminderDayMutation,
+  ): Promise<import("../contracts/reminder-graph.js").ReminderTimelineDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { applyReminderDayMutation } = await import("./reminder-graph/index.js");
+    return applyReminderDayMutation(
+      this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
+      mutation,
+    );
+  }
+
+  async getReminderSourceExcerpt(
+    projectId: string,
+    request: import("../contracts/reminder-graph.js").ReminderSourceExcerptRequest,
+  ): Promise<import("../contracts/reminder-graph.js").ReminderSourceExcerptResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { readReminderSourceExcerpt } = await import("./reminder-graph/index.js");
+    return readReminderSourceExcerpt(
+      this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
+      request,
+    );
+  }
+
+  async getTeamBoard(
+    projectId: string,
+  ): Promise<import("../contracts/team-board.js").TeamBoardDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { readTeamBoard } = await import("./reminder-graph/index.js");
+    return readTeamBoard(
+      this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
+    );
+  }
+
+  async saveTeamBoard(
+    projectId: string,
+    document: import("../contracts/team-board.js").TeamBoardDocument,
+  ): Promise<import("../contracts/team-board.js").TeamBoardDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { writeTeamBoard } = await import("./reminder-graph/index.js");
+    const { TeamBoardDocumentSchema } = await import("../contracts/team-board.js");
+    return writeTeamBoard(
+      this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId),
+      TeamBoardDocumentSchema.parse(document),
+    );
+  }
+
+  async runChatBoardDigest(
+    projectId: string,
+    request: import("../contracts/team-board.js").RunChatBoardDigestRequest,
+  ): Promise<import("../contracts/team-board.js").RunChatBoardDigestResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const root = this.reminderWorkspaceRoot(workspace.workspaceRoot, projectId);
+    const { readTeamBoard, writeTeamBoard, runChatBoardDigest } = await import(
+      "./reminder-graph/index.js"
+    );
+    const { RunChatBoardDigestRequestSchema } = await import(
+      "../contracts/team-board.js"
+    );
+    const parsed = RunChatBoardDigestRequestSchema.parse(request);
+    const baseDoc = parsed.document ?? readTeamBoard(root);
+    const isMock = workspace.workspaceRoot.startsWith("mock://");
+    const profile = isMock
+      ? null
+      : this.settingsService.resolveModelProfile(workspace.settings);
+    const result = await runChatBoardDigest({
+      document: baseDoc,
+      request: parsed,
+      gateway: isMock || !profile ? null : this.modelGateway,
+      profile,
+    });
+    const saved = writeTeamBoard(root, result.document);
+    return { ...result, document: saved };
+  }
+
+  async getTeamSnapshot(
+    projectId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getTeamSnapshot } = await import("./team-cooperation/index.js");
+    return getTeamSnapshot(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      projectId,
+    );
+  }
+
+  async setActiveTeamPerson(
+    projectId: string,
+    personId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { setActivePerson } = await import("./team-cooperation/index.js");
+    return setActivePerson(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      personId,
+      projectId,
+    );
+  }
+
+  async upsertRosterPerson(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").UpsertTeamPersonInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { upsertRosterPerson } = await import("./team-cooperation/index.js");
+    return upsertRosterPerson(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async removeRosterPerson(
+    projectId: string,
+    personId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { removeRosterPerson } = await import("./team-cooperation/index.js");
+    return removeRosterPerson(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      personId,
+      projectId,
+    );
+  }
+
+  async claimNode(
+    projectId: string,
+    nodeId: string,
+    personId?: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { claimNode } = await import("./team-cooperation/index.js");
+    return claimNode(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      nodeId,
+      personId,
+      projectId,
+    );
+  }
+
+  async markNodePlanned(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { markNodePlanned } = await import("./team-cooperation/index.js");
+    return markNodePlanned(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      nodeId,
+      projectId,
+    );
+  }
+
+  async completeFeature(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { completeFeature } = await import("./team-cooperation/index.js");
+    return completeFeature(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      nodeId,
+      projectId,
+    );
+  }
+
+  async submitAcceptance(
+    projectId: string,
+    nodeId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { submitAcceptance } = await import("./team-cooperation/index.js");
+    return submitAcceptance(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      nodeId,
+      projectId,
+    );
+  }
+
+  async resolveAcceptance(
+    projectId: string,
+    input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { resolveAcceptance } = await import("./team-cooperation/index.js");
+    return resolveAcceptance(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async endWork(
+    projectId: string,
+    input?: import("../contracts/team-cooperation.js").EndWorkInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { endWork } = await import("./team-cooperation/index.js");
+    return endWork(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input ?? {},
+      projectId,
+    );
+  }
+
+  async continueHandoff(
+    projectId: string,
+    handoffId: string,
+    confirmOverwrite?: boolean,
+  ): Promise<import("../contracts/team-cooperation.js").ContinueHandoffResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { continueHandoff } = await import("./team-cooperation/index.js");
+    return continueHandoff(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      handoffId,
+      confirmOverwrite ?? false,
+      projectId,
+    );
+  }
+
+  async saveDecision(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").CreateDecisionInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { saveDecision } = await import("./team-cooperation/index.js");
+    return saveDecision(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async updateDecision(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").UpdateDecisionInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { updateDecision } = await import("./team-cooperation/index.js");
+    return updateDecision(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async deleteDecision(
+    projectId: string,
+    decisionId: string,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { deleteDecision } = await import("./team-cooperation/index.js");
+    return deleteDecision(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      decisionId,
+      projectId,
+    );
+  }
+
+  async createQuickIdea(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").CreateIdeaInput,
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { createQuickIdea } = await import("./team-cooperation/index.js");
+    return createQuickIdea(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      input,
+      projectId,
+    );
+  }
+
+  async importMeetingNotes(
+    projectId: string,
+    title: string,
+    text: string,
+  ): Promise<import("../contracts/team-cooperation.js").ImportMeetingNotesResult> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { importMeetingNotes } = await import("./team-cooperation/index.js");
+    return importMeetingNotes(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      title,
+      text,
+      projectId,
+    );
+  }
+
+  async applyMeetingDraft(
+    projectId: string,
+    meetingId: string,
+    acceptDecisionIds: string[],
+    acceptNodeTempRefs: string[],
+  ): Promise<import("../contracts/team-cooperation.js").TeamSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { applyMeetingDraft } = await import("./team-cooperation/index.js");
+    return applyMeetingDraft(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      meetingId,
+      acceptDecisionIds,
+      acceptNodeTempRefs,
+      projectId,
+    );
+  }
+
+  async getCollaborationDirectory(
+    projectId: string,
+  ): Promise<import("../contracts/team-cooperation.js").CollaborationDirectory> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const team = await import("./team-cooperation/index.js");
+    const root = this.teamCooperationWorkspaceRoot(
+      workspace.workspaceRoot,
+      projectId,
+    );
+    const snapshot = team.getTeamSnapshot(root, projectId);
+    const workforce = listWorkforceAgentsOnDisk(workspace.projectOSRoot);
+    const agents = workforce.map((definition) => ({
+      id: definition.definitionId,
+      displayName: definition.config.displayName,
+      roleLabel: definition.config.roleLabel ?? definition.config.role ?? "Agent",
+      departmentId: "workforce",
+      departmentLabel: "Workforce",
+      responsibilities: definition.config.instructions?.slice(0, 400) ?? "",
+      boundaries: definition.config.permissionNotes ?? "",
+      capabilities: (definition.config.skillIds ?? []).join(" · "),
+      taskTypes: definition.config.roleLabel ?? "General",
+      installed: true,
+    }));
+    const repoKey =
+      workspace.workspaceRoot.startsWith("mock://")
+        ? "workspace"
+        : workspace.workspaceRoot.split(/[/\\]/).filter(Boolean).at(-1) ??
+          "workspace";
+    return team.buildCollaborationDirectory({ snapshot, agents, repoKey });
+  }
+
+  async getCollaborationChat(
+    projectId: string,
+  ): Promise<import("../contracts/team-cooperation.js").CollaborationChatDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { getCollaborationChat } = await import("./team-cooperation/index.js");
+    return getCollaborationChat(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+    );
+  }
+
+  async saveCollaborationChat(
+    projectId: string,
+    document: import("../contracts/team-cooperation.js").CollaborationChatDocument,
+  ): Promise<import("../contracts/team-cooperation.js").CollaborationChatDocument> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const { saveCollaborationChat } = await import("./team-cooperation/index.js");
+    return saveCollaborationChat(
+      this.teamCooperationWorkspaceRoot(workspace.workspaceRoot, projectId),
+      document,
+    );
+  }
+
+  async runCollaborationAgentTurn(
+    request: import("../contracts/team-cooperation.js").CollaborationAgentTurnRequest,
+  ): Promise<import("../contracts/team-cooperation.js").CollaborationAgentTurnResult> {
+    const { CollaborationAgentTurnRequestSchema } = await import(
+      "../contracts/team-cooperation.js"
+    );
+    const parsed = CollaborationAgentTurnRequestSchema.parse(request);
+    this.requireLoadedWorkspace(parsed.projectId);
+    const { runCollaborationAgentTurn } = await import(
+      "./team-cooperation/index.js"
+    );
+    return runCollaborationAgentTurn({
+      request: parsed,
+      ask: async (question) => {
+        const answer = await this.askAgent({
+          projectId: parsed.projectId,
+          scope: { kind: "global" },
+          question,
+          language: { mode: "auto" },
+          exploration: { maxRounds: 1 },
+        });
+        return { answer: answer.answer, id: answer.id };
+      },
+    });
+  }
+
   async applyMapWorkGroupMutation(
     projectId: string,
     input: MapWorkGroupMutationInput,
@@ -9794,6 +13347,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
 
 
   private clearProjectExecutionState(projectId: string): void {
+    this.stopLoopScheduleRunner(projectId);
     for (const [runId, registeredRun] of this.registeredRunsByRunId.entries()) {
       if (registeredRun.run.projectId === projectId) {
         this.registeredRunsByRunId.delete(runId);
@@ -9871,6 +13425,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     this.structureScanProgress.clearProject(projectId);
     this.structureScanInflight.delete(projectId);
     this.orchestrator.clearProjectRuns(projectId);
+    const closing = this.workspacesByProjectId.get(projectId);
+    if (closing && !closing.workspaceRoot.startsWith("mock://")) {
+      stopCodeGraphWorkspace(closing.workspaceRoot);
+    }
   }
 
   async getSettings(projectId: string): Promise<ProjectOSSettings> {
@@ -9889,6 +13447,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       updated,
     );
     workspace.settings = persisted;
+    if (!workspace.workspaceRoot.startsWith("mock://") && patch.codeGraph) {
+      setCodeGraphWorkspaceEnabled(
+        workspace.workspaceRoot,
+        persisted.codeGraph?.enabled !== false,
+      );
+    }
     return cloneJson(persisted);
   }
 
@@ -10370,20 +13934,203 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   async installAgentFromCatalog(
     projectId: string,
     input: InstallAgentFromCatalogInput,
-  ): Promise<AgentDefinition> {
+  ): Promise<import("../contracts/agent-marketplace.js").InstallAgentFromCatalogResult> {
     const parsed = InstallAgentFromCatalogInputSchema.parse(input);
     const workspace = this.requireLoadedWorkspace(projectId);
     const view = await this.listAgentCatalog(projectId);
     const listing = findAgentCatalogListing(view.document, parsed.listingId);
+    const installDependencies = parsed.installDependencies !== false;
+    const dependencies: import("../contracts/agent-marketplace.js").AgentDependencyInstallItem[] =
+      [];
+    const boundMcpServerIds: string[] = [];
+
+    if (installDependencies) {
+      const deps = collectAgentListingDependencyIds(listing);
+
+      if (deps.skillIds.length > 0) {
+        const skillView = await this.listSkillCatalog(projectId);
+        for (const skillId of deps.skillIds) {
+          if (skillExists(workspace.workspaceRoot, skillId)) {
+            dependencies.push({
+              kind: "skill",
+              listingId: skillId,
+              status: "already_installed",
+            });
+            continue;
+          }
+          const skillListing = skillView.document.listings.find(
+            (entry) => entry.id === skillId,
+          );
+          if (!skillListing) {
+            dependencies.push({
+              kind: "skill",
+              listingId: skillId,
+              status: "missing_from_catalog",
+              message: `Skill '${skillId}' is not in the Skill catalog`,
+            });
+            continue;
+          }
+          try {
+            installProjectSkill({
+              workspaceRoot: workspace.workspaceRoot,
+              listing: skillListing,
+            });
+            dependencies.push({
+              kind: "skill",
+              listingId: skillId,
+              status: "installed",
+            });
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            if (/already exists/iu.test(message)) {
+              dependencies.push({
+                kind: "skill",
+                listingId: skillId,
+                status: "already_installed",
+              });
+            } else {
+              dependencies.push({
+                kind: "skill",
+                listingId: skillId,
+                status: "failed",
+                message,
+              });
+            }
+          }
+        }
+      }
+
+      if (deps.rulesPackIds.length > 0) {
+        const rulesView = await this.listRulesCatalog(projectId);
+        for (const rulesId of deps.rulesPackIds) {
+          if (rulesPackExists(workspace.workspaceRoot, rulesId)) {
+            dependencies.push({
+              kind: "rules",
+              listingId: rulesId,
+              status: "already_installed",
+            });
+            continue;
+          }
+          const rulesListing = rulesView.document.listings.find(
+            (entry) => entry.id === rulesId,
+          );
+          if (!rulesListing) {
+            dependencies.push({
+              kind: "rules",
+              listingId: rulesId,
+              status: "missing_from_catalog",
+              message: `Rules pack '${rulesId}' is not in the Rules catalog`,
+            });
+            continue;
+          }
+          try {
+            installProjectRulesPack({
+              workspaceRoot: workspace.workspaceRoot,
+              listing: rulesListing,
+              catalogVersion: rulesView.document.version,
+            });
+            dependencies.push({
+              kind: "rules",
+              listingId: rulesId,
+              status: "installed",
+            });
+          } catch (error) {
+            const message =
+              error instanceof Error ? error.message : String(error);
+            if (/already exists/iu.test(message)) {
+              dependencies.push({
+                kind: "rules",
+                listingId: rulesId,
+                status: "already_installed",
+              });
+            } else {
+              dependencies.push({
+                kind: "rules",
+                listingId: rulesId,
+                status: "failed",
+                message,
+              });
+            }
+          }
+        }
+      }
+
+      if (deps.mcpListingIds.length > 0) {
+        const mcpView = await this.listMcpCatalog(projectId);
+        let settings = this.requireLoadedWorkspace(projectId).settings;
+        for (const mcpId of deps.mcpListingIds) {
+          const existing = (settings.mcpServers ?? []).find(
+            (server) => server.provenance?.listingId === mcpId,
+          );
+          if (existing) {
+            boundMcpServerIds.push(existing.id);
+            dependencies.push({
+              kind: "mcp",
+              listingId: mcpId,
+              status: "already_installed",
+              serverId: existing.id,
+            });
+            continue;
+          }
+          const mcpListing = mcpView.document.listings.find(
+            (entry) => entry.id === mcpId,
+          );
+          if (!mcpListing) {
+            dependencies.push({
+              kind: "mcp",
+              listingId: mcpId,
+              status: "missing_from_catalog",
+              message: `MCP '${mcpId}' is not in the MCP catalog`,
+            });
+            continue;
+          }
+          try {
+            const enableCurated = mcpListing.trustTier === "curated";
+            const config = listingToMcpServerConfig({
+              listing: mcpListing,
+              catalogVersion: mcpView.document.version,
+              overrides: {
+                ...(enableCurated ? { enabled: true } : {}),
+              },
+            });
+            settings = await this.saveMcpServer(projectId, { config });
+            boundMcpServerIds.push(config.id);
+            dependencies.push({
+              kind: "mcp",
+              listingId: mcpId,
+              status: "installed",
+              serverId: config.id,
+              ...(mcpListing.requiresAuth
+                ? {
+                    message:
+                      "Installed; auth token may still be required before the server can connect",
+                  }
+                : {}),
+            });
+          } catch (error) {
+            dependencies.push({
+              kind: "mcp",
+              listingId: mcpId,
+              status: "failed",
+              message: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }
+      }
+    }
+
     try {
-      return installAgentFromListing({
+      const definition = installAgentFromListing({
         projectOSRoot: workspace.projectOSRoot,
         projectId,
         listing,
         catalogVersion: view.document.version,
         source: "catalog",
         ...(parsed.replace === true ? { replace: true } : {}),
+        ...(boundMcpServerIds.length ? { mcpServerIds: boundMcpServerIds } : {}),
       });
+      return { definition, dependencies };
     } catch (error) {
       if (error instanceof AgentInstallError) {
         throw new ProjectOSError("invalid_settings", error.message);
@@ -11130,10 +14877,81 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     };
   }
 
+  /**
+   * Optional Mirabase Context Compiler pack for Ask/Plan.
+   * Fail-open: never throws; never widens write paths.
+   */
+  private async augmentRetrievalWithMirabase(
+    workspace: LoadedProjectOSWorkspace,
+    query: string,
+    fence: string,
+    searched: boolean,
+    contentHash: string,
+    signal?: AbortSignal,
+  ): Promise<{ fence: string; searched: boolean; contentHash: string }> {
+    const endpoint = resolveMirabaseEndpoint(workspace.settings);
+    if (!endpoint) {
+      return { fence, searched, contentHash };
+    }
+    let apiKey: string | undefined;
+    if (endpoint.authRef) {
+      apiKey = (await this.secretStore.get(endpoint.authRef)) ?? undefined;
+    }
+    const pack = await compileMirabaseContext({
+      query,
+      apiUrl: endpoint.apiUrl,
+      ...(apiKey ? { apiKey } : {}),
+      budgetTokens: endpoint.budgetTokens,
+      timeoutMs: endpoint.timeoutMs,
+      ...(signal ? { signal } : {}),
+    });
+    if (!pack?.fence) {
+      return { fence, searched, contentHash };
+    }
+    const merged = mergeRetrievalFences(fence, pack.fence);
+    return {
+      fence: merged,
+      searched: true,
+      contentHash: hashRetrievalFence(merged),
+    };
+  }
+
   private durableRunStateFor(
     workspace: LoadedProjectOSWorkspace,
   ): DurableRunStateStore {
     return new DurableRunStateStore(workspace.projectOSRoot);
+  }
+
+  /**
+   * Reuse the bounded inspect/list/read/consult discovery path for Ask/Plan.
+   * File-scoped asks stay on symbol exploration only; global/node scopes walk the graph.
+   */
+  private async runComposerGraphDiscovery(
+    workspace: LoadedProjectOSWorkspace,
+    scope: { kind: string; nodeId?: string },
+    question: string,
+  ): Promise<string> {
+    if (scope.kind === "file") return "";
+    const seedNodeIds = scope.kind === "node" && scope.nodeId
+      ? [scope.nodeId]
+      : (await this.createGlobalPlanningContext(workspace, "en")).immediateNodes
+        ?.map((node) => node.id)
+        ?.slice(0, 8)
+      ?? workspace.graph.nodes.filter((node) => !node.parentId).map((node) => node.id).slice(0, 8);
+    if (seedNodeIds.length === 0) return "";
+    try {
+      const result = await runAskPlanGraphDiscovery({
+        graph: workspace.graph,
+        seedNodeIds,
+        question,
+        maxActions: 16,
+        host: graphDiscoveryHostFromAssembler((nodeId) =>
+          this.assembleNodeLocalContext(workspace, nodeId, "en")),
+      });
+      return askPlanDiscoveryMarkdown(result);
+    } catch {
+      return "";
+    }
   }
 
   private memoryStoreFor(
@@ -15852,6 +19670,42 @@ function writeMapAsset(
     );
   }
   writeFileSync(absolute, bytes, { flag: "wx" });
+}
+
+function explorationTraceWithGraphContext(
+  trace: {
+    queriedSymbols: string[];
+    hits: Array<{ path: string; line: number; preview: string }>;
+    readPaths: string[];
+    reads?: Array<{ path: string; startLine: number; endLine: number; excerpt: string; truncated: boolean }>;
+    rounds: Array<{
+      index: number;
+      symbols: string[];
+      hits: Array<{ path: string; line: number; preview: string }>;
+      reads: Array<{ path: string; startLine: number; endLine: number; excerpt: string; truncated: boolean }>;
+    }>;
+    truncated: boolean;
+    roundsUsed: number;
+    maxRounds: number;
+    matchingFileCount?: number;
+    unreadMatchingPaths?: string[];
+  } | null,
+  graphContext: { truncated: boolean; lowConfidence: boolean } | null,
+) {
+  const flagged = Boolean(graphContext?.truncated || graphContext?.lowConfidence);
+  if (!trace && !flagged) return null;
+  if (!trace) {
+    return {
+      queriedSymbols: [],
+      hits: [],
+      readPaths: [],
+      rounds: [],
+      truncated: true,
+      roundsUsed: 0,
+      maxRounds: 0,
+    };
+  }
+  return flagged ? { ...trace, truncated: true } : trace;
 }
 
 function deleteMapAsset(workspace: LoadedProjectOSWorkspace, assetPath: string): void {

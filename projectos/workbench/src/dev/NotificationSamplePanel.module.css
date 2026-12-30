@@ -1,0 +1,130 @@
+.wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--tech-text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.compactTrigger {
+  width: 28px;
+  height: 28px;
+}
+
+.trigger:hover,
+.triggerOpen {
+  color: var(--tech-text-primary);
+}
+
+.trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.panel {
+  /* Portaled to body — must outrank AI Chat sidebar hit targets. */
+  position: fixed;
+  z-index: var(--z-notification-overlay, 130);
+  width: min(320px, calc(100vw - 24px));
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  isolation: isolate;
+  pointer-events: auto;
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 2px 4px;
+  border-bottom: 1px solid var(--tech-border-subtle);
+}
+
+.title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tech-text-primary);
+}
+
+.hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--tech-text-muted);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sectionLabel {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--tech-text-muted);
+  padding: 4px 2px 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.action {
+  appearance: none;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.action:hover {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.action:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.actionPrimary {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
+.actionDanger {
+  color: var(--tech-text-secondary);
+}
+
+.actionDanger:hover {
+  color: var(--tech-text-primary);
+  border-color: color-mix(in srgb, var(--tech-error) 40%, var(--tech-border));
+}

@@ -1,11 +1,13 @@
-import { type AnimationEvent, useEffect, useRef } from 'react'
+import { type AnimationEvent, useCallback, useEffect, useRef } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useI18n } from '../i18n'
 import SemanticFileTree from '../components/SemanticFileTree/SemanticFileTree'
 import DirectoryTree from '../components/SemanticFileTree/DirectoryTree'
 import CaptureMiscSidebar from '../components/SpatialCaptures/CaptureMiscSidebar'
 import FunctionMapNodeDetailSidebar from '../components/FunctionMap/FunctionMapNodeDetailSidebar'
-import BrowserSidebar from '../components/Browser/BrowserSidebar'
+import LiveGraphAgentsHud from '../components/FunctionMap/LiveGraphAgentsHud'
+import { registerSessionsWorkingRailHost } from '../components/SessionGraph/sessionsWorkingRailHost'
+import { registerOrganizationLoopRailHost } from '../components/LoopGraph/organizationLoopRailHost'
 import TabBar from '../components/ui/TabBar'
 import Button from '../components/ui/Button'
 import { GlassPanelShell } from '../components/Glass'
@@ -55,13 +57,34 @@ export default function LeftPanel({
   const showCodeTree = centerTab === 'code'
   const showCaptureMisc = centerTab === 'spatial-captures'
   const showMapNodeDetail = centerTab === 'function-map'
-  const showBrowserSidebar = centerTab === 'browser'
+  const showSessionsRail = centerTab === 'sessions'
+  const showOrganizationRail = centerTab === 'organization'
+
+  const sessionsRailHostRef = useCallback((node: HTMLDivElement | null) => {
+    registerSessionsWorkingRailHost(node)
+  }, [])
+
+  const organizationRailHostRef = useCallback((node: HTMLDivElement | null) => {
+    registerOrganizationLoopRailHost(node)
+  }, [])
 
   useEffect(() => {
     if (motionPhase === 'enter') {
       panelRef.current?.style.removeProperty('visibility')
     }
   }, [motionPhase])
+
+  useEffect(() => {
+    if (!showSessionsRail) {
+      registerSessionsWorkingRailHost(null)
+    }
+  }, [showSessionsRail])
+
+  useEffect(() => {
+    if (!showOrganizationRail) {
+      registerOrganizationLoopRailHost(null)
+    }
+  }, [showOrganizationRail])
 
   const tabs = [
     { id: 'semantic', label: ts('tree.semantic') },
@@ -84,15 +107,18 @@ export default function LeftPanel({
     ? 'capture-misc'
     : showMapNodeDetail
       ? 'map-node-detail'
-      : showBrowserSidebar
-        ? 'browser-sidebar'
-        : 'file-tree'
+      : showSessionsRail
+        ? 'sessions-rail'
+        : showOrganizationRail
+          ? 'organization-rail'
+          : 'file-tree'
 
   const panel = (
     <aside
       ref={panelRef}
       className={`${styles.panel} ${graphBleed ? styles.panelBleed : frostClass} ${motionClass}`}
       data-zone={zone}
+      data-prompt-surface="left"
       onAnimationEnd={shellMotion ? undefined : onMotionEnd}
     >
       <div className={styles.inner}>
@@ -113,10 +139,17 @@ export default function LeftPanel({
             </div>
           </>
         ) : showMapNodeDetail ? (
+          <div className={styles.body}>
+            <FunctionMapNodeDetailSidebar onClose={drawer ? onClose : undefined} />
+            <div className={styles.codeSections}>
+              <LiveGraphAgentsHud />
+            </div>
+          </div>
+        ) : showSessionsRail ? (
           <>
             <div className={styles.header}>
               <div className={styles.headerTop}>
-                <span className={styles.title}>{ts('map.c4Detail.title')}</span>
+                <span className={styles.title}>{ts('chat.sessionGraph.workingRail')}</span>
                 {drawer && onClose && (
                   <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
                     ×
@@ -125,14 +158,18 @@ export default function LeftPanel({
               </div>
             </div>
             <div className={styles.body}>
-              <FunctionMapNodeDetailSidebar />
+              <div
+                ref={sessionsRailHostRef}
+                className={styles.graphRailHost}
+                data-sessions-working-rail-host=""
+              />
             </div>
           </>
-        ) : showBrowserSidebar ? (
+        ) : showOrganizationRail ? (
           <>
             <div className={styles.header}>
               <div className={styles.headerTop}>
-                <span className={styles.title}>{ts('browser.sidebar.title')}</span>
+                <span className={styles.title}>{ts('chat.loopGraph.workingRail')}</span>
                 {drawer && onClose && (
                   <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
                     ×
@@ -141,7 +178,11 @@ export default function LeftPanel({
               </div>
             </div>
             <div className={styles.body}>
-              <BrowserSidebar />
+              <div
+                ref={organizationRailHostRef}
+                className={styles.graphRailHost}
+                data-organization-loop-rail-host=""
+              />
             </div>
           </>
         ) : showCodeTree ? (

@@ -14,6 +14,7 @@ import {
   DEFAULT_MEMORY_SETTINGS,
   MEMORY_INDEX_MAX_CHARS,
   MEMORY_INDEX_MAX_LINES,
+  MEMORY_SOURCE_QUOTE_MAX,
   MemoryCandidateSchema,
   MemorySettingsSchema,
   type AgentMemoryDocument,
@@ -25,6 +26,7 @@ import {
   type MemorySettingsPatch,
   type MemoryWriteNotice,
 } from "../../contracts/agent-memory.js";
+import { formatCitationRef } from "../retrieval/citation.js";
 import { containsHighConfidenceSecret } from "../high-confidence-secret-patterns.js";
 import { ProjectOSError } from "../../errors.js";
 
@@ -221,6 +223,11 @@ export class AgentMemoryStore {
     if (candidate.workspacePath && !workspacePath) {
       return { op: "upsert", accepted: false, text, reason: "path" };
     }
+    const sourceQuote = sanitizeSourceQuote(candidate.sourceQuote);
+    if (candidate.sourceQuote && !sourceQuote) {
+      return { op: "upsert", accepted: false, text, reason: "quote" };
+    }
+    const replacesText = candidate.replacesText?.trim();
     const fresh: MemoryEntry = {
       text,
       type,
@@ -232,13 +239,21 @@ export class AgentMemoryStore {
       ...(candidate.verifiedContentHash
         ? { verifiedContentHash: candidate.verifiedContentHash }
         : {}),
+      ...(sourceQuote ? { sourceQuote } : {}),
+    };
+    const shouldRetire = (entry: MemoryEntry): boolean => {
+      if (entry.state === "superseded") return false;
+      if (entry.text === text) return true;
+      return Boolean(replacesText && entry.text === replacesText);
     };
     const retired = entries
-      .filter((entry) => entry.text === text && entry.state !== "superseded")
-      .map((entry) => ({ ...entry, state: "superseded" as const }));
-    const rest = entries.filter(
-      (entry) => entry.text !== text || entry.state === "superseded",
-    );
+      .filter(shouldRetire)
+      .map((entry) => ({
+        ...entry,
+        state: "superseded" as const,
+        replacedByText: text,
+      }));
+    const rest = entries.filter((entry) => !shouldRetire(entry));
     this.writeEntries([...rest, ...retired, fresh], settings);
     this.appendTopicLine(topicFile, fresh);
     return { op: "upsert", accepted: true, text };
@@ -252,6 +267,9 @@ export class AgentMemoryStore {
     type: MemoryNoteType;
     text: string;
     sourceRunId: string;
+    workspacePath?: string;
+    verifiedContentHash?: string;
+    sourceQuote?: string;
   }): MemoryWriteNotice {
     const settings = this.readSettings();
     if (!settings.enabled || !settings.generateMemories) {
@@ -279,6 +297,16 @@ export class AgentMemoryStore {
     if (entries.some((entry) => entry.text === text && entry.state !== "superseded")) {
       return { op: "upsert", accepted: false, text, reason: "duplicate" };
     }
+    const workspacePath = input.workspacePath
+      ? normalizeWorkspacePath(input.workspacePath)
+      : undefined;
+    if (input.workspacePath && !workspacePath) {
+      return { op: "upsert", accepted: false, text, reason: "path" };
+    }
+    const sourceQuote = sanitizeSourceQuote(input.sourceQuote);
+    if (input.sourceQuote && !sourceQuote) {
+      return { op: "upsert", accepted: false, text, reason: "quote" };
+    }
     const fresh: MemoryEntry = {
       text,
       type: input.type,
@@ -286,6 +314,11 @@ export class AgentMemoryStore {
       source,
       added: formatDay(this.now()),
       topicFile,
+      ...(workspacePath ? { workspacePath } : {}),
+      ...(input.verifiedContentHash
+        ? { verifiedContentHash: input.verifiedContentHash }
+        : {}),
+      ...(sourceQuote ? { sourceQuote } : {}),
     };
     this.writeEntries([...entries, fresh], settings);
     this.appendTopicLine(topicFile, fresh);
@@ -546,7 +579,17 @@ function formatMemoryLine(entry: MemoryEntry): string {
   const verified = entry.verifiedContentHash
     ? `; verified: ${entry.verifiedContentHash}`
     : "";
-  return `- ${entry.text} [type: ${entry.type}; state: ${entry.state}; source: ${entry.source}; added: ${entry.added}; topic: ${entry.topicFile}${path}${verified}]`;
+  const citation =
+    entry.workspacePath && entry.verifiedContentHash
+      ? `; cite: ${formatCitationRef(entry.workspacePath, entry.verifiedContentHash)}`
+      : "";
+  const quote = entry.sourceQuote
+    ? `; quote: ${sanitizeSourceQuote(entry.sourceQuote) ?? entry.sourceQuote}`
+    : "";
+  const replaced = entry.replacedByText
+    ? `; replaced_by: ${sanitizeMetaFragment(entry.replacedByText, 500)}`
+    : "";
+  return `- ${entry.text} [type: ${entry.type}; state: ${entry.state}; source: ${entry.source}; added: ${entry.added}; topic: ${entry.topicFile}${path}${verified}${citation}${quote}${replaced}]`;
 }
 
 function parseMemoryLine(line: string): MemoryEntry | null {
@@ -577,6 +620,12 @@ function parseMemoryLine(line: string): MemoryEntry | null {
   if (meta.path && !workspacePath) return null;
   const verified = meta.verified;
   if (verified && !/^sha256:[a-f0-9]{64}$/u.test(verified)) return null;
+  const sourceQuote = sanitizeSourceQuote(meta.quote);
+  if (meta.quote && !sourceQuote) return null;
+  const replacedByText = meta.replaced_by
+    ? sanitizeMetaFragment(meta.replaced_by, 500)
+    : undefined;
+  if (meta.replaced_by && !replacedByText) return null;
   return {
     text,
     type,
@@ -586,7 +635,24 @@ function parseMemoryLine(line: string): MemoryEntry | null {
     topicFile,
     ...(workspacePath ? { workspacePath } : {}),
     ...(verified ? { verifiedContentHash: verified } : {}),
+    ...(sourceQuote ? { sourceQuote } : {}),
+    ...(replacedByText ? { replacedByText } : {}),
   };
+}
+
+/** Strip characters that break MEMORY.md meta parsing. */
+export function sanitizeSourceQuote(value: string | undefined): string | null {
+  if (value === undefined) return null;
+  const cleaned = sanitizeMetaFragment(value, MEMORY_SOURCE_QUOTE_MAX);
+  return cleaned || null;
+}
+
+function sanitizeMetaFragment(value: string, max: number): string {
+  return value
+    .replace(/[;\]]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .slice(0, max);
 }
 
 function parseMeta(raw: string): Record<string, string> | null {

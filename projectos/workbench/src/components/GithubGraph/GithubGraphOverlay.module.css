@@ -8,28 +8,21 @@
   background: var(--tech-bg-side-panel);
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm);
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--tech-border);
-  flex-shrink: 0;
-}
-
 .headerLeft {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 
 .titleBlock {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .title {
@@ -239,6 +232,7 @@
 }
 
 .bannerRecovery {
+  align-items: flex-start;
   background: color-mix(in srgb, var(--tech-accent) 14%, transparent);
 }
 
@@ -260,6 +254,58 @@
 .bannerAction:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.bannerRepairBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bannerRepairOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bannerOption {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  max-width: 280px;
+  text-align: left;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-surface-elevated, var(--tech-surface));
+  color: var(--tech-text-primary);
+  border-radius: var(--radius-sm, 6px);
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.bannerOptionSelected {
+  border-color: var(--tech-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-accent) 55%, transparent);
+}
+
+.bannerOptionTitle {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.bannerOptionSummary {
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  line-height: 1.35;
+}
+
+.bannerRepairActions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: 6px;
 }
 
 .messageBanner {
@@ -388,11 +434,8 @@ button.crumbActive {
   min-height: 0;
   overflow: hidden;
   cursor: grab;
-  background:
-    linear-gradient(var(--tech-border) 1px, transparent 1px),
-    linear-gradient(90deg, var(--tech-border) 1px, transparent 1px);
-  background-size: 24px 24px;
-  background-position: center;
+  /* Solid map canvas — matches Function Map; no grid stripes. */
+  background: var(--tech-bg-map);
 }
 
 .canvasHistory {
@@ -572,7 +615,8 @@ button.crumbActive {
   background: color-mix(in srgb, var(--tech-bg-muted) 88%, #9ca3af);
   filter: grayscale(0.9);
   opacity: 0.72;
-  cursor: wait;
+  /* Do not use cursor:wait — it reads as a frozen app when hovering nodes. */
+  cursor: default;
   box-shadow: none;
 }
 

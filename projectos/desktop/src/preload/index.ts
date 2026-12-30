@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentRunEvent, AgentTransientTrace } from '../../../contracts/events.js'
+import type { StreamingDeltaEvent } from '../../../contracts/run-state.js'
 import type { StructureScanProgressEvent } from '../../../contracts/structure-scan-progress.js'
 import type { Disposable } from '../../../contracts/api.js'
 import type {
@@ -14,8 +15,41 @@ import type { VerificationCommandApprovalStatus } from '../../../contracts/verif
 import type { ProjectDescription } from '../../../contracts/project-description.js'
 import type { AppMenuState } from '../../../contracts/app-menu.js'
 import type { KeepAwakeMode, KeepAwakeStatus } from '../../../contracts/keep-awake.js'
-type RunEventListener = (runId: string, event: AgentRunEvent) => void
+type ProjectOSRunStreamEvent = AgentRunEvent | StreamingDeltaEvent
+type RunEventListener = (runId: string, event: ProjectOSRunStreamEvent) => void
 type KeepAwakeStatusListener = (status: KeepAwakeStatus) => void
+type AutoUpdateStatus =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'unsupported_unsigned'
+  | 'error'
+type AutoUpdateSnapshot = {
+  status: AutoUpdateStatus
+  enabled: boolean
+  currentVersion: string
+  availableVersion?: string
+  error?: string
+  message?: string
+  updatedAt: string
+}
+type AutoUpdateStatusListener = (status: AutoUpdateSnapshot) => void
+type DiagnosticExportResult = {
+  ok: boolean
+  bundlePath?: string
+  crashDumpCount: number
+  logFileCount: number
+  error?: string
+  sanitized: boolean
+}
+type TrackpadContactListener = (payload: {
+  phase: number
+  momentumPhase: number
+  scrollingDeltaX: number
+  scrollingDeltaY: number
+}) => void
 type RunTransientTraceListener = (runId: string, trace: AgentTransientTrace) => void
 type StructureScanEventListener = (
   projectId: string,
@@ -39,9 +73,12 @@ const terminalExitListeners = new Set<TerminalExitListener>()
 const servicesChangedListeners = new Set<ServicesChangedListener>()
 const lspMessageListeners = new Set<LspMessageListener>()
 const focusChangeListeners = new Set<FocusChangeListener>()
+const mainPromptInvokeListeners = new Set<() => void>()
 const diffReadyActivatedListeners = new Set<DiffReadyActivatedListener>()
 const keepAwakeStatusListeners = new Set<KeepAwakeStatusListener>()
-ipcRenderer.on('projectos:runEvent', (_event, runId: string, agentEvent: AgentRunEvent) => {
+const autoUpdateStatusListeners = new Set<AutoUpdateStatusListener>()
+const trackpadContactListeners = new Set<TrackpadContactListener>()
+ipcRenderer.on('projectos:runEvent', (_event, runId: string, agentEvent: ProjectOSRunStreamEvent) => {
   for (const listener of runEventListeners) {
     listener(runId, agentEvent)
   }
@@ -92,6 +129,12 @@ ipcRenderer.on('window:focusChange', (_event, focused: boolean) => {
   }
 })
 
+ipcRenderer.on('main-prompt:invoke', () => {
+  for (const listener of mainPromptInvokeListeners) {
+    listener()
+  }
+})
+
 ipcRenderer.on('notify:diffReadyActivated', (_event, payload: {
   destination: 'ask' | 'diff' | 'decisions' | 'reminder'
   runIds: string[]
@@ -107,6 +150,27 @@ ipcRenderer.on('keepAwake:status', (_event, status: KeepAwakeStatus) => {
     listener(status)
   }
 })
+ipcRenderer.on('autoUpdate:status', (_event, status: AutoUpdateSnapshot) => {
+  for (const listener of autoUpdateStatusListeners) {
+    listener(status)
+  }
+})
+ipcRenderer.on(
+  'trackpad:contact',
+  (
+    _event,
+    payload: {
+      phase: number
+      momentumPhase: number
+      scrollingDeltaX: number
+      scrollingDeltaY: number
+    },
+  ) => {
+    for (const listener of trackpadContactListeners) {
+      listener(payload)
+    }
+  },
+)
 
 const api = {
   platform: process.platform,
@@ -217,6 +281,12 @@ const api = {
     openExternal(url: string): Promise<void> {
       return ipcRenderer.invoke('shell:openExternal', url)
     },
+    openLocalApp(payload: {
+      appName: string
+      bundleId?: string
+    }): Promise<{ ok: boolean; method?: string; error?: string }> {
+      return ipcRenderer.invoke('shell:openLocalApp', payload)
+    },
   },
   window: {
     isFullScreen(): Promise<boolean> {
@@ -227,6 +297,9 @@ const api = {
     },
     setTitle(title: string): Promise<void> {
       return ipcRenderer.invoke('window:setTitle', title).then(() => undefined)
+    },
+    handleTitleBarDoubleClick(): Promise<void> {
+      return ipcRenderer.invoke('window:titleBarDoubleClick').then(() => undefined)
     },
     initialWorkspace(): Promise<string | null> {
       return ipcRenderer.invoke('window:initialWorkspace')
@@ -253,6 +326,23 @@ const api = {
         },
       }
     },
+    onMainPromptInvoke(listener: () => void): Disposable {
+      mainPromptInvokeListeners.add(listener)
+      return {
+        dispose() {
+          mainPromptInvokeListeners.delete(listener)
+        },
+      }
+    },
+    setMainPromptShortcut(shortcut: {
+      key: string
+      meta: boolean
+      ctrl: boolean
+      shift: boolean
+      alt: boolean
+    }): void {
+      ipcRenderer.send('main-prompt:set-shortcut', shortcut)
+    },
   },
   notify: {
     showDiffReady(payload: {
@@ -269,6 +359,19 @@ const api = {
       return {
         dispose() {
           diffReadyActivatedListeners.delete(listener)
+        },
+      }
+    },
+  },
+  trackpad: {
+    isAvailable(): Promise<boolean> {
+      return ipcRenderer.invoke('trackpad:isAvailable')
+    },
+    onContact(listener: TrackpadContactListener): Disposable {
+      trackpadContactListeners.add(listener)
+      return {
+        dispose() {
+          trackpadContactListeners.delete(listener)
         },
       }
     },
@@ -290,6 +393,36 @@ const api = {
           keepAwakeStatusListeners.delete(listener)
         },
       }
+    },
+  },
+  autoUpdate: {
+    getStatus(): Promise<AutoUpdateSnapshot> {
+      return ipcRenderer.invoke('autoUpdate:getStatus')
+    },
+    check(): Promise<AutoUpdateSnapshot> {
+      return ipcRenderer.invoke('autoUpdate:check')
+    },
+    download(): Promise<AutoUpdateSnapshot> {
+      return ipcRenderer.invoke('autoUpdate:download')
+    },
+    quitAndInstall(): Promise<boolean> {
+      return ipcRenderer.invoke('autoUpdate:quitAndInstall')
+    },
+    onStatus(listener: AutoUpdateStatusListener): Disposable {
+      autoUpdateStatusListeners.add(listener)
+      return {
+        dispose() {
+          autoUpdateStatusListeners.delete(listener)
+        },
+      }
+    },
+  },
+  diagnostics: {
+    exportBundle(): Promise<DiagnosticExportResult> {
+      return ipcRenderer.invoke('diagnostics:exportBundle')
+    },
+    exportBundleInteractive(): Promise<DiagnosticExportResult> {
+      return ipcRenderer.invoke('diagnostics:exportBundleInteractive')
     },
   },
   terminal: {
@@ -640,6 +773,90 @@ const api = {
       return {
         dispose() {
           ipcRenderer.off('spatial-pin:bridgeState', handler)
+        },
+      }
+    },
+  },
+  labDesktop: {
+    presentRail(): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke('lab-desktop:presentRail')
+    },
+    hideRail(): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke('lab-desktop:hideRail')
+    },
+    setIgnoreMouseEvents(
+      ignore: boolean,
+      options?: { forward?: boolean },
+    ): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke('lab-desktop:setIgnoreMouseEvents', {
+        ignore,
+        forward: options?.forward !== false,
+      })
+    },
+    getSnapshot(): Promise<unknown> {
+      return ipcRenderer.invoke('lab-desktop:getSnapshot')
+    },
+    publishSnapshot(snapshot: unknown): void {
+      ipcRenderer.send('lab-desktop:publishSnapshot', snapshot)
+    },
+    sendCommand(command: unknown): void {
+      ipcRenderer.send('lab-desktop:command', command)
+    },
+    activateHostApp(payload: {
+      appName?: string | null
+      bundleId?: string | null
+    }): Promise<{ ok: boolean; method?: string; error?: string }> {
+      return ipcRenderer.invoke('lab-desktop:activateHostApp', payload)
+    },
+    focusWorkbench(): Promise<{ ok: boolean }> {
+      return ipcRenderer.invoke('lab-desktop:focusWorkbench')
+    },
+    onSnapshot(listener: (snapshot: unknown) => void): Disposable {
+      const handler = (_event: unknown, snapshot: unknown) => listener(snapshot)
+      ipcRenderer.on('lab-desktop:snapshot', handler)
+      return {
+        dispose() {
+          ipcRenderer.off('lab-desktop:snapshot', handler)
+        },
+      }
+    },
+    onCommand(listener: (command: unknown) => void): Disposable {
+      const handler = (_event: unknown, command: unknown) => listener(command)
+      ipcRenderer.on('lab-desktop:command', handler)
+      return {
+        dispose() {
+          ipcRenderer.off('lab-desktop:command', handler)
+        },
+      }
+    },
+    onRailPresent(
+      listener: (payload: {
+        active: boolean
+        captureActive?: boolean
+      }) => void,
+    ): Disposable {
+      const handler = (
+        _event: unknown,
+        payload: { active?: boolean; captureActive?: boolean },
+      ) => {
+        listener({
+          active: Boolean(payload?.active),
+          captureActive: Boolean(payload?.captureActive),
+        })
+      }
+      ipcRenderer.on('lab-desktop:railPresent', handler)
+      return {
+        dispose() {
+          ipcRenderer.off('lab-desktop:railPresent', handler)
+        },
+      }
+    },
+    onCaptureEnded(listener: () => void): Disposable {
+      const handler = () => listener()
+      ipcRenderer.on('lab-desktop:captureEnded', handler)
+      return {
+        dispose() {
+          ipcRenderer.off('lab-desktop:captureEnded', handler)
         },
       }
     },

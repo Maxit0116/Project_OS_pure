@@ -1,6 +1,6 @@
 .header {
   flex-shrink: 0;
-  border-bottom: 1px solid var(--glass-border-subtle);
+  border-bottom: 1px solid var(--tech-edge);
 }
 
 .trigger {

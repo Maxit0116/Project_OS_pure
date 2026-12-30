@@ -12,7 +12,7 @@ export type PendingChangesDrawerSlice = {
 }
 
 export function selectPendingChangesDrawerVisible(state: {
-  chatMode: 'ask' | 'change' | 'plan' | 'debug' | 'anchored'
+  chatMode: 'ask' | 'change' | 'plan' | 'debug' | 'anchored' | 'deeptalk'
   generatedDiff: { files: unknown[] } | null
   activeRunId: string | null
   pendingChangesDrawerDismissedRunId: string | null
@@ -45,4 +45,12 @@ export function selectPendingChangesDrawerUndoMode(state: {
     return 'restore'
   }
   return 'dismiss'
+}
+
+/** Stage-rail Code/Diff live dot: only when there is a reviewable diff payload. */
+export function selectDiffReviewAttention(state: {
+  diffReady: boolean
+  generatedDiff: { files: unknown[] } | null
+}): boolean {
+  return state.diffReady && (state.generatedDiff?.files.length ?? 0) > 0
 }

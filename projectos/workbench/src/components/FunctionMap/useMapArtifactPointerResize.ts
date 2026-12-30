@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
+import { lockResizeCursor } from '../../hooks/resizeCursor'
 import { useReactFlow, useStoreApi } from '@xyflow/react'
 
 export type ArtifactResizeEdge = 'east' | 'west' | 'north' | 'south'
@@ -169,6 +170,7 @@ export function useMapArtifactPointerResize({
       const previousUserSelect = document.body.style.userSelect
       document.body.style.cursor = cursor
       document.body.style.userSelect = 'none'
+      const releaseCursor = lockResizeCursor(cursor)
 
       let finished = false
       const finish = () => {
@@ -177,6 +179,7 @@ export function useMapArtifactPointerResize({
         target.removeEventListener('pointermove', onPointerMove)
         target.removeEventListener('pointerup', finish)
         target.removeEventListener('pointercancel', finish)
+        releaseCursor()
         document.body.style.cursor = previousCursor
         document.body.style.userSelect = previousUserSelect
 

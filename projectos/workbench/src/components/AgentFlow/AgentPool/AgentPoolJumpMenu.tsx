@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useI18n } from '../../../i18n'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../../state/workbenchStore'
+import { useAgentFlowSampleStore } from '../sample/agentFlowSampleStore'
 import type { AgentPoolTask } from './projectAgentPool'
 import styles from './AgentPoolRow.module.css'
 
@@ -14,6 +15,8 @@ interface Props {
 export default function AgentPoolJumpMenu({ task, open, onClose }: Props) {
   const { ts } = useI18n()
   const menuRef = useRef<HTMLDivElement>(null)
+  const sampleEnabled = useAgentFlowSampleStore((s) => s.enabled)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
 
   useEffect(() => {
     if (!open) return
@@ -36,24 +39,35 @@ export default function AgentPoolJumpMenu({ task, open, onClose }: Props) {
   const showLoop = Boolean(task.loopSpecId)
 
   return (
-    <div className={styles.jumpMenu} ref={menuRef} role="menu">
+    <div
+      className={styles.jumpMenu}
+      ref={menuRef}
+      role="menu"
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
       <button
         type="button"
         role="menuitem"
         className={styles.jumpItem}
         onClick={() => {
           useChatSessionStore.getState().presentAgentFlow()
-          useWorkbenchStore.getState().setAgentFlowViewMode('graph')
+          useWorkbenchStore.getState().setAgentFlowViewMode('timeline')
           onClose()
         }}
       >
-        {ts('agentFlow.pool.jumpGraph')}
+        {ts('agentFlow.pool.jumpTimeline')}
       </button>
       <button
         type="button"
         role="menuitem"
         className={styles.jumpItem}
         onClick={() => {
+          if (sampleEnabled) {
+            pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+            onClose()
+            return
+          }
           useChatSessionStore.getState().setSessionGraphOpen(true)
           onClose()
         }}
@@ -66,6 +80,11 @@ export default function AgentPoolJumpMenu({ task, open, onClose }: Props) {
           role="menuitem"
           className={styles.jumpItem}
           onClick={() => {
+            if (sampleEnabled) {
+              pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+              onClose()
+              return
+            }
             useChatSessionStore.getState().setLoopGraphOpen(true)
             onClose()
           }}
@@ -78,6 +97,11 @@ export default function AgentPoolJumpMenu({ task, open, onClose }: Props) {
         role="menuitem"
         className={styles.jumpItem}
         onClick={() => {
+          if (sampleEnabled) {
+            pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+            onClose()
+            return
+          }
           useChatSessionStore.getState().setGithubGraphOpen(true)
           onClose()
         }}
@@ -89,6 +113,11 @@ export default function AgentPoolJumpMenu({ task, open, onClose }: Props) {
         role="menuitem"
         className={styles.jumpItem}
         onClick={() => {
+          if (sampleEnabled) {
+            pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+            onClose()
+            return
+          }
           const sessions = useChatSessionStore.getState()
           if (task.chatSessionId && sessions.activeSessionId !== task.chatSessionId) {
             void sessions.switchSession(task.chatSessionId)

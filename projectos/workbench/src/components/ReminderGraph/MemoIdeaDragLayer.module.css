@@ -1,0 +1,147 @@
+.layer {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-notification-rail);
+  pointer-events: none;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ── Placeholder panel (AI Chat closed) ─────────────────────────────── */
+
+/* Stable, untransformed box: this is what the drop hit-test measures. */
+.ghostWrap {
+  position: fixed;
+  right: 0;
+  max-width: 50vw;
+  pointer-events: none;
+}
+
+.ghostPanel {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 8px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-lg);
+  animation: ghostSlideIn 220ms var(--ease-out) both;
+}
+
+@keyframes ghostSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* ── Card that follows the pointer ──────────────────────────────────── */
+
+.card {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: 240px;
+  will-change: transform;
+}
+
+.cardInner {
+  overflow: hidden;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 8px;
+  background: var(--tech-float-surface);
+  color: var(--tech-text-primary);
+  box-shadow: var(--tech-shadow-lg);
+  font-size: 12px;
+  transform-origin: top left;
+  transition:
+    transform 150ms var(--ease-out),
+    border-color 150ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+
+.cardBody {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+.cardIcon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--tech-text-secondary);
+}
+
+.cardText {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.cardFoot {
+  padding: 3px 10px;
+  border-top: 1px solid var(--tech-border-subtle, var(--tech-border-strong));
+  color: var(--tech-text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.cardArmed .cardInner {
+  border-color: var(--tech-accent);
+  transform: scale(0.94);
+}
+
+.cardArmed .cardIcon {
+  color: var(--tech-accent);
+}
+
+.cardInvalid .cardInner {
+  opacity: 0.7;
+}
+
+/* Release: the card glides (to the source row, or into the zone) and fades. */
+.cardReleasing {
+  transition: transform 200ms var(--ease-out);
+}
+
+.cardReleasing .cardInner {
+  opacity: 0.2;
+  transition:
+    transform 200ms var(--ease-out),
+    opacity 200ms var(--ease-out);
+}
+
+.cardCommitting .cardInner {
+  opacity: 0;
+  transform: scale(0.5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ghostPanel {
+    animation: none;
+  }
+
+  .cardInner,
+  .cardReleasing,
+  .cardReleasing .cardInner {
+    transition: none;
+  }
+}

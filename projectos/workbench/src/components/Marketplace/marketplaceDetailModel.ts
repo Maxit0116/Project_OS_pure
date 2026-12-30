@@ -16,6 +16,13 @@ export interface MarketplaceFact {
   value: string
 }
 
+export interface MarketplaceProfileSection {
+  title: string
+  paragraphs?: string[]
+  bullets?: string[]
+  chips?: string[]
+}
+
 export interface MarketplaceDetailModel {
   facts: MarketplaceFact[]
   overview?: string
@@ -37,6 +44,24 @@ export interface MarketplaceDetailModel {
   dependencyNotes?: string[]
   /** Structured deps for jump-to-tab install (CMP-5.1). */
   dependencyLinks?: MarketplaceDependencyLink[]
+  /** Specialist Template Profile sections (Agents tab). */
+  profileSections?: MarketplaceProfileSection[]
+  /** Agent decision strip: short tagline only. */
+  tagline?: string
+  /** Agent decision strip: longer description (may fold into About). */
+  longDescription?: string
+  /** Chips shown above the fold (capabilities + task types). */
+  previewChips?: string[]
+  /** Compact facts for the hire decision (dept / model / loop role). */
+  keyFacts?: MarketplaceFact[]
+  /** Install identity facts (ids / path / trust / version). */
+  technicalFacts?: MarketplaceFact[]
+  /** Profile sections that explain role fit (responsibilities / boundaries / caps). */
+  aboutSections?: MarketplaceProfileSection[]
+  /** Collaboration contracts (I/O / handoff / validation / knowledge). */
+  collaborationSections?: MarketplaceProfileSection[]
+  /** Permission hint chips as a dedicated fold. */
+  permissionSection?: MarketplaceProfileSection
 }
 
 function skillInstallId(listingId: string): string {
@@ -286,6 +311,20 @@ export function buildAgentDetailModel(
     dependsOnRules: string
     dependsOnMissing: string
     none: string
+    department?: string
+    modelTier?: string
+    loopRole?: string
+    responsibilities?: string
+    boundaries?: string
+    capabilities?: string
+    taskTypes?: string
+    knowledge?: string
+    inputContract?: string
+    outputContract?: string
+    handoff?: string
+    validation?: string
+    permissionHints?: string
+    recommendedOnly?: string
   },
   installed?: {
     skillIds?: Set<string>
@@ -319,20 +358,121 @@ export function buildAgentDetailModel(
             .join(', ')}`,
         ]
       : []),
+    ...(labels.recommendedOnly ? [labels.recommendedOnly] : []),
+  ]
+
+  const technicalFacts: MarketplaceFact[] = [
+    { label: labels.listingId, value: listing.id },
+    { label: labels.installId, value: installId },
+    { label: labels.version, value: listing.version },
+    {
+      label: labels.trust,
+      value: community ? labels.community : labels.curated,
+    },
+    { label: labels.installPath, value: installPath },
+  ]
+  const keyFacts: MarketplaceFact[] = []
+  if (listing.department && labels.department) {
+    keyFacts.push({ label: labels.department, value: listing.department })
+  }
+  if (listing.modelTierHint && labels.modelTier) {
+    keyFacts.push({ label: labels.modelTier, value: listing.modelTierHint })
+  }
+  if (listing.suggestedLoopAgentRole && labels.loopRole) {
+    keyFacts.push({
+      label: labels.loopRole,
+      value: listing.suggestedLoopAgentRole,
+    })
+  }
+  const facts = [...keyFacts, ...technicalFacts]
+
+  const aboutSections: MarketplaceProfileSection[] = []
+  if (listing.responsibilities?.length && labels.responsibilities) {
+    aboutSections.push({
+      title: labels.responsibilities,
+      bullets: listing.responsibilities,
+    })
+  }
+  if (listing.boundaries?.length && labels.boundaries) {
+    aboutSections.push({
+      title: labels.boundaries,
+      bullets: listing.boundaries,
+    })
+  }
+  if (listing.capabilityTags?.length && labels.capabilities) {
+    aboutSections.push({
+      title: labels.capabilities,
+      chips: listing.capabilityTags,
+    })
+  }
+  if (listing.taskTypes?.length && labels.taskTypes) {
+    aboutSections.push({
+      title: labels.taskTypes,
+      chips: listing.taskTypes,
+    })
+  }
+
+  const collaborationSections: MarketplaceProfileSection[] = []
+  if (listing.knowledgeContext?.trim() && labels.knowledge) {
+    collaborationSections.push({
+      title: labels.knowledge,
+      paragraphs: [listing.knowledgeContext.trim()],
+    })
+  }
+  if (listing.inputContract?.trim() && labels.inputContract) {
+    collaborationSections.push({
+      title: labels.inputContract,
+      paragraphs: [listing.inputContract.trim()],
+    })
+  }
+  if (listing.outputContract?.trim() && labels.outputContract) {
+    collaborationSections.push({
+      title: labels.outputContract,
+      paragraphs: [listing.outputContract.trim()],
+    })
+  }
+  if (listing.handoffRules?.trim() && labels.handoff) {
+    collaborationSections.push({
+      title: labels.handoff,
+      paragraphs: [listing.handoffRules.trim()],
+    })
+  }
+  if (listing.validationCriteria?.trim() && labels.validation) {
+    collaborationSections.push({
+      title: labels.validation,
+      paragraphs: [listing.validationCriteria.trim()],
+    })
+  }
+
+  const permissionSection =
+    listing.permissionHints?.length && labels.permissionHints
+      ? {
+          title: labels.permissionHints,
+          chips: listing.permissionHints,
+        }
+      : undefined
+
+  const profileSections = [
+    ...aboutSections,
+    ...collaborationSections,
+    ...(permissionSection ? [permissionSection] : []),
+  ]
+
+  const previewChips = [
+    ...(listing.capabilityTags ?? []).slice(0, 4),
+    ...(listing.taskTypes ?? []).slice(0, 3),
   ]
 
   return {
-    facts: [
-      { label: labels.listingId, value: listing.id },
-      { label: labels.installId, value: installId },
-      { label: labels.version, value: listing.version },
-      {
-        label: labels.trust,
-        value: community ? labels.community : labels.curated,
-      },
-      { label: labels.installPath, value: installPath },
-    ],
-    overview: listing.description,
+    facts,
+    keyFacts,
+    technicalFacts,
+    tagline: listing.tagline,
+    longDescription: listing.description,
+    previewChips: previewChips.length ? previewChips : undefined,
+    overview: listing.tagline
+      ? `${listing.tagline}${listing.description ? `\n\n${listing.description}` : ''}`
+      : listing.description,
     homepage: listing.homepage,
     riskNote: community ? labels.communityRisk : undefined,
     setupNotes: [labels.gettingStartedPath, labels.gettingStartedInvoke],
@@ -343,6 +483,12 @@ export function buildAgentDetailModel(
     installPath,
     dependencyNotes,
     dependencyLinks,
+    aboutSections: aboutSections.length ? aboutSections : undefined,
+    collaborationSections: collaborationSections.length
+      ? collaborationSections
+      : undefined,
+    permissionSection,
+    ...(profileSections.length ? { profileSections } : {}),
   }
 }
 

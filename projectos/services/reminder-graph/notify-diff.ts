@@ -12,6 +12,40 @@ function byId(items: ReminderTimelineItem[]): Map<string, ReminderTimelineItem> 
  * Diff two timeline snapshots into user-facing notification events.
  * Used by the workbench after sync / milestone complete / accept offer.
  */
+export function isReminderClockDue(
+  item: ReminderTimelineItem,
+  nowMs: number,
+): boolean {
+  if (item.kind !== "reminder") return false;
+  if (
+    item.reminderStatus === "done" ||
+    item.reminderStatus === "dropped" ||
+    item.reminderStatus === "snoozed"
+  ) {
+    return false;
+  }
+  if (item.snoozeUntil) {
+    const snoozeMs = Date.parse(item.snoozeUntil);
+    if (Number.isFinite(snoozeMs) && snoozeMs > nowMs) return false;
+  }
+  if (!item.dueAt) return false;
+  const dueMs = Date.parse(item.dueAt);
+  return Number.isFinite(dueMs) && dueMs <= nowMs;
+}
+
+export function collectDueReminderEvents(
+  document: ReminderTimelineDocument | null | undefined,
+  nowMs = Date.now(),
+): ReminderNotifyEvent[] {
+  if (!document) return [];
+  return document.items.filter((item) => isReminderClockDue(item, nowMs)).map((item) => ({
+    kind: "reminder_due" as const,
+    itemId: item.id,
+    title: item.title,
+    body: `Reminder due: ${item.title}`,
+  }));
+}
+
 export function diffReminderNotifications(
   before: ReminderTimelineDocument | null | undefined,
   after: ReminderTimelineDocument | null | undefined,

@@ -14,9 +14,13 @@ import {
   resolveArchitecture,
   elementTypeFromId,
   isRetryableGateFailure,
+  repairUnknownParents,
   runStructureGraphAiScan,
 } from "./structure-graph-ai-scan.js";
 import { buildHeuristicProjectGraph } from "./workspace-bootstrap.js";
+import { emptyCodeGraphStatus } from "../contracts/code-graph.js";
+import { installCodeGraphTestBackend } from "./code-graph/adapter.js";
+import type { FunctionalNode } from "../contracts/graph.js";
 import type { ModelGateway } from "./model-gateway/index.js";
 
 function makeTempRepo(options?: {
@@ -361,6 +365,52 @@ describe("structure-graph-ai-scan", () => {
     });
     expect(context).toContain("package.json");
     expect(context).toContain("src/app.ts");
+    expect(context).not.toContain("Code graph evidence");
+  });
+
+  it("attaches read-only code graph evidence to the scan context", () => {
+    const { root, projectId } = makeTempRepo();
+    const graph = buildHeuristicProjectGraph({
+      projectId,
+      projectName: "demo",
+      projectType: "node",
+      workspaceRoot: root,
+    });
+    installCodeGraphTestBackend({
+      status: () => ({
+        ...emptyCodeGraphStatus(null),
+        available: true,
+        backend: "codegraph",
+        indexState: "complete",
+      }),
+      query: (_workspace, method) => {
+        if (method !== "scanEvidence") return null;
+        return {
+          routes: [{
+            url: "/login",
+            handler: "login",
+            handlerFile: "src/auth/login.ts",
+            handlerLine: 2,
+          }],
+          dependencies: [{ from: "src/app.ts", to: "src/auth/login.ts" }],
+          widelyCalled: [{ path: "src/unmapped.ts", dependents: 3 }],
+          cycles: [],
+        };
+      },
+    });
+    try {
+      const context = buildRepoScanContext({
+        workspaceRoot: root,
+        displayName: "demo",
+        graph,
+      });
+      expect(context).toContain("## Code graph evidence (read-only)");
+      expect(context).toContain("src/app.ts → src/auth/login.ts");
+      expect(context).toContain("src/unmapped.ts");
+      expect(context).toContain("Do not emit route or component nodes");
+    } finally {
+      installCodeGraphTestBackend(null);
+    }
   });
 
   it("runs two-round AI scan and mounts files plus code edges", async () => {
@@ -457,6 +507,139 @@ describe("structure-graph-ai-scan", () => {
     expect(elementTypeFromId("person_developer")).toBe("person");
     expect(elementTypeFromId("container_tests")).toBe("container");
     expect(elementTypeFromId("auth_service")).toBeUndefined();
+  });
+
+  it("attaches a component whose parent container does not exist instead of refusing the whole map", async () => {
+    // FastAPI template, live: "Unknown parent node 'container_packages_react_email'" threw the map away.
+    const { root, projectId } = makeTempRepo();
+    const heuristic = buildHeuristicProjectGraph({ projectId, projectName: "demo", projectType: "node", workspaceRoot: root });
+    const b = JSON.parse(roundBJson()) as { components: Array<Record<string, unknown>> };
+    b.components[0] = { ...b.components[0], parentId: "container_packages_react_email" };
+    b.components[1] = { ...b.components[1], parentId: "container_node_runtime" };
+    const complete = vi.fn(async (_profile, request) => {
+      const task = (request.input as { task?: string }).task;
+      return gatewayResponse(task === "structure_graph_round_a" ? roundAJson() : JSON.stringify(b));
+    });
+    const scanned = await runStructureGraphAiScan({
+      workspaceRoot: root, projectId, displayName: "demo", graph: heuristic, profile: mockProfile(),
+      gateway: { complete } as unknown as ModelGateway,
+    });
+    expect(scanned.analysisStatus).toBe("complete");
+    expect(scanned.nodes.find((node) => node.id === "component_auth")?.parentId).toBe("container_app");
+    // The missing parent shares the word "node" with the "Node runtime" container: it is chosen by name.
+    expect(scanned.nodes.find((node) => node.id === "component_billing")?.parentId).toBe("container_app");
+  });
+
+  it("repairs a dangling parent by the words it shares with a container, a container to the system", () => {
+    const node = (id: string, level: string, parentId?: string, name = id) =>
+      ({ id, name, level, ...(parentId ? { parentId } : {}) }) as unknown as FunctionalNode;
+    const repaired = repairUnknownParents([
+      node("sys", "context"),
+      node("container_web", "container", "sys", "Web frontend"),
+      node("container_api", "container", "sys", "Backend API"),
+      node("c1", "component", "container_web_dashboard"),
+      node("c2", "component", "container_backend_services"),
+      node("c3", "component", "container_unrelated_thing"),
+      node("c4", "container", "gone"),
+      node("p1", "context", "gone"),
+    ], "sys", "container_web");
+    const by = (id: string) => repaired.find((candidate) => candidate.id === id);
+    expect(by("c1")?.parentId).toBe("container_web");
+    expect(by("c2")?.parentId).toBe("container_api");
+    expect(by("c3")?.parentId).toBe("container_web");
+    expect(by("c4")?.parentId).toBe("sys");
+    expect(by("p1")).not.toHaveProperty("parentId");
+  });
+
+  it("writes the map in the interface language, not the README's, and asks for plain words", async () => {
+    // An English repository's map used to be English for a person reading the app in Chinese.
+    const { root, projectId } = makeTempRepo();
+    const heuristic = buildHeuristicProjectGraph({ projectId, projectName: "demo", projectType: "node", workspaceRoot: root });
+    const prompts: string[] = [];
+    const complete = vi.fn(async (_profile, request) => {
+      const task = (request.input as { task?: string }).task;
+      prompts.push(String(request.systemPrompt ?? ""));
+      return gatewayResponse(task === "structure_graph_round_a" ? roundAJson() : roundBJson());
+    });
+    // The mocked answers are English, which the quality gate rightly refuses for a Chinese map; only
+    // what was asked matters here.
+    await runStructureGraphAiScan({
+      workspaceRoot: root, projectId, displayName: "demo", graph: heuristic, profile: mockProfile(),
+      gateway: { complete } as unknown as ModelGateway, language: "zh-CN",
+    }).catch(() => undefined);
+    expect(prompts).toHaveLength(2);
+    for (const prompt of prompts) {
+      expect(prompt).toContain("Language for names: Chinese");
+      expect(prompt).toContain("Write for a reader who does not code");
+      expect(prompt).toContain("never just a protocol");
+      expect(prompt).toContain("names the function");
+    }
+    expect(prompts[0]).toContain("the language the person reads the app in");
+  });
+
+  it("rewrites the map's text in another language and keeps ids, structure and untranslated text", async () => {
+    const { root, projectId } = makeTempRepo();
+    const heuristic = buildHeuristicProjectGraph({ projectId, projectName: "demo", projectType: "node", workspaceRoot: root });
+    const english = await runStructureGraphAiScan({
+      workspaceRoot: root, projectId, displayName: "demo", graph: heuristic, profile: mockProfile(),
+      gateway: { complete: vi.fn(async (_p, request) => gatewayResponse((request.input as { task?: string }).task === "structure_graph_round_a" ? roundAJson() : roundBJson())) } as unknown as ModelGateway,
+    });
+    const sent: Array<Record<string, Record<string, string>>> = [];
+    const complete = vi.fn(async (_profile, request) => {
+      const items = (request.input as { items: Record<string, Record<string, string>> }).items;
+      sent.push(items);
+      // Translate every text to "<field> zh" and leave out one node entirely, as a model may.
+      const answer = Object.fromEntries(
+        Object.entries(items)
+          .filter(([key]) => key !== "n:component_billing")
+          .map(([key, fields]) => [key, Object.fromEntries(Object.entries(fields).map(([field, text]) => [field, `${text} (中文)`]))]),
+      );
+      return gatewayResponse(JSON.stringify({ items: answer }));
+    });
+    const rewritten = await runStructureGraphAiScan({
+      workspaceRoot: root, projectId, displayName: "demo", graph: english, profile: mockProfile(),
+      gateway: { complete } as unknown as ModelGateway, language: "zh-CN", scanMode: "translate",
+    });
+    expect(complete).toHaveBeenCalledTimes(Math.ceil(sent.flatMap((batch) => Object.keys(batch)).length / 20));
+    expect(rewritten.nodes.map((node) => node.id)).toEqual(english.nodes.map((node) => node.id));
+    expect(rewritten.edges.map((edge) => edge.id)).toEqual(english.edges.map((edge) => edge.id));
+    expect(rewritten.fileIndex).toEqual(english.fileIndex);
+    expect(rewritten.nodes.find((node) => node.id === "component_auth")?.name).toBe("Identity access (中文)");
+    // The one the model left out keeps its text.
+    expect(rewritten.nodes.find((node) => node.id === "component_billing")?.name).toBe("Billing checkout");
+  });
+
+  it("rewrites only the connection labels, as functions, showing the model what each connects", async () => {
+    const { root, projectId } = makeTempRepo();
+    const heuristic = buildHeuristicProjectGraph({ projectId, projectName: "demo", projectType: "node", workspaceRoot: root });
+    const scanned = await runStructureGraphAiScan({
+      workspaceRoot: root, projectId, displayName: "demo", graph: heuristic, profile: mockProfile(),
+      gateway: { complete: vi.fn(async (_p, request) => gatewayResponse((request.input as { task?: string }).task === "structure_graph_round_a" ? roundAJson() : roundBJson())) } as unknown as ModelGateway,
+    });
+    expect((scanned.edges ?? []).length).toBeGreaterThan(0);
+    const requests: Array<{ systemPrompt: string; items: Record<string, Record<string, unknown>> }> = [];
+    const complete = vi.fn(async (_profile, request) => {
+      const items = (request.input as { items: Record<string, Record<string, unknown>> }).items;
+      requests.push({ systemPrompt: String(request.systemPrompt ?? ""), items });
+      return gatewayResponse(JSON.stringify({ items: Object.fromEntries(Object.keys(items).map((key) => [key, { label: `Look up ${key}` }])) }));
+    });
+    const rewritten = await runStructureGraphAiScan({
+      workspaceRoot: root, projectId, displayName: "demo", graph: scanned, profile: mockProfile(),
+      gateway: { complete } as unknown as ModelGateway, language: "en", scanMode: "connections",
+    });
+    const edges = scanned.edges ?? [];
+    expect(requests.flatMap((request) => Object.keys(request.items)).sort()).toEqual(edges.map((edge) => `e:${edge.id}`).sort());
+    // The model sees both ends and the label it is replacing, and is told what a good label is.
+    const first = edges[0]!;
+    const shown = requests[0]!.items[`e:${first.id}`]!;
+    const nameOf = (id: string) => scanned.nodes.find((node) => node.id === id)?.name;
+    expect(shown).toMatchObject({ from: { name: nameOf(first.source) }, to: { name: nameOf(first.target) } });
+    expect(requests[0]!.systemPrompt).toContain("names the function");
+    expect(requests[0]!.systemPrompt).toContain("English");
+    // Only labels change.
+    expect(rewritten.edges?.map((edge) => edge.label)).toEqual(edges.map((edge) => `Look up e:${edge.id}`));
+    expect(rewritten.nodes).toEqual(scanned.nodes);
+    expect(rewritten.edges?.map((edge) => edge.id)).toEqual(edges.map((edge) => edge.id));
   });
 
   it("asks only once more, and not at all for a failure another round cannot fix", () => {

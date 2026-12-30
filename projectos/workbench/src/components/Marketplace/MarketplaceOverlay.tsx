@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Loader2, Package, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ClipboardPaste, Loader2, Package, RefreshCw, X } from 'lucide-react'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import type {
   AgentCatalogListing,
@@ -18,13 +18,20 @@ import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import { useMarketplaceComposeStore } from '../../state/marketplaceComposeStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
 import MarketplaceCard, { type MarketplaceCardAction } from './MarketplaceCard'
+import AssetsMarketplacePanel from './AssetsMarketplacePanel'
+import MarketplaceKindRail from './MarketplaceKindRail'
+import MarketplacePackImportDialog from './MarketplacePackImportDialog'
 import MarketplaceComposeDock from './MarketplaceComposeDock'
 import MarketplaceDetail from './MarketplaceDetail'
+import MarketplaceAgentDetailBody from './MarketplaceAgentDetailBody'
 import LabCapabilityPrepPage from './LabCapabilityPrepPage'
+import MarketplaceDetailSections from './MarketplaceDetailSections'
+import MarketplaceWorkflowPreview from './MarketplaceWorkflowPreview'
 import { useProductLabStore } from '../../state/productLabStore'
 import {
   buildAgentDetailModel,
@@ -46,6 +53,12 @@ import {
   visibleMarketplaceTabs,
   type MarketplaceTabId,
 } from './marketplaceKinds'
+import {
+  filterAgentListings,
+  groupAgentListingsByDepartment,
+} from './agentTalentLibrary'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './MarketplaceOverlay.module.css'
 
 const TAB_STORAGE_KEY = 'projectos.marketplace.activeTab'
@@ -135,17 +148,14 @@ export default function MarketplaceOverlay() {
   const refreshMcpCatalog = useWorkbenchStore((s) => s.refreshMcpCatalog)
   const installMcpFromCatalog = useWorkbenchStore((s) => s.installMcpFromCatalog)
   const uninstallMcpListing = useWorkbenchStore((s) => s.uninstallMcpListing)
-  const disableMcpCatalogListing = useWorkbenchStore((s) => s.disableMcpCatalogListing)
   const reportMcpCatalogListing = useWorkbenchStore((s) => s.reportMcpCatalogListing)
   const refreshSkillCatalog = useWorkbenchStore((s) => s.refreshSkillCatalog)
   const installSkillFromCatalog = useWorkbenchStore((s) => s.installSkillFromCatalog)
   const uninstallSkillFromCatalog = useWorkbenchStore((s) => s.uninstallSkillFromCatalog)
-  const disableSkillCatalogListing = useWorkbenchStore((s) => s.disableSkillCatalogListing)
   const reportSkillCatalogListing = useWorkbenchStore((s) => s.reportSkillCatalogListing)
   const refreshRulesCatalog = useWorkbenchStore((s) => s.refreshRulesCatalog)
   const installRulesFromCatalog = useWorkbenchStore((s) => s.installRulesFromCatalog)
   const uninstallRulesFromCatalog = useWorkbenchStore((s) => s.uninstallRulesFromCatalog)
-  const disableRulesCatalogListing = useWorkbenchStore((s) => s.disableRulesCatalogListing)
   const reportRulesCatalogListing = useWorkbenchStore((s) => s.reportRulesCatalogListing)
   const listMcpCatalog = useWorkbenchStore((s) => s.listMcpCatalog)
   const listSkillCatalog = useWorkbenchStore((s) => s.listSkillCatalog)
@@ -161,7 +171,6 @@ export default function MarketplaceOverlay() {
   const refreshAgentCatalog = useWorkbenchStore((s) => s.refreshAgentCatalog)
   const installAgentFromCatalog = useWorkbenchStore((s) => s.installAgentFromCatalog)
   const uninstallAgentFromCatalog = useWorkbenchStore((s) => s.uninstallAgentFromCatalog)
-  const disableAgentCatalogListing = useWorkbenchStore((s) => s.disableAgentCatalogListing)
   const reportAgentCatalogListing = useWorkbenchStore((s) => s.reportAgentCatalogListing)
   const listAgentCatalog = useWorkbenchStore((s) => s.listAgentCatalog)
   const refreshInstalledMarketplaceAgents = useWorkbenchStore(
@@ -174,7 +183,6 @@ export default function MarketplaceOverlay() {
   const refreshWorkflowCatalog = useWorkbenchStore((s) => s.refreshWorkflowCatalog)
   const installWorkflowFromCatalog = useWorkbenchStore((s) => s.installWorkflowFromCatalog)
   const uninstallWorkflowFromCatalog = useWorkbenchStore((s) => s.uninstallWorkflowFromCatalog)
-  const disableWorkflowCatalogListing = useWorkbenchStore((s) => s.disableWorkflowCatalogListing)
   const reportWorkflowCatalogListing = useWorkbenchStore((s) => s.reportWorkflowCatalogListing)
   const listWorkflowCatalog = useWorkbenchStore((s) => s.listWorkflowCatalog)
   const refreshInstalledMarketplaceWorkflows = useWorkbenchStore(
@@ -187,7 +195,6 @@ export default function MarketplaceOverlay() {
   const refreshStencilCatalog = useWorkbenchStore((s) => s.refreshStencilCatalog)
   const installStencilFromCatalog = useWorkbenchStore((s) => s.installStencilFromCatalog)
   const uninstallStencilFromCatalog = useWorkbenchStore((s) => s.uninstallStencilFromCatalog)
-  const disableStencilCatalogListing = useWorkbenchStore((s) => s.disableStencilCatalogListing)
   const reportStencilCatalogListing = useWorkbenchStore((s) => s.reportStencilCatalogListing)
   const listStencilCatalog = useWorkbenchStore((s) => s.listStencilCatalog)
   const refreshInstalledMarketplaceStencils = useWorkbenchStore(
@@ -203,12 +210,22 @@ export default function MarketplaceOverlay() {
     (s) => s.confirmMarketplaceAgentAssembly,
   )
   const setActiveAgentDefinitionId = useWorkbenchStore((s) => s.setActiveAgentDefinitionId)
+  const beginWorkforceDraftFromAgentListing = useWorkbenchStore(
+    (s) => s.beginWorkforceDraftFromAgentListing,
+  )
   const sendPrompt = useWorkbenchStore((s) => s.sendPrompt)
   const setRightPanelOpen = useWorkbenchStore((s) => s.setRightPanelOpen)
-  const { ts } = useI18n()
+  const { ts, locale } = useI18n()
 
   const tabs = useMemo(() => visibleMarketplaceTabs(), [])
   const [tab, setTab] = useState<MarketplaceTabId>(() => loadStoredTab('mcp'))
+  const [assetsTabActive, setAssetsTabActive] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(TAB_STORAGE_KEY) === 'assets'
+    } catch {
+      return false
+    }
+  })
   const [viewMode, setViewMode] = useState<MarketplaceViewMode>(() => loadStoredViewMode())
   const [detail, setDetail] = useState<DetailSelection | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -219,14 +236,22 @@ export default function MarketplaceOverlay() {
   const [gitInstalling, setGitInstalling] = useState(false)
   const [packJson, setPackJson] = useState('')
   const [packImporting, setPackImporting] = useState(false)
+  const [packImportOpen, setPackImportOpen] = useState(false)
+  const [packImportError, setPackImportError] = useState<string | null>(null)
   const [highlightListingId, setHighlightListingId] = useState<string | null>(null)
-  const [composePrompt, setComposePrompt] = useState('')
+  const composePrompt = useMarketplaceComposeStore((s) => s.prompt)
+  const setComposePrompt = useMarketplaceComposeStore((s) => s.setPrompt)
+  const marketplaceFillNonce = useMarketplaceComposeStore((s) => s.fillNonce)
+  const preferInstalledCompose = useMarketplaceComposeStore((s) => s.preferInstalled)
   const [composeConsentOpen, setComposeConsentOpen] = useState(false)
   const [composeMatching, setComposeMatching] = useState(false)
   const [composeBusy, setComposeBusy] = useState(false)
+  const composeMatchEpochRef = useRef(0)
   const [assemblyResult, setAssemblyResult] = useState<AssembleWorkforceAgentResult | null>(null)
   const [createdAssemblyId, setCreatedAssemblyId] = useState<string | null>(null)
   const [assemblyInstallErrors, setAssemblyInstallErrors] = useState<string[]>([])
+  const [agentFilterQuery, setAgentFilterQuery] = useState('')
+  const [specialistPoolExpanded, setSpecialistPoolExpanded] = useState(false)
 
   useEffect(() => {
     try {
@@ -243,6 +268,22 @@ export default function MarketplaceOverlay() {
       /* ignore */
     }
   }, [viewMode])
+
+  useEffect(() => {
+    if (!preferInstalledCompose) return
+    setViewMode('installed')
+  }, [marketplaceFillNonce, preferInstalledCompose])
+
+  /** Deep-link: re-read tab/view when marketplace opens (e.g. talent-library entry). */
+  useEffect(() => {
+    if (!open) {
+      setPackImportOpen(false)
+      setPackImportError(null)
+      return
+    }
+    setTab(loadStoredTab('mcp'))
+    setViewMode(loadStoredViewMode())
+  }, [open])
 
   useEffect(() => {
     if (!highlightListingId) return
@@ -508,6 +549,7 @@ export default function MarketplaceOverlay() {
     async (scope: AssemblySearchScope) => {
       const prompt = composePrompt.trim()
       if (!prompt) return
+      const epoch = ++composeMatchEpochRef.current
       setComposeConsentOpen(false)
       setComposeMatching(true)
       setError(null)
@@ -515,17 +557,26 @@ export default function MarketplaceOverlay() {
       setAssemblyInstallErrors([])
       try {
         const result = await assembleWorkforceAgent({ prompt, scope })
+        if (composeMatchEpochRef.current !== epoch) return
         if (!result) {
           setError(ts('chat.marketplace.composeFailed'))
           return
         }
         setAssemblyResult(result)
       } finally {
-        setComposeMatching(false)
+        if (composeMatchEpochRef.current === epoch) {
+          setComposeMatching(false)
+        }
       }
     },
     [assembleWorkforceAgent, composePrompt, ts],
   )
+
+  const cancelComposeMatching = useCallback(() => {
+    if (!composeMatching) return
+    composeMatchEpochRef.current += 1
+    setComposeMatching(false)
+  }, [composeMatching])
 
   const updateAssemblyDraft = useCallback((draft: WorkforceAgentDraft) => {
     setAssemblyResult((prev) => (prev ? { ...prev, draft } : prev))
@@ -592,27 +643,27 @@ export default function MarketplaceOverlay() {
   const runPackImport = useCallback(async () => {
     const raw = packJson.trim()
     if (!raw) {
-      setError(ts('chat.marketplace.importPackEmpty'))
-      return
+      setPackImportError(ts('chat.marketplace.importPackEmpty'))
+      return false
     }
     let parsed: { kind?: string; listing?: unknown }
     try {
       parsed = JSON.parse(raw) as { kind?: string; listing?: unknown }
     } catch (error) {
-      setError(
+      setPackImportError(
         ts('chat.marketplace.importPackInvalid', {
           message: error instanceof Error ? error.message : 'JSON parse error',
         }),
       )
-      return
+      return false
     }
     if (!parsed.kind || !parsed.listing || typeof parsed.listing !== 'object') {
-      setError(
+      setPackImportError(
         ts('chat.marketplace.importPackInvalid', {
           message: 'expected { kind, listing }',
         }),
       )
-      return
+      return false
     }
     const expectedKind =
       tab === 'rules'
@@ -625,16 +676,16 @@ export default function MarketplaceOverlay() {
               ? 'stencil'
               : null
     if (!expectedKind) {
-      setError(ts('chat.marketplace.importPackWrongTab', { kind: String(parsed.kind) }))
-      return
+      setPackImportError(ts('chat.marketplace.importPackWrongTab', { kind: String(parsed.kind) }))
+      return false
     }
     if (parsed.kind !== expectedKind) {
-      setError(ts('chat.marketplace.importPackWrongTab', { kind: String(parsed.kind) }))
-      return
+      setPackImportError(ts('chat.marketplace.importPackWrongTab', { kind: String(parsed.kind) }))
+      return false
     }
 
     setPackImporting(true)
-    setError(null)
+    setPackImportError(null)
     try {
       const listing = parsed.listing as { id?: string; name?: string }
       const name = listing.name ?? listing.id ?? 'pack'
@@ -670,14 +721,23 @@ export default function MarketplaceOverlay() {
         const replaceOk = window.confirm(
           ts('chat.marketplace.importPackConflictConfirm', { name }),
         )
-        if (!replaceOk) return
+        if (!replaceOk) return false
         result = await tryInstall(true)
       }
       if (!result) {
-        setError(ts('chat.marketplace.importPackInvalid', { message: 'install failed' }))
-        return
+        setPackImportError(ts('chat.marketplace.importPackInvalid', { message: 'install failed' }))
+        return false
       }
       setPackJson('')
+      setPackImportOpen(false)
+      return true
+    } catch (error) {
+      setPackImportError(
+        ts('chat.marketplace.importPackInvalid', {
+          message: error instanceof Error ? error.message : 'install failed',
+        }),
+      )
+      return false
     } finally {
       setPackImporting(false)
     }
@@ -777,6 +837,7 @@ export default function MarketplaceOverlay() {
     setViewMode('catalog')
     setDetail(null)
     setError(null)
+    setAssetsTabActive(false)
     setTab(nextTab)
     setHighlightListingId(link.listingId)
   }, [])
@@ -819,12 +880,41 @@ export default function MarketplaceOverlay() {
     [installStencilFromCatalog, uninstallStencilFromCatalog],
   )
 
+  // Hooks must run unconditionally — keep agent filter/group memos above the open gate.
+  const agentListings = agentView?.document.listings ?? []
+  const filteredAgentListings = useMemo(
+    () => filterAgentListings(agentListings, agentFilterQuery),
+    [agentListings, agentFilterQuery],
+  )
+  const agentDepartmentGroups = useMemo(
+    () => groupAgentListingsByDepartment(filteredAgentListings),
+    [filteredAgentListings],
+  )
+  const agentDepartmentLabel = useCallback(
+    (department: string) => {
+      switch (department) {
+        case 'product_architecture':
+          return ts('chat.marketplace.agentDeptProductArchitecture')
+        case 'software_development':
+          return ts('chat.marketplace.agentDeptSoftwareDevelopment')
+        case 'quality_infrastructure':
+          return ts('chat.marketplace.agentDeptQualityInfrastructure')
+        case 'ai_engineering':
+          return ts('chat.marketplace.agentDeptAiEngineering')
+        case 'specialist_pool':
+          return ts('chat.marketplace.agentDeptSpecialistPool')
+        default:
+          return ts('chat.marketplace.agentDeptUngrouped')
+      }
+    },
+    [ts],
+  )
+
   if (!open) return null
 
   const mcpListings = mcpView?.document.listings ?? []
   const skillListings = skillView?.document.listings ?? []
   const rulesListings = rulesView?.document.listings ?? []
-  const agentListings = agentView?.document.listings ?? []
   const workflowListings = workflowView?.document.listings ?? []
   const stencilListings = stencilView?.document.listings ?? []
   const mcpCurated = mcpListings.filter((l) => l.trustTier === 'curated')
@@ -833,8 +923,6 @@ export default function MarketplaceOverlay() {
   const skillCommunity = skillListings.filter((l) => l.trustTier === 'community')
   const rulesCurated = rulesListings.filter((l) => l.trustTier === 'curated')
   const rulesCommunity = rulesListings.filter((l) => l.trustTier === 'community')
-  const agentCurated = agentListings.filter((l) => l.trustTier === 'curated')
-  const agentCommunity = agentListings.filter((l) => l.trustTier === 'community')
   const workflowCurated = workflowListings.filter((l) => l.trustTier === 'curated')
   const workflowCommunity = workflowListings.filter((l) => l.trustTier === 'community')
   const stencilCurated = stencilListings.filter((l) => l.trustTier === 'curated')
@@ -1049,12 +1137,16 @@ export default function MarketplaceOverlay() {
     <div className={styles.grid}>
       {listings.map((listing) => {
         const installed = installedAgentIdSet.has(listing.id)
+        const caps = (listing.capabilityTags ?? []).slice(0, 4).join(' · ')
+        const description = [listing.tagline ?? listing.description, caps]
+          .filter(Boolean)
+          .join('\n')
         return (
           <MarketplaceCard
             key={listing.id}
             id={listing.id}
             name={listing.name}
-            description={listing.description}
+            description={description || listing.description}
             homepage={listing.homepage}
             iconUrl={listing.iconUrl}
             installed={installed}
@@ -1179,35 +1271,18 @@ export default function MarketplaceOverlay() {
             void runMcpAction(listing, action)
           }}
           secondaryActions={
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  void disableMcpCatalogListing(listing.id).then((ok) => {
-                    if (ok) {
-                      setDetail(null)
-                      void loadMcp(false)
-                    }
-                  })
-                }}
-              >
-                {ts('chat.marketplace.hide')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  void reportMcpCatalogListing({ listingId: listing.id }).then((ok) => {
-                    if (ok) void loadMcp(false)
-                  })
-                }}
-              >
-                {ts('chat.marketplace.report')}
-              </Button>
-            </>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                void reportMcpCatalogListing({ listingId: listing.id }).then((ok) => {
+                  if (ok) void loadMcp(false)
+                })
+              }}
+            >
+              {ts('chat.marketplace.report')}
+            </Button>
           }
         >
           {listing.requiresAuth ? (
@@ -1264,35 +1339,18 @@ export default function MarketplaceOverlay() {
             void runRulesAction(listing, action)
           }}
           secondaryActions={
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  void disableRulesCatalogListing(listing.id).then((ok) => {
-                    if (ok) {
-                      setDetail(null)
-                      void loadRules(false)
-                    }
-                  })
-                }}
-              >
-                {ts('chat.marketplace.hide')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  void reportRulesCatalogListing({ listingId: listing.id }).then((ok) => {
-                    if (ok) void loadRules(false)
-                  })
-                }}
-              >
-                {ts('chat.marketplace.report')}
-              </Button>
-            </>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                void reportRulesCatalogListing({ listingId: listing.id }).then((ok) => {
+                  if (ok) void loadRules(false)
+                })
+              }}
+            >
+              {ts('chat.marketplace.report')}
+            </Button>
           }
         />
       )
@@ -1313,7 +1371,7 @@ export default function MarketplaceOverlay() {
           community: ts('chat.marketplace.community'),
           installPath: ts('chat.marketplace.detailInstallPath'),
           installConfig: ts('chat.marketplace.detailInstallConfig'),
-          documentation: ts('chat.marketplace.detailDocumentation'),
+          documentation: ts('chat.marketplace.agentInstructionsFold'),
           gettingStartedPath: ts('chat.marketplace.detailAgentStepPath'),
           gettingStartedInvoke: ts('chat.marketplace.detailAgentStepInvoke'),
           communityRisk: ts('chat.marketplace.agentsCommunityRisk'),
@@ -1322,6 +1380,20 @@ export default function MarketplaceOverlay() {
           dependsOnRules: ts('chat.marketplace.detailDependsOnRules'),
           dependsOnMissing: ts('chat.marketplace.detailDependsOnMissing'),
           none: ts('chat.marketplace.detailNone'),
+          department: ts('chat.marketplace.agentProfileDepartment'),
+          modelTier: ts('chat.marketplace.agentProfileModelTier'),
+          loopRole: ts('chat.marketplace.agentProfileLoopRole'),
+          responsibilities: ts('chat.marketplace.agentProfileResponsibilities'),
+          boundaries: ts('chat.marketplace.agentProfileBoundaries'),
+          capabilities: ts('chat.marketplace.agentProfileCapabilities'),
+          taskTypes: ts('chat.marketplace.agentProfileTaskTypes'),
+          knowledge: ts('chat.marketplace.agentProfileKnowledge'),
+          inputContract: ts('chat.marketplace.agentProfileInput'),
+          outputContract: ts('chat.marketplace.agentProfileOutput'),
+          handoff: ts('chat.marketplace.agentProfileHandoff'),
+          validation: ts('chat.marketplace.agentProfileValidation'),
+          permissionHints: ts('chat.marketplace.agentProfilePermissionHints'),
+          recommendedOnly: ts('chat.marketplace.agentDepsRecommendedOnly'),
         },
         {
           skillIds: installedSkillIdSet,
@@ -1345,10 +1417,6 @@ export default function MarketplaceOverlay() {
           backLabel={ts('chat.marketplace.back')}
           homepageLabel={ts('chat.marketplace.openHomepage')}
           model={model}
-          dependenciesTitle={ts('chat.marketplace.detailDependencies')}
-          goInstallLabel={ts('chat.marketplace.goInstallDependency')}
-          installedDepLabel={ts('chat.marketplace.dependencyInstalled')}
-          onNavigateDependency={navigateToDependency}
           onBack={() => setDetail(null)}
           onAction={(action) => {
             void runAgentAction(listing, action)
@@ -1356,19 +1424,17 @@ export default function MarketplaceOverlay() {
           secondaryActions={
             <>
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
-                disabled={loading}
+                disabled={loading || !beginWorkforceDraftFromAgentListing}
                 onClick={() => {
-                  void disableAgentCatalogListing(listing.id).then((ok) => {
-                    if (ok) {
-                      setDetail(null)
-                      void loadAgents(false)
-                    }
+                  beginWorkforceDraftFromAgentListing?.(listing, {
+                    asAdditionalInstance: installed,
                   })
+                  setMarketplaceOpen(false)
                 }}
               >
-                {ts('chat.marketplace.hide')}
+                {ts('chat.marketplace.agentCreateAnotherInstance')}
               </Button>
               <Button
                 variant="ghost"
@@ -1383,6 +1449,48 @@ export default function MarketplaceOverlay() {
                 {ts('chat.marketplace.report')}
               </Button>
             </>
+          }
+          paged={false}
+          body={
+            <MarketplaceAgentDetailBody
+              listingId={listing.id}
+              agentName={listing.name}
+              locale={locale}
+              community={community}
+              model={model}
+              disabled={loading}
+              busy={busyId === listing.id}
+              onNavigateDependency={navigateToDependency}
+              labels={{
+                overviewTitle: ts('chat.marketplace.detailOverview'),
+                keyFactsTitle: ts('chat.marketplace.agentKeyFacts'),
+                aboutTitle: ts('chat.marketplace.agentAboutFold'),
+                collaborationTitle: ts('chat.marketplace.agentCollaborationFold'),
+                permissionsTitle: ts('chat.marketplace.agentPermissionsFold'),
+                setupTitle: ts('chat.marketplace.agentSetupFold'),
+                dependenciesTitle: ts('chat.marketplace.detailDependencies'),
+                riskTitle: ts('chat.marketplace.detailRisk'),
+                trackRecordTitle: ts('chat.marketplace.agentTrackRecord'),
+                trackRecordHint: ts('chat.marketplace.agentTrackRecordHint'),
+                sampleBadge: ts('chat.marketplace.agentSampleBadge'),
+                wouldHireAgain: ts('chat.marketplace.agentWouldHireAgain'),
+                evidenceLink: ts('chat.marketplace.agentEvidenceLink'),
+                avgRating: ts('chat.marketplace.agentAvgRating'),
+                caseCount: ts('chat.marketplace.agentCaseCount'),
+                missingDeps: ts('chat.marketplace.agentMissingDeps'),
+                allDepsOk: ts('chat.marketplace.agentAllDepsOk'),
+                goInstallLabel: ts('chat.marketplace.goInstallDependency'),
+                installedDepLabel: ts('chat.marketplace.dependencyInstalled'),
+                expandSection: ts('chat.marketplace.agentExpandSection'),
+                collapseSection: ts('chat.marketplace.agentCollapseSection'),
+                moreChips: ts('chat.marketplace.agentMoreChips'),
+                showReviewDetail: ts('chat.marketplace.agentShowReviewDetail'),
+                hideReviewDetail: ts('chat.marketplace.agentHideReviewDetail'),
+                prevReview: ts('chat.marketplace.agentPrevReview'),
+                nextReview: ts('chat.marketplace.agentNextReview'),
+                reviewPosition: ts('chat.marketplace.agentReviewPosition'),
+              }}
+            />
           }
         />
       )
@@ -1431,35 +1539,18 @@ export default function MarketplaceOverlay() {
             void runStencilAction(listing, action)
           }}
           secondaryActions={
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  void disableStencilCatalogListing(listing.id).then((ok) => {
-                    if (ok) {
-                      setDetail(null)
-                      void loadStencils(false)
-                    }
-                  })
-                }}
-              >
-                {ts('chat.marketplace.hide')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  void reportStencilCatalogListing({ listingId: listing.id }).then((ok) => {
-                    if (ok) void loadStencils(false)
-                  })
-                }}
-              >
-                {ts('chat.marketplace.report')}
-              </Button>
-            </>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                void reportStencilCatalogListing({ listingId: listing.id }).then((ok) => {
+                  if (ok) void loadStencils(false)
+                })
+              }}
+            >
+              {ts('chat.marketplace.report')}
+            </Button>
           }
         />
       )
@@ -1508,35 +1599,32 @@ export default function MarketplaceOverlay() {
             void runWorkflowAction(listing, action)
           }}
           secondaryActions={
-            <>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  void disableWorkflowCatalogListing(listing.id).then((ok) => {
-                    if (ok) {
-                      setDetail(null)
-                      void loadWorkflows(false)
-                    }
-                  })
-                }}
-              >
-                {ts('chat.marketplace.hide')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={loading}
-                onClick={() => {
-                  void reportWorkflowCatalogListing({ listingId: listing.id }).then((ok) => {
-                    if (ok) void loadWorkflows(false)
-                  })
-                }}
-              >
-                {ts('chat.marketplace.report')}
-              </Button>
-            </>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={loading}
+              onClick={() => {
+                void reportWorkflowCatalogListing({ listingId: listing.id }).then((ok) => {
+                  if (ok) void loadWorkflows(false)
+                })
+              }}
+            >
+              {ts('chat.marketplace.report')}
+            </Button>
+          }
+          body={
+            <MarketplaceWorkflowPreview
+              key={listing.id}
+              draft={listing.draft}
+              details={
+                <MarketplaceDetailSections
+                  {...detailSectionLabels}
+                  model={model}
+                  disabled={loading}
+                  busy={busyId === listing.id}
+                />
+              }
+            />
           }
         />
       )
@@ -1580,35 +1668,18 @@ export default function MarketplaceOverlay() {
           void runSkillAction(listing, action)
         }}
         secondaryActions={
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={loading}
-              onClick={() => {
-                void disableSkillCatalogListing(listing.id).then((ok) => {
-                  if (ok) {
-                    setDetail(null)
-                    void loadSkills(false)
-                  }
-                })
-              }}
-            >
-              {ts('chat.marketplace.hide')}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={loading}
-              onClick={() => {
-                void reportSkillCatalogListing({ listingId: listing.id }).then((ok) => {
-                  if (ok) void loadSkills(false)
-                })
-              }}
-            >
-              {ts('chat.marketplace.report')}
-            </Button>
-          </>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={loading}
+            onClick={() => {
+              void reportSkillCatalogListing({ listingId: listing.id }).then((ok) => {
+                if (ok) void loadSkills(false)
+              })
+            }}
+          >
+            {ts('chat.marketplace.report')}
+          </Button>
         }
       />
     )
@@ -1623,21 +1694,27 @@ export default function MarketplaceOverlay() {
       resizing={panelResizing}
       label={ts('chat.marketplace.title')}
     >
-      <div className={styles.main} data-marketplace-overlay="">
-        <header className={styles.header}>
-          <div className={styles.titleBlock}>
-            <h2 className={styles.title}>
-              {labPrepOpen
+      <div className={styles.main} data-marketplace-overlay="" data-prompt-surface="marketplace">
+        <header
+          className={headerStyles.chrome}
+          data-graph-overlay-chrome=""
+        >
+          <GraphOverlayHeaderTitle
+            label={
+              labPrepOpen
                 ? ts('productLab.prep.title')
-                : ts('chat.marketplace.title')}
-            </h2>
-            <div className={styles.subtitle}>
-              {labPrepOpen
-                ? ts('productLab.prep.subtitle')
-                : ts('chat.marketplace.subtitle')}
+                : ts('chat.marketplace.title')
+            }
+          >
+            <div className={styles.titleBlock}>
+              <h2 className={styles.title}>
+                {labPrepOpen
+                  ? ts('productLab.prep.title')
+                  : ts('chat.marketplace.title')}
+              </h2>
             </div>
-          </div>
-          <div className={styles.headerActions}>
+          </GraphOverlayHeaderTitle>
+          <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
             {!labPrepOpen ? (
               <Button
                 variant="ghost"
@@ -1674,9 +1751,35 @@ export default function MarketplaceOverlay() {
         {labPrepOpen ? (
           <LabCapabilityPrepPage />
         ) : (
-          <>
-        {!detail ? (
-          <>
+          <div className={styles.shell}>
+            <MarketplaceKindRail
+              tabs={tabs}
+              activeId={assetsTabActive ? 'assets' : tab}
+              installedCountByTab={installedCountByTab}
+              showInstalledCounts={viewMode === 'installed' && !assetsTabActive}
+              onSelectTab={(nextTab) => {
+                setDetail(null)
+                setAssetsTabActive(false)
+                setPackImportOpen(false)
+                setPackImportError(null)
+                setError(null)
+                setTab(nextTab)
+              }}
+              onSelectAssets={() => {
+                setDetail(null)
+                setAssetsTabActive(true)
+                setPackImportOpen(false)
+                setPackImportError(null)
+                try {
+                  sessionStorage.setItem(TAB_STORAGE_KEY, 'assets')
+                } catch {
+                  /* ignore */
+                }
+              }}
+            />
+            <div className={styles.pane}>
+        {!detail && !assetsTabActive ? (
+          <div className={styles.toolbar}>
             <div className={styles.viewToggle} role="tablist" aria-label={ts('chat.marketplace.viewMode')}>
               <button
                 type="button"
@@ -1700,8 +1803,9 @@ export default function MarketplaceOverlay() {
             </div>
             {viewMode === 'catalog' && gitUrlEnabled ? (
               <div className={styles.gitUrlBar}>
-                <input
-                  className={styles.gitUrlInput}
+                <TextInput
+                  fieldClassName={styles.barField}
+                  size="sm"
                   type="url"
                   value={gitUrl}
                   disabled={gitInstalling || loading}
@@ -1727,74 +1831,43 @@ export default function MarketplaceOverlay() {
                     ? ts('chat.marketplace.gitUrlInstalling')
                     : ts('chat.marketplace.gitUrlInstall')}
                 </Button>
-              </div>
-            ) : null}
-            {viewMode === 'catalog' && packImportEnabled ? (
-              <div className={styles.importPackBar}>
-                <textarea
-                  className={styles.importPackInput}
-                  value={packJson}
-                  onChange={(e) => setPackJson(e.target.value)}
-                  placeholder={ts('chat.marketplace.importPackPlaceholder')}
-                  aria-label={ts('chat.marketplace.importPackPlaceholder')}
-                  disabled={packImporting || loading}
-                  rows={3}
-                />
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={packImporting || loading || !packJson.trim()}
-                  onClick={() => {
-                    void runPackImport()
-                  }}
-                >
-                  {packImporting
-                    ? ts('chat.marketplace.importPackInstalling')
-                    : ts('chat.marketplace.importPackInstall')}
-                </Button>
-              </div>
-            ) : null}
-            <div className={styles.tabs} role="tablist" aria-label={ts('chat.marketplace.title')}>
-              {tabs.map((entry) => {
-                const count = installedCountByTab[entry.id]
-                const showCount = viewMode === 'installed' && count > 0
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === entry.id}
-                    className={`${styles.tab} ${tab === entry.id ? styles.tabActive : ''}`}
-                    onClick={() => setTab(entry.id)}
+                {packImportEnabled ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={styles.packImportBtn}
+                    aria-label={ts('chat.marketplace.importPackOpen')}
+                    title={ts('chat.marketplace.importPackOpen')}
+                    disabled={packImporting || loading}
+                    onClick={() => {
+                      setPackImportError(null)
+                      setPackImportOpen(true)
+                    }}
                   >
-                    {ts(`chat.marketplace.${entry.labelKey}`)}
-                    {showCount ? ` (${count})` : ''}
-                  </button>
-                )
-              })}
-            </div>
-          </>
+                    <ClipboardPaste size={16} aria-hidden />
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         ) : null}
         <div className={styles.body}>
-          {detail ? (
+          {assetsTabActive ? (
+            <AssetsMarketplacePanel />
+          ) : detail ? (
             renderDetail()
           ) : viewMode === 'installed' ? (
             <>
-              <p className={styles.help}>{ts('chat.marketplace.installedIntro')}</p>
               {loading && installedEntries.length === 0 ? (
                 <div className={styles.loadingState} role="status" aria-live="polite">
-                  <Loader2 size={18} strokeWidth={2} className={styles.loadingSpin} aria-hidden />
+                  <Loader2 size={20} strokeWidth={1.75} className={styles.loadingSpin} aria-hidden />
                   <div className={styles.loadingCopy}>
                     <p className={styles.loadingTitle}>{ts('chat.marketplace.loadingTitle')}</p>
-                    <p className={styles.loadingHint}>{ts('chat.marketplace.loadingHint')}</p>
                   </div>
                 </div>
               ) : null}
               {installedEntries.length === 0 && !loading ? (
-                <p className={styles.empty}>
-                  {ts('chat.marketplace.installedEmpty')}{' '}
-                  {ts('chat.marketplace.composeEmptyLibrary')}
-                </p>
+                <p className={styles.empty}>{ts('chat.marketplace.installedEmpty')}</p>
               ) : null}
               {installedEntries.length > 0 && installedForTab.length === 0 && !loading ? (
                 <p className={styles.empty}>{ts('chat.marketplace.installedEmptyKind')}</p>
@@ -1893,10 +1966,9 @@ export default function MarketplaceOverlay() {
               ) : null}
               {loading && !activeView ? (
                 <div className={styles.loadingState} role="status" aria-live="polite">
-                  <Loader2 size={18} strokeWidth={2} className={styles.loadingSpin} aria-hidden />
+                  <Loader2 size={20} strokeWidth={1.75} className={styles.loadingSpin} aria-hidden />
                   <div className={styles.loadingCopy}>
                     <p className={styles.loadingTitle}>{ts('chat.marketplace.loadingTitle')}</p>
-                    <p className={styles.loadingHint}>{ts('chat.marketplace.loadingHint')}</p>
                   </div>
                 </div>
               ) : null}
@@ -1971,25 +2043,53 @@ export default function MarketplaceOverlay() {
               ) : null}
               {tab === 'agents' ? (
                 <>
-                  {agentListings.length === 0 && !loading ? (
+                  <TextInput
+                    label={ts('chat.marketplace.agentsFilterPlaceholder')}
+                    value={agentFilterQuery}
+                    onChange={(event) => setAgentFilterQuery(event.target.value)}
+                    placeholder={ts('chat.marketplace.agentsFilterPlaceholder')}
+                  />
+                  {filteredAgentListings.length === 0 && !loading ? (
                     <p className={styles.empty}>{ts('chat.marketplace.empty')}</p>
                   ) : null}
-                  {agentCurated.length > 0 ? (
-                    <>
-                      <h3 className={styles.sectionTitle}>
-                        {ts('chat.marketplace.curatedSection')}
-                      </h3>
-                      {renderAgentGrid(agentCurated)}
-                    </>
-                  ) : null}
-                  {agentCommunity.length > 0 ? (
-                    <>
-                      <h3 className={styles.sectionTitle}>
-                        {ts('chat.marketplace.communitySection')}
-                      </h3>
-                      {renderAgentGrid(agentCommunity)}
-                    </>
-                  ) : null}
+                  {agentDepartmentGroups.map((group) => {
+                    const isSpecialist = group.department === 'specialist_pool'
+                    if (isSpecialist && !specialistPoolExpanded && !agentFilterQuery.trim()) {
+                      return (
+                        <div key={group.department}>
+                          <h3 className={styles.sectionTitle}>
+                            {agentDepartmentLabel(group.department)}
+                          </h3>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setSpecialistPoolExpanded(true)}
+                          >
+                            {ts('chat.marketplace.agentDeptCollapse')} ({group.listings.length})
+                          </Button>
+                        </div>
+                      )
+                    }
+                    return (
+                      <div key={group.department}>
+                        <div className={styles.sectionTitleRow}>
+                          <h3 className={styles.sectionTitle}>
+                            {agentDepartmentLabel(group.department)}
+                          </h3>
+                          {isSpecialist && specialistPoolExpanded && !agentFilterQuery.trim() ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setSpecialistPoolExpanded(false)}
+                            >
+                              {ts('chat.marketplace.agentDeptExpand')}
+                            </Button>
+                          ) : null}
+                        </div>
+                        {renderAgentGrid(group.listings)}
+                      </div>
+                    )
+                  })}
                 </>
               ) : null}
               {tab === 'workflows' ? (
@@ -2041,17 +2141,36 @@ export default function MarketplaceOverlay() {
             </>
           )}
         </div>
-        {!detail && viewMode === 'installed' ? (
+        {!detail && !assetsTabActive && viewMode === 'installed' ? (
           <MarketplaceComposeDock
             value={composePrompt}
             disabled={composeBusy}
             matching={composeMatching}
             onChange={setComposePrompt}
             onSubmit={beginComposeConsent}
+            onStop={cancelComposeMatching}
           />
         ) : null}
-          </>
+            </div>
+          </div>
         )}
+        <MarketplacePackImportDialog
+          open={packImportOpen}
+          value={packJson}
+          importing={packImporting}
+          error={packImportError}
+          onChange={(value) => {
+            setPackJson(value)
+            if (packImportError) setPackImportError(null)
+          }}
+          onImport={() => {
+            void runPackImport()
+          }}
+          onClose={() => {
+            if (packImporting) return
+            setPackImportOpen(false)
+          }}
+        />
       </div>
     </GraphOverlayFrame>
   )

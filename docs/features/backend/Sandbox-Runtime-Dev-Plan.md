@@ -1,8 +1,8 @@
 # Sandbox：命令执行环境开发计划
 
-**状态**：Draft（2026-10-20）。SB-0、SB-1、SB-2 已落地。仍是软沙箱：`softOnly: true`，没有操作系统级隔离。  
+**状态**：Draft（修订 2026-11-30）。SB-0、SB-1、SB-2、SB-3 已落地。仍是软沙箱：`softOnly: true`，没有操作系统级隔离。  
 **范围**：本地命令在 Policy 允许之后如何被限制、超时和清理。不在本计划里决定「哪个命令需要批准」，那是 ToolPolicy。  
-**总计划**：[`Backend-Dev-Plan.md`](Backend-Dev-Plan.md) 把 SB-1 排在 Phase 3。Phase 1 只依赖超时和路径保护。SB-1、SB-2 已按该切片提前落地，操作系统隔离仍留在 Phase 4。  
+**总计划**：[`Backend-Dev-Plan.md`](Backend-Dev-Plan.md) 把 SB-1 排在 Phase 3。Phase 1 只依赖超时和路径保护。SB-1–SB-3 已按该切片提前落地，操作系统隔离仍留在 Phase 4。  
 **锚点**：`services/harness/shell-sandbox.ts`、`services/harness/run-shell.ts`、`.projectos/sandbox.json`。
 
 **对标一句话**：读代码可以自动做；跑命令必须在有超时、有输出上限、有进程清理的入口里做。操作系统级隔离晚于「验证失败能修一次」。
@@ -17,14 +17,15 @@
 | 保护路径 | `.git/config`、`.git/hooks`、`.projectos/permissions.json`、`.projectos/sandbox.json` 等被 deny |
 | 未知二进制 | ask，不静默执行 |
 | 已知构建工具 | `npm`、`node`、`tsc`、`eslint` 等在名单内才可能 soft-run |
+| Node 运行时软守卫 | 名单内的 Node 族命令通过 `NODE_OPTIONS --require` 注入进程内 preload：`networkAccess:false` 时拦截 socket/fetch/dns；写路径限制在工作区、可选 temp、以及 `additionalWritableRoots`。仍是软沙箱，`softOnly` 必须保留 |
 | 超时 | 使用命令上的 `timeoutMs`，先 SIGTERM，1 秒后 SIGKILL |
 | 输出 | 合计 64KB，超出截断 |
-| 环境 | `buildSandboxedEnv` 收紧环境变量 |
+| 环境 | `buildSandboxedEnv` 收紧环境变量并设置 `PROJECTOS_SANDBOX_WRITE_ROOTS` |
 | 诚实标记 | `softOnly: true`。没有 Seatbelt、Landlock、容器、CPU 或内存限额 |
 
 验证命令在命令集已被批准时，把 sandbox 的 ask 和 Policy 的 ask 视为已解决。deny 仍然阻止。
 
-这足够挡住明显的网络和外泄路径。它挡不住名单内的 `node` 自己去访问网络、写保护路径之外的家目录，或一次起很多进程。
+SB-3 关掉了文档原先点名的常见漏洞：名单内 `node` 自己开网络、写保护路径之外的家目录。它仍挡不住一次起很多进程（并发上限另管），也挡不住决心绕过 preload 的进程——那是 OS 隔离的事。
 
 ## 1. 风险分层（保持今天的产品默认）
 
@@ -69,6 +70,18 @@
 
 **验收**：一条被允许的命令若改了 `.projectos/permissions.json`，结果 `ok: false`，文件变化可见。
 
+### SB-3 — 名单内 Node 的网络与写入收紧（仍是软沙箱）
+
+**目标**：关掉「名单内 `node` 仍可自由联网或写工作区外路径」的已知洞，不引入 OS 隔离。
+
+- [x] Node 族 soft-run（`node`/`npm`/`npx`/`tsc`/`eslint`/… 以及 `process.execPath`）注入进程内 preload（`NODE_OPTIONS --require`）。
+- [x] `networkAccess: false` 时拦截 `net`/`tls`/`http`/`https`/`dns`/`fetch`/`WebSocket`。
+- [x] 写路径限制在工作区、可选 temp（`allowTempWrites`）、以及 `additionalWritableRoots`；读不受影响。
+- [x] 分类结果继续带 `softOnly: true`，并增加 `node_soft_guard:…` 原因，UI 不得把它显示成已沙箱隔离。
+- [x] 单测覆盖：联网被拦、工作区外写入失败、工作区内写入成功、`networkAccess: true` 时不拦网络。
+
+**验收**：`shell-sandbox.test.ts` 的 SB-3 用例通过。不做 Seatbelt/Landlock/容器。
+
 ### 明确不做
 
 | 项 | 何时再看 |
@@ -95,3 +108,4 @@ SB-0 只改文档和测试锁。SB-1 依赖 Tools T-0 的结果信封来表达�
 |------|------|
 | 2026-10-20 | 初稿。把 H3.B 软沙箱标成地板，并把进程清理和保护路径监视收成 SB-1、SB-2。 |
 | 2026-10-20 | 落地 SB-0 到 SB-2：并发上限 4、进程组清理、保护路径变化记为失败且不自动还原。 |
+| 2026-11-30 | 落地 SB-3：名单内 Node 的进程内网络/写路径软守卫；仍 `softOnly: true`。 |

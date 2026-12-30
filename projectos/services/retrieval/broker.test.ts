@@ -8,6 +8,7 @@ import type { LoadedProjectOSWorkspace } from "../../persistence/workspace-store
 import { appendRetrievalChangeFeed, indexedChunkIds } from "./code-index.js";
 import {
   renderRetrievalFence,
+  applyCodeGraphContextToRetrievalSummary,
   retrieve,
   retrieveForUtterance,
   writePathsIgnoringSnapshot,
@@ -125,6 +126,8 @@ describe("retrieval broker", () => {
     expect(writePathsIgnoringSnapshot(writePaths, outcome.snapshot)).toEqual(writePaths);
     expect(JSON.stringify(outcome.summary)).not.toContain("InvoiceTotal");
     expect(outcome.fence).toContain("not write authorization");
+    expect(outcome.fence).toMatch(/\[1\] src\/billing\.ts@sha256:[a-f0-9]{8}/u);
+    expect(outcome.fence).toContain("(current_code)");
   });
 
   it("omits secret-bearing files without copying the secret into the snapshot", () => {
@@ -364,5 +367,14 @@ describe("retrieval broker", () => {
     );
     expect(denied.snapshot.searched).toBe(false);
     expect(denied.snapshot.hits).toEqual([]);
+  });
+
+  it("records graph-context truncation on the retrieval summary", () => {
+    const loaded = workspace();
+    const outcome = retrieveForUtterance(loaded, "InvoiceTotal", "ask");
+    expect(outcome.summary.codeGraph?.truncated).toBe(false);
+    const marked = applyCodeGraphContextToRetrievalSummary(outcome.summary, { truncated: true });
+    expect(marked.codeGraph?.truncated).toBe(true);
+    expect(marked.codeGraph?.backend).toBe(outcome.summary.codeGraph?.backend);
   });
 });

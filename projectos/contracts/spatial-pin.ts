@@ -24,7 +24,14 @@ export const SpatialPinStatusSchema = z.enum([
   "orphaned",
 ]);
 
-export const SpatialPinModeSchema = z.enum(["ask", "change", "plan", "debug"]);
+/** Capture/composer modes. Prefer change|deeptalk|debug; ask/plan kept for hydrate. */
+export const SpatialPinModeSchema = z.enum([
+  "ask",
+  "change",
+  "plan",
+  "debug",
+  "deeptalk",
+]);
 
 /** Primary path is screen/workspace; chrome/browser are optional DOM enhancers. */
 export const SpatialPinSurfaceSchema = z.enum([
@@ -349,6 +356,10 @@ export const PinComposerHubSchema = z
     skillIds: z.array(z.string().min(1)).max(40).default([]),
     /** MCP servers selected from the project library for this compose. */
     mcpServerIds: z.array(z.string().min(1)).max(40).default([]),
+    /** Curated asset packs (kits) equipped for this compose. */
+    assetPackIds: z.array(z.string().min(1)).max(20).default([]),
+    /** Specific asset item refs pinned for this compose. */
+    assetItemRefs: z.array(z.string().min(1)).max(40).default([]),
     references: z.array(PinComposerHubReferenceSchema).max(40).default([]),
     /** Organize Links / Repo references into named folders. */
     referenceFolders: z
@@ -771,6 +782,8 @@ export function emptyPinComposerHub(): PinComposerHub {
     scopes: [],
     skillIds: [],
     mcpServerIds: [],
+    assetPackIds: [],
+    assetItemRefs: [],
     references: [],
     referenceFolders: [],
     subagents: [],
@@ -942,6 +955,12 @@ export function formatPinComposerHubLines(hub: PinComposerHub): string[] {
   }
   if ((normalized.mcpServerIds ?? []).length > 0) {
     lines.push(`hub.mcp=${normalized.mcpServerIds.join(", ")}`);
+  }
+  if ((normalized.assetPackIds ?? []).length > 0) {
+    lines.push(`hub.assetPacks=${normalized.assetPackIds.join(", ")}`);
+  }
+  if ((normalized.assetItemRefs ?? []).length > 0) {
+    lines.push(`hub.assets=${normalized.assetItemRefs.join(", ")}`);
   }
   if (hub.references.length > 0) {
     lines.push(

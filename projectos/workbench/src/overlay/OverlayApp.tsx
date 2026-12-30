@@ -40,6 +40,7 @@ import { createOverlayComposerRepoOpsHost } from '../components/SpatialComposeHu
 import { syncComposeSubagentsToPool } from '../components/AgentFlow/AgentPool/syncComposeSubagents'
 import ComposerModeSwitch from '../components/ChatPanel/composer/ComposerModeSwitch'
 import ComposerModelThinkingMenu from '../components/ChatPanel/composer/ComposerModelThinkingMenu'
+import { handleComposerReactKeyDown } from '../components/ChatPanel/composer/composerKeyboard'
 import { useComposePromptVoice } from '../components/ChatPanel/composer/useComposePromptVoice'
 import {
   VoiceInputDock,
@@ -48,6 +49,12 @@ import {
 import type { ProjectGraph } from '@contracts/index'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { pinComposerModeFields } from './composerModeFields'
+import {
+  classifySpatialPinSubmitResult,
+  createOverlaySpatialPinTransport,
+  isSpatialPinPromptEmpty,
+  submitSpatialArrowPrompt,
+} from '../state/spatialPinSubmit'
 import type { RepoDesignSystemSnapshot } from '@contracts/repo-design-system'
 import {
   MAX_STENCILS_PER_REGION,
@@ -56,6 +63,8 @@ import {
   type StencilGenerationScope,
 } from '@contracts/ui-stencil'
 import type { ExportCapabilityPackResult } from '@contracts/index'
+import LabDesktopPanel from '../components/ProductLab/LabDesktopPanel'
+import MainPromptHost from '../components/MainPrompt/MainPromptHost'
 import StencilLibrary from '../components/SpatialCaptures/stencils/StencilLibrary'
 import StencilComposeExtras from '../components/SpatialCaptures/stencils/StencilComposeExtras'
 import StencilLiveStub from '../components/SpatialCaptures/stencils/StencilLiveStub'
@@ -80,13 +89,15 @@ import {
   REGION_DRAG_THRESHOLD_PX,
   resizedPlacementFree,
   resizedRectFromHandle,
-  RESIZE_HANDLES,
+  resizeHandleCursor,
   resizeHandleScreenPoint,
   STENCIL_DRAG_THRESHOLD_PX,
   type ResizeHandle,
 } from '../components/SpatialCaptures/stencils/regionDrag'
 import stencilPlacementStyles from '../components/SpatialCaptures/SpatialCaptureOverlay.module.css'
 import type { SpatialCapturePlacement } from '@contracts/spatial-capture-session'
+import SpatialResizeHandles from '../components/SpatialCaptures/stencils/SpatialResizeHandles'
+import { useResizeCursor } from '../hooks/resizeCursor'
 import ComposeArrowPath from './ComposeArrowPath'
 import OverlaySavePlacementDialog from './OverlaySavePlacementDialog'
 import { routeComposeArrowCurve } from './composeArrowCurve'
@@ -106,6 +117,7 @@ import {
   composeAttachScreenPoint,
   estimateComposePanelHeight,
   layoutComposeForArrow,
+  layoutComposeNearTarget,
   type ComposeLayoutResult,
 } from './composeLayout'
 import { resolveArrowEdgeConnection } from './composeConnection'
@@ -179,6 +191,7 @@ type PointerMode =
       kind: 'region-resize'
       regionId: string
       handle: ResizeHandle
+      grabOffset?: { x: number; y: number }
       originRect: ScreenRect
     }
   | {
@@ -187,6 +200,7 @@ type PointerMode =
       placementId: string
       arrowId?: string
       handle: ResizeHandle
+      grabOffset?: { x: number; y: number }
       originLocal: ScreenRect
       originCaptureRect: ScreenRect
     }
@@ -218,12 +232,19 @@ export function OverlayApp() {
   const [activeArrowId, setActiveArrowId] = useState<string | null>(null)
   const [draftRect, setDraftRect] = useState<ScreenRect | null>(null)
   const [pointer, setPointer] = useState<PointerMode>({ kind: 'idle' })
+  useResizeCursor(
+    pointer.kind === 'region-resize' || pointer.kind === 'placement-resize'
+      ? resizeHandleCursor(pointer.handle)
+      : null,
+  )
   const [workforceAgents, setWorkforceAgents] = useState<AgentDefinition[]>([])
   const [agentsLoading, setAgentsLoading] = useState(false)
   const [agentsLoaded, setAgentsLoaded] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [libraryRevealed, setLibraryRevealed] = useState(false)
   const [libraryCollapseToken, setLibraryCollapseToken] = useState(0)
+  /** Overlay shell showing Lab rail without Spatial Pin capture chrome. */
+  const [labRailOnly, setLabRailOnly] = useState(false)
   const [placeDrag, setPlaceDrag] = useState<{
     stencilId: string
     clientX: number
@@ -485,6 +506,7 @@ export function OverlayApp() {
     if (!bridge?.spatialPin) return
 
     const beginDisp = bridge.spatialPin.onBeginCapture((payload) => {
+      setLabRailOnly(false)
       setDisplayBounds(payload.displayBounds)
       displayBoundsRef.current = payload.displayBounds
       setRegions([])
@@ -520,6 +542,40 @@ export function OverlayApp() {
     const hideDisp = bridge.spatialPin.onRequestHide?.(() => {
       void solidifyThenHideRef.current()
     })
+    const railDisp = bridge.labDesktop?.onRailPresent?.((payload) => {
+      if (payload.active) {
+        if (payload.captureActive) {
+          // Real Spatial Pin session + Lab rail coexist — keep capture chrome.
+          setLabRailOnly(false)
+          return
+        }
+        // Lab-rail-only (or stale soft-hide chrome). Never keep Exit/dim when
+        // main says capture is not active — old guard used displayBounds and
+        // left a stuck screenshot UI after presentRail raised opacity.
+        setLabRailOnly(true)
+        setDisplayBounds(null)
+        displayBoundsRef.current = null
+        setRegions([])
+        setDraftRect(null)
+        setPointer({ kind: 'idle' })
+        setLibraryOpen(false)
+        setLibraryRevealed(false)
+        setSavePromptOpen(false)
+      } else {
+        setLabRailOnly(false)
+      }
+    })
+    const captureEndedDisp = bridge.labDesktop?.onCaptureEnded?.(() => {
+      setLabRailOnly(true)
+      setDisplayBounds(null)
+      displayBoundsRef.current = null
+      setRegions([])
+      setDraftRect(null)
+      setPointer({ kind: 'idle' })
+      setLibraryOpen(false)
+      setLibraryRevealed(false)
+      setSavePromptOpen(false)
+    })
     void refreshContext()
     // Re-request beginCapture in case main emitted before this listener attached.
     bridge.spatialPin.notifyOverlayMounted?.()
@@ -527,6 +583,8 @@ export function OverlayApp() {
       beginDisp.dispose()
       locDisp.dispose()
       hideDisp?.dispose()
+      railDisp?.dispose()
+      captureEndedDisp?.dispose()
     }
   }, [])
 
@@ -757,6 +815,32 @@ export function OverlayApp() {
           description: skill.description,
         }))
       },
+      listAssetPacks: async () => {
+        if (projectId && window.projectOS) {
+          try {
+            const packs = (await window.projectOS.invoke(
+              'listAssetPacks',
+              projectId,
+            )) as Array<{
+              id: string
+              name: string
+              nameZh?: string
+              description?: string
+              descriptionZh?: string
+            }>
+            if (Array.isArray(packs) && packs.length > 0) {
+              return packs.map((pack) => ({
+                id: pack.id,
+                name: pack.nameZh || pack.name,
+                description: pack.descriptionZh || pack.description,
+              }))
+            }
+          } catch {
+            // Fall back to empty if IPC method unavailable
+          }
+        }
+        return []
+      },
       listDirectories: async (relativePath) => {
         if (!projectId || !window.projectOS) return []
         const entries = (await window.projectOS.invoke(
@@ -876,7 +960,12 @@ export function OverlayApp() {
           'checkoutWorkspaceBranch',
           projectId,
           branch,
-        )) as { ok: boolean; message: string; branch?: string | null }
+        )) as {
+          ok: boolean
+          message: string
+          branch?: string | null
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       createBranch: async (input) => {
         if (!projectId || !window.projectOS) {
@@ -891,7 +980,12 @@ export function OverlayApp() {
             checkout: input.checkout !== false,
             push: false,
           },
-        )) as { ok: boolean; message: string; branch?: string | null }
+        )) as {
+          ok: boolean
+          message: string
+          branch?: string | null
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       pushBranch: async (branch) => {
         if (!projectId || !window.projectOS) {
@@ -901,7 +995,12 @@ export function OverlayApp() {
           'pushWorkspaceBranch',
           projectId,
           branch,
-        )) as { ok: boolean; message: string; branch?: string | null }
+        )) as {
+          ok: boolean
+          message: string
+          branch?: string | null
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       pullBranch: async (branch) => {
         if (!projectId || !window.projectOS) {
@@ -911,7 +1010,12 @@ export function OverlayApp() {
           'pullWorkspaceBranch',
           projectId,
           branch,
-        )) as { ok: boolean; message: string; branch?: string | null }
+        )) as {
+          ok: boolean
+          message: string
+          branch?: string | null
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       fetchGit: async () => {
         if (!projectId || !window.projectOS) {
@@ -920,7 +1024,11 @@ export function OverlayApp() {
         return (await window.projectOS.invoke(
           'fetchWorkspaceGit',
           projectId,
-        )) as { ok: boolean; message: string }
+        )) as {
+          ok: boolean
+          message: string
+          code?: 'WORKING_TREE_DIRTY' | 'MERGE_CONFLICT'
+        }
       },
       listPullRequests: async () => {
         if (!projectId || !window.projectOS) {
@@ -1330,27 +1438,28 @@ export function OverlayApp() {
       region: baseRegion,
       arrowId,
     })
-    const localCenter = {
-      x:
-        (placement.rect.x + placement.rect.width / 2) /
-        Math.max(1, baseRegion.captureRect.width),
-      y:
-        (placement.rect.y + placement.rect.height / 2) /
-        Math.max(1, baseRegion.captureRect.height),
+    const stencilStage = {
+      x: baseRegion.captureRect.x + placement.rect.x,
+      y: baseRegion.captureRect.y + placement.rect.y,
+      width: placement.rect.width,
+      height: placement.rect.height,
     }
-    const head = {
-      x: Math.min(0.98, Math.max(0.02, localCenter.x)),
-      y: Math.min(0.98, Math.max(0.02, localCenter.y)),
-    }
-    const tail = { x: head.x + 0.35, y: head.y }
-    const layout = layoutComposeForArrow({
-      region: baseRegion.captureRect,
-      headScreen: relativeToClient(baseRegion.captureRect, head),
-      preferredTailScreen: relativeToClient(baseRegion.captureRect, tail),
+    const layout = layoutComposeNearTarget({
+      target: stencilStage,
       panelWidth: 360,
       panelHeight: estimateComposePanelHeight(false),
       viewport: { width: window.innerWidth, height: window.innerHeight },
     })
+    const head = clientToRelative(
+      baseRegion.captureRect,
+      stencilStage.x + stencilStage.width / 2,
+      stencilStage.y + stencilStage.height / 2,
+    )
+    const tail = clientToRelative(
+      baseRegion.captureRect,
+      layout.attachScreen.x,
+      layout.attachScreen.y,
+    )
     const draftArrow: OverlayArrow = {
       id: arrowId,
       index,
@@ -1445,11 +1554,13 @@ export function OverlayApp() {
   }
 
   function beginRegionResize(
-    event: React.PointerEvent,
+    event: React.PointerEvent<HTMLElement>,
     region: OverlayRegion,
     handle: ResizeHandle,
   ) {
     event.preventDefault()
+    const start = { x: event.clientX, y: event.clientY }
+    const anchor = resizeHandleScreenPoint(region.captureRect, handle)
     event.stopPropagation()
     setFocusedRegionIds([region.id])
     setPointer({
@@ -1457,13 +1568,14 @@ export function OverlayApp() {
       regionId: region.id,
       handle,
       originRect: region.captureRect,
+      grabOffset: { x: anchor.x - start.x, y: anchor.y - start.y },
     })
     rootRef.current?.setPointerCapture?.(event.pointerId)
-    setStatus('Drag corner to resize region')
+    setStatus('Drag edge or corner to resize region')
   }
 
   function beginPlacementResize(
-    event: React.PointerEvent,
+    event: React.PointerEvent<HTMLElement>,
     region: OverlayRegion,
     placementId: string,
     handle: ResizeHandle,
@@ -1471,9 +1583,11 @@ export function OverlayApp() {
     const placement = (region.stencils ?? []).find((item) => item.id === placementId)
     if (!placement) return
     event.preventDefault()
+    const start = { x: event.clientX, y: event.clientY }
     event.stopPropagation()
     setFocusedRegionIds([region.id])
     if (placement.arrowId) setActiveArrowId(placement.arrowId)
+    const anchor = resizeHandleScreenPoint(stageRectForPlacement(region, placement), handle)
     setPointer({
       kind: 'placement-resize',
       regionId: region.id,
@@ -1482,9 +1596,10 @@ export function OverlayApp() {
       handle,
       originLocal: placement.rect,
       originCaptureRect: region.captureRect,
+      grabOffset: { x: anchor.x - start.x, y: anchor.y - start.y },
     })
     rootRef.current?.setPointerCapture?.(event.pointerId)
-    setStatus('Drag corner to resize stencil')
+    setStatus('Drag edge or corner to resize stencil')
   }
 
   function beginPlaceDrag(
@@ -1976,8 +2091,8 @@ export function OverlayApp() {
       const nextRect = resizedRectFromHandle(
         pointer.originRect,
         pointer.handle,
-        event.clientX,
-        event.clientY,
+        event.clientX + (pointer.grabOffset?.x ?? 0),
+        event.clientY + (pointer.grabOffset?.y ?? 0),
         undefined,
         { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight },
       )
@@ -2001,8 +2116,8 @@ export function OverlayApp() {
         pointer.originLocal,
         pointer.originCaptureRect,
         pointer.handle,
-        event.clientX,
-        event.clientY,
+        event.clientX + (pointer.grabOffset?.x ?? 0),
+        event.clientY + (pointer.grabOffset?.y ?? 0),
         { width: window.innerWidth, height: window.innerHeight },
       )
       updateRegion(pointer.regionId, (r) => {
@@ -2218,9 +2333,9 @@ export function OverlayApp() {
   async function onSubmitArrow(regionId: string, arrowId: string) {
     const region = regionsRef.current.find((r) => r.id === regionId)
     const arrow = region?.arrows.find((a) => a.id === arrowId)
-    if (!region || !arrow || !window.projectOS) return
-    const trimmed = arrow.prompt.trim()
-    if (!trimmed) {
+    const bridge = window.projectOS
+    if (!region || !arrow || !bridge) return
+    if (isSpatialPinPromptEmpty(arrow.prompt)) {
       setStatus('Prompt is required for this arrow')
       return
     }
@@ -2260,12 +2375,6 @@ export function OverlayApp() {
           region.snapshotAssetPath ??
           snapshotByRegionRef.current.get(regionId),
       }
-      await upsertArrowPin(withSnapshot, { ...arrow, prompt: trimmed })
-      const pin = (await window.projectOS.invoke(
-        'getSpatialPin',
-        pid,
-        arrow.pinId,
-      )) as SpatialPin | null
       const stencilBrief =
         stencilBriefByArrow[arrow.id]?.trim() ||
         combinedBriefForArrow(region, arrow.id)
@@ -2276,34 +2385,28 @@ export function OverlayApp() {
           candidates.find((item) => item.projectId === pid)?.displayName ??
           pid,
       })
-      if (pin) {
-        await window.projectOS.invoke('upsertSpatialPin', pid, {
-          ...pin,
-          composer: {
-            ...pin.composer,
-            ...pinComposerModeFields(region),
-            prompt: trimmed,
-            ...(stencilBrief ? { stencilBrief, generationScope } : {}),
-            hub,
-          },
-        })
+      const outcome = await submitSpatialArrowPrompt({
+        projectId: pid,
+        pinId: arrow.pinId,
+        prompt: arrow.prompt,
+        composerFields: region,
+        hub,
+        stencilBrief,
+        generationScope,
+        persistArrowPin: (trimmedPrompt) =>
+          upsertArrowPin(withSnapshot, { ...arrow, prompt: trimmedPrompt }),
+        transport: createOverlaySpatialPinTransport(bridge),
+      })
+      if (!outcome.ok) {
+        setStatus('Prompt is required for this arrow')
+        return
       }
-      const result = (await window.projectOS.invoke(
-        'submitSpatialPin',
-        pid,
-        arrow.pinId,
-      )) as {
-        runId?: string
-        chatSessionId: string
-        planId?: string
-        debugSessionId?: string
-        firstPrinciplesSessionId?: string
-        pin?: SpatialPin
-      }
-      if (result.pin?.links?.composeSubagents) {
+      const trimmed = outcome.prompt
+      const { result } = outcome
+      if (outcome.composeSubagents) {
         setSubagentLinksByArrow((prev) => ({
           ...prev,
-          [arrow.id]: result.pin!.links!.composeSubagents!,
+          [arrow.id]: outcome.composeSubagents!,
         }))
       }
 
@@ -2321,7 +2424,8 @@ export function OverlayApp() {
         ),
       }))
 
-      if (result.firstPrinciplesSessionId) {
+      const kind = classifySpatialPinSubmitResult(result)
+      if (kind === 'first_principles' && result.firstPrinciplesSessionId) {
         setFlowSteps([
           {
             id: 'fp',
@@ -2337,17 +2441,17 @@ export function OverlayApp() {
           firstPrinciplesSessionId: result.firstPrinciplesSessionId,
         })
         void window.projectOS?.spatialPin?.hideOverlay?.()
-      } else if (result.runId) {
+      } else if (kind === 'agent_run' && result.runId) {
         setActiveRunId(result.runId)
         setFlow('thinking')
         setStatus('Agent running…')
-      } else if (result.planId) {
+      } else if (kind === 'plan' && result.planId) {
         setFlowSteps([
           { id: 'plan', label: 'Plan ready for review', status: 'complete' },
         ])
         setFlow('done')
         setStatus(`Plan · ${result.planId.slice(0, 8)}`)
-      } else if (result.debugSessionId) {
+      } else if (kind === 'debug' && result.debugSessionId) {
         setFlowSteps([
           { id: 'debug', label: 'Debug session started', status: 'complete' },
         ])
@@ -2515,64 +2619,86 @@ export function OverlayApp() {
   return (
     <div
       ref={rootRef}
-      className={`overlay-root${pointer.kind === 'compose-drag' ? ' overlay-root-dragging' : ''}`}
+      className={`overlay-root${pointer.kind === 'compose-drag' ? ' overlay-root-dragging' : ''}${
+        labRailOnly ? ' overlay-root-lab-rail' : ''
+      }`}
+      data-prompt-surface="spatial"
       onPointerDown={(event) => {
-        if (savePromptOpen) return
+        if (labRailOnly || savePromptOpen) return
         onPointerDown(event)
       }}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      onPointerMove={labRailOnly ? undefined : onPointerMove}
+      onPointerUp={labRailOnly ? undefined : onPointerUp}
+      onPointerCancel={labRailOnly ? undefined : onPointerUp}
     >
-      <div className="overlay-dim" />
+      {!labRailOnly ? <div className="overlay-dim" /> : null}
 
-      <button
-        type="button"
-        className="overlay-dismiss"
-        aria-label="Exit Spatial Pin"
-        title="Exit (Esc)"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => void requestExit()}
-      >
-        <X size={14} strokeWidth={2.25} aria-hidden />
-        <span>Exit</span>
-      </button>
+      {!labRailOnly ? (
+        <button
+          type="button"
+          className="overlay-dismiss"
+          aria-label="Exit Spatial Pin"
+          title="Exit (Esc)"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => void requestExit()}
+        >
+          <X size={14} strokeWidth={1.75} aria-hidden />
+          <span>Exit</span>
+        </button>
+      ) : null}
 
-      <button
-        type="button"
-        className={`overlay-stencil-toggle${
-          libraryRevealed || placeDrag ? ' overlay-stencil-toggle-active' : ''
-        }`}
-        aria-label={STENCIL_UI_STRINGS_EN.open}
-        aria-pressed={libraryOpen}
-        title={STENCIL_UI_STRINGS_EN.edgeHint}
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={() => {
-          if (libraryOpen) {
-            exitStencilChrome()
-            return
+      {!labRailOnly ? (
+        <button
+          type="button"
+          className={`overlay-stencil-toggle${
+            libraryRevealed || placeDrag ? ' overlay-stencil-toggle-active' : ''
+          }`}
+          aria-label={STENCIL_UI_STRINGS_EN.open}
+          aria-pressed={libraryOpen}
+          title={STENCIL_UI_STRINGS_EN.edgeHint}
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={() => {
+            if (libraryOpen) {
+              exitStencilChrome()
+              return
+            }
+            setLibraryOpen(true)
+          }}
+        >
+          <LayoutTemplate size={14} strokeWidth={1.75} aria-hidden />
+          <span>{STENCIL_UI_STRINGS_EN.open}</span>
+        </button>
+      ) : null}
+
+      <LabDesktopPanel
+        captureActive={!labRailOnly}
+        stencilRevealed={
+          !labRailOnly && (libraryRevealed || Boolean(placeDrag))
+        }
+        onRevealChange={(revealed) => {
+          if (revealed && !labRailOnly) {
+            // Mutual exclusion with StencilLibrary on the same right edge.
+            collapseLibrary()
           }
-          setLibraryOpen(true)
         }}
-      >
-        <LayoutTemplate size={14} strokeWidth={2} aria-hidden />
-        <span>{STENCIL_UI_STRINGS_EN.open}</span>
-      </button>
-
-      <StencilLibrary
-        open={libraryOpen}
-        collapseToken={libraryCollapseToken}
-        draggingStencilId={placeDrag?.stencilId ?? null}
-        repoDesignSystem={repoDesignSystem}
-        catalog={stencilCatalog}
-        strings={STENCIL_UI_STRINGS_EN}
-        onExportStencil={handleExportStencil}
-        onRevealChange={setLibraryRevealed}
-        onClose={() => {
-          exitStencilChrome()
-        }}
-        onPlaceDragStart={beginPlaceDrag}
       />
+
+      {!labRailOnly ? (
+        <StencilLibrary
+          open={libraryOpen}
+          collapseToken={libraryCollapseToken}
+          draggingStencilId={placeDrag?.stencilId ?? null}
+          repoDesignSystem={repoDesignSystem}
+          catalog={stencilCatalog}
+          strings={STENCIL_UI_STRINGS_EN}
+          onExportStencil={handleExportStencil}
+          onRevealChange={setLibraryRevealed}
+          onClose={() => {
+            exitStencilChrome()
+          }}
+          onPlaceDragStart={beginPlaceDrag}
+        />
+      ) : null}
 
       {placeDrag?.active ? (
         <div
@@ -2666,61 +2792,34 @@ export function OverlayApp() {
         const stencilHandles = (region.stencils ?? []).filter(
           (placement) =>
             focused ||
-            (placement.arrowId != null &&
-              placement.arrowId === activeArrowId) ||
-            (pointer.kind === 'placement-resize' &&
-              pointer.placementId === placement.id),
+            (placement.arrowId != null && placement.arrowId === activeArrowId) ||
+            (pointer.kind === 'placement-resize' && pointer.placementId === placement.id),
         )
-        if (
-          stencilHandles.length === 0 &&
-          !(focused && !region.hideSelectionChrome)
-        ) {
-          return null
-        }
+        const showRegion = !region.hideSelectionChrome &&
+          (focused || (pointer.kind === 'region-resize' && pointer.regionId === region.id))
+        if (stencilHandles.length === 0 && !showRegion) return null
         return (
           <div key={`resize-${region.id}`}>
-            {focused && !region.hideSelectionChrome
-              ? RESIZE_HANDLES.map((handle) => {
-                  const p = resizeHandleScreenPoint(region.captureRect, handle)
-                  return (
-                    <button
-                      key={handle}
-                      type="button"
-                      className="overlay-resize-handle"
-                      data-handle={handle}
-                      style={{ left: p.x, top: p.y }}
-                      aria-label={`Resize region ${handle}`}
-                      onPointerDown={(event) =>
-                        beginRegionResize(event, region, handle)
-                      }
-                    />
-                  )
-                })
-              : null}
-            {stencilHandles.map((placement) => {
-              const box = stageRectForPlacement(region, placement)
-              return RESIZE_HANDLES.map((handle) => {
-                const p = resizeHandleScreenPoint(box, handle)
-                return (
-                  <button
-                    key={`${placement.id}-${handle}`}
-                    type="button"
-                    className="overlay-resize-handle"
-                    data-handle={handle}
-                    style={{ left: p.x, top: p.y }}
-                    aria-label={`Resize stencil ${handle}`}
-                    onPointerDown={(event) =>
-                      beginPlacementResize(event, region, placement.id, handle)
-                    }
-                  />
-                )
-              })
-            })}
+            {showRegion ? (
+              <SpatialResizeHandles
+                rect={region.captureRect}
+                kind="region"
+                preserveAnchors={region.showAnchors}
+                onStart={(event, handle) => beginRegionResize(event, region, handle)}
+              />
+            ) : null}
+            {stencilHandles.map((placement) => (
+              <SpatialResizeHandles
+                key={placement.id}
+                rect={stageRectForPlacement(region, placement)}
+                kind="stencil"
+                onStart={(event, handle) => beginPlacementResize(event, region, placement.id, handle)}
+              />
+            ))}
           </div>
         )
       })}
 
-      {/* Committed arrows — edge midpoints only; curve avoids card/region/stub */}
       <svg className="overlay-arrows-layer" aria-hidden>
         {regions.map((region) =>
           region.arrows.map((arrow) => {
@@ -2893,7 +2992,7 @@ export function OverlayApp() {
                 title="Remove arrow"
                 onClick={() => deleteArrow(region.id, arrow.id)}
               >
-                <X size={14} strokeWidth={2} aria-hidden />
+                <X size={14} strokeWidth={1.75} aria-hidden />
               </button>
             </div>
 
@@ -2940,13 +3039,31 @@ export function OverlayApp() {
                         composeVoice.cancelVoice()
                         return
                       }
-                      if (
-                        (event.metaKey || event.ctrlKey) &&
-                        event.key === 'Enter'
-                      ) {
-                        event.preventDefault()
-                        void onSubmitArrow(region.id, arrow.id)
-                      }
+                      const textarea = event.currentTarget
+                      const promptValue =
+                        region.arrows.find((item) => item.id === arrow.id)?.prompt ?? ''
+                      handleComposerReactKeyDown(event, {
+                        canSend: Boolean(promptValue.trim()),
+                        onSend: () => {
+                          void onSubmitArrow(region.id, arrow.id)
+                        },
+                        getValue: () =>
+                          region.arrows.find((item) => item.id === arrow.id)?.prompt ?? '',
+                        setValue: (next, cursor) => {
+                          updateRegion(region.id, (r) => ({
+                            ...r,
+                            arrows: r.arrows.map((a) =>
+                              a.id === arrow.id ? { ...a, prompt: next } : a,
+                            ),
+                          }))
+                          composeVoice.syncBaseFromExternalText(next)
+                          requestAnimationFrame(() => {
+                            textarea.selectionStart = cursor
+                            textarea.selectionEnd = cursor
+                          })
+                        },
+                        getTextarea: () => textarea,
+                      })
                     }}
                   />
                   {placementsForArrow(region, arrow.id).length > 0 ? (
@@ -3016,29 +3133,22 @@ export function OverlayApp() {
                       onModeChange={(next) => {
                         setActiveArrowId(arrow.id)
                         setFocusedRegionIds([region.id])
-                        if (next === 'anchored') return
                         updateRegion(region.id, {
                           mode: next,
-                          ...(next === 'ask'
-                            ? {}
-                            : {
-                                askSubMode: undefined,
-                                agentDefinitionId:
-                                  next === 'change'
-                                    ? region.agentDefinitionId
-                                    : null,
-                                agentDisplayName:
-                                  next === 'change'
-                                    ? region.agentDisplayName
-                                    : null,
-                              }),
+                          askSubMode:
+                            next === 'deeptalk' ? 'first_principles' : undefined,
+                          agentDefinitionId:
+                            next === 'change' ? region.agentDefinitionId : null,
+                          agentDisplayName:
+                            next === 'change' ? region.agentDisplayName : null,
                         })
                       }}
                       onAskSubModeChange={(subMode: AskSubMode) => {
                         setActiveArrowId(arrow.id)
                         setFocusedRegionIds([region.id])
                         updateRegion(region.id, {
-                          mode: 'ask',
+                          mode:
+                            subMode === 'first_principles' ? 'deeptalk' : 'change',
                           askSubMode: subMode,
                           agentDefinitionId: null,
                           agentDisplayName: null,
@@ -3144,7 +3254,7 @@ export function OverlayApp() {
                       title="Submit (⌘↵)"
                       onClick={() => void onSubmitArrow(region.id, arrow.id)}
                     >
-                      <Send size={14} strokeWidth={2.25} aria-hidden />
+                      <Send size={14} strokeWidth={1.75} aria-hidden />
                     </button>
                   </div>
                 </div>
@@ -3201,6 +3311,7 @@ export function OverlayApp() {
           </div>
         )
       })}
+      <MainPromptHost />
     </div>
   )
 }
@@ -3315,7 +3426,7 @@ function RegionView({
             aria-label="Draw"
             onClick={() => onSetTool(region.tool === 'draw' ? 'arrow' : 'draw')}
           >
-            <Pencil size={12} strokeWidth={2} aria-hidden />
+            <Pencil size={12} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -3324,7 +3435,7 @@ function RegionView({
             aria-label="Clear drawings"
             onClick={onClearDraw}
           >
-            <Eraser size={12} strokeWidth={2} aria-hidden />
+            <Eraser size={12} strokeWidth={1.75} aria-hidden />
           </button>
           <button
             type="button"
@@ -3333,7 +3444,7 @@ function RegionView({
             aria-label="Delete region"
             onClick={onDelete}
           >
-            <Trash2 size={12} strokeWidth={2} aria-hidden />
+            <Trash2 size={12} strokeWidth={1.75} aria-hidden />
           </button>
         </div>
       ) : null}

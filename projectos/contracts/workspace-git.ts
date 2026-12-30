@@ -40,11 +40,22 @@ export const WorkspaceGitBranchListSchema = z
 
 export type WorkspaceGitBranchList = z.infer<typeof WorkspaceGitBranchListSchema>;
 
+/** Stable machine codes for UI recovery — do not parse localized `message`. */
+export const WorkspaceGitMutationCodeSchema = z.enum([
+  "WORKING_TREE_DIRTY",
+  "MERGE_CONFLICT",
+]);
+
+export type WorkspaceGitMutationCode = z.infer<
+  typeof WorkspaceGitMutationCodeSchema
+>;
+
 export const WorkspaceGitMutationResultSchema = z
   .object({
     ok: z.boolean(),
     branch: z.string().min(1).max(240).nullable().optional(),
     message: z.string().max(2_000),
+    code: WorkspaceGitMutationCodeSchema.optional(),
   })
   .strict();
 
@@ -89,7 +100,12 @@ export const WorkspaceGitCommitSchema = z
     parentShas: z.array(z.string().min(7).max(64)).max(16),
     message: z.string().min(1).max(8_000),
     authorName: z.string().min(1).max(240).optional(),
+    /** Author email when available (gravatar / filter); never required. */
+    authorEmail: z.string().min(1).max(320).optional(),
     authoredAt: z.string().min(1).max(64).optional(),
+    /** Optional shortstat from `git log --shortstat` (list) or summed from detail. */
+    additions: z.number().int().nonnegative().optional(),
+    deletions: z.number().int().nonnegative().optional(),
   })
   .strict();
 

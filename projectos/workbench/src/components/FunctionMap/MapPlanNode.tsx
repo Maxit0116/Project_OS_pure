@@ -1,5 +1,5 @@
 import { memo } from 'react'
-import { ListTodo, Minus, Plus } from 'lucide-react'
+import { ListTodo, Plus, X } from 'lucide-react'
 import type { NodeProps } from '@xyflow/react'
 import type { ChecklistItem, PlanMapArtifact } from '@contracts/index'
 import { useI18n } from '../../i18n'
@@ -98,13 +98,13 @@ function MapPlanNode({ data }: NodeProps & { data: Data }) {
               aria-label={ts('mapArtifacts.removeCriterion')}
               onClick={() => removeItem(item.id)}
             >
-              <Minus size={14} strokeWidth={1.75} />
+              <X size={14} strokeWidth={1.75} />
             </button>
           </div>
         ))}
       </div>
       <button type="button" className={`${styles.addBtn} nodrag nopan`} onClick={addItem}>
-        <Plus size={12} strokeWidth={2} aria-hidden />
+        <Plus size={12} strokeWidth={1.75} aria-hidden />
         {ts('mapArtifacts.addPlanStep')}
       </button>
     </MapArtifactChrome>

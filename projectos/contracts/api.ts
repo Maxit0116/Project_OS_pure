@@ -1,5 +1,11 @@
 import type { AgentRun } from "./agent-run.js";
-import type { RunCheckpoint, RunDecision } from "./run-state.js";
+import type {
+  RestoredPendingDecisions,
+  RunCheckpoint,
+  RunDecision,
+  StreamingDeltaEvent,
+} from "./run-state.js";
+import type { DelegateLiveWaitSnapshot } from "./delegate-live-wait.js";
 import type { GlobalContextBundle, NodeContextBundle } from "./local-context.js";
 import type { ExtractRequestIntentRequest, RequestIntent } from "./request-intent.js";
 import type {
@@ -114,6 +120,19 @@ import type {
   ChatSessionIndex,
   ChatSessionRecord,
 } from "./chat-session.js";
+import type {
+  SessionAffinityHygieneJudgeRequest,
+  SessionAffinityHygieneJudgeResponse,
+  SessionAffinityRouteJudgeRequest,
+  SessionAffinityRouteJudgeResponse,
+} from "./session-affinity-llm.js";
+import type {
+  SessionWorkspaceDoc,
+  SessionWorkspaceMutation,
+  SessionWorkspacePlan,
+  SessionWorkspacePlanItem,
+  SessionWorkspacePrefs,
+} from "./session-workspace.js";
 import type { ExecutorOption } from "./executor-selection.js";
 import type { ListSkillsResult, SkillContent } from "./skills.js";
 import type {
@@ -163,10 +182,32 @@ import type {
   ReminderAuthoringTurnRequest,
   ReminderAuthoringTurnResult,
   ReminderComposerMode,
+  ReminderDayMutation,
   ReminderMilestoneCompleteInput,
   ReminderReorderInput,
+  ReminderSourceExcerptRequest,
+  ReminderSourceExcerptResult,
   ReminderTimelineDocument,
 } from "./reminder-graph.js";
+import type {
+  RunChatBoardDigestRequest,
+  RunChatBoardDigestResult,
+  TeamBoardDocument,
+} from "./team-board.js";
+import type {
+  CollaborationAgentTurnRequest,
+  CollaborationAgentTurnResult,
+  CollaborationChatDocument,
+  CollaborationDirectory,
+  ContinueHandoffResult,
+  CreateDecisionInput,
+  CreateIdeaInput,
+  EndWorkInput,
+  ImportMeetingNotesResult,
+  TeamSnapshot,
+  UpdateDecisionInput,
+  UpsertTeamPersonInput,
+} from "./team-cooperation.js";
 import type { LabLaunchProfile, LabStateDocument } from "./product-lab.js";
 import type {
   AnswerFirstPrinciplesRequest,
@@ -193,6 +234,30 @@ import type {
 export interface Disposable {
   dispose(): void;
 }
+
+/** Offline queue auto-settle summary (Loops recover banner / Recover panel). */
+export type LoopOfflineAutoSettleSummary = {
+  settledCount: number;
+  pendingCount: number;
+  failedOrConflictCount: number;
+  items: Array<{
+    kind: "offline_event" | "connector_op";
+    status: "settled" | "pending" | "failed" | "conflict";
+    id: string;
+    loopId: string;
+    instanceId?: string;
+    nodeId?: string;
+    vendorId?: string;
+    capabilityId?: string;
+    eventId?: string;
+    eventType?: string;
+    message?: string;
+    retryable: boolean;
+  }>;
+  silentSuccess: boolean;
+  completedAt: string;
+  trigger: "startup" | "reopen" | "manual";
+};
 
 export interface ProjectOSApi {
   openSampleWorkspace(): Promise<ProjectOSProject>;
@@ -271,6 +336,16 @@ export interface ProjectOSApi {
   checkoutWorkspaceBranch(
     projectId: string,
     branch: string,
+  ): Promise<import("./workspace-git.js").WorkspaceGitMutationResult>;
+  /** Stash dirty worktree after explicit user confirm (GitHub Graph repair). */
+  stashWorkspaceChanges(
+    projectId: string,
+    input?: { message?: string },
+  ): Promise<import("./workspace-git.js").WorkspaceGitMutationResult>;
+  /** Local WIP commit after explicit user confirm (GitHub Graph repair). */
+  commitWorkspaceChanges(
+    projectId: string,
+    input: { message: string },
   ): Promise<import("./workspace-git.js").WorkspaceGitMutationResult>;
   createWorkspaceBranch(
     projectId: string,
@@ -385,6 +460,23 @@ export interface ProjectOSApi {
   importGitHubAuthFromGhCli(): Promise<
     import("./github-auth.js").BeginGitHubOAuthResult
   >;
+  /**
+   * Product account chrome status (Google or GitHub identity).
+   * Distinct from Loop Gmail connector and from GitHub repo capability alone.
+   */
+  getUserAccountStatus(): Promise<import("./user-account.js").UserAccountStatus>;
+  getUserAccountProfile(): Promise<import("./user-account.js").UserAccountProfile | null>;
+  beginGoogleOAuth(): Promise<import("./user-account.js").BeginGoogleOAuthResult>;
+  cancelGoogleOAuth(): Promise<import("./user-account.js").UserAccountStatus>;
+  /**
+   * Mark an already-backed provider as the product account (e.g. after GitHub OAuth).
+   * Google activate requires a stored Google session; GitHub requires connected GitHub auth.
+   */
+  activateUserAccountProvider(
+    provider: import("./user-account.js").UserAccountProvider,
+  ): Promise<import("./user-account.js").UserAccountStatus>;
+  /** Clear product account; GitHub identity also disconnects GitHub capability (MVP). */
+  signOutUserAccount(): Promise<import("./user-account.js").UserAccountStatus>;
   getNodeContext(projectId: string, nodeId: string): Promise<ContextPayload>;
   getFileContext(projectId: string, path: string): Promise<ContextPayload>;
   getGlobalAgentContext(
@@ -405,6 +497,12 @@ export interface ProjectOSApi {
   ): Promise<RequestIntent>;
   prepareIntentExecution(projectId: string, intentId: string): Promise<PromptRefinement>;
   getFileContent(projectId: string, path: string): Promise<string>;
+  getCodeGraphStatus(projectId: string): Promise<import("./code-graph.js").CodeGraphStatus>;
+  getCodeGraphFileFacts(
+    projectId: string,
+    path: string,
+  ): Promise<import("./code-graph.js").CodeGraphFileFacts>;
+  rebuildCodeGraph(projectId: string): Promise<import("./code-graph.js").CodeGraphStatus>;
   getWorkspaceFileDataUrl(projectId: string, path: string): Promise<string>;
   writeFileContent(projectId: string, path: string, content: string): Promise<void>;
   saveFileWithHistory(projectId: string, path: string, content: string): Promise<SaveFileWithHistoryResult>;
@@ -441,6 +539,16 @@ export interface ProjectOSApi {
     projectId: string,
     sessionId: string,
   ): Promise<ChatSessionHead | null>;
+  /** Optional L1 LLM refine for daily tidy + sweep (mode=off → empty judgments). */
+  judgeSessionAffinityHygiene(
+    projectId: string,
+    request: SessionAffinityHygieneJudgeRequest,
+  ): Promise<SessionAffinityHygieneJudgeResponse>;
+  /** Optional L1 LLM refine for smart session route. */
+  judgeSessionAffinityRoute(
+    projectId: string,
+    request: SessionAffinityRouteJudgeRequest,
+  ): Promise<SessionAffinityRouteJudgeResponse>;
   forkChatSession(
     projectId: string,
     parentSessionId: string,
@@ -453,6 +561,34 @@ export interface ProjectOSApi {
   ): Promise<ChatSessionHead | null>;
   deleteChatSession(projectId: string, sessionId: string): Promise<boolean>;
   setLastActiveChatSession(projectId: string, sessionId: string): Promise<void>;
+  getSessionWorkspacePrefs(projectId: string): Promise<SessionWorkspacePrefs>;
+  setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<SessionWorkspacePrefs>,
+  ): Promise<SessionWorkspacePrefs>;
+  listSessionWorkspaceDocs(projectId: string): Promise<SessionWorkspaceDoc[]>;
+  getSessionWorkspaceDoc(projectId: string, graphId: string): Promise<SessionWorkspaceDoc>;
+  mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: SessionWorkspaceMutation,
+  ): Promise<SessionWorkspaceDoc>;
+  mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<SessionWorkspaceDoc>;
+  suggestSessionWorkspaces(projectId: string, graphId: string): Promise<SessionWorkspacePlan>;
+  applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<SessionWorkspaceDoc>;
+  matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<SessionWorkspacePlanItem | null>;
   getCurrentWork(projectId: string): Promise<CurrentWorkState>;
   getProjectDescription(projectId: string): Promise<ProjectDescription>;
   updateProjectDescription(
@@ -468,7 +604,65 @@ export interface ProjectOSApi {
     path: string,
   ): Promise<CodeFileUnderstandingEntry>;
   askAgent(request: AgentAskRequest): Promise<AgentAnswerResult>;
+  /**
+   * Pure Voice / Chat desktop computer-use via DeskDive MCP (observe → act loop).
+   * Cancel with {@link cancelAsk} (shared project model-turn abort).
+   */
+  runDesktopComputerUse(
+    request: import("./desktop-computer-use.js").DesktopComputerUseRequest,
+  ): Promise<import("./desktop-computer-use.js").DesktopComputerUseResult>;
+  /** Latest desktop computer-use progress snapshot for Voice overlay (or idle). */
+  getDesktopComputerUseProgress(
+    projectId: string,
+  ): Promise<import("./desktop-computer-use.js").DesktopComputerUseProgress>;
   listSkills(projectId: string): Promise<ListSkillsResult>;
+  /** Asset Library (docs/features/Asset-Library-Dev-Plan.md) — optional until IPC wiring lands. */
+  listAssetPacks?: (
+    projectId: string,
+  ) => Promise<import("./asset-library.js").AssetPackManifest[]>;
+  searchAssets?: (
+    projectId: string,
+    query: Partial<import("./asset-library.js").AssetSearchQuery>,
+  ) => Promise<import("./asset-library.js").AssetSearchResult>;
+  getAssetItem?: (
+    projectId: string,
+    itemId: string,
+  ) => Promise<import("./asset-library.js").AssetItemDetail | null>;
+  installAsset?: (
+    projectId: string,
+    request: import("./asset-library.js").InstallAssetRequest,
+  ) => Promise<import("./asset-library.js").InstallAssetResult>;
+  capturePrivateAsset?: (
+    projectId: string,
+    request: import("./asset-library.js").CapturePrivateAssetRequest,
+  ) => Promise<import("./asset-library.js").AssetItemDetail>;
+  updatePrivateAsset?: (
+    projectId: string,
+    request: import("./asset-library.js").UpdatePrivateAssetRequest,
+  ) => Promise<import("./asset-library.js").AssetItemDetail | null>;
+  deletePrivateAsset?: (
+    projectId: string,
+    itemId: string,
+  ) => Promise<boolean>;
+  scanRepoAssets?: (
+    projectId: string,
+  ) => Promise<import("./asset-library.js").RepoAssetScanCandidate[]>;
+  promoteAssetToPersonal?: (
+    projectId: string,
+    request: import("./asset-library.js").PromoteAssetRequest,
+  ) => Promise<import("./asset-library.js").AssetItemDetail>;
+  deletePersonalAsset?: (
+    projectId: string,
+    itemId: string,
+  ) => Promise<boolean>;
+  listAssetProviders?: (
+    projectId: string,
+  ) => Promise<import("./asset-library.js").AssetProviderDescriptor[]>;
+  getAssetCacheStats?: (
+    projectId: string,
+  ) => Promise<import("./asset-library.js").AssetCacheStats>;
+  clearAssetCache?: (projectId: string) => Promise<void>;
+  generateAssetCredits?: (projectId: string) => Promise<string>;
   /** Agent runtimes registered in this build that a request may choose instead of a model profile. */
   listExecutors(projectId: string): Promise<ExecutorOption[]>;
   getComposerMentions(
@@ -545,6 +739,13 @@ export interface ProjectOSApi {
   continueAgentRun(runId: string): Promise<AgentRun>;
   getAgentRun(runId: string): Promise<AgentRun>;
   listRunDecisions(projectId: string, rootRunId: string): Promise<RunDecision[]>;
+  /**
+   * Restart-recovery: pending/submitting decisions for a root, plus count for UI badges.
+   */
+  listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<RestoredPendingDecisions>;
   resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -552,6 +753,13 @@ export interface ProjectOSApi {
     answer: { optionId: string; text?: string },
     status?: "resolved" | "declined",
   ): Promise<RunDecision>;
+  /**
+   * In-run planner delegate live-wait snapshot (child name/status/elapsed).
+   * Null when the parent is not currently waiting on delegated children.
+   */
+  getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<DelegateLiveWaitSnapshot | null>;
   getRunCheckpoint(projectId: string, checkpointId: string): Promise<RunCheckpoint | null>;
   getAgentRunEvents(runId: string): Promise<AgentRunEvent[]>;
   /**
@@ -589,9 +797,24 @@ export interface ProjectOSApi {
     projectId: string,
     definitionId: string,
   ): Promise<import("./agent-pool-trace.js").AgentDefinition>;
+  /** Specialist Domain Playbooks (built-in registry). */
+  listDomainPlaybooks(
+    request: import("./domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("./domain-playbook.js").ListDomainPlaybooksResult>;
+  /** Coverage, proactive Next-up proposals and Agent-made defaults for one playbook. */
+  getSpecialistState(
+    request: import("./domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("./domain-playbook.js").SpecialistState>;
+  /** Resolve one topic (adopt / custom / defer / not needed / acknowledge / reopen). */
+  resolveSpecialistProposal(
+    request: import("./domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("./domain-playbook.js").SpecialistState>;
+  updateSpecialistSettings(
+    request: import("./domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("./domain-playbook.js").UpdateSpecialistSettingsResult>;
   streamAgentRun(
     runId: string,
-    cb: (event: AgentRunEvent) => void,
+    cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,
     transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable;
   getDiff(runId: string): Promise<GeneratedDiff>;
@@ -607,6 +830,16 @@ export interface ProjectOSApi {
     projectId: string,
     commandSetHash: string,
   ): Promise<VerificationCommandApprovalStatus>;
+  /** Persist an explicit allow/deny decision for a tool_policy_decision(ask) prompt to the audit log. */
+  resolveToolPolicyApproval?(
+    projectId: string,
+    input: {
+      runId: string;
+      tool: string;
+      decision: "allow" | "deny";
+      match?: string;
+    },
+  ): Promise<{ approvalId?: string; recorded: boolean }>;
   restoreApplyBackup(projectId: string, backupId: string): Promise<RestoreApplyResult>;
   undoGreenfieldInitialization(projectId: string, runId: string): Promise<RestoreApplyResult>;
   reportError(projectId: string, rawError: string): Promise<HarnessRecord>;
@@ -721,7 +954,7 @@ export interface ProjectOSApi {
   installAgentFromCatalog(
     projectId: string,
     input: InstallAgentFromCatalogInput,
-  ): Promise<AgentDefinition>;
+  ): Promise<import("./agent-marketplace.js").InstallAgentFromCatalogResult>;
   uninstallAgentFromCatalog(
     projectId: string,
     input: UninstallAgentFromCatalogInput,
@@ -815,6 +1048,32 @@ export interface ProjectOSApi {
   ): Promise<InstallFromGitUrlResult>;
   setSecret(ref: string, value: string): Promise<void>;
   deleteSecret(ref: string): Promise<void>;
+  /**
+   * List Loops connector credential refs (metadata only — never raw secrets).
+   * Catalog vendors appear even when unconfigured; custom refs appear when set.
+   */
+  listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  >;
+  /** Store/rotate a connector credential secret in the encrypted secret store. */
+  setLoopConnectorCredential(
+    credentialRefId: string,
+    secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }>;
+  /** Remove a connector credential secret. */
+  deleteLoopConnectorCredential(
+    credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }>;
   consumeFallbackNotice(projectId: string): Promise<string | undefined>;
   getMapContent(projectId: string): Promise<MapContentDocument>;
   createMapArtifact(
@@ -905,6 +1164,10 @@ export interface ProjectOSApi {
     sessionId: string,
     placement: import("./spatial-capture-session.js").SpatialCapturePlacement,
   ): Promise<SpatialCaptureSession>;
+  createSpatialCaptureFolder(
+    projectId: string,
+    name: string,
+  ): Promise<import("./spatial-capture-session.js").SpatialCaptureFolder>;
   renameSpatialCaptureFolder(
     projectId: string,
     folderId: string,
@@ -959,13 +1222,206 @@ export interface ProjectOSApi {
     loopId: string,
     spec: LoopSpec,
   ): Promise<LoopGraphDocument>;
+  /**
+   * Project-workflow preflight checklist — does not start a run.
+   * Materials/branch optional; approval presence ≠ start authorization.
+   */
+  preflightLoopRun(
+    projectId: string,
+    loopId: string,
+    options?: {
+      specVersion?: string;
+      branch?: string;
+      materials?: import("./loop-task-materials.js").LoopTaskMaterial[];
+    },
+  ): Promise<{
+    ok: boolean;
+    canStart: boolean;
+    items: Array<{
+      id: string;
+      severity: "blocker" | "warning" | "info";
+      code: string;
+      message: string;
+      nodeId?: string;
+      materialId?: string;
+    }>;
+  }>;
+  /**
+   * Host-side multi-type material ingest (xlsx/pdf via unzip/pdftotext).
+   * Browser mock returns fail-closed for host-only formats.
+   */
+  ingestLoopTaskMaterial(
+    projectId: string,
+    input: {
+      fileName: string;
+      mimeType?: string;
+      bytesBase64: string;
+      materialId?: string;
+      xlsxSelection?: {
+        sheet?: string;
+        cellRange?: string;
+        role?: "requirement" | "test" | "business";
+      };
+      pdfSelection?: { pageStart?: number; pageEnd?: number };
+    },
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    material?: import("./loop-task-materials.js").LoopTaskMaterial;
+  }>;
+  /** DNS-pinned URL material ingest — failures are honest cards, not silent ok. */
+  ingestLoopUrlMaterial(
+    projectId: string,
+    input: {
+      url: string;
+      materialId?: string;
+      title?: string;
+    },
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    material?: import("./loop-task-materials.js").LoopTaskMaterial;
+  }>;
   startLoopInstance(
     projectId: string,
     loopId: string,
     specVersion?: string,
     featureNodeId?: string,
+    options?: {
+      branch?: string;
+      materials?: import("./loop-task-materials.js").LoopTaskMaterial[];
+      skipPreflight?: boolean;
+      forceImmediate?: boolean;
+    },
+  ): Promise<LoopGraphDocument>;
+  /** Fire armed wall-clock schedules that are due → createRun. */
+  fireDueLoopSchedules?(
+    projectId: string,
+    loopId: string,
+  ): Promise<{ document: LoopGraphDocument; fired: string[] }>;
+  startLoopInstanceWithParams(
+    projectId: string,
+    loopId: string,
+    params: Record<string, unknown>,
+    options?: { specVersion?: string; idempotencyKey?: string },
+  ): Promise<LoopGraphDocument>;
+  startLoopInstanceFromEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<LoopGraphDocument>;
+  enqueueOfflineLoopEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<{
+    outcome: "queued" | "dropped_duplicate";
+    dedupeKey: string;
+    queuedCount: number;
+  }>;
+  listOfflineLoopEventQueue(projectId: string): Promise<
+    Array<{
+      dedupeKey: string;
+      loopId: string;
+      eventId: string;
+      eventType: string;
+      status: string;
+      enqueuedAt: string;
+      lastError?: string;
+    }>
+  >;
+  drainOfflineLoopEventQueue(
+    projectId: string,
+    options?: { max?: number },
+  ): Promise<{ drained: number; failed: number; queuedRemaining: number }>;
+  /**
+   * Desktop recover/settle surface (read-only): connector ops queued for async
+   * settle across a loop's instances, with catalog impl/live status so the UI
+   * never presents a contract-tested / unconfigured connector as live.
+   */
+  listPendingLoopConnectorOps(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  >;
+  /**
+   * Settle one queued connector op through the shared production settle path
+   * (loopback transport; fail-closed without credentials / RunBinding freeze).
+   * Returns a redacted UI summary — never raw secrets.
+   */
+  settleLoopConnectorOp(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }>;
+  /**
+   * Startup/reopen/manual recover+settle of offline Loop events + pending
+   * connector ops. UI stays silent when summary.silentSuccess; otherwise show
+   * a non-blocking bar with per-item retry/skip.
+   */
+  recoverAndSettleLoopOfflineQueue?(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<LoopOfflineAutoSettleSummary>;
+  /** Last auto-settle summary for banners / Recover panel focus. */
+  getLastLoopOfflineAutoSettleSummary?(
+    projectId: string,
+  ): Promise<LoopOfflineAutoSettleSummary | null>;
+  restoreLoopInstanceFromCheckpoint(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<LoopGraphDocument>;
+  listLoopRunHistory(
+    projectId: string,
+    loopId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      status: string;
+      specVersion: string;
+      startedAt: string;
+      completedAt?: string;
+      round: number;
+      errorMessage?: string;
+    }>
+  >;
+  deriveDraftFromLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
   ): Promise<LoopGraphDocument>;
   pauseLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ): Promise<LoopGraphDocument>;
+  cancelLoopInstance(
     projectId: string,
     loopId: string,
     instanceId: string,
@@ -980,6 +1436,27 @@ export interface ProjectOSApi {
     loopId: string,
     instanceId: string,
     answers: LoopHitlAnswer[],
+  ): Promise<LoopGraphDocument>;
+  /** Toggle a duty checklist item on a running / HITL instance node. */
+  patchLoopDutyProgress(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      itemId: string;
+      status: import("./loop-duty.js").LoopDutyItemStatus;
+    },
+  ): Promise<LoopGraphDocument>;
+  /** Agent/user structural edits to the live runtime duty checklist. */
+  mutateLoopDutyChecklist(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      mutate: import("./loop-duty.js").LoopDutyChecklistMutateOp;
+    },
   ): Promise<LoopGraphDocument>;
   getLoopInstanceEvents(
     projectId: string,
@@ -996,16 +1473,32 @@ export interface ProjectOSApi {
     loopId: string,
     request: import("./loop-graph.js").LoopAuthoringTurnRequest,
   ): Promise<LoopGraphDocument>;
+  /**
+   * Electron/IPC-serializable loopback authoring (not live/paid).
+   * `off` clears override → unconfigured provider fails closed.
+   */
+  setLoopAuthoringLoopbackMode(
+    mode: "off" | "demo_edit",
+  ): Promise<{ mode: "off" | "demo_edit"; live: false }>;
+  /**
+   * Explicit loopback·local_tools for Loop implement/verify (local file + test).
+   * Not a live/paid model.
+   */
+  setLoopExecutionLoopbackMode(
+    mode: "off" | "local_tools",
+  ): Promise<{ mode: "off" | "local_tools"; live: false; label: string }>;
   answerLoopGoalClarification(
     projectId: string,
     loopId: string,
     answers: import("./loop-graph.js").LoopGoalClarificationAnswer[],
+    options?: import("./loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<LoopGraphDocument>;
   cancelLoopGoalClarification(projectId: string, loopId: string): Promise<LoopGraphDocument>;
   confirmLoopGoalContext(projectId: string, loopId: string): Promise<LoopGraphDocument>;
   acceptLoopGraphEditOffer(projectId: string, loopId: string): Promise<LoopGraphDocument>;
   dismissLoopGraphEditOffer(projectId: string, loopId: string): Promise<LoopGraphDocument>;
   undoLoopDraft(projectId: string, loopId: string): Promise<LoopGraphDocument>;
+  redoLoopDraft(projectId: string, loopId: string): Promise<LoopGraphDocument>;
   setLoopComposerMode(
     projectId: string,
     loopId: string,
@@ -1129,5 +1622,87 @@ export interface ProjectOSApi {
     projectId: string,
     mode: ReminderComposerMode,
   ): Promise<ReminderTimelineDocument>;
+  applyReminderDayMutation(
+    projectId: string,
+    mutation: ReminderDayMutation,
+  ): Promise<ReminderTimelineDocument>;
+  getReminderSourceExcerpt(
+    projectId: string,
+    request: ReminderSourceExcerptRequest,
+  ): Promise<ReminderSourceExcerptResult>;
+  getTeamBoard(projectId: string): Promise<TeamBoardDocument>;
+  saveTeamBoard(
+    projectId: string,
+    document: TeamBoardDocument,
+  ): Promise<TeamBoardDocument>;
+  runChatBoardDigest(
+    projectId: string,
+    request: RunChatBoardDigestRequest,
+  ): Promise<RunChatBoardDigestResult>;
+  /** Local Team Cooperation — workspace-persisted roster / claims / handoffs / decisions. */
+  getTeamSnapshot(projectId: string): Promise<TeamSnapshot>;
+  setActiveTeamPerson(projectId: string, personId: string): Promise<TeamSnapshot>;
+  upsertRosterPerson(
+    projectId: string,
+    input: UpsertTeamPersonInput,
+  ): Promise<TeamSnapshot>;
+  removeRosterPerson(projectId: string, personId: string): Promise<TeamSnapshot>;
+  claimNode(
+    projectId: string,
+    nodeId: string,
+    personId?: string,
+  ): Promise<TeamSnapshot>;
+  markNodePlanned(projectId: string, nodeId: string): Promise<TeamSnapshot>;
+  completeFeature(projectId: string, nodeId: string): Promise<TeamSnapshot>;
+  submitAcceptance(projectId: string, nodeId: string): Promise<TeamSnapshot>;
+  resolveAcceptance(
+    projectId: string,
+    input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ): Promise<TeamSnapshot>;
+  endWork(projectId: string, input?: EndWorkInput): Promise<TeamSnapshot>;
+  continueHandoff(
+    projectId: string,
+    handoffId: string,
+    confirmOverwrite?: boolean,
+  ): Promise<ContinueHandoffResult>;
+  saveDecision(
+    projectId: string,
+    input: CreateDecisionInput,
+  ): Promise<TeamSnapshot>;
+  updateDecision(
+    projectId: string,
+    input: UpdateDecisionInput,
+  ): Promise<TeamSnapshot>;
+  deleteDecision(projectId: string, decisionId: string): Promise<TeamSnapshot>;
+  createQuickIdea(
+    projectId: string,
+    input: CreateIdeaInput,
+  ): Promise<TeamSnapshot>;
+  importMeetingNotes(
+    projectId: string,
+    title: string,
+    text: string,
+  ): Promise<ImportMeetingNotesResult>;
+  applyMeetingDraft(
+    projectId: string,
+    meetingId: string,
+    acceptDecisionIds: string[],
+    acceptNodeTempRefs: string[],
+  ): Promise<TeamSnapshot>;
+  getCollaborationDirectory(projectId: string): Promise<CollaborationDirectory>;
+  getCollaborationChat(projectId: string): Promise<CollaborationChatDocument>;
+  saveCollaborationChat(
+    projectId: string,
+    document: CollaborationChatDocument,
+  ): Promise<CollaborationChatDocument>;
+  runCollaborationAgentTurn(
+    request: CollaborationAgentTurnRequest,
+  ): Promise<CollaborationAgentTurnResult>;
   transcribeAudio(request: TranscribeAudioRequest): Promise<TranscribeAudioResult>;
 }

@@ -1,3 +1,4 @@
+import type { Locale } from '../../../i18n/types'
 import type {
   ArchitectureLevel,
   ArchitectureView,
@@ -37,6 +38,8 @@ export interface C4DiagramInput {
   viewKey?: string
   fileIndex?: FileEntry[]
   fileRelations?: FileRelation[]
+  /** The language file-to-file connection text is said in (Chinese when left out). */
+  language?: Locale
 }
 
 export interface C4DiagramNode {
@@ -49,6 +52,8 @@ export interface C4DiagramNode {
   stereotype?: string
   /** Code-level members (exports / methods / symbols) for class-like boxes. */
   members?: string[]
+  /** File names under a feature box (component level). */
+  files?: string[]
   /** Contract elementType when present. */
   elementType?: string
   level?: ArchitectureLevel
@@ -97,6 +102,9 @@ export interface C4ShapeProps {
   technology?: string
   stereotype?: string
   members?: string[]
+  /** File names listed under the box; `moreFilesLabel` says how many were left out. */
+  files?: string[]
+  moreFilesLabel?: string
   selected?: boolean
   dimmed?: boolean
   className?: string

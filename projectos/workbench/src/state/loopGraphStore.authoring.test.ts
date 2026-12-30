@@ -90,6 +90,7 @@ describe('loopGraphStore authoring actions', () => {
       document: { ...baseDoc, composerMode: 'ask', draftGoalContext: undefined },
       composerDraft: 'Ship login',
       composerSheet: 'none',
+      authoringEngine: 'provider',
     })
     useWorkbenchStore.setState({
       client: {
@@ -101,7 +102,136 @@ describe('loopGraphStore authoring actions', () => {
 
     await useLoopGraphStore.getState().sendAuthoringTurn()
     expect(send).toHaveBeenCalled()
+    // Default user entry must request the real provider path.
+    expect(send.mock.calls[0]?.[2]).toMatchObject({ useProvider: true })
     expect(useLoopGraphStore.getState().composerSheet).toBe('clarify')
+  })
+
+  it('sendAuthoringTurn includes focus and selectedEdgeId from authoringFocus', async () => {
+    const send = vi.fn(async () =>
+      normalizeLoopGraphDocument({
+        ...baseDoc,
+        composerMode: 'edit',
+      }),
+    )
+    useLoopGraphStore.setState({
+      document: {
+        ...baseDoc,
+        composerMode: 'edit',
+        draft: {
+          ...baseDoc.draft,
+          nodes: [
+            {
+              id: 'a',
+              title: 'A',
+              prompt: '',
+              position: { x: 0, y: 0 },
+            },
+            {
+              id: 'b',
+              title: 'B',
+              prompt: '',
+              position: { x: 100, y: 0 },
+            },
+          ],
+          edges: [
+            {
+              id: 'e1',
+              source: 'a',
+              target: 'b',
+              kind: 'depends',
+            },
+          ],
+        },
+      },
+      composerDraft: 'describe the handoff',
+      authoringEngine: 'provider',
+      authoringFocus: { type: 'edge', id: 'e1' },
+      canvasSelectedEdgeId: 'e1',
+      activeLoopId: 'loop_store',
+    })
+    useWorkbenchStore.setState({
+      client: {
+        sendLoopAuthoringTurn: send,
+        listLoopGraphs: vi.fn(async () => []),
+      } as never,
+      project: { projectId: 'proj' } as never,
+    })
+    await useLoopGraphStore.getState().sendAuthoringTurn()
+    expect(send.mock.calls[0]?.[2]).toMatchObject({
+      useProvider: true,
+      focus: { type: 'edge', id: 'e1' },
+      selectedEdgeId: 'e1',
+    })
+  })
+
+  it('rules engine is explicit user choice and sends useProvider:false', async () => {
+    const send = vi.fn(async () =>
+      normalizeLoopGraphDocument({
+        ...baseDoc,
+        composerMode: 'edit',
+      }),
+    )
+    useLoopGraphStore.setState({
+      document: { ...baseDoc, composerMode: 'edit' },
+      composerDraft: 'tweak timeout',
+      authoringEngine: 'rules',
+      activeLoopId: 'loop_store',
+    })
+    useWorkbenchStore.setState({
+      client: {
+        sendLoopAuthoringTurn: send,
+        listLoopGraphs: vi.fn(async () => []),
+      } as never,
+      project: { projectId: 'proj' } as never,
+    })
+    await useLoopGraphStore.getState().sendAuthoringTurn()
+    expect(send.mock.calls[0]?.[2]).toMatchObject({ useProvider: false })
+  })
+
+  it('keeps pending AI edit offer after draft revision change (UI stale ≠ clear; server still rejects)', () => {
+    // Layering: Accept-disabled / stale badge is UI; clearing the offer here would
+    // erase the evidence surface. Server reject remains a separate contract path.
+    useLoopGraphStore.setState({
+      document: {
+        ...baseDoc,
+        pendingGraphEditOffer: {
+          reason: 'Propose nodes',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          baseRevision: 0,
+          proposedDraft: {
+            revision: 1,
+            graphPrompt: 'Ship',
+            nodes: [
+              {
+                id: 'n1',
+                title: 'Implement',
+                prompt: 'Build',
+                position: { x: 0, y: 0 },
+              },
+            ],
+            edges: [],
+          },
+        },
+      },
+    })
+    useLoopGraphStore.getState().updateDraft({
+      revision: 1,
+      graphPrompt: 'Manual edit',
+      nodes: [
+        {
+          id: 'n_manual',
+          title: 'Manual node',
+          prompt: 'User typed',
+          position: { x: 10, y: 10 },
+        },
+      ],
+      edges: [],
+    })
+    const next = useLoopGraphStore.getState().document
+    expect(next?.draft.revision).toBe(1)
+    expect(next?.pendingGraphEditOffer?.baseRevision).toBe(0)
+    expect(next?.draft.revision).not.toBe(next?.pendingGraphEditOffer?.baseRevision)
   })
 
   it('restores the previous prompt when canceling clarifications', async () => {
@@ -157,5 +287,83 @@ describe('loopGraphStore authoring actions', () => {
     expect(useLoopGraphStore.getState().composerDraft).toBe('Ship login with OAuth')
     expect(useLoopGraphStore.getState().composerSheet).toBe('none')
     expect(useLoopGraphStore.getState().document?.draftGoalContext).toBeUndefined()
+  })
+
+  it('explicit prompt does not clear composerDraft; one-shot mode does not persist', async () => {
+    const send = vi.fn(async () =>
+      normalizeLoopGraphDocument({
+        ...baseDoc,
+        composerMode: 'ask',
+      }),
+    )
+    useLoopGraphStore.setState({
+      document: { ...baseDoc, composerMode: 'ask', draftGoalContext: undefined },
+      composerDraft: 'keep this draft',
+      composerSheet: 'none',
+      authoringEngine: 'rules',
+      activeLoopId: 'loop_store',
+    })
+    useWorkbenchStore.setState({
+      client: {
+        sendLoopAuthoringTurn: send,
+        listLoopGraphs: vi.fn(async () => []),
+      } as never,
+      project: { projectId: 'proj' } as never,
+    })
+
+    await useLoopGraphStore.getState().sendAuthoringTurn({
+      prompt: 'one shot prompt',
+      mode: 'edit',
+    })
+
+    expect(send.mock.calls[0]?.[2]).toMatchObject({
+      text: 'one shot prompt',
+      mode: 'edit',
+      useProvider: false,
+    })
+    expect(useLoopGraphStore.getState().composerDraft).toBe('keep this draft')
+    expect(useLoopGraphStore.getState().document?.composerMode).toBe('ask')
+  })
+
+  it('answerGoalClarification asks the provider path unless rules engine is selected', async () => {
+    const answer = vi.fn(async () =>
+      normalizeLoopGraphDocument({
+        ...baseDoc,
+        composerMode: 'ask',
+      }),
+    )
+    useLoopGraphStore.setState({
+      document: {
+        ...baseDoc,
+        composerMode: 'ask',
+        draftGoalContext: {
+          goal: 'Ship login',
+          constraints: [],
+          doneWhen: [],
+          outOfScope: [],
+          openQuestions: [{ id: 'q1', question: 'Done when?' }],
+          status: 'draft',
+          revision: 1,
+          updatedAt: '2026-01-01T00:00:00.000Z',
+          sourceThreadLength: 1,
+        },
+      },
+      authoringEngine: 'provider',
+      activeLoopId: 'loop_store',
+    })
+    useWorkbenchStore.setState({
+      client: { answerLoopGoalClarification: answer } as never,
+      project: { projectId: 'proj' } as never,
+    })
+
+    await useLoopGraphStore.getState().answerGoalClarification([
+      { questionId: 'q1', answer: 'Tests pass' },
+    ])
+    expect(answer).toHaveBeenCalledWith(
+      'proj',
+      'loop_store',
+      [{ questionId: 'q1', answer: 'Tests pass' }],
+      { useProvider: true },
+    )
   })
 })

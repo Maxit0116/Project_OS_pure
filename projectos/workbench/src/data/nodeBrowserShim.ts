@@ -1,17 +1,27 @@
+import { sha256Hex } from '../../../services/code-graph/hash'
+import {
+  memoryAppendFileSync,
+  memoryExistsSync,
+  memoryMkdirSync,
+  memoryMkdtempSync,
+  memoryReadFileSync,
+  memoryReaddirSync,
+  memoryRenameSync,
+  memoryRmSync,
+  memoryStatSync,
+  memoryUnlinkSync,
+  memoryWriteFileSync,
+} from './nodeBrowserMemoryFs'
+
 /**
- * Browser shim for the Node built-ins (`node:fs`, `node:path`, `node:os`) that the
- * backend `projectos` package imports. The workbench only ever exercises the
- * in-memory mock path (`MockProjectOSApiClient` overrides all disk access), so
- * the `node:fs` functions are imported but never called at runtime. They throw
- * loudly so that any accidental real-filesystem access surfaces immediately
- * instead of silently misbehaving. Vite aliases the three `node:` modules to
- * this file.
+ * Browser shim for the Node built-ins that the backend `projectos` package
+ * imports. Vite aliases the `node:` modules to this file so the mock workbench
+ * can run LocalApi helpers that persist diagram / wireframe artifacts.
  *
- * `node:path` is different: it is pure string manipulation with no filesystem
- * access, and backend modules call it while they are being imported (for example
- * `const PATH = join(".projectos", "x.json")` at module scope). It therefore has
- * real POSIX implementations below rather than throwing stubs. There is no process
- * working directory in a browser, so `resolve` treats `/` as the cwd.
+ * `node:fs` is an in-memory volume, never the real disk. Unsupported operations
+ * still throw loudly. `node:path` is pure string manipulation with POSIX
+ * implementations below. There is no process working directory in a browser,
+ * so `resolve` treats `/` as the cwd.
  */
 function unavailable(name: string): never {
   throw new Error(
@@ -145,8 +155,33 @@ export const win32 = {
 export function cpSync(): void {
   unavailable('fs.cpSync')
 }
-export function existsSync(): boolean {
-  return unavailable('fs.existsSync')
+export function chmodSync(): void {
+  unavailable('fs.chmodSync')
+}
+export function copyFileSync(src: string, dest: string): void {
+  memoryWriteFileSync(dest, memoryReadFileSync(src) as Uint8Array)
+}
+export function accessSync(path: string): void {
+  if (!memoryExistsSync(path)) {
+    const error = new Error(`ENOENT: no such file or directory, access '${path}'`) as Error & {
+      code: string
+    }
+    error.code = 'ENOENT'
+    throw error
+  }
+}
+export function readlinkSync(): string {
+  return unavailable('fs.readlinkSync')
+}
+export const constants = {
+  F_OK: 0,
+  R_OK: 4,
+  W_OK: 2,
+  X_OK: 1,
+}
+export function existsSync(path: string): boolean {
+  if (typeof path !== 'string' || !path) return false
+  return memoryExistsSync(path)
 }
 export function closeSync(): void {
   unavailable('fs.closeSync')
@@ -168,61 +203,217 @@ export function fstatSync(): {
 } {
   return unavailable('fs.fstatSync')
 }
-export function lstatSync(): {
-  isDirectory(): boolean
-  isFile(): boolean
-  isSymbolicLink(): boolean
-  size: number
-  mode: number
-  dev: number
-  ino: number
-} {
-  return unavailable('fs.lstatSync')
+export function lstatSync(path: string) {
+  return memoryStatSync(path)
 }
-export function mkdirSync(): void {
-  unavailable('fs.mkdirSync')
+export function mkdirSync(path: string, options?: { recursive?: boolean } | number): void {
+  memoryMkdirSync(path, options)
 }
-export function mkdtempSync(): string {
-  return unavailable('fs.mkdtempSync')
+export function mkdtempSync(prefix: string): string {
+  return memoryMkdtempSync(prefix)
 }
 export function openSync(): number {
   return unavailable('fs.openSync')
 }
-export function readFileSync(): string {
-  return unavailable('fs.readFileSync')
+export function readFileSync(
+  path: string,
+  encoding?: string | { encoding?: string } | null,
+): string | Uint8Array {
+  return memoryReadFileSync(path, encoding)
 }
 export function readSync(): number {
   return unavailable('fs.readSync')
 }
-export function realpathSync(): string {
-  return unavailable('fs.realpathSync')
+export function realpathSync(path: string): string {
+  if (!memoryExistsSync(path)) {
+    const error = new Error(`ENOENT: no such file or directory, realpath '${path}'`) as Error & {
+      code: string
+    }
+    error.code = 'ENOENT'
+    throw error
+  }
+  return path
 }
-export function readdirSync(): string[] {
-  return unavailable('fs.readdirSync')
+export function readdirSync(
+  path: string,
+  options?: { withFileTypes?: boolean },
+): string[] | ReturnType<typeof memoryReaddirSync> {
+  return memoryReaddirSync(path, options)
 }
-export function renameSync(): void {
-  unavailable('fs.renameSync')
+export function renameSync(from: string, to: string): void {
+  memoryRenameSync(from, to)
 }
-export function rmSync(): void {
-  unavailable('fs.rmSync')
+export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void {
+  memoryRmSync(path, options)
 }
-export function unlinkSync(): void {
-  unavailable('fs.unlinkSync')
+export function unlinkSync(path: string): void {
+  memoryUnlinkSync(path)
 }
-export function statSync(): { isDirectory(): boolean; isFile(): boolean; size: number } {
-  return unavailable('fs.statSync')
+export function statSync(path: string) {
+  return memoryStatSync(path)
 }
-export function writeFileSync(): void {
-  unavailable('fs.writeFileSync')
+export function writeFileSync(
+  path: string,
+  data: string | Uint8Array | ArrayBuffer,
+): void {
+  memoryWriteFileSync(path, data)
 }
-export function appendFileSync(): void {
-  unavailable('fs.appendFileSync')
+export function appendFileSync(
+  path: string,
+  data: string | Uint8Array | ArrayBuffer,
+): void {
+  memoryAppendFileSync(path, data)
 }
 
-// node:os — `tmpdir` is only used to *name* a location (the mock client derives its
-// agent-memory root from it while being constructed). There is no OS temp directory
-// in a browser, so it reports a fixed virtual one; any attempt to actually read or
-// write under it still hits the throwing `node:fs` stubs above.
+// node:os — `tmpdir` names a location on the in-memory volume. The mock client
+// derives its agent-memory and diagram roots from it while being constructed.
 export function tmpdir(): string {
   return '/tmp'
+}
+
+export function homedir(): string {
+  return '/home/projectos'
+}
+
+// node:crypto — mock LocalApi hashes file contents while assembling fixtures.
+// The digest must match Node's sha256 so content hashes stay comparable.
+export function createHash(algorithm: string): {
+  update(chunk: string | Uint8Array): ReturnType<typeof createHash>
+  digest(encoding?: string): string
+} {
+  if (algorithm !== 'sha256') {
+    throw new Error(`[projectos] node:crypto.createHash(${algorithm}) is not available in the browser workbench.`)
+  }
+  const chunks: string[] = []
+  const hash = {
+    update(chunk: string | Uint8Array) {
+      chunks.push(typeof chunk === 'string' ? chunk : new TextDecoder().decode(chunk))
+      return hash
+    },
+    digest(encoding?: string) {
+      const hex = sha256Hex(chunks.join(''))
+      if (encoding && encoding !== 'hex') {
+        throw new Error(`[projectos] node:crypto digest encoding ${encoding} is not available in the browser workbench.`)
+      }
+      return hex
+    },
+  }
+  return hash
+}
+
+export function randomUUID(): string {
+  return globalThis.crypto.randomUUID()
+}
+
+export function randomBytes(size: number): Uint8Array {
+  const bytes = new Uint8Array(size)
+  globalThis.crypto.getRandomValues(bytes)
+  return bytes
+}
+
+export function createHmac(): never {
+  return unavailable('crypto.createHmac')
+}
+
+export function timingSafeEqual(): boolean {
+  return unavailable('crypto.timingSafeEqual')
+}
+
+export function createPublicKey(): never {
+  return unavailable('crypto.createPublicKey')
+}
+
+export function verify(): boolean {
+  return unavailable('crypto.verify')
+}
+
+// node:child_process — mock mode never shells out. Return a failed result so
+// callers that already treat a non-zero status as "unavailable" keep going.
+export function spawnSync(): {
+  status: number
+  stdout: string
+  stderr: string
+  error: Error
+} {
+  return {
+    status: 1,
+    stdout: '',
+    stderr: '',
+    error: new Error('[projectos] node:child_process.spawnSync is not available in the browser workbench.'),
+  }
+}
+
+export function spawn(): never {
+  return unavailable('child_process.spawn')
+}
+export function execFileSync(): never {
+  return unavailable('child_process.execFileSync')
+}
+
+// node:module / node:url / node:worker_threads — imported by the CodeGraph
+// sidecar host. Mock workspaces never start that sidecar.
+export function createRequire(): ((id: string) => never) & { resolve(id: string): string } {
+  const requireFn = ((id: string) => unavailable(`module.require(${id})`)) as ((id: string) => never) & {
+    resolve(id: string): string
+  }
+  requireFn.resolve = (id: string) => id
+  return requireFn
+}
+
+export function fileURLToPath(url: string | URL): string {
+  const value = String(url)
+  if (value.startsWith('file://')) return decodeURIComponent(value.replace(/^file:\/\//, ''))
+  return value
+}
+
+export class Worker {
+  constructor() {
+    unavailable('worker_threads.Worker')
+  }
+}
+
+export class MessageChannel {
+  port1 = { postMessage() {}, on() {} }
+  port2 = { postMessage() {}, on() {} }
+}
+
+export function receiveMessageOnPort(): undefined {
+  return undefined
+}
+
+// node:fs/promises — same in-memory volume as the sync APIs.
+export async function readFile(
+  path: string,
+  encoding?: string | { encoding?: string } | null,
+): Promise<string | Uint8Array> {
+  return memoryReadFileSync(path, encoding)
+}
+export async function writeFile(
+  path: string,
+  data: string | Uint8Array | ArrayBuffer,
+): Promise<void> {
+  memoryWriteFileSync(path, data)
+}
+export async function mkdir(
+  path: string,
+  options?: { recursive?: boolean },
+): Promise<void> {
+  memoryMkdirSync(path, options)
+}
+export async function mkdtemp(prefix: string): Promise<string> {
+  return memoryMkdtempSync(prefix)
+}
+export async function rm(
+  path: string,
+  options?: { recursive?: boolean; force?: boolean },
+): Promise<void> {
+  memoryRmSync(path, options)
+}
+
+export const promises = {
+  readFile,
+  writeFile,
+  mkdir,
+  mkdtemp,
+  rm,
 }

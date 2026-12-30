@@ -1,0 +1,69 @@
+.badge {
+  /* Bottom-left — keep clear of Lab right-edge hot zone. */
+  position: fixed;
+  left: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  z-index: 2300;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 12px;
+  border-radius: 999px;
+  background: var(--tech-bg-elevated);
+  border: 1px solid var(--tech-border);
+  box-shadow: var(--tech-shadow-md);
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-sm);
+  pointer-events: auto;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success);
+  animation: pulse 1.6s var(--ease-in-out) infinite;
+}
+
+.dotMuted {
+  background: var(--color-warning);
+  animation: none;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dot {
+    animation: none;
+  }
+}
+
+.stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-hover-overlay);
+  color: var(--tech-text-primary);
+  cursor: pointer;
+}
+
+.stop:hover {
+  background: var(--color-accent-subtle);
+}
+
+.stop:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}

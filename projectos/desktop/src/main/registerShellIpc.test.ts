@@ -14,6 +14,10 @@ const electron = vi.hoisted(() => ({
   openExternal: vi.fn(),
 }));
 
+const activateMacHostApp = vi.hoisted(() =>
+  vi.fn(async () => ({ ok: true as const, method: "open_bundle" as const })),
+);
+
 vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: vi.fn() },
   dialog: { showOpenDialog: electron.showOpenDialog },
@@ -24,6 +28,10 @@ vi.mock("electron", () => ({
   },
   nativeImage: { createFromBuffer: electron.createFromBuffer },
   shell: { openExternal: electron.openExternal },
+}));
+
+vi.mock("./activateMacHostApp.js", () => ({
+  activateMacHostApp: (...args: unknown[]) => activateMacHostApp(...args),
 }));
 
 import { registerShellIpc } from "./registerShellIpc.js";
@@ -39,6 +47,8 @@ beforeEach(() => {
   electron.createFromBuffer.mockReset();
   electron.openExternal.mockReset();
   electron.openExternal.mockResolvedValue(undefined);
+  activateMacHostApp.mockReset();
+  activateMacHostApp.mockResolvedValue({ ok: true, method: "open_bundle" });
   registerShellIpc();
 });
 
@@ -140,6 +150,41 @@ describe("shell:openExternal", () => {
 
     await expect(handler(trustedHostEvent(), "https://example.com"))
       .rejects.toThrow("Failed to open external URL");
+  });
+});
+
+describe("shell:openLocalApp", () => {
+  it("activates a sanitized local app on the trusted host", async () => {
+    const handler = requireHandler("shell:openLocalApp");
+    await expect(
+      handler(trustedHostEvent(), {
+        appName: "Safari",
+        bundleId: "com.apple.Safari",
+      }),
+    ).resolves.toEqual({ ok: true, method: "open_bundle" });
+    expect(activateMacHostApp).toHaveBeenCalledWith({
+      appName: "Safari",
+      bundleId: "com.apple.Safari",
+    });
+  });
+
+  it("rejects unsafe targets without calling the activator", async () => {
+    const handler = requireHandler("shell:openLocalApp");
+    await expect(
+      handler(trustedHostEvent(), { appName: "bad; rm -rf /" }),
+    ).resolves.toEqual({ ok: false, error: "no_target" });
+    expect(activateMacHostApp).not.toHaveBeenCalled();
+  });
+
+  it("returns honest platform failures from the activator", async () => {
+    activateMacHostApp.mockResolvedValueOnce({
+      ok: false,
+      error: "platform_unsupported",
+    });
+    const handler = requireHandler("shell:openLocalApp");
+    await expect(
+      handler(trustedHostEvent(), { appName: "Safari" }),
+    ).resolves.toEqual({ ok: false, error: "platform_unsupported" });
   });
 });
 

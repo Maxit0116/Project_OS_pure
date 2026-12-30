@@ -1,14 +1,16 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
-import { useI18n } from '../i18n'
 import { usePanelPresence } from '../hooks/usePanelPresence'
 import ThreeZoneLayout from './ThreeZoneLayout'
 import WorkbenchTopBar from './WorkbenchTopBar'
 import WorkbenchStageRail from './WorkbenchStageRail'
 import DesktopTitleBar from './DesktopTitleBar'
 import WelcomeScreen from '../components/WelcomeScreen'
-import ToastContainer from '../components/ui/ToastContainer'
+import WorkbenchErrorDialog from '../components/ui/WorkbenchErrorDialog'
+import NotificationHost from '../components/NotificationStack/NotificationHost'
 import CommandPalette from '../components/CommandPalette/CommandPalette'
+import MainPromptHost from '../components/MainPrompt/MainPromptHost'
+import VoiceAssistantHost from '../components/VoiceAssistant/VoiceAssistantHost'
 import AppMenuBridge from '../appMenu/AppMenuBridge'
 import SettingsPanel from '../components/Settings/SettingsPanel'
 import BottomDockPanel from '../components/BottomDock/BottomDockPanel'
@@ -16,10 +18,10 @@ import { useBottomDockStore } from '../state/bottomDockStore'
 import { useTerminalShortcuts } from '../components/Terminal/useTerminalShortcuts'
 import { useEditorShortcuts } from '../components/CodeEditor/useEditorShortcuts'
 import { useKeepAwakeSync } from '../hooks/useKeepAwakeSync'
+import { useChatBoardDigestScheduler } from '../hooks/useChatBoardDigestScheduler'
 import { useReminderDigestScheduler } from '../hooks/useReminderDigestScheduler'
 import WorkbenchSidePanels from './WorkbenchSidePanels'
-import SessionGraphOverlay from '../components/SessionGraph/SessionGraphOverlay'
-import LoopGraphOverlay from '../components/LoopGraph/LoopGraphOverlay'
+import BrowserOverlay from '../components/Browser/BrowserOverlay'
 import DiagramGraphOverlay from '../components/DiagramGraph/DiagramGraphOverlay'
 import ReminderGraphOverlay from '../components/ReminderGraph/ReminderGraphOverlay'
 import GithubGraphOverlay from '../components/GithubGraph/GithubGraphOverlay'
@@ -61,7 +63,6 @@ export default function AppShell() {
   const terminalHeight = useWorkbenchStore((s) => s.terminalHeight)
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const reclampPanelLayout = useWorkbenchStore((s) => s.reclampPanelLayout)
-  const { ts } = useI18n()
 
   const leftPresence = usePanelPresence(leftPanelOpen, PANEL_EXIT_MS)
   const rightPresence = usePanelPresence(rightPanelOpen, PANEL_EXIT_MS)
@@ -71,6 +72,7 @@ export default function AppShell() {
   useEditorShortcuts()
   useKeepAwakeSync()
   useReminderDigestScheduler()
+  useChatBoardDigestScheduler()
 
   useEffect(() => {
     if (phase === 'ready') {
@@ -115,7 +117,8 @@ export default function AppShell() {
     centerTab === 'function-map' ||
     centerTab === 'spatial-captures' ||
     centerTab === 'code' ||
-    centerTab === 'browser'
+    centerTab === 'organization' ||
+    centerTab === 'sessions'
 
   const workbenchBodyClassName = [
     styles.workbenchBody,
@@ -131,7 +134,10 @@ export default function AppShell() {
     return (
       <div className={styles.shell}>
         <DesktopTitleBar variant="welcome" />
-        <div className={styles.welcomeHost}>
+        <div
+          className={styles.welcomeHost}
+          data-prompt-surface={phase === 'loading' ? 'loading' : 'welcome'}
+        >
           <WelcomeScreen
             loading={phase === 'loading'}
             loadingMessage={loadingMessage}
@@ -139,8 +145,10 @@ export default function AppShell() {
             onOpenWorkspace={(path) => void openWorkspace(path)}
           />
         </div>
-        <ToastContainer />
+        <NotificationHost showStack={false} />
         <CommandPalette />
+        <MainPromptHost />
+        <VoiceAssistantHost />
         <AppMenuBridge />
       </div>
     )
@@ -155,14 +163,7 @@ export default function AppShell() {
         <WorkbenchTopBar onOpenSettings={() => setSettingsOpen(true)} />
         <WorkbenchStageRail />
 
-        {error && (
-          <div className={styles.errorBar} role="alert">
-            <span>{error}</span>
-            <button type="button" className={styles.dismissBtn} onClick={dismissError} aria-label={ts('common.dismiss')}>
-              ×
-            </button>
-          </div>
-        )}
+        {error ? <WorkbenchErrorDialog message={error} onDismiss={dismissError} /> : null}
 
         <div className={workbenchBodyClassName} style={workbenchBodyStyle}>
           <CaptureFolderDnDProvider>
@@ -176,8 +177,7 @@ export default function AppShell() {
               />
             </main>
 
-            <SessionGraphOverlay />
-            <LoopGraphOverlay />
+            <BrowserOverlay />
             <DiagramGraphOverlay />
             <ReminderGraphOverlay />
             <GithubGraphOverlay />
@@ -201,8 +201,10 @@ export default function AppShell() {
           </CaptureFolderDnDProvider>
         </div>
 
-        <ToastContainer />
+        <NotificationHost />
         <CommandPalette />
+        <MainPromptHost />
+        <VoiceAssistantHost />
         <AppMenuBridge />
       </div>
     </FunctionMapBleedRoot>

@@ -20,6 +20,7 @@ import {
   shouldRetryImplementationPlanForTruncation,
 } from "./model-json-output.js";
 import { separateLeadingThinkBlock } from "./model-gateway/providers.js";
+import { PLAN_DIAGRAM_PROMPT, sanitizeDiagramProposals } from "./diagram-graph/agent-diagram-tool.js";
 
 const PLAN_SYSTEM_PROMPT = `You create implementation plans for a graph-driven IDE.
 Respond with JSON only using this shape:
@@ -99,6 +100,8 @@ const ModelPlanPayloadSchema = z.object({
     )
     .optional(),
   rationale: z.string().trim().min(1),
+  /** Lenient on purpose: sanitized separately so a bad proposal never fails the plan. */
+  diagramProposals: z.unknown().optional(),
 });
 
 export interface PlanServiceInput {
@@ -116,6 +119,8 @@ export interface PlanServiceInput {
   images?: Array<{ mimeType: "image/png" | "image/jpeg"; base64: string }>;
   /** When aborted (Stop during plan), gateway settles cancelled. */
   signal?: AbortSignal;
+  /** Offer the agent the option to propose a diagram for a ready plan. */
+  diagramTool?: boolean;
 }
 
 export class PlanService {
@@ -132,6 +137,7 @@ export class PlanService {
     const hasClarifyingAnswers = (input.clarifyingAnswers?.length ?? 0) > 0;
     const systemPrompt = [
       PLAN_SYSTEM_PROMPT,
+      ...(input.diagramTool && !input.images?.length ? [PLAN_DIAGRAM_PROMPT] : []),
       ...(input.supplementalMarkdown?.trim()
         ? [
             "The user explicitly attached additional context. Treat it as authoritative supplemental material.",
@@ -242,6 +248,10 @@ export class PlanService {
     );
     const unanswered = mergedQuestions.filter((question) => !question.answer?.trim());
     const status = unanswered.length > 0 ? "needs_clarification" : "ready";
+    const diagramProposals =
+      input.diagramTool && status === "ready"
+        ? sanitizeDiagramProposals(parsed.diagramProposals)
+        : [];
 
     return {
       version: "0.1.0",
@@ -254,6 +264,7 @@ export class PlanService {
       ambiguities: parsed.ambiguities,
       ...(mergedQuestions.length > 0 ? { clarifyingQuestions: mergedQuestions } : {}),
       rationale: parsed.rationale,
+      ...(diagramProposals.length > 0 ? { diagramProposals } : {}),
       status,
       createdAt: input.existingCreatedAt ?? now,
       updatedAt: now,

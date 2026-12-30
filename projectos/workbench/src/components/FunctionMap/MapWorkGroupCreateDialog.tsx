@@ -1,5 +1,6 @@
+import { WorkGroupIcon } from '../ui/iconRegistry'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Layers2, X } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 import type { WorkGroupSelectionItem } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -213,10 +214,10 @@ export default function MapWorkGroupCreateDialog({ onCancel, onConfirm }: Props)
             className={`${styles.checkbox}${selected ? ` ${styles.checkboxChecked}` : ''}`}
             aria-hidden
           >
-            {selected ? <Check size={10} strokeWidth={3} /> : null}
+            {selected ? <Check size={12} strokeWidth={1.75} /> : null}
           </span>
           {candidate.kind === 'workgroup' ? (
-            <Layers2 size={14} strokeWidth={1.75} aria-hidden />
+            <WorkGroupIcon size={14} strokeWidth={1.75} aria-hidden />
           ) : null}
           <span className={styles.listItemBody}>
             <span className={styles.listItemTitle}>{candidate.title}</span>
@@ -252,7 +253,6 @@ export default function MapWorkGroupCreateDialog({ onCancel, onConfirm }: Props)
             <h2 id="map-workgroup-create-dialog-heading" className={styles.title}>
               {ts('map.workGroup.createDialog.title')}
             </h2>
-            <p className={styles.prompt}>{ts('map.workGroup.createDialog.description')}</p>
           </div>
 
           <div className={styles.chips}>
@@ -270,7 +270,7 @@ export default function MapWorkGroupCreateDialog({ onCancel, onConfirm }: Props)
                     aria-label={ts('common.close')}
                     onClick={() => removeSelectedKey(candidate.key)}
                   >
-                    <X size={12} strokeWidth={2} />
+                    <X size={12} strokeWidth={1.75} />
                   </button>
                 </span>
               ))

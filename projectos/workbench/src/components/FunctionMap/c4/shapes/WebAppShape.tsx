@@ -14,7 +14,7 @@ export default function WebAppShape(props: C4ShapeProps) {
       </div>
       <div className={styles.webBody}>
         <span className={styles.icon}>
-          <Monitor size={15} strokeWidth={1.75} />
+          <Monitor size={16} strokeWidth={1.75} />
         </span>
         <C4ShapeMeta {...props} />
       </div>

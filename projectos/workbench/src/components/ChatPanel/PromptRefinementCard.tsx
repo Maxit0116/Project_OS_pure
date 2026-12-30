@@ -3,6 +3,7 @@ import type { PromptRefinement } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
 import Checkbox from '../ui/Checkbox'
+import TextArea from '../ui/TextArea'
 import toneStyles from './composer/chatModeTone.module.css'
 import PlanClarificationQuestionItem from './PlanClarificationQuestionItem'
 import {
@@ -81,6 +82,7 @@ export default function PromptRefinementCard({
       className={`${styles.card} ${toneStyles.modeAgent} fade-slide-up ${confirmed ? styles.confirmed : ''}`}
       data-testid="alignment-card"
       data-mode-tone="change"
+      data-pending-confirm={`refinement:${refinement.id}`}
     >
       <div className={styles.header}>
         <span className={styles.title}>{ts('alignment.title')}</span>
@@ -116,8 +118,9 @@ export default function PromptRefinementCard({
                     {ts('alignment.addComment')}
                   </button>
                   {itemDraft?.commentOpen ? (
-                    <textarea
+                    <TextArea
                       className={styles.commentInput}
+                      resize="vertical"
                       value={itemDraft.comment}
                       disabled={confirmed || confirming}
                       placeholder={ts('alignment.commentPlaceholder')}
@@ -135,7 +138,6 @@ export default function PromptRefinementCard({
       {guesses.length > 0 && (
         <section className={`${styles.section} ${styles.guessSection}`} data-alignment-section="guess">
           <h4>{ts('alignment.guesses')}</h4>
-          <p className={styles.sectionHelp}>{ts('alignment.guessesHelp')}</p>
           <ul className={styles.itemList}>
             {guesses.map((item) => {
               const itemDraft = draft.items[item.id]
@@ -159,8 +161,9 @@ export default function PromptRefinementCard({
                     {ts('alignment.addComment')}
                   </button>
                   {itemDraft?.commentOpen ? (
-                    <textarea
+                    <TextArea
                       className={styles.commentInput}
+                      resize="vertical"
                       value={itemDraft.comment}
                       disabled={confirmed || confirming}
                       placeholder={ts('alignment.commentPlaceholder')}

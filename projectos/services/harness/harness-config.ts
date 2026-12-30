@@ -29,7 +29,7 @@ function writeDocument(workspaceRoot: string, relativePath: string, value: unkno
 
 export function saveAgentHarnessConfig(
   workspaceRoot: string,
-  config: AgentHarnessConfig,
+  config: AgentHarnessConfig | Parameters<typeof AgentHarnessConfigSchema.parse>[0],
 ): AgentHarnessConfig {
   const parsed = AgentHarnessConfigSchema.parse(config);
   writeDocument(workspaceRoot, PERMISSIONS_FILE, parsed.permissions);

@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import type { LocalContextBundle } from "../contracts/local-context.js";
 import type { PromptRefinement } from "../contracts/prompt-refinement.js";
 import type { AgentOrchestrator } from "./agent-orchestrator/index.js";
 import type { LoadedProjectOSWorkspace } from "../persistence/workspace-store.js";
+import { copySampleTree } from "../test-support/copy-sample.js";
 
 const sampleWorkspaceRoot = resolve("..", "sample-graph-saas");
 const roots: string[] = [];
@@ -23,7 +24,7 @@ afterEach(() => {
 function copySampleWorkspace(): string {
   const root = mkdtempSync(join(tmpdir(), "local-api-request-decision-"));
   roots.push(root);
-  cpSync(sampleWorkspaceRoot, root, { recursive: true });
+  copySampleTree(sampleWorkspaceRoot, root);
   mkdirSync(join(root, ".projectos"), { recursive: true });
   return root;
 }
@@ -188,7 +189,7 @@ describe("ProjectOSLocalApi requestDecision product path", () => {
     expect(state.events.some((event) => event.type === "decision_summary")).toBe(true);
   });
 
-  it("refuses a second answer and keeps restart resolves from auto-writing", async () => {
+  it("keeps identical re-resolve idempotent and refuses a conflicting second answer", async () => {
     const workspaceRoot = copySampleWorkspace();
     const api = new ProjectOSLocalApi({
       sampleWorkspaceRoot: workspaceRoot,
@@ -219,8 +220,15 @@ describe("ProjectOSLocalApi requestDecision product path", () => {
     await expect(api.resolveRunDecision(
       project.projectId,
       "decision_api_once",
-      2,
+      1,
       { optionId: "continue" },
+    )).resolves.toMatchObject({ status: "resolved", revision: 2 });
+
+    await expect(api.resolveRunDecision(
+      project.projectId,
+      "decision_api_once",
+      1,
+      { optionId: "stop" },
     )).rejects.toThrow(/cannot be answered again|no longer pending/i);
 
     const restarted = new ProjectOSLocalApi({
@@ -231,5 +239,7 @@ describe("ProjectOSLocalApi requestDecision product path", () => {
     const listed = await restarted.listRunDecisions(project.projectId, "run_once");
     expect(listed[0]?.status).toBe("resolved");
     expect(apiOrchestrator(restarted).hasActiveDecisionWait("decision_api_once")).toBe(false);
+    const restored = await restarted.listRestoredPendingDecisions(project.projectId, "run_once");
+    expect(restored.count).toBe(0);
   });
 });

@@ -5,6 +5,8 @@ export interface RestListedPullRequest {
   headRef: string;
   baseRef: string;
   state: "open" | "closed" | "merged";
+  headOwner?: string;
+  headSha?: string;
 }
 
 export function parseGithubOwnerRepo(
@@ -25,6 +27,9 @@ export function parseGithubOwnerRepo(
   return undefined;
 }
 
+/** Keep Graph / Locator soft-fetches snappy when api.github.com is unreachable. */
+const GITHUB_API_FETCH_TIMEOUT_MS = 3_000;
+
 async function githubApiFetch(
   path: string,
   accessToken: string,
@@ -36,7 +41,24 @@ async function githubApiFetch(
   headers.set("Authorization", `Bearer ${accessToken}`);
   headers.set("User-Agent", "ProjectOS");
   headers.set("X-GitHub-Api-Version", "2022-11-28");
-  return fetchImpl(`https://api.github.com${path}`, { ...init, headers });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GITHUB_API_FETCH_TIMEOUT_MS);
+  // Honor a caller signal if present; otherwise use our connect/read budget.
+  const onAbort = () => controller.abort();
+  if (init.signal) {
+    if (init.signal.aborted) controller.abort();
+    else init.signal.addEventListener("abort", onAbort, { once: true });
+  }
+  try {
+    return await fetchImpl(`https://api.github.com${path}`, {
+      ...init,
+      headers,
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+    init.signal?.removeEventListener("abort", onAbort);
+  }
 }
 
 export async function listBranchesViaRest(
@@ -105,21 +127,35 @@ export async function listPullRequestsViaRest(
     number: number;
     title: string;
     html_url: string;
-    head?: { ref?: string };
+    head?: {
+      ref?: string;
+      sha?: string;
+      repo?: { owner?: { login?: string } | null } | null;
+      user?: { login?: string } | null;
+    };
     base?: { ref?: string };
     state?: string;
     merged_at?: string | null;
   }>;
   return {
     available: true,
-    pullRequests: raw.map((item) => ({
-      number: item.number,
-      title: item.title,
-      url: item.html_url,
-      headRef: item.head?.ref ?? "unknown",
-      baseRef: item.base?.ref ?? "unknown",
-      state: "open" as const,
-    })),
+    pullRequests: raw.map((item) => {
+      const headOwner =
+        item.head?.repo?.owner?.login?.trim() ||
+        item.head?.user?.login?.trim() ||
+        undefined;
+      const headSha = item.head?.sha?.trim() || undefined;
+      return {
+        number: item.number,
+        title: item.title,
+        url: item.html_url,
+        headRef: item.head?.ref ?? "unknown",
+        baseRef: item.base?.ref ?? "unknown",
+        state: "open" as const,
+        ...(headOwner ? { headOwner } : {}),
+        ...(headSha ? { headSha } : {}),
+      };
+    }),
   };
 }
 

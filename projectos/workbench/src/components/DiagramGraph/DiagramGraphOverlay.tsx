@@ -1,22 +1,28 @@
+import { DiagramGraphIcon } from '../ui/customIcons'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Network, X } from 'lucide-react'
+import { ArrowLeft, X } from 'lucide-react'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
+import { returnFromDiagram } from '../../state/diagramNavigation'
+import { useWireframePackStore } from '../../state/wireframePackStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
+import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import Button from '../ui/Button'
 import WireframePackWorkspace from '../WireframePack/WireframePackWorkspace'
 import DiagramGoalComposer from './DiagramGoalComposer'
 import DiagramGraphRail from './DiagramGraphRail'
 import DiagramNotebookRail from './DiagramNotebookRail'
-import DiagramStagePager, { DiagramStyleOnboardingCard } from './DiagramStagePager'
+import DiagramSourceBar from './DiagramSourceBar'
+import DiagramStagePager from './DiagramStagePager'
 import {
-  collectDiagramIds,
+  collectSiblingDiagramIds,
   createDiagramRailFolder,
   emptyDiagramGraphRailLayout,
+  findDiagramFolderEntry,
   insertDiagramFolderOnRail,
   insertDiagramOnRail,
   loadDiagramGraphRailLayout,
@@ -29,6 +35,11 @@ import {
   syncRailLayoutWithDiagrams,
   type DiagramGraphRailLayout,
 } from './diagramGraphRailLayout'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
+import DiagramGraphSampleToolbar from './sample/DiagramGraphSampleToolbar'
+import DiagramSampleLinkBar from './sample/DiagramSampleLinkBar'
+import { useDiagramGraphSampleStore } from './sample/diagramGraphSampleStore'
 import styles from './DiagramGraphOverlay.module.css'
 
 export default function DiagramGraphOverlay() {
@@ -39,17 +50,20 @@ export default function DiagramGraphOverlay() {
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const project = useWorkbenchStore((s) => s.project)
   const terminalOpen = useBottomDockStore((s) => s.open)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
   const { ts } = useI18n()
+
+  const sampleEnabled = useDiagramGraphSampleStore((s) => s.enabled)
+  const sampleSeedEpoch = useDiagramGraphSampleStore((s) => s.seedEpoch)
+  const applySample = useDiagramGraphSampleStore((s) => s.applyToWorkbench)
 
   const artifacts = useDiagramGraphStore((s) => s.artifacts)
   const currentArtifactId = useDiagramGraphStore((s) => s.currentArtifactId)
   const busy = useDiagramGraphStore((s) => s.busy)
   const ensuring = useDiagramGraphStore((s) => s.ensuring)
   const skillStatus = useDiagramGraphStore((s) => s.skillStatus)
-  const onboardingOpen = useDiagramGraphStore((s) => s.onboardingOpen)
   const loadForWorkspace = useDiagramGraphStore((s) => s.loadForWorkspace)
   const ensureSkill = useDiagramGraphStore((s) => s.ensureSkill)
-  const chooseStyle = useDiagramGraphStore((s) => s.chooseStyle)
   const selectArtifact = useDiagramGraphStore((s) => s.selectArtifact)
   const beginNewDiagram = useDiagramGraphStore((s) => s.beginNewDiagram)
   const deleteArtifact = useDiagramGraphStore((s) => s.deleteArtifact)
@@ -61,6 +75,12 @@ export default function DiagramGraphOverlay() {
   const setSurfaceMode = useDiagramGraphStore((s) => s.setSurfaceMode)
   const setTypeHint = useDiagramGraphStore((s) => s.setTypeHint)
   const typeHint = useDiagramGraphStore((s) => s.typeHint)
+  const returnTo = useDiagramGraphStore((s) => s.returnTo)
+  const setReturnTo = useDiagramGraphStore((s) => s.setReturnTo)
+
+  const wireframePack = useWireframePackStore((s) => s.currentPack)
+  const wireframeBusy = useWireframePackStore((s) => s.busy)
+  const wireframeStageMode = useWireframePackStore((s) => s.stageMode)
 
   const [railLayout, setRailLayout] = useState<DiagramGraphRailLayout>(() =>
     emptyDiagramGraphRailLayout(),
@@ -74,8 +94,8 @@ export default function DiagramGraphOverlay() {
     [railLayout, artifacts],
   )
   const orderedDiagramIds = useMemo(
-    () => collectDiagramIds(mergedRail.entries),
-    [mergedRail.entries],
+    () => collectSiblingDiagramIds(mergedRail.entries, currentArtifactId),
+    [mergedRail.entries, currentArtifactId],
   )
 
   const persistRail = (next: DiagramGraphRailLayout) => {
@@ -84,29 +104,48 @@ export default function DiagramGraphOverlay() {
   }
 
   useEffect(() => {
-    if (!open || !project) return
+    if (!open) return
+    if (sampleEnabled) {
+      applySample()
+      return
+    }
+    if (!project) return
     void (async () => {
       await ensureSkill()
       await loadForWorkspace()
     })()
-  }, [open, project, ensureSkill, loadForWorkspace])
+  }, [
+    open,
+    project,
+    ensureSkill,
+    loadForWorkspace,
+    sampleEnabled,
+    sampleSeedEpoch,
+    applySample,
+  ])
 
   useEffect(() => {
+    if (sampleEnabled) {
+      setRailLayout(emptyDiagramGraphRailLayout())
+      return
+    }
     if (!project?.projectId) {
       setRailLayout(emptyDiagramGraphRailLayout())
       return
     }
     setRailLayout(loadDiagramGraphRailLayout(project.projectId))
-  }, [project?.projectId])
+  }, [project?.projectId, sampleEnabled])
 
   useEffect(() => {
+    if (sampleEnabled) return
     clear()
-  }, [project?.projectId, clear])
+  }, [project?.projectId, clear, sampleEnabled])
 
   useEffect(() => {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (isMainPromptComposerOpen()) return
         if (renamingFolderId) {
           setRenamingFolderId(null)
           return
@@ -118,6 +157,10 @@ export default function DiagramGraphOverlay() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open, renamingFolderId, setDiagramGraphOpen])
 
+  useEffect(() => {
+    if (!open) setReturnTo(null)
+  }, [open, setReturnTo])
+
   if (!open) return null
 
   const shield = sessionGraphShieldCssInsets({
@@ -126,13 +169,18 @@ export default function DiagramGraphOverlay() {
     terminalOpen,
   })
 
-  const statusLabel = ensuring
-    ? ts('chat.diagramGraph.statusInstalling')
-    : !skillStatus?.installed
-      ? ts('chat.diagramGraph.statusMissing')
-      : onboardingOpen
-        ? ts('chat.diagramGraph.statusStylePending')
-        : ts('chat.diagramGraph.statusReady')
+  const statusLabel =
+    surfaceMode === 'wireframe'
+      ? wireframeBusy
+        ? ts('chat.wireframePack.statusBusy')
+        : wireframePack
+          ? `${wireframePack.status}${wireframePack.version > 0 ? ` v${wireframePack.version}` : ''}`
+          : ts('chat.wireframePack.statusIdle')
+      : ensuring
+        ? ts('chat.diagramGraph.statusInstalling')
+        : !skillStatus?.installed
+          ? ts('chat.diagramGraph.statusMissing')
+          : ts('chat.diagramGraph.statusReady')
 
   return (
     <GraphOverlayFrame
@@ -140,48 +188,90 @@ export default function DiagramGraphOverlay() {
       resizing={panelResizing}
       label={ts('chat.diagramGraph.title')}
     >
-      <div className={styles.root} data-diagram-graph-overlay="">
-        <div className={styles.header}>
-          <Network size={16} aria-hidden />
-          <h2 className={styles.title}>{ts('chat.diagramGraph.title')}</h2>
-          <span className={styles.statusChip}>{statusLabel}</span>
-          <span className={styles.statusChip}>
-            {surfaceMode === 'wireframe'
-              ? ts('chat.diagramGraph.surfaceWireframe')
-              : ts('chat.diagramGraph.surfaceDiagram')}
-          </span>
-          <div className={styles.headerSpacer} />
-          <Button
-            type="button"
-            size="sm"
-            variant={surfaceMode === 'diagram' ? 'primary' : 'ghost'}
-            onClick={() => {
-              setSurfaceMode('diagram')
-              if (typeHint === 'ui-wireframe') setTypeHint('auto')
-            }}
-          >
-            {ts('chat.diagramGraph.surfaceDiagram')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant={surfaceMode === 'wireframe' ? 'primary' : 'ghost'}
-            onClick={() => {
-              setSurfaceMode('wireframe')
-              setTypeHint('ui-wireframe')
-            }}
-          >
-            {ts('chat.diagramGraph.surfaceWireframe')}
-          </Button>
-          <button
-            type="button"
-            className={styles.closeButton}
-            aria-label={ts('chat.diagramGraph.close')}
-            title={ts('chat.diagramGraph.close')}
-            onClick={() => setDiagramGraphOpen(false)}
-          >
-            <X size={16} aria-hidden />
-          </button>
+      <div
+        className={styles.root}
+        data-diagram-graph-overlay=""
+        data-prompt-surface={surfaceMode === 'wireframe' ? 'wireframe' : 'diagram'}
+        data-diagram-graph-sample={sampleEnabled ? 'on' : 'off'}
+      >
+        <div
+          className={headerStyles.chrome}
+          data-graph-overlay-chrome=""
+        >
+          <div className={headerStyles.leading}>
+            {returnTo === 'agent-flow' ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => returnFromDiagram()}
+              >
+                <ArrowLeft size={14} aria-hidden />
+                {ts('chat.diagramRef.backToAgentFlow')}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant={surfaceMode === 'diagram' ? 'primary' : 'ghost'}
+              onClick={() => {
+                setSurfaceMode('diagram')
+                if (typeHint === 'ui-wireframe') setTypeHint('auto')
+              }}
+            >
+              {ts('chat.diagramGraph.surfaceDiagram')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={surfaceMode === 'wireframe' ? 'primary' : 'ghost'}
+              onClick={() => {
+                setSurfaceMode('wireframe')
+                setTypeHint('ui-wireframe')
+              }}
+            >
+              {ts('chat.diagramGraph.surfaceWireframe')}
+            </Button>
+          </div>
+          <GraphOverlayHeaderTitle label={ts('chat.diagramGraph.title')}>
+            <DiagramGraphIcon size={16} aria-hidden />
+            <h2 className={styles.title}>{ts('chat.diagramGraph.title')}</h2>
+            <span className={styles.statusChip}>{statusLabel}</span>
+            <span className={styles.statusChip}>
+              {surfaceMode === 'wireframe'
+                ? ts('chat.diagramGraph.surfaceWireframe')
+                : ts('chat.diagramGraph.surfaceDiagram')}
+            </span>
+            {surfaceMode === 'wireframe' && wireframePack?.featureId ? (
+              <span
+                className={styles.statusChip}
+                title={ts('chat.wireframePack.featureBound')}
+              >
+                {ts('chat.wireframePack.featureBadge', { id: wireframePack.featureId })}
+              </span>
+            ) : null}
+            {surfaceMode === 'wireframe' &&
+            wireframePack?.freezeMeta?.mode === 'main_path' ? (
+              <span className={styles.statusChip}>
+                {ts('chat.wireframePack.partialFreezeBadge')}
+              </span>
+            ) : null}
+            {surfaceMode === 'wireframe' && wireframeStageMode === 'split' ? (
+              <span className={styles.statusChip}>{ts('chat.wireframePack.modeSplit')}</span>
+            ) : null}
+          </GraphOverlayHeaderTitle>
+          <div className={headerStyles.trailing}>
+            <DiagramGraphSampleToolbar />
+            <button
+              type="button"
+              className={styles.closeButton}
+              aria-label={ts('chat.diagramGraph.close')}
+              title={ts('chat.diagramGraph.close')}
+              onClick={() => setDiagramGraphOpen(false)}
+            >
+              <X size={16} aria-hidden />
+            </button>
+          </div>
         </div>
 
         <div className={styles.body}>
@@ -198,8 +288,24 @@ export default function DiagramGraphOverlay() {
                 activeDiagramId={currentArtifactId}
                 renamingFolderId={renamingFolderId}
                 onOpen={(id) => void selectArtifact(id)}
-                onCreate={beginNewDiagram}
+                onCreate={() => {
+                  if (sampleEnabled) {
+                    pushToast({
+                      type: 'info',
+                      message: ts('chat.diagramGraph.sample.noBackend'),
+                    })
+                    return
+                  }
+                  beginNewDiagram()
+                }}
                 onCreateFolder={() => {
+                  if (sampleEnabled) {
+                    pushToast({
+                      type: 'info',
+                      message: ts('chat.diagramGraph.sample.noBackend'),
+                    })
+                    return
+                  }
                   const created = createDiagramRailFolder(
                     railLayoutRef.current,
                     ts('chat.diagramGraph.folderUntitled'),
@@ -213,14 +319,15 @@ export default function DiagramGraphOverlay() {
                 }}
                 onCancelRenameFolder={() => {
                   if (!renamingFolderId) return
-                  const folder = mergedRail.entries.find(
-                    (entry) => entry.kind === 'folder' && entry.id === renamingFolderId,
+                  const folder = findDiagramFolderEntry(
+                    railLayoutRef.current.entries,
+                    renamingFolderId,
                   )
                   if (
                     folder &&
-                    folder.kind === 'folder' &&
-                    !folder.title.trim() &&
-                    folder.children.length === 0
+                    folder.children.length === 0 &&
+                    (!folder.title.trim() ||
+                      folder.title.trim() === ts('chat.diagramGraph.folderUntitled'))
                   ) {
                     persistRail(
                       removeDiagramFolderFromLayout(railLayoutRef.current, renamingFolderId),
@@ -228,9 +335,24 @@ export default function DiagramGraphOverlay() {
                   }
                   setRenamingFolderId(null)
                 }}
-                onRemoveFolder={(folderId) =>
+                onRemoveDiagram={(diagramId) => {
+                  if (sampleEnabled) {
+                    pushToast({
+                      type: 'info',
+                      message: ts('chat.diagramGraph.sample.noBackend'),
+                    })
+                    return
+                  }
+                  void deleteArtifact(diagramId).then((ok) => {
+                    if (ok) {
+                      persistRail(removeDiagramFromLayout(railLayoutRef.current, diagramId))
+                    }
+                  })
+                }}
+                onRemoveFolder={(folderId) => {
+                  if (renamingFolderId === folderId) setRenamingFolderId(null)
                   persistRail(removeDiagramFolderFromLayout(railLayoutRef.current, folderId))
-                }
+                }}
                 onMoveIntoFolder={(diagramId, folderId) =>
                   persistRail(moveDiagramIntoFolder(railLayoutRef.current, diagramId, folderId))
                 }
@@ -249,27 +371,13 @@ export default function DiagramGraphOverlay() {
                 onMoveFolderToRail={(folderId) =>
                   persistRail(insertDiagramFolderOnRail(railLayoutRef.current, folderId))
                 }
-                onDeleteDiagram={(diagramId) => {
-                  void deleteArtifact(diagramId).then((ok) => {
-                    if (ok) {
-                      persistRail(removeDiagramFromLayout(railLayoutRef.current, diagramId))
-                    }
-                  })
-                }}
               />
 
               <div className={styles.main}>
+                <DiagramSampleLinkBar />
+                <DiagramSourceBar />
                 <div className={styles.stageRow}>
-                  <DiagramStagePager
-                    orderedDiagramIds={orderedDiagramIds}
-                    onboarding={
-                      <DiagramStyleOnboardingCard
-                        busy={busy}
-                        onChooseProjectOs={() => void chooseStyle('project-os-tech')}
-                        onChooseDefault={() => void chooseStyle('default')}
-                      />
-                    }
-                  />
+                  <DiagramStagePager orderedDiagramIds={orderedDiagramIds} />
                   <DiagramNotebookRail />
                 </div>
                 <DiagramGoalComposer />

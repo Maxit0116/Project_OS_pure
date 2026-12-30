@@ -34,4 +34,4 @@
 
 ## 未知工具
 
-`evaluateToolCall` 对未注册名称一律 **deny**。`grep_workspace` 即使已注册，也不是开放工具。词法检索和符号查询继续由服务器发起。
+`evaluateToolCall` 对未注册名称一律 **deny**。`grep_workspace` 即使已注册，也不是开放工具。词法检索和符号查询继续由服务器发起。CodeGraph 的 lookup / callers / impact / context 同样只由服务器调用，不注册成模型可自由使用的工具，也不把 `codegraph serve --mcp` 写进项目 MCP 列表。

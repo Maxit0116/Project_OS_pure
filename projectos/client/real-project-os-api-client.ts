@@ -1,5 +1,10 @@
 import type { AgentRun } from "../contracts/agent-run.js";
-import type { RunCheckpoint, RunDecision } from "../contracts/run-state.js";
+import type {
+  RestoredPendingDecisions,
+  RunCheckpoint,
+  RunDecision,
+} from "../contracts/run-state.js";
+import type { DelegateLiveWaitSnapshot } from "../contracts/delegate-live-wait.js";
 import type { GlobalContextBundle, NodeContextBundle } from "../contracts/local-context.js";
 import type {
   AgentAnswerResult,
@@ -21,6 +26,7 @@ import type {
 import type { VerificationRunResult } from "../contracts/exec-command.js";
 import type { VerificationCommandApprovalStatus } from "../contracts/verification-command-approval.js";
 import type { AgentRunEvent, AgentTransientTrace } from "../contracts/events.js";
+import type { StreamingDeltaEvent } from "../contracts/run-state.js";
 import type { ProjectGraph, StructureScanOptions } from "../contracts/graph.js";
 import type {
   StructureScanProgress,
@@ -191,6 +197,20 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.checkoutWorkspaceBranch(projectId, branch);
   }
 
+  stashWorkspaceChanges(
+    projectId: string,
+    input: { message?: string } = {},
+  ) {
+    return this.transport.stashWorkspaceChanges(projectId, input);
+  }
+
+  commitWorkspaceChanges(
+    projectId: string,
+    input: { message: string },
+  ) {
+    return this.transport.commitWorkspaceChanges(projectId, input);
+  }
+
   createWorkspaceBranch(
     projectId: string,
     input: {
@@ -325,6 +345,32 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.importGitHubAuthFromGhCli();
   }
 
+  getUserAccountStatus() {
+    return this.transport.getUserAccountStatus();
+  }
+
+  getUserAccountProfile() {
+    return this.transport.getUserAccountProfile();
+  }
+
+  beginGoogleOAuth() {
+    return this.transport.beginGoogleOAuth();
+  }
+
+  cancelGoogleOAuth() {
+    return this.transport.cancelGoogleOAuth();
+  }
+
+  activateUserAccountProvider(
+    provider: import("../contracts/user-account.js").UserAccountProvider,
+  ) {
+    return this.transport.activateUserAccountProvider(provider);
+  }
+
+  signOutUserAccount() {
+    return this.transport.signOutUserAccount();
+  }
+
   getNodeContext(projectId: string, nodeId: string): Promise<ContextPayload> {
     return this.transport.getNodeContext(projectId, nodeId);
   }
@@ -372,6 +418,21 @@ export class RealProjectOSApiClient implements ProjectOSApi {
 
   getFileContent(projectId: string, path: string): Promise<string> {
     return this.transport.getFileContent(projectId, path);
+  }
+
+  getCodeGraphStatus(projectId: string): Promise<import("../contracts/code-graph.js").CodeGraphStatus> {
+    return this.transport.getCodeGraphStatus(projectId);
+  }
+
+  getCodeGraphFileFacts(
+    projectId: string,
+    path: string,
+  ): Promise<import("../contracts/code-graph.js").CodeGraphFileFacts> {
+    return this.transport.getCodeGraphFileFacts(projectId, path);
+  }
+
+  rebuildCodeGraph(projectId: string): Promise<import("../contracts/code-graph.js").CodeGraphStatus> {
+    return this.transport.rebuildCodeGraph(projectId);
   }
 
   getWorkspaceFileDataUrl(projectId: string, path: string): Promise<string> {
@@ -456,6 +517,20 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.summarizeChatSessionTitle(projectId, sessionId);
   }
 
+  judgeSessionAffinityHygiene(
+    projectId: string,
+    request: import("../contracts/session-affinity-llm.js").SessionAffinityHygieneJudgeRequest,
+  ): Promise<import("../contracts/session-affinity-llm.js").SessionAffinityHygieneJudgeResponse> {
+    return this.transport.judgeSessionAffinityHygiene(projectId, request);
+  }
+
+  judgeSessionAffinityRoute(
+    projectId: string,
+    request: import("../contracts/session-affinity-llm.js").SessionAffinityRouteJudgeRequest,
+  ): Promise<import("../contracts/session-affinity-llm.js").SessionAffinityRouteJudgeResponse> {
+    return this.transport.judgeSessionAffinityRoute(projectId, request);
+  }
+
   forkChatSession(
     projectId: string,
     parentSessionId: string,
@@ -474,6 +549,76 @@ export class RealProjectOSApiClient implements ProjectOSApi {
 
   deleteChatSession(projectId: string, sessionId: string): Promise<boolean> {
     return this.transport.deleteChatSession(projectId, sessionId);
+  }
+
+  getSessionWorkspacePrefs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return this.transport.getSessionWorkspacePrefs(projectId);
+  }
+
+  setSessionWorkspacePrefs(
+    projectId: string,
+    prefs: Partial<import("../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return this.transport.setSessionWorkspacePrefs(projectId, prefs);
+  }
+
+  listSessionWorkspaceDocs(
+    projectId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    return this.transport.listSessionWorkspaceDocs(projectId);
+  }
+
+  getSessionWorkspaceDoc(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.transport.getSessionWorkspaceDoc(projectId, graphId);
+  }
+
+  mutateSessionWorkspace(
+    projectId: string,
+    graphId: string,
+    mutation: import("../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.transport.mutateSessionWorkspace(projectId, graphId, mutation);
+  }
+
+  mergeSessionWorkspaceGraphs(
+    projectId: string,
+    fromGraphId: string,
+    toGraphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.transport.mergeSessionWorkspaceGraphs(projectId, fromGraphId, toGraphId);
+  }
+
+  suggestSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlan> {
+    return this.transport.suggestSessionWorkspaces(projectId, graphId);
+  }
+
+  applySuggestedSessionWorkspaces(
+    projectId: string,
+    graphId: string,
+    plan: import("../contracts/session-workspace.js").SessionWorkspacePlan,
+    acceptedIds: string[],
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return this.transport.applySuggestedSessionWorkspaces(
+      projectId,
+      graphId,
+      plan,
+      acceptedIds,
+    );
+  }
+
+  matchChatSessionToWorkspace(
+    projectId: string,
+    sessionId: string,
+  ): Promise<import("../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
+    return this.transport.matchChatSessionToWorkspace(projectId, sessionId);
   }
 
   setLastActiveChatSession(projectId: string, sessionId: string): Promise<void> {
@@ -506,8 +651,139 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.askAgent(request);
   }
 
+  runDesktopComputerUse(
+    request: import("../contracts/desktop-computer-use.js").DesktopComputerUseRequest,
+  ): Promise<import("../contracts/desktop-computer-use.js").DesktopComputerUseResult> {
+    return this.transport.runDesktopComputerUse(request);
+  }
+
+  getDesktopComputerUseProgress(
+    projectId: string,
+  ): Promise<import("../contracts/desktop-computer-use.js").DesktopComputerUseProgress> {
+    return this.transport.getDesktopComputerUseProgress(projectId);
+  }
+
   listSkills(projectId: string): Promise<ListSkillsResult> {
     return this.transport.listSkills(projectId);
+  }
+
+  listAssetPacks(projectId: string) {
+    if (!this.transport.listAssetPacks) {
+      return Promise.resolve([]);
+    }
+    return this.transport.listAssetPacks(projectId);
+  }
+
+  searchAssets(
+    projectId: string,
+    query: Partial<import("../contracts/asset-library.js").AssetSearchQuery>,
+  ) {
+    if (!this.transport.searchAssets) {
+      return Promise.resolve({
+        items: [],
+        total: 0,
+        mode: "offline" as const,
+        sourcesQueried: [],
+        warnings: ["Asset library transport is not connected."],
+      });
+    }
+    return this.transport.searchAssets(projectId, query);
+  }
+
+  getAssetItem(projectId: string, itemId: string) {
+    if (!this.transport.getAssetItem) {
+      return Promise.resolve(null);
+    }
+    return this.transport.getAssetItem(projectId, itemId);
+  }
+
+  installAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").InstallAssetRequest,
+  ) {
+    if (!this.transport.installAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.installAsset(projectId, request);
+  }
+
+  capturePrivateAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").CapturePrivateAssetRequest,
+  ) {
+    if (!this.transport.capturePrivateAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.capturePrivateAsset(projectId, request);
+  }
+
+  updatePrivateAsset(
+    projectId: string,
+    request: import("../contracts/asset-library.js").UpdatePrivateAssetRequest,
+  ) {
+    if (!this.transport.updatePrivateAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.updatePrivateAsset(projectId, request);
+  }
+
+  deletePrivateAsset(projectId: string, itemId: string) {
+    if (!this.transport.deletePrivateAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.deletePrivateAsset(projectId, itemId);
+  }
+
+  scanRepoAssets(projectId: string) {
+    if (!this.transport.scanRepoAssets) {
+      return Promise.resolve([]);
+    }
+    return this.transport.scanRepoAssets(projectId);
+  }
+
+  promoteAssetToPersonal(
+    projectId: string,
+    request: import("../contracts/asset-library.js").PromoteAssetRequest,
+  ) {
+    if (!this.transport.promoteAssetToPersonal) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.promoteAssetToPersonal(projectId, request);
+  }
+
+  deletePersonalAsset(projectId: string, itemId: string) {
+    if (!this.transport.deletePersonalAsset) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.deletePersonalAsset(projectId, itemId);
+  }
+
+  listAssetProviders(projectId: string) {
+    if (!this.transport.listAssetProviders) {
+      return Promise.resolve([]);
+    }
+    return this.transport.listAssetProviders(projectId);
+  }
+
+  getAssetCacheStats(projectId: string) {
+    if (!this.transport.getAssetCacheStats) {
+      return Promise.reject(new Error("Asset library transport is not connected."));
+    }
+    return this.transport.getAssetCacheStats(projectId);
+  }
+
+  clearAssetCache(projectId: string) {
+    if (!this.transport.clearAssetCache) {
+      return Promise.resolve();
+    }
+    return this.transport.clearAssetCache(projectId);
+  }
+
+  generateAssetCredits(projectId: string) {
+    if (!this.transport.generateAssetCredits) {
+      return Promise.resolve("");
+    }
+    return this.transport.generateAssetCredits(projectId);
   }
 
   listExecutors(projectId: string): Promise<ExecutorOption[]> {
@@ -665,6 +941,13 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.listRunDecisions(projectId, rootRunId);
   }
 
+  listRestoredPendingDecisions(
+    projectId: string,
+    rootRunId: string,
+  ): Promise<RestoredPendingDecisions> {
+    return this.transport.listRestoredPendingDecisions(projectId, rootRunId);
+  }
+
   resolveRunDecision(
     projectId: string,
     decisionId: string,
@@ -679,6 +962,12 @@ export class RealProjectOSApiClient implements ProjectOSApi {
       answer,
       status,
     );
+  }
+
+  getDelegateLiveWaitSnapshot(
+    parentRunId: string,
+  ): Promise<DelegateLiveWaitSnapshot | null> {
+    return this.transport.getDelegateLiveWaitSnapshot(parentRunId);
   }
 
   getRunCheckpoint(projectId: string, checkpointId: string): Promise<RunCheckpoint | null> {
@@ -725,6 +1014,30 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.listWorkforceAgents(request);
   }
 
+  listDomainPlaybooks(
+    request: import("../contracts/domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("../contracts/domain-playbook.js").ListDomainPlaybooksResult> {
+    return this.transport.listDomainPlaybooks(request);
+  }
+
+  getSpecialistState(
+    request: import("../contracts/domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("../contracts/domain-playbook.js").SpecialistState> {
+    return this.transport.getSpecialistState(request);
+  }
+
+  resolveSpecialistProposal(
+    request: import("../contracts/domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("../contracts/domain-playbook.js").SpecialistState> {
+    return this.transport.resolveSpecialistProposal(request);
+  }
+
+  updateSpecialistSettings(
+    request: import("../contracts/domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("../contracts/domain-playbook.js").UpdateSpecialistSettingsResult> {
+    return this.transport.updateSpecialistSettings(request);
+  }
+
   draftWorkforceAgent(
     request: import("../contracts/agent-workforce.js").DraftWorkforceAgentRequest,
   ): Promise<import("../contracts/agent-workforce.js").DraftWorkforceAgentResult> {
@@ -758,7 +1071,7 @@ export class RealProjectOSApiClient implements ProjectOSApi {
 
   streamAgentRun(
     runId: string,
-    cb: (event: AgentRunEvent) => void,
+    cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,
     transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable {
     return this.transport.streamAgentRun(runId, cb, transientCb);
@@ -1044,7 +1357,7 @@ export class RealProjectOSApiClient implements ProjectOSApi {
   installAgentFromCatalog(
     projectId: string,
     input: import("../contracts/agent-marketplace.js").InstallAgentFromCatalogInput,
-  ): Promise<import("../contracts/agent-pool-trace.js").AgentDefinition> {
+  ): Promise<import("../contracts/agent-marketplace.js").InstallAgentFromCatalogResult> {
     return this.transport.installAgentFromCatalog(projectId, input);
   }
 
@@ -1233,9 +1546,17 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.deleteSecret(ref);
   }
 
+  listLoopConnectorCredentials() {
+    return this.transport.listLoopConnectorCredentials();
+  }
 
+  setLoopConnectorCredential(credentialRefId: string, secret: string) {
+    return this.transport.setLoopConnectorCredential(credentialRefId, secret);
+  }
 
-
+  deleteLoopConnectorCredential(credentialRefId: string) {
+    return this.transport.deleteLoopConnectorCredential(credentialRefId);
+  }
 
   consumeFallbackNotice(projectId: string): Promise<string | undefined> {
     return this.transport.consumeFallbackNotice(projectId);
@@ -1352,6 +1673,10 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     );
   }
 
+  createSpatialCaptureFolder(projectId: string, name: string) {
+    return this.transport.createSpatialCaptureFolder(projectId, name);
+  }
+
   renameSpatialCaptureFolder(
     projectId: string,
     folderId: string,
@@ -1466,17 +1791,154 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.approveLoopSpec(projectId, loopId, spec);
   }
 
+  preflightLoopRun(
+    projectId: string,
+    loopId: string,
+    options?: {
+      specVersion?: string;
+      branch?: string;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+    },
+  ) {
+    return this.transport.preflightLoopRun(projectId, loopId, options);
+  }
+
+  ingestLoopTaskMaterial(
+    projectId: string,
+    input: {
+      fileName: string;
+      mimeType?: string;
+      bytesBase64: string;
+      materialId?: string;
+      xlsxSelection?: {
+        sheet?: string;
+        cellRange?: string;
+        role?: "requirement" | "test" | "business";
+      };
+      pdfSelection?: { pageStart?: number; pageEnd?: number };
+    },
+  ) {
+    return this.transport.ingestLoopTaskMaterial(projectId, input);
+  }
+
+  ingestLoopUrlMaterial(
+    projectId: string,
+    input: {
+      url: string;
+      materialId?: string;
+      title?: string;
+    },
+  ) {
+    return this.transport.ingestLoopUrlMaterial(projectId, input);
+  }
+
   startLoopInstance(
     projectId: string,
     loopId: string,
     specVersion?: string,
     featureNodeId?: string,
+    options?: {
+      branch?: string;
+      materials?: import("../contracts/loop-task-materials.js").LoopTaskMaterial[];
+      skipPreflight?: boolean;
+    },
   ) {
-    return this.transport.startLoopInstance(projectId, loopId, specVersion, featureNodeId);
+    return this.transport.startLoopInstance(
+      projectId,
+      loopId,
+      specVersion,
+      featureNodeId,
+      options,
+    );
+  }
+
+  startLoopInstanceWithParams(
+    projectId: string,
+    loopId: string,
+    params: Record<string, unknown>,
+    options?: { specVersion?: string; idempotencyKey?: string },
+  ) {
+    return this.transport.startLoopInstanceWithParams(projectId, loopId, params, options);
+  }
+
+  startLoopInstanceFromEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ) {
+    return this.transport.startLoopInstanceFromEvent(projectId, loopId, event);
+  }
+
+  enqueueOfflineLoopEvent(
+    projectId: string,
+    loopId: string,
+    event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ) {
+    return this.transport.enqueueOfflineLoopEvent(projectId, loopId, event);
+  }
+
+  listOfflineLoopEventQueue(projectId: string) {
+    return this.transport.listOfflineLoopEventQueue(projectId);
+  }
+
+  drainOfflineLoopEventQueue(projectId: string, options?: { max?: number }) {
+    return this.transport.drainOfflineLoopEventQueue(projectId, options);
+  }
+
+  listPendingLoopConnectorOps(projectId: string, loopId: string) {
+    return this.transport.listPendingLoopConnectorOps(projectId, loopId);
+  }
+
+  settleLoopConnectorOp(projectId: string, loopId: string, instanceId: string) {
+    return this.transport.settleLoopConnectorOp(projectId, loopId, instanceId);
+  }
+
+  recoverAndSettleLoopOfflineQueue(
+    projectId: string,
+    options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ) {
+    return this.transport.recoverAndSettleLoopOfflineQueue!(
+      projectId,
+      options ?? {},
+    );
+  }
+
+  getLastLoopOfflineAutoSettleSummary(projectId: string) {
+    return this.transport.getLastLoopOfflineAutoSettleSummary!(projectId);
+  }
+
+  restoreLoopInstanceFromCheckpoint(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ) {
+    return this.transport.restoreLoopInstanceFromCheckpoint(projectId, loopId, instanceId);
+  }
+
+  listLoopRunHistory(projectId: string, loopId: string) {
+    return this.transport.listLoopRunHistory(projectId, loopId);
+  }
+
+  deriveDraftFromLoopInstance(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+  ) {
+    return this.transport.deriveDraftFromLoopInstance(projectId, loopId, instanceId);
   }
 
   pauseLoopInstance(projectId: string, loopId: string, instanceId: string) {
     return this.transport.pauseLoopInstance(projectId, loopId, instanceId);
+  }
+
+  cancelLoopInstance(projectId: string, loopId: string, instanceId: string) {
+    return this.transport.cancelLoopInstance(projectId, loopId, instanceId);
   }
 
   resumeLoopInstance(projectId: string, loopId: string, instanceId: string) {
@@ -1490,6 +1952,41 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     answers: import("../contracts/loop-graph.js").LoopHitlAnswer[],
   ) {
     return this.transport.resolveLoopHitl(projectId, loopId, instanceId, answers);
+  }
+
+  patchLoopDutyProgress(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      itemId: string;
+      status: import("../contracts/loop-graph.js").LoopDutyItemStatus;
+    },
+  ) {
+    return this.transport.patchLoopDutyProgress(
+      projectId,
+      loopId,
+      instanceId,
+      input,
+    );
+  }
+
+  mutateLoopDutyChecklist(
+    projectId: string,
+    loopId: string,
+    instanceId: string,
+    input: {
+      nodeId: string;
+      mutate: import("../contracts/loop-graph.js").LoopDutyChecklistMutateOp;
+    },
+  ) {
+    return this.transport.mutateLoopDutyChecklist(
+      projectId,
+      loopId,
+      instanceId,
+      input,
+    );
   }
 
   getLoopInstanceEvents(projectId: string, loopId: string, instanceId: string) {
@@ -1508,12 +2005,26 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.sendLoopAuthoringTurn(projectId, loopId, request);
   }
 
+  setLoopAuthoringLoopbackMode(mode: "off" | "demo_edit") {
+    return this.transport.setLoopAuthoringLoopbackMode(mode);
+  }
+
+  setLoopExecutionLoopbackMode(mode: "off" | "local_tools") {
+    return this.transport.setLoopExecutionLoopbackMode(mode);
+  }
+
   answerLoopGoalClarification(
     projectId: string,
     loopId: string,
     answers: import("../contracts/loop-graph.js").LoopGoalClarificationAnswer[],
+    options?: import("../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ) {
-    return this.transport.answerLoopGoalClarification(projectId, loopId, answers);
+    return this.transport.answerLoopGoalClarification(
+      projectId,
+      loopId,
+      answers,
+      options,
+    );
   }
 
   cancelLoopGoalClarification(projectId: string, loopId: string) {
@@ -1534,6 +2045,10 @@ export class RealProjectOSApiClient implements ProjectOSApi {
 
   undoLoopDraft(projectId: string, loopId: string) {
     return this.transport.undoLoopDraft(projectId, loopId);
+  }
+
+  redoLoopDraft(projectId: string, loopId: string) {
+    return this.transport.redoLoopDraft(projectId, loopId);
   }
 
   setLoopComposerMode(
@@ -1761,6 +2276,165 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     mode: import("../contracts/reminder-graph.js").ReminderComposerMode,
   ) {
     return this.transport.setReminderComposerMode(projectId, mode);
+  }
+
+  applyReminderDayMutation(
+    projectId: string,
+    mutation: import("../contracts/reminder-graph.js").ReminderDayMutation,
+  ) {
+    return this.transport.applyReminderDayMutation(projectId, mutation);
+  }
+
+  getReminderSourceExcerpt(
+    projectId: string,
+    request: import("../contracts/reminder-graph.js").ReminderSourceExcerptRequest,
+  ) {
+    return this.transport.getReminderSourceExcerpt(projectId, request);
+  }
+
+  getTeamBoard(projectId: string) {
+    return this.transport.getTeamBoard(projectId);
+  }
+
+  saveTeamBoard(
+    projectId: string,
+    document: import("../contracts/team-board.js").TeamBoardDocument,
+  ) {
+    return this.transport.saveTeamBoard(projectId, document);
+  }
+
+  runChatBoardDigest(
+    projectId: string,
+    request: import("../contracts/team-board.js").RunChatBoardDigestRequest,
+  ) {
+    return this.transport.runChatBoardDigest(projectId, request);
+  }
+
+  getTeamSnapshot(projectId: string) {
+    return this.transport.getTeamSnapshot(projectId);
+  }
+
+  setActiveTeamPerson(projectId: string, personId: string) {
+    return this.transport.setActiveTeamPerson(projectId, personId);
+  }
+
+  upsertRosterPerson(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").UpsertTeamPersonInput,
+  ) {
+    return this.transport.upsertRosterPerson(projectId, input);
+  }
+
+  removeRosterPerson(projectId: string, personId: string) {
+    return this.transport.removeRosterPerson(projectId, personId);
+  }
+
+  claimNode(projectId: string, nodeId: string, personId?: string) {
+    return this.transport.claimNode(projectId, nodeId, personId);
+  }
+
+  markNodePlanned(projectId: string, nodeId: string) {
+    return this.transport.markNodePlanned(projectId, nodeId);
+  }
+
+  completeFeature(projectId: string, nodeId: string) {
+    return this.transport.completeFeature(projectId, nodeId);
+  }
+
+  submitAcceptance(projectId: string, nodeId: string) {
+    return this.transport.submitAcceptance(projectId, nodeId);
+  }
+
+  resolveAcceptance(
+    projectId: string,
+    input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ) {
+    return this.transport.resolveAcceptance(projectId, input);
+  }
+
+  endWork(
+    projectId: string,
+    input?: import("../contracts/team-cooperation.js").EndWorkInput,
+  ) {
+    return this.transport.endWork(projectId, input);
+  }
+
+  continueHandoff(
+    projectId: string,
+    handoffId: string,
+    confirmOverwrite?: boolean,
+  ) {
+    return this.transport.continueHandoff(projectId, handoffId, confirmOverwrite);
+  }
+
+  saveDecision(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").CreateDecisionInput,
+  ) {
+    return this.transport.saveDecision(projectId, input);
+  }
+
+  updateDecision(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").UpdateDecisionInput,
+  ) {
+    return this.transport.updateDecision(projectId, input);
+  }
+
+  deleteDecision(projectId: string, decisionId: string) {
+    return this.transport.deleteDecision(projectId, decisionId);
+  }
+
+  createQuickIdea(
+    projectId: string,
+    input: import("../contracts/team-cooperation.js").CreateIdeaInput,
+  ) {
+    return this.transport.createQuickIdea(projectId, input);
+  }
+
+  importMeetingNotes(projectId: string, title: string, text: string) {
+    return this.transport.importMeetingNotes(projectId, title, text);
+  }
+
+  applyMeetingDraft(
+    projectId: string,
+    meetingId: string,
+    acceptDecisionIds: string[],
+    acceptNodeTempRefs: string[],
+  ) {
+    return this.transport.applyMeetingDraft(
+      projectId,
+      meetingId,
+      acceptDecisionIds,
+      acceptNodeTempRefs,
+    );
+  }
+
+  getCollaborationDirectory(projectId: string) {
+    return this.transport.getCollaborationDirectory(projectId);
+  }
+
+  getCollaborationChat(projectId: string) {
+    return this.transport.getCollaborationChat(projectId);
+  }
+
+  saveCollaborationChat(
+    projectId: string,
+    document: import("../contracts/team-cooperation.js").CollaborationChatDocument,
+  ) {
+    return this.transport.saveCollaborationChat(projectId, document);
+  }
+
+  runCollaborationAgentTurn(
+    request: import("../contracts/team-cooperation.js").CollaborationAgentTurnRequest,
+  ) {
+    return this.transport.runCollaborationAgentTurn(request);
   }
 
   initMapArtifactStack(

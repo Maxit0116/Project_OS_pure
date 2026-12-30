@@ -4,6 +4,7 @@ import type {
   ChatSessionSnapshot,
   ChatSessionStatus,
   ComposerDraft,
+  DiagramRef,
 } from '@contracts/index'
 import {
   emptyComposerDraft,
@@ -11,6 +12,7 @@ import {
 } from '@contracts/index'
 import type { Locale } from '../i18n'
 import { getStoreMessage } from '../i18n/storeMessages'
+import { reconcileDiagramRefs } from './agentDiagramJobs'
 import type {
   AgentFlowSubject,
   ChatMessage,
@@ -40,6 +42,7 @@ export type ChatSessionSyncState = Pick<
   | 'refineLoading'
   | 'activeRunId'
   | 'latestAskTrace'
+  | 'pendingIntent'
   | 'pendingPlan'
   | 'planConfirmed'
   | 'latestPlanTrace'
@@ -128,14 +131,19 @@ export function buildChatSessionRecord(
   state: ChatSessionSyncState,
   sessionId: string,
   existingHead: ChatSessionHead | undefined,
+  options?: { touchActivity?: boolean },
 ): ChatSessionRecord {
   const now = new Date().toISOString()
+  const touchActivity = options?.touchActivity ?? true
+  // Leave-flush without new activity must not float the session above peers.
+  const lastUpdatedAt =
+    touchActivity || !existingHead?.lastUpdatedAt ? now : existingHead.lastUpdatedAt
   const title = resolvePersistedChatSessionTitle(existingHead)
   const head: ChatSessionHead = {
     id: sessionId,
     title,
     createdAt: existingHead?.createdAt ?? now,
-    lastUpdatedAt: now,
+    lastUpdatedAt,
     chatMode: state.chatMode,
     isArchived: existingHead?.isArchived ?? false,
     status: deriveChatSessionStatus(state),
@@ -144,16 +152,36 @@ export function buildChatSessionRecord(
     ...(existingHead?.titleGeneratedAt ? { titleGeneratedAt: existingHead.titleGeneratedAt } : {}),
     ...(existingHead?.parentSessionId ? { parentSessionId: existingHead.parentSessionId } : {}),
     ...(existingHead?.forkMessageId ? { forkMessageId: existingHead.forkMessageId } : {}),
+    ...(existingHead?.forkLayout ? { forkLayout: existingHead.forkLayout } : {}),
+    ...(existingHead?.forkDisplayMessageId !== undefined
+      ? { forkDisplayMessageId: existingHead.forkDisplayMessageId }
+      : {}),
+    ...(typeof existingHead?.forkAnchorOffsetY === 'number'
+      ? { forkAnchorOffsetY: existingHead.forkAnchorOffsetY }
+      : {}),
+    ...(existingHead?.graphId ? { graphId: existingHead.graphId } : {}),
     ...(existingHead?.classification ? { classification: existingHead.classification } : {}),
     ...(existingHead?.classificationSource
       ? { classificationSource: existingHead.classificationSource }
       : {}),
     ...(existingHead?.responsibility ? { responsibility: existingHead.responsibility } : {}),
+    ...(existingHead?.previewStrip ? { previewStrip: existingHead.previewStrip } : {}),
+    ...(typeof existingHead?.messageCount === 'number'
+      ? { messageCount: existingHead.messageCount }
+      : {}),
   }
   return {
     version: '0.2.0',
     head,
-    messages: state.messages,
+    // Drop ephemeral streaming fields — ChatMessageSchema is strict and they are UI-only.
+    messages: state.messages.map((message) => {
+      const {
+        streaming: _streaming,
+        streamingReasoning: _streamingReasoning,
+        ...persisted
+      } = message
+      return persisted
+    }),
     draftComposer: state.composerDraft,
     snapshot: buildChatSessionSnapshot(state),
   }
@@ -230,11 +258,21 @@ function toWorkbenchChatMessage(
     ...(message.notice ? { notice: message.notice } : {}),
     ...(message.attachments ? { attachments: message.attachments } : {}),
     ...(message.invokedSkillId ? { invokedSkillId: message.invokedSkillId } : {}),
+    ...(message.source ? { source: message.source } : {}),
     ...(message.explorationTrace ? { explorationTrace: message.explorationTrace } : {}),
     ...(message.retrievalSummary ? { retrievalSummary: message.retrievalSummary } : {}),
+    ...(message.diagramRefs?.length
+      ? { diagramRefs: reconcileDiagramRefs(message.diagramRefs) }
+      : {}),
     ...(message.checkpointId ? { checkpointId: message.checkpointId } : {}),
     ...(chatMode ? { chatMode } : {}),
   }
+}
+
+/** A plan / debug session carries its own diagram refs; settle any left `generating` by a past process. */
+function withReconciledRefs<T extends { diagramRefs?: DiagramRef[] }>(value: T | null): T | null {
+  if (!value?.diagramRefs?.length) return value
+  return { ...value, diagramRefs: reconcileDiagramRefs(value.diagramRefs) }
 }
 
 export function hydrateChatSessionState(record: ChatSessionRecord): HydratedChatSessionState {
@@ -247,9 +285,9 @@ export function hydrateChatSessionState(record: ChatSessionRecord): HydratedChat
     chatMode: headMode,
     pendingRefinement: snapshot?.pendingRefinement ?? null,
     refinementConfirmed: snapshot?.refinementConfirmed ?? false,
-    pendingPlan: snapshot?.pendingPlan ?? null,
+    pendingPlan: withReconciledRefs(snapshot?.pendingPlan ?? null),
     planConfirmed: snapshot?.planConfirmed ?? false,
-    debugSession: snapshot?.debugSession ?? null,
+    debugSession: withReconciledRefs(snapshot?.debugSession ?? null),
     latestAskTrace: snapshot?.latestAskTrace ?? null,
     latestPlanTrace: snapshot?.latestPlanTrace ?? null,
     agentFlowSubject: snapshot?.agentFlowSubject ?? 'run',

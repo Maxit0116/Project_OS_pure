@@ -1,6 +1,10 @@
 import type { AgentRunEvent, AgentTransientTrace } from "../contracts/events.js";
+import type { StreamingDeltaEvent } from "../contracts/run-state.js";
 import type { StructureScanProgressEvent } from "../contracts/structure-scan-progress.js";
 import type { Disposable } from "../contracts/api.js";
+
+/** Durable run events plus ephemeral token/reasoning deltas on the same IPC channel. */
+export type ProjectOSRunStreamEvent = AgentRunEvent | StreamingDeltaEvent;
 import type {
   AgentAnswerResult,
   AgentAskRequest,
@@ -32,7 +36,7 @@ export interface ProjectOSBridge {
   ): Promise<VerificationCommandApprovalStatus>;
   restoreApplyBackup(projectId: string, backupId: string): Promise<RestoreApplyResult>;
   undoGreenfieldInitialization(projectId: string, runId: string): Promise<RestoreApplyResult>;
-  onRunEvent(listener: (runId: string, event: AgentRunEvent) => void): Disposable;
+  onRunEvent(listener: (runId: string, event: ProjectOSRunStreamEvent) => void): Disposable;
   onRunTransientTrace(
     listener: (runId: string, trace: AgentTransientTrace) => void,
   ): Disposable;
@@ -62,15 +66,29 @@ export interface ProjectOSBridge {
       extensions?: string[];
     }): Promise<Array<{ path: string; name: string; ext: string }>>;
     openExternal(url: string): Promise<void>;
+    /** Voice Phase 2: open/activate a local app after confirm-before (macOS). */
+    openLocalApp(payload: {
+      appName: string;
+      bundleId?: string;
+    }): Promise<{ ok: boolean; method?: string; error?: string }>;
   };
   window: {
     isFullScreen(): Promise<boolean>;
     isFocused(): Promise<boolean>;
     setTitle(title: string): Promise<void>;
+    handleTitleBarDoubleClick?(): Promise<void>;
     initialWorkspace(): Promise<string | null>;
     openWorkspaceInNewWindow(path: string): Promise<void>;
     onFullScreenChange(listener: (isFullScreen: boolean) => void): Disposable;
     onFocusChange(listener: (focused: boolean) => void): Disposable;
+    onMainPromptInvoke?(listener: () => void): Disposable;
+    setMainPromptShortcut?(shortcut: {
+      key: string;
+      meta: boolean;
+      ctrl: boolean;
+      shift: boolean;
+      alt: boolean;
+    }): void;
   };
   notify: {
     showDiffReady(payload: {
@@ -86,11 +104,109 @@ export interface ProjectOSBridge {
       decisionId?: string
     }) => void): Disposable;
   };
+  trackpad: {
+    isAvailable(): Promise<boolean>;
+    onContact(
+      listener: (payload: {
+        phase: number;
+        momentumPhase: number;
+        scrollingDeltaX: number;
+        scrollingDeltaY: number;
+      }) => void,
+    ): Disposable;
+  };
   keepAwake: {
     getStatus(): Promise<KeepAwakeStatus>;
     setMode(mode: KeepAwakeMode): Promise<KeepAwakeStatus>;
     setAgentActivity(active: boolean): Promise<KeepAwakeStatus>;
     onStatus(listener: (status: KeepAwakeStatus) => void): Disposable;
+  };
+  autoUpdate?: {
+    getStatus(): Promise<{
+      status:
+        | 'idle'
+        | 'checking'
+        | 'available'
+        | 'downloading'
+        | 'downloaded'
+        | 'unsupported_unsigned'
+        | 'error';
+      enabled: boolean
+      currentVersion: string
+      availableVersion?: string
+      error?: string
+      message?: string
+      updatedAt: string
+    }>;
+    check(): Promise<{
+      status:
+        | 'idle'
+        | 'checking'
+        | 'available'
+        | 'downloading'
+        | 'downloaded'
+        | 'unsupported_unsigned'
+        | 'error';
+      enabled: boolean
+      currentVersion: string
+      availableVersion?: string
+      error?: string
+      message?: string
+      updatedAt: string
+    }>;
+    download(): Promise<{
+      status:
+        | 'idle'
+        | 'checking'
+        | 'available'
+        | 'downloading'
+        | 'downloaded'
+        | 'unsupported_unsigned'
+        | 'error';
+      enabled: boolean
+      currentVersion: string
+      availableVersion?: string
+      error?: string
+      message?: string
+      updatedAt: string
+    }>;
+    quitAndInstall(): Promise<boolean>;
+    onStatus(
+      listener: (status: {
+        status:
+          | 'idle'
+          | 'checking'
+          | 'available'
+          | 'downloading'
+          | 'downloaded'
+          | 'unsupported_unsigned'
+          | 'error';
+        enabled: boolean
+        currentVersion: string
+        availableVersion?: string
+        error?: string
+        message?: string
+        updatedAt: string
+      }) => void,
+    ): Disposable;
+  };
+  diagnostics?: {
+    exportBundle(): Promise<{
+      ok: boolean
+      bundlePath?: string
+      crashDumpCount: number
+      logFileCount: number
+      error?: string
+      sanitized: boolean
+    }>;
+    exportBundleInteractive(): Promise<{
+      ok: boolean
+      bundlePath?: string
+      crashDumpCount: number
+      logFileCount: number
+      error?: string
+      sanitized: boolean
+    }>;
   };
   terminal: {
     create(cwd: string): Promise<string>;
@@ -243,6 +359,32 @@ export interface ProjectOSBridge {
     ): Disposable;
     onLocation(listener: (payload: unknown) => void): Disposable;
     onBridgeState(listener: (payload: unknown) => void): Disposable;
+  };
+  labDesktop: {
+    presentRail(): Promise<{ ok: boolean }>;
+    hideRail(): Promise<{ ok: boolean }>;
+    setIgnoreMouseEvents(
+      ignore: boolean,
+      options?: { forward?: boolean },
+    ): Promise<{ ok: boolean }>;
+    getSnapshot(): Promise<unknown>;
+    publishSnapshot(snapshot: unknown): void;
+    sendCommand(command: unknown): void;
+    activateHostApp(payload: {
+      appName?: string | null;
+      bundleId?: string | null;
+    }): Promise<{ ok: boolean; method?: string; error?: string }>;
+    focusWorkbench(): Promise<{ ok: boolean }>;
+    onSnapshot(listener: (snapshot: unknown) => void): Disposable;
+    onCommand(listener: (command: unknown) => void): Disposable;
+    onRailPresent(
+      listener: (payload: {
+        active: boolean;
+        /** True only while Spatial Pin capture is the foreground overlay session. */
+        captureActive?: boolean;
+      }) => void,
+    ): Disposable;
+    onCaptureEnded(listener: () => void): Disposable;
   };
 }
 

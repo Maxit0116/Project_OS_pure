@@ -10,6 +10,7 @@ const sampleItem: ReminderTimelineItem = {
   kind: 'milestone',
   title: 'MVP acceptance',
   summary: 'Ship MVP gate',
+  checklist: [],
   phaseIndex: 1,
   manualOrder: 0,
   milestoneStatus: 'upcoming',

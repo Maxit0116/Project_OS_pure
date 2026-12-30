@@ -222,6 +222,10 @@ export default function StencilLibrary({
     ? stencilMapsToRepoBadge(previewItem.id, repoDesignSystem)
     : undefined
 
+  function stopSurfaceEvent(event: { stopPropagation: () => void }) {
+    event.stopPropagation()
+  }
+
   return (
     <div
       ref={rootRef}
@@ -234,7 +238,12 @@ export default function StencilLibrary({
         title={strings.edgeHint}
         onPointerEnter={openFromEdge}
         onPointerLeave={scheduleCollapse}
-        onPointerDown={(event) => event.stopPropagation()}
+        onPointerDown={stopSurfaceEvent}
+        onMouseDown={stopSurfaceEvent}
+        onClick={stopSurfaceEvent}
+        onDoubleClick={stopSurfaceEvent}
+        onWheel={stopSurfaceEvent}
+        onContextMenu={stopSurfaceEvent}
       >
         <span className={styles.edgeGrip} />
       </div>
@@ -245,7 +254,12 @@ export default function StencilLibrary({
         aria-hidden={!revealed}
         onPointerEnter={openFromEdge}
         onPointerLeave={scheduleCollapse}
-        onPointerDown={(event) => event.stopPropagation()}
+        onPointerDown={stopSurfaceEvent}
+        onMouseDown={stopSurfaceEvent}
+        onClick={stopSurfaceEvent}
+        onDoubleClick={stopSurfaceEvent}
+        onWheel={stopSurfaceEvent}
+        onContextMenu={stopSurfaceEvent}
       >
         <header className={styles.header}>
           <div className={styles.titleBlock}>
@@ -258,14 +272,14 @@ export default function StencilLibrary({
             aria-label={strings.close}
             onClick={handleDismiss}
           >
-            <X size={14} strokeWidth={2} aria-hidden />
+            <X size={14} strokeWidth={1.75} aria-hidden />
           </button>
         </header>
 
         <div className={styles.searchRow}>
           <Search
             size={14}
-            strokeWidth={2}
+            strokeWidth={1.75}
             className={styles.searchIcon}
             aria-hidden
           />
@@ -327,7 +341,12 @@ export default function StencilLibrary({
           style={{ top: previewTop }}
           onPointerEnter={handlePreviewEnter}
           onPointerLeave={handlePreviewLeave}
-          onPointerDown={(event) => event.stopPropagation()}
+          onPointerDown={stopSurfaceEvent}
+          onMouseDown={stopSurfaceEvent}
+          onClick={stopSurfaceEvent}
+          onDoubleClick={stopSurfaceEvent}
+          onWheel={stopSurfaceEvent}
+          onContextMenu={stopSurfaceEvent}
         >
           <StencilPreviewVisual
             stencilId={previewItem.id}
@@ -355,7 +374,7 @@ export default function StencilLibrary({
                     onExportStencil(previewItem.id)
                   }}
                 >
-                  <Share2 size={14} strokeWidth={2} aria-hidden />
+                  <Share2 size={14} strokeWidth={1.75} aria-hidden />
                 </button>
               ) : null}
             </div>

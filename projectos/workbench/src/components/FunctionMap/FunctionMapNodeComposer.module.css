@@ -1,0 +1,184 @@
+.toolbar {
+  z-index: 32;
+}
+
+.shell {
+  width: min(440px, calc(100vw - 48px));
+  max-width: var(--node-composer-available-width, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-radius: 8px;
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  color: var(--tech-text-primary);
+  --tech-bg-muted: var(--tech-float-inset);
+  overflow: visible;
+}
+
+.shell:focus-within {
+  box-shadow: var(--tech-float-shadow-focus);
+}
+
+.shellCollapsed {
+  width: min(520px, calc(100vw - 48px));
+}
+
+.iconBtn {
+  flex-shrink: 0;
+  padding: 0;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.iconBtn:hover,
+.iconBtn:active {
+  background: var(--tech-float-inset);
+  color: var(--tech-text-primary);
+}
+
+.body {
+  position: relative;
+}
+
+.input {
+  display: block;
+  width: 100%;
+  resize: none;
+  box-sizing: border-box;
+  min-height: 34px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding: 10px 12px 4px;
+  font-size: var(--font-size-md);
+  line-height: 20px;
+  font-family: inherit;
+  color: var(--tech-text-primary);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.input::placeholder {
+  color: var(--tech-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px 6px 8px;
+}
+
+.leftCluster,
+.rightCluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.leftCluster {
+  flex: 1;
+}
+
+.rightCluster {
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.rightCluster > button {
+  margin-top: 0;
+}
+
+.rightCluster > div > button {
+  width: 28px;
+  height: 28px;
+  margin-top: 0;
+  border-radius: 6px;
+}
+
+.rightCluster > div > button:hover:not(:disabled) {
+  background: var(--tech-float-inset);
+  color: var(--tech-text-primary);
+}
+
+.strip {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px;
+}
+
+.stripMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stripMain:hover {
+  background: var(--tech-float-inset);
+}
+
+.stripTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.stripStatus {
+  font-size: 11px;
+  color: var(--tech-text-muted);
+}
+
+.stripPreview {
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-secondary);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.stripActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell,
+  .iconBtn {
+    transition: none;
+  }
+}

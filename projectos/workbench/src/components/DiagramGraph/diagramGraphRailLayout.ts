@@ -135,6 +135,37 @@ export function collectDiagramIds(entries: DiagramGraphRailEntry[]): string[] {
   return ids
 }
 
+/**
+ * Return the ordered diagram IDs in the exact same folder (or root level) as
+ * `diagramId`, excluding diagrams inside sibling/nested subfolders so
+ * left/right swiping stays scoped to the current folder level.
+ */
+export function collectSiblingDiagramIds(
+  entries: DiagramGraphRailEntry[],
+  diagramId: string | null,
+): string[] {
+  if (!diagramId) return []
+  const findSiblings = (list: DiagramGraphRailEntry[]): string[] | null => {
+    const directIds: string[] = []
+    let foundHere = false
+    for (const entry of list) {
+      if (entry.kind === 'diagram') {
+        directIds.push(entry.diagramId)
+        if (entry.diagramId === diagramId) foundHere = true
+      }
+    }
+    if (foundHere) return directIds
+    for (const entry of list) {
+      if (entry.kind === 'folder') {
+        const nested = findSiblings(entry.children)
+        if (nested) return nested
+      }
+    }
+    return null
+  }
+  return findSiblings(entries) ?? []
+}
+
 export function countFolderDiagrams(folder: DiagramGraphRailFolderEntry): number {
   return collectDiagramIds(folder.children).length
 }

@@ -15,7 +15,7 @@ export default function ThemeSettingsSection() {
   return (
     <section className={styles.section}>
       <SettingsGroup>
-        <SettingsRow title={ts('settings.theme')} description={ts('settings.themeDesc')}>
+        <SettingsRow title={ts('settings.theme')}>
           <div className={styles.optionGroup} role="radiogroup" aria-label={ts('settings.theme')}>
             {THEMES.map((value) => (
               <button

@@ -19,6 +19,7 @@ import type {
 import type { VerificationRunResult } from "../../contracts/exec-command.js";
 import type { VerificationCommandApprovalStatus } from "../../contracts/verification-command-approval.js";
 import type { AgentRunEvent, AgentTransientTrace } from "../../contracts/events.js";
+import type { StreamingDeltaEvent } from "../../contracts/run-state.js";
 import type { ProjectGraph, StructureScanOptions } from "../../contracts/graph.js";
 import type {
   StructureScanProgress,
@@ -172,6 +173,20 @@ export class NotConnectedTransport implements ProjectOSApi {
   async checkoutWorkspaceBranch(
     _projectId: string,
     _branch: string,
+  ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    return transportNotConnected();
+  }
+
+  async stashWorkspaceChanges(
+    _projectId: string,
+    _input: { message?: string } = {},
+  ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
+    return transportNotConnected();
+  }
+
+  async commitWorkspaceChanges(
+    _projectId: string,
+    _input: { message: string },
   ): Promise<import("../../contracts/workspace-git.js").WorkspaceGitMutationResult> {
     return transportNotConnected();
   }
@@ -336,6 +351,42 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async getUserAccountStatus(): Promise<
+    import("../../contracts/user-account.js").UserAccountStatus
+  > {
+    return transportNotConnected();
+  }
+
+  async getUserAccountProfile(): Promise<
+    import("../../contracts/user-account.js").UserAccountProfile | null
+  > {
+    return transportNotConnected();
+  }
+
+  async beginGoogleOAuth(): Promise<
+    import("../../contracts/user-account.js").BeginGoogleOAuthResult
+  > {
+    return transportNotConnected();
+  }
+
+  async cancelGoogleOAuth(): Promise<
+    import("../../contracts/user-account.js").UserAccountStatus
+  > {
+    return transportNotConnected();
+  }
+
+  async activateUserAccountProvider(
+    _provider: import("../../contracts/user-account.js").UserAccountProvider,
+  ): Promise<import("../../contracts/user-account.js").UserAccountStatus> {
+    return transportNotConnected();
+  }
+
+  async signOutUserAccount(): Promise<
+    import("../../contracts/user-account.js").UserAccountStatus
+  > {
+    return transportNotConnected();
+  }
+
   async saveGitHubOAuthClientId(
     _clientId: string,
   ): Promise<import("../../contracts/github-auth.js").GitHubAuthStatus> {
@@ -400,6 +451,25 @@ export class NotConnectedTransport implements ProjectOSApi {
   }
 
   async getFileContent(_projectId: string, _path: string): Promise<string> {
+    return transportNotConnected();
+  }
+
+  async getCodeGraphStatus(
+    _projectId: string,
+  ): Promise<import("../../contracts/code-graph.js").CodeGraphStatus> {
+    return transportNotConnected();
+  }
+
+  async getCodeGraphFileFacts(
+    _projectId: string,
+    _path: string,
+  ): Promise<import("../../contracts/code-graph.js").CodeGraphFileFacts> {
+    return transportNotConnected();
+  }
+
+  async rebuildCodeGraph(
+    _projectId: string,
+  ): Promise<import("../../contracts/code-graph.js").CodeGraphStatus> {
     return transportNotConnected();
   }
 
@@ -491,6 +561,20 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async judgeSessionAffinityHygiene(
+    _projectId: string,
+    _request: import("../../contracts/session-affinity-llm.js").SessionAffinityHygieneJudgeRequest,
+  ): Promise<import("../../contracts/session-affinity-llm.js").SessionAffinityHygieneJudgeResponse> {
+    return transportNotConnected();
+  }
+
+  async judgeSessionAffinityRoute(
+    _projectId: string,
+    _request: import("../../contracts/session-affinity-llm.js").SessionAffinityRouteJudgeRequest,
+  ): Promise<import("../../contracts/session-affinity-llm.js").SessionAffinityRouteJudgeResponse> {
+    return transportNotConnected();
+  }
+
   async forkChatSession(
     _projectId: string,
     _parentSessionId: string,
@@ -512,6 +596,71 @@ export class NotConnectedTransport implements ProjectOSApi {
   }
 
   async setLastActiveChatSession(_projectId: string, _sessionId: string): Promise<void> {
+    return transportNotConnected();
+  }
+
+  async getSessionWorkspacePrefs(
+    _projectId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return transportNotConnected();
+  }
+
+  async setSessionWorkspacePrefs(
+    _projectId: string,
+    _prefs: Partial<import("../../contracts/session-workspace.js").SessionWorkspacePrefs>,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePrefs> {
+    return transportNotConnected();
+  }
+
+  async listSessionWorkspaceDocs(
+    _projectId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc[]> {
+    return transportNotConnected();
+  }
+
+  async getSessionWorkspaceDoc(
+    _projectId: string,
+    _graphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return transportNotConnected();
+  }
+
+  async mutateSessionWorkspace(
+    _projectId: string,
+    _graphId: string,
+    _mutation: import("../../contracts/session-workspace.js").SessionWorkspaceMutation,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return transportNotConnected();
+  }
+
+  async mergeSessionWorkspaceGraphs(
+    _projectId: string,
+    _fromGraphId: string,
+    _toGraphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return transportNotConnected();
+  }
+
+  async suggestSessionWorkspaces(
+    _projectId: string,
+    _graphId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePlan> {
+    return transportNotConnected();
+  }
+
+  async applySuggestedSessionWorkspaces(
+    _projectId: string,
+    _graphId: string,
+    _plan: import("../../contracts/session-workspace.js").SessionWorkspacePlan,
+    _acceptedIds: string[],
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspaceDoc> {
+    return transportNotConnected();
+  }
+
+  async matchChatSessionToWorkspace(
+    _projectId: string,
+    _sessionId: string,
+  ): Promise<import("../../contracts/session-workspace.js").SessionWorkspacePlanItem | null> {
     return transportNotConnected();
   }
 
@@ -537,11 +686,79 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async runDesktopComputerUse(
+    _request: import("../../contracts/desktop-computer-use.js").DesktopComputerUseRequest,
+  ): Promise<import("../../contracts/desktop-computer-use.js").DesktopComputerUseResult> {
+    return transportNotConnected();
+  }
+
+  async getDesktopComputerUseProgress(
+    _projectId: string,
+  ): Promise<import("../../contracts/desktop-computer-use.js").DesktopComputerUseProgress> {
+    return transportNotConnected();
+  }
+
   async askAgent(_request: AgentAskRequest): Promise<AgentAnswerResult> {
     return transportNotConnected();
   }
 
   async listSkills(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async listAssetPacks(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async searchAssets(_projectId: string, _query: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async getAssetItem(_projectId: string, _itemId: string) {
+    return transportNotConnected();
+  }
+
+  async installAsset(_projectId: string, _request: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async capturePrivateAsset(_projectId: string, _request: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async updatePrivateAsset(_projectId: string, _request: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async deletePrivateAsset(_projectId: string, _itemId: string) {
+    return transportNotConnected();
+  }
+
+  async scanRepoAssets(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async promoteAssetToPersonal(_projectId: string, _request: Record<string, unknown>) {
+    return transportNotConnected();
+  }
+
+  async deletePersonalAsset(_projectId: string, _itemId: string) {
+    return transportNotConnected();
+  }
+
+  async listAssetProviders(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async getAssetCacheStats(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async clearAssetCache(_projectId: string) {
+    return transportNotConnected();
+  }
+
+  async generateAssetCredits(_projectId: string) {
     return transportNotConnected();
   }
 
@@ -702,6 +919,13 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listRestoredPendingDecisions(
+    _projectId: string,
+    _rootRunId: string,
+  ): Promise<import("../../contracts/run-state.js").RestoredPendingDecisions> {
+    return transportNotConnected();
+  }
+
   async resolveRunDecision(
     _projectId: string,
     _decisionId: string,
@@ -709,6 +933,12 @@ export class NotConnectedTransport implements ProjectOSApi {
     _answer: { optionId: string; text?: string },
     _status?: "resolved" | "declined",
   ): Promise<import("../../contracts/run-state.js").RunDecision> {
+    return transportNotConnected();
+  }
+
+  async getDelegateLiveWaitSnapshot(
+    _parentRunId: string,
+  ): Promise<import("../../contracts/delegate-live-wait.js").DelegateLiveWaitSnapshot | null> {
     return transportNotConnected();
   }
 
@@ -759,6 +989,30 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listDomainPlaybooks(
+    _request: import("../../contracts/domain-playbook.js").ListDomainPlaybooksRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").ListDomainPlaybooksResult> {
+    return transportNotConnected();
+  }
+
+  async getSpecialistState(
+    _request: import("../../contracts/domain-playbook.js").GetSpecialistStateRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").SpecialistState> {
+    return transportNotConnected();
+  }
+
+  async resolveSpecialistProposal(
+    _request: import("../../contracts/domain-playbook.js").ResolveSpecialistProposalRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").SpecialistState> {
+    return transportNotConnected();
+  }
+
+  async updateSpecialistSettings(
+    _request: import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsRequest,
+  ): Promise<import("../../contracts/domain-playbook.js").UpdateSpecialistSettingsResult> {
+    return transportNotConnected();
+  }
+
   async assembleWorkforceAgent(
     _request: import("../../contracts/agent-assembly.js").AssembleWorkforceAgentRequest,
   ): Promise<import("../../contracts/agent-assembly.js").AssembleWorkforceAgentResult> {
@@ -792,7 +1046,7 @@ export class NotConnectedTransport implements ProjectOSApi {
 
   streamAgentRun(
     _runId: string,
-    _cb: (event: AgentRunEvent) => void,
+    _cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,
     _transientCb?: (trace: AgentTransientTrace) => void,
   ): Disposable {
     transportNotConnected();
@@ -1081,7 +1335,7 @@ export class NotConnectedTransport implements ProjectOSApi {
   async installAgentFromCatalog(
     _projectId: string,
     _input: import("../../contracts/agent-marketplace.js").InstallAgentFromCatalogInput,
-  ): Promise<import("../../contracts/agent-pool-trace.js").AgentDefinition> {
+  ): Promise<import("../../contracts/agent-marketplace.js").InstallAgentFromCatalogResult> {
     return transportNotConnected();
   }
 
@@ -1272,9 +1526,34 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async listLoopConnectorCredentials(): Promise<
+    Array<{
+      credentialRefId: string;
+      vendorId: string;
+      displayName: string;
+      configured: boolean;
+      updatedAt?: string;
+    }>
+  > {
+    return transportNotConnected();
+  }
 
+  async setLoopConnectorCredential(
+    _credentialRefId: string,
+    _secret: string,
+  ): Promise<{
+    credentialRefId: string;
+    configured: true;
+    updatedAt: string;
+  }> {
+    return transportNotConnected();
+  }
 
-
+  async deleteLoopConnectorCredential(
+    _credentialRefId: string,
+  ): Promise<{ credentialRefId: string; configured: false }> {
+    return transportNotConnected();
+  }
 
   async consumeFallbackNotice(_projectId: string): Promise<string | undefined> {
     return undefined;
@@ -1415,6 +1694,15 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async createSpatialCaptureFolder(
+    _projectId: string,
+    _name: string,
+  ): Promise<
+    import("../../contracts/spatial-capture-session.js").SpatialCaptureFolder
+  > {
+    return transportNotConnected();
+  }
+
   async renameSpatialCaptureFolder(
     _projectId: string,
     _folderId: string,
@@ -1538,16 +1826,226 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async preflightLoopRun(
+    _projectId: string,
+    _loopId: string,
+    _options?: {
+      specVersion?: string;
+      branch?: string;
+      materials?: import("../../contracts/loop-task-materials.js").LoopTaskMaterial[];
+    },
+  ): Promise<{
+    ok: boolean;
+    canStart: boolean;
+    items: Array<{
+      id: string;
+      severity: "blocker" | "warning" | "info";
+      code: string;
+      message: string;
+      nodeId?: string;
+      materialId?: string;
+    }>;
+  }> {
+    return transportNotConnected();
+  }
+
+  async ingestLoopTaskMaterial(
+    _projectId: string,
+    _input: {
+      fileName: string;
+      mimeType?: string;
+      bytesBase64: string;
+      materialId?: string;
+      xlsxSelection?: {
+        sheet?: string;
+        cellRange?: string;
+        role?: "requirement" | "test" | "business";
+      };
+      pdfSelection?: { pageStart?: number; pageEnd?: number };
+    },
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    material?: import("../../contracts/loop-task-materials.js").LoopTaskMaterial;
+  }> {
+    return transportNotConnected();
+  }
+
+  async ingestLoopUrlMaterial(
+    _projectId: string,
+    _input: {
+      url: string;
+      materialId?: string;
+      title?: string;
+    },
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    material?: import("../../contracts/loop-task-materials.js").LoopTaskMaterial;
+  }> {
+    return transportNotConnected();
+  }
+
   async startLoopInstance(
     _projectId: string,
     _loopId: string,
     _specVersion?: string,
     _featureNodeId?: string,
+    _options?: {
+      branch?: string;
+      materials?: import("../../contracts/loop-task-materials.js").LoopTaskMaterial[];
+      skipPreflight?: boolean;
+    },
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return transportNotConnected();
+  }
+
+  async startLoopInstanceWithParams(
+    _projectId: string,
+    _loopId: string,
+    _params: Record<string, unknown>,
+    _options?: { specVersion?: string; idempotencyKey?: string },
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return transportNotConnected();
+  }
+
+  async startLoopInstanceFromEvent(
+    _projectId: string,
+    _loopId: string,
+    _event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return transportNotConnected();
+  }
+
+  async enqueueOfflineLoopEvent(
+    _projectId: string,
+    _loopId: string,
+    _event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+  ): Promise<{
+    outcome: "queued" | "dropped_duplicate";
+    dedupeKey: string;
+    queuedCount: number;
+  }> {
+    return transportNotConnected();
+  }
+
+  async listOfflineLoopEventQueue(_projectId: string): Promise<
+    Array<{
+      dedupeKey: string;
+      loopId: string;
+      eventId: string;
+      eventType: string;
+      status: string;
+      enqueuedAt: string;
+      lastError?: string;
+    }>
+  > {
+    return transportNotConnected();
+  }
+
+  async drainOfflineLoopEventQueue(
+    _projectId: string,
+    _options?: { max?: number },
+  ): Promise<{ drained: number; failed: number; queuedRemaining: number }> {
+    return transportNotConnected();
+  }
+
+  async listPendingLoopConnectorOps(
+    _projectId: string,
+    _loopId: string,
+  ): Promise<
+    Array<{
+      instanceId: string;
+      nodeId: string;
+      vendorId: string;
+      displayName: string;
+      capabilityId: string;
+      queuedAt: string;
+      dispatchState?: string;
+      implStatus: string;
+      liveStatus: string;
+      risk?: string;
+    }>
+  > {
+    return transportNotConnected();
+  }
+
+  async settleLoopConnectorOp(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
+  ): Promise<{
+    ok: boolean;
+    vendorId: string;
+    capabilityId: string;
+    code?: string;
+    message: string;
+    pendingRemaining: number;
+  }> {
+    return transportNotConnected();
+  }
+
+  async recoverAndSettleLoopOfflineQueue(
+    _projectId: string,
+    _options?: {
+      maxEvents?: number;
+      maxConnectorSettles?: number;
+      maxEventDrainPasses?: number;
+      trigger?: "startup" | "reopen" | "manual";
+      forceConnectorSettle?: boolean;
+    },
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary> {
+    return transportNotConnected();
+  }
+
+  async getLastLoopOfflineAutoSettleSummary(
+    _projectId: string,
+  ): Promise<import("../../contracts/api.js").LoopOfflineAutoSettleSummary | null> {
+    return transportNotConnected();
+  }
+
+  async restoreLoopInstanceFromCheckpoint(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return transportNotConnected();
+  }
+
+  async listLoopRunHistory(
+    _projectId: string,
+    _loopId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      status: string;
+      specVersion: string;
+      startedAt: string;
+      completedAt?: string;
+      round: number;
+      errorMessage?: string;
+    }>
+  > {
+    return transportNotConnected();
+  }
+
+  async deriveDraftFromLoopInstance(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
     return transportNotConnected();
   }
 
   async pauseLoopInstance(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return transportNotConnected();
+  }
+
+  async cancelLoopInstance(
     _projectId: string,
     _loopId: string,
     _instanceId: string,
@@ -1568,6 +2066,31 @@ export class NotConnectedTransport implements ProjectOSApi {
     _loopId: string,
     _instanceId: string,
     _answers: import("../../contracts/loop-graph.js").LoopHitlAnswer[],
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return transportNotConnected();
+  }
+
+  async patchLoopDutyProgress(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
+    _input: {
+      nodeId: string;
+      itemId: string;
+      status: import("../../contracts/loop-graph.js").LoopDutyItemStatus;
+    },
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return transportNotConnected();
+  }
+
+  async mutateLoopDutyChecklist(
+    _projectId: string,
+    _loopId: string,
+    _instanceId: string,
+    _input: {
+      nodeId: string;
+      mutate: import("../../contracts/loop-graph.js").LoopDutyChecklistMutateOp;
+    },
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
     return transportNotConnected();
   }
@@ -1596,10 +2119,25 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async setLoopExecutionLoopbackMode(
+    _mode: "off" | "local_tools",
+  ): Promise<{ mode: "off" | "local_tools"; live: false; label: string }> {
+    throw new Error(
+      "setLoopExecutionLoopbackMode requires Electron LocalApi host (loopback·local_tools).",
+    );
+  }
+
+  async setLoopAuthoringLoopbackMode(
+    _mode: "off" | "demo_edit",
+  ): Promise<{ mode: "off" | "demo_edit"; live: false }> {
+    return transportNotConnected();
+  }
+
   async answerLoopGoalClarification(
     _projectId: string,
     _loopId: string,
     _answers: import("../../contracts/loop-graph.js").LoopGoalClarificationAnswer[],
+    _options?: import("../../contracts/loop-graph.js").LoopGoalClarificationOptions,
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
     return transportNotConnected();
   }
@@ -1633,6 +2171,13 @@ export class NotConnectedTransport implements ProjectOSApi {
   }
 
   async undoLoopDraft(
+    _projectId: string,
+    _loopId: string,
+  ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
+    return transportNotConnected();
+  }
+
+  async redoLoopDraft(
     _projectId: string,
     _loopId: string,
   ): Promise<import("../../contracts/loop-graph.js").LoopGraphDocument> {
@@ -1918,6 +2463,194 @@ export class NotConnectedTransport implements ProjectOSApi {
     _projectId: string,
     _mode: import("../../contracts/reminder-graph.js").ReminderComposerMode,
   ): Promise<import("../../contracts/reminder-graph.js").ReminderTimelineDocument> {
+    return transportNotConnected();
+  }
+
+  async applyReminderDayMutation(
+    _projectId: string,
+    _mutation: import("../../contracts/reminder-graph.js").ReminderDayMutation,
+  ): Promise<import("../../contracts/reminder-graph.js").ReminderTimelineDocument> {
+    return transportNotConnected();
+  }
+
+  async getReminderSourceExcerpt(
+    _projectId: string,
+    _request: import("../../contracts/reminder-graph.js").ReminderSourceExcerptRequest,
+  ): Promise<import("../../contracts/reminder-graph.js").ReminderSourceExcerptResult> {
+    return transportNotConnected();
+  }
+
+  async getTeamBoard(
+    _projectId: string,
+  ): Promise<import("../../contracts/team-board.js").TeamBoardDocument> {
+    return transportNotConnected();
+  }
+
+  async saveTeamBoard(
+    _projectId: string,
+    _document: import("../../contracts/team-board.js").TeamBoardDocument,
+  ): Promise<import("../../contracts/team-board.js").TeamBoardDocument> {
+    return transportNotConnected();
+  }
+
+  async runChatBoardDigest(
+    _projectId: string,
+    _request: import("../../contracts/team-board.js").RunChatBoardDigestRequest,
+  ): Promise<import("../../contracts/team-board.js").RunChatBoardDigestResult> {
+    return transportNotConnected();
+  }
+
+  async getTeamSnapshot(
+    _projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async setActiveTeamPerson(
+    _projectId: string,
+    _personId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async upsertRosterPerson(
+    _projectId: string,
+    _input: import("../../contracts/team-cooperation.js").UpsertTeamPersonInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async removeRosterPerson(
+    _projectId: string,
+    _personId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async claimNode(
+    _projectId: string,
+    _nodeId: string,
+    _personId?: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async markNodePlanned(
+    _projectId: string,
+    _nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async completeFeature(
+    _projectId: string,
+    _nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async submitAcceptance(
+    _projectId: string,
+    _nodeId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async resolveAcceptance(
+    _projectId: string,
+    _input: {
+      acceptanceId?: string;
+      nodeId?: string;
+      action: "accept" | "reject";
+      reviewerNote?: string;
+      acceptWithGap?: boolean;
+    },
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async endWork(
+    _projectId: string,
+    _input?: import("../../contracts/team-cooperation.js").EndWorkInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async continueHandoff(
+    _projectId: string,
+    _handoffId: string,
+    _confirmOverwrite?: boolean,
+  ): Promise<import("../../contracts/team-cooperation.js").ContinueHandoffResult> {
+    return transportNotConnected();
+  }
+
+  async saveDecision(
+    _projectId: string,
+    _input: import("../../contracts/team-cooperation.js").CreateDecisionInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async updateDecision(
+    _projectId: string,
+    _input: import("../../contracts/team-cooperation.js").UpdateDecisionInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async deleteDecision(
+    _projectId: string,
+    _decisionId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async createQuickIdea(
+    _projectId: string,
+    _input: import("../../contracts/team-cooperation.js").CreateIdeaInput,
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async importMeetingNotes(
+    _projectId: string,
+    _title: string,
+    _text: string,
+  ): Promise<import("../../contracts/team-cooperation.js").ImportMeetingNotesResult> {
+    return transportNotConnected();
+  }
+
+  async applyMeetingDraft(
+    _projectId: string,
+    _meetingId: string,
+    _acceptDecisionIds: string[],
+    _acceptNodeTempRefs: string[],
+  ): Promise<import("../../contracts/team-cooperation.js").TeamSnapshot> {
+    return transportNotConnected();
+  }
+
+  async getCollaborationDirectory(
+    _projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationDirectory> {
+    return transportNotConnected();
+  }
+
+  async getCollaborationChat(
+    _projectId: string,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationChatDocument> {
+    return transportNotConnected();
+  }
+
+  async saveCollaborationChat(
+    _projectId: string,
+    _document: import("../../contracts/team-cooperation.js").CollaborationChatDocument,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationChatDocument> {
+    return transportNotConnected();
+  }
+
+  async runCollaborationAgentTurn(
+    _request: import("../../contracts/team-cooperation.js").CollaborationAgentTurnRequest,
+  ): Promise<import("../../contracts/team-cooperation.js").CollaborationAgentTurnResult> {
     return transportNotConnected();
   }
 

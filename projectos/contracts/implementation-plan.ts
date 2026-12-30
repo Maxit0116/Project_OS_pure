@@ -2,6 +2,11 @@ import { z } from "zod";
 
 import { AgentConversationScopeSchema, AskExplorationTraceSchema } from "./agent-conversation.js";
 import { ContextAssemblySchema } from "./context-assembly.js";
+import {
+  DiagramProposalSchema,
+  DiagramRefSchema,
+  MAX_AGENT_DIAGRAMS_PER_TURN,
+} from "./diagram-graph.js";
 import { ModelImagePartSchema } from "./model-gateway.js";
 import { PromptComposerFieldsSchema } from "./prompt-composer.js";
 
@@ -65,6 +70,10 @@ export const ImplementationPlanSchema = z
     rationale: z.string().trim().min(1),
     explorationTrace: AskExplorationTraceSchema.optional(),
     contextAssembly: ContextAssemblySchema.optional(),
+    /** Set only on the createPlan response (never stored): diagrams the agent chose to attach. */
+    diagramProposals: z.array(DiagramProposalSchema).max(MAX_AGENT_DIAGRAMS_PER_TURN).optional(),
+    /** Host-owned: diagrams generated for this plan; shown on the plan card and in Agent Flow. */
+    diagramRefs: z.array(DiagramRefSchema).max(8).optional(),
     status: ImplementationPlanStatusSchema,
     createdAt: z.string().min(1),
     updatedAt: z.string().min(1),
@@ -91,6 +100,8 @@ export const CreatePlanRequestSchema = z
     existingPlanId: z.string().min(1).optional(),
     chatSessionId: z.string().min(1).optional(),
     images: z.array(ModelImagePartSchema).max(4).optional(),
+    /** Offer the agent the option to attach a diagram to a ready plan. */
+    diagramTool: z.boolean().optional(),
   })
   .merge(PromptComposerFieldsSchema)
   .strict();

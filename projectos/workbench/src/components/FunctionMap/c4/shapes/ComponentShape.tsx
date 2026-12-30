@@ -16,7 +16,7 @@ export default function ComponentShape(props: C4ShapeProps) {
         aria-hidden
       />
       <span className={styles.icon} aria-hidden>
-        <Puzzle size={15} strokeWidth={1.75} />
+        <Puzzle size={16} strokeWidth={1.75} />
       </span>
       <C4ShapeMeta {...props} />
     </div>

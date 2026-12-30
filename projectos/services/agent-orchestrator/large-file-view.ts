@@ -287,35 +287,153 @@ function anchorSpans(lines: readonly string[], outline: readonly OutlineEntry[],
   return spans;
 }
 
-/** Takes spans in priority order until the budget is spent, then merges the ones that touch. */
+function uncoveredCost(
+  lines: readonly string[],
+  span: Span,
+  covered: (line: number) => boolean,
+): number {
+  let cost = 0;
+  for (let line = span.start; line <= span.end; line += 1) {
+    if (!covered(line)) cost += estimateLocalContextTokens(lines[line - 1] ?? "") + 1;
+  }
+  return cost;
+}
+
+/**
+ * Fit `span` into at most `tokenBudget` tokens of uncovered lines.
+ * Prefers the middle of the span so a truncated method or hunk still shows the
+ * body / changed lines rather than only the opening signature.
+ */
+function truncateSpanToBudget(
+  lines: readonly string[],
+  span: Span,
+  tokenBudget: number,
+  covered: (line: number) => boolean,
+): Span | undefined {
+  if (tokenBudget <= 0 || span.start > span.end) return undefined;
+  const fullCost = uncoveredCost(lines, span, covered);
+  if (fullCost === 0) return undefined;
+  if (fullCost <= tokenBudget) return { ...span };
+
+  const mid = Math.floor((span.start + span.end) / 2);
+  let start = mid;
+  let end = mid;
+  let spent = 0;
+
+  const addLine = (line: number): boolean => {
+    if (line < span.start || line > span.end) return false;
+    if (covered(line)) return true;
+    const lineCost = estimateLocalContextTokens(lines[line - 1] ?? "") + 1;
+    if (spent + lineCost > tokenBudget) return false;
+    spent += lineCost;
+    return true;
+  };
+
+  if (!addLine(mid)) {
+    // The midpoint itself may be covered or too large; walk outward for any line that fits.
+    for (let delta = 1; delta <= span.end - span.start; delta += 1) {
+      const right = mid + delta;
+      if (right <= span.end && addLine(right)) {
+        start = right;
+        end = right;
+        break;
+      }
+      const left = mid - delta;
+      if (left >= span.start && addLine(left)) {
+        start = left;
+        end = left;
+        break;
+      }
+    }
+    if (spent === 0) return undefined;
+  }
+
+  let left = start - 1;
+  let right = end + 1;
+  while (left >= span.start || right <= span.end) {
+    let progressed = false;
+    if (right <= span.end && addLine(right)) {
+      end = right;
+      right += 1;
+      progressed = true;
+    } else {
+      right = span.end + 1;
+    }
+    if (left >= span.start && addLine(left)) {
+      start = left;
+      left -= 1;
+      progressed = true;
+    } else {
+      left = span.start - 1;
+    }
+    if (!progressed) break;
+  }
+
+  return spent > 0 ? { start, end } : undefined;
+}
+
+/**
+ * Takes spans in priority order until the budget is spent, then merges the ones that touch.
+ *
+ * Overlapping priority spans are merged first so focus windows do not dilute anchors. Each
+ * remaining span then gets a fair share of the *remaining* budget (last span receives the
+ * leftover) and shrinks around its middle instead of being dropped when the budget is tight.
+ */
 function selectRegions(lines: readonly string[], prioritized: readonly Span[], tokenBudget: number): FileRegion[] {
+  if (tokenBudget <= 0 || prioritized.length === 0) return [];
+
+  const capped: Span[] = [];
+  for (const candidate of prioritized) {
+    const span = {
+      start: Math.max(1, candidate.start),
+      end: Math.min(
+        lines.length,
+        candidate.end,
+        candidate.start + REGION_MAX_LINES - 1,
+      ),
+    };
+    if (span.start <= span.end) capped.push(span);
+  }
+
+  const unique: Span[] = [];
+  for (const span of [...capped].sort((left, right) => left.start - right.start || right.end - left.end)) {
+    const last = unique.at(-1);
+    if (last && span.start <= last.end + 3) {
+      last.end = Math.max(last.end, span.end);
+    } else {
+      unique.push({ ...span });
+    }
+  }
+
   const chosen: Span[] = [];
   let spent = 0;
   const covered = (line: number) => chosen.some((span) => span.start <= line && line <= span.end);
-  for (const candidate of prioritized) {
-    const span = {
-      start: candidate.start,
-      end: Math.min(candidate.end, candidate.start + REGION_MAX_LINES - 1),
-    };
-    let cost = 0;
-    for (let line = span.start; line <= span.end; line += 1) {
-      if (!covered(line)) cost += estimateLocalContextTokens(lines[line - 1] ?? "") + 1;
-    }
+
+  for (let index = 0; index < unique.length; index += 1) {
+    const remaining = tokenBudget - spent;
+    if (remaining <= 0) break;
+    const slotsLeft = unique.length - index;
+    const fairShare = Math.max(48, Math.floor(remaining / slotsLeft));
+
+    const fair = truncateSpanToBudget(lines, unique[index]!, fairShare, covered);
+    if (!fair) continue;
+
+    let span = fair;
+    let cost = uncoveredCost(lines, span, covered);
+    if (cost === 0) continue;
+
     if (spent + cost > tokenBudget) {
-      if (chosen.length > 0) continue;
-      // The first span always goes in, cut to the budget.
-      let end = span.start;
-      let partial = 0;
-      while (end <= span.end && partial + estimateLocalContextTokens(lines[end - 1] ?? "") + 1 <= tokenBudget) {
-        partial += estimateLocalContextTokens(lines[end - 1] ?? "") + 1;
-        end += 1;
-      }
-      span.end = Math.max(span.start, end - 1);
-      cost = partial;
+      const shrunk = truncateSpanToBudget(lines, span, remaining, covered);
+      if (!shrunk) continue;
+      span = shrunk;
+      cost = uncoveredCost(lines, span, covered);
+      if (cost === 0 || spent + cost > tokenBudget) continue;
     }
+
     chosen.push(span);
     spent += cost;
   }
+
   const merged: Span[] = [];
   for (const span of [...chosen].sort((left, right) => left.start - right.start)) {
     const last = merged.at(-1);

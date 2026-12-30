@@ -20,6 +20,12 @@ import {
 } from "./agent-language-policy.js";
 import { parseMcpToolName } from "./mcp/mcp-names.js";
 import { createProviderReasoningTrace } from "./reasoning-trace.js";
+import type { DiagramProposal } from "../contracts/diagram-graph.js";
+import {
+  CREATE_DIAGRAM_TOOL_DEFINITION,
+  CREATE_DIAGRAM_TOOL_PROMPT,
+  DiagramProposalCollector,
+} from "./diagram-graph/agent-diagram-tool.js";
 
 export { REASONING_MAX_BYTES, REASONING_MAX_CHARACTERS } from "./reasoning-trace.js";
 
@@ -80,6 +86,8 @@ export interface GroundedAnswerInput {
   instructionAppendix?: string;
   images?: Array<{ mimeType: "image/png" | "image/jpeg"; base64: string }>;
   mcp?: GroundedAnswerMcpOptions;
+  /** Offer the host-owned `create_diagram` tool (agent decides whether a diagram helps). */
+  diagramTool?: boolean;
   /** When aborted (Ask Stop), gateway must settle cancelled and stop HTTP/retries. */
   signal?: AbortSignal;
 }
@@ -92,6 +100,7 @@ export interface GroundedAnswerOutput {
     truncated: boolean;
   };
   mcpToolCalls?: AskMcpToolCall[];
+  diagramProposals?: DiagramProposal[];
   validation: "passed" | "retry_passed" | "not_checkable" | "mismatch_after_retry";
 }
 
@@ -101,6 +110,7 @@ interface GroundedCompletion {
   answer: string;
   reasoning?: GroundedReasoning;
   mcpToolCalls?: AskMcpToolCall[];
+  diagramProposals?: DiagramProposal[];
 }
 
 export class GroundedAnswerService {
@@ -150,6 +160,7 @@ export class GroundedAnswerService {
       systemPrompt: [
         READ_ONLY_ANSWER_PROMPT,
         ...(input.mcp?.tools.length ? [MCP_TOOLS_PROMPT] : []),
+        ...(input.diagramTool && !input.images?.length ? [CREATE_DIAGRAM_TOOL_PROMPT] : []),
         ...(input.instructionAppendix?.trim()
           ? [input.instructionAppendix.trim()]
           : []),
@@ -186,15 +197,33 @@ export class GroundedAnswerService {
       );
     }
     const mcpToolCalls: AskMcpToolCall[] = [];
-    const response = input.mcp?.tools.length
+    // Fresh collector per provider completion: a retried answer must not double-count proposals.
+    // Image turns skip the tool: images ride only the first user message of the tool loop.
+    const diagrams =
+      input.diagramTool && !input.images?.length ? new DiagramProposalCollector() : null;
+    const mcp = input.mcp?.tools.length ? input.mcp : undefined;
+    const tools = [
+      ...(mcp?.tools ?? []),
+      ...(diagrams ? [CREATE_DIAGRAM_TOOL_DEFINITION] : []),
+    ];
+    const response = tools.length > 0
       ? await this.gateway.completeWithTools(input.profile, request, {
-          tools: input.mcp.tools,
-          executeTool: input.mcp.executeTool,
-          toolPolicy: input.mcp.toolPolicy,
-          ...(input.mcp.onPolicyDecision
-            ? { onPolicyDecision: input.mcp.onPolicyDecision }
-            : {}),
+          tools,
+          executeTool: async (call, signal) => {
+            if (diagrams && DiagramProposalCollector.handles(call.name)) {
+              return diagrams.handle(call);
+            }
+            if (!mcp) {
+              return { isError: true, content: `Tool '${call.name}' is not available` };
+            }
+            return mcp.executeTool(call, signal);
+          },
+          ...(diagrams ? { policyExemptTools: [CREATE_DIAGRAM_TOOL_DEFINITION.function.name] } : {}),
+          ...(mcp ? { toolPolicy: mcp.toolPolicy } : {}),
+          ...(mcp?.onPolicyDecision ? { onPolicyDecision: mcp.onPolicyDecision } : {}),
           onToolCall: (event) => {
+            // Host-owned diagram proposals are not MCP calls; keep them out of the MCP trace.
+            if (DiagramProposalCollector.handles(event.call.name)) return;
             mcpToolCalls.push(toAskMcpToolCall(event));
           },
           ...(input.signal ? { signal: input.signal } : {}),
@@ -213,6 +242,9 @@ export class GroundedAnswerService {
       answer,
       ...(reasoning ? { reasoning } : {}),
       ...(mcpToolCalls.length > 0 ? { mcpToolCalls } : {}),
+      ...(diagrams && diagrams.queued.length > 0
+        ? { diagramProposals: [...diagrams.queued] }
+        : {}),
       truncated: response.finishReason?.toLowerCase() === "length",
     };
   }

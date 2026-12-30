@@ -61,7 +61,6 @@ export default function FirstPrinciplesLayerCard({
       </div>
 
       <div className={styles.progress}>
-        <span>{ts('firstPrinciples.progressHint')}</span>
         <div className={styles.layerDots} aria-hidden>
           {FIRST_PRINCIPLES_LAYER_ORDER.map((id) => {
             const layer = session.layers.find((item) => item.id === id)
@@ -84,6 +83,8 @@ export default function FirstPrinciplesLayerCard({
         index={0}
         draft={draft}
         disabled={submitting}
+        recommendedOptionId={question.recommendedOptionId}
+        recommendedLabel={ts('firstPrinciples.scope.recommended')}
         onChange={setDraft}
       />
 

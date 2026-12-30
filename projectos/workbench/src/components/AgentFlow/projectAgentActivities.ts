@@ -5,6 +5,7 @@ import type {
   AgentTransientTrace,
   AskExplorationTrace,
   AskMcpToolCall,
+  DiagramRef,
   RetrievalSummary,
 } from '@contracts/index'
 
@@ -20,6 +21,8 @@ export interface ActivityLabels {
   context: (count: number) => string
   mcp: (tool: string, status: string) => string
   askFailed: () => string
+  planFailed: () => string
+  diagram: (title: string, status: DiagramRef['status']) => string
 }
 
 export interface ActivityMessageSource {
@@ -28,6 +31,7 @@ export interface ActivityMessageSource {
   explorationTrace?: AskExplorationTrace
   retrievalSummary?: RetrievalSummary
   mcpToolCalls?: AskMcpToolCall[]
+  diagramRefs?: DiagramRef[]
 }
 
 export interface ActivityAskResult {
@@ -75,8 +79,18 @@ export interface ActivityProjectionInput {
   activeRunId: string | null
   flowActions: AgentActionEvent[]
   flowTransientTraces: AgentTransientTrace[]
-  chatMode: 'ask' | 'change' | 'plan' | 'debug' | 'anchored'
+  chatMode: 'ask' | 'change' | 'plan' | 'debug' | 'anchored' | 'deeptalk'
+  /**
+   * Which kind of run is the latest (the store's `agentFlowSubject`). A failed Ask or Plan is kept in
+   * the store, and in the saved chat, until the next run of the same kind replaces it, so without this
+   * an Ask that failed hours ago would stay on the timeline under a Plan that worked. Left out, every
+   * failure is shown.
+   */
+  flowSubject?: 'ask' | 'run' | 'plan' | 'debug'
   debugExploration?: AskExplorationTrace | null
+  /** Diagrams the agent attached to the pending plan / the debug session (they have no chat message). */
+  planDiagramRefs?: DiagramRef[]
+  debugDiagramRefs?: DiagramRef[]
 }
 
 const FALLBACK_TIME = '1970-01-01T00:00:00.000Z'
@@ -258,12 +272,72 @@ function retrievalActivity(
   }
 }
 
+function diagramActivityStatus(status: DiagramRef['status']): AgentActivity['status'] {
+  if (status === 'generating') return 'running'
+  if (status === 'failed') return 'error'
+  return 'complete'
+}
+
+/**
+ * One activity per diagram the agent chose to draw. Anchored to its message so the chat sidebar
+ * shows the collapsed row and the Agent Flow window shows the same entry with a jump button.
+ */
+function appendDiagramRefs(
+  activities: AgentActivity[],
+  labels: ActivityLabels,
+  message: { id: string; timestamp: string },
+  refs: DiagramRef[],
+): void {
+  for (const ref of refs) {
+    const settled = ref.status === 'ready' || ref.status === 'failed'
+    activities.push({
+      id: `msg:${message.id}:diagram:${ref.refId}`,
+      runId: message.id,
+      anchorMessageId: message.id,
+      mode: 'ask',
+      kind: 'diagram',
+      status: diagramActivityStatus(ref.status),
+      summary: labels.diagram(ref.title, ref.status),
+      startedAt: ref.createdAt || message.timestamp,
+      ...(settled ? { completedAt: ref.createdAt || message.timestamp } : {}),
+      detail: { kind: 'diagram', ref },
+    })
+  }
+}
+
+/** Plan and Debug have no anchoring message: the activity is unanchored and its card lives on the plan / debug card. */
+function appendModeDiagramRefs(
+  activities: AgentActivity[],
+  labels: ActivityLabels,
+  mode: 'plan' | 'debug',
+  startedAt: string,
+  refs: DiagramRef[],
+): void {
+  for (const ref of refs) {
+    const settled = ref.status === 'ready' || ref.status === 'failed'
+    activities.push({
+      id: `${mode}:diagram:${ref.refId}`,
+      runId: mode,
+      mode,
+      kind: 'diagram',
+      status: diagramActivityStatus(ref.status),
+      summary: labels.diagram(ref.title, ref.status),
+      startedAt: ref.createdAt || startedAt,
+      ...(settled ? { completedAt: ref.createdAt || startedAt } : {}),
+      detail: { kind: 'diagram', ref },
+    })
+  }
+}
+
 function projectFlowActivities(
   input: ActivityProjectionInput,
   labels: ActivityLabels,
   startedAt: string,
 ): AgentActivity[] {
-  const mode = input.chatMode === 'anchored' ? 'ask' : input.chatMode
+  const mode =
+    input.chatMode === 'anchored' || input.chatMode === 'deeptalk'
+      ? 'ask'
+      : input.chatMode
   const activities: AgentActivity[] = []
 
   for (const trace of input.flowTransientTraces) {
@@ -481,6 +555,9 @@ export function projectAgentActivities(
       )
       anchoredMcp.add(message.id)
     }
+    if (message.diagramRefs?.length) {
+      appendDiagramRefs(activities, labels, message, message.diagramRefs)
+    }
   }
 
   const ask = input.latestAskTrace
@@ -497,7 +574,7 @@ export function projectAgentActivities(
     })
   } else if (ask?.status === 'cancelled') {
     // Stop already surfaces chat.agentStopped; do not project a failed ask activity.
-  } else if (ask?.status === 'error') {
+  } else if (ask?.status === 'error' && (input.flowSubject === undefined || input.flowSubject === 'ask')) {
     activities.push({
       id: 'ask:thinking',
       runId: 'ask',
@@ -599,14 +676,14 @@ export function projectAgentActivities(
     })
   } else if (plan?.status === 'cancelled') {
     // Stop already surfaces chat.agentStopped; do not project a failed plan activity.
-  } else if (plan?.status === 'error') {
+  } else if (plan?.status === 'error' && (input.flowSubject === undefined || input.flowSubject === 'plan')) {
     activities.push({
       id: 'plan:planning',
       runId: 'plan',
       mode: 'plan',
       kind: 'planning',
       status: 'error',
-      summary: labels.askFailed(),
+      summary: labels.planFailed(),
       startedAt,
       detail: {
         kind: 'planning',
@@ -655,6 +732,13 @@ export function projectAgentActivities(
     )
   }
 
+  if (input.planDiagramRefs?.length) {
+    appendModeDiagramRefs(activities, labels, 'plan', startedAt, input.planDiagramRefs)
+  }
+  if (input.debugDiagramRefs?.length) {
+    appendModeDiagramRefs(activities, labels, 'debug', startedAt, input.debugDiagramRefs)
+  }
+
   activities.push(...projectFlowActivities(input, labels, startedAt))
   return activities
 }
@@ -678,6 +762,9 @@ export function buildActivityLabels(
     context: (count) => ts('agentFlow.activity.context', { count }),
     mcp: (tool, status) => ts('agentFlow.activity.mcp', { tool, status }),
     askFailed: () => ts('agentFlow.activity.askFailed'),
+    planFailed: () => ts('agentFlow.activity.planFailed'),
+    diagram: (title, status) =>
+      ts(`agentFlow.activity.diagram.${status}`, { title }),
   }
 }
 

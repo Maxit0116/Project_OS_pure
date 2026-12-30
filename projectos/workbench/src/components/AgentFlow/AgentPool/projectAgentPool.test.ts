@@ -198,6 +198,103 @@ describe('projectAgentPool', () => {
     const compose = rows.find((row) => row.taskId === 'compose:slot-1')
     expect(compose?.title).toBe('Explorer')
     expect(compose?.source).toBe('compose')
+    expect(compose?.missionBrief).toBe('Map the repo')
+    expect(compose?.agent.kind).toBe('compose')
+    expect(compose?.agent.mark).toBe('E')
+  })
+
+  it('uses multi-turn user prompts for the root mission and inherits agent identity on delegated lanes', () => {
+    const rows = projectAgentPool({
+      activeRunId: 'run-root',
+      flowStatus: 'running',
+      steps: [step({ id: 's1', label: 'Locate plan' })],
+      flowActions: [],
+      flowDelegationEvents: [
+        {
+          eventId: 'plan-1',
+          runId: 'run-root',
+          timestamp: '2026-01-01T00:00:01.000Z',
+          type: 'plan_created',
+          payload: {
+            plan: {
+              version: '0.1.0',
+              planId: 'plan-1',
+              projectId: 'proj',
+              parentRunId: 'run-root',
+              nodeId: 'node-1',
+              contextBundleHash: 'sha256:ab',
+              objective: 'Clarify login heading',
+              tasks: [
+                {
+                  taskId: 'task-a',
+                  filePath: 'src/a.ts',
+                  objective: 'Update the login heading',
+                  acceptanceCriteria: [],
+                },
+              ],
+              rationale: 'Auth owns the heading',
+            },
+          },
+        } as AgentDelegationEvent,
+        delegated('task-a', 'child-a', 'src/a.ts'),
+      ],
+      delegatedRunTraces: {},
+      modelLabel: 'Fable 5.1',
+      modelId: null,
+      chatSessionId: 'chat-1',
+      overlay: emptyOverlay,
+      generalAgentName: 'General Agent',
+      userPrompts: [
+        'Login heading is unclear and cookie path should stay /. Give me a plan first.',
+        'Plan looks good. Implement it.',
+      ],
+      followUpLabel: 'Follow the confirmed plan',
+    })
+    const root = rows.find((row) => row.source === 'root')
+    expect(root?.title).toBe('Locate plan')
+    expect(root?.missionBrief).toMatch(/Login heading is unclear/)
+    expect(root?.missionBrief).toMatch(/Follow the confirmed plan/)
+    expect(root?.agent.kind).toBe('general')
+    const child = rows.find((row) => row.taskId === 'task-a')
+    expect(child?.missionBrief).toBe('Update the login heading')
+    expect(child?.agent.seed).toBe(root?.agent.seed)
+  })
+
+  it('projects workforce identity onto the other-session lane', () => {
+    const rows = projectAgentPool({
+      activeRunId: null,
+      flowStatus: 'idle',
+      steps: [],
+      flowActions: [],
+      flowDelegationEvents: [],
+      delegatedRunTraces: {},
+      modelLabel: 'Fable 5.1',
+      modelId: null,
+      chatSessionId: 'chat-active',
+      overlay: emptyOverlay,
+      generalAgentName: 'General Agent',
+      workingSessions: [
+        { id: 'chat-active', title: 'Active', status: 'running' },
+        {
+          id: 'chat-other',
+          title: 'Dashboard polish',
+          status: 'running',
+          userPrompts: [
+            'Dashboard cards feel cramped. Propose a denser layout first.',
+            'Looks good. Implement it.',
+          ],
+          agentDefinitionId: 'sample_agent_ui',
+          agentDisplayName: 'UI Polish',
+          agentRoleLabel: 'Frontend',
+        },
+      ],
+      followUpLabel: 'Follow the confirmed plan',
+    })
+    const other = rows.find((row) => row.taskId === 'session:chat-other')
+    expect(other?.agent.kind).toBe('workforce')
+    expect(other?.agent.mark).toBe('UP')
+    expect(other?.missionBrief).toMatch(/Dashboard cards feel cramped/)
+    expect(other?.missionBrief).toMatch(/Follow the confirmed plan/)
   })
 
   it('builds history entries from the current task snapshot', () => {
@@ -214,6 +311,16 @@ describe('projectAgentPool', () => {
       source: 'delegation',
       history: [],
       requirementSummary: 'Edit file',
+      missionBrief: 'Edit file',
+      missionDetail: 'Edit file',
+      agent: {
+        kind: 'general',
+        definitionId: null,
+        displayName: 'General Agent',
+        roleLabel: null,
+        seed: 'general-agent',
+        mark: 'G',
+      },
       acceptanceCriteria: ['ok'],
       flowSteps: [{ id: 's1', label: 'Generate', status: 'complete' }],
       spans: [
@@ -283,6 +390,31 @@ describe('projectAgentPool', () => {
     expect(rows.find((row) => row.taskId === 'task-a')?.definitionId).toBe('def_task_task-a')
   })
 
+  it('does not keep root/delegation rows live after Stop (idle/cancelled)', () => {
+    const rows = projectAgentPool({
+      activeRunId: null,
+      flowStatus: 'cancelled',
+      steps: [step({ id: 's1', label: 'Inspect', status: 'skipped' })],
+      flowActions: [fileRead('src/a.ts')],
+      flowDelegationEvents: [delegated('task-a', 'child-a', 'src/a.ts')],
+      delegatedRunTraces: {
+        'child-a': {
+          taskId: 'task-a',
+          filePath: 'src/a.ts',
+          events: [fileRead('src/a.ts')],
+        },
+      },
+      modelLabel: 'Fable 5.1',
+      modelId: null,
+      chatSessionId: 'chat-1',
+      poolRunId: 'pool_stop',
+      overlay: emptyOverlay,
+    })
+    expect(rows.every((row) => row.status !== 'running')).toBe(true)
+    expect(rows.find((row) => row.source === 'root')?.status).toBe('complete')
+    expect(rows.find((row) => row.taskId === 'task-a')?.status).toBe('complete')
+  })
+
   it('summarizes action events for the life-line label', () => {
     expect(summarizeActionEvent(fileRead('a.ts'))).toContain('a.ts')
   })
@@ -303,6 +435,16 @@ describe('projectAgentPool', () => {
           source: 'root',
           history: [],
           requirementSummary: 'x',
+          missionBrief: 'x',
+          missionDetail: 'x',
+          agent: {
+            kind: 'general',
+            definitionId: null,
+            displayName: 'General Agent',
+            roleLabel: null,
+            seed: 'general-agent',
+            mark: 'G',
+          },
           acceptanceCriteria: [],
           flowSteps: [{ id: 's1', label: 'Edit', status: 'complete' }],
           spans: [

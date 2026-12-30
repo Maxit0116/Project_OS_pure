@@ -20,6 +20,10 @@ export type ResizeHandle =
   | 'topRight'
   | 'bottomLeft'
   | 'bottomRight'
+  | 'top'
+  | 'right'
+  | 'bottom'
+  | 'left'
 
 export const RESIZE_HANDLES: ResizeHandle[] = [
   'topLeft',
@@ -27,6 +31,31 @@ export const RESIZE_HANDLES: ResizeHandle[] = [
   'bottomLeft',
   'bottomRight',
 ]
+
+export const ALL_RESIZE_HANDLES: ResizeHandle[] = [
+  'top',
+  'right',
+  'bottom',
+  'left',
+  ...RESIZE_HANDLES,
+]
+
+export function resizeHandleCursor(handle: ResizeHandle): string {
+  switch (handle) {
+    case 'top':
+    case 'bottom':
+      return 'ns-resize'
+    case 'left':
+    case 'right':
+      return 'ew-resize'
+    case 'topLeft':
+    case 'bottomRight':
+      return 'nwse-resize'
+    case 'topRight':
+    case 'bottomLeft':
+      return 'nesw-resize'
+  }
+}
 
 /** Translate a capture rect, clamped inside the viewport. */
 export function movedCaptureRect(
@@ -95,6 +124,14 @@ export function resizeHandleScreenPoint(
       return { x: rect.x, y: rect.y + rect.height }
     case 'bottomRight':
       return { x: rect.x + rect.width, y: rect.y + rect.height }
+    case 'top':
+      return { x: rect.x + rect.width / 2, y: rect.y }
+    case 'bottom':
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height }
+    case 'left':
+      return { x: rect.x, y: rect.y + rect.height / 2 }
+    case 'right':
+      return { x: rect.x + rect.width, y: rect.y + rect.height / 2 }
   }
 }
 
@@ -136,26 +173,25 @@ export function resizedRectFromHandle(
   let right = origin.x + origin.width
   let bottom = origin.y + origin.height
 
-  if (handle === 'topLeft' || handle === 'bottomLeft') {
-    left = pointerX
-  } else {
-    right = pointerX
-  }
-  if (handle === 'topLeft' || handle === 'topRight') {
-    top = pointerY
-  } else {
-    bottom = pointerY
-  }
+  const west = handle === 'left' || handle === 'topLeft' || handle === 'bottomLeft'
+  const east = handle === 'right' || handle === 'topRight' || handle === 'bottomRight'
+  const north = handle === 'top' || handle === 'topLeft' || handle === 'topRight'
+  const south = handle === 'bottom' || handle === 'bottomLeft' || handle === 'bottomRight'
 
-  if (right - left < minSize) {
-    if (handle === 'topLeft' || handle === 'bottomLeft') {
+  if (west) left = pointerX
+  else if (east) right = pointerX
+  if (north) top = pointerY
+  else if (south) bottom = pointerY
+
+  if ((west || east) && right - left < minSize) {
+    if (west) {
       left = right - minSize
     } else {
       right = left + minSize
     }
   }
-  if (bottom - top < minSize) {
-    if (handle === 'topLeft' || handle === 'topRight') {
+  if ((north || south) && bottom - top < minSize) {
+    if (north) {
       top = bottom - minSize
     } else {
       bottom = top + minSize

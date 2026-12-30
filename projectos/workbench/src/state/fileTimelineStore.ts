@@ -5,6 +5,8 @@ import type {
   GeneratedDiff,
   GeneratedDiffFile,
 } from '@contracts/index'
+import { useChatSessionStore } from './chatSessionStore'
+import { chromePatchForCenterTab } from './overlaySidebarFocus'
 import { useWorkbenchStore } from './workbenchStore'
 
 type LoadForFileOptions = {
@@ -148,6 +150,12 @@ export const useFileTimelineStore = create<FileTimelineStore>((set, get) => ({
     }
 
     set({ previewDiff })
+    const chat = useChatSessionStore.getState()
+    const chrome = chromePatchForCenterTab(
+      'code',
+      () => chat.setCanvasOverlay('none'),
+      () => chat.canvasOverlay !== 'none',
+    )
     useWorkbenchStore.setState({
       centerTab: 'code',
       codeSubTab: 'diff',
@@ -155,7 +163,11 @@ export const useFileTimelineStore = create<FileTimelineStore>((set, get) => ({
       diffReady: true,
       diffReviewOnlyReason: null,
       diffUnmetRequirements: [],
+      ...chrome,
     })
+    if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+      useWorkbenchStore.getState().reclampPanelLayout()
+    }
   },
 
   restoreEntry: async (entry) => {
@@ -167,11 +179,21 @@ export const useFileTimelineStore = create<FileTimelineStore>((set, get) => ({
     if (restored == null) return
 
     useWorkbenchStore.getState().updateEditorBuffer(entry.filePath, restored)
+    const chat = useChatSessionStore.getState()
+    const chrome = chromePatchForCenterTab(
+      'code',
+      () => chat.setCanvasOverlay('none'),
+      () => chat.canvasOverlay !== 'none',
+    )
     useWorkbenchStore.setState({
       centerTab: 'code',
       codeSubTab: 'editor',
       selectedFilePath: entry.filePath,
       highlightedFilePaths: [entry.filePath],
+      ...chrome,
     })
+    if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+      useWorkbenchStore.getState().reclampPanelLayout()
+    }
   },
 }))

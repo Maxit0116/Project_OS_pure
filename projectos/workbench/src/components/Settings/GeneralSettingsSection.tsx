@@ -3,8 +3,15 @@ import type { ExecCommand } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { isDesktopApp, isMacElectronShell } from '../../data/clientMode'
 import { useWorkbenchStore, type ChatModeSwitchPreference } from '../../state/workbenchStore'
+import {
+  selectDiagramsEnabled,
+  useDiagramAutonomyStore,
+  type ActiveDiagramAutonomy,
+} from '../../state/diagramAutonomyStore'
 import type { KeepAwakeMode } from '@contracts/keep-awake'
 import Button from '../ui/Button'
+import TextInput from '../ui/TextInput'
+import MainPromptSettingsRows from './MainPromptSettingsRows'
 import PresentationModeToggle from './PresentationModeToggle'
 import SettingsGroup from './SettingsGroup'
 import SettingsRow from './SettingsRow'
@@ -25,6 +32,10 @@ export default function GeneralSettingsSection() {
   const keepAwakeMode = useWorkbenchStore((s) => s.keepAwakeMode)
   const keepAwakeStatus = useWorkbenchStore((s) => s.keepAwakeStatus)
   const setKeepAwakeMode = useWorkbenchStore((s) => s.setKeepAwakeMode)
+  const diagramsEnabled = useDiagramAutonomyStore(selectDiagramsEnabled)
+  const diagramMode = useDiagramAutonomyStore((s) => s.lastActiveMode)
+  const setDiagramsEnabled = useDiagramAutonomyStore((s) => s.setEnabled)
+  const setDiagramMode = useDiagramAutonomyStore((s) => s.setMode)
   const { ts } = useI18n()
   const [verifyError, setVerifyError] = useState<string | null>(null)
 
@@ -75,6 +86,8 @@ export default function GeneralSettingsSection() {
         />
       </SettingsGroup>
 
+      <MainPromptSettingsRows />
+
       <SettingsGroup label={ts('settings.groups.execution')}>
         <SettingsRow title={ts('settings.executionMode')}>
           <select
@@ -95,10 +108,7 @@ export default function GeneralSettingsSection() {
             <option value="model">model</option>
           </select>
         </SettingsRow>
-        <SettingsRow
-          title={ts('settings.changeExecutionPolicy')}
-          description={ts('settings.changeExecutionPolicyDesc')}
-        >
+        <SettingsRow title={ts('settings.changeExecutionPolicy')}>
           <select
             className={styles.inlineSelect}
             value={settings.execution.changeExecutionPolicy}
@@ -116,10 +126,7 @@ export default function GeneralSettingsSection() {
             <option value="review_first">{ts('settings.changePolicyReviewFirst')}</option>
           </select>
         </SettingsRow>
-        <SettingsRow
-          title={ts('settings.chatModeSwitch')}
-          description={ts('settings.chatModeSwitchDesc')}
-        >
+        <SettingsRow title={ts('settings.chatModeSwitch')}>
           <select
             className={styles.inlineSelect}
             value={chatModeSwitch}
@@ -134,6 +141,30 @@ export default function GeneralSettingsSection() {
         </SettingsRow>
       </SettingsGroup>
 
+      <SettingsGroup label={ts('settings.groups.agentDiagrams')}>
+        <PresentationModeToggle
+          checked={diagramsEnabled}
+          label={ts('settings.diagramAutonomy')}
+          description={ts('settings.diagramAutonomyDesc')}
+          onChange={setDiagramsEnabled}
+        />
+        <SettingsRow
+          title={ts('settings.diagramGeneration')}
+          description={ts('settings.diagramGenerationDesc')}
+        >
+          <select
+            className={styles.inlineSelect}
+            value={diagramMode}
+            disabled={!diagramsEnabled}
+            aria-label={ts('settings.diagramGeneration')}
+            onChange={(e) => setDiagramMode(e.target.value as ActiveDiagramAutonomy)}
+          >
+            <option value="auto">{ts('settings.diagramAutonomyAuto')}</option>
+            <option value="suggest">{ts('settings.diagramAutonomySuggest')}</option>
+          </select>
+        </SettingsRow>
+      </SettingsGroup>
+
       <SettingsGroup label={ts('settings.groups.verification')}>
         <p className={styles.help}>{ts('settings.verificationHelp')}</p>
         {verifyError && <p className={styles.formError}>{verifyError}</p>}
@@ -144,65 +175,58 @@ export default function GeneralSettingsSection() {
             {verificationCommands.map((entry, index) => (
               <div className={styles.row} key={`verify-${index}`}>
                 <div className={styles.formGrid} style={{ flex: 1 }}>
-                  <label className={styles.field}>
-                    <span className={styles.label}>{ts('settings.verificationCommand')}</span>
-                    <input
-                      className={styles.select}
-                      value={entry.command}
-                      aria-label={ts('settings.verificationCommand')}
-                      onChange={(event) => {
-                        const next = verificationCommands.map((item, itemIndex) =>
-                          itemIndex === index
-                            ? { ...item, command: event.target.value }
-                            : item,
-                        )
-                        void saveVerificationCommands(next)
-                      }}
-                    />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.label}>{ts('settings.verificationArgs')}</span>
-                    <input
-                      className={styles.select}
-                      value={entry.args.join(' ')}
-                      aria-label={ts('settings.verificationArgs')}
-                      onChange={(event) => {
-                        const args = event.target.value
-                          .split(/\s+/u)
-                          .map((part) => part.trim())
-                          .filter(Boolean)
-                        const next = verificationCommands.map((item, itemIndex) =>
-                          itemIndex === index ? { ...item, args } : item,
-                        )
-                        void saveVerificationCommands(next)
-                      }}
-                    />
-                  </label>
-                  <label className={styles.field}>
-                    <span className={styles.label}>{ts('settings.verificationTimeout')}</span>
-                    <input
-                      className={styles.select}
-                      type="number"
-                      min={100}
-                      max={300000}
-                      value={entry.timeoutMs}
-                      aria-label={ts('settings.verificationTimeout')}
-                      onChange={(event) => {
-                        const timeoutMs = Number(event.target.value)
-                        const next = verificationCommands.map((item, itemIndex) =>
-                          itemIndex === index
-                            ? {
-                                ...item,
-                                timeoutMs: Number.isFinite(timeoutMs)
-                                  ? Math.trunc(timeoutMs)
-                                  : item.timeoutMs,
-                              }
-                            : item,
-                        )
-                        void saveVerificationCommands(next)
-                      }}
-                    />
-                  </label>
+                  <TextInput
+                    label={ts('settings.verificationCommand')}
+                    mono
+                    value={entry.command}
+                    aria-label={ts('settings.verificationCommand')}
+                    onChange={(event) => {
+                      const next = verificationCommands.map((item, itemIndex) =>
+                        itemIndex === index
+                          ? { ...item, command: event.target.value }
+                          : item,
+                      )
+                      void saveVerificationCommands(next)
+                    }}
+                  />
+                  <TextInput
+                    label={ts('settings.verificationArgs')}
+                    mono
+                    value={entry.args.join(' ')}
+                    aria-label={ts('settings.verificationArgs')}
+                    onChange={(event) => {
+                      const args = event.target.value
+                        .split(/\s+/u)
+                        .map((part) => part.trim())
+                        .filter(Boolean)
+                      const next = verificationCommands.map((item, itemIndex) =>
+                        itemIndex === index ? { ...item, args } : item,
+                      )
+                      void saveVerificationCommands(next)
+                    }}
+                  />
+                  <TextInput
+                    label={ts('settings.verificationTimeout')}
+                    type="number"
+                    min={100}
+                    max={300000}
+                    value={entry.timeoutMs}
+                    aria-label={ts('settings.verificationTimeout')}
+                    onChange={(event) => {
+                      const timeoutMs = Number(event.target.value)
+                      const next = verificationCommands.map((item, itemIndex) =>
+                        itemIndex === index
+                          ? {
+                              ...item,
+                              timeoutMs: Number.isFinite(timeoutMs)
+                                ? Math.trunc(timeoutMs)
+                                : item.timeoutMs,
+                            }
+                          : item,
+                      )
+                      void saveVerificationCommands(next)
+                    }}
+                  />
                 </div>
                 <Button
                   variant="ghost"

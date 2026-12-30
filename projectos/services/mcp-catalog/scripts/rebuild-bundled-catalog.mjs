@@ -104,6 +104,18 @@ const listings = [
     transport: "http",
     url: "https://elu.dev/api/mcp",
   },
+  {
+    id: "community.mirabase",
+    name: "Mirabase Context",
+    description:
+      "Mirabase open-source context engine (https://github.com/mirabase/mirabase) — versioned files, knowledge, long-term memory, and Context Compiler over MCP. Default URL is the local starter (http://127.0.0.1:4010/mcp). Paste an agent-scoped API key (never the root key). Community: review before enabling. Ask/Plan may also compile a non-authoritative context pack when this server is enabled.",
+    trustTier: "community",
+    version: "0.11.4",
+    homepage: "https://github.com/mirabase/mirabase",
+    requiresAuth: true,
+    transport: "http",
+    url: "http://127.0.0.1:4010/mcp",
+  },
 ];
 
 function writeBundledAssets({ body, signatureBase64, publicKeySpkiBase64 }) {

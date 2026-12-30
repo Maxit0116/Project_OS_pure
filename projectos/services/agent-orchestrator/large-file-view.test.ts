@@ -11,6 +11,7 @@ import {
   locateView,
   needsWindowedView,
   snapshotForModel,
+  validationView,
 } from "./large-file-view.js";
 
 /**
@@ -157,5 +158,58 @@ describe("the outline", () => {
     const view = editView(python, ["Report.render"], "");
     expect(view.regions.some((region) => region.text.includes("    def render(self):\n        total = (1 + 2)\n        return total"))).toBe(true);
     expect(view.outline.some((entry) => entry.includes("total ="))).toBe(false);
+  });
+});
+
+/**
+ * A change spread over distant parts of one large file must keep every region in the
+ * edit and validation views. First-come budget spending used to drop later hunks.
+ */
+describe("distant multi-region edits on a large file", () => {
+  function distantTargets(count: number, bodyLines: number): string {
+    const lines: string[] = ["export class App {"];
+    for (let index = 0; index < count; index += 1) {
+      for (let filler = 0; filler < 400; filler += 1) {
+        lines.push(`  filler_${index}_${filler}() { return ${filler}; }`);
+      }
+      lines.push(`  target_${index}() {`);
+      const markAt = Math.floor(bodyLines / 2);
+      for (let body = 0; body < bodyLines; body += 1) {
+        if (body === markAt) {
+          lines.push(`    const edited_${index} = "UNIQUE_MARK_${index}";`);
+        }
+        lines.push(`    const body_${index}_${body} = "x".repeat(20);`);
+      }
+      lines.push(`    return edited_${index};`, "  }", "");
+    }
+    lines.push("}");
+    return lines.join("\n");
+  }
+
+  it("keeps every distant anchor in the edit view within the region budget", () => {
+    const count = 12;
+    const content = distantTargets(count, 250);
+    expect(estimate(content)).toBeGreaterThan(SELECTED_FILE_MAX_ESTIMATED_TOKENS);
+    const anchors = Array.from({ length: count }, (_, index) => `target_${index}`);
+    const view = editView(content, anchors, "touch every distant target");
+    expect(estimate(view.regions)).toBeLessThan(EDIT_REGION_TOKEN_BUDGET + 2_000);
+    for (let index = 0; index < count; index += 1) {
+      expect(view.regions.some((region) => region.text.includes(`UNIQUE_MARK_${index}`))).toBe(true);
+    }
+  });
+
+  it("keeps every distant changed hunk in the validation view", () => {
+    const count = 20;
+    const content = distantTargets(count, 80);
+    let after = content;
+    for (let index = 0; index < count; index += 1) {
+      after = after.replace(`"UNIQUE_MARK_${index}"`, `"UNIQUE_EDIT_${index}"`);
+    }
+    const view = validationView(content, after);
+    for (let index = 0; index < count; index += 1) {
+      expect(
+        view.regions.some((region) => region.text.includes(`UNIQUE_MARK_${index}`)),
+      ).toBe(true);
+    }
   });
 });

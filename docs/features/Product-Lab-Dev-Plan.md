@@ -1,13 +1,17 @@
 # Product Lab Dev Plan
 
 **状态**：Active revision（2026-11-06）— 主干 PL-0–PL-8 已落地；本轮修订 **主交互 → Chat Lab Card**、**Capability bootstrap（Marketplace + 网上搜索）**、**确认 Debug List**；实现与文档同步推进。  
-**产品名**：Product Lab / 产品实验室（UI / 顶栏 / 文档统一；代码前缀 `lab` / `ProductLab`）  
-**产品定位一句话**：独立的**体验调试模式**——用户从顶栏进入后直接使用正在开发的产品；系统/Agent 在体验中记录问题，用户在右栏 Lab Card 里审阅并确认 Debug List，再编排现有 Agent 修复与复验。它不是 Composer 里的一种对话 mode，也不以 prompt 为启动条件。  
+**产品名**：Product Lab / 产品实验室（代码前缀 `lab` / `ProductLab`）→ **对外统一为 Debug**（见 Consolidation；代码模块名可暂留）  
+**产品定位一句话**：体验 → 记录问题 → 确认 Debug List → 修复 → 复验 / 组织验收门禁。主 UX 仍是 Lab Card；零 prompt 顶栏入口保留。
+
+> **Mode 表面权威已迁移**：Lab UX 成为统一 **Debug System** 的 SoT；旧 Composer Debug 降为 Deep Diagnose；组织 / Loop / Pool 验收走同一系统。详见 [`Chat-Modes-Consolidation-Dev-Plan.md`](./Chat-Modes-Consolidation-Dev-Plan.md)。本文仍是 Card / findings / checklist / bootstrap 的实现权威。
+
 **权威邻居**：
 
 | 文档 | 关系 |
 |------|------|
-| [`Chat-Modes-Cursor-Parity-Dev-Plan.md`](./Chat-Modes-Cursor-Parity-Dev-Plan.md) | Lab **不**进入 `CHAT_MODES` / mode switch；与 Ask / Agent / Plan / Debug 分家 |
+| [`Chat-Modes-Consolidation-Dev-Plan.md`](./Chat-Modes-Consolidation-Dev-Plan.md) | **现行**：Debug System = Lab UX + Deep Diagnose + org gates |
+| [`Chat-Modes-Cursor-Parity-Dev-Plan.md`](./Chat-Modes-Cursor-Parity-Dev-Plan.md) | 历史：Lab 与 Composer Debug 分家（已 superseded for surface） |
 | [`Agent-Harness-Dev-Plan.md`](./Agent-Harness-Dev-Plan.md) | 修复仍走 Harness + Diff Review；默认不 YOLO 合入 |
 | [`Live-Graph-Agent-Observability-Dev-Plan.md`](./Live-Graph-Agent-Observability-Dev-Plan.md) | Finding 投影到 Function Map 的样板（执行层叠加，不改架构拓扑） |
 | [`Agent-Flow-Activity-Dev-Plan.md`](./Agent-Flow-Activity-Dev-Plan.md) | 修复 run 的文字活动流；Lab session 可链到同一 `agentRunId` |

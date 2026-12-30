@@ -62,6 +62,7 @@ Click **Reset Demo** to restore opening state. Safe to run twice.
 - `services/` — `ProjectOSLocalApi` (desktop main process)
 - `workbench/` — Vite + React UI (browser + Electron renderer)
 - `desktop/` — Electron shell (main, preload, packaging)
+- `services/code-graph/` — read-only CodeGraph sidecar. Function Map stays the architecture view; mock workspaces do not start the sidecar. Packaged apps carry their own runtime and fall back to the legacy index if it is absent.
 
 ## Mock vs Real
 

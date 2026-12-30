@@ -1,4 +1,5 @@
-import { ExternalLink, GitBranch } from 'lucide-react'
+import { GitBranch } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import { useMemo } from 'react'
 import type { PinComposerHub } from '@contracts/spatial-pin'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -11,6 +12,7 @@ import {
   resolveRepoSyncButtons,
 } from './repoQuickOps'
 import { useComposerRepoOps } from './useComposerRepoOps'
+import TextInput from '../ui/TextInput'
 import styles from './ComposerRepoQuickOps.module.css'
 
 interface Props {
@@ -141,7 +143,7 @@ export default function ComposerRepoQuickOps({
           onClick={() => onOpenBranchLocator?.()}
           title={strings.repoLocate}
         >
-          <GitBranch size={10} strokeWidth={2} aria-hidden />
+          <GitBranch size={12} strokeWidth={1.75} aria-hidden />
           {showCheckout && pendingCheckout && workspaceBranch
             ? `${workspaceBranch} → ${pendingCheckout}`
             : (liveGitStatus?.branch ?? hub.repo.branch)}
@@ -190,8 +192,9 @@ export default function ComposerRepoQuickOps({
           }}
         >
           <div className={styles.formRow}>
-            <input
-              className={styles.input}
+            <TextInput
+              fieldClassName={styles.fieldGrow}
+              size="sm"
               value={ops.branchDraft}
               placeholder={strings.repoNewBranchPlaceholder}
               aria-label={strings.repoNewBranch}
@@ -231,8 +234,9 @@ export default function ComposerRepoQuickOps({
           }}
         >
           <div className={styles.formRow}>
-            <input
-              className={styles.input}
+            <TextInput
+              fieldClassName={styles.fieldGrow}
+              size="sm"
               value={ops.prTitleDraft}
               placeholder={strings.repoPrTitlePlaceholder}
               aria-label={strings.repoCreatePr}
@@ -372,7 +376,7 @@ export default function ComposerRepoQuickOps({
               dataSource.openExternalUrl?.(remoteUrlToHttps(url))
             }}
           >
-            <ExternalLink size={11} strokeWidth={2} aria-hidden />
+            <GithubIcon size={12} aria-hidden />
             {strings.repoOpenGithub}
           </button>
         ) : null}

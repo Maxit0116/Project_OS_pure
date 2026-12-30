@@ -36,6 +36,8 @@ function now() {
 
 function buildOffer(args: {
   reason: string;
+  summary?: string;
+  changes?: ReminderEditOffer["changes"];
   before: ReminderTimelineDocument;
   after: ReminderTimelineDocument;
   docRewrites?: ReminderDocRewrite[];
@@ -44,6 +46,8 @@ function buildOffer(args: {
   return {
     id: createReminderItemId("offer"),
     reason: args.reason,
+    summary: args.summary,
+    changes: args.changes ?? [],
     createdAt: now(),
     timelineBefore: toTimelineSnapshot(args.before),
     timelineAfter: toTimelineSnapshot(args.after),
@@ -94,7 +98,12 @@ export function getOrSeedReminderTimeline(
   workspaceRoot: string,
 ): ReminderTimelineDocument {
   const current = readReminderTimeline(workspaceRoot);
-  if (current.items.length > 0) {
+  const hasContent =
+    current.items.length > 0 ||
+    (current.sessions?.length ?? 0) > 0 ||
+    (current.memos?.length ?? 0) > 0 ||
+    Boolean(current.lastSyncedAt);
+  if (hasContent) {
     const withDue = applyDueMilestoneStatuses(current);
     if (withDue !== current) {
       return writeReminderTimeline(workspaceRoot, withDue);
@@ -190,13 +199,18 @@ export function acceptReminderEditOffer(
     offer.featuresTouched ?? [],
     offer.reason,
   );
+  // Normalize against the offer's authoring clock so a delayed accept does not
+  // expire a snooze that was still valid when the turn produced the offer.
   return writeReminderTimeline(
     workspaceRoot,
-    normalizeTimeline({
+    {
       ...current,
       items: offer.timelineAfter.items,
+      sessions: offer.timelineAfter.sessions ?? current.sessions,
+      memos: offer.timelineAfter.memos ?? current.memos,
       pendingEditOffer: null,
-    }),
+    },
+    offer.createdAt,
   );
 }
 
@@ -204,10 +218,13 @@ export function dismissReminderEditOffer(
   workspaceRoot: string,
 ): ReminderTimelineDocument {
   const current = readReminderTimeline(workspaceRoot);
-  if (!current.pendingEditOffer) return current;
+  const offer = current.pendingEditOffer;
+  if (!offer) return current;
   return writeReminderTimeline(workspaceRoot, {
     ...current,
-    items: current.pendingEditOffer.timelineBefore.items,
+    items: offer.timelineBefore.items,
+    sessions: offer.timelineBefore.sessions ?? current.sessions,
+    memos: offer.timelineBefore.memos ?? current.memos,
     pendingEditOffer: null,
   });
 }
@@ -249,88 +266,31 @@ export async function sendReminderAuthoringTurn(
   workspaceRoot: string,
   request: ReminderAuthoringTurnRequest,
   deps: ReminderRewriteDeps = {},
-): Promise<{ document: ReminderTimelineDocument; reply?: string }> {
+): Promise<{
+  document: ReminderTimelineDocument;
+  reply?: string;
+  disposition?: "query" | "clarify" | "offer" | "blocked";
+}> {
+  const { runReminderAuthoringTurn } = await import("./prompt-authoring.js");
   const before = getOrSeedReminderTimeline(workspaceRoot);
-  if (request.mode === "ask") {
-    const parked = before.items.filter(
-      (i) => i.kind === "reminder" && i.reminderStatus === "parked",
-    ).length;
-    const ready = before.items.filter(
-      (i) => i.kind === "reminder" && i.reminderStatus === "ready",
-    ).length;
+  const result = await runReminderAuthoringTurn(before, request, {
+    gateway: deps.gateway ?? null,
+    profile: deps.profile ?? null,
+  });
+  if (result.disposition === "offer" && result.document.pendingEditOffer) {
     return {
-      document: before,
-      reply: `Timeline has ${before.items.length} items (${parked} parked, ${ready} ready). ${request.prompt.slice(0, 120)}`,
+      document: writeReminderTimeline(workspaceRoot, {
+        ...before,
+        pendingEditOffer: result.document.pendingEditOffer,
+      }),
+      ...(result.reply ? { reply: result.reply } : {}),
+      disposition: result.disposition,
     };
   }
-
-  const stamp = now();
-  const dateMatch = /\b(20\d{2}-\d{2}-\d{2})\b/.exec(request.prompt);
-  const titleMatch =
-    /(?:添加|加一个|create|add)\s*[「"']?([^「"'\n]{2,80})[」"']?/.exec(
-      request.prompt,
-    ) ?? /deadline|冻结|里程碑|milestone/i.exec(request.prompt);
-
-  if (!titleMatch && !dateMatch) {
-    return {
-      document: before,
-      reply: "Edit mode needs a milestone/reminder title or a YYYY-MM-DD date.",
-    };
-  }
-
-  const title =
-    (typeof titleMatch?.[1] === "string" && titleMatch[1].trim()) ||
-    titleMatch?.[0] ||
-    `Deadline ${dateMatch?.[1]}`;
-  const id = createReminderItemId("milestone");
-  const maxPhase = before.items.reduce(
-    (max, item) => Math.max(max, item.phaseIndex),
-    0,
-  );
-  const milestone: ReminderTimelineItem = {
-    id,
-    kind: "milestone",
-    title: String(title).slice(0, 160),
-    summary: request.prompt.slice(0, 240),
-    phaseIndex: maxPhase + 1,
-    manualOrder: 0,
-    targetDate: dateMatch?.[1] ?? null,
-    milestoneStatus: "upcoming",
-    dependsOn: [],
-    binding: { type: "manual" },
-    sourceRefs: [],
-    supersededSources: [],
-    userPinned: true,
-    locked: false,
-    featureIds: [],
-    createdAt: stamp,
-    updatedAt: stamp,
-  };
-
-  const after = normalizeTimeline({
-    ...before,
-    items: [...before.items, milestone],
-    pendingEditOffer: null,
-  });
-
-  // Optional: if user mentioned a doc path, LLM can still be unused for create
-  void deps;
-
-  const offer = buildOffer({
-    reason: `Add milestone “${milestone.title}”`,
-    before,
-    after,
-    docRewrites: [],
-    featuresTouched: [],
-  });
-
   return {
-    document: writeReminderTimeline(workspaceRoot, {
-      ...before,
-      composerMode: "edit",
-      pendingEditOffer: offer,
-    }),
-    reply: `Proposed milestone “${milestone.title}”. Accept to apply.`,
+    document: result.document,
+    ...(result.reply ? { reply: result.reply } : {}),
+    ...(result.disposition ? { disposition: result.disposition } : {}),
   };
 }
 

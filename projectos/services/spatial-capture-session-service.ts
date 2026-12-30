@@ -173,9 +173,9 @@ function upsertFolder(
   };
 }
 
-/** Remove session from any folder; dissolve folders that drop below 2 members. */
+/** Remove session from any folder without auto-dissolving folders. */
 function detachSessionFromFolders(
-  workspaceRoot: string,
+  _workspaceRoot: string,
   index: SpatialCaptureSessionIndex,
   sessionId: string,
   now: string,
@@ -184,28 +184,11 @@ function detachSessionFromFolders(
   for (const folder of index.folders) {
     if (!folder.memberSessionIds.includes(sessionId)) continue;
     const members = folder.memberSessionIds.filter((id) => id !== sessionId);
-    if (members.length >= 2) {
-      next = upsertFolder(next, {
-        ...folder,
-        memberSessionIds: members,
-        updatedAt: now,
-      });
-      continue;
-    }
-    // Dissolve: remaining member (if any) returns to Misc.
-    next = {
-      ...next,
-      folders: next.folders.filter((item) => item.id !== folder.id),
-    };
-    for (const remainingId of members) {
-      const patched = patchSessionOnDisk(workspaceRoot, remainingId, {
-        clearFolderId: true,
-        updatedAt: now,
-      });
-      if (patched) {
-        next = upsertHead(next, headFromSpatialCaptureSession(patched));
-      }
-    }
+    next = upsertFolder(next, {
+      ...folder,
+      memberSessionIds: members,
+      updatedAt: now,
+    });
   }
   return next;
 }
@@ -417,7 +400,9 @@ export function placeSpatialCaptureSession(
     writeIndex(workspaceRoot, index);
 
     const versionTitle =
-      title || nextCaptureVersionTitle(folderName, folderTitles(workspaceRoot, folder));
+      title ||
+      session.title?.trim() ||
+      nextCaptureVersionTitle(folderName, folderTitles(workspaceRoot, folder));
     return upsertSpatialCaptureSession(workspaceRoot, {
       ...session,
       title: versionTitle,
@@ -436,6 +421,7 @@ export function placeSpatialCaptureSession(
     }
     const versionTitle =
       title ||
+      session.title?.trim() ||
       nextCaptureVersionTitle(folder.name, folderTitles(workspaceRoot, folder));
     return upsertSpatialCaptureSession(workspaceRoot, {
       ...session,
@@ -503,6 +489,27 @@ export function placeSpatialCaptureSession(
     folderId: folder.id,
     updatedAt: now,
   });
+}
+
+export function createSpatialCaptureFolder(
+  workspaceRoot: string,
+  name: string,
+): SpatialCaptureFolder {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    throw new SpatialCaptureSessionError("invalid", "Folder name is required");
+  }
+  const now = new Date().toISOString();
+  const folder = SpatialCaptureFolderSchema.parse({
+    id: randomUUID(),
+    name: trimmed.slice(0, 120),
+    memberSessionIds: [],
+    createdAt: now,
+    updatedAt: now,
+  });
+  const index = readIndex(workspaceRoot);
+  writeIndex(workspaceRoot, upsertFolder(index, folder));
+  return folder;
 }
 
 export function renameSpatialCaptureFolder(

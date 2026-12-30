@@ -27,6 +27,14 @@ export const AssemblyBindingSourceSchema = z.enum([
 
 export const AssemblyBindingRiskSchema = z.enum(["community_mcp"]);
 
+/** Why a binding was recalled. Model rerank is reserved and unused in phase 1. */
+export const AssemblyMatchReasonSchema = z.enum([
+  "name_hit",
+  "catalog_suggestion",
+  "model_rank",
+  "seed",
+]);
+
 export const AssemblyBindingSchema = z
   .object({
     kind: AssemblyBindingKindSchema,
@@ -38,6 +46,7 @@ export const AssemblyBindingSchema = z
     selected: z.boolean(),
     action: AssemblyBindingActionSchema,
     rationale: z.string().max(512).optional(),
+    matchReason: AssemblyMatchReasonSchema.optional(),
     /** Catalog listing id when install is needed (may equal id). */
     listingId: z.string().min(1).max(120).optional(),
     risk: AssemblyBindingRiskSchema.optional(),
@@ -54,6 +63,18 @@ export const AssembleWorkforceAgentRequestSchema = z
   })
   .strict();
 
+/** Heuristic Template suggestions (P5) — never auto-install. */
+export const SuggestedAgentTemplateSchema = z
+  .object({
+    listingId: z.string().min(1).max(120),
+    name: z.string().min(1).max(120),
+    department: z.string().min(1).max(64).optional(),
+    score: z.number().finite().nonnegative(),
+    rationale: z.string().max(512),
+    suggestedLoopAgentRole: z.string().min(1).max(40).optional(),
+  })
+  .strict();
+
 export const AssembleWorkforceAgentResultSchema = z
   .object({
     draft: WorkforceAgentDraftSchema,
@@ -62,6 +83,8 @@ export const AssembleWorkforceAgentResultSchema = z
     bindings: z.array(AssemblyBindingSchema).max(256),
     gaps: z.array(z.string().min(1).max(240)).max(32).optional(),
     rationale: z.string().max(2_000).optional(),
+    /** Ranked Agent Templates that may fit the prompt — suggestions only. */
+    suggestedAgentTemplates: z.array(SuggestedAgentTemplateSchema).max(8).optional(),
   })
   .strict();
 
@@ -70,6 +93,7 @@ export type AssemblyBindingAction = z.infer<typeof AssemblyBindingActionSchema>;
 export type AssemblyBindingKind = z.infer<typeof AssemblyBindingKindSchema>;
 export type AssemblyBindingSource = z.infer<typeof AssemblyBindingSourceSchema>;
 export type AssemblyBindingRisk = z.infer<typeof AssemblyBindingRiskSchema>;
+export type AssemblyMatchReason = z.infer<typeof AssemblyMatchReasonSchema>;
 export type AssemblyBinding = z.infer<typeof AssemblyBindingSchema>;
 export type AssembleWorkforceAgentRequest = z.infer<
   typeof AssembleWorkforceAgentRequestSchema
@@ -77,3 +101,4 @@ export type AssembleWorkforceAgentRequest = z.infer<
 export type AssembleWorkforceAgentResult = z.infer<
   typeof AssembleWorkforceAgentResultSchema
 >;
+export type SuggestedAgentTemplate = z.infer<typeof SuggestedAgentTemplateSchema>;

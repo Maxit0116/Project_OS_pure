@@ -1,16 +1,17 @@
+import { FunctionMapIcon } from '../ui/customIcons'
 import { useMemo } from 'react'
 import {
   Bug,
   Bot,
   CheckCircle2,
   FlaskConical,
-  Map as MapIcon,
   XCircle,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { getActiveLabSession } from '../../../../services/product-lab/index'
 import { useProductLabStore } from '../../state/productLabStore'
 import Button from '../ui/Button'
+import TextInput from '../ui/TextInput'
 import styles from './ProductLabSessionBar.module.css'
 
 export default function ProductLabSessionBar() {
@@ -100,8 +101,9 @@ export default function ProductLabSessionBar() {
               void recordManualFinding()
             }}
           >
-            <input
-              className={styles.noteInput}
+            <TextInput
+              fieldClassName={styles.noteFieldGrow}
+              size="sm"
               value={noteDraft}
               onChange={(event) => setNoteDraft(event.target.value)}
               placeholder={ts('productLab.notePlaceholder')}
@@ -157,7 +159,7 @@ export default function ProductLabSessionBar() {
                         title={ts('productLab.showOnMap')}
                         aria-label={ts('productLab.showOnMap')}
                       >
-                        <MapIcon size={14} strokeWidth={1.75} />
+                        <FunctionMapIcon size={14} strokeWidth={1.75} />
                       </button>
                     ) : null}
                     {finding.status === 'open' ||

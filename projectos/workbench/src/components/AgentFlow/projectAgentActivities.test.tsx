@@ -21,6 +21,8 @@ const labels: ActivityLabels = {
   context: (count) => `Context · ${count} files`,
   mcp: (tool, status) => `${tool} · ${status}`,
   askFailed: () => 'Ask failed',
+  planFailed: () => 'Plan failed',
+  diagram: (title, status) => `Diagram ${status} · ${title}`,
 }
 
 const emptyInput = {
@@ -33,7 +35,79 @@ const emptyInput = {
   chatMode: 'ask' as const,
 }
 
+/**
+ * Rows are collapsed until opened (a running row opens by itself, and the inspector opens the selected
+ * one), so a finished row's detail is rendered as the inspector shows it: selected and expanded.
+ */
+function renderOpened(activities: Array<{ id: string }>): string {
+  return (activities as Parameters<typeof AgentActivityDetails>[0]['activities'])
+    .map((activity) => renderToStaticMarkup(
+      <AgentActivityDetails activities={[activity]} selectedId={activity.id} preferExpandSelected />,
+    ))
+    .join('')
+}
+
 describe('projectAgentActivities', () => {
+  it('projects plan and debug diagrams as unanchored activities of their own mode', () => {
+    const ref = {
+      refId: 'dref_p',
+      status: 'generating' as const,
+      kind: 'plan' as const,
+      title: 'Sync pipeline',
+      visualType: 'data-flow',
+      reason: 'Spans modules',
+      prompt: 'Draw',
+      createdAt: '2026-10-19T00:00:00.000Z',
+    }
+    const activities = projectAgentActivities({
+      ...emptyInput,
+      planDiagramRefs: [ref],
+      debugDiagramRefs: [{ ...ref, refId: 'dref_d' }],
+    }, labels)
+    const planned = activities.find((item) => item.id === 'plan:diagram:dref_p')
+    expect(planned).toMatchObject({ mode: 'plan', kind: 'diagram', status: 'running' })
+    expect(planned?.anchorMessageId).toBeUndefined()
+    expect(activities.find((item) => item.id === 'debug:diagram:dref_d')?.mode).toBe('debug')
+  })
+
+  it('projects agent diagram refs as anchored activities with an openable detail', () => {
+    const ref = {
+      refId: 'dref_1',
+      status: 'ready' as const,
+      kind: 'explain' as const,
+      title: 'Auth flow',
+      visualType: 'flowchart' as const,
+      reason: 'Shows login steps',
+      prompt: 'Draw the login flow',
+      diagramId: 'diagram_1',
+      createdAt: '2026-10-19T00:00:00.000Z',
+    }
+    const { diagramId: _readyDiagramId, ...generatingRef } = ref
+    const activities = projectAgentActivities({
+      ...emptyInput,
+      messages: [{
+        id: 'm9',
+        timestamp: '2026-10-19T00:00:00.000Z',
+        diagramRefs: [ref, { ...generatingRef, refId: 'dref_2', status: 'generating' as const }],
+      }],
+    }, labels)
+
+    const diagrams = activities.filter((item) => item.kind === 'diagram')
+    expect(diagrams.map((item) => item.id)).toEqual([
+      'msg:m9:diagram:dref_1',
+      'msg:m9:diagram:dref_2',
+    ])
+    expect(diagrams[0]).toMatchObject({
+      anchorMessageId: 'm9',
+      summary: 'Diagram ready · Auth flow',
+      detail: { kind: 'diagram' },
+    })
+    expect(diagrams[1]?.status).toBe('running')
+
+    const html = renderOpened([diagrams[0]!])
+    expect(html).toContain('data-diagram-ref="dref_1"')
+  })
+
   it('puts grep previews in detail and only the count in the summary', () => {
     const activities = projectAgentActivities({
       ...emptyInput,
@@ -71,9 +145,8 @@ describe('projectAgentActivities', () => {
     expect(summaryHtml).not.toContain('SECRET_PREVIEW_LINE')
     expect(summaryHtml).not.toContain('src/auth.ts')
 
-    const detailHtml = renderToStaticMarkup(
-      <AgentActivityDetails activities={[explore!]} selectedId={explore!.id} />,
-    )
+    // Finished rows stay collapsed until selected+expanded (inspector behavior).
+    const detailHtml = renderOpened([explore!])
     expect(detailHtml).toContain('SECRET_PREVIEW_LINE')
     expect(detailHtml).toContain('src/auth.ts:12')
     expect(detailHtml).toContain(`data-activity-detail="${explore!.id}"`)
@@ -131,9 +204,7 @@ describe('projectAgentActivities', () => {
       exitCode: 1,
       truncated: true,
     })
-    const detailHtml = renderToStaticMarkup(
-      <AgentActivityDetails activities={[activities[2]!]} selectedId={null} />,
-    )
+    const detailHtml = renderOpened([activities[2]!])
     expect(detailHtml).toContain('FAIL_OUTPUT_BODY')
     expect(detailHtml).toMatch(/Output truncated|输出已截断/)
     expect(activities[2]?.summary).not.toContain('FAIL_OUTPUT_BODY')
@@ -192,9 +263,7 @@ describe('projectAgentActivities', () => {
     expect(greps.map((item) => item.summary).join(' ')).not.toContain('ROUND_ONE_PREVIEW')
     expect(activities.find((item) => item.kind === 'read_file')?.summary).toBe('Read auth.ts')
     expect(activities.find((item) => item.kind === 'read_file')?.summary).not.toContain('EXCERPT_BODY')
-    const detail = renderToStaticMarkup(
-      <AgentActivityDetails activities={greps} selectedId={null} />,
-    )
+    const detail = renderOpened(greps)
     expect(detail).toContain('ROUND_ONE_PREVIEW')
     expect(detail).toContain('ROUND_TWO_PREVIEW')
   })
@@ -244,6 +313,34 @@ describe('projectAgentActivities', () => {
       serverId: 'docs',
       toolName: 'lookup',
       error: 'tool_policy_deny: blocked',
+    })
+  })
+
+  describe('a failed run that a later run has replaced', () => {
+    const failedAsk = {
+      status: 'error' as const,
+      scope: { kind: 'node' as const, nodeId: 'code_file_x' },
+      message: "Selected node 'code_file_x' was not found",
+    }
+    const failedPlan = { status: 'error' as const, message: 'The model did not answer' }
+    const summaries = (input: Parameters<typeof projectAgentActivities>[0]) =>
+      projectAgentActivities(input, labels).map((activity) => activity.summary)
+
+    it('does not show an old Ask failure once a Plan is the latest run', () => {
+      expect(summaries({ ...emptyInput, latestAskTrace: failedAsk, flowSubject: 'plan' })).not.toContain('Ask failed')
+      expect(summaries({ ...emptyInput, latestAskTrace: failedAsk, flowSubject: 'run' })).not.toContain('Ask failed')
+      expect(summaries({ ...emptyInput, latestAskTrace: failedAsk, flowSubject: 'debug' })).not.toContain('Ask failed')
+    })
+
+    it('still shows an Ask failure while Ask is the latest run', () => {
+      expect(summaries({ ...emptyInput, latestAskTrace: failedAsk, flowSubject: 'ask' })).toContain('Ask failed')
+      // Callers that do not say which run is latest keep the old behavior.
+      expect(summaries({ ...emptyInput, latestAskTrace: failedAsk })).toContain('Ask failed')
+    })
+
+    it('does not show an old Plan failure once Ask is the latest run, and names a Plan failure as one', () => {
+      expect(summaries({ ...emptyInput, latestPlanTrace: failedPlan, flowSubject: 'ask' })).toEqual([])
+      expect(summaries({ ...emptyInput, latestPlanTrace: failedPlan, flowSubject: 'plan' })).toEqual(['Plan failed'])
     })
   })
 })

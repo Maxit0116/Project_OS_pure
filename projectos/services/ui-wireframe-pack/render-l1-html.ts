@@ -17,7 +17,7 @@ export function renderL1WireframeHtml(input: {
   const regionBlocks = input.regions
     .map((region) => {
       const fields =
-        input.annotated && region.fields.length > 0
+        region.fields.length > 0
           ? `<ul class="fields">${region.fields
               .map((field) => `<li>${escapeHtml(field)}</li>`)
               .join("")}</ul>`

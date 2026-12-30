@@ -22,6 +22,10 @@ export const HarnessToolNameSchema = z.enum([
   "shell",
   "mcp_tool",
   "fetch",
+  "asset_search",
+  "asset_get",
+  "asset_install",
+  "asset_capture",
 ]);
 
 export const PolicyDecisionKindSchema = z.enum(["allow", "ask", "deny"]);
@@ -33,6 +37,7 @@ export const HarnessCapabilityModeSchema = z.enum([
   "debug",
   "anchored",
   "team_memory",
+  "deeptalk",
   "system",
 ]);
 

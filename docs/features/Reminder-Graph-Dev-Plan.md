@@ -8,6 +8,7 @@
 | 文档 | 关系 |
 |------|------|
 | [`Diagram-Graph-Dev-Plan.md`](./Diagram-Graph-Dev-Plan.md) | 同级 GraphOverlay + StageRail 接入样板 |
+| [`Reminder-Graph-Prompt-Authoring-Dev-Plan.md`](./Reminder-Graph-Prompt-Authoring-Dev-Plan.md) | 日程页 Prompt 输入框：查询 / 创建 / 修改 / 操作。RG-4 只覆盖「添加 YYYY-MM-DD 冻结日」；后续自然语言 authoring 以该计划为准 |
 | [`Loops-Graph-UI-Visual-Authoring-Dev-Plan.md`](./Loops-Graph-UI-Visual-Authoring-Dev-Plan.md) | Composer Ask/Edit、`pendingGraphEditOffer` 确认流样板 |
 | [`Session-Graph-Canvas-Dev-Plan.md`](./Session-Graph-Canvas-Dev-Plan.md) | 中窗互斥 overlay 模式 |
 | Function Map / `.projectos/features.json` | Timeline 管「何时」；Function Map 管「是什么」——双写相位，不替代 |

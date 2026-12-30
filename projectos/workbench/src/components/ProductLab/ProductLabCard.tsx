@@ -1,16 +1,24 @@
-import { useMemo } from 'react'
+import { FunctionMapIcon } from '../ui/customIcons'
+import { useMemo, useState } from 'react'
 import {
   Bug,
   CheckCircle2,
   FlaskConical,
-  Map as MapIcon,
+  MonitorSmartphone,
+  PanelRight,
+  PanelRightClose,
   XCircle,
 } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { getActiveLabSession } from '../../../../services/product-lab/index'
+import { isDesktopApp } from '../../data/clientMode'
 import { useProductLabStore } from '../../state/productLabStore'
 import Button from '../ui/Button'
+import Checkbox from '../ui/Checkbox'
+import TextInput from '../ui/TextInput'
 import refinementStyles from '../ChatPanel/PromptRefinementCard.module.css'
+import LabChecklistSection from './LabChecklistSection'
+import { startDeepDiagnoseFromFinding } from '../../state/deepDiagnoseFromFinding'
 import styles from './ProductLabCard.module.css'
 
 export default function ProductLabCard() {
@@ -19,6 +27,7 @@ export default function ProductLabCard() {
   const noteDraft = useProductLabStore((s) => s.noteDraft)
   const journeyBusy = useProductLabStore((s) => s.journeyBusy)
   const draftDebugListIds = useProductLabStore((s) => s.draftDebugListIds)
+  const lastJumpDetail = useProductLabStore((s) => s.lastJumpDetail)
   const setNoteDraft = useProductLabStore((s) => s.setNoteDraft)
   const recordManualFinding = useProductLabStore((s) => s.recordManualFinding)
   const beginReview = useProductLabStore((s) => s.beginReview)
@@ -32,6 +41,18 @@ export default function ProductLabCard() {
   const handoffFinding = useProductLabStore((s) => s.handoffFinding)
   const markVerified = useProductLabStore((s) => s.markVerified)
   const showFindingOnMap = useProductLabStore((s) => s.showFindingOnMap)
+  const toggleAcceptanceItem = useProductLabStore((s) => s.toggleAcceptanceItem)
+  const addAcceptanceItem = useProductLabStore((s) => s.addAcceptanceItem)
+  const updateAcceptanceItemText = useProductLabStore(
+    (s) => s.updateAcceptanceItemText,
+  )
+  const removeAcceptanceItem = useProductLabStore((s) => s.removeAcceptanceItem)
+  const jumpToDevSurface = useProductLabStore((s) => s.jumpToDevSurface)
+  const desktopRailArmed = useProductLabStore((s) => s.desktopPanel.armed)
+  const openDesktopRail = useProductLabStore((s) => s.openDesktopRail)
+  const dismissDesktopRail = useProductLabStore((s) => s.dismissDesktopRail)
+  const [jumpBusy, setJumpBusy] = useState(false)
+  const desktopApp = isDesktopApp()
   const { ts } = useI18n()
 
   const session = useMemo(() => getActiveLabSession(document), [document])
@@ -60,20 +81,89 @@ export default function ProductLabCard() {
           <FlaskConical size={16} strokeWidth={1.75} aria-hidden />
           <span className={refinementStyles.title}>{ts('productLab.title')}</span>
         </div>
-        <span className={refinementStyles.badge}>
+        <span
+          className={refinementStyles.badge}
+          title={
+            phase === 'bootstrapping'
+              ? ts('productLab.card.bootstrapHint')
+              : phase === 'experiencing'
+                ? ts('productLab.card.experienceHint')
+                : phase === 'reviewing'
+                  ? ts('productLab.card.reviewHint')
+                  : ts('productLab.card.fixHint')
+          }
+        >
           {ts(`productLab.cardPhase.${phase}` as 'productLab.cardPhase.experiencing')}
         </span>
       </div>
 
-      <p className={refinementStyles.explanation}>
-        {phase === 'bootstrapping'
-          ? ts('productLab.card.bootstrapHint')
-          : phase === 'experiencing'
-            ? ts('productLab.card.experienceHint')
-            : phase === 'reviewing'
-              ? ts('productLab.card.reviewHint')
-              : ts('productLab.card.fixHint')}
-      </p>
+      <div className={styles.jumpRow}>
+        <div className={styles.jumpActions}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={jumpBusy}
+            data-testid="product-lab-jump-desktop"
+            onClick={() => {
+              setJumpBusy(true)
+              void jumpToDevSurface().finally(() => setJumpBusy(false))
+            }}
+            title={ts('productLab.desktop.jumpHint')}
+          >
+            <MonitorSmartphone size={14} strokeWidth={1.75} aria-hidden />
+            {jumpBusy
+              ? ts('productLab.desktop.jumping')
+              : ts('productLab.desktop.jump')}
+          </Button>
+          {desktopApp ? (
+            desktopRailArmed ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="product-lab-dismiss-desktop-rail"
+                onClick={() => dismissDesktopRail()}
+                title={ts('productLab.desktop.dismissHint')}
+              >
+                <PanelRightClose size={14} strokeWidth={1.75} aria-hidden />
+                {ts('productLab.desktop.dismissAction')}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="product-lab-open-desktop-rail"
+                onClick={() => openDesktopRail()}
+                title={ts('productLab.desktop.openRailHint')}
+              >
+                <PanelRight size={14} strokeWidth={1.75} aria-hidden />
+                {ts('productLab.desktop.openRail')}
+              </Button>
+            )
+          ) : null}
+        </div>
+        {desktopApp ? (
+          <p className={styles.muted} data-testid="product-lab-desktop-rail-status">
+            {desktopRailArmed
+              ? ts('productLab.desktop.railArmed')
+              : ts('productLab.desktop.railDormant')}
+          </p>
+        ) : null}
+        {lastJumpDetail ? (
+          <p className={styles.muted} data-testid="product-lab-jump-detail">
+            {lastJumpDetail}
+          </p>
+        ) : null}
+      </div>
+
+      <LabChecklistSection
+        session={session}
+        onToggleItem={(itemId, done) => void toggleAcceptanceItem(itemId, done)}
+        onAddItem={(text) => void addAcceptanceItem(text)}
+        onUpdateItemText={(itemId, text) =>
+          void updateAcceptanceItemText(itemId, text)
+        }
+        onRemoveItem={(itemId) => void removeAcceptanceItem(itemId)}
+      />
 
       {phase === 'bootstrapping' ? (
         <div className={styles.section}>
@@ -85,14 +175,11 @@ export default function ProductLabCard() {
               ))}
             </ul>
           ) : null}
-          <p className={styles.muted}>
-            {ts('productLab.card.bootstrapInMarketplace', {
-              pending: pendingProposals.length,
-            })}
-          </p>
           <div className={styles.rowActions}>
             <Button size="sm" variant="secondary" onClick={() => openMarketplace()}>
-              {ts('productLab.card.openCapabilityPrep')}
+              {pendingProposals.length > 0
+                ? `${ts('productLab.card.openCapabilityPrep')} (${pendingProposals.length})`
+                : ts('productLab.card.openCapabilityPrep')}
             </Button>
             <Button size="sm" onClick={() => void continueAfterBootstrap()}>
               {ts('productLab.card.continueExperience')}
@@ -110,8 +197,9 @@ export default function ProductLabCard() {
               void recordManualFinding()
             }}
           >
-            <input
-              className={styles.noteInput}
+            <TextInput
+              fieldClassName={styles.noteFieldGrow}
+              size="sm"
               value={noteDraft}
               onChange={(event) => setNoteDraft(event.target.value)}
               placeholder={ts('productLab.notePlaceholder')}
@@ -143,13 +231,13 @@ export default function ProductLabCard() {
                 return (
                   <li key={finding.id} className={styles.finding} data-status={finding.status}>
                     {phase === 'reviewing' ? (
-                      <label className={styles.check}>
-                        <input
-                          type="checkbox"
+                      <span className={styles.check}>
+                        <Checkbox
                           checked={inDraft}
-                          onChange={() => toggleDebugListItem(finding.id)}
+                          aria-label={finding.title}
+                          onCheckedChange={() => toggleDebugListItem(finding.id)}
                         />
-                      </label>
+                      </span>
                     ) : null}
                     <div className={styles.findingMain}>
                       <strong>{finding.title}</strong>
@@ -170,7 +258,7 @@ export default function ProductLabCard() {
                           onClick={() => showFindingOnMap(finding.id)}
                           title={ts('productLab.showOnMap')}
                         >
-                          <MapIcon size={14} />
+                          <FunctionMapIcon size={14} />
                         </button>
                       ) : null}
                       {showHandoff ? (
@@ -184,7 +272,14 @@ export default function ProductLabCard() {
                           </Button>
                           <Button
                             size="sm"
-                            variant="ghost"
+                            variant="secondary"
+                            onClick={() => void startDeepDiagnoseFromFinding(finding.id)}
+                          >
+                            {ts('productLab.deepDiagnose')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
                             onClick={() => void dismissFinding(finding.id)}
                           >
                             {ts('productLab.dismiss')}

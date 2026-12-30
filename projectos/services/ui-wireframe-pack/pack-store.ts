@@ -119,6 +119,17 @@ function persistDraft(workspaceRoot: string, pack: WireframePack): WireframePack
   return parsed;
 }
 
+/** Write/overwrite a draft pack (used by sample seed and advanced importers). */
+export function persistWireframePackDraft(
+  workspaceRoot: string,
+  pack: WireframePack,
+): WireframePack {
+  if (pack.status !== "draft") {
+    throw new Error(`persistWireframePackDraft only accepts draft packs (got ${pack.status})`);
+  }
+  return persistDraft(workspaceRoot, pack);
+}
+
 function readDraft(
   workspaceRoot: string,
   packId: string,
@@ -200,6 +211,7 @@ export function updateWireframePackDraft(
       parsedInput.featureId !== undefined
         ? parsedInput.featureId
         : current.featureId,
+    prompt: parsedInput.prompt ?? current.prompt,
     screens: parsedInput.screens ?? current.screens,
     flow: parsedInput.flow ?? current.flow,
   };

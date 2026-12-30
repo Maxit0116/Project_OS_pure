@@ -105,20 +105,31 @@ describe('workbenchStore chat mode M0', () => {
       flowStatus: 'running',
       runDisposable: { dispose },
       refineLoading: true,
+      flowSteps: [
+        {
+          id: 'step_1',
+          label: 'Inspect',
+          kind: 'inspect_files',
+          status: 'running',
+          relatedNodeIds: [],
+          relatedFiles: [],
+        },
+      ],
     })
 
     await useWorkbenchStore.getState().stopAgentRun()
 
     expect(dispose).toHaveBeenCalledOnce()
     expect(cancelAgentRun).toHaveBeenCalledWith('run_1')
-    expect(useWorkbenchStore.getState().flowStatus).toBe('idle')
+    expect(useWorkbenchStore.getState().flowStatus).toBe('cancelled')
     expect(useWorkbenchStore.getState().activeRunId).toBeNull()
     expect(useWorkbenchStore.getState().refineLoading).toBe(false)
+    expect(useWorkbenchStore.getState().flowSteps[0]?.status).toBe('skipped')
   })
 
   it.each([
-    ['zh', /不会再调用模型或启动新任务/u],
-    ['en', /No more model calls or tasks will start/u],
+    ['zh', /已停止，未应用的改动不会写入文件/u],
+    ['en', /Stopped\. Unapplied changes were not written to your files/u],
   ] as const)('stopAgentRun says in the chat what Stop did (%s), not only in a toast that disappears', async (locale, expected) => {
     const cancelAgentRun = vi.fn(async () => ({}))
     useWorkbenchStore.setState({

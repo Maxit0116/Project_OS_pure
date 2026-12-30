@@ -8,14 +8,17 @@ import {
   getIntentGraphCompileIssues,
   headFromLoopDocument,
   isIntentGraphReadyForCompile,
+  mutateDutyItems,
   normalizeLoopGraphDocument,
   pushIntentGraphHistory,
   summarizeGoalContextForGraphPrompt,
+  syncDutyProgressWithItems,
   trimLoopInstanceEvents,
   validateLoopSpecTopology,
   type LoopAuthoringTurnRequest,
   type LoopCompileResult,
   type LoopComposerMode,
+  type LoopDutyChecklistMutateOp,
   type LoopGoalClarificationAnswer,
   type LoopGraphDocument,
   type LoopGraphHead,
@@ -36,6 +39,7 @@ import {
   buildCompleteTrace,
   makeAuthoringMessage,
 } from "../services/loop-goal-authoring-service.js";
+import { diffIntentGraphs } from "../services/loop-intent-graph-diff.js";
 import {
   buildCoarseLoopSkeletonFromGoal,
   editLoopGraphHeuristic,
@@ -307,6 +311,7 @@ export function mockStartLoopInstance(
   projectId: string,
   loopId: string,
   specVersion?: string,
+  launch?: LoopInstance["launch"],
 ): LoopGraphDocument {
   const doc = mockGetLoopGraph(projectId, loopId);
   if (!doc) throw new Error(`Loop graph not found: ${loopId}`);
@@ -317,6 +322,13 @@ export function mockStartLoopInstance(
   if (!spec) throw new Error("No approved Loop Spec to run");
   const issues = validateLoopSpecTopology(spec);
   if (issues.length > 0) throw new Error(issues.map((i) => i.message).join("; "));
+
+  if (launch?.idempotencyKey) {
+    const existing = doc.instances.find(
+      (item) => item.launch?.idempotencyKey === launch.idempotencyKey,
+    );
+    if (existing) return doc;
+  }
 
   const startedAt = new Date().toISOString();
   const instance: LoopInstance = {
@@ -329,11 +341,131 @@ export function mockStartLoopInstance(
     events: [],
     startedAt,
     updatedAt: startedAt,
+    ...(launch ? { launch } : {}),
+    checkpoint: {
+      savedAt: startedAt,
+      cursorNodeId: entryNodeId(spec),
+      status: "queued",
+      round: 0,
+      attemptCounts: {},
+    },
+    freshness: {
+      status: "fresh",
+      baselineId: `mock_${spec.version}`,
+      checkedAt: startedAt,
+    },
+    budgetUsage: { tokens: 0, wallClockMs: 0, retries: 0 },
   };
   return mockUpsertLoopGraph(
     projectId,
     mockStep({ ...doc, instances: [...doc.instances, instance] }, instance.id),
   );
+}
+
+export function mockStartLoopInstanceWithParams(
+  projectId: string,
+  loopId: string,
+  params: Record<string, unknown>,
+  options?: { specVersion?: string; idempotencyKey?: string },
+): LoopGraphDocument {
+  return mockStartLoopInstance(projectId, loopId, options?.specVersion, {
+    kind: "params",
+    params,
+    ...(options?.idempotencyKey
+      ? { idempotencyKey: options.idempotencyKey }
+      : {}),
+  });
+}
+
+export function mockStartLoopInstanceFromEvent(
+  projectId: string,
+  loopId: string,
+  event: { eventId: string; eventType: string; payload?: Record<string, unknown> },
+): LoopGraphDocument {
+  return mockStartLoopInstance(projectId, loopId, undefined, {
+    kind: "event",
+    eventId: event.eventId,
+    eventType: event.eventType,
+    ...(event.payload ? { params: event.payload } : {}),
+    idempotencyKey: `event:${event.eventType}:${event.eventId}`,
+  });
+}
+
+export function mockRestoreLoopInstanceFromCheckpoint(
+  projectId: string,
+  loopId: string,
+  instanceId: string,
+): LoopGraphDocument {
+  const doc = mockGetLoopGraph(projectId, loopId);
+  if (!doc) throw new Error(`Loop graph not found: ${loopId}`);
+  const instance = doc.instances.find((item) => item.id === instanceId);
+  if (!instance?.checkpoint) throw new Error(`No checkpoint on instance ${instanceId}`);
+  const checkpoint = instance.checkpoint;
+  const next: LoopInstance = {
+    ...instance,
+    status:
+      checkpoint.status === "complete" || checkpoint.status === "cancelled"
+        ? "running"
+        : checkpoint.status === "error"
+          ? "running"
+          : checkpoint.status,
+    cursorNodeId: checkpoint.cursorNodeId,
+    round: checkpoint.round,
+    attemptCounts: { ...checkpoint.attemptCounts },
+    updatedAt: new Date().toISOString(),
+  };
+  return mockUpsertLoopGraph(projectId, {
+    ...doc,
+    instances: doc.instances.map((item) => (item.id === instanceId ? next : item)),
+  });
+}
+
+export function mockListLoopRunHistory(
+  projectId: string,
+  loopId: string,
+): Array<{
+  id: string;
+  status: string;
+  specVersion: string;
+  startedAt: string;
+  completedAt?: string;
+  round: number;
+  errorMessage?: string;
+}> {
+  const doc = mockGetLoopGraph(projectId, loopId);
+  if (!doc) throw new Error(`Loop graph not found: ${loopId}`);
+  return [...doc.instances]
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .map((item) => ({
+      id: item.id,
+      status: item.status,
+      specVersion: item.specVersion,
+      startedAt: item.startedAt,
+      ...(item.completedAt ? { completedAt: item.completedAt } : {}),
+      round: item.round,
+      ...(item.errorMessage ? { errorMessage: item.errorMessage } : {}),
+    }));
+}
+
+export function mockDeriveDraftFromLoopInstance(
+  projectId: string,
+  loopId: string,
+  instanceId: string,
+): LoopGraphDocument {
+  const doc = mockGetLoopGraph(projectId, loopId);
+  if (!doc) throw new Error(`Loop graph not found: ${loopId}`);
+  const instance = doc.instances.find((item) => item.id === instanceId);
+  if (!instance) throw new Error(`Instance not found: ${instanceId}`);
+  return mockUpsertLoopGraph(projectId, {
+    ...doc,
+    draft: {
+      ...doc.draft,
+      revision: doc.draft.revision + 1,
+      graphPrompt:
+        `${doc.draft.graphPrompt}\n\n[Derived from run ${instance.id}]`.slice(0, 4000),
+    },
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 export function mockPauseLoopInstance(
@@ -347,6 +479,40 @@ export function mockPauseLoopInstance(
   if (!instance) throw new Error(`Instance not found: ${instanceId}`);
   if (instance.status !== "running" && instance.status !== "queued") return doc;
   const next = pushEvent({ ...instance, status: "paused" }, "paused", "Paused by user");
+  return mockUpsertLoopGraph(projectId, {
+    ...doc,
+    instances: doc.instances.map((item) => (item.id === instanceId ? next : item)),
+  });
+}
+
+export function mockCancelLoopInstance(
+  projectId: string,
+  loopId: string,
+  instanceId: string,
+): LoopGraphDocument {
+  const doc = mockGetLoopGraph(projectId, loopId);
+  if (!doc) throw new Error(`Loop graph not found: ${loopId}`);
+  const instance = doc.instances.find((item) => item.id === instanceId);
+  if (!instance) throw new Error(`Instance not found: ${instanceId}`);
+  if (
+    instance.status === "complete" ||
+    instance.status === "cancelled" ||
+    instance.status === "error"
+  ) {
+    return doc;
+  }
+  const next = pushEvent(
+    {
+      ...instance,
+      status: "cancelled",
+      completedAt: new Date().toISOString(),
+      activeRunId: undefined,
+      activeRunNodeId: undefined,
+      hitlQuestionIds: [],
+    },
+    "cancelled",
+    "Cancelled by user",
+  );
   return mockUpsertLoopGraph(projectId, {
     ...doc,
     instances: doc.instances.map((item) => (item.id === instanceId ? next : item)),
@@ -401,6 +567,103 @@ export function mockResolveLoopHitl(
       instanceId,
     ),
   );
+}
+
+export function mockMutateLoopDutyChecklist(
+  projectId: string,
+  loopId: string,
+  instanceId: string,
+  input: {
+    nodeId: string;
+    mutate: LoopDutyChecklistMutateOp;
+  },
+): LoopGraphDocument {
+  const doc = mockGetLoopGraph(projectId, loopId);
+  if (!doc) throw new Error(`Loop graph not found: ${loopId}`);
+  const instance = doc.instances.find((item) => item.id === instanceId);
+  if (!instance) throw new Error(`Instance not found: ${instanceId}`);
+  const at = new Date().toISOString();
+  const records = [...(instance.nodeRecords ?? [])];
+  const index = records.findIndex((item) => item.nodeId === input.nodeId);
+  const prev = index >= 0 ? records[index] : undefined;
+  const base =
+    prev?.dutyItems && prev.dutyItems.length > 0
+      ? prev.dutyItems
+      : [{ id: `duty_${input.nodeId}`, text: "Complete node", kind: "machine" as const, required: true }];
+  const dutyItems = mutateDutyItems(base, input.mutate);
+  const dutyProgress = syncDutyProgressWithItems(dutyItems, prev?.dutyProgress, at);
+  const nextRecord = {
+    nodeId: input.nodeId,
+    status: prev?.status ?? ("running" as const),
+    updatedAt: at,
+    dutyItems,
+    dutyProgress,
+  };
+  if (index >= 0) records[index] = nextRecord;
+  else records.push(nextRecord);
+  return mockUpsertLoopGraph(projectId, {
+    ...doc,
+    instances: doc.instances.map((item) =>
+      item.id === instanceId
+        ? { ...item, nodeRecords: records, updatedAt: at }
+        : item,
+    ),
+  });
+}
+
+export function mockPatchLoopDutyProgress(
+  projectId: string,
+  loopId: string,
+  instanceId: string,
+  input: {
+    nodeId: string;
+    itemId: string;
+    status: "pending" | "done" | "blocked" | "skipped";
+  },
+): LoopGraphDocument {
+  const doc = mockGetLoopGraph(projectId, loopId);
+  if (!doc) throw new Error(`Loop graph not found: ${loopId}`);
+  const instance = doc.instances.find((item) => item.id === instanceId);
+  if (!instance) throw new Error(`Instance not found: ${instanceId}`);
+  const at = new Date().toISOString();
+  const records = [...(instance.nodeRecords ?? [])];
+  const index = records.findIndex((item) => item.nodeId === input.nodeId);
+  const prev = index >= 0 ? records[index] : undefined;
+  const progress = [...(prev?.dutyProgress ?? [])];
+  const progressIndex = progress.findIndex(
+    (item) =>
+      item.id === input.itemId ||
+      item.id === input.itemId.replace(/^acc_/, "") ||
+      `acc_${item.id}` === input.itemId,
+  );
+  if (progressIndex >= 0) {
+    progress[progressIndex] = {
+      ...progress[progressIndex]!,
+      status: input.status,
+      updatedAt: at,
+    };
+  } else {
+    progress.push({ id: input.itemId, status: input.status, updatedAt: at });
+  }
+  const nextRecord = {
+    nodeId: input.nodeId,
+    status: prev?.status ?? ("waiting_approval" as const),
+    updatedAt: at,
+    ...(prev?.agentRunId ? { agentRunId: prev.agentRunId } : {}),
+    ...(prev?.evidenceId ? { evidenceId: prev.evidenceId } : {}),
+    ...(prev?.artifactIds ? { artifactIds: prev.artifactIds } : {}),
+    dutyProgress: progress,
+  };
+  if (index >= 0) records[index] = nextRecord;
+  else records.push(nextRecord);
+  return mockUpsertLoopGraph(projectId, {
+    ...doc,
+    instances: doc.instances.map((item) =>
+      item.id === instanceId
+        ? { ...item, nodeRecords: records, updatedAt: at }
+        : item,
+    ),
+  });
 }
 
 export function mockGetLoopInstanceEvents(
@@ -472,21 +735,43 @@ export function mockSendLoopAuthoringTurn(
     prompt: parsed.text,
     draft: doc.draft,
     ...(goalContext ? { goalContext } : {}),
+    ...(parsed.selectedNodeId ? { selectedNodeId: parsed.selectedNodeId } : {}),
+    ...(parsed.selectedEdgeId ? { selectedEdgeId: parsed.selectedEdgeId } : {}),
+    ...(parsed.focus ? { focus: parsed.focus } : {}),
   });
-  const history = pushIntentGraphHistory(doc.draftHistory, {
-    id: `hist_${randomUUID()}`,
-    at: new Date().toISOString(),
-    label: parsed.text.slice(0, 120),
-    draft: doc.draft,
-  });
-  const assistant = makeAuthoringMessage("assistant", edit.summary);
+  if (edit.outcome !== "propose") {
+    const assistant = makeAuthoringMessage("assistant", edit.summary);
+    return mockUpsertLoopGraph(projectId, {
+      ...doc,
+      composerMode: "edit",
+      authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
+      authoringTrace: buildCompleteTrace(edit.steps),
+      pendingGraphEditOffer: undefined,
+    });
+  }
+  const assistant = makeAuthoringMessage(
+    "assistant",
+    `${edit.summary} Review the proposed graph edit, then Accept or Dismiss.`,
+  );
+  const diff = diffIntentGraphs(doc.draft, edit.draft);
   return mockUpsertLoopGraph(projectId, {
     ...doc,
     composerMode: "edit",
-    draft: edit.draft,
-    draftHistory: history,
     authoringThread: [...doc.authoringThread, userMessage, assistant].slice(-200),
-    authoringTrace: buildCompleteTrace(edit.steps),
+    authoringTrace: buildCompleteTrace(
+      edit.steps.filter((step) => step.kind !== "applying_patch"),
+    ),
+    pendingGraphEditOffer: {
+      reason: edit.summary.slice(0, 500) || "Proposed graph edit",
+      createdAt: new Date().toISOString(),
+      proposedDraft: edit.draft,
+      baseRevision: doc.draft.revision,
+      ...(typeof goalContext?.revision === "number"
+        ? { baseGoalRevision: goalContext.revision }
+        : {}),
+      summary: edit.summary.slice(0, 1000),
+      diff,
+    },
   });
 }
 
@@ -590,11 +875,60 @@ export function mockAcceptLoopGraphEditOffer(
   loopId: string,
 ): LoopGraphDocument {
   const doc = mockRequireLoop(projectId, loopId);
-  if (!doc.confirmedGoalContext) {
-    throw new Error("Confirm a goal context before generating a graph");
-  }
   if (!doc.pendingGraphEditOffer) {
     throw new Error("No pending graph edit offer");
+  }
+  const offer = doc.pendingGraphEditOffer;
+  if (
+    typeof offer.baseRevision === "number" &&
+    offer.baseRevision !== doc.draft.revision
+  ) {
+    throw new Error(
+      "Graph edit offer is stale relative to the current draft; dismiss and re-propose",
+    );
+  }
+  const goalRevision =
+    doc.confirmedGoalContext?.revision ?? doc.draftGoalContext?.revision;
+  if (
+    typeof offer.baseGoalRevision === "number" &&
+    typeof goalRevision === "number" &&
+    offer.baseGoalRevision !== goalRevision
+  ) {
+    throw new Error(
+      "Graph edit offer is stale relative to the goal context; dismiss and re-propose",
+    );
+  }
+
+  if (offer.proposedDraft) {
+    const history = pushIntentGraphHistory(doc.draftHistory, {
+      id: `hist_${randomUUID()}`,
+      at: new Date().toISOString(),
+      label: (offer.summary ?? offer.reason).slice(0, 120),
+      draft: doc.draft,
+    });
+    const assistant = makeAuthoringMessage(
+      "assistant",
+      offer.summary ?? "Applied proposed graph edit.",
+    );
+    return mockUpsertLoopGraph(projectId, {
+      ...doc,
+      draft: offer.proposedDraft,
+      draftHistory: history,
+      pendingGraphEditOffer: undefined,
+      authoringThread: [...doc.authoringThread, assistant].slice(-200),
+      authoringTrace: buildCompleteTrace([
+        {
+          id: `step_${randomUUID()}`,
+          kind: "applying_patch",
+          label: "Applied proposed graph edit",
+          at: new Date().toISOString(),
+        },
+      ]),
+    });
+  }
+
+  if (!doc.confirmedGoalContext) {
+    throw new Error("Confirm a goal context before generating a graph");
   }
   const skeleton = buildCoarseLoopSkeletonFromGoal({
     context: doc.confirmedGoalContext,
@@ -637,15 +971,54 @@ export function mockUndoLoopDraft(
     throw new Error("Nothing to undo");
   }
   const previous = doc.draftHistory[doc.draftHistory.length - 1]!;
+  const redoStack = pushIntentGraphHistory(doc.draftRedoStack ?? [], {
+    id: `redo_${randomUUID()}`,
+    at: new Date().toISOString(),
+    label: previous.label,
+    draft: doc.draft,
+  });
   return mockUpsertLoopGraph(projectId, {
     ...doc,
     draft: previous.draft,
     draftHistory: doc.draftHistory.slice(0, -1),
+    draftRedoStack: redoStack,
     authoringTrace: buildCompleteTrace([
       {
         id: `step_${randomUUID()}`,
         kind: "applying_patch",
         label: `Undid: ${previous.label}`,
+        at: new Date().toISOString(),
+      },
+    ]),
+  });
+}
+
+export function mockRedoLoopDraft(
+  projectId: string,
+  loopId: string,
+): LoopGraphDocument {
+  const doc = mockRequireLoop(projectId, loopId);
+  const redoStack = doc.draftRedoStack ?? [];
+  if (redoStack.length === 0) {
+    throw new Error("Nothing to redo");
+  }
+  const next = redoStack[redoStack.length - 1]!;
+  const history = pushIntentGraphHistory(doc.draftHistory, {
+    id: `hist_${randomUUID()}`,
+    at: new Date().toISOString(),
+    label: `Before redo: ${next.label}`.slice(0, 120),
+    draft: doc.draft,
+  });
+  return mockUpsertLoopGraph(projectId, {
+    ...doc,
+    draft: next.draft,
+    draftHistory: history,
+    draftRedoStack: redoStack.slice(0, -1),
+    authoringTrace: buildCompleteTrace([
+      {
+        id: `step_${randomUUID()}`,
+        kind: "applying_patch",
+        label: `Redid: ${next.label}`,
         at: new Date().toISOString(),
       },
     ]),

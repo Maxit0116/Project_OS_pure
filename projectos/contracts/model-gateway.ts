@@ -15,6 +15,8 @@ export const ModelRequestKindSchema = z.enum([
   "agent_step",
   "question_answer",
   "chat_title",
+  "loop_authoring",
+  "desktop_computer_use",
 ]);
 
 export const RedactionPolicySchema = z.enum([
@@ -73,6 +75,10 @@ export const ModelGatewayUsageSchema = z
   .object({
     inputTokens: z.number().finite().int().min(0),
     outputTokens: z.number().finite().int().min(0),
+    /** Anthropic ephemeral cache hit tokens when the provider reports them. */
+    cacheReadInputTokens: z.number().finite().int().min(0).optional(),
+    /** Anthropic ephemeral cache write tokens when the provider reports them. */
+    cacheCreationInputTokens: z.number().finite().int().min(0).optional(),
   })
   .strict();
 

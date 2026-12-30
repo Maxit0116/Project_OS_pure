@@ -1,0 +1,4 @@
+{
+  "rootCauseFile": "src/payments.js",
+  "errorCode": "E_PAYMENT_NULL"
+}

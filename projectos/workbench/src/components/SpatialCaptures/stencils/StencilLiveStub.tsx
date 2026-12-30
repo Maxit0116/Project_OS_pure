@@ -70,7 +70,7 @@ export default function StencilLiveStub({
       style={style}
       data-stencil-id={stencilId}
       onPointerDown={handleRootPointerDown}
-      title={`${title} · drag to move · corners to resize`}
+      title={`${title} · drag to move · drag edges or corners to resize`}
     >
       <span className={styles.badge} data-drag-handle>
         <span className={styles.grip} aria-hidden>

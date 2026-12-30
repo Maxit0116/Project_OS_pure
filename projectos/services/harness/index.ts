@@ -20,7 +20,16 @@ export {
   loadAgentHarnessConfig,
   saveAgentHarnessConfig,
 } from "./harness-config.js";
-export { buildHarnessInstructions } from "./instructions.js";
+export {
+  buildHarnessInstructions,
+  extractEquippedAssetPacksFromTexts,
+} from "./instructions.js";
+export {
+  ASSET_HARNESS_TOOL_SPECS,
+  executeAssetHarnessTool,
+  type AssetHarnessToolName,
+  type AssetHarnessToolSpec,
+} from "./asset-tools.js";
 export {
   UNTRUSTED_CONTENT_CATALOG,
   UNTRUSTED_CONTEXT_SOURCES,
@@ -67,6 +76,56 @@ export type {
   RunSandboxedCommandResult,
 } from "./shell-sandbox.js";
 export {
+  escapeSeatbeltPath,
+  ensureSeatbeltProfileFile,
+  generateSeatbeltProfile,
+  getSandboxCapability,
+  networkPolicyFromConfig,
+  resetSandboxCapabilityCache,
+  resolveSandboxCapability,
+  wrapSpawnForSeatbelt,
+  SANDBOX_EXEC_PATH,
+  SYSTEM_READ_PREFIXES,
+} from "./seatbelt-profile.js";
+export type {
+  SandboxCapability,
+  SandboxNetworkPolicy,
+  SeatbeltProfileInput,
+} from "./seatbelt-profile.js";
+export {
+  projectNodeContextForTask,
+  summarizeProjectedNodeConsultation,
+} from "./host-node-context.js";
+export {
+  beginDecisionSubmit,
+  completeDecisionAnswer,
+  expireDecision,
+  expirePendingDecisions,
+  listRestoredPendingDecisions,
+  resolveDecisionIdempotent,
+} from "./decision-lifecycle.js";
+export type { RestoredPendingDecisions } from "./decision-lifecycle.js";
+export {
+  DelegateLiveWaitRegistry,
+  sharedDelegateLiveWaitRegistry,
+} from "./delegate-live-wait.js";
+export type {
+  DelegateLiveWaitChild,
+  DelegateLiveWaitSnapshot,
+  DelegateLiveWaitStatus,
+} from "./delegate-live-wait.js";
+export {
+  DEFAULT_MAX_DISCOVERY_ACTIONS,
+  discoveryObservationsMarkdown,
+  runBoundedGraphDiscovery,
+  summarizeDiscoveryConsultation,
+} from "./bounded-graph-discovery.js";
+export {
+  askPlanDiscoveryMarkdown,
+  graphDiscoveryHostFromAssembler,
+  runAskPlanGraphDiscovery,
+} from "./ask-plan-graph-discovery.js";
+export {
   assertToolAllowed,
   evaluateToolCall,
   harnessToolNameFromAgentTool,
@@ -83,3 +142,40 @@ export {
   mergeAgentWorktree,
   removeAgentWorktree,
 } from "./worktree.js";
+export {
+  CLAUDE_CODE_COMMAND,
+  CLAUDE_CODE_RUNTIME_ID,
+  CODEX_COMMAND,
+  CODEX_RUNTIME_ID,
+  ClaudeCodeAdapter,
+  CodexCliAdapter,
+  ExternalCliExecutorAdapter,
+  NdjsonStreamParser,
+  createRuntimeAdapters,
+  normalizeClaudeCodeEvent,
+  normalizeCodexEvent,
+  probeClaudeCode,
+  probeCodex,
+  probeRuntimeBinaries,
+  selectRuntimeAdapter,
+  whichOnPath,
+} from "./runtime-adapters/index.js";
+export type {
+  RuntimeAdapter,
+  RuntimePreference,
+  RuntimeProbeResult,
+  RuntimeProfileId,
+  RuntimeRunInput,
+  RuntimeRunResult,
+  RuntimeStreamEvent,
+  RuntimeUsage,
+} from "./runtime-adapters/index.js";
+export { createExecutorRegistry } from "./default-executors.js";
+export type { CreateExecutorRegistryOptions } from "./default-executors.js";
+export {
+  isRuntimeExecutorSelection,
+  resolveModelExecution,
+  resolveRuntimePreference,
+  runExecutorMetadata,
+} from "./executor-selection.js";
+export type { ModelExecutionSnapshot } from "./executor-selection.js";

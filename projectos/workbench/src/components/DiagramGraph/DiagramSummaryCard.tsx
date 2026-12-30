@@ -1,4 +1,5 @@
-import { LayoutTemplate, Network } from 'lucide-react'
+import { DiagramGraphIcon } from '../ui/customIcons'
+import { LayoutTemplate } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import {
   useDiagramGraphStore,
@@ -27,7 +28,7 @@ export default function DiagramSummaryCard({
         {isWireframe ? (
           <LayoutTemplate size={16} aria-hidden />
         ) : (
-          <Network size={16} aria-hidden />
+          <DiagramGraphIcon size={16} aria-hidden />
         )}
         <div className={styles.copy}>
           <strong>{summary.title}</strong>

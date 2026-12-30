@@ -14,7 +14,11 @@ import { emptyComposerDraft } from '@contracts/index'
 import { createMockSampleWorkspace, MockProjectOSApiClient } from '../../../client/mock-project-os-api-client.js'
 import { ProjectOSError } from '../../../errors.js'
 import { useChatSessionStore } from './chatSessionStore'
+import { architectureFileNodeId } from '../components/FunctionMap/architectureView'
 import { canSubmitAgentPrompt, useWorkbenchStore } from './workbenchStore'
+import { useNotificationCenterStore } from './notificationCenterStore'
+import { useProductLabStore } from './productLabStore'
+import { useDiagramAutonomyStore } from './diagramAutonomyStore'
 
 const mockClient = new MockProjectOSApiClient()
 useWorkbenchStore.setState({ client: mockClient })
@@ -34,6 +38,8 @@ afterEach(() => {
     pendingRefinement: null,
     refinementConfirmed: false,
     refineLoading: false,
+    flowStatus: 'idle',
+    queuedPrompts: [],
     composerDraft: emptyComposerDraft(),
     activeRunId: null,
     decisionRootRunId: null,
@@ -50,9 +56,11 @@ afterEach(() => {
     pendingFileOwnerChoice: null,
     fileScopeError: null,
     chatMode: 'ask',
+    composerPin: 'auto',
     projectDescription: null,
     projectDescriptionSaving: false,
     latestAskTrace: null,
+    latestPlanTrace: null,
     agentFlowSubject: 'run',
     flowActions: [],
     flowDelegationEvents: [],
@@ -87,9 +95,15 @@ function setReadyScope(client: ProjectOSApi, mode: 'ask' | 'change' | 'plan' | '
     pendingFileOwnerChoice: null,
     fileScopeError: null,
     chatMode: mode,
+    // Agent mode routes each turn by semantics; pin the protocol so these tests exercise the
+    // handler for the mode under test rather than the router's heuristics.
+    composerPin: mode === 'change' ? 'build' : mode === 'plan' ? 'plan' : 'auto',
     ...(settings ? { settings, selectedModelProfileId: 'model-1' } : {}),
     messages: [],
     locale: 'en',
+    refineLoading: false,
+    flowStatus: 'idle',
+    queuedPrompts: [],
   })
 }
 
@@ -256,6 +270,7 @@ describe('agent conversation routing', () => {
       question: 'Summarize the project',
       language: { mode: 'auto' },
       exploration: { maxRounds: 2 },
+      diagramTool: true,
     })
   })
 
@@ -307,11 +322,41 @@ describe('agent conversation routing', () => {
       question: 'What is this project?',
       language: { mode: 'auto' },
       exploration: { maxRounds: 2 },
+      diagramTool: true,
     })
     expect(useWorkbenchStore.getState().latestAskTrace).toMatchObject({
       status: 'complete',
       scope: { kind: 'global' },
     })
+  })
+
+  it('does not offer the agent the diagram tool once agent diagrams are switched off', async () => {
+    const askAgent = vi.fn(async (request: AgentAskRequest) => ({
+      id: 'answer-no-diagram',
+      projectId: request.projectId,
+      scope: request.scope,
+      answer: 'No picture needed.',
+      backend: 'model' as const,
+      modelProfileId: 'model-1',
+      contextBundleHash: `sha256:${'a'.repeat(64)}`,
+      contextSummary: {
+        files: [],
+        synopsisPresent: true,
+        childrenCoverage: { totalCount: 0, includedCount: 0, omittedCount: 0 },
+        bundleHash: `sha256:${'a'.repeat(64)}`,
+      },
+      responseLanguage: { tag: 'en', source: 'detected' as const, validation: 'passed' as const },
+      createdAt: '2026-07-18T00:00:00.000Z',
+    }))
+    setReadyScope({ askAgent } as unknown as ProjectOSApi)
+    useDiagramAutonomyStore.getState().setEnabled(false)
+    try {
+      await useWorkbenchStore.getState().sendPrompt('What is this project?')
+    } finally {
+      useDiagramAutonomyStore.getState().setEnabled(true)
+    }
+    expect(askAgent).toHaveBeenCalledOnce()
+    expect(askAgent.mock.calls[0]![0]).not.toHaveProperty('diagramTool')
   })
 
   it('tracks Ask in Agent Flow without mutating run events or current work', async () => {
@@ -410,6 +455,7 @@ describe('agent conversation routing', () => {
       question: 'What does this file do?',
       language: { mode: 'auto' },
       exploration: { maxRounds: 2 },
+      diagramTool: true,
     })
     expect(refinePrompt).not.toHaveBeenCalled()
     expect(useWorkbenchStore.getState().messages).toMatchObject([
@@ -588,14 +634,46 @@ describe('agent conversation routing', () => {
       pendingFileOwnerChoice: null,
       fileScopeError: null,
       chatMode: 'change',
+      composerPin: 'build',
     })
 
     expect(canSubmitAgentPrompt(useWorkbenchStore.getState())).toBe(true)
     await useWorkbenchStore.getState().sendPrompt('Change it')
     expect(extractRequestIntent).toHaveBeenCalledWith(expect.objectContaining({
       nodeId: 'feat_login',
-      filePath: undefined,
       rawRequest: 'Change it',
+    }))
+    // No file was chosen, so none is sent.
+    expect((extractRequestIntent.mock.calls as unknown[][])[0]?.[0]).not.toHaveProperty('filePath', expect.anything())
+  })
+
+  it('tells the server the component and file, not the view-only id of a code-level box, when Agent starts', async () => {
+    const extractRequestIntent = vi.fn(async () => requestIntent('sample-graph-saas', 'intent-code-box', 'Change it'))
+    const workspace = createMockSampleWorkspace()
+    const boxId = architectureFileNodeId('feat_login', 'src/login.ts')
+    useWorkbenchStore.setState({
+      client: { extractRequestIntent } as unknown as ProjectOSApi,
+      project: workspace.project,
+      graph: { ...workspace.graph, fileIndex: [{ path: 'src/login.ts', type: 'other', nodeIds: ['feat_login'], imports: [], exports: [] }] } as never,
+      settings: {
+        ...workspace.settings,
+        presentationMode: false,
+        execution: { ...workspace.settings.execution, mode: 'model', defaultModelProfileId: 'model-1' },
+        modelProfiles: [{ id: 'model-1', name: 'Model', provider: 'ollama', model: 'model', apiKeyRef: '' }],
+      },
+      selectedModelProfileId: 'model-1',
+      selectedNodeId: boxId,
+      selectedFilePath: null,
+      pendingFileOwnerChoice: null,
+      fileScopeError: null,
+      chatMode: 'change',
+      composerPin: 'build',
+    })
+
+    await useWorkbenchStore.getState().sendPrompt('Change it')
+    expect(extractRequestIntent).toHaveBeenCalledWith(expect.objectContaining({
+      nodeId: 'feat_login',
+      filePath: 'src/login.ts',
     }))
   })
 
@@ -640,12 +718,13 @@ describe('agent conversation routing', () => {
       fileScopeError: null,
       globalAgentActive: true,
       chatMode: 'plan',
+      composerPin: 'plan',
     })
     expect(canSubmitAgentPrompt(useWorkbenchStore.getState())).toBe(true)
     await useWorkbenchStore.getState().sendPrompt('Design a multi-file auth refactor')
     expect(createPlan).toHaveBeenCalled()
 
-    useWorkbenchStore.setState({ chatMode: 'change', pendingPlan: null })
+    useWorkbenchStore.setState({ chatMode: 'change', composerPin: 'build', pendingPlan: null })
     expect(canSubmitAgentPrompt(useWorkbenchStore.getState())).toBe(true)
     await useWorkbenchStore.getState().sendPrompt('Apply a small global improvement')
     expect(extractRequestIntent).toHaveBeenCalledWith(
@@ -1191,7 +1270,7 @@ describe('agent conversation routing', () => {
     expect(useWorkbenchStore.getState().refinementConfirmed).toBe(true)
   })
 
-  it('starts a debug session from Debug mode', async () => {
+  it('falls back to a legacy debug session when Product Lab cannot start', async () => {
     const startDebugSession = vi.fn(async () => ({
       version: '0.1.0' as const,
       sessionId: 'debug_1',
@@ -1207,6 +1286,10 @@ describe('agent conversation routing', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     }))
+    // Debug opens a Product Lab session first; the legacy hypothesize panel is the fallback.
+    const labState = useProductLabStore.getState()
+    const startLab = vi.fn(async () => { throw new Error('lab unavailable') })
+    useProductLabStore.setState({ activeSession: () => null, startLab } as never)
     useWorkbenchStore.setState({
       client: { startDebugSession } as unknown as ProjectOSApi,
       project: createMockSampleWorkspace().project,
@@ -1218,8 +1301,13 @@ describe('agent conversation routing', () => {
       globalAgentActive: false,
     })
 
-    await useWorkbenchStore.getState().sendPrompt('Auth callback failed')
+    try {
+      await useWorkbenchStore.getState().sendPrompt('Auth callback failed')
+    } finally {
+      useProductLabStore.setState({ activeSession: labState.activeSession, startLab: labState.startLab })
+    }
 
+    expect(startLab).toHaveBeenCalledOnce()
     expect(startDebugSession).toHaveBeenCalledOnce()
     expect(useWorkbenchStore.getState().debugSession?.sessionId).toBe('debug_1')
     expect(useWorkbenchStore.getState().agentFlowSubject).toBe('debug')
@@ -1270,9 +1358,13 @@ describe('agent conversation routing', () => {
     }
     const list = vi.spyOn(client, 'listRunDecisions').mockResolvedValue([decision])
     useWorkbenchStore.setState({ notifyOnPendingDecision: true, windowFocused: true })
+    // A pending decision is announced in the notification center (it used to be a toast).
+    useNotificationCenterStore.setState({ items: [] })
+    const announced = () => useNotificationCenterStore.getState().items
+      .filter((item) => item.kind === 'decision' && item.decisionId === decision.id)
 
     await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId)
-    const firstToastCount = useWorkbenchStore.getState().toasts.length
+    const firstCount = announced().length
     await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId)
 
     expect(useWorkbenchStore.getState()).toMatchObject({
@@ -1282,8 +1374,8 @@ describe('agent conversation routing', () => {
       rightPanelTab: 'chat',
       rightPanelOpen: true,
     })
-    expect(firstToastCount).toBe(1)
-    expect(useWorkbenchStore.getState().toasts).toHaveLength(1)
+    expect(firstCount).toBe(1)
+    expect(announced()).toHaveLength(1)
     expect(list).toHaveBeenCalledTimes(2)
   })
 

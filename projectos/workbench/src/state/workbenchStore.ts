@@ -11,6 +11,7 @@ import type {
   AgentRunScope,
   AgentRunEvent,
   AgentTransientTrace,
+  StreamingDeltaEvent,
   ApplyResult,
   ComposerDraft,
   ContextPayload,
@@ -27,6 +28,7 @@ import type {
   Disposable,
   ProjectOSSettings,
   RunDecision,
+  DelegateLiveWaitSnapshot,
   RequestIntent,
   PromptRefinement,
   MemoryWriteNotice,
@@ -40,6 +42,7 @@ import type {
   InstallRulesFromCatalogInput,
   AgentCatalogView,
   InstallAgentFromCatalogInput,
+  InstallAgentFromCatalogResult,
   ExportCapabilityPackInput,
   ExportCapabilityPackResult,
   InstallAgentFromExportPackInput,
@@ -95,23 +98,43 @@ import type {
 import type {
   GitHubAuthStatus,
   GitHubDeviceAuthPending,
+  UserAccountStatus,
 } from '@contracts/index'
 import {
   buildPromptComposerFields,
   emptyComposerDraft,
   emptyPinComposerHub,
+  REPO_ASSET_PACK_ID,
   type PinComposerHub,
 } from '@contracts/index'
 import { appendComposerHubToPrompt } from '../components/SpatialComposeHub/composerHubPrompt'
 import type { MapWorkGroupMutationInput, UpdateMapWorkGroupPatch, WorkGroupSelectionItem } from '@contracts/index'
 import type { ExecutorOption, ExecutorSelection } from '@contracts/index'
-import { FileOwnershipErrorDetailsSchema, MAP_ARTIFACT_DEFAULT_SIZES, emptyNoteDocument } from '@contracts/index'
+import {
+  FileOwnershipErrorDetailsSchema,
+  MAP_ARTIFACT_DEFAULT_SIZES,
+  emptyNoteDocument,
+  looksLikeVisionPrompt,
+} from '@contracts/index'
 import { getActiveStackMember, getStackMembers, syncStackGeometry } from '@contracts/index'
 import {
-  createFlowCorrection,
+  FIRST_PRINCIPLES_SUGGEST_AUTO_DISMISS_MS,
+} from '../notifications/notificationCenterTypes'
+import {
   handleRunEvent,
+  settleOpenFlowSteps,
   type FlowCorrection,
 } from './handleRunEvent'
+import { applyStreamingDeltaToMessages } from './applyStreamingDelta'
+import {
+  dequeuePrompt,
+  draftFromQueuedItem,
+  enqueuePrompt,
+  isAgentTurnBusy,
+  removeQueuedPrompt as removeQueuedPromptItem,
+} from './midRunPromptQueue'
+import { isStreamingDeltaEvent } from '@contracts/index'
+import { recordFlowStepNoteFromStores } from './recordFlowStepNote'
 import {
   delegatedParentBatchAllowsApply,
   hasAuthorizingParentBatchValid,
@@ -133,12 +156,15 @@ import { withPlanQuestionOptions } from '../components/ChatPanel/planClarificati
 import {
   activeChatSessionId,
   applyFirstPrinciplesAnswer,
+  applyFirstPrinciplesScopeRound,
   assistantReflectMessage,
   confirmThesisOnSession,
   maybeGenerateFirstPrinciplesDiagram,
   persistFirstPrinciplesSession,
   pivotFirstPrinciplesSession,
   runFirstPrinciplesHandoff,
+  settledDeepTalkFromPayload,
+  withSettledDeepTalkPrompt,
   startFirstPrinciplesSession,
 } from './firstPrinciplesWorkbench'
 import { seedDeepSeekDevProfile } from '../dev/seedDeepSeekDevProfile'
@@ -164,11 +190,21 @@ import { useActivityStore } from './activityStore'
 import { useBottomDockStore } from './bottomDockStore'
 import { useDiagnosticsStore } from './diagnosticsStore'
 import { useOutlineStore } from './outlineStore'
-import { useChatSessionStore } from './chatSessionStore'
+import {
+  invalidatePendingRunRestores,
+  useChatSessionStore,
+} from './chatSessionStore'
+import {
+  chromePatchForCenterTab,
+  graphTabVisibility,
+  noteLeftPanelChangeDuringOverlay,
+} from './overlaySidebarFocus'
 import {
   applyAgentRunEventToOverlay,
   emptyExecutionOverlay,
   remapExecutionOverlay,
+  setAgentMetaOnOverlay,
+  settlePendingToolPolicyApprovals,
 } from '../../../services/live-graph/index.js'
 import { canSkipAlignment } from '../../../services/alignment-contract.js'
 import {
@@ -243,6 +279,8 @@ import {
   resolveReminderNotificationChannel,
   shouldSuppressReminderNotification,
 } from '../notifications/reminderNotification'
+import { kindForAgentDestination } from '../notifications/notificationCenterTypes'
+import { useNotificationCenterStore } from './notificationCenterStore'
 import {
   persistDefaultModelProfile,
   persistModelProfile,
@@ -251,7 +289,10 @@ import {
 } from './modelProfileMutations'
 import { resolveFileOwnerSelection } from './fileOwnerSelection'
 import { unmetRequirementsFromMessage, type UnmetRequirement } from './unmetRequirements'
-import { isNodeAgentArchitectureLevel } from '../components/FunctionMap/architectureView'
+import { isNodeAgentArchitectureLevel, resolveProjectedCodeNode } from '../components/FunctionMap/architectureView'
+import { loadMapDetail, saveMapDetail, type MapDetail } from './mapDetailPreference'
+import { useDiagramAutonomyStore } from './diagramAutonomyStore'
+import { keepDiagramRefs, splitDiagramProposals } from './agentDiagramJobs'
 import {
   closeEditorFileInLayout,
   initialEditorLayout,
@@ -270,7 +311,8 @@ export type CenterTab =
   | 'function-map'
   | 'spatial-captures'
   | 'code'
-  | 'browser'
+  | 'organization'
+  | 'sessions'
 
 export type DesignSurfaceFocus =
   | { kind: 'epic'; epicId: string }
@@ -280,14 +322,26 @@ export type MapLayerMode = 'architecture' | 'story'
 export type StoryViewLevel = 'overview' | 'features' | 'steps'
 export type RightPanelTab = 'chat' | 'harness'
 export type CodeSubTab = 'editor' | 'diff'
-export type AgentFlowViewMode = 'timeline' | 'graph' | 'pool'
+export type AgentFlowViewMode = 'timeline' | 'pool'
 export type TreeViewMode = 'semantic' | 'directory'
 
 export interface DirectoryListing {
   status: 'loading' | 'ready' | 'error'
   entries: WorkspaceDirectoryEntry[]
 }
-export type ChatMode = 'ask' | 'change' | 'plan' | 'debug' | 'anchored'
+/** Canonical: change | deeptalk | debug. Legacy ask/plan/anchored kept for hydrate. */
+export type ChatMode =
+  | 'change'
+  | 'deeptalk'
+  | 'debug'
+  | 'ask'
+  | 'plan'
+  | 'anchored'
+/** Map / background send can keep Chat chrome closed and leave the Chat draft untouched. */
+export interface SendPromptOptions {
+  revealChat?: boolean
+  preserveComposerDraft?: boolean
+}
 export type AgentFlowSubject = 'ask' | 'run' | 'plan' | 'debug'
 export type LatestAskTrace =
   | { status: 'running'; scope: AgentConversationScope }
@@ -338,8 +392,12 @@ export interface ChatMessage {
   timestamp: string
   attachments?: ComposerDraft['attachments']
   invokedSkillId?: string
+  /** Set when the turn was created outside the composer (e.g. a memo dragged into DeepTalk). */
+  source?: import('@contracts/index').ChatMessageSource
   explorationTrace?: import('@contracts/index').AskExplorationTrace
   retrievalSummary?: import('@contracts/index').RetrievalSummary
+  /** Diagrams the agent chose to draw for this reply (chat card + Agent Flow jump target). */
+  diagramRefs?: import('@contracts/index').DiagramRef[]
   mcpToolCalls?: import('@contracts/index').AskMcpToolCall[]
   checkpointId?: string
   /**
@@ -347,9 +405,27 @@ export interface ChatMessage {
    * Persisted turns can carry the stored session mode, including `team_memory`.
    */
   chatMode?: import('@contracts/index').ChatSessionMode
+  /** True while token-level deltas are still arriving for this assistant turn. */
+  streaming?: boolean
+  /** Accumulated provider reasoning while streaming (ephemeral UI). */
+  streamingReasoning?: string
 }
 
 /** No node/file selection ⇒ whole-project (global) agent scope. */
+/**
+ * Keeps the project's `interfaceLanguage` equal to the language the person reads the app in, so that the
+ * map generated next is written in it. Quiet: no toast, and nothing when they already agree.
+ */
+async function syncInterfaceLanguage(get: () => WorkbenchState): Promise<void> {
+  const { project, settings, locale } = get()
+  if (!project || !settings || settings.interfaceLanguage === locale) return
+  try {
+    await get().updateSettings({ interfaceLanguage: locale }, { silent: true })
+  } catch {
+    // The setting is a convenience; a failure must not disturb switching the interface.
+  }
+}
+
 export function isGlobalAgentScope(state: {
   selectedNodeId: string | null
   selectedFilePath: string | null
@@ -359,6 +435,68 @@ export function isGlobalAgentScope(state: {
   if (state.pendingFileOwnerChoice || state.fileScopeError) return false
   if (state.selectedNodeId || state.selectedFilePath) return false
   return true
+}
+
+/**
+ * The scope of an Ask, Plan or Debug conversation from the current selection. A code-level box on the
+ * map has a view-only id the server does not know ("Selected node 'code_file_…' was not found"); it is
+ * sent as the file it stands for, in the component that owns it, and as the whole project if the graph
+ * cannot say which.
+ */
+export function conversationScopeFromSelection(state: {
+  selectedNodeId: string | null
+  selectedFilePath: string | null
+  pendingFileOwnerChoice: PendingFileOwnerChoice | null
+  fileScopeError: 'not_mapped' | null
+  graph: { fileIndex: ReadonlyArray<{ path: string; nodeIds: string[] }> } | null
+}): AgentConversationScope {
+  if (isGlobalAgentScope(state)) return { kind: 'global' }
+  const { selectedNodeId, selectedFilePath } = state
+  if (selectedNodeId?.startsWith('code_file_')) {
+    const projected = resolveProjectedCodeNode(state.graph?.fileIndex, selectedNodeId)
+    if (!projected) return { kind: 'global' }
+    return { kind: 'file', nodeId: projected.nodeId, selectedFilePath: selectedFilePath ?? projected.filePath }
+  }
+  return selectedFilePath
+    ? { kind: 'file', nodeId: selectedNodeId!, selectedFilePath }
+    : { kind: 'node', nodeId: selectedNodeId! }
+}
+
+/**
+ * The node id the server can look up. A code-level box on the map has a view-only id
+ * (`code_file_…`) the graph does not contain: it stands for a file inside a component, so the
+ * component is what the server is told. Nothing when the graph cannot say which.
+ */
+export function serverNodeIdFor(
+  fileIndex: ReadonlyArray<{ path: string; nodeIds: string[] }> | undefined,
+  nodeId: string,
+): string | undefined {
+  if (!nodeId.startsWith('code_file_')) return nodeId
+  return resolveProjectedCodeNode(fileIndex, nodeId)?.nodeId
+}
+
+/**
+ * The node and file an Agent request names from the current selection (the same rule as
+ * conversationScopeFromSelection, for the calls that take `nodeId` and `filePath` separately).
+ */
+export function requestTargetFromSelection(state: {
+  selectedNodeId: string | null
+  selectedFilePath: string | null
+  graph: { fileIndex: ReadonlyArray<{ path: string; nodeIds: string[] }> } | null
+}): { nodeId?: string; filePath?: string } {
+  const { selectedNodeId, selectedFilePath } = state
+  if (selectedNodeId?.startsWith('code_file_')) {
+    const projected = resolveProjectedCodeNode(state.graph?.fileIndex, selectedNodeId)
+    const filePath = selectedFilePath ?? projected?.filePath
+    return {
+      ...(projected ? { nodeId: projected.nodeId } : {}),
+      ...(projected && filePath ? { filePath } : selectedFilePath ? { filePath: selectedFilePath } : {}),
+    }
+  }
+  return {
+    ...(selectedNodeId ? { nodeId: selectedNodeId } : {}),
+    ...(selectedFilePath ? { filePath: selectedFilePath } : {}),
+  }
 }
 
 /**
@@ -402,10 +540,11 @@ export function canSubmitAgentPrompt(state: {
   // person would be facing a disabled Send with nothing on screen to say why.
   if (state.pendingIntent && state.chatMode === 'change') return false
   if (isGlobalAgentScope(state)) {
-    // M3.B: Ask/Debug/Anchored + Plan/Agent (global planner → leaf child runs)
+    // Consolidation: Agent / DeepTalk / Debug (+ legacy ask/plan/anchored)
     return (
       state.chatMode === 'ask' ||
       state.chatMode === 'debug' ||
+      state.chatMode === 'deeptalk' ||
       state.chatMode === 'anchored' ||
       state.chatMode === 'plan' ||
       state.chatMode === 'change'
@@ -417,7 +556,7 @@ export function canSubmitAgentPrompt(state: {
     state.fileScopeError
   ) return false
   if (
-    state.chatMode === 'plan' &&
+    (state.chatMode === 'plan' || state.chatMode === 'change') &&
     state.pendingPlan?.status === 'needs_clarification'
   ) {
     return false
@@ -517,6 +656,8 @@ export interface WorkbenchState {
 
   locale: Locale
   themePreference: ThemePreference
+  /** Plain words (default) or the architecture vocabulary on the map. */
+  mapDetail: MapDetail
   resolvedTheme: ResolvedTheme
   notifyOnDiffReady: boolean
   notifyOnPendingDecision: boolean
@@ -536,6 +677,8 @@ export interface WorkbenchState {
   directoryListings: Record<string, DirectoryListing>
   selectedFlowStepId: string | null
   selectedActivityId: string | null
+  /** When true, Agent Flow inspector tracks the running step; manual step select locks to that step. */
+  flowInspectorFollowLive: boolean
   bouncingNodeIds: string[]
   flashKey: number
   leftPanelOpen: boolean
@@ -559,11 +702,33 @@ export interface WorkbenchState {
   composerDraft: ComposerDraft
   /** Chat sidebar Compose Hub (Stage Dock) — same shape as spatial pin hub. */
   composerHub: PinComposerHub
+  composerHubRepoPackInitializedProjectId: string | null
   chatMode: ChatMode
-  /** Ask-only secondary mode: Chat vs First Principles (立论). Not a ChatMode. */
+  /**
+   * @deprecated Consolidation: DeepTalk is a primary stance (`deeptalk`).
+   * Kept for hydrate / spatial pin compat; first_principles maps to deeptalk.
+   */
   askSubMode: AskSubMode
-  /** Active First Principles session (in-memory + thesis disk on upsert). */
+  /** Agent Semantic Routing pin: Auto | Answer | Plan | Build. */
+  composerPin: import('@contracts/index').ComposerPin
+  /** Confirm-card choice waiting for Answer / Plan / Build. */
+  pendingRoutingConfirm: {
+    prompt: string
+    draft: ComposerDraft
+    reasons: string[]
+  } | null
+  /** Active First Principles / DeepTalk session (in-memory + thesis disk on upsert). */
   pendingFirstPrinciples: FirstPrinciplesSession | null
+  /** Settled DeepTalk brief carried into the next Plan / Agent turn. */
+  settledDeepTalk: {
+    brief: string
+    clarifyingAnswers: Array<{
+      questionId: string
+      answer: string
+      selectedOptionId?: string
+    }>
+    decidedClauses: string[]
+  } | null
   firstPrinciplesBusy: boolean
   /** Soft-suggest dismissed for this chat session. */
   firstPrinciplesSuggestDismissed: boolean
@@ -595,6 +760,13 @@ export interface WorkbenchState {
   runDecisions: RunDecision[]
   focusedDecisionId: string | null
   decisionResolvingIds: string[]
+  /**
+   * Decision ids returned by listRestoredPendingDecisions at hydrate/restore time.
+   * Banner stays visible while any of these remain pending/submitting.
+   */
+  restoredPendingDecisionIds: string[]
+  /** Latest planner delegate live-wait snapshot for the inspected parent run. */
+  delegateLiveWaitSnapshot: DelegateLiveWaitSnapshot | null
   flowSteps: AgentFlowStep[]
   flowActions: AgentActionEvent[]
   flowDelegationEvents: AgentDelegationEvent[]
@@ -604,10 +776,28 @@ export interface WorkbenchState {
   flowStatus: 'idle' | 'running' | 'complete' | 'awaiting_review' | 'error' | 'cancelled' | 'interrupted'
   /** Live Graph overlay driven by run events (see Live-Graph Dev Plan Phase 1). */
   executionOverlay: import('@contracts/index').ExecutionOverlay | null
+  /** Workspace-level registry of overlays keyed by root runId (survives session switch). */
+  liveOverlaysByRootRunId: Record<string, import('@contracts/index').ExecutionOverlay>
   /** Phase 2: focus a task/phase so only its nodes and execution edges stay emphasized. */
   liveGraphFocusTaskId: string | null
+  /** Focus a specific agent runId on the Function Map canvas. */
+  liveGraphFocusRunId: string | null
+  /** Transient hover preview of an agent runId from the HUD (does not lock focus). */
+  liveGraphHoverRunId: string | null
+  /** One-shot request to smoothly fly the Function Map camera to an agent's nodes. */
+  liveGraphLocateRequest: { runId: string; nonce: number } | null
   /** Phase 3: run id paused from the graph (interrupted); Resume calls continueAgentRun. */
   liveGraphPausedRunId: string | null
+  /** Per-run paused tracking for multi-agent control. */
+  liveGraphPausedRunIds: Record<string, true>
+  /** Live Graph display & behavior toggles. */
+  liveGraphShowOverlay: boolean
+  liveGraphShowExecutionEdges: boolean
+  liveGraphShowReadEdges: boolean
+  liveGraphShowImpactEdges: boolean
+  liveGraphFollowAgent: boolean
+  /** Incremented to trigger a manual re-sync of background sessions and git worktrees. */
+  liveGraphSyncNonce: number
   diffReady: boolean
   /** Set when the run's proposal can be reviewed but not applied (no independent validation). */
   diffReviewOnlyReason: string | null
@@ -690,6 +880,10 @@ export interface WorkbenchState {
   dailyBrief: DailyBrief | null
   dailyBriefNarrative: DailyBriefNarrative | null
   githubAuthStatus: GitHubAuthStatus | null
+  userAccountStatus: UserAccountStatus | null
+  userAccountGooglePending: boolean
+  /** True while account-menu GitHub sign-in awaits Device Flow completion. */
+  userAccountGitHubSignInIntent: boolean
   gitSyncStatus: GitSyncStatus | null
   activeHandoffId: string | null
   teamLoading: boolean
@@ -701,6 +895,7 @@ export interface WorkbenchState {
   meetingImportOpen: boolean
   githubDeviceAuthPending: GitHubDeviceAuthPending | null
   githubAuthPollTimer: ReturnType<typeof setInterval> | null
+  googleAuthPollTimer: ReturnType<typeof setInterval> | null
   handoffOverwriteHandoffId: string | null
   chatAnchor: AnchorRef | null
   lastAnchoredAnswer: TeamBrainAnswer | null
@@ -709,6 +904,7 @@ export interface WorkbenchState {
 
   setLocale: (locale: Locale) => void
   setThemePreference: (theme: ThemePreference) => void
+  setMapDetail: (value: MapDetail) => void
   setResolvedTheme: (theme: ResolvedTheme) => void
   setNotifyOnDiffReady: (enabled: boolean) => void
   setNotifyOnPendingDecision: (enabled: boolean) => void
@@ -732,11 +928,21 @@ export interface WorkbenchState {
   /** Fire Reminder Graph due/ready/conflict alerts (system or in-app banner). */
   notifyReminderEvents: (
     events: import('@contracts/index').ReminderNotifyEvent[],
-    opts?: { focusedItemId?: string | null },
+    opts?: { focusedItemId?: string | null; silent?: boolean },
   ) => void
   maybeNotifyAgentComplete: (item: Omit<DiffReadyCompletion, 'context'> & { context?: DiffReadyCompletion['context'] }) => void
-  pushToast: (opts: { type: ToastType; message: string; autoDismiss?: number }) => void
+  pushToast: (opts: {
+    type: ToastType
+    message: string
+    autoDismiss?: number
+    /** When true, do not mirror into Notification Center history (dev samples). */
+    skipNotificationCenter?: boolean
+    action?: { label: string; onClick: () => void }
+  }) => void
   dismissToast: (id: string) => void
+  /** Pause toast auto-dismiss while hovered (Mac banner behavior). */
+  pauseToastDismiss: (id: string) => void
+  resumeToastDismiss: (id: string) => void
   setAgentFlowViewMode: (mode: AgentFlowViewMode) => void
   setTreeViewMode: (mode: TreeViewMode) => void
   toggleSemanticTreeExpanded: (nodeId: string, depth: number) => void
@@ -744,15 +950,32 @@ export interface WorkbenchState {
   loadDirectoryListing: (relativePath: string) => Promise<void>
   setSelectedFlowStepId: (id: string | null) => void
   setSelectedActivityId: (id: string | null) => void
+  setFlowInspectorFollowLive: (follow: boolean) => void
   setLiveGraphFocusTask: (taskId: string | null) => void
+  setLiveGraphFocusRun: (runId: string | null) => void
+  setLiveGraphHoverRun: (runId: string | null) => void
+  locateLiveGraphRun: (runId: string) => void
+  setLiveGraphOption: (patch: Partial<{
+    showOverlay: boolean
+    showExecutionEdges: boolean
+    showReadEdges: boolean
+    showImpactEdges: boolean
+    followAgent: boolean
+  }>) => void
+  dismissLiveGraphRun: (rootRunId: string) => void
+  clearCompletedLiveGraphRuns: () => void
+  upsertLiveGraphOverlay: (overlay: import('@contracts/index').ExecutionOverlay) => void
+  applyBackgroundRunEventToLiveGraph: (rootRunId: string, event: AgentRunEvent) => void
+  assignLiveGraphFileOwner: (filePath: string, nodeId: string) => Promise<void>
+  triggerLiveGraphSync: () => void
   /** Attach file/node as composer context (read-only; does not expand write scope). */
   addGraphContextFromNode: (nodeId: string) => void
   /** Prefill composer with an instruction scoped to the node; opens chat. */
   sendGraphInstructionFromNode: (nodeId: string, instruction: string) => void
-  /** Pause via harness interrupt (not cancel). */
-  pauseAgentFromGraph: () => Promise<void>
-  /** Resume a graph-paused (interrupted) run. */
-  resumeAgentFromGraph: () => Promise<void>
+  /** Pause via harness interrupt (not cancel). Optional targetRunId for multi-agent control. */
+  pauseAgentFromGraph: (targetRunId?: string) => Promise<void>
+  /** Resume a graph-paused (interrupted) run. Optional targetRunId for multi-agent control. */
+  resumeAgentFromGraph: (targetRunId?: string) => Promise<void>
   /** Approve pending verification commands — same path as Diff panel. */
   approveFromGraph: () => Promise<void>
   /** Reject / dismiss pending verification approval without approving. */
@@ -791,6 +1014,7 @@ export interface WorkbenchState {
   setChatInput: (value: string) => void
   setComposerDraft: (draft: ComposerDraft) => void
   setComposerHub: (hub: PinComposerHub) => void
+  ensureDefaultRepoAssetPack: (projectId: string) => void
   /**
    * Switch chat mode. Default preference (`chatModeSwitch: 'same_session'`) flips
    * mode in the current chat (Cursor-like multi-mode thread). Opt into
@@ -799,14 +1023,35 @@ export interface WorkbenchState {
    */
   setChatMode: (mode: ChatMode, options?: { isolate?: boolean }) => Promise<void>
   setAskSubMode: (mode: AskSubMode) => void
+  setComposerPin: (pin: import('@contracts/index').ComposerPin) => void
+  resolveRoutingConfirm: (choice: 'answer' | 'plan' | 'build') => Promise<void>
+  dismissRoutingConfirm: () => void
   dismissFirstPrinciplesSuggest: () => void
-  beginFirstPrinciplesFromVision: (vision: string) => Promise<void>
+  /** Soft-suggest DeepTalk via ephemeral notification (Agent stance). */
+  maybeSuggestFirstPrinciplesAfterAskSend: (prompt: string) => void
+  beginFirstPrinciplesFromVision: (
+    vision: string,
+    options?: {
+      /** Where the vision came from (inbox memo) — feeds the first analysis turn. */
+      origin?: import('@contracts/index').FirstPrinciplesOrigin
+      /** Stamped on the user turn so Chat can show a source chip. */
+      source?: import('@contracts/index').ChatMessageSource
+    },
+  ) => Promise<void>
   answerFirstPrinciplesQuestion: (input: {
     questionId: string
     kind: FirstPrinciplesAnswerKind
     selectedOptionId?: string
     text?: string
   }) => Promise<void>
+  answerFirstPrinciplesScopeRound: (
+    answers: Array<{
+      questionId: string
+      kind: FirstPrinciplesAnswerKind
+      selectedOptionId?: string
+      text?: string
+    }>,
+  ) => Promise<void>
   confirmFirstPrinciplesThesis: (
     thesis: FirstPrinciplesThesis,
     acknowledgeLowConfidence?: boolean,
@@ -844,7 +1089,16 @@ export interface WorkbenchState {
   assignFileOwner: (nodeId: string) => Promise<void>
   clearSelection: () => void
   dismissError: () => void
-  sendPrompt: (input: string | ComposerDraft) => Promise<void>
+  sendPrompt: (
+    input: string | ComposerDraft,
+    options?: SendPromptOptions,
+  ) => Promise<void>
+  /** Mid-run follow-ups waiting for the active turn to finish. */
+  queuedPrompts: import('./midRunPromptQueue').QueuedPromptItem[]
+  removeQueuedPrompt: (id: string) => void
+  clearQueuedPrompts: () => void
+  /** Internal: dispatch the next queued prompt once the active turn is idle. */
+  flushQueuedPromptIfIdle: () => void
   confirmRefinement: (
     alignment?: import('@contracts/index').ConfirmAlignmentRequest,
     onStarted?: (run: AgentRun) => void,
@@ -874,6 +1128,11 @@ export interface WorkbenchState {
     displayName?: string | null,
   ) => void
   beginCreateAgentComposer: (source?: 'chat' | 'loop') => void
+  /** Prefill Draft Card from an Agent Template (catalog listing). */
+  beginWorkforceDraftFromAgentListing: (
+    listing: import('@contracts/index').AgentCatalogListing,
+    options?: { asAdditionalInstance?: boolean; source?: 'chat' | 'loop' },
+  ) => void
   cancelCreateAgentComposer: () => void
   submitCreateAgentPrompt: (prompt: string, source?: 'chat' | 'loop') => Promise<void>
   confirmWorkforceDraft: (options?: {
@@ -916,12 +1175,17 @@ export interface WorkbenchState {
   >
   restoreConversationCheckpoint: (checkpointId: string) => Promise<void>
   loadRunDecisions: (rootRunId?: string) => Promise<void>
+  /** Restart-recovery banner source; call on workspace/session run hydrate. */
+  loadRestoredPendingDecisions: (rootRunId?: string) => Promise<void>
+  focusRestoredPendingDecision: () => void
   resolveRunDecision: (
     decision: RunDecision,
     optionId: string,
     text?: string,
     status?: 'resolved' | 'declined',
   ) => Promise<void>
+  refreshDelegateLiveWaitSnapshot: (parentRunId: string) => Promise<void>
+  clearDelegateLiveWaitSnapshot: () => void
   submitDebugRepro: () => Promise<void>
   approveRequestIntent: (answers?: Array<{ questionId: string; answer: string; selectedOptionId?: string }>) => Promise<void>
   reviseRequestIntent: () => void
@@ -984,7 +1248,7 @@ export interface WorkbenchState {
   refreshAgentCatalog: () => Promise<AgentCatalogView | null>
   installAgentFromCatalog: (
     input: InstallAgentFromCatalogInput,
-  ) => Promise<AgentDefinition | null>
+  ) => Promise<InstallAgentFromCatalogResult | null>
   uninstallAgentFromCatalog: (listingId: string) => Promise<boolean>
   disableAgentCatalogListing: (listingId: string) => Promise<boolean>
   reportAgentCatalogListing: (input: { listingId: string; note?: string }) => Promise<boolean>
@@ -1064,6 +1328,11 @@ export interface WorkbenchState {
   setMeetingImportOpen: (open: boolean) => void
   setGitHubDeviceAuthPending: (pending: GitHubDeviceAuthPending | null) => void
   refreshGitHubAuthStatus: () => Promise<void>
+  refreshUserAccountStatus: () => Promise<void>
+  connectGoogleAccount: () => Promise<void>
+  cancelGoogleOAuth: () => Promise<void>
+  signInUserAccountWithGitHub: () => Promise<void>
+  signOutUserAccount: () => Promise<void>
   refreshGitSyncStatus: () => Promise<void>
   connectGitHub: () => Promise<void>
   importGitHubFromGhCli: () => Promise<void>
@@ -1131,6 +1400,78 @@ function toastId() {
   return createClientId('toast_')
 }
 
+type ToastDismissTimer = {
+  timeoutId: ReturnType<typeof setTimeout>
+  remainingMs: number
+  fullMs: number
+  startedAt: number
+  paused: boolean
+}
+
+const toastDismissTimers = new Map<string, ToastDismissTimer>()
+const toastHoverPausedIds = new Set<string>()
+let toastSwipeHoldActive = false
+
+function clearToastDismiss(id: string) {
+  const entry = toastDismissTimers.get(id)
+  if (!entry) return
+  clearTimeout(entry.timeoutId)
+  toastDismissTimers.delete(id)
+  toastHoverPausedIds.delete(id)
+}
+
+function armToastDismiss(
+  id: string,
+  remainingMs: number,
+  dismiss: (id: string) => void,
+  fullMs = remainingMs,
+) {
+  clearToastDismiss(id)
+  if (remainingMs <= 0) {
+    dismiss(id)
+    return
+  }
+  const startedAt = Date.now()
+  const timeoutId = setTimeout(() => {
+    toastDismissTimers.delete(id)
+    dismiss(id)
+  }, remainingMs)
+  toastDismissTimers.set(id, {
+    timeoutId,
+    remainingMs,
+    fullMs,
+    startedAt,
+    paused: false,
+  })
+}
+
+function pauseToastTimer(entry: ToastDismissTimer) {
+  if (entry.paused) return
+  clearTimeout(entry.timeoutId)
+  const elapsed = Date.now() - entry.startedAt
+  entry.remainingMs = Math.max(0, entry.remainingMs - elapsed)
+  entry.paused = true
+}
+
+export function holdAndResetToastDismissTimers() {
+  toastSwipeHoldActive = true
+  for (const entry of toastDismissTimers.values()) {
+    pauseToastTimer(entry)
+    entry.remainingMs = entry.fullMs
+  }
+}
+
+export function resumeToastDismissTimersAfterSwipe() {
+  toastSwipeHoldActive = false
+  for (const [id, entry] of [...toastDismissTimers.entries()]) {
+    if (!entry.paused) continue
+    if (toastHoverPausedIds.has(id)) continue
+    armToastDismiss(id, entry.remainingMs, (targetId) => {
+      useWorkbenchStore.getState().dismissToast(targetId)
+    }, entry.fullMs)
+  }
+}
+
 function notifyMemoryWrite(
   pushToast: WorkbenchState['pushToast'],
   locale: Locale,
@@ -1165,7 +1506,6 @@ export async function reconcileStaleFlowStatus(
     if (run.status === 'error') return 'error'
     // These used to fall through to "complete", which told a person an interrupted or stopped run had finished.
     if (run.status === 'interrupted') return 'interrupted'
-    if (run.status === 'cancelled') return 'idle'
     return 'complete'
   } catch {
     return 'idle'
@@ -1284,10 +1624,31 @@ function applyDiffToBuffers(
   return next
 }
 
+/** Offer the agent the diagram tool unless the person turned agent diagrams off. */
+function diagramToolRequestField(): { diagramTool?: true } {
+  return useDiagramAutonomyStore.getState().mode !== 'off' ? { diagramTool: true } : {}
+}
+
+/** Hand an agent's diagram proposals to the runner (loaded lazily: it imports this store). */
+function dispatchHostDiagrams(
+  host: import('./agentDiagramRunner').DiagramHost,
+  proposals: import('@contracts/index').DiagramProposal[],
+): void {
+  if (proposals.length === 0) return
+  void import('./agentDiagramRunner').then(({ dispatchDiagramProposals }) => {
+    dispatchDiagramProposals({ host, proposals })
+  })
+}
+
 function scheduleChatSessionPersist(): void {
   const chatSessionStore = useChatSessionStore.getState()
   chatSessionStore.schedulePersist()
   chatSessionStore.scheduleTitleSummarize()
+}
+
+/** Project the just-sent prompt onto Session Graph before async agent work finishes. */
+function syncChatSessionHeadNow(): void {
+  useChatSessionStore.getState().syncActiveHeadFromWorkbench()
 }
 
 function chatSessionRequestFields(): { chatSessionId?: string } {
@@ -1464,7 +1825,39 @@ async function loadWorkspaceIntoStore(
   ])
   const features = null
   const featuresLayout = null
-  const teamSnapshot = null
+  let teamSnapshot = null as Awaited<ReturnType<ProjectOSApi['getTeamSnapshot']>> | null
+  try {
+    teamSnapshot = await client.getTeamSnapshot(project.projectId)
+  } catch {
+    teamSnapshot = null
+  }
+  try {
+    const directory = await client.getCollaborationDirectory(project.projectId)
+    const { hydrateCollaborationDirectory } = await import(
+      '../notifications/collaborationDirectory'
+    )
+    hydrateCollaborationDirectory({
+      people: directory.people.map((person) => ({
+        id: person.id,
+        displayName: person.displayName,
+        roleTags: person.roleTags ?? [],
+        departmentId: person.departmentId,
+        managerId: person.managerId,
+        githubLogin: person.githubLogin,
+        isSelf: person.isSelf,
+        isAgent: person.isAgent,
+      })),
+      agents: directory.agents,
+      departments: directory.departments,
+      repos: directory.repos,
+      channels: directory.channels,
+      selfPersonId: directory.selfPersonId,
+    })
+    const { useCollaborationChatStore } = await import('./collaborationChatStore')
+    await useCollaborationChatStore.getState().hydrateFromWorkspace()
+  } catch {
+    /* directory / chat hydrate is best-effort */
+  }
   let settings: ProjectOSSettings | null = null
   try {
     settings = await client.getSettings(project.projectId)
@@ -1530,18 +1923,41 @@ async function loadWorkspaceIntoStore(
   // Warm marketplace as soon as the workspace is ready — do not wait on chat/terminal/diagnostics.
   void get().prefetchMarketplaceCatalogs()
   if (graph.analysisStatus === 'partial') {
-    get().pushToast({
-      type: 'info',
-      message: getStoreMessage(locale, 'map.heuristicHint'),
-      autoDismiss: 8000,
-    })
+    const message = getStoreMessage(locale, 'map.heuristicHint')
+    const notifications = useNotificationCenterStore.getState()
+    const alreadyUnread = notifications.items.some(
+      (item) => item.silent && item.status === 'active' && item.body === message,
+    )
+    if (!alreadyUnread) {
+      notifications.pushNotification({
+        kind: 'toast_info',
+        title: getStoreMessage(locale, 'notificationCenter.toastTitle'),
+        body: message,
+        destination: 'none',
+        silent: true,
+      })
+    }
   }
   attachStructureScanSubscription(project.projectId, client, locale, get, set)
-  await useChatSessionStore.getState().loadForWorkspace()
-  await useTerminalStore.getState().syncMapSessions(mapContent.artifacts)
-  await useDiagnosticsStore.getState().init(project.workspaceRoot)
-  void import('./productLabStore').then(({ useProductLabStore }) => {
-    void useProductLabStore.getState().loadForWorkspace()
+  // Do not await post-ready hydrate on the open path — it blocked the main thread
+  // so the Stage Manager rail could not receive hover for a long time. Yield one
+  // frame for shell paint, then continue chat/terminal/diagnostics in background.
+  const workspaceRoot = project.workspaceRoot
+  const mapArtifacts = mapContent.artifacts
+  requestAnimationFrame(() => {
+    void (async () => {
+      try {
+        await useChatSessionStore.getState().loadForWorkspace()
+        await useTerminalStore.getState().syncMapSessions(mapArtifacts)
+        await useDiagnosticsStore.getState().init(workspaceRoot)
+        const { useProductLabStore } = await import('./productLabStore')
+        void useProductLabStore.getState().loadForWorkspace()
+        // Loops offline auto-settle summary (silent on success; bar on failure).
+        void useLoopGraphStore.getState().hydrateOfflineAutoSettleSummary()
+      } catch (err) {
+        console.error('[workbench] post-ready workspace hydrate failed', err)
+      }
+    })()
   })
 }
 
@@ -1573,10 +1989,27 @@ const initialTransientState = {
   planConfirmed: false,
   debugSession: null as import('@contracts/index').DebugSession | null,
   composerDraft: emptyComposerDraft(),
+  queuedPrompts: [] as import('./midRunPromptQueue').QueuedPromptItem[],
   composerHub: emptyPinComposerHub(),
-  chatMode: 'ask' as ChatMode,
+  composerHubRepoPackInitializedProjectId: null as string | null,
+  chatMode: 'change' as ChatMode,
   askSubMode: 'chat' as AskSubMode,
+  composerPin: 'auto' as import('@contracts/index').ComposerPin,
+  pendingRoutingConfirm: null as {
+    prompt: string
+    draft: ComposerDraft
+    reasons: string[]
+  } | null,
   pendingFirstPrinciples: null as FirstPrinciplesSession | null,
+  settledDeepTalk: null as {
+    brief: string
+    clarifyingAnswers: Array<{
+      questionId: string
+      answer: string
+      selectedOptionId?: string
+    }>
+    decidedClauses: string[]
+  } | null,
   firstPrinciplesBusy: false,
   firstPrinciplesSuggestDismissed: false,
   activeCustomModeSkillId: null as string | null,
@@ -1599,6 +2032,8 @@ const initialTransientState = {
   runDecisions: [] as RunDecision[],
   focusedDecisionId: null as string | null,
   decisionResolvingIds: [] as string[],
+  restoredPendingDecisionIds: [] as string[],
+  delegateLiveWaitSnapshot: null as DelegateLiveWaitSnapshot | null,
   flowSteps: [] as AgentFlowStep[],
   flowActions: [] as AgentActionEvent[],
   flowDelegationEvents: [] as AgentDelegationEvent[],
@@ -1607,8 +2042,19 @@ const initialTransientState = {
   flowCorrections: [] as FlowCorrection[],
   flowStatus: 'idle' as const,
   executionOverlay: null as import('@contracts/index').ExecutionOverlay | null,
+  liveOverlaysByRootRunId: {} as Record<string, import('@contracts/index').ExecutionOverlay>,
   liveGraphFocusTaskId: null as string | null,
+  liveGraphFocusRunId: null as string | null,
+  liveGraphHoverRunId: null as string | null,
+  liveGraphLocateRequest: null as { runId: string; nonce: number } | null,
   liveGraphPausedRunId: null as string | null,
+  liveGraphPausedRunIds: {} as Record<string, true>,
+  liveGraphShowOverlay: true,
+  liveGraphShowExecutionEdges: true,
+  liveGraphShowReadEdges: false,
+  liveGraphShowImpactEdges: true,
+  liveGraphFollowAgent: false,
+  liveGraphSyncNonce: 0,
   diffReady: false,
   diffReviewOnlyReason: null,
   revokedApplyRunIds: [] as string[],
@@ -1630,6 +2076,7 @@ const initialTransientState = {
   refineLoading: false,
   selectedFlowStepId: null as string | null,
   selectedActivityId: null as string | null,
+  flowInspectorFollowLive: true,
   bouncingNodeIds: [] as string[],
   semanticTreeExpansion: {} as Record<string, boolean>,
   directoryTreeExpansion: {} as Record<string, boolean>,
@@ -1643,6 +2090,9 @@ const initialTransientState = {
   dailyBrief: null as DailyBrief | null,
   dailyBriefNarrative: null as DailyBriefNarrative | null,
   githubAuthStatus: null as GitHubAuthStatus | null,
+  userAccountStatus: null as UserAccountStatus | null,
+  userAccountGooglePending: false,
+  userAccountGitHubSignInIntent: false,
   gitSyncStatus: null as GitSyncStatus | null,
   activeHandoffId: null as string | null,
   teamLoading: false,
@@ -1654,6 +2104,7 @@ const initialTransientState = {
   meetingImportOpen: false,
   githubDeviceAuthPending: null,
   githubAuthPollTimer: null,
+  googleAuthPollTimer: null,
   handoffOverwriteHandoffId: null as string | null,
   chatAnchor: null as AnchorRef | null,
   lastAnchoredAnswer: null as TeamBrainAnswer | null,
@@ -1773,20 +2224,19 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       pending,
       state.locale,
     )
+    const kind = kindForAgentDestination(mergedDestination)
 
-    const showInAppBanner = (
-      bannerChannel: Extract<DiffReadyNotificationChannel, 'map_banner' | 'center_banner'>,
-    ) => {
-      set({
-        diffReadyBanner: {
-          visible: true,
-          channel: bannerChannel,
-          title,
-          body,
-          destination: mergedDestination,
-          runIds,
-        },
+    const pushCenter = (deliveredViaSystem: boolean) => {
+      useNotificationCenterStore.getState().pushNotification({
+        kind,
+        title,
+        body,
+        destination: mergedDestination,
+        runIds,
+        deliveredViaSystem,
       })
+      // Legacy field cleared — UI reads NotificationStack instead.
+      set({ diffReadyBanner: null })
     }
 
     if (channel === 'system') {
@@ -1798,18 +2248,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             destination: mergedDestination,
             runIds,
           })
+          .then(() => pushCenter(true))
           .catch((error) => {
             console.error('[workbench] failed to show diff-ready system notification', error)
-            showInAppBanner('center_banner')
+            pushCenter(false)
           })
         return
       }
-      // Non-desktop (or missing bridge): keep an in-app banner for when the user returns.
-      showInAppBanner('center_banner')
+      pushCenter(false)
       return
     }
 
-    showInAppBanner(channel)
+    pushCenter(false)
   }
 
   const notifyPendingDecision = (decision: RunDecision) => {
@@ -1817,22 +2267,31 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     if (!state.notifyOnPendingDecision || decision.status !== 'pending' ||
       wasRunDecisionNotificationSeen(decision.id)) return
     markRunDecisionNotificationSeen(decision.id)
+    const title = getStoreMessage(state.locale, 'decisions.notificationTitle')
     const body = getStoreMessage(state.locale, 'decisions.notificationBody', {
       question: truncateDiffReadySummary(decision.question, 160),
     })
-    if (!state.windowFocused && isDesktopApp() && window.projectOS?.notify) {
-      void window.projectOS.notify.showDiffReady({
-        title: getStoreMessage(state.locale, 'decisions.notificationTitle'),
+    const pushDecision = (deliveredViaSystem: boolean) => {
+      useNotificationCenterStore.getState().pushNotification({
+        kind: 'decision',
+        title,
         body,
         destination: 'decisions',
         runIds: [decision.rootRunId],
         decisionId: decision.id,
-      }).catch((error) => {
+        deliveredViaSystem,
+      })
+    }
+    if (!state.windowFocused && isDesktopApp() && window.projectOS?.notify) {
+      void window.projectOS.notify.showDiffReady({
+        title,
+        body,
+        destination: 'decisions',
+        runIds: [decision.rootRunId],
+        decisionId: decision.id,
+      }).then(() => pushDecision(true)).catch((error) => {
         console.error('[workbench] failed to show decision notification', error)
-        get().pushToast({
-          type: 'info',
-          message: getStoreMessage(get().locale, 'decisions.notificationToast', { question: body }),
-        })
+        pushDecision(false)
       })
       return
     }
@@ -1844,10 +2303,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       rightPanelOpen: true,
       focusedDecisionId: decision.id,
     })
-    get().pushToast({
-      type: 'info',
-      message: getStoreMessage(state.locale, 'decisions.notificationToast', { question: body }),
-    })
+    pushDecision(false)
   }
 
   const maybeNotifyAgentComplete = (
@@ -1899,6 +2355,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   contextLoading: false,
   locale: loadLocale(),
   themePreference: loadThemePreference(),
+  mapDetail: loadMapDetail(),
   resolvedTheme: resolveTheme(loadThemePreference()),
   notifyOnDiffReady: loadNotifyOnDiffReadyPreference(),
   notifyOnPendingDecision: loadNotifyOnPendingDecisionPreference(),
@@ -1944,6 +2401,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   setLocale: (locale) => {
     saveLocale(locale)
     set({ locale })
+    // The map's own text is written in this language: tell the open project.
+    void syncInterfaceLanguage(get)
+  },
+  setMapDetail: (mapDetail) => {
+    saveMapDetail(mapDetail)
+    set({ mapDetail })
   },
 
   setThemePreference: (themePreference) => {
@@ -1957,6 +2420,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     saveNotifyOnDiffReadyPreference(enabled)
     if (!enabled) {
       resetDiffReadyBatch()
+      useNotificationCenterStore.getState().archiveActive()
       set({ notifyOnDiffReady: enabled, diffReadyBanner: null })
       return
     }
@@ -2012,19 +2476,35 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
   setWindowFocused: (windowFocused) => set({ windowFocused }),
 
-  dismissDiffReadyBanner: () => set({ diffReadyBanner: null }),
+  dismissDiffReadyBanner: () => {
+    useNotificationCenterStore.getState().archiveActive()
+    set({ diffReadyBanner: null })
+  },
 
   navigateToDiffReview: async () => {
     await get().navigateToDiffReviewFile()
   },
 
   navigateToDiffReviewFile: async (path) => {
+    useNotificationCenterStore.getState().archiveActiveByDestination('diff')
+    // Entering Code/Diff dismisses any center floating overlay and opens the
+    // left rail (same chrome policy as setCenterTab('code')).
+    const chat = useChatSessionStore.getState()
+    const chrome = chromePatchForCenterTab(
+      'code',
+      () => chat.setCanvasOverlay('none'),
+      () => chat.canvasOverlay !== 'none',
+    )
     set({
       selectedDiffFilePath: path ?? null,
       centerTab: 'code',
       codeSubTab: 'diff',
       diffReadyBanner: null,
+      ...chrome,
     })
+    if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+      get().reclampPanelLayout()
+    }
     const { generatedDiff, activeRunId, diffReady } = get()
     if (!generatedDiff && activeRunId) {
       if (diffReady) {
@@ -2039,9 +2519,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
   dismissPendingChanges: () => {
     const { activeRunId } = get()
+    useNotificationCenterStore.getState().archiveActiveByDestination('diff')
     set({
       pendingChangesDrawerDismissedRunId: activeRunId,
       pendingChangesDrawerExpanded: false,
+      // Discard review attention so Code/Diff no longer advertises a pending review.
+      diffReady: false,
+      diffReadyBanner: null,
+      generatedDiff: null,
+      diffFileStats: [],
+      selectedDiffFilePath: null,
+      diffReviewOnlyReason: null,
+      diffUnmetRequirements: [],
     })
   },
 
@@ -2049,11 +2538,20 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const undoMode = selectPendingChangesDrawerUndoMode(get())
     if (undoMode === 'restore') {
       await get().undoCurrentApply()
+      // Failed restore keeps applyResult — do not discard the reviewable diff.
+      if (get().applyResult) return
+      const { activeRunId } = get()
+      set({
+        pendingChangesDrawerDismissedRunId: activeRunId,
+        pendingChangesDrawerExpanded: false,
+      })
+      return
     }
     get().dismissPendingChanges()
   },
 
   navigateFromAgentNotification: async (destination, runId, decisionId) => {
+    useNotificationCenterStore.getState().archiveActiveByDestination(destination)
     if (destination === 'decisions') {
       if (!runId || !decisionId) return
       useChatSessionStore.getState().presentAgentFlow()
@@ -2075,6 +2573,20 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
     if (destination === 'reminder') {
       useChatSessionStore.getState().setReminderGraphOpen(true)
+      const { itemDateKey, useReminderGraphStore } = await import('./reminderGraphStore')
+      const reminder = useReminderGraphStore.getState()
+      const itemId = runId?.startsWith('reminder:') ? runId.slice('reminder:'.length) : null
+      if (itemId) {
+        reminder.setPage('timeline')
+        reminder.selectItem(itemId)
+        const item = reminder.document?.items.find((entry) => entry.id === itemId)
+        const dateKey = item
+          ? itemDateKey(item, reminder.document?.sessions ?? [])
+          : null
+        if (dateKey) reminder.setSelectedDate(dateKey)
+      } else {
+        reminder.setPage('notifications')
+      }
       set({ diffReadyBanner: null })
       return
     }
@@ -2094,6 +2606,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const reminderGraphOpen = useChatSessionStore.getState().reminderGraphOpen
     const pending = events.filter(
       (event) =>
+        opts?.silent ||
         !shouldSuppressReminderNotification({
           enabled: true,
           reminderGraphOpen,
@@ -2112,19 +2625,28 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     })
     const runIds = merged.itemIds.map((id) => `reminder:${id}`)
 
-    const showInAppBanner = (
-      bannerChannel: Extract<DiffReadyNotificationChannel, 'map_banner' | 'center_banner'>,
-    ) => {
-      set({
-        diffReadyBanner: {
-          visible: true,
-          channel: bannerChannel,
-          title: merged.title,
-          body: merged.body,
-          destination: 'reminder',
-          runIds,
-        },
+    if (opts?.silent) {
+      useNotificationCenterStore.getState().pushNotification({
+        kind: 'reminder',
+        title: merged.title,
+        body: merged.body,
+        destination: 'reminder',
+        runIds,
+        silent: true,
       })
+      return
+    }
+
+    const pushCenter = (deliveredViaSystem: boolean) => {
+      useNotificationCenterStore.getState().pushNotification({
+        kind: 'reminder',
+        title: merged.title,
+        body: merged.body,
+        destination: 'reminder',
+        runIds,
+        deliveredViaSystem,
+      })
+      set({ diffReadyBanner: null })
     }
 
     if (channel === 'system') {
@@ -2136,17 +2658,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             destination: 'reminder',
             runIds,
           })
+          .then(() => pushCenter(true))
           .catch((error) => {
             console.error('[workbench] failed to show reminder system notification', error)
-            showInAppBanner('center_banner')
+            pushCenter(false)
           })
         return
       }
-      showInAppBanner('center_banner')
+      pushCenter(false)
       return
     }
 
-    showInAppBanner(channel)
+    pushCenter(false)
   },
 
   maybeNotifyAgentComplete,
@@ -2156,16 +2679,46 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({ resolvedTheme })
   },
 
-  pushToast: ({ type, message, autoDismiss = 4000 }) => {
+  pushToast: ({ type, message, autoDismiss = 5000, skipNotificationCenter = false, action }) => {
     const id = toastId()
-    set((s) => ({ toasts: [...s.toasts, { id, type, message }] }))
+    set((s) => ({ toasts: [...s.toasts, { id, type, message, ...(action ? { action } : {}) }] }))
+    // Keep toast ephemeral in the corner; durable copy goes straight to Notification Center.
+    if (
+      !skipNotificationCenter &&
+      (type === 'error' || type === 'warning' || type === 'info')
+    ) {
+      useNotificationCenterStore.getState().pushNotification({
+        kind: type === 'error' ? 'toast_error' : type === 'warning' ? 'toast_warning' : 'toast_info',
+        title: getStoreMessage(get().locale, 'notificationCenter.toastTitle'),
+        body: message,
+        destination: 'none',
+        archiveImmediately: true,
+      })
+    }
     if (autoDismiss > 0) {
-      setTimeout(() => get().dismissToast(id), autoDismiss)
+      armToastDismiss(id, autoDismiss, (targetId) => get().dismissToast(targetId))
     }
   },
 
-  dismissToast: (id) =>
-    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  pauseToastDismiss: (id) => {
+    toastHoverPausedIds.add(id)
+    const entry = toastDismissTimers.get(id)
+    if (!entry || entry.paused) return
+    pauseToastTimer(entry)
+  },
+
+  resumeToastDismiss: (id) => {
+    toastHoverPausedIds.delete(id)
+    if (toastSwipeHoldActive) return
+    const entry = toastDismissTimers.get(id)
+    if (!entry || !entry.paused) return
+    armToastDismiss(id, entry.remainingMs, (targetId) => get().dismissToast(targetId), entry.fullMs)
+  },
+
+  dismissToast: (id) => {
+    clearToastDismiss(id)
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  },
 
   setAgentFlowViewMode: (mode) => set({ agentFlowViewMode: mode }),
   setTreeViewMode: (mode) => set({ treeViewMode: mode }),
@@ -2214,10 +2767,161 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }))
     }
   },
-  setSelectedFlowStepId: (id) => set({ selectedFlowStepId: id }),
+  setSelectedFlowStepId: (id) =>
+    set({
+      selectedFlowStepId: id,
+      // Manual selection locks the inspector; clearing restores live follow.
+      flowInspectorFollowLive: id == null,
+    }),
   setSelectedActivityId: (id) => set({ selectedActivityId: id }),
+  setFlowInspectorFollowLive: (follow) => set({ flowInspectorFollowLive: follow }),
 
   setLiveGraphFocusTask: (taskId) => set({ liveGraphFocusTaskId: taskId }),
+
+  setLiveGraphFocusRun: (runId) => set({ liveGraphFocusRunId: runId }),
+
+  setLiveGraphHoverRun: (runId) => set({ liveGraphHoverRunId: runId }),
+
+  locateLiveGraphRun: (runId) =>
+    set((current) => ({
+      liveGraphLocateRequest: {
+        runId,
+        nonce: (current.liveGraphLocateRequest?.nonce ?? 0) + 1,
+      },
+    })),
+
+  setLiveGraphOption: (patch) =>
+    set((current) => ({
+      liveGraphShowOverlay: patch.showOverlay ?? current.liveGraphShowOverlay,
+      liveGraphShowExecutionEdges:
+        patch.showExecutionEdges ?? current.liveGraphShowExecutionEdges,
+      liveGraphShowReadEdges: patch.showReadEdges ?? current.liveGraphShowReadEdges,
+      liveGraphShowImpactEdges:
+        patch.showImpactEdges ?? current.liveGraphShowImpactEdges,
+      liveGraphFollowAgent: patch.followAgent ?? current.liveGraphFollowAgent,
+    })),
+
+  dismissLiveGraphRun: (rootRunId) =>
+    set((current) => {
+      const nextRegistry = { ...current.liveOverlaysByRootRunId }
+      delete nextRegistry[rootRunId]
+      const clearActive = current.executionOverlay?.runId === rootRunId
+      const nextPaused = { ...current.liveGraphPausedRunIds }
+      delete nextPaused[rootRunId]
+      const clearedRuns = new Set(
+        current.liveOverlaysByRootRunId[rootRunId]?.runIds ?? [rootRunId],
+      )
+      return {
+        liveOverlaysByRootRunId: nextRegistry,
+        ...(clearActive ? { executionOverlay: null } : {}),
+        ...(current.liveGraphFocusRunId && clearedRuns.has(current.liveGraphFocusRunId)
+          ? { liveGraphFocusRunId: null }
+          : {}),
+        ...(current.liveGraphPausedRunId && clearedRuns.has(current.liveGraphPausedRunId)
+          ? { liveGraphPausedRunId: null }
+          : {}),
+        liveGraphPausedRunIds: nextPaused,
+      }
+    }),
+
+  clearCompletedLiveGraphRuns: () =>
+    set((current) => {
+      const nextRegistry: Record<string, import('@contracts/index').ExecutionOverlay> = {}
+      for (const [rootId, overlay] of Object.entries(current.liveOverlaysByRootRunId)) {
+        const hasRunning = Object.values(overlay.activitiesById).some(
+          (a) => a.status === 'running',
+        )
+        if (hasRunning) nextRegistry[rootId] = overlay
+      }
+      const activeStillRunning =
+        current.executionOverlay &&
+        Object.values(current.executionOverlay.activitiesById).some(
+          (a) => a.status === 'running',
+        )
+      return {
+        liveOverlaysByRootRunId: nextRegistry,
+        ...(activeStillRunning ? {} : { executionOverlay: null }),
+        liveGraphFocusRunId: null,
+        liveGraphFocusTaskId: null,
+      }
+    }),
+
+  upsertLiveGraphOverlay: (overlay) =>
+    set((current) => {
+      const existing = current.liveOverlaysByRootRunId[overlay.runId]
+      if (existing && existing.updatedAt > overlay.updatedAt) {
+        return current
+      }
+      return {
+        liveOverlaysByRootRunId: {
+          ...current.liveOverlaysByRootRunId,
+          [overlay.runId]: overlay,
+        },
+      }
+    }),
+
+  applyBackgroundRunEventToLiveGraph: (rootRunId, event) =>
+    set((current) => {
+      // If this run is currently the active foreground run, handleRunEvent already owns it.
+      if (current.executionOverlay?.runId === rootRunId) return current
+      const fileIndex = current.graph?.fileIndex ?? []
+      const base =
+        current.liveOverlaysByRootRunId[rootRunId] ??
+        emptyExecutionOverlay(rootRunId, event.timestamp)
+      const next = applyAgentRunEventToOverlay(base, event, fileIndex)
+      if (next === base) return current
+      return {
+        liveOverlaysByRootRunId: {
+          ...current.liveOverlaysByRootRunId,
+          [rootRunId]: next,
+        },
+      }
+    }),
+
+  assignLiveGraphFileOwner: async (filePath, nodeId) => {
+    const { client, project, locale, pushToast } = get()
+    if (!project || !filePath || !nodeId) return
+    if (typeof client.assignFileOwner !== 'function') return
+    try {
+      await client.assignFileOwner(project.projectId, filePath, nodeId)
+      const [graph, tree] = await Promise.all([
+        client.getProjectGraph(project.projectId),
+        client.getSemanticTree(project.projectId),
+      ])
+      if (get().project?.projectId !== project.projectId) return
+      const fileIndex = graph.fileIndex ?? []
+      set((current) => ({
+        graph,
+        tree,
+        executionOverlay: current.executionOverlay
+          ? remapExecutionOverlay(current.executionOverlay, fileIndex)
+          : current.executionOverlay,
+        liveOverlaysByRootRunId: Object.fromEntries(
+          Object.entries(current.liveOverlaysByRootRunId).map(([rootId, ov]) => [
+            rootId,
+            remapExecutionOverlay(ov, fileIndex),
+          ]),
+        ),
+      }))
+      pushToast({
+        type: 'success',
+        message: getStoreMessage(locale, 'context.fileAssigned', {
+          file: filePath,
+          name: graph.nodes.find((node) => node.id === nodeId)?.name ?? nodeId,
+        }),
+        autoDismiss: 2500,
+      })
+    } catch (error) {
+      console.error('[workbench] assignLiveGraphFileOwner failed', error)
+      pushToast({
+        type: 'error',
+        message: errorMessage(error, 'Failed to assign file to node'),
+      })
+    }
+  },
+
+  triggerLiveGraphSync: () =>
+    set((current) => ({ liveGraphSyncNonce: current.liveGraphSyncNonce + 1 })),
 
   addGraphContextFromNode: (nodeId) => {
     const { graph, composerDraft, setComposerDraft, pushToast, locale } = get()
@@ -2278,30 +2982,55 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     })
   },
 
-  pauseAgentFromGraph: async () => {
-    const { client, activeRunId, flowStatus, pushToast, locale, executionOverlay, graph } = get()
-    if (!activeRunId || flowStatus !== 'running') return
-    const runId = activeRunId
-    disposeActiveRunSubscriptions(get, set)
+  pauseAgentFromGraph: async (targetRunId) => {
+    const {
+      client,
+      activeRunId,
+      flowStatus,
+      pushToast,
+      locale,
+      executionOverlay,
+      liveOverlaysByRootRunId,
+      liveGraphPausedRunIds,
+      graph,
+    } = get()
+    const runId = targetRunId ?? (flowStatus === 'running' ? activeRunId : null)
+    if (!runId) return
+    const isActiveRoot = runId === activeRunId
+    if (isActiveRoot) {
+      disposeActiveRunSubscriptions(get, set)
+    }
+    const interruptEvent = {
+      eventId: `local_pause_${runId}_${Date.now()}`,
+      runId,
+      timestamp: new Date().toISOString(),
+      type: 'run_interrupted' as const,
+    }
+    const fileIndex = graph?.fileIndex ?? []
     const settledOverlay =
-      executionOverlay?.runId === runId
-        ? applyAgentRunEventToOverlay(
-            executionOverlay,
-            {
-              eventId: `local_pause_${runId}_${Date.now()}`,
-              runId,
-              timestamp: new Date().toISOString(),
-              type: 'run_interrupted',
-            },
-            graph?.fileIndex ?? [],
-          )
+      executionOverlay && executionOverlay.runIds.includes(runId)
+        ? applyAgentRunEventToOverlay(executionOverlay, interruptEvent, fileIndex)
         : executionOverlay
+    const nextRegistry = { ...liveOverlaysByRootRunId }
+    for (const [rootId, ov] of Object.entries(nextRegistry)) {
+      if (ov.runIds.includes(runId)) {
+        nextRegistry[rootId] = applyAgentRunEventToOverlay(ov, interruptEvent, fileIndex)
+      }
+    }
+    if (settledOverlay) nextRegistry[settledOverlay.runId] = settledOverlay
     set({
-      flowStatus: 'idle',
-      refineLoading: false,
-      activeRunId: null,
-      liveGraphPausedRunId: runId,
+      ...(isActiveRoot
+        ? {
+            flowStatus: 'interrupted',
+            refineLoading: false,
+            activeRunId: null,
+            liveGraphPausedRunId: runId,
+            flowSteps: settleOpenFlowSteps(get().flowSteps),
+          }
+        : {}),
+      liveGraphPausedRunIds: { ...liveGraphPausedRunIds, [runId]: true },
       executionOverlay: settledOverlay,
+      liveOverlaysByRootRunId: nextRegistry,
     })
     if (client && typeof client.pauseAgentRun === 'function') {
       try {
@@ -2323,22 +3052,34 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     scheduleChatSessionPersist()
   },
 
-  resumeAgentFromGraph: async () => {
-    const { client, liveGraphPausedRunId, project, pushToast, locale } = get()
-    const runId = liveGraphPausedRunId
+  resumeAgentFromGraph: async (targetRunId) => {
+    const {
+      client,
+      liveGraphPausedRunId,
+      liveGraphPausedRunIds,
+      project,
+      pushToast,
+      locale,
+    } = get()
+    const runId = targetRunId ?? liveGraphPausedRunId
     if (!client || !runId || !project) return
     if (typeof client.continueAgentRun !== 'function') return
     disposeActiveRunSubscriptions(get, set)
     try {
       const run = await client.continueAgentRun(runId)
       useChatSessionStore.getState().presentAgentFlow()
+      const nextPaused = { ...liveGraphPausedRunIds }
+      delete nextPaused[runId]
       set({
         activeRunId: run.runId,
         decisionRootRunId: run.rootRunId ?? run.runId,
         runDecisions: [],
+        liveGraphPausedRunId: runId === liveGraphPausedRunId ? null : liveGraphPausedRunId,
+        liveGraphPausedRunIds: nextPaused,
         focusedDecisionId: null,
         decisionResolvingIds: [],
-        liveGraphPausedRunId: null,
+        restoredPendingDecisionIds: [],
+        delegateLiveWaitSnapshot: null,
         flowStatus: 'running',
         agentFlowSubject: 'run',
         refineLoading: false,
@@ -2350,8 +3091,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         ) {
           return
         }
+        if (isStreamingDeltaEvent(event)) {
+          set((current) => ({
+            messages: applyStreamingDeltaToMessages(current.messages, event),
+          }))
+          return
+        }
         handleRunEvent(event, set, get)
         scheduleChatSessionPersist()
+        if (
+          event.type === 'run_completed' ||
+          event.type === 'run_cancelled' ||
+          event.type === 'run_interrupted'
+        ) {
+          queueMicrotask(() => get().flushQueuedPromptIfIdle())
+        }
       })
       set({ runDisposable: disposable })
       pushToast({
@@ -2370,21 +3124,107 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   approveFromGraph: async () => {
-    await get().approveAndRunCurrentVerification()
+    const {
+      client,
+      project,
+      verificationCommandApproval,
+      executionOverlay,
+      liveOverlaysByRootRunId,
+      pushToast,
+      locale,
+    } = get()
+    if (verificationCommandApproval?.status === 'approval_required') {
+      await get().approveAndRunCurrentVerification()
+      return
+    }
+    if (executionOverlay) {
+      const pending = Object.values(executionOverlay.activitiesById).filter(
+        (a) => a.kind === 'needs_approval' && a.status === 'running',
+      )
+      if (project && typeof client?.resolveToolPolicyApproval === 'function') {
+        for (const item of pending) {
+          try {
+            await client.resolveToolPolicyApproval(project.projectId, {
+              runId: item.runId,
+              tool: item.label,
+              decision: 'allow',
+            })
+          } catch (error) {
+            console.error('[workbench] resolveToolPolicyApproval failed', error)
+          }
+        }
+      }
+      const settled = settlePendingToolPolicyApprovals(executionOverlay, 'complete')
+      set({
+        executionOverlay: settled,
+        liveOverlaysByRootRunId: {
+          ...liveOverlaysByRootRunId,
+          [settled.runId]: settled,
+        },
+      })
+      pushToast({
+        type: 'info',
+        message: getStoreMessage(locale, 'map.liveGraph.approvalAccepted'),
+        autoDismiss: 2500,
+      })
+    }
   },
 
   rejectFromGraph: () => {
-    const { verificationCommandApproval, pushToast, locale } = get()
-    if (verificationCommandApproval?.status !== 'approval_required') return
-    set({ verificationCommandApproval: null, verificationLoading: false })
-    pushToast({
-      type: 'info',
-      message: getStoreMessage(locale, 'map.liveGraph.approvalRejected'),
-      autoDismiss: 2500,
-    })
+    const {
+      client,
+      project,
+      verificationCommandApproval,
+      executionOverlay,
+      liveOverlaysByRootRunId,
+      pushToast,
+      locale,
+    } = get()
+    if (verificationCommandApproval?.status === 'approval_required') {
+      set({ verificationCommandApproval: null, verificationLoading: false })
+      pushToast({
+        type: 'info',
+        message: getStoreMessage(locale, 'map.liveGraph.approvalRejected'),
+        autoDismiss: 2500,
+      })
+      return
+    }
+    if (executionOverlay) {
+      const pending = Object.values(executionOverlay.activitiesById).filter(
+        (a) => a.kind === 'needs_approval' && a.status === 'running',
+      )
+      if (project && typeof client?.resolveToolPolicyApproval === 'function') {
+        for (const item of pending) {
+          void client
+            .resolveToolPolicyApproval(project.projectId, {
+              runId: item.runId,
+              tool: item.label,
+              decision: 'deny',
+            })
+            .catch((error) => {
+              console.error('[workbench] resolveToolPolicyApproval failed', error)
+            })
+        }
+      }
+      const settled = settlePendingToolPolicyApprovals(executionOverlay, 'error')
+      set({
+        executionOverlay: settled,
+        liveOverlaysByRootRunId: {
+          ...liveOverlaysByRootRunId,
+          [settled.runId]: settled,
+        },
+      })
+      pushToast({
+        type: 'info',
+        message: getStoreMessage(locale, 'map.liveGraph.approvalRejected'),
+        autoDismiss: 2500,
+      })
+    }
   },
 
   setLeftPanelOpen: (open) => {
+    // Manual toggle while a floating overlay is open updates the restore snapshot.
+    noteLeftPanelChangeDuringOverlay(open)
     set({ leftPanelOpen: open })
     if (open) get().reclampPanelLayout()
   },
@@ -2396,31 +3236,32 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   triggerFlash: () => set((s) => ({ flashKey: s.flashKey + 1 })),
 
   injectFlowCorrection: async (stepId, message) => {
-    const { flowSteps, pushToast, locale } = get()
-    const step = flowSteps.find((s) => s.id === stepId)
-    if (!step) return
-
-    const correction = createFlowCorrection(stepId, message.trim())
-    set((s) => ({
-      flowCorrections: [...s.flowCorrections, correction],
-      flowSteps: s.flowSteps.map((item) =>
-        item.id === stepId ? { ...item, status: 'warning' as const } : item,
-      ),
-      selectedFlowStepId: null,
-      selectedActivityId: null,
-    }))
-    pushToast({
-      type: 'info',
-      message: `${getStoreMessage(locale, 'agentFlow.correction')}: ${message}`,
+    await recordFlowStepNoteFromStores(stepId, message, get, (correction) => {
+      set((s) => ({
+        flowCorrections: [...s.flowCorrections, correction],
+        flowSteps: s.flowSteps.map((item) =>
+          item.id === correction.stepId ? { ...item, status: 'warning' as const } : item,
+        ),
+        selectedFlowStepId: null,
+        selectedActivityId: null,
+        flowInspectorFollowLive: true,
+      }))
     })
   },
 
   openSampleWorkspace: async () => {
     const { client, locale } = get()
     disposeActiveRunSubscriptions(get, set)
+    // Cancel restores from the previous project's session before the new one hydrates.
+    invalidatePendingRunRestores()
     set({
       phase: 'loading',
       error: null,
+      liveOverlaysByRootRunId: {},
+      liveGraphFocusRunId: null,
+      liveGraphFocusTaskId: null,
+      liveGraphPausedRunId: null,
+      liveGraphPausedRunIds: {},
       loadingMessage: getStoreMessage(locale, 'welcome.opening'),
     })
     try {
@@ -2441,9 +3282,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const trimmed = path.trim()
     if (!trimmed) return
     disposeActiveRunSubscriptions(get, set)
+    // Cancel restores from the previous project's session before the new one hydrates.
+    invalidatePendingRunRestores()
     set({
       phase: 'loading',
       error: null,
+      liveOverlaysByRootRunId: {},
+      liveGraphFocusRunId: null,
+      liveGraphFocusTaskId: null,
+      liveGraphPausedRunId: null,
+      liveGraphPausedRunIds: {},
       loadingMessage: getStoreMessage(locale, 'welcome.opening'),
     })
     try {
@@ -2465,6 +3313,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const mode = options?.mode ?? 'regenerate'
     set({ structureRescanLoading: true })
     attachStructureScanSubscription(project.projectId, client, locale, get, set)
+    // The rewrite is written in the project's interface language: make sure it is the current one.
+    if (mode === 'translate' || mode === 'connections') await syncInterfaceLanguage(get)
     const loadingKey =
       mode === 'refine' || mode === 'acceptRefine'
         ? 'map.refiningStructure'
@@ -2472,7 +3322,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           ? 'map.deepeningStructure'
           : mode === 'prepareRefine'
             ? 'map.refiningStructure'
-            : 'map.regeneratingStructure'
+            : mode === 'translate'
+              ? 'map.translatingStructure'
+              : mode === 'connections'
+                ? 'map.rewritingConnections'
+                : 'map.regeneratingStructure'
     pushToast({
       type: 'info',
       message: getStoreMessage(locale, loadingKey),
@@ -2498,6 +3352,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         executionOverlay: current.executionOverlay
           ? remapExecutionOverlay(current.executionOverlay, graph.fileIndex ?? [])
           : current.executionOverlay,
+        liveOverlaysByRootRunId: Object.fromEntries(
+          Object.entries(current.liveOverlaysByRootRunId).map(([rootId, ov]) => [
+            rootId,
+            remapExecutionOverlay(ov, graph.fileIndex ?? []),
+          ]),
+        ),
       }))
       // Progress stream already toasts success on scan_completed; avoid duplicate
       // when the stream delivered first. Still toast if progress UI was idle.
@@ -2581,18 +3441,28 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setCenterTab: (tab) => {
-    if (tab === 'browser' && !isDesktopApp()) {
-      set({ centerTab: 'function-map' })
-      return
-    }
     const state = get()
     const onDiffView = tab === 'code' && state.codeSubTab === 'diff'
+    if (onDiffView) {
+      useNotificationCenterStore.getState().archiveActiveByDestination('diff')
+    }
+    const chat = useChatSessionStore.getState()
+    const chrome = chromePatchForCenterTab(
+      tab,
+      () => chat.setCanvasOverlay('none'),
+      () => chat.canvasOverlay !== 'none',
+    )
     set({
       centerTab: tab,
       ...(onDiffView ? { diffReadyBanner: null } : {}),
-      // Browser owns a vertical tab/docs rail — open left sidebar when entering.
-      ...(tab === 'browser' ? { leftPanelOpen: true } : {}),
+      // Map / Code force-open the left rail. Other center tabs preserve it.
+      ...chrome,
     })
+    const overlay = useChatSessionStore.getState().canvasOverlay
+    useChatSessionStore.setState(graphTabVisibility(tab, overlay))
+    if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+      get().reclampPanelLayout()
+    }
   },
   setMapLayer: (layer) => {
     set({
@@ -2732,6 +3602,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
   setCodeSubTab: (tab) => {
     const state = get()
+    if (state.centerTab === 'code' && tab === 'diff') {
+      useNotificationCenterStore.getState().archiveActiveByDestination('diff')
+    }
     set({
       codeSubTab: tab,
       ...(state.centerTab === 'code' && tab === 'diff' ? { diffReadyBanner: null } : {}),
@@ -2746,29 +3619,136 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({ composerDraft: draft })
     scheduleChatSessionPersist()
   },
+  removeQueuedPrompt: (id) => {
+    set((state) => ({
+      queuedPrompts: removeQueuedPromptItem(state.queuedPrompts, id),
+    }))
+  },
+  clearQueuedPrompts: () => {
+    set({ queuedPrompts: [] })
+  },
+  flushQueuedPromptIfIdle: () => {
+    const state = get()
+    if (isAgentTurnBusy(state)) return
+    const dequeued = dequeuePrompt(state.queuedPrompts)
+    if (!dequeued) return
+    set({ queuedPrompts: dequeued.rest })
+    void get().sendPrompt(draftFromQueuedItem(dequeued.next))
+  },
   setComposerHub: (hub) => {
-    set({ composerHub: hub })
+    set((state) => ({
+      composerHub: hub,
+      ...(state.project?.projectId &&
+      hub.assetPackIds !== state.composerHub.assetPackIds
+        ? { composerHubRepoPackInitializedProjectId: state.project.projectId }
+        : {}),
+    }))
+  },
+  ensureDefaultRepoAssetPack: (projectId) => {
+    set((state) => {
+      if (state.composerHubRepoPackInitializedProjectId === projectId) {
+        return state
+      }
+      const existing = state.composerHub.assetPackIds ?? []
+      return {
+        composerHubRepoPackInitializedProjectId: projectId,
+        ...(existing.length === 0
+          ? {
+              composerHub: {
+                ...state.composerHub,
+                assetPackIds: [REPO_ASSET_PACK_ID],
+              },
+            }
+          : {}),
+      }
+    })
   },
   setAskSubMode: (mode) => {
     set({
       askSubMode: mode,
-      ...(mode === 'first_principles' ? { firstPrinciplesSuggestDismissed: true } : {}),
+      ...(mode === 'first_principles'
+        ? { chatMode: 'deeptalk' as ChatMode, firstPrinciplesSuggestDismissed: true }
+        : {}),
     })
     scheduleChatSessionPersist()
+  },
+  setComposerPin: (pin) => {
+    set({ composerPin: pin })
+    scheduleChatSessionPersist()
+  },
+  dismissRoutingConfirm: () => {
+    set({ pendingRoutingConfirm: null })
+  },
+  resolveRoutingConfirm: async (choice) => {
+    const pending = get().pendingRoutingConfirm
+    if (!pending) return
+    const pin =
+      choice === 'answer' ? 'answer' : choice === 'plan' ? 'plan' : 'build'
+    const draft = {
+      ...pending.draft,
+      text: pending.prompt,
+    }
+    set({
+      pendingRoutingConfirm: null,
+      composerPin: pin as import('@contracts/index').ComposerPin,
+    })
+    await get().sendPrompt(draft)
+    set({ composerPin: 'auto' })
   },
   dismissFirstPrinciplesSuggest: () => {
     set({ firstPrinciplesSuggestDismissed: true })
   },
-  beginFirstPrinciplesFromVision: async (vision) => {
+  maybeSuggestFirstPrinciplesAfterAskSend: (prompt: string) => {
+    const { chatMode, firstPrinciplesSuggestDismissed, locale } = get()
+    // Soft-suggest DeepTalk from Agent (or legacy ask) — never from deeptalk itself
+    if (
+      chatMode === 'deeptalk' ||
+      chatMode === 'debug' ||
+      firstPrinciplesSuggestDismissed
+    ) {
+      return
+    }
+    if (!looksLikeVisionPrompt(prompt)) return
+    useNotificationCenterStore.getState().pushNotification({
+      kind: 'first_principles_suggest',
+      title: getStoreMessage(locale, 'firstPrinciples.suggestNotificationTitle'),
+      body: getStoreMessage(locale, 'firstPrinciples.suggestChip'),
+      destination: 'none',
+      ephemeral: true,
+      visionText: prompt.trim(),
+      autoDismissMs: FIRST_PRINCIPLES_SUGGEST_AUTO_DISMISS_MS,
+    })
+  },
+  beginFirstPrinciplesFromVision: async (vision, options) => {
     const { project, client, locale } = get()
+    const origin = options?.origin
     if (!project || !client || !vision.trim()) return
-    set({
-      chatMode: 'ask',
+    for (const item of useNotificationCenterStore.getState().items) {
+      if (item.status === 'active' && item.kind === 'first_principles_suggest') {
+        useNotificationCenterStore.getState().removeNotification(item.id)
+      }
+    }
+    // The user's own message is built up front. For sourced starts (an idea dragged in
+    // from the Reminder Graph) it shows immediately, so the drop never leaves an empty
+    // gap while the first DeepTalk turn is generated.
+    const userMsg = {
+      id: msgId(),
+      role: 'user' as const,
+      content: vision.trim(),
+      timestamp: new Date().toISOString(),
+      chatMode: 'deeptalk' as const,
+      ...(options?.source ? { source: options.source } : {}),
+    }
+    const showUserNow = Boolean(options?.source)
+    set((current) => ({
+      chatMode: 'deeptalk',
       askSubMode: 'first_principles',
       firstPrinciplesBusy: true,
       firstPrinciplesSuggestDismissed: true,
+      settledDeepTalk: null,
       rightPanelTab: 'chat',
-    })
+      ...(showUserNow ? { messages: [...current.messages, userMsg] } : {}),
+    }))
     try {
       const chatSessionId = activeChatSessionId()
       let session = typeof client.startFirstPrinciplesSession === 'function'
@@ -2776,26 +3756,23 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             projectId: project.projectId,
             vision: vision.trim(),
             ...(chatSessionId ? { chatSessionId } : {}),
+            ...(origin ? { origin } : {}),
           })
         : startFirstPrinciplesSession({
             projectId: project.projectId,
             vision: vision.trim(),
             chatSessionId,
+            ...(origin ? { origin } : {}),
           })
       session = await persistFirstPrinciplesSession(client, project.projectId, session)
-      const userMsg = {
-        id: msgId(),
-        role: 'user' as const,
-        content: vision.trim(),
-        timestamp: new Date().toISOString(),
-        chatMode: 'ask' as const,
-      }
       const assistantMsg = assistantReflectMessage(session, locale)
       set((current) => ({
         pendingFirstPrinciples: session,
         firstPrinciplesBusy: false,
         composerDraft: emptyComposerDraft(),
-        messages: [...current.messages, userMsg, assistantMsg],
+        messages: showUserNow
+          ? [...current.messages, assistantMsg]
+          : [...current.messages, userMsg, assistantMsg],
       }))
     } catch (error) {
       set({
@@ -2834,6 +3811,33 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       set({
         firstPrinciplesBusy: false,
         error: errorMessage(error, 'First Principles answer failed'),
+      })
+    }
+  },
+  answerFirstPrinciplesScopeRound: async (answers) => {
+    const { pendingFirstPrinciples, client, project, locale } = get()
+    if (!pendingFirstPrinciples || !project || !client) return
+    set({ firstPrinciplesBusy: true })
+    try {
+      let session =
+        typeof client.answerFirstPrinciplesTurn === 'function'
+          ? await client.answerFirstPrinciplesTurn({
+              projectId: project.projectId,
+              sessionId: pendingFirstPrinciples.id,
+              roundAnswers: answers,
+            })
+          : applyFirstPrinciplesScopeRound(pendingFirstPrinciples, answers)
+      session = await persistFirstPrinciplesSession(client, project.projectId, session)
+      const assistantMsg = assistantReflectMessage(session, locale)
+      set((current) => ({
+        pendingFirstPrinciples: session,
+        firstPrinciplesBusy: false,
+        messages: [...current.messages, assistantMsg],
+      }))
+    } catch (error) {
+      set({
+        firstPrinciplesBusy: false,
+        error: errorMessage(error, 'First Principles scope answer failed'),
       })
     }
   },
@@ -2881,6 +3885,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         pendingFirstPrinciples: session,
         firstPrinciplesBusy: false,
       })
+      // Inbox idea: advance its memo (go → specced, park/kill → back to raw).
+      if (session.origin?.kind === 'reminder_memo') {
+        void import('./reminderMemoIdea').then((m) => m.syncMemoOnThesisConfirmed(session))
+      }
       pushToast({
         type: 'success',
         message: getStoreMessage(locale, 'firstPrinciples.concluded', {
@@ -2944,18 +3952,30 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     }
   },
   handoffFirstPrinciples: async (target) => {
-    const { pendingFirstPrinciples, setAskSubMode, setChatMode, setChatInput } = get()
+    const { pendingFirstPrinciples, setAskSubMode, setChatMode, setChatInput, setComposerPin } =
+      get()
     if (!pendingFirstPrinciples) return
     set({ firstPrinciplesBusy: true })
     try {
-      await runFirstPrinciplesHandoff({
+      const payload = await runFirstPrinciplesHandoff({
         session: pendingFirstPrinciples,
         target,
         setAskSubMode,
         setChatMode,
         setChatInput,
+        setComposerPin,
       })
-      set({ firstPrinciplesBusy: false })
+      if (pendingFirstPrinciples.origin?.kind === 'reminder_memo') {
+        void import('./reminderMemoIdea').then((m) =>
+          m.syncMemoOnHandoff(pendingFirstPrinciples, target),
+        )
+      }
+      set({
+        firstPrinciplesBusy: false,
+        ...(target === 'plan' || target === 'agent'
+          ? { settledDeepTalk: settledDeepTalkFromPayload(payload) }
+          : {}),
+      })
     } catch (error) {
       set({
         firstPrinciplesBusy: false,
@@ -2965,29 +3985,48 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
   setChatMode: async (mode, options) => {
     const state = get()
-    if (state.chatMode === mode) return
+    const { normalizeChatSessionMode } = await import('@contracts/index')
+    const canonical =
+      mode === 'ask' || mode === 'plan' || mode === 'anchored'
+        ? mode
+        : normalizeChatSessionMode(mode)
+    // Legacy ask/plan still accepted for hydrate callers; UI passes canonical.
+    const nextMode = (canonical === 'change' || canonical === 'deeptalk' || canonical === 'debug'
+      ? canonical
+      : mode) as ChatMode
+    if (state.chatMode === nextMode) return
 
     const isolate = options?.isolate ?? state.chatModeSwitch === 'new_session'
     if (!isolate || !state.project) {
-      set({ chatMode: mode })
+      set({
+        chatMode: nextMode,
+        ...(nextMode === 'deeptalk'
+          ? { askSubMode: 'first_principles' as AskSubMode }
+          : nextMode === 'change' && state.askSubMode === 'first_principles'
+            ? { askSubMode: 'chat' as AskSubMode }
+            : {}),
+        pendingRoutingConfirm: null,
+      })
       scheduleChatSessionPersist()
       return
     }
 
     const modeTitleKey =
-      mode === 'ask'
-        ? 'chat.askMode'
-        : mode === 'plan'
-          ? 'chat.planMode'
-          : mode === 'debug'
-            ? 'chat.debugMode'
-            : mode === 'anchored'
-              ? 'chat.anchoredMode'
-              : 'chat.changeMode'
+      nextMode === 'deeptalk'
+        ? 'chat.deeptalkMode'
+        : nextMode === 'debug'
+          ? 'chat.debugMode'
+          : nextMode === 'ask'
+            ? 'chat.askMode'
+            : nextMode === 'plan'
+              ? 'chat.planMode'
+              : nextMode === 'anchored'
+                ? 'chat.anchoredMode'
+                : 'chat.changeMode'
 
     await useChatSessionStore.getState().createSession({
       seedWelcome: false,
-      chatMode: mode,
+      chatMode: nextMode,
       draftInput: state.composerDraft.text,
       activate: true,
       title: getStoreMessage(state.locale, modeTitleKey),
@@ -3015,6 +4054,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const askScope = askWasRunning ? latestAskTrace.scope : null
     const planWasRunning = refineLoading && latestPlanTrace?.status === 'running'
     const planScope = planWasRunning ? latestPlanTrace.scope : null
+    const hadActiveAgentRun = Boolean(runId) || flowStatus === 'running'
     disposeActiveRunSubscriptions(get, set)
     const settledOverlay =
       runId && executionOverlay?.runId === runId
@@ -3029,11 +4069,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             graph?.fileIndex ?? [],
           )
         : executionOverlay
+    // Optimistic settle: stream is closed so step_completed / run_cancelled will
+    // not arrive. Keep UI from pulsing "working" after Stop (Pool + Timeline).
     set({
-      flowStatus: 'idle',
+      flowStatus: hadActiveAgentRun ? 'cancelled' : 'idle',
       refineLoading: false,
       activeRunId: null,
+      flowSteps: settleOpenFlowSteps(get().flowSteps),
       executionOverlay: settledOverlay,
+      ...(settledOverlay
+        ? {
+            liveOverlaysByRootRunId: {
+              ...get().liveOverlaysByRootRunId,
+              [settledOverlay.runId]: settledOverlay,
+            },
+          }
+        : {}),
       ...(askWasRunning && askScope
         ? { latestAskTrace: { status: 'cancelled' as const, scope: askScope } }
         : {}),
@@ -3089,6 +4140,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }))
     }
     scheduleChatSessionPersist()
+    queueMicrotask(() => get().flushQueuedPromptIfIdle())
   },
 
   dismissError: () => set({ error: null }),
@@ -3268,6 +4320,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const needsContext = needsFileContextLoading(context, filePath)
     const fetchContentFromDisk = shouldFetchFileContentFromDisk(editorSavedBuffers, filePath)
 
+    const chat = useChatSessionStore.getState()
+    const chrome = chromePatchForCenterTab(
+      'code',
+      () => chat.setCanvasOverlay('none'),
+      () => chat.canvasOverlay !== 'none',
+    )
     set((s) => ({
       globalAgentActive: false,
       selectedFilePath: filePath,
@@ -3289,7 +4347,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           : s.editorSavedBuffers,
       ...openFileInEditorLayout(s, filePath),
       flashKey: s.flashKey + 1,
+      ...chrome,
     }))
+    if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+      get().reclampPanelLayout()
+    }
 
     openLspDocumentIfReady(filePath, bufferContent)
 
@@ -3385,13 +4447,25 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       contextLoading: false,
     }),
 
-  sendPrompt: async (input) => {
+  sendPrompt: async (input, options) => {
     const state = get()
     const draft = typeof input === 'string' ? emptyComposerDraft(input) : input
     const rawPrompt = draft.text
+    const revealChat = options?.revealChat !== false
+    const preservedChatDraft = options?.preserveComposerDraft
+      ? state.composerDraft
+      : null
     if (state.createAgentComposerActive && rawPrompt.trim()) {
       set({ composerDraft: emptyComposerDraft() })
       await get().submitCreateAgentPrompt(rawPrompt.trim(), 'chat')
+      return
+    }
+    // Mid-run steer: queue follow-ups instead of silently dropping Enter.
+    if (rawPrompt.trim() && isAgentTurnBusy(state) && !options?.preserveComposerDraft) {
+      set((current) => ({
+        queuedPrompts: enqueuePrompt(current.queuedPrompts, draft),
+        composerDraft: emptyComposerDraft(),
+      }))
       return
     }
     const composerFields = buildPromptComposerFields(draft)
@@ -3429,7 +4503,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       ...(effectiveSkillId ? { invokedSkillId: effectiveSkillId } : {}),
     })
 
-    const clearedDraft = emptyComposerDraft()
+    const clearedDraft = preservedChatDraft ?? emptyComposerDraft()
 
     // Wireframe Pack / Diagram Graph / Function Map routing (before mode-specific agent paths).
     {
@@ -3498,12 +4572,30 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         try {
           const diagramStore = useDiagramGraphStore.getState()
           diagramStore.enterWireframeMode()
-          diagramStore.setComposerDraft(visiblePrompt)
           diagramStore.setTypeHint('ui-wireframe')
-          await diagramStore.generate('chat')
+          diagramStore.clearPendingSummary()
+          await diagramStore.generate('chat', {
+            prompt: visiblePrompt,
+            preserveComposerDraft: true,
+          })
           const after = useDiagramGraphStore.getState()
-          const wireframeError = (await import('./wireframePackStore')).useWireframePackStore
-            .getState().error
+          const wireframe = (await import('./wireframePackStore')).useWireframePackStore.getState()
+          const locale = get().locale
+          const clarifyQuestion =
+            wireframe.lastGenerateResult?.kind === 'clarify'
+              ? wireframe.lastGenerateResult.clarifyQuestion ?? wireframe.error
+              : null
+          const content = clarifyQuestion
+            ? getStoreMessage(locale, 'chat.wireframePack.summaryNoticeClarify', {
+                question: clarifyQuestion,
+              })
+            : wireframe.pendingPackUpdate
+              ? getStoreMessage(locale, 'chat.wireframePack.summaryNoticeUpdatePending')
+              : after.pendingSummary
+                ? getStoreMessage(locale, 'chat.wireframePack.summaryNotice')
+                : wireframe.error ??
+                  after.error ??
+                  getStoreMessage(locale, 'chat.wireframePack.generating')
           set((current) => ({
             refineLoading: false,
             messages: [
@@ -3511,11 +4603,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               {
                 id: msgId(),
                 role: 'assistant' as const,
-                content: after.pendingSummary
-                  ? getStoreMessage(get().locale, 'chat.wireframePack.summaryNotice')
-                  : wireframeError ??
-                    after.error ??
-                    getStoreMessage(get().locale, 'chat.wireframePack.generating'),
+                content,
                 format: 'plain' as const,
                 timestamp: new Date().toISOString(),
               },
@@ -3564,10 +4652,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           await diagramStore.ensureSkill()
           await diagramStore.loadForWorkspace()
           if (!diagramStore.styleChosen) {
-            await diagramStore.chooseStyle('project-os-tech')
+            await diagramStore.ensureUnifiedStyle()
           }
-          diagramStore.setComposerDraft(visiblePrompt)
-          const artifact = await diagramStore.generate('chat')
+          const artifact = await diagramStore.generate('chat', {
+            prompt: visiblePrompt,
+            preserveComposerDraft: true,
+          })
+          // Unified chat entry: the diagram hangs off its own reply as a DiagramRef (persisted,
+          // shown in Agent Flow) instead of the singleton bottom-of-chat summary card.
+          const { readyDiagramRef } = await import('./agentDiagramRunner')
           set((current) => ({
             refineLoading: false,
             messages: [
@@ -3576,14 +4669,33 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                 id: msgId(),
                 role: 'assistant' as const,
                 content: artifact
-                  ? getStoreMessage(get().locale, 'chat.diagramGraph.summaryNotice')
-                  : diagramStore.error ??
+                  ? getStoreMessage(
+                      get().locale,
+                      artifact.isFallbackMock
+                        ? 'chat.diagramGraph.summaryNoticeFallback'
+                        : 'chat.diagramGraph.summaryNotice',
+                    )
+                  : useDiagramGraphStore.getState().error ??
                     getStoreMessage(get().locale, 'chat.diagramGraph.generating'),
                 format: 'plain' as const,
                 timestamp: new Date().toISOString(),
+                ...(artifact
+                  ? {
+                      diagramRefs: [
+                        readyDiagramRef({
+                          diagramId: artifact.id,
+                          title: artifact.title,
+                          visualType: artifact.visualType,
+                          prompt: artifact.prompt,
+                        }),
+                      ],
+                    }
+                  : {}),
               },
             ],
           }))
+          if (artifact) useDiagramGraphStore.getState().clearPendingSummary()
+          scheduleChatSessionPersist()
         } catch (error) {
           set({
             refineLoading: false,
@@ -3594,83 +4706,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       }
     }
 
-    if (chatMode === 'anchored') {
-      const anchor =
-        get().chatAnchor ??
-        (selectedNodeId ? { kind: 'node' as const, id: selectedNodeId } : null)
-      if (!anchor || anchor.kind !== 'node') {
-        pushToast({
-          type: 'warning',
-          message: getStoreMessage(get().locale, 'chat.anchoredPlaceholder'),
-          autoDismiss: 3000,
-        })
-        return
-      }
-      const askScope: AgentConversationScope = { kind: 'node', nodeId: anchor.id }
-      const userMsg = buildUserMessage()
-      set((current) => ({
-        messages: [...current.messages, userMsg],
-        composerDraft: clearedDraft,
-        refineLoading: true,
-        rightPanelTab: 'chat',
-        latestAskTrace: { status: 'running', scope: askScope },
-      }))
-      try {
-        const answer = await client.askAgent({
-          projectId: project.projectId,
-          scope: askScope,
-          question: agentPrompt,
-          language: { mode: 'auto' },
-          ...chatSessionRequestFields(),
-          ...composerFieldsWithMode,
-        })
-        if (get().latestAskTrace?.status === 'cancelled') {
-          set({ refineLoading: false })
-          return
-        }
-        set((current) => ({
-          refineLoading: false,
-          lastAnchoredAnswer: { answer: answer.answer, recorded: false },
-          latestAskTrace: {
-            status: 'complete',
-            scope: answer.scope,
-            result: answer,
-          },
-          latestContextAssembly: answer.contextAssembly ?? null,
-          messages: [
-            ...current.messages,
-            {
-              id: answer.id,
-              role: 'assistant' as const,
-              content: answer.answer,
-              format: 'markdown' as const,
-              timestamp: answer.createdAt,
-            },
-          ],
-        }))
-        notifyMemoryWrite(pushToast, get().locale, answer.memoryWrite)
-      } catch (error) {
-        if (isOperationCancelled(error) || get().latestAskTrace?.status === 'cancelled') {
-          set({
-            refineLoading: false,
-            latestAskTrace: { status: 'cancelled', scope: askScope },
-          })
-          return
-        }
-        set({
-          refineLoading: false,
-          latestAskTrace: {
-            status: 'error',
-            scope: askScope,
-            message: errorMessage(error, 'Anchored ask failed'),
-          },
-          error: errorMessage(error, 'Anchored ask failed'),
-        })
-      }
-      return
-    }
-
-    if (chatMode === 'ask' && get().askSubMode === 'first_principles') {
+    // Consolidation: DeepTalk stance (ex-Ask·First Principles)
+    if (
+      chatMode === 'deeptalk' ||
+      (chatMode === 'ask' && get().askSubMode === 'first_principles')
+    ) {
       const pending = get().pendingFirstPrinciples
       if (!pending || pending.status === 'concluded' || pending.status === 'abandoned') {
         await get().beginFirstPrinciplesFromVision(visiblePrompt)
@@ -3680,6 +4720,19 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         pushToast({
           type: 'info',
           message: getStoreMessage(get().locale, 'firstPrinciples.thesis.intro'),
+          autoDismiss: 2800,
+        })
+        return
+      }
+      if (pending.status === 'scope_active' || pending.status === 'conflict') {
+        pushToast({
+          type: 'info',
+          message: getStoreMessage(
+            get().locale,
+            pending.status === 'scope_active'
+              ? 'firstPrinciples.scope.useCard'
+              : 'firstPrinciples.conflict.title',
+          ),
           autoDismiss: 2800,
         })
         return
@@ -3701,21 +4754,65 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       return
     }
 
-    if (chatMode === 'ask') {
-      const askScope: AgentConversationScope = isGlobalAgentScope(state)
-        ? { kind: 'global' }
-        : selectedFilePath
-        ? {
-            kind: 'file',
-            nodeId: selectedNodeId!,
-            selectedFilePath,
-          }
-        : {
-            kind: 'node',
-            nodeId: selectedNodeId!,
-          }
+    // Agent Semantic Routing — Ask/Plan protocols live inside Agent (legacy modes remap too).
+    let routedMode: ChatMode = chatMode
+    if (
+      chatMode === 'change' ||
+      chatMode === 'ask' ||
+      chatMode === 'plan' ||
+      chatMode === 'anchored'
+    ) {
+      const { routeWorkbenchTurn, effectiveProtocolIntent } = await import(
+        './semanticRoutingWorkbench'
+      )
+      const decision = routeWorkbenchTurn({
+        prompt: visiblePrompt,
+        chatMode,
+        askSubMode: get().askSubMode,
+        composerPin: get().composerPin,
+        pendingPlanStatus: get().pendingPlan?.status ?? null,
+        pendingIntent: get().pendingIntent?.status === 'draft',
+        specialty: null,
+        hasSelectedNode: Boolean(selectedNodeId),
+        hasSelectedFile: Boolean(selectedFilePath),
+      })
+      if (import.meta.env.DEV) {
+        console.debug('[semantic-routing]', decision)
+      }
+      if (decision.disposition === 'confirm_card') {
+        const confirmDraft =
+          typeof input === 'string' ? emptyComposerDraft(visiblePrompt) : { ...draft, text: visiblePrompt }
+        set({
+          pendingRoutingConfirm: {
+            prompt: visiblePrompt,
+            draft: confirmDraft,
+            reasons: decision.reasons,
+          },
+          composerDraft: clearedDraft,
+        })
+        return
+      }
+      if (decision.intent === 'suggest_deeptalk') {
+        get().maybeSuggestFirstPrinciplesAfterAskSend(visiblePrompt)
+      }
+      if (decision.intent === 'suggest_debug') {
+        pushToast({
+          type: 'info',
+          message: getStoreMessage(get().locale, 'chat.suggestDebugBanner'),
+          autoDismiss: 4500,
+        })
+      }
+      const protocol = effectiveProtocolIntent(decision)
+      if (protocol === 'answer') routedMode = 'ask'
+      else if (protocol === 'plan') routedMode = 'plan'
+      else routedMode = 'change'
+    }
+
+    if (routedMode === 'ask' || routedMode === 'anchored') {
+      get().maybeSuggestFirstPrinciplesAfterAskSend(visiblePrompt)
+      const askScope: AgentConversationScope = conversationScopeFromSelection(state)
       const userMsg = buildUserMessage()
-      useChatSessionStore.getState().presentAgentFlow()
+      if (revealChat) useChatSessionStore.getState().presentAgentFlow()
       set((current) => ({
         messages: [...current.messages, userMsg],
         composerDraft: clearedDraft,
@@ -3726,6 +4823,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         agentFlowSubject: 'ask',
         latestAskTrace: { status: 'running', scope: askScope },
       }))
+      syncChatSessionHeadNow()
       try {
         const answer = await client.askAgent({
           projectId: project.projectId,
@@ -3733,6 +4831,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           question: agentPrompt,
           language: { mode: 'auto' },
           exploration: { maxRounds: 2 },
+          // The agent decides whether a diagram helps; `off` never even offers the tool.
+          ...diagramToolRequestField(),
           ...chatSessionRequestFields(),
           ...composerFieldsWithMode,
         })
@@ -3776,6 +4876,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             },
           ],
         }))
+        if (answer.diagramProposals?.length) {
+          // The agent chose to draw: attach DiagramRefs to this reply and (per autonomy) generate
+          // in the background. Dynamic import: the runner reads this store.
+          const proposals = answer.diagramProposals
+          void import('./agentDiagramRunner').then(({ dispatchAgentDiagramProposals }) => {
+            dispatchAgentDiagramProposals({ messageId: answer.id, proposals })
+          })
+        }
         get().maybeNotifyAgentComplete({
           kind: 'ask',
           // System notify IPC requires non-empty runIds; reuse answer id as the ask handle.
@@ -3784,12 +4892,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           completedAt: Date.now(),
         })
         notifyMemoryWrite(pushToast, get().locale, answer.memoryWrite)
+        get().flushQueuedPromptIfIdle()
       } catch (error) {
         if (isOperationCancelled(error) || get().latestAskTrace?.status === 'cancelled') {
           set({
             refineLoading: false,
             latestAskTrace: { status: 'cancelled', scope: askScope },
           })
+          get().flushQueuedPromptIfIdle()
           return
         }
         const ownershipFailure = readFileOwnershipFailure(error)
@@ -3836,26 +4946,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             messages: [...current.messages, failureMessage],
           }
         })
+        get().flushQueuedPromptIfIdle()
       }
       scheduleChatSessionPersist()
       return
     }
 
-    if (chatMode === 'plan') {
-      const planScope: AgentConversationScope = isGlobalAgentScope(state)
-        ? { kind: 'global' }
-        : selectedFilePath
-        ? {
-            kind: 'file',
-            nodeId: selectedNodeId!,
-            selectedFilePath,
-          }
-        : {
-            kind: 'node',
-            nodeId: selectedNodeId!,
-          }
+    if (routedMode === 'plan') {
+      const planScope: AgentConversationScope = conversationScopeFromSelection(state)
       const userMsg = buildUserMessage()
-      useChatSessionStore.getState().presentAgentFlow()
+      if (revealChat) useChatSessionStore.getState().presentAgentFlow()
       set((current) => ({
         messages: [...current.messages, userMsg],
         composerDraft: clearedDraft,
@@ -3869,14 +4969,22 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           scope: planScope,
         },
       }))
+      syncChatSessionHeadNow()
       try {
-        const plan = withPlanQuestionOptions(await client.createPlan({
-          projectId: project.projectId,
-          scope: planScope,
-          objective: agentPrompt,
-          ...chatSessionRequestFields(),
-          ...composerFieldsWithMode,
-        }))
+        const settledPlan = get().settledDeepTalk
+        const { value: plan, proposals: planDiagramProposals } = splitDiagramProposals(
+          withPlanQuestionOptions(await client.createPlan({
+            projectId: project.projectId,
+            scope: planScope,
+            objective: withSettledDeepTalkPrompt(agentPrompt, settledPlan),
+            ...(settledPlan?.clarifyingAnswers.length
+              ? { clarifyingAnswers: settledPlan.clarifyingAnswers }
+              : {}),
+            ...chatSessionRequestFields(),
+            ...composerFieldsWithMode,
+            ...diagramToolRequestField(),
+          })),
+        )
         if (
           get().latestPlanTrace?.status === 'cancelled' ||
           !get().refineLoading
@@ -3909,6 +5017,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               },
             ],
           }))
+          get().flushQueuedPromptIfIdle()
         } else {
           set({
             refineLoading: false,
@@ -3920,6 +5029,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             },
             latestContextAssembly: plan.contextAssembly ?? null,
           })
+          dispatchHostDiagrams({ kind: 'plan', planId: plan.id }, planDiagramProposals)
+          get().flushQueuedPromptIfIdle()
         }
       } catch (error) {
         if (
@@ -3958,20 +5069,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     }
 
     if (chatMode === 'debug') {
-      const debugScope: AgentConversationScope = isGlobalAgentScope(state)
-        ? { kind: 'global' }
-        : selectedFilePath
-        ? {
-            kind: 'file',
-            nodeId: selectedNodeId!,
-            selectedFilePath,
-          }
-        : {
-            kind: 'node',
-            nodeId: selectedNodeId!,
-          }
+      // Debug System SoT = Product Lab UX; seed a Lab session from the prompt.
       const userMsg = buildUserMessage()
-      useChatSessionStore.getState().presentAgentFlow()
       set((current) => ({
         messages: [...current.messages, userMsg],
         composerDraft: clearedDraft,
@@ -3979,39 +5078,63 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         rightPanelTab: 'chat',
         agentFlowSubject: 'debug',
       }))
+      syncChatSessionHeadNow()
       try {
-        const session = await client.startDebugSession({
-          projectId: project.projectId,
-          scope: debugScope,
-          bugDescription: agentPrompt,
-          ...chatSessionRequestFields(),
-          ...composerFieldsWithMode,
-        })
+        const { useProductLabStore } = await import('./productLabStore')
+        const lab = useProductLabStore.getState()
+        if (!lab.activeSession()) {
+          await lab.startLab()
+        }
+        const note = visiblePrompt.trim()
+        if (note) {
+          lab.setNoteDraft(note)
+          await lab.recordManualFinding()
+        }
         set((current) => ({
           refineLoading: false,
-          debugSession: session,
           messages: [
             ...current.messages,
             {
               id: msgId(),
               role: 'system' as const,
-              content: getStoreMessage(current.locale, 'debug.chatStageReproduce'),
+              content: getStoreMessage(current.locale, 'chat.debugLabOpened'),
               timestamp: new Date().toISOString(),
             },
           ],
         }))
       } catch (error) {
-        set({
-          refineLoading: false,
-          error: errorMessage(error, 'Failed to start debug session'),
-        })
+        // Fallback: legacy hypothesize panel if Lab cannot start
+        try {
+          const debugScope: AgentConversationScope = conversationScopeFromSelection(state)
+          const session = await client.startDebugSession({
+            projectId: project.projectId,
+            scope: debugScope,
+            bugDescription: agentPrompt,
+            ...chatSessionRequestFields(),
+            ...composerFieldsWithMode,
+          })
+          set({
+            refineLoading: false,
+            debugSession: session,
+          })
+        } catch {
+          set({
+            refineLoading: false,
+            error: errorMessage(error, 'Failed to start debug session'),
+          })
+        }
       }
       scheduleChatSessionPersist()
       return
     }
 
-    if (chatMode === 'change') {
-      const executorSelection = composerFieldsWithMode.executorSelection
+    if (routedMode === 'change') {
+      const mockWorkspace = project.workspaceRoot.startsWith('mock://')
+      const executorSelection =
+        composerFieldsWithMode.executorSelection ??
+        (mockWorkspace
+          ? { kind: 'model' as const, modelProfileId: 'mock-fixture' }
+          : undefined)
       if (!executorSelection) {
         pushToast({ type: 'warning', message: getStoreMessage(state.locale, 'chat.configureModel') })
         return
@@ -4031,13 +5154,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         executionOverlay: null,
         runDecisions: [],
         focusedDecisionId: null,
+        decisionResolvingIds: [],
+        restoredPendingDecisionIds: [],
+        delegateLiveWaitSnapshot: null,
       }))
+      syncChatSessionHeadNow()
       try {
         const intent = await client.extractRequestIntent({
           projectId: project.projectId,
-          rawRequest: rawPrompt.trim(),
-          nodeId: selectedNodeId ?? undefined,
-          filePath: selectedFilePath ?? undefined,
+          rawRequest: withSettledDeepTalkPrompt(rawPrompt, get().settledDeepTalk),
+          ...requestTargetFromSelection(state),
           ...composerFieldsWithMode,
           executorSelection,
         })
@@ -4094,12 +5220,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       diffFileStats: [],
       runDisposable: null,
     }))
+    syncChatSessionHeadNow()
 
     try {
       const refinement = await client.refinePrompt({
         projectId: project.projectId,
-        nodeId: selectedNodeId ?? undefined,
-        filePath: selectedFilePath ?? undefined,
+        ...requestTargetFromSelection(state),
         rawPrompt: agentPrompt,
         workforceAgentDefinitionId: get().activeAgentDefinitionId,
         ...chatSessionRequestFields(),
@@ -4176,6 +5302,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         decisionRootRunId: run.rootRunId ?? run.runId,
         runDecisions: [],
         focusedDecisionId: null,
+        decisionResolvingIds: [],
+        restoredPendingDecisionIds: [],
+        delegateLiveWaitSnapshot: null,
         flowSteps: [],
         flowActions: [],
         flowDelegationEvents: [],
@@ -4198,7 +5327,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         verificationLoading: false,
         harnessFixRunId: null,
         selectedFlowStepId: null,
-      selectedActivityId: null,
+        selectedActivityId: null,
+        flowInspectorFollowLive: true,
         runDisposable: null,
         pendingChangesDrawerDismissedRunId: null,
         pendingChangesDrawerExpanded: true,
@@ -4228,10 +5358,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         void get().loadRunDecisions(rootRunId)
       }
       const applyRunEvent = (
-        event: AgentRunEvent,
+        event: AgentRunEvent | StreamingDeltaEvent,
         options?: { fromSnapshot?: boolean },
       ) => {
         if (!isCurrentRunSubscription()) return
+        if (isStreamingDeltaEvent(event)) {
+          set((current) => ({
+            messages: applyStreamingDeltaToMessages(current.messages, event),
+          }))
+          return
+        }
         if (handledRunEventIds.has(event.eventId)) return
         // Live-only filter (Agent-Pool §7.4): after a snapshot is applied, ignore
         // overlapping live deliveries. Snapshot events themselves must still apply.
@@ -4254,6 +5390,13 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         refreshRunDecisionsIfDue()
         if (event.type === 'task_delegated') {
           ensureChildSubscription(event, run.runId, run.runId)
+        }
+        if (
+          event.type === 'run_completed' ||
+          event.type === 'run_cancelled' ||
+          event.type === 'run_interrupted'
+        ) {
+          queueMicrotask(() => get().flushQueuedPromptIfIdle())
         }
       }
 
@@ -4306,6 +5449,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               if (!trace || trace.parentRunId !== parentRunId || trace.rootRunId !== rootRunId) {
                 return current
               }
+              const roleLabel =
+                childRun.role?.trim() || childRun.scope?.kind?.trim() || undefined
+              const updatedOverlay =
+                current.executionOverlay && roleLabel
+                  ? setAgentMetaOnOverlay(current.executionOverlay, childRunId, {
+                      label: roleLabel.slice(0, 20),
+                      ...(childRun.role ? { role: childRun.role } : {}),
+                      ...(childRun.scope?.kind
+                        ? { scopeKind: childRun.scope.kind }
+                        : {}),
+                    })
+                  : current.executionOverlay
               return {
                 delegatedRunTraces: {
                   ...current.delegatedRunTraces,
@@ -4317,6 +5472,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                     role: childRun.role,
                   },
                 },
+                ...(updatedOverlay && updatedOverlay !== current.executionOverlay
+                  ? {
+                      executionOverlay: updatedOverlay,
+                      liveOverlaysByRootRunId: {
+                        ...current.liveOverlaysByRootRunId,
+                        [updatedOverlay.runId]: updatedOverlay,
+                      },
+                    }
+                  : {}),
               }
             })
           }).catch((error) => {
@@ -4327,6 +5491,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           childRunId,
           (childEvent) => {
             if (!isCurrentRunSubscription()) return
+            if (isStreamingDeltaEvent(childEvent)) {
+              set((current) => ({
+                messages: applyStreamingDeltaToMessages(current.messages, childEvent),
+              }))
+              return
+            }
             set((current) => {
               const trace = current.delegatedRunTraces[childRunId]
               if (!trace || trace.events.some((item) => item.eventId === childEvent.eventId)) {
@@ -4336,6 +5506,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
               const overlayBase =
                 current.executionOverlay ??
                 emptyExecutionOverlay(rootRunId, childEvent.timestamp)
+              const nextChildOverlay = applyAgentRunEventToOverlay(
+                overlayBase,
+                childEvent,
+                fileIndex,
+              )
               const next: Partial<WorkbenchState> = {
                 delegatedRunTraces: {
                   ...current.delegatedRunTraces,
@@ -4345,11 +5520,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                   },
                 },
                 // Feed child honesty into Live Graph without replacing parent apply/verify state.
-                executionOverlay: applyAgentRunEventToOverlay(
-                  overlayBase,
-                  childEvent,
-                  fileIndex,
-                ),
+                executionOverlay: nextChildOverlay,
+                liveOverlaysByRootRunId: {
+                  ...current.liveOverlaysByRootRunId,
+                  [nextChildOverlay.runId]: nextChildOverlay,
+                },
               }
               // Child preview must not re-block Apply after the parent batch already
               // unlocked (late/replayed child events race past batch_validation_result).
@@ -4369,8 +5544,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                     'diff.validatingProposal',
                   )
                 }
-                next.centerTab = 'code'
-                next.codeSubTab = 'diff'
+                // Stay on Sessions / other surfaces; only flip Diff sub-tab when
+                // already reviewing Code (same policy as reduceRunEventState).
+                if (current.centerTab === 'code') {
+                  next.codeSubTab = 'diff'
+                }
               }
               if (childEvent.type === 'diff_ready') {
                 // Preview OK; Apply stays blocked until parent batch_validation_result
@@ -4381,8 +5559,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
                     'diff.awaitingParentBatchValidation',
                   )
                 }
-                next.centerTab = 'code'
-                next.codeSubTab = 'diff'
+                if (current.centerTab === 'code') {
+                  next.codeSubTab = 'diff'
+                }
               }
               return next
             })
@@ -4613,7 +5792,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         status: 'ready',
       })
       set({
-        pendingPlan: withPlanQuestionOptions(updated),
+        pendingPlan: keepDiagramRefs(pendingPlan, withPlanQuestionOptions(updated)),
         latestPlanTrace: {
           status: 'complete',
           scope: updated.scope,
@@ -4728,6 +5907,43 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       createAgentComposerActive: true,
       pendingWorkforceDraft: null,
       chatMode: 'change',
+    })
+  },
+
+  beginWorkforceDraftFromAgentListing: (listing, options) => {
+    const skillIds = [
+      ...new Set([...(listing.skillIds ?? []), ...(listing.dependsOn?.skills ?? [])]),
+    ]
+    const hintLine =
+      listing.permissionHints && listing.permissionHints.length > 0
+        ? `Permission hints: ${listing.permissionHints.join(', ')}`
+        : undefined
+    const permissionNotes = [listing.permissionNotes?.trim(), hintLine]
+      .filter((part): part is string => Boolean(part && part.length > 0))
+      .join('\n')
+    const suffix = options?.asAdditionalInstance ? '(copy)' : undefined
+    const displayName = suffix
+      ? `${listing.name} ${suffix}`.slice(0, 120)
+      : listing.name
+    const draft: import('@contracts/index').WorkforceAgentDraft = {
+      displayName,
+      ...(listing.roleLabel ? { roleLabel: listing.roleLabel } : {}),
+      instructions: listing.instructions ?? '',
+      modelProfileId: null,
+      skillIds,
+      mcpServerIds: [],
+      ...(permissionNotes ? { permissionNotes: permissionNotes.slice(0, 2000) } : {}),
+    }
+    set({
+      pendingWorkforceDraft: {
+        draft,
+        sourcePrompt: `template:${listing.id}`,
+        source: options?.source ?? 'chat',
+      },
+      createAgentComposerActive: true,
+      chatMode: 'change',
+      activeCustomModeSkillId: null,
+      customModePreviousChatMode: null,
     })
   },
 
@@ -5004,23 +6220,89 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         current.decisionRootRunId !== rootRunId ||
         requestSequence !== decisionRequestSequence) return
       const previousPendingIds = new Set(get().runDecisions
-        .filter((item) => item.rootRunId === rootRunId && item.status === 'pending')
+        .filter((item) =>
+          item.rootRunId === rootRunId &&
+          (item.status === 'pending' || item.status === 'submitting'))
         .map((item) => item.id))
       const focusedDecisionId = get().focusedDecisionId
+      const openStatuses = new Set(['pending', 'submitting'])
+      const restoredPendingDecisionIds = current.restoredPendingDecisionIds.filter((id) => {
+        const match = decisions.find((item) => item.id === id)
+        return match ? openStatuses.has(match.status) : false
+      })
       set({
         runDecisions: decisions,
+        restoredPendingDecisionIds,
         ...(focusedDecisionId && !decisions.some((item) => item.id === focusedDecisionId)
           ? { focusedDecisionId: null }
           : {}),
       })
       decisions
-        .filter((item) => item.status === 'pending' && !previousPendingIds.has(item.id))
+        .filter((item) =>
+          (item.status === 'pending' || item.status === 'submitting') &&
+          !previousPendingIds.has(item.id))
         .forEach(notifyPendingDecision)
     } catch (error) {
       if (get().project?.projectId === projectId) {
         set({ error: errorMessage(error, 'Failed to load run decisions') })
       }
     }
+  },
+
+  loadRestoredPendingDecisions: async (requestedRootRunId) => {
+    const { client, project, activeRunId, decisionRootRunId } = get()
+    const rootRunId = requestedRootRunId ?? decisionRootRunId ?? activeRunId
+    if (!project || !rootRunId) return
+    if (typeof client.listRestoredPendingDecisions !== 'function') return
+    const projectId = project.projectId
+    try {
+      const restored = await client.listRestoredPendingDecisions(projectId, rootRunId)
+      const current = get()
+      if (current.project?.projectId !== projectId || current.decisionRootRunId !== rootRunId) return
+      const byId = new Map(current.runDecisions.map((item) => [item.id, item]))
+      for (const decision of restored.decisions) {
+        byId.set(decision.id, decision)
+      }
+      set({
+        runDecisions: [...byId.values()],
+        restoredPendingDecisionIds: restored.decisions.map((item) => item.id),
+      })
+    } catch (error) {
+      if (get().project?.projectId === projectId) {
+        set({ error: errorMessage(error, 'Failed to load restored pending decisions') })
+      }
+    }
+  },
+
+  focusRestoredPendingDecision: () => {
+    const { restoredPendingDecisionIds, runDecisions } = get()
+    const open = restoredPendingDecisionIds
+      .map((id) => runDecisions.find((item) => item.id === id))
+      .find((item) => item && (item.status === 'pending' || item.status === 'submitting'))
+    if (!open) return
+    set({ focusedDecisionId: open.id })
+  },
+
+  refreshDelegateLiveWaitSnapshot: async (parentRunId) => {
+    const { client, project } = get()
+    if (!project || !parentRunId) return
+    if (typeof client.getDelegateLiveWaitSnapshot !== 'function') {
+      set({ delegateLiveWaitSnapshot: null })
+      return
+    }
+    try {
+      const snapshot = await client.getDelegateLiveWaitSnapshot(parentRunId)
+      if (get().project?.projectId !== project.projectId) return
+      set({ delegateLiveWaitSnapshot: snapshot })
+    } catch {
+      if (get().project?.projectId === project.projectId) {
+        set({ delegateLiveWaitSnapshot: null })
+      }
+    }
+  },
+
+  clearDelegateLiveWaitSnapshot: () => {
+    set({ delegateLiveWaitSnapshot: null })
   },
 
   approveRequestIntent: async (answers = []) => {
@@ -5060,8 +6342,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   resolveRunDecision: async (decision, optionId, text, status = 'resolved') => {
     const { client, project, decisionResolvingIds } = get()
     if (!project || decisionResolvingIds.includes(decision.id)) return
+    // pending = actionable; submitting may be retried after restart recovery.
+    if (decision.status !== 'pending' && decision.status !== 'submitting') return
     const projectId = project.projectId
-    set({ decisionResolvingIds: [...decisionResolvingIds, decision.id] })
+    set({
+      decisionResolvingIds: [...decisionResolvingIds, decision.id],
+      runDecisions: get().runDecisions.map((item) =>
+        item.id === decision.id && item.status === 'pending'
+          ? { ...item, status: 'submitting' }
+          : item),
+    })
     try {
       const resolved = await client.resolveRunDecision(
         projectId,
@@ -5071,9 +6361,13 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         status,
       )
       if (get().project?.projectId !== projectId) return
+      const openStatuses = new Set(['pending', 'submitting'])
       set((current) => ({
         runDecisions: current.runDecisions.map((item) =>
           item.id === resolved.id ? resolved : item),
+        restoredPendingDecisionIds: openStatuses.has(resolved.status)
+          ? current.restoredPendingDecisionIds
+          : current.restoredPendingDecisionIds.filter((id) => id !== resolved.id),
         error: null,
       }))
     } catch (error) {
@@ -5105,18 +6399,26 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       const mergedAnswers = new Map(
         priorAnswers.map((answer) => [answer.questionId, answer] as const),
       )
+      for (const answer of get().settledDeepTalk?.clarifyingAnswers ?? []) {
+        if (!mergedAnswers.has(answer.questionId)) {
+          mergedAnswers.set(answer.questionId, answer)
+        }
+      }
       for (const answer of answers) {
         mergedAnswers.set(answer.questionId, answer)
       }
-      const plan = withPlanQuestionOptions(await client.createPlan({
-        projectId: project.projectId,
-        scope: pendingPlan.scope,
-        objective: pendingPlan.objective,
-        existingPlanId: pendingPlan.id,
-        clarifyingAnswers: [...mergedAnswers.values()],
-        existingQuestions: pendingPlan.clarifyingQuestions,
-        ...chatSessionRequestFields(),
-      }))
+      const { value: plan, proposals: planDiagramProposals } = splitDiagramProposals(
+        withPlanQuestionOptions(await client.createPlan({
+          projectId: project.projectId,
+          scope: pendingPlan.scope,
+          objective: withSettledDeepTalkPrompt(pendingPlan.objective, get().settledDeepTalk),
+          existingPlanId: pendingPlan.id,
+          clarifyingAnswers: [...mergedAnswers.values()],
+          existingQuestions: pendingPlan.clarifyingQuestions,
+          ...chatSessionRequestFields(),
+          ...diagramToolRequestField(),
+        })),
+      )
       set({
         refineLoading: false,
         pendingPlan: plan,
@@ -5131,6 +6433,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           type: 'info',
           message: getStoreMessage(get().locale, 'plan.readyToBuild'),
         })
+        dispatchHostDiagrams({ kind: 'plan', planId: plan.id }, planDiagramProposals)
       }
     } catch (error) {
       set({
@@ -5171,9 +6474,14 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       return
     }
     try {
-      const session = await client.submitDebugRepro({ sessionId: debugSession.sessionId })
+      const { value: session, proposals: debugDiagramProposals } = splitDiagramProposals(
+        await client.submitDebugRepro({
+          sessionId: debugSession.sessionId,
+          ...diagramToolRequestField(),
+        }),
+      )
       set((current) => ({
-        debugSession: session,
+        debugSession: keepDiagramRefs(current.debugSession, session),
         messages: [
           ...current.messages,
           {
@@ -5189,6 +6497,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           },
         ],
       }))
+      dispatchHostDiagrams(
+        { kind: 'debug', sessionId: session.sessionId },
+        debugDiagramProposals,
+      )
       scheduleChatSessionPersist()
     } catch (error) {
       set({ error: errorMessage(error, 'Failed to submit debug reproduction') })
@@ -5235,6 +6547,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       pendingChangesDrawerExpanded: true,
       selectedFlowStepId: null,
       selectedActivityId: null,
+      flowInspectorFollowLive: true,
       runDisposable: null,
     })
 
@@ -5265,8 +6578,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         ],
       }))
       const disposable = client.streamAgentRun(run.runId, (event) => {
+        if (isStreamingDeltaEvent(event)) {
+          set((current) => ({
+            messages: applyStreamingDeltaToMessages(current.messages, event),
+          }))
+          return
+        }
         handleRunEvent(event, set, get)
         scheduleChatSessionPersist()
+        if (
+          event.type === 'run_completed' ||
+          event.type === 'run_cancelled' ||
+          event.type === 'run_interrupted'
+        ) {
+          queueMicrotask(() => get().flushQueuedPromptIfIdle())
+        }
       })
       set({ runDisposable: disposable })
     } catch (error) {
@@ -5324,7 +6650,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           sessionId: debugSession.sessionId,
           bugId: openConfirmed[0]!.id,
         })
-        set({ debugSession: session })
+        set((current) => ({ debugSession: keepDiagramRefs(current.debugSession, session) }))
         scheduleChatSessionPersist()
         return
       }
@@ -5361,7 +6687,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       })
       set((current) => ({
         refineLoading: false,
-        debugSession: session,
+        debugSession: keepDiagramRefs(current.debugSession, session),
         messages: [
           ...current.messages,
           {
@@ -5389,7 +6715,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         sessionId: debugSession.sessionId,
         bugId,
       })
-      set({ debugSession: session })
+      set((current) => ({ debugSession: keepDiagramRefs(current.debugSession, session) }))
       scheduleChatSessionPersist()
     } catch (error) {
       set({ error: errorMessage(error, 'Failed to mark bug fixed') })
@@ -5802,6 +7128,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           : message,
       )
       const hasUndoneMessage = nextMessages.some((message) => message.id === undoneMessageId)
+      useNotificationCenterStore.getState().archiveActiveByDestination('diff')
       set({
         applyResult: null,
         verificationResult: null,
@@ -5810,6 +7137,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         currentWork,
         editorBuffers: nextBuffers,
         editorSavedBuffers: nextBuffers,
+        // Undo removes the reviewable diff — clear attention so the stage-rail
+        // Code/Diff live dot does not keep advertising an empty Diff tab.
+        diffReady: false,
+        diffReadyBanner: null,
+        generatedDiff: null,
+        diffFileStats: [],
+        selectedDiffFilePath: null,
+        diffReviewOnlyReason: null,
+        diffUnmetRequirements: [],
         messages: hasUndoneMessage
           ? nextMessages
           : [
@@ -5918,6 +7254,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         agentFlowSubject: 'run',
         selectedFlowStepId: null,
         selectedActivityId: null,
+        flowInspectorFollowLive: true,
       })
 
       const disposable = client.streamAgentRun(run.runId, (event) => {
@@ -5925,8 +7262,21 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           get().activeRunId !== run.runId ||
           get().project?.projectId !== project.projectId
         ) return
+        if (isStreamingDeltaEvent(event)) {
+          set((current) => ({
+            messages: applyStreamingDeltaToMessages(current.messages, event),
+          }))
+          return
+        }
         handleRunEvent(event, set, get)
         scheduleChatSessionPersist()
+        if (
+          event.type === 'run_completed' ||
+          event.type === 'run_cancelled' ||
+          event.type === 'run_interrupted'
+        ) {
+          queueMicrotask(() => get().flushQueuedPromptIfIdle())
+        }
       })
       set({ runDisposable: disposable })
     } catch (err) {
@@ -6059,6 +7409,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           null,
         error: null,
       })
+      void syncInterfaceLanguage(get)
     } catch (error) {
       if (get().project?.projectId === projectId) {
         reportSettingsMutationFailure(error, 'Failed to load settings')
@@ -6785,8 +8136,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     if (!project) return null
     const projectId = project.projectId
     try {
-      const definition = await client.installAgentFromCatalog(projectId, input)
+      const result = await client.installAgentFromCatalog(projectId, input)
       if (get().project?.projectId !== projectId) return null
+      const definition = result.definition
       const listingId = definition.config.marketplaceProvenance?.listingId ?? input.listingId
       set((s) => ({
         installedMarketplaceAgentListingIds: s.installedMarketplaceAgentListingIds.includes(
@@ -6795,11 +8147,40 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           ? s.installedMarketplaceAgentListingIds
           : [...s.installedMarketplaceAgentListingIds, listingId],
       }))
-      pushToast({
-        type: 'success',
-        message: getStoreMessage(locale, 'settings.agentMarketInstalled'),
+      // Refresh Skill / Rules / MCP mirrors so Installed views stay accurate.
+      void get().refreshInstalledMarketplaceSkills()
+      void get().refreshInstalledMarketplaceRulesPacks()
+      void client.getSettings(projectId).then((settings) => {
+        if (get().project?.projectId !== projectId || !settings) return
+        set({ settings, error: null })
       })
-      return definition
+      const deps = result.dependencies ?? []
+      const failed = deps.filter((d) => d.status === 'failed' || d.status === 'missing_from_catalog')
+      const ready = deps.filter(
+        (d) => d.status === 'installed' || d.status === 'already_installed',
+      )
+      if (failed.length > 0) {
+        pushToast({
+          type: 'warning',
+          message: getStoreMessage(locale, 'settings.agentMarketInstalledWithGaps', {
+            ready: ready.length,
+            failed: failed.length,
+          }),
+        })
+      } else if (deps.length > 0) {
+        pushToast({
+          type: 'success',
+          message: getStoreMessage(locale, 'settings.agentMarketInstalledWithDeps', {
+            count: ready.length,
+          }),
+        })
+      } else {
+        pushToast({
+          type: 'success',
+          message: getStoreMessage(locale, 'settings.agentMarketInstalled'),
+        })
+      }
+      return result
     } catch (error) {
       if (get().project?.projectId === projectId) {
         reportSettingsMutationFailure(error, 'Failed to install agent pack')
@@ -7862,51 +9243,223 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   refreshTeamSnapshot: async () => {
-    /* team API removed in pure workbench */
+    const { client, project } = get()
+    if (!project) return
+    set({ teamLoading: true })
+    try {
+      const teamSnapshot = await client.getTeamSnapshot(project.projectId)
+      set({ teamSnapshot, teamLoading: false })
+      try {
+        const directory = await client.getCollaborationDirectory(project.projectId)
+        const { hydrateCollaborationDirectory } = await import(
+          '../notifications/collaborationDirectory'
+        )
+        hydrateCollaborationDirectory({
+          people: directory.people.map((person) => ({
+            id: person.id,
+            displayName: person.displayName,
+            roleTags: person.roleTags ?? [],
+            departmentId: person.departmentId,
+            managerId: person.managerId,
+            githubLogin: person.githubLogin,
+            isSelf: person.isSelf,
+            isAgent: person.isAgent,
+          })),
+          agents: directory.agents,
+          departments: directory.departments,
+          repos: directory.repos,
+          channels: directory.channels,
+          selfPersonId: directory.selfPersonId,
+        })
+      } catch {
+        /* directory hydrate is best-effort */
+      }
+    } catch (err) {
+      set({
+        teamLoading: false,
+        error: errorMessage(err, 'Failed to load team snapshot'),
+      })
+    }
   },
 
-  setActivePerson: async (_personId) => {
-    /* team API removed in pure workbench */
+  setActivePerson: async (personId) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const teamSnapshot = await client.setActiveTeamPerson(project.projectId, personId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to set active person'),
+      })
+    }
   },
 
   claimSelectedNode: async () => {
-    /* team API removed in pure workbench */
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.claimNode(project.projectId, nodeId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to claim node'),
+      })
+    }
   },
 
   completeSelectedFeature: async () => {
-    /* team API removed in pure workbench */
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.completeFeature(project.projectId, nodeId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to complete feature'),
+      })
+    }
   },
 
   submitSelectedAcceptance: async () => {
-    /* team API removed in pure workbench */
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.submitAcceptance(project.projectId, nodeId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to submit acceptance'),
+      })
+    }
   },
 
-  resolveSelectedAcceptance: async (_action, _reviewerNote, _acceptWithGap) => {
-    /* team API removed in pure workbench */
+  resolveSelectedAcceptance: async (action, reviewerNote, acceptWithGap) => {
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.resolveAcceptance(project.projectId, {
+        nodeId,
+        action,
+        reviewerNote,
+        acceptWithGap,
+      })
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to resolve acceptance'),
+      })
+    }
   },
 
-  endWork: async (_input = {}) => {
-    set({ endWorkModalOpen: false })
+  endWork: async (input = {}) => {
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project) {
+      set({ endWorkModalOpen: false })
+      return
+    }
+    const nodeId = selectedNodeId
+      ? serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+      : undefined
+    try {
+      const teamSnapshot = await client.endWork(project.projectId, {
+        ...input,
+        ...(nodeId ? { nodeId } : {}),
+      })
+      set({ teamSnapshot, endWorkModalOpen: false })
+    } catch (err) {
+      set({ endWorkModalOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to end work'),
+      })
+    }
   },
 
-  continueHandoff: async (_handoffId, _confirmOverwrite) => {
-    /* team API removed in pure workbench */
+  continueHandoff: async (handoffId, confirmOverwrite) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const result = await client.continueHandoff(
+        project.projectId,
+        handoffId,
+        confirmOverwrite,
+      )
+      if (result.kind === 'needs_overwrite_confirm') {
+        set({
+          teamSnapshot: result.snapshot,
+          handoffOverwriteHandoffId: result.handoffId,
+        })
+        return
+      }
+      set({
+        teamSnapshot: result.snapshot,
+        handoffOverwriteHandoffId: null,
+      })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to continue handoff'),
+      })
+    }
   },
 
   confirmHandoffOverwrite: async () => {
+    const handoffId = get().handoffOverwriteHandoffId
     set({ handoffOverwriteHandoffId: null })
+    if (!handoffId) return
+    await get().continueHandoff(handoffId, true)
   },
 
   dismissHandoffOverwrite: () => set({ handoffOverwriteHandoffId: null }),
 
   markSelectedNodePlanned: async () => {
-    /* team API removed in pure workbench */
+    const { client, project, selectedNodeId, graph } = get()
+    if (!project || !selectedNodeId) return
+    const nodeId = serverNodeIdFor(graph?.fileIndex, selectedNodeId)
+    if (!nodeId) return
+    try {
+      const teamSnapshot = await client.markNodePlanned(project.projectId, nodeId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to mark node planned'),
+      })
+    }
   },
 
   createQuickIdea: async (input: CreateIdeaInput) => {
     const raw = typeof input === 'string' ? input.trim() : input.rawText.trim()
     if (!raw) return
-    set({ ideaModalOpen: false })
+    const { client, project } = get()
+    if (!project) {
+      set({ ideaModalOpen: false })
+      return
+    }
+    try {
+      const teamSnapshot = await client.createQuickIdea(project.projectId, input)
+      set({ teamSnapshot, ideaModalOpen: false })
+    } catch (err) {
+      set({ ideaModalOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to create idea'),
+      })
+    }
   },
 
   setIdeaModalOpen: (open) => set({ ideaModalOpen: open }),
@@ -7931,11 +9484,141 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           githubDeviceAuthPending: null,
           githubAuthPollTimer: null,
         })
+        if (get().userAccountGitHubSignInIntent) {
+          try {
+            const account = await client.activateUserAccountProvider('github')
+            set({
+              userAccountStatus: account,
+              userAccountGitHubSignInIntent: false,
+            })
+          } catch {
+            set({ userAccountGitHubSignInIntent: false })
+            void get().refreshUserAccountStatus()
+          }
+        } else {
+          void get().refreshUserAccountStatus()
+        }
         return
       }
       set({ githubAuthStatus: status, ...(pending ? {} : {}) })
     } catch {
       set({ githubAuthStatus: { connected: false, oauthConfigured: false } })
+    }
+  },
+
+  refreshUserAccountStatus: async () => {
+    const { client } = get()
+    try {
+      const status = await client.getUserAccountStatus()
+      const pending = Boolean(status.googleOAuthPending)
+      if (!pending && get().googleAuthPollTimer) {
+        clearInterval(get().googleAuthPollTimer!)
+        set({
+          userAccountStatus: status,
+          userAccountGooglePending: false,
+          googleAuthPollTimer: null,
+        })
+        return
+      }
+      set({
+        userAccountStatus: status,
+        userAccountGooglePending: pending,
+      })
+    } catch {
+      set({
+        userAccountStatus: { connected: false, googleOAuthConfigured: false },
+        userAccountGooglePending: false,
+      })
+    }
+  },
+
+  connectGoogleAccount: async () => {
+    const { client, googleAuthPollTimer } = get()
+    if (googleAuthPollTimer) clearInterval(googleAuthPollTimer)
+    try {
+      const result = await client.beginGoogleOAuth()
+      if (result.kind === 'connected') {
+        set({
+          userAccountStatus: result.status,
+          userAccountGooglePending: false,
+          googleAuthPollTimer: null,
+        })
+        return
+      }
+      set({
+        userAccountStatus: result.status,
+        userAccountGooglePending: true,
+      })
+      const timer = setInterval(() => {
+        void get().refreshUserAccountStatus()
+      }, 2000)
+      set({ googleAuthPollTimer: timer })
+    } catch (error) {
+      set({ userAccountGooglePending: false, googleAuthPollTimer: null })
+      const message =
+        error instanceof Error ? error.message : 'Google sign-in failed'
+      get().pushToast({ type: 'error', message })
+      throw error
+    }
+  },
+
+  cancelGoogleOAuth: async () => {
+    const { client, googleAuthPollTimer } = get()
+    if (googleAuthPollTimer) clearInterval(googleAuthPollTimer)
+    set({ userAccountGooglePending: false, googleAuthPollTimer: null })
+    try {
+      const status = await client.cancelGoogleOAuth()
+      set({ userAccountStatus: status })
+    } catch {
+      /* keep local pending cleared */
+    }
+  },
+
+  signInUserAccountWithGitHub: async () => {
+    const { client, githubAuthStatus } = get()
+    set({ userAccountGitHubSignInIntent: true })
+    try {
+      if (!githubAuthStatus?.connected) {
+        await get().connectGitHub()
+      }
+      const latest = get().githubAuthStatus
+      if (latest?.connected) {
+        const status = await client.activateUserAccountProvider('github')
+        set({
+          userAccountStatus: status,
+          userAccountGitHubSignInIntent: false,
+        })
+      }
+    } catch (error) {
+      set({ userAccountGitHubSignInIntent: false })
+      const message =
+        error instanceof Error ? error.message : 'GitHub sign-in failed'
+      get().pushToast({ type: 'error', message })
+      throw error
+    }
+  },
+
+  signOutUserAccount: async () => {
+    const { client, githubAuthPollTimer, googleAuthPollTimer } = get()
+    if (githubAuthPollTimer) clearInterval(githubAuthPollTimer)
+    if (googleAuthPollTimer) clearInterval(googleAuthPollTimer)
+    set({
+      githubDeviceAuthPending: null,
+      githubAuthPollTimer: null,
+      userAccountGooglePending: false,
+      googleAuthPollTimer: null,
+      userAccountGitHubSignInIntent: false,
+    })
+    try {
+      const status = await client.signOutUserAccount()
+      set({ userAccountStatus: status })
+      await get().refreshGitHubAuthStatus()
+    } catch (error) {
+      set({ userAccountStatus: { connected: false } })
+      const message =
+        error instanceof Error ? error.message : 'Sign out failed'
+      get().pushToast({ type: 'error', message })
+      throw error
     }
   },
 
@@ -7954,6 +9637,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           githubDeviceAuthPending: null,
           githubAuthPollTimer: null,
         })
+        void get().refreshUserAccountStatus()
         return
       }
       set({
@@ -8018,8 +9702,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     try {
       const status = await client.disconnectGitHub()
       set({ githubAuthStatus: status })
+      void get().refreshUserAccountStatus()
     } catch {
       set({ githubAuthStatus: { connected: false } })
+      void get().refreshUserAccountStatus()
     }
   },
 
@@ -8047,28 +9733,110 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({ publishBriefConfirm: false })
   },
 
-  upsertRosterPerson: async (_input) => {
-    set({ rosterModalOpen: false })
+  upsertRosterPerson: async (input) => {
+    const { client, project } = get()
+    if (!project) {
+      set({ rosterModalOpen: false })
+      return
+    }
+    try {
+      const teamSnapshot = await client.upsertRosterPerson(project.projectId, input)
+      set({ teamSnapshot, rosterModalOpen: false })
+      await get().refreshTeamSnapshot()
+    } catch (err) {
+      set({ rosterModalOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to update roster'),
+      })
+    }
   },
 
-  saveDecision: async (_input) => {
-    set({ decisionModalOpen: false })
+  saveDecision: async (input) => {
+    const { client, project } = get()
+    if (!project) {
+      set({ decisionModalOpen: false })
+      return
+    }
+    try {
+      const teamSnapshot = await client.saveDecision(project.projectId, input)
+      set({ teamSnapshot, decisionModalOpen: false })
+    } catch (err) {
+      set({ decisionModalOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to save decision'),
+      })
+    }
   },
 
-  patchDecision: async (_input) => {
-    /* team API removed in pure workbench */
+  patchDecision: async (input) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const teamSnapshot = await client.updateDecision(project.projectId, input)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to update decision'),
+      })
+    }
   },
 
-  removeDecision: async (_decisionId) => {
-    /* team API removed in pure workbench */
+  removeDecision: async (decisionId) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const teamSnapshot = await client.deleteDecision(project.projectId, decisionId)
+      set({ teamSnapshot })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to remove decision'),
+      })
+    }
   },
 
-  importTranscript: async (_title, _text) => {
-    /* team API removed in pure workbench */
+  importTranscript: async (title, text) => {
+    const { client, project } = get()
+    if (!project) return
+    try {
+      const result = await client.importMeetingNotes(project.projectId, title, text)
+      set({
+        teamSnapshot: result.snapshot,
+        meetingDraft: result.meetingDraft,
+        meetingImportOpen: true,
+      })
+    } catch (err) {
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to import meeting notes'),
+      })
+    }
   },
 
-  applyMeetingDraft: async (_acceptDecisionIds, _acceptNodeTempRefs) => {
-    set({ meetingDraft: null, meetingImportOpen: false })
+  applyMeetingDraft: async (acceptDecisionIds, acceptNodeTempRefs) => {
+    const { client, project, meetingDraft } = get()
+    if (!project || !meetingDraft) {
+      set({ meetingDraft: null, meetingImportOpen: false })
+      return
+    }
+    try {
+      const teamSnapshot = await client.applyMeetingDraft(
+        project.projectId,
+        meetingDraft.id,
+        acceptDecisionIds,
+        acceptNodeTempRefs,
+      )
+      set({ teamSnapshot, meetingDraft: null, meetingImportOpen: false })
+    } catch (err) {
+      set({ meetingDraft: null, meetingImportOpen: false })
+      get().pushToast({
+        type: 'error',
+        message: errorMessage(err, 'Failed to apply meeting draft'),
+      })
+    }
   },
 
   setChatAnchor: (anchor) => set({ chatAnchor: anchor }),
@@ -8079,8 +9847,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       pushToast({ type: 'info', message: 'No recorded answer to write' })
       return
     }
-    const relatedNodeIds =
-      chatAnchor?.kind === 'node' ? [chatAnchor.id] : selectedNodeId ? [selectedNodeId] : []
+    const anchoredId = chatAnchor?.kind === 'node' ? chatAnchor.id : selectedNodeId
+    const relatedNodeId = anchoredId ? serverNodeIdFor(get().graph?.fileIndex, anchoredId) : undefined
+    const relatedNodeIds = relatedNodeId ? [relatedNodeId] : []
     await saveDecision({
       title: 'Anchored answer',
       date: new Date().toISOString(),
@@ -8331,10 +10100,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     if (!project) return
 
     const title = options?.title?.trim() || undefined
-    const anchorNodeId = options?.anchorNodeId
-    const scope: 'project' | 'node' =
-      anchorNodeId || selectedNodeId ? 'node' : 'project'
-    const nodeId = anchorNodeId ?? selectedNodeId ?? undefined
+    const requestedNodeId = options?.anchorNodeId ?? selectedNodeId ?? undefined
+    const nodeId = requestedNodeId ? serverNodeIdFor(get().graph?.fileIndex, requestedNodeId) : undefined
+    const scope: 'project' | 'node' = nodeId ? 'node' : 'project'
     const size = MAP_ARTIFACT_DEFAULT_SIZES[type]
     const base = {
       type,
@@ -8382,10 +10150,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const { client, project, selectedNodeId, pushToast, locale } = get()
     if (!project) return
 
-    const anchorNodeId = options?.anchorNodeId
-    const scope: 'project' | 'node' =
-      anchorNodeId || selectedNodeId ? 'node' : 'project'
-    const nodeId = anchorNodeId ?? selectedNodeId ?? undefined
+    const requestedNodeId = options?.anchorNodeId ?? selectedNodeId ?? undefined
+    const nodeId = requestedNodeId ? serverNodeIdFor(get().graph?.fileIndex, requestedNodeId) : undefined
+    const scope: 'project' | 'node' = nodeId ? 'node' : 'project'
 
     const input = {
       scope,
@@ -8564,4 +10331,18 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     }
   },
 }
+})
+
+// Direct `set({ centerTab })` paths (file select, diff review, timeline) do not
+// go through setCenterTab. Keep the embedded graph flags aligned with the tab.
+useWorkbenchStore.subscribe((state, prev) => {
+  if (state.centerTab === prev.centerTab) return
+  const chat = useChatSessionStore as {
+    getState?: () => { canvasOverlay?: Parameters<typeof graphTabVisibility>[1] }
+    setState?: (partial: ReturnType<typeof graphTabVisibility>) => void
+  }
+  if (typeof chat.getState !== 'function' || typeof chat.setState !== 'function') return
+  const overlay = chat.getState()?.canvasOverlay
+  if (overlay === undefined) return
+  chat.setState(graphTabVisibility(state.centerTab, overlay))
 })

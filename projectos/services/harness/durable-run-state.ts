@@ -13,6 +13,11 @@ import {
 import { RequestIntentSchema, type RequestIntent } from "../../contracts/request-intent.js";
 import { z } from "zod";
 import { cloneJson } from "../../utils/json.js";
+import {
+  expireDecision,
+  expirePendingDecisions,
+  resolveDecisionIdempotent,
+} from "./decision-lifecycle.js";
 
 function safeId(value: string): boolean {
   return value.length > 0 && value.length <= 200 && !/[\\/\.\0]/u.test(value);
@@ -81,42 +86,22 @@ export class DurableRunStateStore {
     answer: { optionId: string; text?: string },
     status: "resolved" | "declined" = "resolved",
   ): RunDecision {
-    const current = this.loadDecision(decisionId);
-    if (!current) throw new Error(`Decision '${decisionId}' was not found`);
-    if (current.revision !== expectedRevision) throw new Error("Decision is stale");
-    if (current.status !== "pending") throw new Error("Decision is no longer pending");
-    if (!current.options.some((option) => option.id === answer.optionId)) {
-      throw new Error("Decision answer is not one of the available options");
-    }
-    return this.saveDecision({
-      ...current,
-      status,
-      revision: current.revision + 1,
-      answer,
-      resolvedAt: new Date().toISOString(),
-    });
+    // Four-state lifecycle (pending → submitting → resolved) so a repeated
+    // resolve cannot double-apply. LocalApi keeps calling this single method.
+    return resolveDecisionIdempotent(this, decisionId, expectedRevision, answer, status);
   }
 
-  /** Clear a pending wait without applying an answer (cancel / timeout / budget). */
+  /**
+   * Clear a pending/submitting wait without applying an answer (cancel / timeout / budget).
+   * New writes use `expired`; older `superseded` records remain readable.
+   */
   supersedeDecision(decisionId: string): RunDecision | null {
-    const current = this.loadDecision(decisionId);
-    if (!current) return null;
-    if (current.status !== "pending") return cloneJson(current);
-    return this.saveDecision({
-      ...current,
-      status: "superseded",
-      revision: current.revision + 1,
-      resolvedAt: new Date().toISOString(),
-    });
+    return expireDecision(this, decisionId);
   }
 
   /** Every question of a run still waiting; used to retire them when the run is gone. */
   supersedePendingDecisions(rootRunId: string): number {
-    let count = 0;
-    for (const decision of this.listDecisions(rootRunId)) {
-      if (decision.status === "pending" && this.supersedeDecision(decision.id)?.status === "superseded") count += 1;
-    }
-    return count;
+    return expirePendingDecisions(this, rootRunId);
   }
 
   saveCheckpoint(checkpoint: RunCheckpoint): RunCheckpoint {
@@ -139,8 +124,10 @@ export class DurableRunStateStore {
   private validateCheckpointDecisions(checkpoint: RunCheckpoint, requirePending: boolean): void {
     for (const decisionId of checkpoint.pendingDecisionIds) {
       const decision = this.loadDecision(decisionId);
+      const open =
+        decision?.status === "pending" || decision?.status === "submitting";
       if (!decision || decision.projectId !== checkpoint.projectId ||
-        decision.rootRunId !== checkpoint.rootRunId || requirePending && decision.status !== "pending") {
+        decision.rootRunId !== checkpoint.rootRunId || requirePending && !open) {
         throw new Error(requirePending
           ? `Checkpoint references a missing, resolved, or foreign pending decision '${decisionId}'`
           : `Checkpoint references a missing or foreign decision '${decisionId}'`);

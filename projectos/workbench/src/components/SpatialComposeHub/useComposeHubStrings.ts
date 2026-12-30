@@ -95,6 +95,13 @@ export function useComposeHubStrings(): ComposeHubStrings {
       skillsOpenMarketplace: ts(
         'spatialCaptures.composeHub.skillsOpenMarketplace',
       ),
+      assets: ts('spatialCaptures.composeHub.assets'),
+      assetsEmpty: ts('spatialCaptures.composeHub.assetsEmpty'),
+      assetsLibraryEmpty: ts('spatialCaptures.composeHub.assetsLibraryEmpty'),
+      assetsAdd: ts('spatialCaptures.composeHub.assetsAdd'),
+      assetsOpenMarketplace: ts(
+        'spatialCaptures.composeHub.assetsOpenMarketplace',
+      ),
       references: ts('spatialCaptures.composeHub.references'),
       referencesEmpty: ts('spatialCaptures.composeHub.referencesEmpty'),
       referencesAdd: ts('spatialCaptures.composeHub.referencesAdd'),

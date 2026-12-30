@@ -96,8 +96,11 @@ export class GitHubAuthSessionManager {
     return this.pending;
   }
 
-  private resolveConfig() {
-    const fileConfig = readOAuthClientConfig(this.userDataPath);
+  private async resolveConfig() {
+    const fileConfig = await readOAuthClientConfig(
+      this.userDataPath,
+      this.secretStore,
+    );
     return resolveGitHubOAuthConfig(process.env, fileConfig);
   }
 
@@ -157,7 +160,7 @@ export class GitHubAuthSessionManager {
 
   async getStatus(): Promise<GitHubAuthStatus> {
     await this.migrateLegacySecretIfNeeded();
-    const config = this.resolveConfig();
+    const config = await this.resolveConfig();
     const profile = readAccountProfile(this.userDataPath);
     const hasToken = await this.secretStore.has(createGitHubAuthRef());
     if (profile && hasToken) {
@@ -186,7 +189,11 @@ export class GitHubAuthSessionManager {
   }
 
   async saveClientId(clientId: string): Promise<GitHubAuthStatus> {
-    writeOAuthClientConfig(this.userDataPath, { clientId });
+    await writeOAuthClientConfig(
+      this.userDataPath,
+      { clientId },
+      this.secretStore,
+    );
     // Mirror into desktop .env is optional; userData is enough for LocalApi.
     return this.getStatus();
   }
@@ -227,7 +234,7 @@ export class GitHubAuthSessionManager {
       });
     }
 
-    const config = this.resolveConfig();
+    const config = await this.resolveConfig();
     if (!config.configured) {
       // Zero-config path for developers already signed into `gh`.
       if (this.ghCliAvailable() && this.readGhToken()) {

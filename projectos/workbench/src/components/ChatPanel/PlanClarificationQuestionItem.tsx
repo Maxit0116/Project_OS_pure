@@ -1,6 +1,7 @@
 import type { ClarifyingQuestion } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { ensureQuestionOptions, type PlanQuestionDraft } from './planClarification'
+import TextArea from '../ui/TextArea'
 import styles from './PromptRefinementCard.module.css'
 
 interface Props {
@@ -8,6 +9,8 @@ interface Props {
   index: number
   draft: PlanQuestionDraft
   disabled: boolean
+  recommendedOptionId?: string
+  recommendedLabel?: string
   onChange: (draft: PlanQuestionDraft) => void
 }
 
@@ -16,6 +19,8 @@ export default function PlanClarificationQuestionItem({
   index,
   draft,
   disabled,
+  recommendedOptionId,
+  recommendedLabel,
   onChange,
 }: Props) {
   const { ts } = useI18n()
@@ -48,7 +53,12 @@ export default function PlanClarificationQuestionItem({
               className={`${styles.optionCard} ${active ? styles.optionCardActive : ''}`}
               onClick={() => onChange({ kind: 'option', optionId: option.id })}
             >
-              <span className={styles.optionLabel}>{option.label}</span>
+              <span className={styles.optionLabel}>
+                {option.label}
+                {recommendedOptionId === option.id && recommendedLabel
+                  ? ` · ${recommendedLabel}`
+                  : ''}
+              </span>
               {option.description ? (
                 <span className={styles.optionDescription}>{option.description}</span>
               ) : null}
@@ -64,13 +74,13 @@ export default function PlanClarificationQuestionItem({
           onClick={() => onChange({ kind: 'custom', text: draft?.kind === 'custom' ? draft.text : '' })}
         >
           <span className={styles.optionLabel}>{ts('plan.customAnswer')}</span>
-          <span className={styles.optionDescription}>{ts('plan.customAnswerHint')}</span>
         </button>
       </div>
 
       {customSelected ? (
-        <textarea
+        <TextArea
           className={styles.questionInput}
+          resize="vertical"
           value={draft.text}
           onChange={(event) => onChange({ kind: 'custom', text: event.target.value })}
           placeholder={ts('plan.customAnswerPlaceholder')}

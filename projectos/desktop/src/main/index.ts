@@ -1,10 +1,17 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { app, BrowserWindow, dialog } from 'electron'
+import { applyAppBrandIcon } from './appBrandIcon.js'
+import { installMacDockPresence } from './macDockPresence.js'
 import { applyIsolatedUserDataPath } from './applyIsolatedUserDataPath.js'
 import { createMainWindow } from './createWindow.js'
 import { registerProjectOsIpc } from './registerProjectOsIpc.js'
 import { registerNotificationIpc } from './registerNotificationIpc.js'
+import { registerTrackpadContactIpc } from './registerTrackpadContactIpc.js'
+import {
+  startTrackpadContactMonitor,
+  stopTrackpadContactMonitor,
+} from './trackpadContactMonitor.js'
 import { getKeepAwakeService, registerKeepAwakeIpc } from './registerKeepAwakeIpc.js'
 import { registerShellIpc } from './registerShellIpc.js'
 import { registerTerminalIpc } from './terminal/registerTerminalIpc.js'
@@ -20,7 +27,11 @@ import {
   registerSpatialPinOverlay,
   unregisterSpatialPinOverlayShortcuts,
 } from './registerSpatialPinOverlay.js'
+import { registerLabDesktop } from './registerLabDesktop.js'
 import { startSpatialPinBridge, stopSpatialPinBridge } from './spatialPinBridge.js'
+import { registerAutoUpdaterIpc } from './registerAutoUpdaterIpc.js'
+import { registerCrashDiagnosticsIpc } from './registerCrashDiagnosticsIpc.js'
+import { stopAllCodeGraphWorkspaces } from '../../../services/code-graph/lifecycle.js'
 
 loadDesktopEnvFiles()
 // Must run before ready / any Chromium persistence so FileSecretStore and
@@ -40,16 +51,25 @@ function resolveInitialWorkspacePath(): string | undefined {
 }
 
 void app.whenReady().then(() => {
+  // Stock Electron mark for Dock/Stage Manager; Bundle ID stays com.github.Electron (Keychain-stable).
+  applyAppBrandIcon()
+  // Overlay all-Spaces calls can demote the process to UIElement and drop the Dock icon.
+  installMacDockPresence()
   installAppMenu()
   registerWorkspaceWindowIpc()
   registerProjectOsIpc()
   registerNotificationIpc()
+  registerTrackpadContactIpc()
+  startTrackpadContactMonitor()
   registerKeepAwakeIpc()
   registerShellIpc()
   registerTerminalIpc()
   registerServicesIpc()
   registerLspIpc()
   registerSpatialPinOverlay()
+  registerLabDesktop()
+  registerCrashDiagnosticsIpc()
+  registerAutoUpdaterIpc()
   startSpatialPinBridge()
   createMainWindow(resolveInitialWorkspacePath())
 
@@ -94,6 +114,8 @@ const quitCoordinator = new AppQuitCoordinator(
 app.on('before-quit', (event) => {
   unregisterSpatialPinOverlayShortcuts()
   stopSpatialPinBridge()
+  stopTrackpadContactMonitor()
+  stopAllCodeGraphWorkspaces()
   quitCoordinator.handleBeforeQuit(event)
 })
 }

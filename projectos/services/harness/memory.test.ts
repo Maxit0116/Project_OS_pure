@@ -196,6 +196,41 @@ describe("AgentMemoryStore", () => {
     expect(snapshot.markdown).toBe("");
   });
 
+  it("persists provenance quote, cite, and replacesText links", () => {
+    const memory = store();
+    memory.saveSettings({ enabled: true, useMemories: true });
+    memory.applyCandidate({
+      op: "upsert",
+      type: "project",
+      text: "We ship on Friday",
+      workspacePath: "docs/launch.md",
+      verifiedContentHash:
+        "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      sourceQuote: "We ship the Quokka release on Friday.",
+    });
+    expect(memory.applyCandidate({
+      op: "upsert",
+      type: "project",
+      text: "We ship on Monday",
+      workspacePath: "docs/launch.md",
+      verifiedContentHash:
+        "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      sourceQuote: "We ship the Quokka release on Monday.",
+      replacesText: "We ship on Friday",
+    }).accepted).toBe(true);
+    const doc = memory.load();
+    const current = doc.entries.find((entry) => entry.text === "We ship on Monday");
+    const prior = doc.entries.find((entry) => entry.text === "We ship on Friday");
+    expect(current?.sourceQuote).toContain("Monday");
+    expect(current?.workspacePath).toBe("docs/launch.md");
+    expect(prior?.state).toBe("superseded");
+    expect(prior?.replacedByText).toBe("We ship on Monday");
+    const injected = memory.injectionMarkdown();
+    expect(injected).toContain("cite: docs/launch.md@sha256:bbbbbbb");
+    expect(injected).toContain("quote: We ship the Quokka release on Monday.");
+    expect(injected).not.toContain("We ship on Friday");
+  });
+
   it("skips a project note when the named file hash changes and injects it again when the hash returns", () => {
     const workspaceRoot = mkdtempSync(join(tmpdir(), "pos-ws-"));
     mkdirSync(join(workspaceRoot, "src"), { recursive: true });

@@ -2,7 +2,11 @@ import { z } from "zod";
 
 import { ClarifyingQuestionSchema } from "./implementation-plan.js";
 
-/** Ask · First Principles — Ask sub-mode (not a ChatSessionMode). */
+/**
+ * Legacy Ask sub-mode. Consolidation promotes `first_principles` to SessionStance
+ * `deeptalk`; schema kept for hydrate / spatial pin compat.
+ * @see docs/features/Chat-Modes-Consolidation-Dev-Plan.md
+ */
 
 export const AskSubModeSchema = z.enum(["chat", "first_principles"]);
 export type AskSubMode = z.infer<typeof AskSubModeSchema>;
@@ -35,6 +39,7 @@ export type FirstPrinciplesVerdict = z.infer<typeof FirstPrinciplesVerdictSchema
 export const FirstPrinciplesSessionStatusSchema = z.enum([
   "framing",
   "layer_active",
+  "scope_active",
   "conflict",
   "thesis_review",
   "concluded",
@@ -92,6 +97,18 @@ export type FirstPrinciplesMetaOption = z.infer<
   typeof FirstPrinciplesMetaOptionSchema
 >;
 
+export const FirstPrinciplesDecisionKeySchema = z.enum([
+  "term",
+  "trigger",
+  "success",
+  "failure",
+  "boundary",
+  "scenario",
+]);
+export type FirstPrinciplesDecisionKey = z.infer<
+  typeof FirstPrinciplesDecisionKeySchema
+>;
+
 export const FirstPrinciplesQuestionSchema = ClarifyingQuestionSchema.extend({
   layerId: FirstPrinciplesLayerIdSchema,
   blocking: z.boolean().default(true),
@@ -99,6 +116,11 @@ export const FirstPrinciplesQuestionSchema = ClarifyingQuestionSchema.extend({
   reflect: z.string().trim().max(800).optional(),
   metaOptions: z.array(FirstPrinciplesMetaOptionSchema).max(3).optional(),
   graphHint: FirstPrinciplesGraphHintSchema.optional(),
+  /** Recommended option. Answering "yes" / picking this option accepts the recommendation. */
+  recommendedOptionId: z.string().min(1).max(120).optional(),
+  decisionKey: FirstPrinciplesDecisionKeySchema.optional(),
+  /** Concrete edge case that can overturn the recommendation. */
+  scenario: z.string().trim().max(400).optional(),
 });
 export type FirstPrinciplesQuestion = z.infer<
   typeof FirstPrinciplesQuestionSchema
@@ -157,6 +179,58 @@ export const FirstPrinciplesConflictResolutionSchema = z.enum([
 ]);
 export type FirstPrinciplesConflictResolution = z.infer<
   typeof FirstPrinciplesConflictResolutionSchema
+>;
+
+export const FirstPrinciplesKnownFactSchema = z
+  .object({
+    text: z.string().trim().min(1).max(400),
+    source: z.string().trim().max(240).optional(),
+  })
+  .strict();
+export type FirstPrinciplesKnownFact = z.infer<
+  typeof FirstPrinciplesKnownFactSchema
+>;
+
+export const FirstPrinciplesScopeLlmTurnSchema = z
+  .object({
+    kind: z.enum(["scope_round", "scope_done", "conflict"]),
+    reflect: z.string().trim().max(800).optional(),
+    facts: z.array(FirstPrinciplesKnownFactSchema).max(8).optional(),
+    questions: z
+      .array(
+        z
+          .object({
+            question: z.string().trim().min(1).max(500),
+            decisionKey: FirstPrinciplesDecisionKeySchema.optional(),
+            recommendedOptionId: z.string().min(1).max(120).optional(),
+            scenario: z.string().trim().max(400).optional(),
+            options: z
+              .array(
+                z
+                  .object({
+                    id: z.string().min(1).max(120),
+                    label: z.string().trim().min(1).max(160),
+                    description: z.string().trim().max(320).optional(),
+                  })
+                  .strict(),
+              )
+              .min(2)
+              .max(5),
+          })
+          .strict(),
+      )
+      .max(4)
+      .optional(),
+    conflict: FirstPrinciplesConflictSchema.omit({ id: true, layerId: true })
+      .extend({
+        id: z.string().min(1).max(120).optional(),
+        layerId: FirstPrinciplesLayerIdSchema.optional(),
+      })
+      .optional(),
+  })
+  .strict();
+export type FirstPrinciplesScopeLlmTurn = z.infer<
+  typeof FirstPrinciplesScopeLlmTurnSchema
 >;
 
 export const FirstPrinciplesLlmTurnSchema = z
@@ -227,6 +301,26 @@ export type FirstPrinciplesLayerState = z.infer<
   typeof FirstPrinciplesLayerStateSchema
 >;
 
+export const FirstPrinciplesTermSchema = z
+  .object({
+    term: z.string().trim().min(1).max(80),
+    definition: z.string().trim().min(1).max(400),
+    avoid: z.array(z.string().trim().min(1).max(80)).max(6).optional(),
+  })
+  .strict();
+export type FirstPrinciplesTerm = z.infer<typeof FirstPrinciplesTermSchema>;
+
+export const FirstPrinciplesScopeRoundSchema = z
+  .object({
+    index: z.number().int().nonnegative().max(4),
+    questions: z.array(FirstPrinciplesQuestionSchema).max(4),
+    answers: z.array(FirstPrinciplesAnswerSchema).max(8),
+  })
+  .strict();
+export type FirstPrinciplesScopeRound = z.infer<
+  typeof FirstPrinciplesScopeRoundSchema
+>;
+
 export const FirstPrinciplesThesisSchema = z
   .object({
     title: z.string().trim().min(1).max(160),
@@ -244,6 +338,9 @@ export const FirstPrinciplesThesisSchema = z
       z.literal(5),
     ]),
     verdict: FirstPrinciplesVerdictSchema,
+    terms: z.array(FirstPrinciplesTermSchema).max(8).optional(),
+    inScope: z.array(z.string().trim().min(1).max(240)).max(12).optional(),
+    decidedClauses: z.array(z.string().trim().min(1).max(400)).max(16).optional(),
   })
   .strict();
 export type FirstPrinciplesThesis = z.infer<typeof FirstPrinciplesThesisSchema>;
@@ -258,8 +355,22 @@ export type FirstPrinciplesPainOwner = z.infer<
   typeof FirstPrinciplesPainOwnerSchema
 >;
 
-/** Soft turn cap before forcing thesis_review (Dev Plan D7). */
-export const FIRST_PRINCIPLES_TURN_SOFT_LIMIT = 16;
+/** Soft turn cap before forcing thesis_review (Dev Plan D7). Scope rounds share this budget. */
+export const FIRST_PRINCIPLES_TURN_SOFT_LIMIT = 24;
+/** Scope grilling after a Go-leaning stance: two frontier rounds. */
+export const FIRST_PRINCIPLES_SCOPE_ROUND_COUNT = 2;
+
+/**
+ * Where the vision came from. `reminder_memo` = a raw idea jotted in the
+ * Reminder Graph memo inbox, taken to DeepTalk to be analysed and fleshed out.
+ */
+export const FirstPrinciplesOriginSchema = z
+  .object({
+    kind: z.literal("reminder_memo"),
+    memoId: z.string().min(1).max(120),
+  })
+  .strict();
+export type FirstPrinciplesOrigin = z.infer<typeof FirstPrinciplesOriginSchema>;
 
 export const FirstPrinciplesSessionSchema = z
   .object({
@@ -267,6 +378,7 @@ export const FirstPrinciplesSessionSchema = z
     id: z.string().min(1).max(120),
     projectId: z.string().min(1).max(120),
     chatSessionId: z.string().min(1).max(120).optional(),
+    origin: FirstPrinciplesOriginSchema.optional(),
     status: FirstPrinciplesSessionStatusSchema,
     currentLayerId: FirstPrinciplesLayerIdSchema,
     rawVision: z.string().trim().min(1).max(8_000),
@@ -280,6 +392,11 @@ export const FirstPrinciplesSessionSchema = z
     nonGoals: z.array(z.string().trim().min(1).max(500)).max(12),
     diagramIds: z.array(z.string().min(1).max(120)).max(20),
     activeQuestion: FirstPrinciplesQuestionSchema.nullable().optional(),
+    /** Current scope-round questions. Empty outside `scope_active`. */
+    activeScopeQuestions: z.array(FirstPrinciplesQuestionSchema).max(4).optional(),
+    scopeRoundIndex: z.number().int().nonnegative().max(4).optional(),
+    scopeRounds: z.array(FirstPrinciplesScopeRoundSchema).max(4).optional(),
+    knownFacts: z.array(FirstPrinciplesKnownFactSchema).max(8).optional(),
     pendingConflict: FirstPrinciplesConflictSchema.nullable().optional(),
     explorationSummary: z.string().trim().max(8_000).optional(),
     thesis: FirstPrinciplesThesisSchema.optional(),
@@ -317,21 +434,36 @@ export const StartFirstPrinciplesRequestSchema = z
     projectId: z.string().min(1).max(120),
     chatSessionId: z.string().min(1).max(120).optional(),
     vision: z.string().trim().min(1).max(8_000),
+    origin: FirstPrinciplesOriginSchema.optional(),
   })
   .strict();
 export type StartFirstPrinciplesRequest = z.infer<
   typeof StartFirstPrinciplesRequestSchema
 >;
 
+const FirstPrinciplesAnswerInputSchema = FirstPrinciplesAnswerSchema.omit({
+  answeredAt: true,
+}).extend({
+  answeredAt: z.string().min(1).max(64).optional(),
+});
+
 export const AnswerFirstPrinciplesRequestSchema = z
   .object({
     projectId: z.string().min(1).max(120),
     sessionId: z.string().min(1).max(120),
-    answer: FirstPrinciplesAnswerSchema.omit({ answeredAt: true }).extend({
-      answeredAt: z.string().min(1).max(64).optional(),
-    }),
+    answer: FirstPrinciplesAnswerInputSchema.optional(),
+    /** Scope-round submit: one answer per active scope question. */
+    roundAnswers: z.array(FirstPrinciplesAnswerInputSchema).min(1).max(4).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!value.answer && !value.roundAnswers?.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Provide answer or roundAnswers",
+      });
+    }
+  });
 export type AnswerFirstPrinciplesRequest = z.infer<
   typeof AnswerFirstPrinciplesRequestSchema
 >;
@@ -403,7 +535,8 @@ export const FirstPrinciplesHandoffPayloadSchema = z
           })
           .strict(),
       )
-      .max(32),
+      .max(48),
+    decidedClauses: z.array(z.string().trim().min(1).max(400)).max(16).optional(),
     session: FirstPrinciplesSessionSchema,
   })
   .strict();

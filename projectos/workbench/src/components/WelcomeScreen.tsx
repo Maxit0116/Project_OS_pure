@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { FolderOpen, GitBranch } from 'lucide-react'
+import { AlertTriangle, FolderOpen, GitBranch } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { isDesktopApp } from '../data/clientMode'
@@ -10,6 +10,7 @@ import {
 } from '../state/recentWorkspaces'
 import type { ThemePreference } from '../styles/theme'
 import Button from './ui/Button'
+import TextInput from './ui/TextInput'
 import styles from './WelcomeScreen.module.css'
 import {
   closeWelcomeImportDialog,
@@ -36,6 +37,9 @@ export default function WelcomeScreen({
   const { ts } = useI18n()
   const themePreference = useWorkbenchStore((s) => s.themePreference)
   const setThemePreference = useWorkbenchStore((s) => s.setThemePreference)
+  const locale = useWorkbenchStore((s) => s.locale)
+  const setLocale = useWorkbenchStore((s) => s.setLocale)
+  const openSampleWorkspace = useWorkbenchStore((s) => s.openSampleWorkspace)
   const [dialogMode, setDialogMode] = useState<'path' | 'clone' | null>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
   const [workspacePath, setWorkspacePath] = useState('')
@@ -116,6 +120,14 @@ export default function WelcomeScreen({
     <div className={styles.screen}>
       <button
         type="button"
+        className={`${styles.themeBtn} ${styles.langBtn}`}
+        onClick={() => setLocale(locale === 'zh' ? 'en' : 'zh')}
+        aria-label={ts('topBar.language')}
+      >
+        {locale === 'zh' ? 'English' : '中文'}
+      </button>
+      <button
+        type="button"
         className={styles.themeBtn}
         onClick={cycleTheme}
         aria-label={ts('topBar.theme')}
@@ -131,7 +143,8 @@ export default function WelcomeScreen({
 
         {welcomeError && (
           <div className={styles.error} role="alert">
-            {welcomeError}
+            <AlertTriangle className={styles.errorIcon} size={14} strokeWidth={1.75} aria-hidden />
+            <span>{welcomeError}</span>
           </div>
         )}
         {status && (
@@ -142,7 +155,7 @@ export default function WelcomeScreen({
 
         <div className={styles.actions}>
           <button type="button" className={styles.tile} onClick={openProject} disabled={busy}>
-            <FolderOpen size={18} strokeWidth={1.5} aria-hidden />
+            <FolderOpen size={20} strokeWidth={1.75} aria-hidden />
             <span>{ts('welcome.openProject')}</span>
           </button>
           <button
@@ -154,8 +167,19 @@ export default function WelcomeScreen({
             }}
             disabled={busy}
           >
-            <GitBranch size={18} strokeWidth={1.5} aria-hidden />
+            <GitBranch size={20} strokeWidth={1.75} aria-hidden />
             <span>{ts('welcome.cloneRepo')}</span>
+          </button>
+          <button
+            type="button"
+            className={styles.tile}
+            onClick={() => {
+              void openSampleWorkspace()
+            }}
+            disabled={busy}
+            data-testid="welcome-open-sample"
+          >
+            <span>{ts('welcome.openSample')}</span>
           </button>
         </div>
 
@@ -201,12 +225,11 @@ export default function WelcomeScreen({
               }}
             >
               <h2 className={styles.dialogTitle}>{ts('welcome.openProject')}</h2>
-              <label className={styles.dialogLabel} htmlFor="workspace-path">
-                {ts('welcome.pathLabel')}
-              </label>
-              <input
+              <TextInput
                 id="workspace-path"
-                className={styles.dialogInput}
+                fieldClassName={styles.dialogField}
+                label={ts('welcome.pathLabel')}
+                mono
                 value={workspacePath}
                 onChange={(event) => setWorkspacePath(event.target.value)}
                 placeholder={ts('welcome.pathPlaceholder')}
@@ -228,12 +251,11 @@ export default function WelcomeScreen({
               }}
             >
               <h2 className={styles.dialogTitle}>{ts('welcome.cloneRepo')}</h2>
-              <label className={styles.dialogLabel} htmlFor="clone-url">
-                {ts('welcome.cloneUrlLabel')}
-              </label>
-              <input
+              <TextInput
                 id="clone-url"
-                className={styles.dialogInput}
+                fieldClassName={styles.dialogField}
+                label={ts('welcome.cloneUrlLabel')}
+                mono
                 value={cloneUrl}
                 onChange={(event) => setCloneUrl(event.target.value)}
                 placeholder={ts('welcome.cloneUrlPlaceholder')}

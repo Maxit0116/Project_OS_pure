@@ -1,0 +1,122 @@
+.root {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  flex-shrink: 0;
+  min-width: 0;
+  padding: var(--space-xs) var(--space-md);
+  background: var(--tech-bg-chrome);
+  border-top: 1px solid var(--tech-border);
+}
+
+.nav,
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.caption,
+.progress {
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+}
+
+.caption {
+  margin-right: var(--space-xs);
+}
+
+.button,
+.icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  min-height: 26px;
+  padding: 2px var(--space-sm);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.icon {
+  width: 26px;
+  padding: 0;
+}
+
+.button:hover:not(:disabled),
+.icon:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.active {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+  font-weight: 600;
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.button:focus-visible,
+.icon:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.help {
+  position: absolute;
+  z-index: 12;
+  right: var(--space-md);
+  bottom: calc(100% + var(--space-sm));
+  width: min(420px, calc(100% - 24px));
+  max-height: 320px;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: var(--space-md);
+  border-radius: 8px;
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  color: var(--tech-text-primary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.helpHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.steps {
+  margin: var(--space-sm) 0 0;
+  padding-left: 20px;
+  color: var(--tech-text-secondary);
+}
+
+.steps li + li {
+  margin-top: var(--space-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .icon {
+    transition: none;
+  }
+}

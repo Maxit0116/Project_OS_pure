@@ -14,7 +14,20 @@ import { createSettingsSubmitGuard } from './settingsSubmitGuard'
 import SettingsGroup from './SettingsGroup'
 import styles from './SettingsPanel.module.css'
 
-const PROVIDERS: ModelProvider[] = ['openai', 'anthropic', 'ollama', 'custom']
+const PROVIDERS: ModelProvider[] = [
+  'openai',
+  'anthropic',
+  'ollama',
+  'deepseek',
+  'openrouter',
+  'custom',
+]
+
+// Brand-correct casing where the plain capitalize-first-letter fallback would be wrong.
+const PROVIDER_LABELS: Partial<Record<ModelProvider, string>> = {
+  deepseek: 'DeepSeek',
+  openrouter: 'OpenRouter',
+}
 
 const API_FORMATS: ModelApiFormat[] = [
   'openai_chat',
@@ -187,7 +200,8 @@ export default function ModelProfilesSection() {
               label:
                 value === 'custom'
                   ? ts('settings.customProvider')
-                  : value.charAt(0).toUpperCase() + value.slice(1),
+                  : PROVIDER_LABELS[value] ??
+                    value.charAt(0).toUpperCase() + value.slice(1),
             }))}
           />
           {isCustom && (

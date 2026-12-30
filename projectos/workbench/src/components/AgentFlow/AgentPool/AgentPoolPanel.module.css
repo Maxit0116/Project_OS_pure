@@ -46,6 +46,39 @@
   text-transform: uppercase;
 }
 
+.clockBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 1px solid var(--tech-border, var(--color-border));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--tech-text-secondary, var(--color-text-secondary));
+  font-size: 10px;
+  cursor: pointer;
+  transition:
+    color 150ms var(--ease-out, ease-out),
+    border-color 150ms var(--ease-out, ease-out);
+}
+
+.clockBtn:hover,
+.clockBtn:focus-visible {
+  color: var(--tech-text-primary, var(--color-text-primary));
+  border-color: var(--tech-border-strong, rgba(255, 255, 255, 0.16));
+  outline: none;
+}
+
+.clockBtn:focus-visible {
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.clockBtn[aria-pressed='true'] {
+  color: var(--color-warning, #d29922);
+  border-color: color-mix(in srgb, var(--color-warning, #d29922) 45%, transparent);
+}
+
 .liveDot {
   width: 6px;
   height: 6px;

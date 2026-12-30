@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ShellSandboxConfigSchema } from "../../contracts/shell-sandbox.js";
 import { recordAuditApproval, shellCommandHash } from "./audit.js";
@@ -10,9 +10,16 @@ import { runHarnessShell } from "./run-shell.js";
 import {
   SOFT_RUN_CONCURRENCY_LIMIT,
   classifyShellInvocation,
+  ensureNodeSandboxPreload,
   loadShellSandboxConfig,
+  resolveWritableRoots,
   runSandboxedCommand,
 } from "./shell-sandbox.js";
+import {
+  resetSandboxCapabilityCache,
+  resolveSandboxCapability,
+  SANDBOX_EXEC_PATH,
+} from "./seatbelt-profile.js";
 
 const spawnCalls = vi.hoisted(() => ({
   calls: [] as unknown[][],
@@ -32,15 +39,26 @@ vi.mock("node:child_process", async () => {
 });
 
 describe("shell sandbox (H3.B)", () => {
+  afterEach(() => {
+    resetSandboxCapabilityCache();
+  });
+
   it("soft-allows known safe binaries", () => {
     const root = mkdtempSync(join(tmpdir(), "pos-sbx-"));
+    const softCapability = resolveSandboxCapability({
+      platform: "linux",
+      sandboxExecExists: false,
+    });
     const result = classifyShellInvocation({
       workspaceRoot: root,
       command: process.execPath,
       args: ["-e", "process.exit(0)"],
+      capability: softCapability,
     });
     expect(result.decision).toBe("sandboxed");
     expect(result.softOnly).toBe(true);
+    expect(result.isolationMode).toBe("soft");
+    expect(result.fallbackReason).toContain("platform_linux");
   });
 
   it("asks for unknown binaries when OS sandbox is unavailable", () => {
@@ -49,9 +67,34 @@ describe("shell sandbox (H3.B)", () => {
       workspaceRoot: root,
       command: "totally-unknown-agent-bin",
       args: ["--help"],
+      capability: resolveSandboxCapability({
+        platform: "linux",
+        sandboxExecExists: false,
+      }),
     });
     expect(result.decision).toBe("ask");
     expect(result.reasons.some((reason) => reason.includes("unknown_binary"))).toBe(
+      true,
+    );
+  });
+
+  it("sandboxes unknown binaries under macOS Seatbelt instead of asking", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-unk-seat-"));
+    const result = classifyShellInvocation({
+      workspaceRoot: root,
+      command: "totally-unknown-agent-bin",
+      args: ["--help"],
+      capability: {
+        softOnly: false,
+        isolationMode: "macos-seatbelt",
+        sandboxExecPath: SANDBOX_EXEC_PATH,
+      },
+    });
+    expect(result.decision).toBe("sandboxed");
+    expect(result.softOnly).toBe(false);
+    expect(result.isolationMode).toBe("macos-seatbelt");
+    expect(result.reasons).toContain("macos_seatbelt");
+    expect(result.reasons.some((reason) => reason.includes("unknown_binary_confined"))).toBe(
       true,
     );
   });
@@ -243,10 +286,58 @@ describe("shell sandbox (H3.B)", () => {
         args: ["-e", "process.exit(0)"],
         timeoutMs: 2_000,
       },
+      capability: resolveSandboxCapability({
+        platform: "linux",
+        sandboxExecExists: false,
+      }),
     });
     expect(spawnCalls.calls.length).toBeGreaterThan(0);
     const options = spawnCalls.calls.at(-1)?.[2] as { shell?: boolean };
     expect(options.shell).toBe(false);
+    const [spawnCmd] = spawnCalls.calls.at(-1) as [string, string[], unknown];
+    expect(spawnCmd).toBe(process.execPath);
+  });
+
+  it("wraps spawn argv with sandbox-exec when Seatbelt capability is active", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-wrap-"));
+    const fakeExec = join(root, "fake-sandbox-exec");
+    writeFileSync(
+      fakeExec,
+      [
+        "#!/bin/sh",
+        "# Linux CI stand-in for sandbox-exec: drop -f <profile> [--] then exec the rest.",
+        'while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done',
+        '[ "$1" = "--" ] && shift',
+        'exec "$@"',
+      ].join("\n"),
+      { encoding: "utf8", mode: 0o755 },
+    );
+
+    spawnCalls.calls.length = 0;
+    const result = await runSandboxedCommand({
+      cwd: root,
+      command: {
+        command: process.execPath,
+        args: ["-e", "process.exit(0)"],
+        timeoutMs: 5_000,
+      },
+      capability: {
+        softOnly: false,
+        isolationMode: "macos-seatbelt",
+        sandboxExecPath: fakeExec,
+      },
+    });
+
+    expect(spawnCalls.calls.length).toBeGreaterThan(0);
+    const [spawnCmd, spawnArgs] = spawnCalls.calls.at(-1) as [string, string[], unknown];
+    expect(spawnCmd).toBe(fakeExec);
+    expect(spawnArgs[0]).toBe("-f");
+    expect(spawnArgs[1]).toMatch(/\.sb$/u);
+    expect(spawnArgs[2]).toBe("--");
+    expect(spawnArgs[3]).toBe(process.execPath);
+    expect(result.status).toBe("passed");
+    expect(result.sandbox.isolationMode).toBe("macos-seatbelt");
+    expect(result.sandbox.softOnly).toBe(false);
   });
 
   it("rejects a command past the workspace concurrency limit", async () => {
@@ -491,5 +582,198 @@ describe("a verification command that runs in a folder of the project", () => {
     const atRoot = { command: "python3", args: ["-m", "pytest"], timeoutMs: 300_000 };
     expect(shellCommandHash({ ...atRoot, cwd: "backend" })).not.toBe(shellCommandHash(atRoot));
     expect(shellCommandHash({ ...atRoot })).toBe(shellCommandHash({ command: "python3", args: ["-m", "pytest"], timeoutMs: 1_000 }));
+  });
+});
+
+/**
+ * SB-3: an allow-listed `node` may no longer freely open the network or write outside the workspace.
+ * The guard is an in-process Node preload (`--require`). Without Seatbelt, `softOnly` stays true;
+ * with Seatbelt it remains defense in depth under `isolationMode: "macos-seatbelt"`.
+ */
+describe("soft sandbox tightening for an allow-listed node (SB-3)", () => {
+  const noNetwork = {
+    version: "0.1.0" as const,
+    networkAccess: false,
+    additionalWritableRoots: [] as string[],
+    allowTempWrites: false,
+  };
+
+  it("materializes a reusable preload file", () => {
+    const preload = ensureNodeSandboxPreload();
+    expect(preload.endsWith(".cjs")).toBe(true);
+    expect(existsSync(preload)).toBe(true);
+    expect(ensureNodeSandboxPreload()).toBe(preload);
+  });
+
+  it("marks a sandboxed node runtime with the soft guard, without claiming OS isolation when soft-only", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-guard-"));
+    const result = classifyShellInvocation({
+      workspaceRoot: root,
+      command: process.execPath,
+      args: ["-e", "process.exit(0)"],
+      capability: resolveSandboxCapability({
+        platform: "linux",
+        sandboxExecExists: false,
+      }),
+    });
+    expect(result.decision).toBe("sandboxed");
+    expect(result.softOnly).toBe(true);
+    expect(result.isolationMode).toBe("soft");
+    expect(result.reasons.some((reason) => reason.startsWith("node_soft_guard"))).toBe(true);
+  });
+
+  it("keeps the node soft guard as defense in depth under Seatbelt (softOnly false)", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-guard-seat-"));
+    const result = classifyShellInvocation({
+      workspaceRoot: root,
+      command: process.execPath,
+      args: ["-e", "process.exit(0)"],
+      capability: {
+        softOnly: false,
+        isolationMode: "macos-seatbelt",
+        sandboxExecPath: SANDBOX_EXEC_PATH,
+      },
+    });
+    expect(result.decision).toBe("sandboxed");
+    expect(result.softOnly).toBe(false);
+    expect(result.isolationMode).toBe("macos-seatbelt");
+    expect(result.reasons).toContain("macos_seatbelt");
+    expect(result.reasons.some((reason) => reason.startsWith("node_soft_guard"))).toBe(true);
+  });
+
+  it("computes writable roots from workspace, temp, and config", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-roots-"));
+    const withTemp = resolveWritableRoots(root, {
+      version: "0.1.0",
+      networkAccess: false,
+      additionalWritableRoots: ["vendor"],
+      allowTempWrites: true,
+    });
+    expect(withTemp).toContain(realpathSync(root));
+    expect(withTemp).toContain(realpathSync(tmpdir()));
+    expect(withTemp).toContain(realpathSync(root) + "/vendor");
+
+    const withoutTemp = resolveWritableRoots(root, {
+      version: "0.1.0",
+      networkAccess: false,
+      additionalWritableRoots: [],
+      allowTempWrites: false,
+    });
+    expect(withoutTemp).toEqual([realpathSync(root)]);
+  });
+
+  it("blocks an outbound socket connect when networkAccess is false", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-net-block-"));
+    const marker = join(root, "net-result.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: { ...noNetwork, allowTempWrites: true },
+      command: {
+        command: process.execPath,
+        args: [
+          "-e",
+          `try { require('node:net').connect(9, '127.0.0.1'); require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'CONNECTED'); } catch (e) { require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'BLOCKED:' + (e.code || 'err')); }`,
+        ],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(readFileSync(marker, "utf8")).toContain("BLOCKED");
+  });
+
+  it("rejects fetch when networkAccess is false", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-fetch-block-"));
+    const marker = join(root, "fetch-result.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: { ...noNetwork, allowTempWrites: true },
+      command: {
+        command: process.execPath,
+        args: [
+          "-e",
+          `Promise.resolve(fetch('http://127.0.0.1:9/')).then(() => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'OK')).catch((e) => require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'BLOCKED:' + (e.code || 'err')));`,
+        ],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(readFileSync(marker, "utf8")).toContain("BLOCKED");
+  });
+
+  it("does not block the network when networkAccess is true", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-net-ok-"));
+    const marker = join(root, "net-ok.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: { version: "0.1.0", networkAccess: true, additionalWritableRoots: [], allowTempWrites: true },
+      command: {
+        command: process.execPath,
+        args: [
+          "-e",
+          `try { const s = require('node:net').connect(9, '127.0.0.1'); s.on('error', () => {}); s.destroy(); require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'NOTBLOCKED'); } catch (e) { require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'BLOCKED:' + (e.code || 'err')); }`,
+        ],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(readFileSync(marker, "utf8")).toBe("NOTBLOCKED");
+  });
+
+  it("allows writes inside the workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-write-in-"));
+    const inside = join(root, "inside.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: noNetwork,
+      command: {
+        command: process.execPath,
+        args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(inside)}, 'ok')`],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(existsSync(inside)).toBe(true);
+    expect(readFileSync(inside, "utf8")).toBe("ok");
+  });
+
+  it("blocks writes outside the workspace roots", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-write-out-"));
+    const outside = mkdtempSync(join(tmpdir(), "pos-sbx-escape-"));
+    const escape = join(outside, "escape.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      // allowTempWrites:false so the sibling temp dir is not an allowed root.
+      config: noNetwork,
+      command: {
+        command: process.execPath,
+        args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(escape)}, 'escaped')`],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("failed");
+    expect(existsSync(escape)).toBe(false);
+  });
+
+  it("confines writes even for additionalWritableRoots, and allows them", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-sbx-extra-root-"));
+    mkdirSync(join(root, "vendor"), { recursive: true });
+    const allowed = join(root, "vendor", "cache.txt");
+    const result = await runSandboxedCommand({
+      cwd: root,
+      config: { version: "0.1.0", networkAccess: false, additionalWritableRoots: ["vendor"], allowTempWrites: false },
+      command: {
+        command: process.execPath,
+        args: ["-e", `require('node:fs').writeFileSync(${JSON.stringify(allowed)}, 'cached')`],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+    expect(result.status).toBe("passed");
+    expect(readFileSync(allowed, "utf8")).toBe("cached");
   });
 });

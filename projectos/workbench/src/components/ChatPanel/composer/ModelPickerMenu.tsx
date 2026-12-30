@@ -103,9 +103,11 @@ export default function ModelPickerMenu({
           <p className={styles.modelHint}>{ts('composer.runtimeHelp')}</p>
         </div>
       )}
-      <p className={styles.modelHint} role={pending ? 'status' : undefined}>
-        {ts(pending ? 'composer.savingModel' : 'composer.modelChoiceHelp')}
-      </p>
+      {pending ? (
+        <p className={styles.modelHint} role="status">
+          {ts('composer.savingModel')}
+        </p>
+      ) : null}
       <button type="button" className={styles.menuItem} onClick={onManage} disabled={pending}>
         <Settings2 size={14} aria-hidden />{ts('composer.manageModels')}
       </button>

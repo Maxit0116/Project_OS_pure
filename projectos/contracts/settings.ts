@@ -32,6 +32,8 @@ export const ModelProviderSchema = z.enum([
   "openai",
   "anthropic",
   "ollama",
+  "deepseek",
+  "openrouter",
   "custom",
   /** @deprecated Use provider "custom" with apiFormat "openai_chat" */
   "openai_compatible",
@@ -49,6 +51,17 @@ export const PROVIDER_PRESETS = {
   ollama: {
     apiFormat: "ollama_chat" as const,
     defaultBaseUrl: "http://127.0.0.1:11434",
+  },
+  // DeepSeek and OpenRouter both speak the OpenAI Chat Completions protocol, so they reuse the
+  // openai_chat adapter — no new apiFormat or transport abstraction. They are first-class only so
+  // the UI can offer their endpoints without the person typing a base URL under provider "custom".
+  deepseek: {
+    apiFormat: "openai_chat" as const,
+    defaultBaseUrl: "https://api.deepseek.com/v1",
+  },
+  openrouter: {
+    apiFormat: "openai_chat" as const,
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
   },
 } as const;
 
@@ -76,6 +89,24 @@ const HttpEndpointSchema = z.string().min(1).max(2_048).superRefine((endpoint, c
 });
 
 export const McpTransportSchema = z.enum(["stdio", "http"]);
+
+/**
+ * Optional Mirabase Context Compiler sidecar (Ask/Plan only).
+ * Default off. Prefer Marketplace → community.mirabase MCP, or set this
+ * explicitly. Never widens write paths.
+ */
+export const MirabaseSettingsSchema = z
+  .object({
+    /** Master switch for the Context Compiler adapter. */
+    enabled: z.boolean(),
+    /** Engine root (not the /mcp path). Default local starter. */
+    apiUrl: HttpEndpointSchema.default("http://127.0.0.1:4010"),
+    /** SecretStore ref for Bearer API key (agent-scoped key, never root). */
+    authRef: z.string().min(1).max(200).optional(),
+    budgetTokens: z.number().int().min(500).max(16_000).optional(),
+    timeoutMs: z.number().int().min(500).max(8_000).optional(),
+  })
+  .strict();
 
 export const McpServerConfigSchema = z
   .object({
@@ -162,6 +193,8 @@ export const ProjectOSSettingsSchema = z
     projectId: z.string(),
     updatedAt: z.string().optional(),
     presentationMode: z.boolean(),
+    /** The language the person reads the app in; the map's own text (names, summaries, connections) is written in it. */
+    interfaceLanguage: z.enum(["en", "zh"]).optional(),
     execution: z
       .object({
         mode: ExecutionModeSchema,
@@ -194,6 +227,11 @@ export const ProjectOSSettingsSchema = z
     retrieval: z.object({
       memoryEgress: z.boolean(),
       externalDocs: z.boolean(),
+    }).strict().optional(),
+    mirabase: MirabaseSettingsSchema.optional(),
+    /** Read-only CodeGraph backend. Default on for real workspaces. */
+    codeGraph: z.object({
+      enabled: z.boolean(),
     }).strict().optional(),
   })
   .strict();
@@ -231,6 +269,7 @@ export type AgentProfile = z.infer<typeof AgentProfileSchema>;
 export type McpTransport = z.infer<typeof McpTransportSchema>;
 export type McpServerConfig = z.infer<typeof McpServerConfigSchema>;
 export type McpToolDescriptor = z.infer<typeof McpToolDescriptorSchema>;
+export type MirabaseSettings = z.infer<typeof MirabaseSettingsSchema>;
 export type ProjectOSSettings = z.infer<typeof ProjectOSSettingsSchema>;
 export type SettingsPatch = z.infer<typeof SettingsPatchSchema>;
 export type ConnectionTestResult = z.infer<typeof ConnectionTestResultSchema>;

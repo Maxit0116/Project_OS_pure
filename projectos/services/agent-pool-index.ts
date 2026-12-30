@@ -139,6 +139,7 @@ export function createWorkforceAgent(
       modelProfileId: draft.modelProfileId ?? null,
       skillIds: draft.skillIds,
       mcpServerIds: draft.mcpServerIds,
+      ...(draft.playbookIds?.length ? { playbookIds: draft.playbookIds } : {}),
       ...(draft.permissionNotes ? { permissionNotes: draft.permissionNotes } : {}),
     },
   });
@@ -171,6 +172,13 @@ export function updateWorkforceAgent(
       modelProfileId: draft.modelProfileId ?? null,
       skillIds: draft.skillIds,
       mcpServerIds: draft.mcpServerIds,
+      ...(draft.playbookIds !== undefined
+        ? draft.playbookIds.length
+          ? { playbookIds: draft.playbookIds }
+          : {}
+        : existing.config.playbookIds?.length
+          ? { playbookIds: existing.config.playbookIds }
+          : {}),
       ...(draft.permissionNotes
         ? { permissionNotes: draft.permissionNotes }
         : existing.config.permissionNotes

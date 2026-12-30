@@ -9,6 +9,7 @@ import type {
 import { AgentRunEventSchema } from '@contracts/index'
 import { agentActionMetadata } from '../components/AgentFlow/AgentActionRow'
 import {
+  applyRunEventsToState,
   checkpointPatchForAppliedResult,
   isAgentDelegationEvent,
   reduceRunEventState,
@@ -169,8 +170,9 @@ describe('Agent Flow action trace state', () => {
     const afterProposed = reduceRunEventState(baseState(), proposed)
     expect(afterProposed.diffReady).toBeUndefined()
     expect(afterProposed.diffReviewOnlyReason).toMatch(/validation/i)
-    expect(afterProposed.centerTab).toBe('code')
-    expect(afterProposed.codeSubTab).toBe('diff')
+    // Stay on Function Map / Sessions — do not steal the center tab.
+    expect(afterProposed.centerTab).toBeUndefined()
+    expect(afterProposed.codeSubTab).toBeUndefined()
 
     const ready = AgentRunEventSchema.parse({
       eventId: 'evt_ready',
@@ -186,6 +188,68 @@ describe('Agent Flow action trace state', () => {
     expect(afterReady.diffReady).toBe(true)
     expect(afterReady.flowStatus).toBe('awaiting_review')
     expect(afterReady.diffReviewOnlyReason).toBeNull()
+  })
+
+  it('does not yank Sessions (or other non-code tabs) to Code/Diff on diff_proposed', () => {
+    const proposed = AgentRunEventSchema.parse({
+      eventId: 'evt_proposed_sessions',
+      runId: 'run_leaf',
+      timestamp: '2026-11-07T00:00:00.000Z',
+      type: 'diff_proposed',
+      payload: {
+        files: [{ path: 'macos/Package.swift', operation: 'modify' }],
+      },
+    })
+    const afterSessions = reduceRunEventState(
+      { ...baseState(), centerTab: 'sessions', codeSubTab: 'editor' },
+      proposed,
+    )
+    expect(afterSessions.centerTab).toBeUndefined()
+    expect(afterSessions.codeSubTab).toBeUndefined()
+    expect(afterSessions.diffReviewOnlyReason).toMatch(/validation/i)
+
+    const afterCode = reduceRunEventState(
+      { ...baseState(), centerTab: 'code', codeSubTab: 'editor' },
+      proposed,
+    )
+    expect(afterCode.centerTab).toBeUndefined()
+    expect(afterCode.codeSubTab).toBe('diff')
+  })
+
+  it('session restore replay keeps Sessions tab when events include diff_proposed', () => {
+    const events = [
+      AgentRunEventSchema.parse({
+        eventId: 'evt_start',
+        runId: 'run_restore',
+        timestamp: '2026-11-07T00:00:00.000Z',
+        type: 'run_started',
+        payload: {},
+      }),
+      AgentRunEventSchema.parse({
+        eventId: 'evt_proposed_restore',
+        runId: 'run_restore',
+        timestamp: '2026-11-07T00:00:01.000Z',
+        type: 'diff_proposed',
+        payload: {
+          files: [{ path: 'src/a.ts', operation: 'modify' }],
+        },
+      }),
+      AgentRunEventSchema.parse({
+        eventId: 'evt_ready_restore',
+        runId: 'run_restore',
+        timestamp: '2026-11-07T00:00:02.000Z',
+        type: 'diff_ready',
+        payload: { fileCount: 1, paths: ['src/a.ts'] },
+      }),
+    ]
+    const patch = applyRunEventsToState(
+      { ...baseState(), centerTab: 'sessions', codeSubTab: 'editor' },
+      events,
+    )
+    expect(patch.centerTab).toBeUndefined()
+    expect(patch.codeSubTab).toBeUndefined()
+    expect(patch.diffReady).toBe(true)
+    expect(patch.diffReviewOnlyReason).toBeNull()
   })
 
   it('keeps Apply blocked until parent batch_validation_result is valid', () => {
@@ -397,15 +461,22 @@ describe('Agent Flow action trace state', () => {
       backupId: 'backup-automatic',
       verificationStatus: 'failed',
     })
+    expect(verificationPatch.centerTab).toBeUndefined()
+    expect(verificationPatch.codeSubTab).toBeUndefined()
     expect(verificationPatch).toMatchObject({
-      centerTab: 'code',
-      codeSubTab: 'diff',
       messages: [{
         id: 'automatic_apply_run_trace',
         role: 'assistant',
         format: 'markdown',
       }],
     })
+    // Already on Code: flip to Diff sub-tab without changing the center tab.
+    const verificationOnCode = reduceRunEventState(
+      { ...verifiedState, centerTab: 'code', codeSubTab: 'editor' },
+      verification,
+    )
+    expect(verificationOnCode.centerTab).toBeUndefined()
+    expect(verificationOnCode.codeSubTab).toBe('diff')
     // The test used to pin "Changed and verified" for a run whose verification FAILED. A summary must
     // only claim what was checked.
     expect(verificationPatch.messages?.[0]?.content).toContain('verification failed')

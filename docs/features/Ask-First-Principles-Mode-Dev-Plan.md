@@ -1,13 +1,17 @@
 # Ask · First Principles Mode Dev Plan
 
 **状态**：Implemented FP-0…FP-6（2026-11-05）— 契约 / Ask 二级 pill / fallback+LLM 动态出题（失败降级）/ Thesis 落盘 / Plan·Agent handoff / L4 Diagram / Soft suggest / 只读探索打脸 / Conflict Card / Go 可选写入 `.projectos/features.json`（尊重 `locked`）。FP-7 打磨仍 Planned。  
-**产品名**：Ask · First Principles / Ask · 立论（代码前缀 `firstPrinciples` / `fp`）  
-**产品定位一句话**：Ask 下的**二级 mode**——用第一性原理分层推导 + 卡片点选 + Diagram Graph 联动，帮独立开发者 / solo founder 在动手前把模糊 feature vision 推成可证伪的 Thesis；结案后才允许升 Plan 或切 Agent。  
+**产品名**：Ask · First Principles / Ask · 立论（代码前缀 `firstPrinciples` / `fp`）→ **升格为 DeepTalk**（见 Consolidation）  
+**产品定位一句话**：用第一性原理分层推导 + 卡片点选 + Diagram Graph 联动，帮独立开发者 / solo founder 在动手前把模糊 feature vision 推成可证伪的 Thesis；结案后才允许升 Plan 或切 Agent。
+
+> **Mode 表面权威已迁移**：本能力升格为一级 stance **DeepTalk**（不再挂 Ask 二级、进入 Composer 一级枚举）。协议 / Thesis / 卡片仍以本文为准；stance 归属以 [`Chat-Modes-Consolidation-Dev-Plan.md`](./Chat-Modes-Consolidation-Dev-Plan.md) 为准。
+
 **权威邻居**：
 
 | 文档 | 关系 |
 |------|------|
-| [`Chat-Modes-Cursor-Parity-Dev-Plan.md`](./Chat-Modes-Cursor-Parity-Dev-Plan.md) | 一级 mode 仍是 Ask / Plan / Agent / Debug / Anchored；本能力是 **Ask 的二级态**，**不**进入 `CHAT_MODES` / `CYCLE_CHAT_MODES` |
+| [`Chat-Modes-Consolidation-Dev-Plan.md`](./Chat-Modes-Consolidation-Dev-Plan.md) | **现行**：DeepTalk 一级 stance；Ask/Plan 并入 Agent |
+| [`Chat-Modes-Cursor-Parity-Dev-Plan.md`](./Chat-Modes-Cursor-Parity-Dev-Plan.md) | 历史：曾规定本能力为 Ask 二级、不进 `CHAT_MODES`（已 superseded） |
 | [`Requirement-Alignment-Card-Dev-Plan.md`](./Requirement-Alignment-Card-Dev-Plan.md) | Alignment = Agent 开跑前「做什么」契约；本 mode = 更上游的「该不该做 / 问题是否立得住」 |
 | [`Diagram-Graph-Dev-Plan.md`](./Diagram-Graph-Dev-Plan.md) | 立论中的结构外脑；复用 `generateDiagram` + `DiagramSummaryCard` + overlay；含 UI 时建议同 Graph 的 `ui-wireframe` 线稿（见 [`UI-Wireframe-Pack-Dev-Plan.md`](./UI-Wireframe-Pack-Dev-Plan.md)）；**不**走 Design Tab；不替代 Function Map |
 | [`Product-Lab-Dev-Plan.md`](./Product-Lab-Dev-Plan.md) | Lab 也不进 `CHAT_MODES`（顶栏入口）；本 mode 挂在 Composer Ask 二级，样板可参考「旁路状态、不污染一级枚举」 |

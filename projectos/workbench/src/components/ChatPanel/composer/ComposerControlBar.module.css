@@ -4,7 +4,6 @@
   gap: 6px;
   padding: 6px 8px;
   min-height: var(--chat-composer-footer-height);
-  border-top: 1px solid var(--color-border-subtle);
 }
 
 .leftCluster {
@@ -14,6 +13,76 @@
   flex: 1;
   min-width: 0;
   overflow: visible;
+}
+
+/* Agent flyout: left pin rail + right agent list */
+.agentFlyoutDual {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  min-height: 0;
+}
+
+.pinRail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 36px;
+  width: 36px;
+  padding: 6px 4px;
+  border-right: 1px solid var(--tech-border, var(--color-border));
+  box-sizing: border-box;
+}
+
+.pinRailBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--pin-color, var(--tech-text-secondary, var(--color-text-secondary)));
+  cursor: pointer;
+}
+
+.pinRailBtn:hover {
+  background: color-mix(in srgb, var(--pin-color, var(--tech-accent)) 14%, transparent);
+}
+
+.pinRailBtnActive {
+  background: color-mix(in srgb, var(--pin-color, var(--tech-accent)) 18%, transparent);
+  border-color: color-mix(in srgb, var(--pin-color, var(--tech-accent)) 42%, var(--tech-border, var(--color-border)));
+}
+
+.pinRailBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.pinAuto {
+  --pin-color: var(--tech-text-secondary, var(--color-text-secondary));
+}
+
+.pinAnswer {
+  --pin-color: var(--chat-mode-ask, var(--color-success));
+}
+
+.pinPlan {
+  --pin-color: var(--chat-mode-plan, var(--color-warning));
+}
+
+.pinBuild {
+  --pin-color: var(--tech-text-primary, var(--color-text-primary));
+}
+
+.agentFlyoutAgents {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .rightCluster {
@@ -147,17 +216,24 @@
   flex-direction: row;
   align-items: flex-end;
   gap: 0;
-  /* Primary 132 + secondary 176 = 308; leave a little room for shadows. */
-  max-width: min(320px, calc(100vw - 32px));
+  /* Primary 132 + agent flyout (pin 36 + list 176) ≈ 344 */
+  max-width: min(360px, calc(100vw - 32px));
 }
 
 .agentFlyoutHost {
   flex: 0 0 auto;
+  width: 212px;
+  min-width: 212px;
+  max-width: 212px;
+  /* Overlap 1px so the pointer never falls through the seam into the parent leave. */
+  margin-left: -1px;
+}
+
+.agentFlyoutHostPlain {
+  /* Capture surfaces without protocol pin: keep prior agent-only width. */
   width: 176px;
   min-width: 176px;
   max-width: 176px;
-  /* Overlap 1px so the pointer never falls through the seam into the parent leave. */
-  margin-left: -1px;
 }
 
 .agentFlyout {
@@ -301,6 +377,10 @@
   --mode-color: var(--tech-text-primary, var(--color-text-primary));
 }
 
+.modeDeepTalk {
+  --mode-color: var(--chat-mode-deeptalk, var(--color-info, #6ea8fe));
+}
+
 .modeDebug {
   --mode-color: var(--chat-mode-debug, var(--color-error));
 }
@@ -367,6 +447,42 @@
   opacity: 0.85;
   cursor: default;
   flex-shrink: 0;
+}
+
+.routeChip {
+  flex-shrink: 0;
+  max-width: 140px;
+}
+
+.routeChip:not(:disabled) {
+  border-color: color-mix(in srgb, var(--tech-accent) 45%, var(--tech-border-strong));
+  background: color-mix(in srgb, var(--tech-accent) 14%, var(--tech-bg-muted));
+  color: var(--tech-text-primary);
+}
+
+.routeChip:not(:disabled):hover {
+  border-color: var(--tech-accent);
+  background: color-mix(in srgb, var(--tech-accent) 22%, var(--tech-bg-muted));
+}
+
+.routeChip:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  border-color: var(--tech-border);
+  background: transparent;
+  color: var(--tech-text-muted);
+}
+
+.routeChipIcon {
+  flex-shrink: 0;
+  color: inherit;
+}
+
+.routeChipLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
 }
 
 .iconAction {

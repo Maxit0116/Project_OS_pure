@@ -76,7 +76,7 @@ function BrowserTabItem({
           onClose(tabId)
         }}
       >
-        <X size={16} strokeWidth={2.25} />
+        <X size={16} strokeWidth={1.75} />
       </button>
     </div>
   )

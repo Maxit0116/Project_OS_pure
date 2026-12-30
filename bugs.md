@@ -12,6 +12,16 @@ Verification tally: **18 confirmed · 2 plausible · 3 refuted · 2 mitigated** 
 
 ---
 
+## Status note (2026-12-22) — do not treat narrative sections below as a live defect list
+
+This register remains a **historical** audit ledger relative to current `graph` tip `d4b823c` (Wave 3D product-memory sync). It is **not** a fresh full-codebase re-audit.
+
+**Still accurate from the 2026-11-30 Stream D spot-check** (and still present on tip): path containment on `deleteMapAsset` / map-image / `getFileContent`, IPC sender trust + `openExternal` allowlisting, and absence of the old design-preview measurement subsystem. The IPv6-literal bracket SSRF gap in `classifyLoopMaterialUrl` was fixed with tests in `loop-url-fetch-policy.ts` and remains gated by Graph CI security jobs.
+
+**Wave 2 / tip context (not a re-open of the old Critical/High rows):** PR #44 closed several local backend gaps (persisted-run interrupt reconcile, LoopGraph typecheck baseline, Loops offline auto-settle + node ACL, HAP delegate / durable decisions, large-file exact-edits). Dec 18–22 added Asset Library, Reminder team board / chat-digest, Diagram Graph refinements, and Agent Pool decision-trace P0 — see `feature-list.md` / `progress.md`. Open product gaps (live OAuth, Asset Library cloud cutover, Agent Pool P1+, packaged-app re-acceptance, Electron E2E beyond scaffold) are tracked there, not as new BUG-* IDs here.
+
+Other narrative entries below were **not** re-audited on `d4b823c`. Treat severity tables as historical unless a later entry explicitly re-verifies them.
+
 ## ✅ Resolution status (2026-07-21) — register fully resolved
 
 Every confirmed/plausible finding has been fixed (Codex-implemented, Claude-reviewed, gate-green) and committed on branch `backend` across commits `ed51cb3 … 487bd4c`. Final state: forced-real suite **933/933**, sample-app `tsc --noEmit` **0 errors**, core/workbench/desktop typecheck+build pass, fixture mirrors byte-identical.
@@ -107,6 +117,8 @@ Medium/low corrections: **M35, M41, M43, L45 = REFUTED** (details below); **M44,
 
 ### BUG-H3 — SSRF + no timeout + unbounded body in external-agent connector — CONFIRMED (H)
 `contracts/settings.ts:93` (bare `endpoint`); `services/connectors/external-agent-connector.ts`. Arbitrary endpoint receives the stored auth secret; no timeout; uncapped body → `169.254.169.254` reachable + token exfil. **Fix:** scheme/host allowlist + `fetchWithTimeout` + size cap.
+
+**Loops / Task Materials follow-on (2026-11-10):** URL and file materials for Loop runs are untrusted references. Production URL fetch must default-deny localhost/link-local/private ranges, block redirect bypass, and never treat embedded instructions as authorization. Loopback DI tests may inject transports; production policy must not be relaxed. Authority: [`docs/features/Loops-Graph-Project-Workflow-and-Materials-Dev-Plan.md`](docs/features/Loops-Graph-Project-Workflow-and-Materials-Dev-Plan.md) §5.
 
 ### BUG-H4 — Privileged IPC channels lack sender/frame validation — CONFIRMED · Verified sev **M**
 `desktop/src/main/registerProjectOsIpc.ts:67`, `registerTerminalIpc.ts`, `registerShellIpc.ts` (only design-preview channels validate), window has `webviewTag:true`. **Codex:** confirmed but **Medium** — impact is *missing main-boundary hardening*; current guest isolation makes direct-guest exploitation not reachable as originally worded. **Fix:** `assertTrustedHostRenderer`-style gate on all non-design channels.

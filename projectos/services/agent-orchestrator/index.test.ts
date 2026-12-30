@@ -1,9 +1,10 @@
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { copySampleTree } from "../../test-support/copy-sample.js";
 import { ProjectOSSettingsSchema, type ModelProfile } from "../../contracts/settings.js";
 import type { PromptRefinement } from "../../contracts/prompt-refinement.js";
 import type { RequestIntent } from "../../contracts/request-intent.js";
@@ -453,7 +454,7 @@ describe("AgentOrchestrator generated diff truthfulness", () => {
     const tempRoot = mkdtempSync(join(tmpdir(), "projectos-generation-stale-"));
     temporaryRoots.push(tempRoot);
     const workspaceRoot = join(tempRoot, "sample-graph-saas");
-    cpSync(sampleWorkspaceRoot, workspaceRoot, { recursive: true });
+    copySampleTree(sampleWorkspaceRoot, workspaceRoot);
     rmSync(join(workspaceRoot, ".projectos", "settings.json"), { force: true });
     const relativePath = "app/login/page.tsx";
     const targetPath = join(workspaceRoot, relativePath);
@@ -875,7 +876,7 @@ describe("AgentOrchestrator generated diff truthfulness", () => {
     const tempRoot = mkdtempSync(join(tmpdir(), "projectos-transient-reasoning-"));
     temporaryRoots.push(tempRoot);
     const workspaceRoot = join(tempRoot, "sample-graph-saas");
-    cpSync(sampleWorkspaceRoot, workspaceRoot, { recursive: true });
+    copySampleTree(sampleWorkspaceRoot, workspaceRoot);
     rmSync(join(workspaceRoot, ".projectos", "settings.json"), { force: true });
     const output = JSON.stringify({
       summary: "Reasoned scoped update",
@@ -2379,7 +2380,7 @@ describe("AgentOrchestrator generated diff truthfulness", () => {
 
       expect(harness.root.run.status).toBe("awaiting_review");
       const completed = harness.root.events.find((event) => event.type === "run_completed");
-      expect(completed).toMatchObject({ payload: { outcome: "whole_tree_validated_awaiting_group_apply", filesApplied: 0 } });
+      expect(completed).toMatchObject({ payload: { outcome: "whole_tree_validated_uncertain_awaiting_review", filesApplied: 0 } });
       expect(harness.root.batchReviewReason).toMatch(/could not be confirmed by reading the code/u);
       const summary = harness.root.events.find((event) => event.type === "decision_summary");
       expect(summary).toMatchObject({ payload: { summary: expect.stringMatching(/Review needed before anything is applied/u) } });
@@ -3372,7 +3373,7 @@ describe("AgentOrchestrator runtime executor dispatch", () => {
     await started;
     expect(state.diff).toBeUndefined();
     expect(state.run.status).toBe("cancelled");
-    expect(store.loadDecision(pending!.id)?.status).toBe("superseded");
+    expect(store.loadDecision(pending!.id)?.status).toBe("expired");
     expect(store.loadCheckpoint(`checkpoint_decision_wait_${runId}`)?.pendingDecisionIds).toEqual([]);
     expect(orchestrator.hasActiveDecisionWait(pending!.id)).toBe(false);
   });
@@ -3531,6 +3532,49 @@ describe("AgentOrchestrator runtime executor dispatch", () => {
       return { ...bundle, scope: { ...bundle.scope, nodeId: "feat_login" } } as typeof bundle;
     };
 
+    function hostNodeBundle(
+      workspace: Parameters<typeof localContextBundle>[0],
+      extraUnauthorizedPath = "app/admin/page.tsx",
+    ): NodeContextBundle {
+      const base = localContextBundle(workspace);
+      const unauthorized = "UNAUTHORIZED_ADMIN_MARKER";
+      return {
+        version: "0.2.0",
+        projectId: workspace.project.projectId,
+        assembledAt: "2026-07-18T00:00:00.000Z",
+        scope: { kind: "node", nodeId: "feat_login" },
+        responseLanguage: "und",
+        project: base.project,
+        neighborhood: {
+          ...base.neighborhood,
+          selected: base.neighborhood.selected,
+        },
+        fileManifest: [
+          ...base.fileManifest.map((file) => ({
+            ...file,
+            relationship: "connected" as const,
+          })),
+          {
+            path: extraUnauthorizedPath,
+            relationship: "connected",
+            linkedRole: "supporting",
+            disposition: "exact",
+            byteLength: unauthorized.length,
+            sha256: `sha256:${"a".repeat(64)}`,
+            includedByteLength: unauthorized.length,
+            content: unauthorized,
+          },
+        ],
+        allowedReadPaths: [...base.allowedReadPaths, extraUnauthorizedPath],
+        allowedWritePaths: [],
+        budget: {
+          ...base.budget,
+          selectedEstimatedTokens: 0,
+        },
+        bundleHash: `sha256:${"f".repeat(64)}`,
+      };
+    }
+
     function probeRun(parent: boolean, withValidator = parent) {
       const seen: { task?: ExecutorTask; inside?: unknown; outside?: string } = {};
       const probe: NodeExecutorAdapter = {
@@ -3605,6 +3649,174 @@ describe("AgentOrchestrator runtime executor dispatch", () => {
       expect(seen.task?.runId).toBe("run_runtime_child");
       expect(seen.task?.interfaceContracts).toEqual([contract]);
       expect(seen.task?.interfaceContractIds).toEqual([contract.contractId]);
+    });
+
+    it("projects inspectNode through the task's allowed read paths", async () => {
+      const seen: {
+        inspected?: NodeContextBundle;
+        outside?: string;
+      } = {};
+      const probe: NodeExecutorAdapter = {
+        id: "probe-inspect",
+        describe: () => new FakeExecutorAdapter().describe(),
+        start: async (task, host) => {
+          seen.inspected = await host.inspectNode({ taskId: task.taskId, nodeId: "feat_login" });
+          try {
+            await host.inspectNode({ taskId: task.taskId, nodeId: "container_saas_database" });
+          } catch (error) {
+            seen.outside = error instanceof Error ? error.message : String(error);
+          }
+          return new FakeExecutorAdapter({
+            proposal: {
+              proposalId: `proposal_${task.taskId}`,
+              taskId: task.taskId,
+              diff: {
+                runId: task.runId,
+                summary: "x",
+                files: [{
+                  path: "app/login/page.tsx",
+                  changeType: "modify",
+                  before: "SELECTED_CONTEXT_MARKER",
+                  after: "AFTER",
+                }],
+              },
+            },
+          }).start(task, host);
+        },
+      };
+      const workspace = new ProjectOSWorkspaceStore().loadWorkspace(sampleWorkspaceRoot);
+      const executors = new ExecutorRegistry();
+      executors.register(probe);
+      const assembled = hostNodeBundle(workspace);
+      const orchestrator = new AgentOrchestrator({
+        gateway: { complete: async () => { throw new Error("no model"); } } as unknown as ModelGateway,
+        settingsService: new SettingsService(new InMemorySecretStore()),
+        eventPersistence: "memory",
+        executors,
+        assembleNodeContext: async () => assembled,
+        validateGeneratedDiffScope() {},
+      });
+      orchestrator.createRun(workspace, refinement(), "feature_change", {
+        runId,
+        runtimeExecutor: { executorId: "probe-inspect" },
+        approvedIntent: runtimeIntent(workspace),
+        localContext: bundleFor(workspace),
+      });
+      await orchestrator.startRun(workspace, runId, toolContext());
+      expect(seen.inspected?.scope).toEqual({ kind: "node", nodeId: "feat_login" });
+      expect(seen.inspected?.allowedReadPaths).toEqual(["app/login/page.tsx", "lib/auth.ts"]);
+      expect(seen.inspected?.fileManifest.map((file) => file.path)).toEqual([
+        "app/login/page.tsx",
+        "lib/auth.ts",
+      ]);
+      expect(JSON.stringify(seen.inspected)).not.toContain("UNAUTHORIZED_ADMIN_MARKER");
+      expect(seen.outside).toMatch(/outside this task's subtree/u);
+    });
+
+    it("consults a node with a deterministic summary when no model profile is bound", async () => {
+      const seen: { consult?: { nodeId: string; answer: string; sourcePaths: string[] } } = {};
+      const probe: NodeExecutorAdapter = {
+        id: "probe-consult",
+        describe: () => new FakeExecutorAdapter().describe(),
+        start: async (task, host) => {
+          seen.consult = await host.consultNode({
+            taskId: task.taskId,
+            nodeId: "feat_login",
+            question: "Where is the login page implemented?",
+          });
+          return new FakeExecutorAdapter({
+            proposal: {
+              proposalId: `proposal_${task.taskId}`,
+              taskId: task.taskId,
+              diff: {
+                runId: task.runId,
+                summary: "x",
+                files: [{
+                  path: "app/login/page.tsx",
+                  changeType: "modify",
+                  before: "SELECTED_CONTEXT_MARKER",
+                  after: "AFTER",
+                }],
+              },
+            },
+          }).start(task, host);
+        },
+      };
+      const workspace = new ProjectOSWorkspaceStore().loadWorkspace(sampleWorkspaceRoot);
+      const executors = new ExecutorRegistry();
+      executors.register(probe);
+      const orchestrator = new AgentOrchestrator({
+        gateway: { complete: async () => { throw new Error("consult must not call the model without a profile"); } } as unknown as ModelGateway,
+        settingsService: new SettingsService(new InMemorySecretStore()),
+        eventPersistence: "memory",
+        executors,
+        assembleNodeContext: async () => hostNodeBundle(workspace),
+        validateGeneratedDiffScope() {},
+      });
+      orchestrator.createRun(workspace, refinement(), "feature_change", {
+        runId,
+        runtimeExecutor: { executorId: "probe-consult" },
+        approvedIntent: runtimeIntent(workspace),
+        localContext: bundleFor(workspace),
+      });
+      await orchestrator.startRun(workspace, runId, toolContext());
+      expect(seen.consult?.nodeId).toBe("feat_login");
+      expect(seen.consult?.sourcePaths).toEqual(["app/login/page.tsx", "lib/auth.ts"]);
+      expect(seen.consult?.answer).toContain("app/login/page.tsx");
+      expect(seen.consult?.answer).not.toContain("UNAUTHORIZED_ADMIN_MARKER");
+      expect(seen.consult?.answer).not.toContain("app/admin/page.tsx");
+    });
+
+    it("refuses host requestDecision until a durable decision store is wired", async () => {
+      const seen: { error?: string } = {};
+      const probe: NodeExecutorAdapter = {
+        id: "probe-decision-missing",
+        describe: () => new FakeExecutorAdapter().describe(),
+        start: async (task, host) => {
+          try {
+            await host.requestDecision({
+              taskId: task.taskId,
+              question: "Continue?",
+            });
+          } catch (error) {
+            seen.error = error instanceof Error ? error.message : String(error);
+          }
+          return new FakeExecutorAdapter({
+            proposal: {
+              proposalId: `proposal_${task.taskId}`,
+              taskId: task.taskId,
+              diff: {
+                runId: task.runId,
+                summary: "x",
+                files: [{
+                  path: "app/login/page.tsx",
+                  changeType: "modify",
+                  before: "SELECTED_CONTEXT_MARKER",
+                  after: "AFTER",
+                }],
+              },
+            },
+          }).start(task, host);
+        },
+      };
+      const workspace = new ProjectOSWorkspaceStore().loadWorkspace(sampleWorkspaceRoot);
+      const executors = new ExecutorRegistry();
+      executors.register(probe);
+      const orchestrator = new AgentOrchestrator({
+        gateway: { complete: async () => { throw new Error("no model"); } } as unknown as ModelGateway,
+        settingsService: new SettingsService(new InMemorySecretStore()),
+        eventPersistence: "memory",
+        executors,
+        validateGeneratedDiffScope() {},
+      });
+      orchestrator.createRun(workspace, refinement(), "feature_change", {
+        runId,
+        runtimeExecutor: { executorId: "probe-decision-missing" },
+        approvedIntent: runtimeIntent(workspace),
+        localContext: bundleFor(workspace),
+      });
+      await orchestrator.startRun(workspace, runId, toolContext());
+      expect(seen.error).toMatch(/request_decision/u);
     });
   });
 
@@ -4825,6 +5037,74 @@ describe("editing a file too large to send whole", () => {
     expect(state.run.status).toBe("awaiting_review");
   });
 
+  it("applies multiple distant search/replace edits without shifting later offsets", async () => {
+    const lines: string[] = [];
+    for (let index = 0; index < 40; index += 1) {
+      lines.push(`import { helper${index} } from "./helpers/helper${index}";`);
+    }
+    lines.push("", "export class App extends React.Component<AppProps, AppState> {");
+    for (let index = 0; index < 2_400; index += 1) {
+      if (index === 200) {
+        lines.push(
+          "  private handleNearTop = () => {",
+          '    return "NEAR_TOP";',
+          "  };",
+          "",
+        );
+      }
+      if (index === 2_000) {
+        lines.push(
+          "  private handleNearBottom = () => {",
+          '    return "NEAR_BOTTOM";',
+          "  };",
+          "",
+        );
+      }
+      lines.push(
+        `  private handleThing${index} = (event: Event) => {`,
+        `    const value = helper${index % 40}(event, ${index});`,
+        `    this.setState({ counter${index}: value });`,
+        "  };",
+        "",
+      );
+    }
+    lines.push("}", "");
+    const content = lines.join("\n");
+    const multiEdit = JSON.stringify({
+      summary: "Update distant handlers",
+      path: "app/login/page.tsx",
+      edits: [
+        { search: '    return "NEAR_BOTTOM";', replace: '    return "NEAR_BOTTOM_EDITED";' },
+        { search: '    return "NEAR_TOP";', replace: '    return "NEAR_TOP_EDITED";' },
+      ],
+    });
+    const multiPlan = validFileEditPlanOutput({
+      objective: "Update near-top and near-bottom handlers",
+      targetDescription: "Two distant App handlers",
+      anchors: ["App.handleNearTop", "App.handleNearBottom"],
+    });
+    const { orchestrator, workspace, requests } = createModelOrchestrator(
+      multiEdit,
+      [],
+      sampleWorkspaceRoot,
+      [{ output: multiPlan }],
+    );
+    const state = orchestrator.createRun(workspace, refinement(), "feature_change", {
+      localContext: largeContext(workspace, content),
+    });
+
+    await orchestrator.startRun(workspace, state.run.runId, toolContext());
+
+    expect(state.run.status).toBe("awaiting_review");
+    expect(state.diff?.files[0]?.after).toContain('return "NEAR_TOP_EDITED";');
+    expect(state.diff?.files[0]?.after).toContain('return "NEAR_BOTTOM_EDITED";');
+    expect(state.diff?.files[0]?.after).not.toContain('return "NEAR_TOP";');
+    expect(state.diff?.files[0]?.after).not.toContain('return "NEAR_BOTTOM";');
+    const generate = requests[1];
+    expect(JSON.stringify(generate?.input)).toContain("NEAR_TOP");
+    expect(JSON.stringify(generate?.input)).toContain("NEAR_BOTTOM");
+  });
+
   it("still sends a file that fits whole, and asks for the complete file as before", async () => {
     const { orchestrator, workspace, requests } = createModelOrchestrator(edit.replace("    this.startTextEditing(sceneX);", "SELECTED_CONTEXT_MARKER"));
     const state = orchestrator.createRun(workspace, refinement(), "feature_change", {
@@ -4835,7 +5115,7 @@ describe("editing a file too large to send whole", () => {
 
     expect(requests[0]?.systemPrompt).not.toContain("too large to show whole");
     expect(JSON.stringify(requests[0]?.input)).toContain('"content":"SELECTED_CONTEXT_MARKER"');
-    expect(requests[1]?.systemPrompt).toContain("The after value must be the complete modified file source");
+    expect(requests[1]?.systemPrompt).toContain("after is the complete modified file source");
     expect(requests[2]?.input).toMatchObject({ snapshot: { selectedFileContent: "SELECTED_CONTEXT_MARKER" } });
   });
 });

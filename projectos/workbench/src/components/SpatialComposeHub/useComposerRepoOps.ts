@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PinComposerHub } from '@contracts/spatial-pin'
 import {
   buildGithubGraphRecoveryPrompt,
-  classifyGithubGraphBlocker,
+  resolveGithubGraphBlocker,
+  type GithubGraphRecoveryKind,
   type PendingGithubGraphAction,
 } from '../GithubGraph/githubGraphAgentRecovery'
 import type { ComposerRepoOpsHost } from './composerRepoOpsHost'
@@ -148,8 +149,16 @@ export function useComposerRepoOps({
     async (
       blockerMessage: string,
       pending: PendingGithubGraphAction = { type: 'none' },
+      options?: {
+        kind?: GithubGraphRecoveryKind | null
+        code?: string | null
+      },
     ) => {
-      const kind = classifyGithubGraphBlocker(blockerMessage)
+      const kind = resolveGithubGraphBlocker({
+        kind: options?.kind,
+        code: options?.code,
+        message: blockerMessage,
+      })
       if (!kind) {
         finishErr(blockerMessage)
         return
@@ -254,7 +263,7 @@ export function useComposerRepoOps({
 
   const noteOutcome = useCallback(
     (
-      result: { ok: boolean; message: string },
+      result: { ok: boolean; message: string; code?: string | null },
       pending: PendingGithubGraphAction,
       focus?: { branch?: string | null; prNumber?: number | null },
     ) => {
@@ -262,8 +271,13 @@ export function useComposerRepoOps({
         finishOk(result.message, focus)
         return
       }
-      if (classifyGithubGraphBlocker(result.message)) {
-        void startAgentRecovery(result.message, pending)
+      if (
+        resolveGithubGraphBlocker({
+          message: result.message,
+          code: result.code,
+        })
+      ) {
+        void startAgentRecovery(result.message, pending, { code: result.code })
         return
       }
       finishErr(result.message)
@@ -274,7 +288,9 @@ export function useComposerRepoOps({
   const requireClean = useCallback(
     (pending: PendingGithubGraphAction): boolean => {
       if (!liveGitStatus?.dirty) return true
-      void startAgentRecovery(messages.dirtyBlocked, pending)
+      void startAgentRecovery(messages.dirtyBlocked, pending, {
+        kind: 'working-tree-dirty',
+      })
       return false
     },
     [liveGitStatus?.dirty, messages.dirtyBlocked, startAgentRecovery],
@@ -476,7 +492,9 @@ export function useComposerRepoOps({
   ])
 
   const askAgentCleanup = useCallback(() => {
-    void startAgentRecovery(messages.dirtyBlocked, { type: 'none' })
+    void startAgentRecovery(messages.dirtyBlocked, { type: 'none' }, {
+      kind: 'working-tree-dirty',
+    })
   }, [messages.dirtyBlocked, startAgentRecovery])
 
   const openLinkedPr = useCallback(() => {

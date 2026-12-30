@@ -139,12 +139,12 @@ export default function GithubBranchLocator({
           aria-label={strings.referencesClosePanel}
           onClick={onClose}
         >
-          <X size={14} strokeWidth={2} aria-hidden />
+          <X size={14} strokeWidth={1.75} aria-hidden />
         </button>
       </div>
       <p className={styles.hint}>{strings.repoLocateCheckoutHint}</p>
       <label className={styles.header}>
-        <Search size={12} strokeWidth={2} aria-hidden />
+        <Search size={12} strokeWidth={1.75} aria-hidden />
         <input
           className={styles.search}
           value={query}
@@ -167,7 +167,7 @@ export default function GithubBranchLocator({
           </button>
           {path.map((segment, index) => (
             <span key={`${segment}-${index}`}>
-              <ChevronRight size={10} strokeWidth={2} aria-hidden />
+              <ChevronRight size={12} strokeWidth={1.75} aria-hidden />
               <button
                 type="button"
                 className={styles.crumb}
@@ -196,11 +196,11 @@ export default function GithubBranchLocator({
                   className={styles.row}
                   onClick={() => setPath([...path, node.name])}
                 >
-                  <Folder size={12} strokeWidth={2} aria-hidden />
+                  <Folder size={12} strokeWidth={1.75} aria-hidden />
                   <span>{node.name}</span>
                   <ChevronRight
                     size={12}
-                    strokeWidth={2}
+                    strokeWidth={1.75}
                     className={styles.meta}
                     aria-hidden
                   />
@@ -214,7 +214,7 @@ export default function GithubBranchLocator({
                 className={`${styles.row}${node.current ? ` ${styles.rowCurrent}` : ''}`}
                 onClick={() => selectBranch(node.fullName, node.id)}
               >
-                <GitBranch size={12} strokeWidth={2} aria-hidden />
+                <GitBranch size={12} strokeWidth={1.75} aria-hidden />
                 <span>{browsing ? node.name : node.fullName}</span>
                 <span className={styles.meta}>
                   {node.current ? strings.repoCurrent : node.remote ? 'remote' : ''}

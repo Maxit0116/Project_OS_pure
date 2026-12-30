@@ -10,10 +10,19 @@
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg-muted);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  /* Muted chips/buttons inside would vanish into the float surface; re-map to an inset tint. */
+  --tech-bg-muted: var(--tech-float-inset);
+  --color-bg-muted: var(--tech-float-inset);
   overflow: visible;
+  transition: box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.inputComposer:focus-within {
+  box-shadow: var(--tech-float-shadow-focus);
 }
 
 .composerBody {
@@ -21,7 +30,7 @@
   flex: 1;
   min-height: 0;
   overflow: visible;
-  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
 .input {

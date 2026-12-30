@@ -2,19 +2,22 @@ import { useEffect, useState, type DragEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
   LOOP_PALETTE_ITEMS,
+  isLoopCuratedAgentPaletteItem,
   type AgentDefinition,
   type LoopGraphPreset,
   type LoopPaletteCategory,
   type LoopSatelliteKind,
 } from '@contracts/index'
-import { ChevronLeft, ChevronRight, LayoutTemplate } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Workflow } from 'lucide-react'
 import { useI18n } from '../../i18n'
 import { useLoopGraphStore } from '../../state/loopGraphStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import AgentPicker from '../AgentWorkforce/AgentPicker'
+import { openMarketplaceTalentLibrary } from '../Marketplace/openMarketplaceTalentLibrary'
 import LoopConfigAssetPicker, {
   type ConfigAssetPick,
 } from './LoopConfigAssetPicker'
+import { LoopIntegrationIcon } from './integrations/LoopIntegrationIcon'
 import {
   encodePaletteDragPayload,
   LOOP_PALETTE_MIME,
@@ -31,12 +34,13 @@ function configPickerKind(
   return null
 }
 
+/** Config/capability satellites are added from Agent wiring ports, not the palette. */
 const CATEGORIES: LoopPaletteCategory[] = [
+  'workgroup',
   'agent',
   'action',
   'logic',
   'human',
-  'config',
 ]
 const EXPAND_STORAGE_KEY = 'projectos.loopGraph.paletteExpanded'
 
@@ -50,6 +54,9 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
   const { ts } = useI18n()
   const document = useLoopGraphStore((s) => s.document)
   const beginAuthorNodeFromPalette = useLoopGraphStore((s) => s.beginAuthorNodeFromPalette)
+  const placeTalentSquadAsWorkGroup = useLoopGraphStore(
+    (s) => s.placeTalentSquadAsWorkGroup,
+  )
   const applyLoopPreset = useLoopGraphStore((s) => s.applyLoopPreset)
   const client = useWorkbenchStore((s) => s.client)
   const project = useWorkbenchStore((s) => s.project)
@@ -65,6 +72,7 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
   })
   const [presetsOpen, setPresetsOpen] = useState(false)
   const [agentPickerFor, setAgentPickerFor] = useState<string | null>(null)
+  const [squadSelectedIds, setSquadSelectedIds] = useState<string[]>([])
   const [workforceAgents, setWorkforceAgents] = useState<AgentDefinition[]>([])
   const [agentsLoading, setAgentsLoading] = useState(false)
   const [builtinPresets, setBuiltinPresets] = useState<LoopGraphPreset[]>([])
@@ -131,7 +139,13 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
     options?: {
       agentDefinitionId?: string | null
       title?: string
-      configRef?: { modelProfileId?: string; skillId?: string; mcpServerId?: string }
+      agentRole?: import('@contracts/index').LoopAgentRole
+      configRef?: { modelProfileId?: string; skillId?: string; mcpServerId?: string; packId?: string }
+      wiringBase?: {
+        modelProfileId?: string
+        skillIds?: string[]
+        mcpServerIds?: string[]
+      }
     },
   ) => {
     if (!document) return
@@ -147,6 +161,12 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
   }
 
   const onAgentItemActivate = (paletteItemId: string) => {
+    // Curated specialists place (and auto-bind) directly; My Agents opens picker.
+    if (isLoopCuratedAgentPaletteItem(paletteItemId)) {
+      void placeItem(paletteItemId)
+      return
+    }
+    setSquadSelectedIds([])
     setAgentPickerFor(paletteItemId)
   }
 
@@ -181,6 +201,13 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
       void placeItem(paletteItemId, undefined, {
         title: `Skill · ${asset.name}`,
         configRef: { skillId: asset.id },
+      })
+      return
+    }
+    if (asset.kind === 'pack') {
+      void placeItem(paletteItemId, undefined, {
+        title: `Assets · ${asset.name}`,
+        configRef: { packId: asset.id },
       })
       return
     }
@@ -277,7 +304,7 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
               aria-expanded={presetsOpen}
               onClick={() => setPresetsOpen((value) => !value)}
             >
-              <LayoutTemplate size={16} aria-hidden />
+              <Workflow size={16} aria-hidden />
             </button>
             {presetsOpen ? (
               <div className={styles.presetPopover} role="menu">
@@ -290,7 +317,12 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
       </div>
 
       {CATEGORIES.map((category) => {
-        const items = LOOP_PALETTE_ITEMS.filter((item) => item.category === category)
+        const items = LOOP_PALETTE_ITEMS.filter((item) => {
+          if (item.category !== category) return false
+          // Programmatic seed only — not shown in the rail.
+          if (item.id === 'agent.specialist') return false
+          return true
+        })
         return (
           <div key={category} className={styles.section}>
             {expanded ? (
@@ -307,19 +339,27 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
                 const visual = visualForPaletteItem(item)
                 const Icon = visual.Icon
                 const categoryClass =
-                  visual.categoryClass === 'catAgent'
-                    ? styles.catAgent
-                    : visual.categoryClass === 'catAction'
-                      ? styles.catAction
-                      : visual.categoryClass === 'catLogic'
-                        ? styles.catLogic
-                        : visual.categoryClass === 'catHuman'
-                          ? styles.catHuman
-                          : visual.categoryClass === 'catConfig'
-                            ? styles.catConfig
-                            : styles.catDraft
+                  visual.categoryClass === 'catWorkgroup'
+                    ? styles.catWorkgroup
+                    : visual.categoryClass === 'catAgent'
+                      ? styles.catAgent
+                      : visual.categoryClass === 'catAction'
+                        ? styles.catAction
+                        : visual.categoryClass === 'catLogic'
+                          ? styles.catLogic
+                          : visual.categoryClass === 'catHuman'
+                            ? styles.catHuman
+                            : visual.categoryClass === 'catConfig'
+                              ? styles.catConfig
+                              : styles.catDraft
+                const isWorkforcePicker = item.id === 'agent.workforce'
+                const isCuratedAgent = isLoopCuratedAgentPaletteItem(item.id)
                 const isAgent = category === 'agent'
                 const needsConfigPicker = Boolean(configPickerKind(item.id))
+                const canDrag =
+                  Boolean(document) &&
+                  !needsConfigPicker &&
+                  !isWorkforcePicker
                 if (!expanded) {
                   return (
                     <button
@@ -329,7 +369,7 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
                       disabled={!document}
                       title={item.title}
                       aria-label={`${item.title}. ${item.description}`}
-                      draggable={Boolean(document) && !isAgent && !needsConfigPicker}
+                      draggable={canDrag}
                       onDragStart={(event) => onDragStart(event, item.id)}
                       onClick={(event) =>
                         isAgent
@@ -339,7 +379,15 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
                             : void placeItem(item.id)
                       }
                     >
-                      <Icon size={16} aria-hidden strokeWidth={1.75} />
+                      {visual.integrationIconKey ? (
+                        <LoopIntegrationIcon
+                          integrationId={visual.integrationId}
+                          iconKey={visual.integrationIconKey}
+                          size={16}
+                        />
+                      ) : (
+                        <Icon size={16} aria-hidden strokeWidth={1.75} />
+                      )}
                     </button>
                   )
                 }
@@ -350,7 +398,10 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
                     className={`${styles.itemButton} ${categoryClass}`}
                     disabled={!document}
                     title={item.description}
-                    draggable={Boolean(document) && !isAgent && !needsConfigPicker}
+                    data-palette-item={item.id}
+                    data-loop-integration={visual.integrationId ?? undefined}
+                    data-loop-curated-agent={isCuratedAgent ? 'true' : undefined}
+                    draggable={canDrag}
                     onDragStart={(event) => onDragStart(event, item.id)}
                     onClick={(event) =>
                       isAgent
@@ -362,7 +413,15 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
                   >
                     <span className={styles.itemHead}>
                       <span className={`${styles.itemIcon} ${categoryClass}`}>
-                        <Icon size={14} aria-hidden strokeWidth={1.75} />
+                        {visual.integrationIconKey ? (
+                          <LoopIntegrationIcon
+                            integrationId={visual.integrationId}
+                            iconKey={visual.integrationIconKey}
+                            size={14}
+                          />
+                        ) : (
+                          <Icon size={14} aria-hidden strokeWidth={1.75} />
+                        )}
                       </span>
                       <span className={styles.itemTitle}>{item.title}</span>
                     </span>
@@ -377,22 +436,111 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
                   agents={workforceAgents}
                   selectedDefinitionId={null}
                   loading={agentsLoading}
-                  onSelectGeneral={() => {
-                    const paletteId = agentPickerFor
+                  squadSelectedIds={squadSelectedIds}
+                  onToggleSquadMember={(definitionId) => {
+                    setSquadSelectedIds((prev) =>
+                      prev.includes(definitionId)
+                        ? prev.filter((id) => id !== definitionId)
+                        : [...prev, definitionId],
+                    )
+                  }}
+                  onComposeWorkGroup={() => {
+                    const settings = useWorkbenchStore.getState().settings
+                    const defaultModelId =
+                      settings?.execution?.defaultModelProfileId ??
+                      settings?.modelProfiles?.find((profile) => profile.isDefault)?.id ??
+                      settings?.modelProfiles?.[0]?.id
+                    const catalogListings =
+                      useWorkbenchStore.getState().agentCatalogView?.document.listings ??
+                      []
+                    const members: Array<{
+                      agentDefinitionId: string
+                      title: string
+                      agentRole?: import('@contracts/index').LoopAgentRole
+                      wiringBase: {
+                        modelProfileId?: string
+                        skillIds: string[]
+                        mcpServerIds: string[]
+                      }
+                    }> = []
+                    for (const definitionId of squadSelectedIds) {
+                      const match = workforceAgents.find(
+                        (agent) => agent.definitionId === definitionId,
+                      )
+                      if (!match) continue
+                      const listingId = match.config.marketplaceProvenance?.listingId
+                      const template = listingId
+                        ? catalogListings.find((entry) => entry.id === listingId)
+                        : undefined
+                      members.push({
+                        agentDefinitionId: definitionId,
+                        title: match.config.displayName,
+                        ...(template?.suggestedLoopAgentRole
+                          ? { agentRole: template.suggestedLoopAgentRole }
+                          : {}),
+                        wiringBase: {
+                          modelProfileId:
+                            match.config.modelProfileId ?? defaultModelId ?? undefined,
+                          skillIds: match.config.skillIds ?? [],
+                          mcpServerIds: match.config.mcpServerIds ?? [],
+                        },
+                      })
+                    }
                     setAgentPickerFor(null)
-                    void placeItem(paletteId, undefined, { agentDefinitionId: null })
+                    setSquadSelectedIds([])
+                    const at = resolveClickPosition?.() ?? defaultClickPosition()
+                    void placeTalentSquadAsWorkGroup(members, at).then((wgId) => {
+                      if (wgId) onPlaced?.(wgId)
+                    })
+                  }}
+                  onSelectGeneral={() => {
+                    setAgentPickerFor(null)
+                    setSquadSelectedIds([])
+                    void placeItem('agent.specialist', undefined, {
+                      agentDefinitionId: null,
+                      title: ts('workforce.generalAgent'),
+                    })
                   }}
                   onSelectAgent={(definitionId) => {
-                    const paletteId = agentPickerFor
                     const match = workforceAgents.find((agent) => agent.definitionId === definitionId)
+                    const listingId = match?.config.marketplaceProvenance?.listingId
+                    const catalogListings =
+                      useWorkbenchStore.getState().agentCatalogView?.document.listings ??
+                      []
+                    const template = listingId
+                      ? catalogListings.find((entry) => entry.id === listingId)
+                      : undefined
+                    const settings = useWorkbenchStore.getState().settings
+                    const defaultModelId =
+                      settings?.execution?.defaultModelProfileId ??
+                      settings?.modelProfiles?.find((profile) => profile.isDefault)?.id ??
+                      settings?.modelProfiles?.[0]?.id
                     setAgentPickerFor(null)
-                    void placeItem(paletteId, undefined, {
+                    setSquadSelectedIds([])
+                    void placeItem('agent.specialist', undefined, {
                       agentDefinitionId: definitionId,
                       title: match?.config.displayName,
+                      ...(template?.suggestedLoopAgentRole
+                        ? { agentRole: template.suggestedLoopAgentRole }
+                        : {}),
+                      wiringBase: match
+                        ? {
+                            modelProfileId:
+                              match.config.modelProfileId ?? defaultModelId ?? undefined,
+                            skillIds: match.config.skillIds ?? [],
+                            mcpServerIds: match.config.mcpServerIds ?? [],
+                          }
+                        : undefined,
                     })
+                  }}
+                  onBrowseTalentLibrary={() => {
+                    setAgentPickerFor(null)
+                    setSquadSelectedIds([])
+                    openMarketplaceTalentLibrary()
                   }}
                   onCreateAgent={() => {
                     setAgentPickerFor(null)
+                    setSquadSelectedIds([])
                     beginCreateAgentComposer('loop')
                     void setComposerMode('create_agent')
                   }}
@@ -400,7 +548,10 @@ export default function LoopGraphPalette({ onPlaced, resolveClickPosition }: Pro
                 <button
                   type="button"
                   className={styles.agentPickerDismiss}
-                  onClick={() => setAgentPickerFor(null)}
+                  onClick={() => {
+                    setAgentPickerFor(null)
+                    setSquadSelectedIds([])
+                  }}
                 >
                   {ts('workforce.draftCancel')}
                 </button>

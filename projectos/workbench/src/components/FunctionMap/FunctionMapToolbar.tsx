@@ -1,3 +1,4 @@
+import { mapTextLanguage } from './mapTextLanguage'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, RotateCcw, SlidersHorizontal, StickyNote } from 'lucide-react'
@@ -58,9 +59,19 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
     architecture,
   } = useFunctionMap()
   const rescanStructureGraph = useWorkbenchStore((s) => s.rescanStructureGraph)
+  const mapDetail = useWorkbenchStore((s) => s.mapDetail)
+  const interfaceLocale = useWorkbenchStore((s) => s.locale)
+  const textLanguage = mapTextLanguage(graphNodes)
+  const setMapDetail = useWorkbenchStore((s) => s.setMapDetail)
   const structureRescanLoading = useWorkbenchStore((s) => s.structureRescanLoading)
   const selectedNodeId = useWorkbenchStore((s) => s.selectedNodeId)
   const graph = useWorkbenchStore((s) => s.graph)
+  const liveGraphShowOverlay = useWorkbenchStore((s) => s.liveGraphShowOverlay)
+  const liveGraphShowExecutionEdges = useWorkbenchStore((s) => s.liveGraphShowExecutionEdges)
+  const liveGraphShowReadEdges = useWorkbenchStore((s) => s.liveGraphShowReadEdges)
+  const liveGraphShowImpactEdges = useWorkbenchStore((s) => s.liveGraphShowImpactEdges)
+  const liveGraphFollowAgent = useWorkbenchStore((s) => s.liveGraphFollowAgent)
+  const setLiveGraphOption = useWorkbenchStore((s) => s.setLiveGraphOption)
   const { ts } = useI18n()
   const [displayMenuOpen, setDisplayMenuOpen] = useState(false)
   const [displayMenuPosition, setDisplayMenuPosition] = useState<{
@@ -125,6 +136,8 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
         setDisplayMenuOpen(false)
         setDisplayMenuPosition(null)
       }
@@ -172,7 +185,11 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
   useEffect(() => {
     if (!searchOpen) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setSearchOpen(false)
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setSearchOpen(false)
+      }
     }
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node
@@ -354,7 +371,7 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
             aria-haspopup="menu"
             title={ts('map.displayMenuHint')}
           >
-            <SlidersHorizontal size={13} strokeWidth={1.75} aria-hidden />
+            <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden />
             {structureRescanLoading
               ? ts('map.regeneratingStructure')
               : ts('map.displayMenu')}
@@ -371,6 +388,51 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
               data-zone-interactive
               style={{ left: displayMenuPosition.x, top: displayMenuPosition.y }}
             >
+              <div className={contextMenuStyles.groupLabel} aria-hidden>
+                {ts('map.detail.label')}
+              </div>
+              {(['simple', 'technical'] as const).map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={mapDetail === value}
+                  className={contextMenuStyles.menuItem}
+                  title={ts('map.detail.help')}
+                  onClick={() => {
+                    setMapDetail(value)
+                    closeDisplayMenu()
+                  }}
+                >
+                  {mapDetail === value ? '✓ ' : ''}
+                  {ts(`map.detail.${value}`)}
+                </button>
+              ))}
+              {textLanguage && textLanguage !== interfaceLocale ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={contextMenuStyles.menuItem}
+                  onClick={() => {
+                    closeDisplayMenu()
+                    void rescanStructureGraph({ mode: 'translate' })
+                  }}
+                >
+                  {ts('map.translateStructure', { language: interfaceLocale === 'zh' ? '中文' : 'English' })}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                role="menuitem"
+                className={contextMenuStyles.menuItem}
+                onClick={() => {
+                  closeDisplayMenu()
+                  void rescanStructureGraph({ mode: 'connections' })
+                }}
+              >
+                {ts('map.rewriteConnections')}
+              </button>
+              <div className={contextMenuStyles.separator} aria-hidden />
               <div className={contextMenuStyles.groupLabel} aria-hidden>
                 {ts('map.displayMenuStructure')}
               </div>
@@ -445,7 +507,7 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
                   >
                     <span className={contextMenuStyles.menuItemCheck} aria-hidden>
                       {confidencePerspective ? (
-                        <Check size={14} strokeWidth={2} />
+                        <Check size={14} strokeWidth={1.75} />
                       ) : null}
                     </span>
                     {ts('map.confidencePerspective')}
@@ -460,13 +522,48 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
                   >
                     <span className={contextMenuStyles.menuItemCheck} aria-hidden>
                       {hideHeuristicNodes ? (
-                        <Check size={14} strokeWidth={2} />
+                        <Check size={14} strokeWidth={1.75} />
                       ) : null}
                     </span>
                     {ts('map.hideHeuristic')}
                   </button>
                 </>
               ) : null}
+              <div className={contextMenuStyles.separator} aria-hidden />
+              <div className={contextMenuStyles.groupLabel} aria-hidden>
+                {ts('map.liveGraph.menuGroup')}
+              </div>
+              {(
+                [
+                  ['showOverlay', liveGraphShowOverlay, 'map.liveGraph.menuShowOverlay'],
+                  [
+                    'showExecutionEdges',
+                    liveGraphShowExecutionEdges,
+                    'map.liveGraph.menuShowExecEdges',
+                  ],
+                  ['showReadEdges', liveGraphShowReadEdges, 'map.liveGraph.menuShowReadEdges'],
+                  [
+                    'showImpactEdges',
+                    liveGraphShowImpactEdges,
+                    'map.liveGraph.menuShowImpactEdges',
+                  ],
+                  ['followAgent', liveGraphFollowAgent, 'map.liveGraph.menuFollowAgent'],
+                ] as const
+              ).map(([key, checked, labelKey]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={checked}
+                  className={contextMenuStyles.menuItem}
+                  onClick={() => setLiveGraphOption({ [key]: !checked })}
+                >
+                  <span className={contextMenuStyles.menuItemCheck} aria-hidden>
+                    {checked ? <Check size={14} strokeWidth={1.75} /> : null}
+                  </span>
+                  {ts(labelKey)}
+                </button>
+              ))}
             </div>,
             document.body,
           )}
@@ -477,7 +574,7 @@ export default function FunctionMapToolbar({ variant = 'panel' }: Props) {
           aria-pressed={showArtifacts}
           title={ts('map.artifactsHint')}
         >
-          <StickyNote size={13} strokeWidth={1.75} aria-hidden />
+          <StickyNote size={14} strokeWidth={1.75} aria-hidden />
           {ts('map.artifacts')}
         </Button>
       </div>

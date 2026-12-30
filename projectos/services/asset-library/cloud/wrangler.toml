@@ -1,0 +1,11 @@
+name = "projectos-asset-proxy"
+main = "worker-proxy.mjs"
+compatibility_date = "2025-12-01"
+
+# Configure upstream API keys with `wrangler secret put <NAME>`:
+# UNSPLASH_ACCESS_KEY
+# PEXELS_API_KEY
+# PIXABAY_API_KEY
+# GIPHY_API_KEY
+# TENOR_API_KEY
+# FREESOUND_API_KEY

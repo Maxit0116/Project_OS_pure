@@ -6,6 +6,8 @@ import type { ModelProfile, ThinkingDepth } from "../contracts/settings.js";
 import type { DebugLogEntry, DebugSession } from "../contracts/debug-session.js";
 import type { ModelToolDefinition } from "../contracts/model-gateway.js";
 import { ModelGateway } from "./model-gateway/index.js";
+import type { DiagramProposal } from "../contracts/diagram-graph.js";
+import { DEBUG_DIAGRAM_PROMPT, sanitizeDiagramProposals } from "./diagram-graph/agent-diagram-tool.js";
 import { runStructuredStep, StructuredIssues } from "./structured-step.js";
 import {
   buildInstrumentationSpecs,
@@ -33,6 +35,8 @@ const RootCausePayloadSchema = z.object({
   chosenRootCauseId: z.string().min(1),
   proposedFixSummary: z.string().trim().min(1),
   touchedFiles: z.array(z.string()).default([]),
+  /** Lenient on purpose: sanitized separately so a bad proposal never fails the analysis. */
+  diagramProposals: z.unknown().optional(),
 });
 
 const InstrumentationPayloadSchema = z.object({
@@ -120,6 +124,37 @@ const ROOT_CAUSE_TOOL = tool("submit_root_cause", "Choose the most likely root c
   },
   required: ["chosenRootCauseId", "proposedFixSummary", "touchedFiles"],
 });
+
+/** The root-cause tool, optionally offering the agent a diagram of the causal chain. */
+function rootCauseTool(withDiagram: boolean): ModelToolDefinition {
+  if (!withDiagram) return ROOT_CAUSE_TOOL;
+  const parameters = ROOT_CAUSE_TOOL.function.parameters as {
+    properties: Record<string, unknown>;
+  };
+  return tool(ROOT_CAUSE_TOOL.function.name, ROOT_CAUSE_TOOL.function.description ?? "", {
+    ...parameters,
+    properties: {
+      ...parameters.properties,
+      diagramProposals: {
+        type: "array",
+        maxItems: 1,
+        description:
+          "Optional. One diagram of the causal chain, only when it crosses several components and a picture explains it faster than text.",
+        items: {
+          type: "object",
+          required: ["title", "prompt", "reason"],
+          properties: {
+            title: { type: "string" },
+            prompt: { type: "string", description: "Self-contained brief using only facts from the hypotheses and logs." },
+            visualType: { enum: ["auto", "architecture", "sequence", "flowchart", "data-flow", "state"] },
+            kind: { enum: ["explain"] },
+            reason: { type: "string" },
+          },
+        },
+      },
+    },
+  });
+}
 
 export class DebugHypothesisService {
   constructor(private readonly gateway: ModelGateway) {}
@@ -258,9 +293,12 @@ Anchors MUST appear verbatim in the provided file preview. Paths must be from sc
     logs: DebugLogEntry[];
     profile: ModelProfile;
     thinkingDepth: ThinkingDepth;
+    /** Offer the agent the option to attach a diagram of the causal chain. */
+    diagramTool?: boolean;
   }): Promise<{
     chosenRootCauseId: string;
     proposedFix: NonNullable<DebugSession["proposedFix"]>;
+    diagramProposals?: DiagramProposal[];
   }> {
     const fallbackId = input.session.hypotheses[0]?.id ?? "hyp_manual_1";
     try {
@@ -272,7 +310,7 @@ Anchors MUST appear verbatim in the provided file preview. Paths must be from sc
           modelPreference: input.profile.id,
           systemPrompt: `You analyze debug logs. Answer by calling submit_root_cause. If tools are unavailable, respond with JSON only:
 {"chosenRootCauseId":"hyp_…","proposedFixSummary":"...","touchedFiles":["path"]}
-Choose among the provided hypothesis ids. Keep the fix summary short. Name every file that must change in touchedFiles, as repo-relative paths taken from the evidence; the fix cannot start without one.`,
+Choose among the provided hypothesis ids. Keep the fix summary short. Name every file that must change in touchedFiles, as repo-relative paths taken from the evidence; the fix cannot start without one.${input.diagramTool ? `\n${DEBUG_DIAGRAM_PROMPT}` : ""}`,
           input: {
             mode: "debug_analyze",
             writeCapability: false,
@@ -285,7 +323,7 @@ Choose among the provided hypothesis ids. Keep the fix summary short. Name every
         },
         {
           step: "debug_root_cause",
-          tools: [ROOT_CAUSE_TOOL],
+          tools: [rootCauseTool(input.diagramTool === true)],
           maxOutputTokens: DEBUG_STEP_MAX_OUTPUT_TOKENS,
           retryMaxOutputTokens: DEBUG_STEP_RETRY_MAX_OUTPUT_TOKENS,
           accept: ({ value: answer }) => {
@@ -309,6 +347,9 @@ Choose among the provided hypothesis ids. Keep the fix summary short. Name every
       const chosen =
         input.session.hypotheses.find((item) => item.id === parsed.chosenRootCauseId)?.id ??
         fallbackId;
+      const diagramProposals = input.diagramTool
+        ? sanitizeDiagramProposals(parsed.diagramProposals, 1)
+        : [];
       return {
         chosenRootCauseId: chosen,
         proposedFix: {
@@ -316,6 +357,7 @@ Choose among the provided hypothesis ids. Keep the fix summary short. Name every
           touchedFiles: parsed.touchedFiles,
           patchKind: "root_cause",
         },
+        ...(diagramProposals.length > 0 ? { diagramProposals } : {}),
       };
     } catch {
       const active =

@@ -1,27 +1,32 @@
+import { ModelIcon, McpIcon } from '../ui/iconRegistry'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bell,
   Bot,
   Crosshair,
   FileText,
-  GitBranch,
   Languages,
+  Mic,
   Palette,
-  Plug,
+  KeyRound,
   Search,
   Settings2,
   ShieldCheck,
-  Sparkles,
+  Waypoints,
   Wrench,
   X,
   type LucideIcon,
 } from 'lucide-react'
+import GithubIcon from '../ui/GithubIcon'
 import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
+import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import AgentProfilesSection from './AgentProfilesSection'
+import CodeGraphSettingsSection from './CodeGraphSettingsSection'
+import ConnectorCredentialsSection from './ConnectorCredentialsSection'
 import GeneralSettingsSection from './GeneralSettingsSection'
 import HarnessSettingsSection from './HarnessSettingsSection'
 import LanguageSettingsSection from './LanguageSettingsSection'
@@ -34,6 +39,9 @@ import SpatialPinSettingsSection from './SpatialPinSettingsSection'
 import TeamGithubSection from './TeamGithubSection'
 import VerificationSettingsSection from './VerificationSettingsSection'
 import ThemeSettingsSection from './ThemeSettingsSection'
+import VoiceSettingsSection from './VoiceSettingsSection'
+import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
+import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import styles from './SettingsPanel.module.css'
 
 export type SettingsView =
@@ -41,28 +49,34 @@ export type SettingsView =
   | 'theme'
   | 'notifications'
   | 'general'
+  | 'voice'
   | 'project'
   | 'models'
   | 'agents'
   | 'mcp'
   | 'teamGithub'
+  | 'connectorCredentials'
   | 'spatialPin'
   | 'harness'
   | 'verification'
+  | 'codeGraph'
 
 const SETTINGS_VIEWS = new Set<string>([
   'language',
   'theme',
   'notifications',
   'general',
+  'voice',
   'project',
   'models',
   'agents',
   'mcp',
   'teamGithub',
+  'connectorCredentials',
   'spatialPin',
   'harness',
   'verification',
+  'codeGraph',
 ])
 
 const DEFAULT_VIEW: SettingsView = 'project'
@@ -86,6 +100,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'project', labelKey: 'settings.projectDescriptionTitle', icon: FileText },
       { id: 'general', labelKey: 'settings.tabs.general', icon: Settings2 },
+      { id: 'voice', labelKey: 'settings.tabs.voice', icon: Mic },
       { id: 'language', labelKey: 'settings.language', icon: Languages },
       { id: 'theme', labelKey: 'settings.theme', icon: Palette },
       { id: 'notifications', labelKey: 'settings.tabs.notifications', icon: Bell },
@@ -95,17 +110,23 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'intelligence',
     labelKey: 'settings.navGroups.intelligence',
     items: [
-      { id: 'models', labelKey: 'settings.tabs.models', icon: Sparkles },
+      { id: 'models', labelKey: 'settings.tabs.models', icon: ModelIcon },
       { id: 'agents', labelKey: 'settings.tabs.agents', icon: Bot },
-      { id: 'mcp', labelKey: 'settings.tabs.mcp', icon: Plug },
+      { id: 'mcp', labelKey: 'settings.tabs.mcp', icon: McpIcon },
       { id: 'verification', labelKey: 'settings.tabs.verification', icon: ShieldCheck },
+      { id: 'codeGraph', labelKey: 'settings.tabs.codeGraph', icon: Waypoints },
     ],
   },
   {
     id: 'connections',
     labelKey: 'settings.navGroups.connections',
     items: [
-      { id: 'teamGithub', labelKey: 'settings.tabs.teamGithub', icon: GitBranch },
+      { id: 'teamGithub', labelKey: 'settings.tabs.teamGithub', icon: GithubIcon },
+      {
+        id: 'connectorCredentials',
+        labelKey: 'settings.tabs.connectorCredentials',
+        icon: KeyRound,
+      },
       { id: 'spatialPin', labelKey: 'settings.tabs.spatialPin', icon: Crosshair },
       { id: 'harness', labelKey: 'settings.tabs.harness', icon: Wrench },
     ],
@@ -154,6 +175,7 @@ export default function SettingsPanel() {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (isMainPromptComposerOpen()) return
         event.preventDefault()
         setSettingsOpen(false)
         return
@@ -201,7 +223,7 @@ export default function SettingsPanel() {
       resizing={panelResizing}
       label={ts('settings.title')}
     >
-      <div className={styles.shell} data-settings-overlay="">
+      <div className={styles.shell} data-settings-overlay="" data-prompt-surface="settings">
         <aside className={styles.sidebar}>
           <div className={styles.sidebarHeader}>
             <h2 className={styles.sidebarTitle}>{ts('settings.title')}</h2>
@@ -246,20 +268,28 @@ export default function SettingsPanel() {
         </aside>
 
         <div className={styles.detail}>
-          <header className={styles.detailHeader}>
-            <h2 className={styles.detailTitle}>{activeLabel}</h2>
-            <button
-              type="button"
-              className={styles.closeButton}
-              aria-label={ts('settings.close')}
-              onClick={() => setSettingsOpen(false)}
-            >
-              <X size={16} aria-hidden />
-            </button>
+          <header
+            className={`${headerStyles.chrome} ${styles.detailHeader}`}
+            data-graph-overlay-chrome=""
+          >
+            <GraphOverlayHeaderTitle label={activeLabel}>
+              <h2 className={styles.detailTitle}>{activeLabel}</h2>
+            </GraphOverlayHeaderTitle>
+            <div className={headerStyles.trailing}>
+              <button
+                type="button"
+                className={styles.closeButton}
+                aria-label={ts('settings.close')}
+                onClick={() => setSettingsOpen(false)}
+              >
+                <X size={16} aria-hidden />
+              </button>
+            </div>
           </header>
           <div className={styles.detailBody}>
             {view === 'project' && <ProjectDescriptionSection />}
             {view === 'general' && <GeneralSettingsSection />}
+            {view === 'voice' && <VoiceSettingsSection />}
             {view === 'language' && <LanguageSettingsSection />}
             {view === 'theme' && <ThemeSettingsSection />}
             {view === 'notifications' && <NotificationSettingsSection />}
@@ -267,9 +297,11 @@ export default function SettingsPanel() {
             {view === 'agents' && <AgentProfilesSection />}
             {view === 'mcp' && <McpServersSection />}
             {view === 'teamGithub' && <TeamGithubSection />}
+            {view === 'connectorCredentials' && <ConnectorCredentialsSection />}
             {view === 'spatialPin' && <SpatialPinSettingsSection />}
             {view === 'harness' && <HarnessSettingsSection />}
             {view === 'verification' && <VerificationSettingsSection />}
+            {view === 'codeGraph' && <CodeGraphSettingsSection />}
           </div>
         </div>
       </div>

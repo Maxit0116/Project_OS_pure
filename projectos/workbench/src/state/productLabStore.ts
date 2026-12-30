@@ -33,11 +33,26 @@ import {
   DEFAULT_BROWSER_URL,
   normalizeBrowserUrl,
 } from '../components/Browser/browserUrl'
+import {
+  buildLabJumpFailure,
+  buildLabJumpSuccess,
+  resolveLabDevSurfaceTarget,
+  type LabJumpOutcome,
+} from '../components/ProductLab/jumpToLabDevSurface'
+import {
+  createLabDesktopPanelState,
+  queueLabAutoExpand,
+  applyLabAutoExpandIfPending,
+  armLabDesktopRail,
+  resetLabDesktopPanelSession,
+  type LabDesktopPanelState,
+} from '../components/ProductLab/labDesktopPanelController'
 import { isDesktopApp } from '../data/clientMode'
 import { buildLabJourneyPlan } from './buildLabJourneyPlan'
 import { useBottomDockStore } from './bottomDockStore'
 import { useBrowserStore } from './browserStore'
 import { useChatSessionStore } from './chatSessionStore'
+import { useLoopGraphStore } from './loopGraphStore'
 import { useTerminalStore } from './terminalStore'
 import { useWorkbenchStore } from './workbenchStore'
 
@@ -166,9 +181,21 @@ async function refreshMarketplaceProposalsInBackground(
   void useProductLabStore.getState().searchCapabilitiesOnWeb()
 }
 
+async function chatSessionRecordExists(sessionId: string): Promise<boolean> {
+  const ctx = projectClient()
+  if (!ctx) return false
+  try {
+    const record = await ctx.client.getChatSession(ctx.projectId, sessionId)
+    return Boolean(record)
+  } catch {
+    return false
+  }
+}
+
 async function openLabChatSession(): Promise<string> {
   const wb = useWorkbenchStore.getState()
   wb.setRightPanelOpen(true)
+  wb.setRightPanelTab('chat')
   const locale = wb.locale
   const { getStoreMessage } = await import('../i18n/storeMessages')
   const title = getStoreMessage(locale, 'productLab.title')
@@ -182,11 +209,62 @@ async function openLabChatSession(): Promise<string> {
   if (!sessionId) {
     throw new Error('Failed to create Product Lab chat session')
   }
+  // Pin so empty Lab chats are not disposed when focus briefly leaves
+  // (tryDeleteDisposableEmptySession treats unpinned empty misc as disposable).
+  try {
+    await chat.setPinned(sessionId, true)
+  } catch {
+    // Pin is best-effort; ensureLabChatSession can recreate if GC wins a race.
+  }
   // Guarantee the new Lab session is active even if a concurrent persist raced.
   if (useChatSessionStore.getState().activeSessionId !== sessionId) {
     await useChatSessionStore.getState().switchSession(sessionId)
   }
+  // Keep Chat tab selected after createSession/switchSession side effects.
+  useWorkbenchStore.getState().setRightPanelTab('chat')
   return sessionId
+}
+
+/**
+ * Bind (or re-create) the dedicated Lab chat session and make it active.
+ * Survives orphaned chatSessionId pointers after empty-session GC.
+ */
+async function ensureLabChatSession(labSessionId: string): Promise<string> {
+  const session = useProductLabStore
+    .getState()
+    .document.sessions.find((entry) => entry.id === labSessionId)
+  if (!session || session.status === 'ended') {
+    throw new Error('Lab session is not active')
+  }
+
+  const existingId = session.chatSessionId
+  if (existingId && (await chatSessionRecordExists(existingId))) {
+    const chat = useChatSessionStore.getState()
+    if (chat.activeSessionId !== existingId) {
+      await chat.switchSession(existingId)
+    }
+    if (!chat.pinnedIds.includes(existingId)) {
+      try {
+        await chat.setPinned(existingId, true)
+      } catch {
+        // best-effort
+      }
+    }
+    const wb = useWorkbenchStore.getState()
+    wb.setRightPanelOpen(true)
+    wb.setRightPanelTab('chat')
+    return existingId
+  }
+
+  const chatSessionId = await openLabChatSession()
+  let document = patchLabSession(
+    useProductLabStore.getState().document,
+    labSessionId,
+    { chatSessionId },
+  )
+  document = await persist(document)
+  useProductLabStore.setState(withDerived(document))
+  return chatSessionId
 }
 
 async function inferLaunchProfileFromListing(
@@ -340,10 +418,22 @@ async function openLabTerminalAndRunStart(
 async function kickLabStartAgent(profile: LabLaunchProfile): Promise<void> {
   const wb = useWorkbenchStore.getState()
   wb.setRightPanelOpen(true)
+  wb.setRightPanelTab('chat')
   try {
-    await wb.setChatMode('change', { isolate: true })
-    // Fire-and-forget: Lab session continues while Agent refines / runs.
-    void wb.sendPrompt(buildLabStartPrompt(profile))
+    // Stay on the dedicated Lab chat. isolate:true creates a Change session,
+    // steals activeSessionId (hides ProductLabCard), and can dispose the still-
+    // empty Lab chat via tryDeleteDisposableEmptySession.
+    const labSession = useProductLabStore.getState().activeSession()
+    if (labSession) {
+      await ensureLabChatSession(labSession.id)
+    }
+    const live = useWorkbenchStore.getState()
+    if (live.chatMode !== 'change') {
+      await live.setChatMode('change', { isolate: false })
+    }
+    useWorkbenchStore.getState().setRightPanelTab('chat')
+    // Fire-and-forget: Lab Card stays mounted while Agent starts the project.
+    void useWorkbenchStore.getState().sendPrompt(buildLabStartPrompt(profile))
   } catch {
     // Terminal start already ran; agent assist is best-effort.
   }
@@ -381,6 +471,15 @@ interface ProductLabStore {
   nodeFindingCounts: Record<string, number>
   /** Derived open finding count for the active session (stable primitive). */
   openFindingCount: number
+  /**
+   * Desktop right-edge panel chrome (arm / pin / hover / idle). Session-ephemeral
+   * — not written to `.projectos/lab/`. `armed` is independent of Lab session life.
+   */
+  desktopPanel: LabDesktopPanelState
+  /** Last known external host for Space jump (IDE / simulator). */
+  lastDevHost: { appName?: string; bundleId?: string } | null
+  /** Honest last jump outcome detail for Lab Card + desktop panel. */
+  lastJumpDetail: string | null
 
   /** Prefer selecting `document` + `document.activeSessionId` in React; helpers for imperative code. */
   activeSession: () => LabSession | null
@@ -391,12 +490,45 @@ interface ProductLabStore {
   clearError: () => void
   loadForWorkspace: () => Promise<void>
   clear: () => void
+  setDesktopPanel: (
+    updater: (panel: LabDesktopPanelState) => LabDesktopPanelState,
+  ) => void
+  rememberDevHost: (host: {
+    appName?: string | null
+    bundleId?: string | null
+  }) => void
+  /**
+   * Jump/focus the in-development surface, then one-shot expand the Lab rail.
+   * Never reports a Space switch unless an external host was activated.
+   */
+  jumpToDevSurface: () => Promise<LabJumpOutcome>
+  /** Arm the system right-edge rail without ending or restarting the Lab session. */
+  openDesktopRail: () => void
+  /** Retract the desktop rail; Lab session records stay. */
+  dismissDesktopRail: () => void
 
   /** Top-bar entry: start or focus Lab (zero prompt). */
   toggleOrStartLab: () => Promise<void>
   startLab: () => Promise<void>
+  /** Open Lab from a Loop Lab Action with upstream acceptance checklist. */
+  startLabFromLoop: (input: {
+    loopId: string
+    instanceId: string
+    nodeId: string
+    acceptance: Array<{
+      id: string
+      text: string
+      required: boolean
+      sourceNodeId?: string
+    }>
+  }) => Promise<{ ok: boolean; sessionId?: string; message?: string }>
+  toggleAcceptanceItem: (itemId: string, done: boolean) => Promise<void>
+  /** Add an ordinary editable checklist item (no acceptance checkbox by default). */
+  addAcceptanceItem: (text?: string) => Promise<void>
+  updateAcceptanceItemText: (itemId: string, text: string) => Promise<void>
+  removeAcceptanceItem: (itemId: string) => Promise<void>
   endLab: () => Promise<void>
-  focusLabSurfaces: () => void
+  focusLabSurfaces: () => Promise<void>
 
   beginReview: () => Promise<void>
   toggleDebugListItem: (findingId: string) => void
@@ -452,6 +584,9 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
   draftDebugListIds: [],
   nodeFindingCounts: {},
   openFindingCount: 0,
+  desktopPanel: createLabDesktopPanelState(),
+  lastDevHost: null,
+  lastJumpDetail: null,
 
   activeSession: () => getActiveLabSession(get().document),
   openFindings: () => {
@@ -463,6 +598,137 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
   setFindingsOpen: (open) => set({ findingsOpen: open }),
   setNoteDraft: (value) => set({ noteDraft: value }),
   clearError: () => set({ error: null }),
+  setDesktopPanel: (updater) =>
+    set((state) => ({ desktopPanel: updater(state.desktopPanel) })),
+  rememberDevHost: (host) => {
+    const appName = host.appName?.trim()
+    const bundleId = host.bundleId?.trim()
+    if (!appName && !bundleId) return
+    set({
+      lastDevHost: {
+        ...(appName ? { appName } : {}),
+        ...(bundleId ? { bundleId } : {}),
+      },
+    })
+  },
+
+  jumpToDevSurface: async () => {
+    const session = get().activeSession()
+    const profile = get().launchProfile
+    const host = get().lastDevHost
+    const target = resolveLabDevSurfaceTarget({
+      lastHostAppName: host?.appName,
+      lastHostBundleId: host?.bundleId,
+      hasWebPreview: profile?.hasWebPreview ?? Boolean(session?.previewUrl),
+      previewUrl: session?.previewUrl,
+      surface: profile?.surface,
+      capabilityNeeds: profile?.capabilityNeeds ?? session?.capabilityNeeds,
+    })
+
+    if (target.kind === 'none') {
+      const outcome = buildLabJumpFailure(
+        target,
+        'no_target',
+        'No in-development surface is known for this Lab session.',
+      )
+      set({ lastJumpDetail: outcome.detail })
+      return outcome
+    }
+
+    if (!isDesktopApp() || !window.projectOS?.labDesktop) {
+      if (target.kind === 'in_process_browser') {
+        await get().focusLabSurfaces()
+        set({
+          lastJumpDetail:
+            'Focused Browser preview in Workbench (web shell — no desktop Space jump).',
+        })
+        return buildLabJumpSuccess({
+          target,
+          activatedExternal: false,
+        })
+      }
+      const outcome = buildLabJumpFailure(
+        target,
+        'not_desktop',
+        'Desktop Lab rail / Space jump requires the Project OS desktop app.',
+      )
+      set({ lastJumpDetail: outcome.detail })
+      return outcome
+    }
+
+    const bridge = window.projectOS.labDesktop
+
+    if (target.kind === 'host_app') {
+      const activated = await bridge.activateHostApp({
+        appName: target.appName ?? null,
+        bundleId: target.bundleId ?? null,
+      })
+      if (!activated.ok) {
+        const reason =
+          activated.error === 'platform_unsupported'
+            ? 'platform_unsupported'
+            : activated.error === 'permission_denied'
+              ? 'permission_denied'
+              : activated.error === 'no_target'
+                ? 'no_target'
+                : 'activation_failed'
+        const outcome = buildLabJumpFailure(
+          target,
+          reason,
+          activated.error === 'platform_unsupported'
+            ? 'Host app Space jump is only implemented on macOS.'
+            : activated.error === 'permission_denied'
+              ? 'macOS blocked app activation (Accessibility / Automation permission).'
+              : `Could not activate ${target.label}.`,
+        )
+        set({ lastJumpDetail: outcome.detail })
+        return outcome
+      }
+      set({
+        desktopPanel: applyLabAutoExpandIfPending(
+          queueLabAutoExpand(armLabDesktopRail(get().desktopPanel)),
+        ),
+        lastJumpDetail: buildLabJumpSuccess({
+          target,
+          activatedExternal: true,
+        }).detail,
+      })
+      void bridge.presentRail()
+      return buildLabJumpSuccess({ target, activatedExternal: true })
+    }
+
+    // In-process Browser: focus Workbench + Browser tab; no Space switch.
+    await bridge.focusWorkbench()
+    await get().focusLabSurfaces()
+    const outcome = buildLabJumpSuccess({
+      target,
+      activatedExternal: false,
+    })
+    set({
+      desktopPanel: applyLabAutoExpandIfPending(
+        queueLabAutoExpand(armLabDesktopRail(get().desktopPanel)),
+      ),
+      lastJumpDetail: outcome.detail,
+    })
+    void bridge.presentRail()
+    return outcome
+  },
+
+  openDesktopRail: () => {
+    const session = get().activeSession()
+    if (!session || session.status === 'ended') return
+    set({ desktopPanel: armLabDesktopRail(get().desktopPanel) })
+    if (isDesktopApp()) {
+      void window.projectOS?.labDesktop?.presentRail?.()
+    }
+  },
+
+  dismissDesktopRail: () => {
+    set({ desktopPanel: resetLabDesktopPanelSession() })
+    if (isDesktopApp()) {
+      void window.projectOS?.labDesktop?.hideRail?.()
+    }
+  },
 
   clear: () =>
     set({
@@ -476,6 +742,9 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       launchProfile: null,
       labMarketplacePrepOpen: false,
       draftDebugListIds: [],
+      desktopPanel: resetLabDesktopPanelSession(),
+      lastDevHost: null,
+      lastJumpDetail: null,
     }),
 
   loadForWorkspace: async () => {
@@ -484,7 +753,9 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       get().clear()
       return
     }
-    set({ busy: true, error: null })
+    // Do not set `busy` here — that flag gates startLab / endLab. Blocking the
+    // flask on workspace load made clicks silently no-op after open.
+    set({ error: null })
     try {
       const [document, profile] = await Promise.all([
         ctx.client.getLabState(ctx.projectId),
@@ -502,7 +773,15 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
           next = await persist(next)
         }
       }
-      set({ ...withDerived(next), busy: false, launchProfile: profile })
+      set({
+        ...withDerived(next),
+        launchProfile: profile,
+        // Restored Lab sessions stay in Chat; do not re-occupy the system right edge.
+        desktopPanel: resetLabDesktopPanelSession(),
+      })
+      if (isDesktopApp()) {
+        void window.projectOS?.labDesktop?.hideRail?.()
+      }
       const active = getActiveLabSession(get().document)
       if (active && active.status !== 'ended') {
         await healCapabilityBootstrapIfNeeded(active.id, profile)
@@ -510,25 +789,31 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
     } catch (error) {
       set({
         ...withDerived(createEmptyLabDocument()),
-        busy: false,
         launchProfile: null,
         error: error instanceof Error ? error.message : String(error),
       })
     }
   },
 
-  focusLabSurfaces: () => {
+  focusLabSurfaces: async () => {
     const session = get().activeSession()
     const profile = get().launchProfile
     const wb = useWorkbenchStore.getState()
     wb.setRightPanelOpen(true)
-    if (session?.chatSessionId) {
-      void useChatSessionStore.getState().switchSession(session.chatSessionId)
+    wb.setRightPanelTab('chat')
+    if (session && session.status !== 'ended') {
+      try {
+        await ensureLabChatSession(session.id)
+      } catch (error) {
+        set({
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
     }
     const linkBrowser =
       Boolean(profile?.hasWebPreview) && Boolean(session?.previewUrl)
     if (linkBrowser && session?.previewUrl) {
-      wb.setCenterTab('browser')
+      useChatSessionStore.getState().setBrowserOverlayOpen(true)
       useBrowserStore.getState().openOrSwitchTab(session.previewUrl)
     }
     if (
@@ -543,28 +828,25 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
     const session = get().activeSession()
     if (get().busy) return
     if (session && session.status !== 'ended') {
-      // Heal legacy sessions that never got a dedicated chat session.
-      if (!session.chatSessionId) {
-        try {
-          const chatSessionId = await openLabChatSession()
-          let document = patchLabSession(get().document, session.id, {
-            chatSessionId,
-          })
-          document = await persist(document)
-          set(withDerived(document))
-        } catch (error) {
-          set({
-            error: error instanceof Error ? error.message : String(error),
-          })
-        }
+      try {
+        // Recreate chat when chatSessionId is missing OR points at a GC'd session.
+        await ensureLabChatSession(session.id)
+      } catch (error) {
+        set({
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return
       }
       const ctx = projectClient()
       if (ctx) {
         const profile = get().launchProfile ?? (await resolveLaunchProfile(ctx))
         set({ launchProfile: profile })
-        await healCapabilityBootstrapIfNeeded(session.id, profile)
+        const healed = await healCapabilityBootstrapIfNeeded(session.id, profile)
+        if (!healed && session.cardPhase === 'bootstrapping') {
+          get().openLabCapabilityPrep()
+        }
       }
-      get().focusLabSurfaces()
+      await get().focusLabSurfaces()
       set({ findingsOpen: true })
       return
     }
@@ -619,7 +901,7 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
         chatSessionId,
         debugListFindingIds: null,
       })
-      document = await persist(document)
+      // Commit in-memory first so Lab Card can mount before slow upsertLabState IPC.
       set({
         ...withDerived(document),
         busy: false,
@@ -627,12 +909,16 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
         noteDraft: '',
         launchProfile: profile,
         draftDebugListIds: [],
+        desktopPanel: resetLabDesktopPanelSession(),
       })
+      if (isDesktopApp()) {
+        void window.projectOS?.labDesktop?.hideRail?.()
+      }
+      document = await persist(document)
+      set({ ...withDerived(document), launchProfile: profile })
 
       // Stay on the Lab chat session (Marketplace overlay is separate).
-      if (useChatSessionStore.getState().activeSessionId !== chatSessionId) {
-        await useChatSessionStore.getState().switchSession(chatSessionId)
-      }
+      await ensureLabChatSession(started.session.id)
 
       const installedHits = matchInstalledCapabilities(profile.capabilityNeeds, {
         mcpServers: wb.settings?.mcpServers ?? [],
@@ -670,7 +956,7 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
           void kickLabStartAgent(profile)
         }
         if (profile.hasWebPreview && previewUrl) {
-          wb.setCenterTab('browser')
+          useChatSessionStore.getState().setBrowserOverlayOpen(true)
           useBrowserStore.getState().openOrSwitchTab(previewUrl)
           const tabId = useBrowserStore.getState().activeTabId
           document = patchLabSession(document, started.session.id, {
@@ -711,6 +997,143 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       })
     }
   },
+
+  startLabFromLoop: async (input) => {
+    const ctx = projectClient()
+    if (!ctx) {
+      return { ok: false, message: 'Open a workspace before Lab verification' }
+    }
+    try {
+      const chatSessionId = await openLabChatSession()
+      const started = startLabSession(get().document, {
+        projectId: ctx.projectId,
+        acceptanceChecklist: input.acceptance.map((item) => ({
+          id: item.id,
+          text: item.text,
+          required: item.required,
+          done: false,
+          ...(item.sourceNodeId ? { sourceNodeId: item.sourceNodeId } : {}),
+        })),
+        loopBinding: {
+          loopId: input.loopId,
+          instanceId: input.instanceId,
+          nodeId: input.nodeId,
+        },
+      })
+      let document = patchLabSession(started.document, started.session.id, {
+        status: 'experiencing',
+        cardPhase: 'experiencing',
+        chatSessionId,
+      })
+      set({
+        ...withDerived(document),
+        busy: false,
+        findingsOpen: true,
+        noteDraft: '',
+        draftDebugListIds: [],
+        desktopPanel: resetLabDesktopPanelSession(),
+      })
+      if (isDesktopApp()) {
+        void window.projectOS?.labDesktop?.hideRail?.()
+      }
+      document = await persist(document)
+      set({ ...withDerived(document) })
+      await ensureLabChatSession(started.session.id)
+      return { ok: true, sessionId: started.session.id }
+    } catch (error) {
+      return {
+        ok: false,
+        message: error instanceof Error ? error.message : 'Lab start failed',
+      }
+    }
+  },
+
+  toggleAcceptanceItem: async (itemId, done) => {
+    const session = get().activeSession()
+    if (!session?.acceptanceChecklist) return
+    const nextList = session.acceptanceChecklist.map((item) =>
+      item.id === itemId ? { ...item, done } : item,
+    )
+    let document = patchLabSession(get().document, session.id, {
+      acceptanceChecklist: nextList,
+    })
+    document = await persist(document)
+    set({ ...withDerived(document) })
+
+    const binding = session.loopBinding
+    if (!binding) return
+    const allRequiredDone = nextList
+      .filter((item) => item.required !== false)
+      .every((item) => item.done)
+    if (!allRequiredDone) return
+    // Mirror checks into Loop duty progress so HITL gate can clear.
+    try {
+      const loop = useLoopGraphStore.getState()
+      for (const item of nextList) {
+        if (item.required === false) continue
+        await loop.patchDutyProgress(binding.nodeId, item.id, item.done ? 'done' : 'pending')
+      }
+      if (allRequiredDone) {
+        await loop.resolveHitl([
+          { questionId: `lab_accept_${binding.nodeId}`, answer: 'continue' },
+        ])
+      }
+    } catch {
+      // Loop advance is best-effort from Lab Card.
+    }
+  },
+
+  addAcceptanceItem: async (text) => {
+    const session = get().activeSession()
+    if (!session || session.status === 'ended') return
+    const list = session.acceptanceChecklist ?? []
+    if (list.length >= 40) return
+    const raw = (text ?? '').replace(/\s+/g, ' ').trim()
+    const nextText = raw.slice(0, 500) || 'New item'
+    const nextList = [
+      ...list,
+      {
+        id: `acc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+        text: nextText,
+        required: false,
+        done: false,
+      },
+    ]
+    let document = patchLabSession(get().document, session.id, {
+      acceptanceChecklist: nextList,
+    })
+    document = await persist(document)
+    set({ ...withDerived(document) })
+  },
+
+  updateAcceptanceItemText: async (itemId, text) => {
+    const session = get().activeSession()
+    if (!session?.acceptanceChecklist) return
+    const nextText = text.replace(/\s+/g, ' ').trim().slice(0, 500)
+    if (!nextText) return
+    const nextList = session.acceptanceChecklist.map((item) =>
+      item.id === itemId ? { ...item, text: nextText } : item,
+    )
+    let document = patchLabSession(get().document, session.id, {
+      acceptanceChecklist: nextList,
+    })
+    document = await persist(document)
+    set({ ...withDerived(document) })
+  },
+
+  removeAcceptanceItem: async (itemId) => {
+    const session = get().activeSession()
+    if (!session?.acceptanceChecklist) return
+    const nextList = session.acceptanceChecklist.filter(
+      (item) => item.id !== itemId,
+    )
+    let document = patchLabSession(get().document, session.id, {
+      acceptanceChecklist: nextList.length > 0 ? nextList : [],
+    })
+    document = await persist(document)
+    set({ ...withDerived(document) })
+  },
+
 
   beginReview: async () => {
     const session = get().activeSession()
@@ -925,7 +1348,7 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
     }
     let document = get().document
     if (profile.hasWebPreview && session.previewUrl) {
-      useWorkbenchStore.getState().setCenterTab('browser')
+      useChatSessionStore.getState().setBrowserOverlayOpen(true)
       useBrowserStore.getState().openOrSwitchTab(session.previewUrl)
       document = patchLabSession(document, session.id, {
         browserTabId: useBrowserStore.getState().activeTabId,
@@ -941,8 +1364,10 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
     }
     document = await persist(document)
     set({ ...withDerived(document), launchProfile: profile })
-    if (session.chatSessionId) {
-      await useChatSessionStore.getState().switchSession(session.chatSessionId)
+    try {
+      await ensureLabChatSession(session.id)
+    } catch {
+      // Experience can continue; Card may remount on next flask click.
     }
   },
 
@@ -967,7 +1392,12 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
       busy: false,
       findingsOpen: false,
       noteDraft: '',
+      desktopPanel: resetLabDesktopPanelSession(),
+      lastJumpDetail: null,
     })
+    if (isDesktopApp()) {
+      void window.projectOS?.labDesktop?.hideRail?.()
+    }
   },
 
   recordManualFinding: async () => {
@@ -1071,9 +1501,14 @@ export const useProductLabStore = create<ProductLabStore>((set, get) => ({
 
     try {
       wb.setRightPanelOpen(true)
-      get().focusLabSurfaces()
-      await wb.setChatMode('ask', { isolate: true })
-      await wb.sendPrompt(prompt)
+      wb.setRightPanelTab('chat')
+      await get().focusLabSurfaces()
+      // Keep Lab chat + Lab Card; isolating would orphan/dispose the Lab session.
+      const live = useWorkbenchStore.getState()
+      if (live.chatMode !== 'ask') {
+        await live.setChatMode('ask', { isolate: false })
+      }
+      await useWorkbenchStore.getState().sendPrompt(prompt)
 
       const messages = useWorkbenchStore.getState().messages
       const lastAssistant = [...messages]

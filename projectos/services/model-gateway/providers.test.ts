@@ -7,10 +7,14 @@ import {
 import {
   anthropicMessagesUrl,
   anthropicThinkingBudget,
+  apiKeyRequired,
   buildAnthropicMessagesBody,
+  buildAnthropicMessagesStreamBody,
   buildOpenAiChatBody,
+  buildOpenAiChatStreamBody,
   createProviderAdapter,
   extractOpenAiMessageParts,
+  isDeepSeekEndpoint,
   ollamaChatUrl,
   openAiChatCompletionsUrl,
   type ModelProviderAdapter,
@@ -89,6 +93,73 @@ describe("normalizeModelProfiles", () => {
       },
     ]);
     expect(profiles[0]?.apiFormat).toBe("openai_chat");
+  });
+});
+
+describe("native DeepSeek / OpenRouter presets", () => {
+  it("resolves DeepSeek to the openai_chat adapter on its official base URL", () => {
+    const resolved = normalizeModelProfile({
+      id: "ds-native",
+      name: "DeepSeek",
+      provider: "deepseek",
+      model: "deepseek-chat",
+      apiKeyRef: "ds-key",
+    });
+    expect(resolved.provider).toBe("deepseek");
+    expect(resolved.apiFormat).toBe("openai_chat");
+    expect(resolved.baseUrl).toBe("https://api.deepseek.com/v1");
+    expect(createProviderAdapter(resolved.apiFormat).constructor.name).toBe(
+      "OpenAiProviderAdapter",
+    );
+    expect(apiKeyRequired(resolved.apiFormat)).toBe(true);
+  });
+
+  it("resolves OpenRouter to the openai_chat adapter on its official base URL", () => {
+    const resolved = normalizeModelProfile({
+      id: "or-native",
+      name: "OpenRouter",
+      provider: "openrouter",
+      model: "openai/gpt-4o-mini",
+      apiKeyRef: "or-key",
+    });
+    expect(resolved.provider).toBe("openrouter");
+    expect(resolved.apiFormat).toBe("openai_chat");
+    expect(resolved.baseUrl).toBe("https://openrouter.ai/api/v1");
+    expect(apiKeyRequired(resolved.apiFormat)).toBe(true);
+  });
+
+  it("routes both preset base URLs to chat/completions", () => {
+    expect(openAiChatCompletionsUrl("https://api.deepseek.com/v1")).toBe(
+      "https://api.deepseek.com/v1/chat/completions",
+    );
+    expect(openAiChatCompletionsUrl("https://openrouter.ai/api/v1")).toBe(
+      "https://openrouter.ai/api/v1/chat/completions",
+    );
+  });
+
+  it("keeps the DeepSeek reasoning switch wired to the preset endpoint", () => {
+    const deepseek = normalizeModelProfile({
+      id: "ds-think",
+      name: "DeepSeek",
+      provider: "deepseek",
+      model: "deepseek-reasoner",
+      apiKeyRef: "ds-key",
+    });
+    expect(isDeepSeekEndpoint(deepseek.baseUrl)).toBe(true);
+    const off = buildOpenAiChatBody(deepseek, { userPrompt: "hi", thinkingDepth: "off" });
+    expect(off.thinking).toEqual({ type: "disabled" });
+
+    const openrouter = normalizeModelProfile({
+      id: "or-think",
+      name: "OpenRouter",
+      provider: "openrouter",
+      model: "deepseek/deepseek-r1",
+      apiKeyRef: "or-key",
+    });
+    // OpenRouter proxies DeepSeek but is not the DeepSeek host; the thinking switch must not fire.
+    expect(isDeepSeekEndpoint(openrouter.baseUrl)).toBe(false);
+    const orOff = buildOpenAiChatBody(openrouter, { userPrompt: "hi", thinkingDepth: "off" });
+    expect(orOff.thinking).toBeUndefined();
   });
 });
 
@@ -318,6 +389,37 @@ describe("thinking depth body mapping", () => {
     });
   });
 
+  it("marks stable Anthropic system prompts with ephemeral cache_control", () => {
+    const body = buildAnthropicMessagesBody(anthropicProfile, {
+      systemPrompt: "You are a careful coding agent.",
+      userPrompt: "hello",
+    });
+    expect(body.system).toEqual([
+      {
+        type: "text",
+        text: "You are a careful coding agent.",
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    const streamBody = buildAnthropicMessagesStreamBody(anthropicProfile, {
+      systemPrompt: "You are a careful coding agent.",
+      userPrompt: "hello",
+    });
+    expect(streamBody.stream).toBe(true);
+    expect(streamBody.system).toEqual(body.system);
+  });
+
+  it("enables OpenAI stream with include_usage (prefix caching stays automatic)", () => {
+    const body = buildOpenAiChatStreamBody(openAiProfile, {
+      systemPrompt: "stable prefix",
+      userPrompt: "hello",
+    });
+    expect(body.stream).toBe(true);
+    expect(body.stream_options).toEqual({ include_usage: true });
+    const messages = body.messages as Array<{ role: string; content: string }>;
+    expect(messages[0]).toEqual({ role: "system", content: "stable prefix" });
+  });
+
   it("omits reasoning_effort for non-reasoning OpenAI models", () => {
     const body = buildOpenAiChatBody(
       normalizeModelProfile({
@@ -345,6 +447,38 @@ describe("thinking depth body mapping", () => {
     expect(Array.isArray(user?.content)).toBe(true);
     const parts = user?.content as Array<Record<string, unknown>>;
     expect(parts.some((part) => part.type === "text")).toBe(true);
+    expect(parts.some((part) => part.type === "image_url")).toBe(true);
+  });
+
+  it("embeds per-message images on intermediate OpenAI user turns (tool screenshots)", () => {
+    const body = buildOpenAiChatBody(openAiProfile, {
+      messages: [
+        { role: "user", content: "click the button" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [
+            {
+              id: "c1",
+              name: "mcp:deskdive:desktop_observe",
+              arguments: "{}",
+            },
+          ],
+        },
+        { role: "tool", toolCallId: "c1", content: "ok" },
+        {
+          role: "user",
+          content: "screenshot",
+          images: [{ mimeType: "image/png", base64: "shot" }],
+        },
+      ],
+    });
+    const messages = body.messages as Array<{ role: string; content: unknown }>;
+    const shot = messages.find(
+      (message) => message.role === "user" && Array.isArray(message.content),
+    );
+    expect(shot).toBeTruthy();
+    const parts = shot!.content as Array<Record<string, unknown>>;
     expect(parts.some((part) => part.type === "image_url")).toBe(true);
   });
 
@@ -670,6 +804,20 @@ describe("provider HTTP contract matrix (openai_chat + anthropic_messages)", () 
     baseUrl: "https://api.deepseek.com",
     apiKeyRef: "ds-key",
   });
+  const nativeDeepSeek = normalizeModelProfile({
+    id: "contract-native-ds",
+    name: "DeepSeek",
+    provider: "deepseek",
+    model: "deepseek-chat",
+    apiKeyRef: "ds-key",
+  });
+  const nativeOpenRouter = normalizeModelProfile({
+    id: "contract-native-or",
+    name: "OpenRouter",
+    provider: "openrouter",
+    model: "openai/gpt-4o-mini",
+    apiKeyRef: "or-key",
+  });
 
   const formats: Array<{
     label: string;
@@ -726,6 +874,24 @@ describe("provider HTTP contract matrix (openai_chat + anthropic_messages)", () 
       okBody: {
         choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
         usage: { prompt_tokens: 5, completion_tokens: 1 },
+      },
+    },
+    {
+      label: "native deepseek (openai_chat)",
+      format: "openai_chat",
+      profile: nativeDeepSeek,
+      okBody: {
+        choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 7, completion_tokens: 2 },
+      },
+    },
+    {
+      label: "native openrouter (openai_chat)",
+      format: "openai_chat",
+      profile: nativeOpenRouter,
+      okBody: {
+        choices: [{ message: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 7, completion_tokens: 2 },
       },
     },
   ];

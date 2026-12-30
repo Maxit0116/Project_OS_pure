@@ -1,6 +1,7 @@
 import { posix as nodePosix, win32 as nodeWin32 } from 'path'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
+import { resetMemoryFsForTests } from './nodeBrowserMemoryFs'
 import * as shim from './nodeBrowserShim'
 
 // `path` (not `node:path`) is deliberate: the workbench Vite config aliases the
@@ -121,9 +122,22 @@ describe('nodeBrowserShim node:path', () => {
 })
 
 describe('nodeBrowserShim filesystem stubs', () => {
-  it('still refuses real filesystem access', () => {
-    expect(() => shim.readFileSync()).toThrow(/node built-in "fs\.readFileSync" is not available/)
-    expect(() => shim.existsSync()).toThrow(/not available in the browser workbench/)
+  beforeEach(() => {
+    resetMemoryFsForTests()
+  })
+
+  it('keeps unsupported descriptor APIs unavailable', () => {
+    expect(() => shim.openSync()).toThrow(/node built-in "fs\.openSync" is not available/)
+  })
+
+  it('stores mock artifacts in memory instead of throwing on mkdir/write/read', () => {
+    const dir = shim.join(shim.tmpdir(), 'projectos-mock-diagrams', 'demo', '.projectos', 'diagrams')
+    shim.mkdirSync(dir, { recursive: true })
+    const file = shim.join(dir, 'index.json')
+    shim.writeFileSync(file, '{"ok":true}')
+    expect(shim.existsSync(file)).toBe(true)
+    expect(shim.readFileSync(file, 'utf8')).toBe('{"ok":true}')
+    expect(shim.statSync(dir).isDirectory()).toBe(true)
   })
 
   it('reports a fixed virtual temp directory so the mock client can name paths', () => {

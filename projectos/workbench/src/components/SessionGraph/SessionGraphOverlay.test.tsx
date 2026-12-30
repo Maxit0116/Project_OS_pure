@@ -26,14 +26,21 @@ function head(partial: Partial<ChatSessionHead> & Pick<ChatSessionHead, 'id'>): 
 }
 
 describe('SessionGraphOverlay', () => {
-  it('stays closed until the user opens it', () => {
+  it('keeps the embedded surface mounted when the Sessions tab is inactive', () => {
     useChatSessionStore.setState({ sessionGraphOpen: false })
-    expect(renderToStaticMarkup(<SessionGraphOverlay />)).toBe('')
+    const html = renderToStaticMarkup(<SessionGraphOverlay />)
+    expect(html).toContain('data-sessions-canvas')
+    // Working rail lives in LeftPanel via portal — not inside the canvas markup.
+    expect(html).not.toContain('data-working-session-rail')
+    // Floating-window dismiss must not exist — closing left the Sessions tab.
+    expect(html).not.toContain('aria-label="Close session graph"')
   })
 
-  it('estimates taller cards when the preview strip has rows', () => {
+  it('estimates taller cards when the preview strip has rows, capped at the visible max', () => {
     expect(estimateSessionNodeHeight(0)).toBeLessThan(estimateSessionNodeHeight(5))
-    expect(estimateSessionNodeHeight(5)).toBeGreaterThan(150)
+    expect(estimateSessionNodeHeight(5)).toBeLessThan(estimateSessionNodeHeight(10))
+    expect(estimateSessionNodeHeight(10)).toBe(estimateSessionNodeHeight(20))
+    expect(estimateSessionNodeHeight(3)).toBeGreaterThan(estimateSessionNodeHeight(1))
   })
 
   it('projects previewStrip onto session graph nodes for card rendering', () => {

@@ -103,6 +103,8 @@ export function installProjectOsProductionIpc(
 
       disposeSubscription(streamSubscriptions, key)
 
+      // Forwards durable AgentRunEvents and ephemeral StreamingDeltaEvents on the
+      // same channel so the workbench can render token/reasoning deltas live.
       const disposable = projectOs.streamAgentRun(
         parsedRunId,
         (agentEvent) => {
