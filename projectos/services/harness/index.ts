@@ -76,6 +76,15 @@ export type {
   RunSandboxedCommandResult,
 } from "./shell-sandbox.js";
 export {
+  DEFAULT_NODE_TEST_TIMEOUT_MS,
+  prepareCommandWithNodeTestTimeout,
+  runOsSandboxedCommand,
+} from "./os-sandbox-runner.js";
+export type {
+  RunOsSandboxedCommandInput,
+  RunOsSandboxedCommandResult,
+} from "./os-sandbox-runner.js";
+export {
   escapeSeatbeltPath,
   ensureSeatbeltProfileFile,
   generateSeatbeltProfile,
