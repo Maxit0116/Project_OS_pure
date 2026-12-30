@@ -6,15 +6,20 @@
  *   npx tsx evals/cli.ts --runner tool-loop
  *   npx tsx evals/cli.ts --runner claude-code --task bugfix-typo-constant
  *   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-out
+ *   npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import { EVAL_TASKS, getEvalTask } from "./tasks/index.js";
 import {
   compareReports,
   renderComparisonMarkdown,
+  renderGateReportMarkdown,
+  renderMarkdownReport,
+  writeMarkdownReport,
   writeReports,
+  writeJsonReport,
 } from "./report.js";
 import { runEvalSuite } from "./runner.js";
 import {
@@ -23,18 +28,40 @@ import {
   normalizeRunnerAlias,
   type EvalRunnerAlias,
 } from "./runners/index.js";
-import type { EvalReport, ReportComparison } from "./types.js";
+import type {
+  EvalReport,
+  FailureTaxonomy,
+  RegressionGateThresholds,
+  ReportComparison,
+} from "./types.js";
 
 function parseArgs(argv: string[]): {
   outDir: string;
   taskIds: string[] | null;
   runners: EvalRunnerAlias[];
   compare: boolean;
+  gate: boolean;
+  gateBaselinePath: string | null;
+  thresholds: RegressionGateThresholds;
+  reportMd: string | null | true;
+  reportJson: string | null | true;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
   const runners: EvalRunnerAlias[] = [];
   let compare = false;
+  let gate = false;
+  let gateBaselinePath: string | null = null;
+  const thresholds: RegressionGateThresholds = {};
+  let reportMd: string | null | true = null;
+  let reportJson: string | null | true = null;
+
+  const readFloat = (flag: string, raw: string | undefined): number => {
+    if (raw === undefined) throw new Error(`${flag} requires a number`);
+    const n = Number(raw);
+    if (!Number.isFinite(n)) throw new Error(`${flag} requires a finite number`);
+    return n;
+  };
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -61,6 +88,62 @@ function parseArgs(argv: string[]): {
           if (trimmed) runners.push(normalizeRunnerAlias(trimmed));
         }
       }
+    } else if (arg === "--gate") {
+      gate = true;
+      compare = true;
+    } else if (arg === "--gate-baseline") {
+      const next = argv[++i];
+      if (!next) throw new Error("--gate-baseline requires a JSON path");
+      gateBaselinePath = resolve(next);
+      gate = true;
+    } else if (arg === "--max-pass-at-1-drop") {
+      // Accept percentage points (5 = 5pp) or fraction (0.05).
+      const raw = readFloat("--max-pass-at-1-drop", argv[++i]);
+      thresholds.maxPassAt1Drop = raw > 1 ? raw / 100 : raw;
+      gate = true;
+    } else if (arg === "--max-pass-at-k-drop") {
+      const raw = readFloat("--max-pass-at-k-drop", argv[++i]);
+      thresholds.maxPassAtKDrop = raw > 1 ? raw / 100 : raw;
+      gate = true;
+    } else if (arg === "--max-turn-regression") {
+      thresholds.maxAvgTurnsIncrease = readFloat("--max-turn-regression", argv[++i]);
+      gate = true;
+    } else if (arg === "--max-token-regression-ratio") {
+      thresholds.maxTokenIncreaseRatio = readFloat(
+        "--max-token-regression-ratio",
+        argv[++i],
+      );
+      gate = true;
+    } else if (arg === "--max-cost-regression-ratio") {
+      thresholds.maxCostIncreaseRatio = readFloat(
+        "--max-cost-regression-ratio",
+        argv[++i],
+      );
+      gate = true;
+    } else if (arg === "--critical-buckets") {
+      const next = argv[++i];
+      if (!next) throw new Error("--critical-buckets requires a comma-separated list");
+      thresholds.criticalBuckets = next
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean) as FailureTaxonomy[];
+      gate = true;
+    } else if (arg === "--report-md") {
+      const next = argv[i + 1];
+      if (next && !next.startsWith("--")) {
+        i += 1;
+        reportMd = resolve(next);
+      } else {
+        reportMd = true;
+      }
+    } else if (arg === "--report-json") {
+      const next = argv[i + 1];
+      if (next && !next.startsWith("--")) {
+        i += 1;
+        reportJson = resolve(next);
+      } else {
+        reportJson = true;
+      }
     } else if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
@@ -69,11 +152,13 @@ function parseArgs(argv: string[]): {
     }
   }
 
+  const explicitRunners = runners.length > 0;
   if (runners.length === 0) {
     runners.push("mock");
   }
-  if (compare && runners.length < 2) {
-    // Default comparison set: mock vs Path A vs Path B profiles.
+  // Expand the default multi-runner compare set only when the user asked for
+  // --compare/--gate without naming runners and without a JSON baseline.
+  if (compare && !explicitRunners && !gateBaselinePath) {
     runners.length = 0;
     runners.push("mock", "tool-loop", "claude-code", "codex");
   }
@@ -82,7 +167,12 @@ function parseArgs(argv: string[]): {
     outDir,
     taskIds: taskIds.length > 0 ? taskIds : null,
     runners: dedupeRunners(runners),
-    compare: compare || runners.length > 1,
+    compare: compare || runners.length > 1 || Boolean(gateBaselinePath),
+    gate: gate || Boolean(gateBaselinePath),
+    gateBaselinePath,
+    thresholds,
+    reportMd,
+    reportJson,
   };
 }
 
@@ -110,12 +200,27 @@ Options:
   --compare [LIST]       Run multiple runners and write scorecard diffs.
                          LIST is optional comma-separated runner ids;
                          default compare set is mock,tool-loop,claude-code,codex.
+  --gate                 Enable regression gate (non-zero exit on violations).
+                         Implies compare when multiple runners are present.
+  --gate-baseline PATH   Load a baseline eval-report.json for gating.
+  --max-pass-at-1-drop N Max Pass@1 drop (pp if >1, else fraction). Default 0.
+  --max-pass-at-k-drop N Max Pass@k drop. Default 0.
+  --max-turn-regression N  Max avg-turns increase before gate fails.
+  --max-token-regression-ratio N  Max candidate/baseline token ratio.
+  --max-cost-regression-ratio N   Max candidate/baseline cost ratio.
+  --critical-buckets LIST  Comma-separated buckets that fail when newly non-zero.
+  --report-md [PATH]     Write Markdown summary (default: <out>/eval-gate.md
+                         when --gate, else <out>/eval-report.md).
+  --report-json [PATH]   Write JSON summary (default: <out>/eval-gate.json
+                         when --gate, else <out>/eval-report.json).
   -h, --help             Show this help
 
 Examples:
   npx tsx evals/cli.ts --runner mock
   npx tsx evals/cli.ts --runner tool-loop --out /tmp/eval-a
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
+  npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
+  npx tsx evals/cli.ts --runner tool-loop --gate-baseline ./baselines/mock.json --gate
 
 Available runners: ${EVAL_RUNNER_ALIASES.join(", ")}
 `);
@@ -124,12 +229,23 @@ Available runners: ${EVAL_RUNNER_ALIASES.join(", ")}
 function writeComparisonArtifacts(
   outDir: string,
   comparisons: readonly ReportComparison[],
+  baselinesAndCandidates?: readonly { baseline: EvalReport; candidate: EvalReport }[],
 ): { jsonPath: string; mdPath: string } {
   const jsonPath = join(outDir, "eval-compare.json");
   const mdPath = join(outDir, "eval-compare.md");
   writeFileSync(jsonPath, `${JSON.stringify(comparisons, null, 2)}\n`, "utf8");
   const md = comparisons
-    .map((c) => renderComparisonMarkdown(c))
+    .map((c, i) => {
+      const pair = baselinesAndCandidates?.[i];
+      if (pair && c.gate) {
+        return renderGateReportMarkdown({
+          baseline: pair.baseline,
+          candidate: pair.candidate,
+          comparison: c,
+        });
+      }
+      return renderComparisonMarkdown(c);
+    })
     .join("\n---\n\n");
   writeFileSync(mdPath, md.endsWith("\n") ? md : `${md}\n`, "utf8");
   return { jsonPath, mdPath };
@@ -138,6 +254,9 @@ function writeComparisonArtifacts(
 function printScorecard(report: EvalReport): void {
   console.log(
     `Pass@1 ${(report.passAt1 * 100).toFixed(1)}% (${report.passed}/${report.total})`,
+  );
+  console.log(
+    `Pass@k (k=${report.passAtKValue ?? 1}): ${((report.passAtK ?? report.passAt1) * 100).toFixed(1)}%`,
   );
   console.log(`Runner: ${report.runnerId}`);
   console.log(`Avg turns: ${report.avgTurns.toFixed(2)}`);
@@ -156,6 +275,21 @@ function printScorecard(report: EvalReport): void {
   console.log(`Failure taxonomy: ${taxonomy || "(none)"}`);
 }
 
+function loadBaselineReport(path: string): EvalReport {
+  const raw = JSON.parse(readFileSync(path, "utf8")) as EvalReport;
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.tasks)) {
+    throw new Error(`Invalid baseline report at ${path}`);
+  }
+  // Back-compat for schemaVersion 1 reports missing passAtK.
+  if (raw.passAtK === undefined) raw.passAtK = raw.passAt1;
+  if (raw.passAtKValue === undefined) raw.passAtKValue = 1;
+  return raw;
+}
+
+function ensureParentDir(path: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   const tasks =
@@ -165,6 +299,8 @@ async function main(): Promise<void> {
 
   mkdirSync(args.outDir, { recursive: true });
   const reports: EvalReport[] = [];
+  const thresholdOpts =
+    Object.keys(args.thresholds).length > 0 ? args.thresholds : undefined;
 
   for (const alias of args.runners) {
     const runner = createEvalRunnerByAlias(alias);
@@ -183,33 +319,109 @@ async function main(): Promise<void> {
     printScorecard(report);
     console.log(`Wrote ${jsonPath}`);
     console.log(`Wrote ${mdPath}`);
-    if (report.failed > 0 && !args.compare) process.exitCode = 1;
+    if (report.failed > 0 && !args.compare && !args.gate) process.exitCode = 1;
   }
 
-  if (args.compare && reports.length >= 2) {
+  let comparisons: ReportComparison[] = [];
+  let pairs: Array<{ baseline: EvalReport; candidate: EvalReport }> = [];
+
+  if (args.gateBaselinePath) {
+    const baseline = loadBaselineReport(args.gateBaselinePath);
+    for (const candidate of reports) {
+      const comparison = compareReports(baseline, candidate, thresholdOpts);
+      comparisons.push(comparison);
+      pairs.push({ baseline, candidate });
+    }
+  } else if (args.compare && reports.length >= 2) {
     const baseline = reports[0]!;
-    const comparisons = reports.slice(1).map((candidate) =>
-      compareReports(baseline, candidate),
+    comparisons = reports.slice(1).map((candidate) =>
+      compareReports(baseline, candidate, thresholdOpts),
     );
+    pairs = reports.slice(1).map((candidate) => ({ baseline, candidate }));
+  }
+
+  if (comparisons.length > 0) {
     const { jsonPath, mdPath } = writeComparisonArtifacts(
       args.outDir,
       comparisons,
+      pairs,
     );
-    console.log(`\n=== compare (baseline: ${baseline.runnerId}) ===`);
+    console.log(
+      `\n=== compare (baseline: ${comparisons[0]?.baselineRunnerId}) ===`,
+    );
     for (const c of comparisons) {
       console.log(
         `${c.candidateRunnerId}: Pass@1 Δ ${(c.passAt1Delta * 100).toFixed(1)} pp` +
+          ` | Pass@k Δ ${(c.passAtKDelta * 100).toFixed(1)} pp` +
           ` | gate ${c.gatePass ? "PASS" : "FAIL"}` +
           (c.regressions.length
             ? ` | regressions: ${c.regressions.join(", ")}`
             : ""),
       );
-      if (!c.gatePass) process.exitCode = 1;
+      if (args.gate || !c.gatePass) {
+        if (!c.gatePass) process.exitCode = 1;
+      }
     }
     console.log(`Wrote ${jsonPath}`);
     console.log(`Wrote ${mdPath}`);
-  } else if (reports.some((r) => r.failed > 0)) {
-    process.exitCode = 1;
+
+    // Explicit --report-md / --report-json for gate/CI summaries.
+    if (args.reportMd !== null || args.gate) {
+      const mdTarget =
+        args.reportMd === true || args.reportMd === null
+          ? join(args.outDir, args.gate ? "eval-gate.md" : "eval-compare.md")
+          : args.reportMd;
+      ensureParentDir(mdTarget);
+      const md = pairs
+        .map((pair, i) =>
+          renderGateReportMarkdown({
+            baseline: pair.baseline,
+            candidate: pair.candidate,
+            comparison: comparisons[i]!,
+          }),
+        )
+        .join("\n---\n\n");
+      writeMarkdownReport(mdTarget, md);
+      console.log(`Wrote ${mdTarget}`);
+    }
+    if (args.reportJson !== null || args.gate) {
+      const jsonTarget =
+        args.reportJson === true || args.reportJson === null
+          ? join(args.outDir, args.gate ? "eval-gate.json" : "eval-compare.json")
+          : args.reportJson;
+      ensureParentDir(jsonTarget);
+      writeJsonReport(jsonTarget, {
+        schemaVersion: 2,
+        generatedAt: new Date().toISOString(),
+        comparisons,
+        gates: comparisons.map((c) => c.gate ?? null),
+      });
+      console.log(`Wrote ${jsonTarget}`);
+    }
+  } else {
+    // Single-runner explicit report paths.
+    const report = reports[0];
+    if (report && args.reportMd !== null) {
+      const mdTarget =
+        args.reportMd === true
+          ? join(args.outDir, "eval-report.md")
+          : args.reportMd;
+      ensureParentDir(mdTarget);
+      writeMarkdownReport(mdTarget, renderMarkdownReport(report));
+      console.log(`Wrote ${mdTarget}`);
+    }
+    if (report && args.reportJson !== null) {
+      const jsonTarget =
+        args.reportJson === true
+          ? join(args.outDir, "eval-report.json")
+          : args.reportJson;
+      ensureParentDir(jsonTarget);
+      writeJsonReport(jsonTarget, report);
+      console.log(`Wrote ${jsonTarget}`);
+    }
+    if (reports.some((r) => r.failed > 0)) {
+      process.exitCode = 1;
+    }
   }
 }
 

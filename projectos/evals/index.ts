@@ -2,7 +2,7 @@
  * Deterministic Agent Eval benchmark suite.
  *
  * Plug any engine in via `EvalAgentRunner`, grade with file/command/trajectory
- * assertions, and compare Pass@1 across V1→V2→V3 iterations.
+ * assertions, and compare Pass@1 across V1→V2→V3→V4 iterations.
  */
 
 export type {
@@ -19,7 +19,11 @@ export type {
   EvalTaskReport,
   EvalToolCallTrace,
   FailureTaxonomy,
+  RegressionGateResult,
+  RegressionGateThresholds,
   ReportComparison,
+  TrajectoryClassification,
+  TrajectoryFailureDistribution,
 } from "./types.js";
 
 export {
@@ -43,10 +47,30 @@ export {
 export { emptyTaxonomyCounts, gradeTask } from "./grader.js";
 
 export {
+  TRAJECTORY_FAILURE_PRIORITY,
+  classifySuiteTrajectories,
+  classifyTrajectory,
+  emptyTrajectoryTaxonomyCounts,
+  fixHintFor,
+  normalizeFailureTaxonomy,
+  pickPrimaryBucket,
+} from "./classifier.js";
+
+export {
+  DEFAULT_REGRESSION_GATE_THRESHOLDS,
+  evaluateRegressionGate,
+  renderFailureDistributionMarkdown,
+  renderRegressionGateMarkdown,
+} from "./gate.js";
+
+export {
   buildReport,
   compareReports,
   renderComparisonMarkdown,
+  renderGateReportMarkdown,
   renderMarkdownReport,
+  writeJsonReport,
+  writeMarkdownReport,
   writeReports,
 } from "./report.js";
 
