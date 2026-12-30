@@ -171,3 +171,42 @@ export type {
   ProcessWatchdogResult,
   ProcessWatchdogHandle,
 } from "./watchdog/index.js";
+
+/** AG-09 + AG-11 isolation, rollback & command permission sandbox (standalone). */
+export {
+  captureGitSnapshot,
+  rollbackToSnapshot,
+  diffSinceSnapshot,
+  getGitSnapshot,
+  listGitSnapshots,
+  discardGitSnapshot,
+  GitSnapshotError,
+  createIsolatedWorktree,
+  listIsolatedWorktrees,
+  getIsolatedWorktree,
+  pathOwnedBySandbox,
+  assertPathOwned,
+  commitOwnedChanges,
+  detectWorktreeConflicts,
+  mergeWorktreeBack,
+  cleanupWorktree,
+  pruneWorktrees,
+  loadWorktreeManifest,
+  WorktreeManagerError,
+  classifyCommand,
+  isCommandAllowed,
+} from "./sandbox/index.js";
+export type {
+  GitSnapshot,
+  SnapshotDiff,
+  RollbackResult,
+  WorktreeSandbox,
+  WorktreeSandboxStatus,
+  WorktreeManifest,
+  CreateWorktreeOptions,
+  MergeWorktreeResult,
+  CommandRiskTier,
+  CommandPolicyVerdict,
+  CommandPolicyInput,
+  CommandPolicyDecision,
+} from "./sandbox/index.js";
