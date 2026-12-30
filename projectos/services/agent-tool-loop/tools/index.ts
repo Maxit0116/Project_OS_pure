@@ -4,6 +4,8 @@ export { globFilesTool } from "./glob-files.js";
 export { grepSearchTool } from "./grep-search.js";
 export { editPatchTool } from "./edit-patch.js";
 export { editFilePatchTool, resolveEditFilePatchHunks } from "./patch-edit.js";
+export { applyMultiFilePatchTool } from "./multi-file-patch.js";
+export { refactorSymbolTool } from "./refactor-symbol.js";
 export {
   runDiagnosticsTool,
   parseTscDiagnostics,

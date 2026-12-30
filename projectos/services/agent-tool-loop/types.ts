@@ -35,6 +35,8 @@ export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
   "grep_search",
   "edit_patch",
   "edit_file_patch",
+  "apply_multi_file_patch",
+  "refactor_symbol",
   "run_shell",
   "codegraph_query",
   "lsp_diagnostics",
