@@ -1,4 +1,5 @@
 import { NdjsonStreamParser } from "./ndjson.js";
+import { normalizeAcpEvent } from "./normalize.js";
 import {
   ACP_DEFAULT_COMMAND,
   probeCommand,
@@ -15,6 +16,11 @@ import {
   resolveApproval,
 } from "./session-helpers.js";
 import {
+  persistCompletedSession,
+  resolvePersistedSessionId,
+} from "./session-store.js";
+import { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
+import {
   ACP_RUNTIME_ID,
   type ApprovalDecision,
   type ApprovalRequest,
@@ -23,7 +29,6 @@ import {
   type RuntimeProbeResult,
   type RuntimeRunResult,
   type RuntimeStreamEvent,
-  type RuntimeUsage,
 } from "./types.js";
 
 export const ACP_DEFAULT_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -39,6 +44,13 @@ export interface AcpJsonRpcAdapterOptions {
   defaultTimeoutMs?: number;
   clientName?: string;
   clientVersion?: string;
+  /**
+   * Persist / auto-resume external session ids under
+   * `.projectos/runtime-sessions.json`. Default true.
+   */
+  persistSessions?: boolean;
+  /** Grace period between SIGTERM and SIGKILL for cancel/timeout. */
+  killGraceMs?: number;
 }
 
 type JsonRpcMessage = {
@@ -81,6 +93,8 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
   private readonly defaultTimeoutMs: number;
   private readonly clientName: string;
   private readonly clientVersion: string;
+  private readonly persistSessions: boolean;
+  private readonly killGraceMs: number | undefined;
   private nextId = 1;
 
   constructor(options: AcpJsonRpcAdapterOptions = {}) {
@@ -91,6 +105,8 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     this.defaultTimeoutMs = options.defaultTimeoutMs ?? ACP_DEFAULT_TIMEOUT_MS;
     this.clientName = options.clientName ?? "project-os";
     this.clientVersion = options.clientVersion ?? "0.0.0";
+    this.persistSessions = options.persistSessions !== false;
+    this.killGraceMs = options.killGraceMs;
   }
 
   async probe(): Promise<RuntimeProbeResult> {
@@ -144,10 +160,17 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     >();
     let writeStdin: ((chunk: string) => void) | undefined;
     let closeStdin: (() => void) | undefined;
-    let sessionId = input.sessionId?.trim() || undefined;
+    const workspaceRoot = input.worktree.cwd;
+    let sessionId = resolvePersistedSessionId({
+      workspaceRoot,
+      adapter: ACP_RUNTIME_ID,
+      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      persistSessions: this.persistSessions,
+    });
     let sawPromptResult = false;
     const sessionAllow = new Set<string>();
     const parser = new NdjsonStreamParser();
+    const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
 
     const send = (
       method: string,
@@ -180,113 +203,6 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       writeStdin?.(
         `${JSON.stringify({ jsonrpc: "2.0", id, result })}\n`,
       );
-    };
-
-    const mapUpdateToEvents = (params: unknown): RuntimeStreamEvent[] => {
-      const record = asRecord(params);
-      if (!record) return [];
-      const update = asRecord(record.update) ?? record;
-      const kind =
-        asString(update.sessionUpdate) ??
-        asString(update.session_update) ??
-        asString(update.type) ??
-        asString(record.sessionUpdate);
-      const out: RuntimeStreamEvent[] = [];
-
-      if (
-        kind === "agent_message_chunk" ||
-        kind === "agent_message" ||
-        kind === "message_chunk"
-      ) {
-        const content = asRecord(update.content) ?? asRecord(record.content);
-        const text =
-          asString(content?.text) ??
-          asString(update.text) ??
-          asString(record.text);
-        if (text) out.push({ type: "text_delta", text });
-        return out;
-      }
-
-      if (kind === "agent_thought_chunk" || kind === "thought_chunk") {
-        const content = asRecord(update.content) ?? asRecord(record.content);
-        const text =
-          asString(content?.text) ??
-          asString(update.text) ??
-          asString(record.text);
-        if (text) out.push({ type: "reasoning_delta", text });
-        return out;
-      }
-
-      if (kind === "tool_call" || kind === "tool_call_start") {
-        const toolCallId =
-          asString(update.toolCallId) ??
-          asString(update.tool_call_id) ??
-          asString(update.id) ??
-          "tool";
-        const name =
-          asString(update.title) ??
-          asString(update.toolName) ??
-          asString(update.name) ??
-          "tool";
-        out.push({
-          type: "tool_start",
-          toolCallId,
-          name,
-          ...(update.rawInput !== undefined
-            ? { input: update.rawInput }
-            : update.input !== undefined
-              ? { input: update.input }
-              : {}),
-        });
-        return out;
-      }
-
-      if (kind === "tool_call_update" || kind === "tool_call_result") {
-        const toolCallId =
-          asString(update.toolCallId) ??
-          asString(update.tool_call_id) ??
-          asString(update.id) ??
-          "tool";
-        const status = asString(update.status);
-        const isError = status === "failed" || status === "error";
-        const content = Array.isArray(update.content)
-          ? update.content
-              .map((block) => asString(asRecord(block)?.text) ?? "")
-              .filter(Boolean)
-              .join("\n")
-          : asString(update.content);
-        out.push({
-          type: "tool_result",
-          toolCallId,
-          ...(content ? { output: content } : {}),
-          ...(isError ? { isError: true } : {}),
-        });
-        return out;
-      }
-
-      if (kind === "diff" || kind === "file_edit" || kind === "diff_preview") {
-        const path =
-          asString(update.path) ??
-          asString(update.file) ??
-          asString(record.path) ??
-          "unknown";
-        const diff = asString(update.diff) ?? asString(update.patch);
-        out.push({
-          type: "diff_preview",
-          path,
-          kind: "update",
-          ...(diff ? { diff } : {}),
-        });
-        return out;
-      }
-
-      if (kind === "usage_update" || kind === "usage") {
-        const usage = usageFromAcp(update.usage ?? update);
-        if (usage) out.push({ type: "usage", usage });
-        return out;
-      }
-
-      return out;
     };
 
     const handlePermissionRequest = async (
@@ -382,7 +298,7 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
         method === "session/update" ||
         method === "session/updateNotification"
       ) {
-        for (const event of mapUpdateToEvents(message.params)) emit(event);
+        for (const event of normalizeAcpEvent(message.params)) emit(event);
         return;
       }
 
@@ -408,12 +324,15 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     const processResult = await runCliProcess({
       command: probe.command,
       args: [...this.extraArgs],
-      cwd: input.worktree.cwd,
-      timeoutMs: input.timeoutMs ?? this.defaultTimeoutMs,
+      cwd: workspaceRoot,
+      timeoutMs,
       pipeStdin: true,
       ...(input.signal ? { signal: input.signal } : {}),
       ...(input.env ? { env: { ...process.env, ...input.env } } : {}),
       ...(this.spawnImpl ? { spawnImpl: this.spawnImpl } : {}),
+      ...(this.killGraceMs !== undefined
+        ? { killGraceMs: this.killGraceMs }
+        : {}),
       onStdout: ingest,
       onSpawned: (handles) => {
         writeStdin = handles.writeStdin;
@@ -509,12 +428,22 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       waiter.reject(new Error("ACP session closed before response"));
     }
 
+    let hangDiagnostics: RuntimeRunResult["hangDiagnostics"];
     if (processResult.spawnError) {
       if (!events.some((event) => event.type === "error")) {
         emit({ type: "error", message: processResult.spawnError, fatal: true });
       }
     } else if (processResult.timedOut) {
-      emit({ type: "error", message: "ACP agent timed out", fatal: true });
+      const timeout = buildCliTimeoutDiagnostics({
+        label: "ACP agent",
+        command: probe.command,
+        args: this.extraArgs,
+        stdout: processResult.stdout,
+        stderr: processResult.stderr,
+        elapsedMs: timeoutMs,
+      });
+      hangDiagnostics = timeout.hangDiagnostics;
+      emit({ type: "error", message: timeout.message, fatal: true });
     } else if (processResult.cancelled) {
       emit({ type: "error", message: "ACP agent was cancelled", fatal: true });
     } else if (
@@ -556,42 +485,34 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       ...(processResult.spawnError
         ? { spawnError: processResult.spawnError }
         : {}),
+      ...(hangDiagnostics ? { hangDiagnostics } : {}),
     });
-    if (
+    const finalized =
       result.ok === false &&
       sawPromptResult &&
       !handshakeError &&
       !processResult.cancelled &&
       !processResult.timedOut &&
       processResult.exitCode === 0
-    ) {
-      return { ...result, ok: true };
-    }
-    return result;
+        ? { ...result, ok: true }
+        : result;
+    persistCompletedSession({
+      workspaceRoot,
+      adapter: ACP_RUNTIME_ID,
+      ...(finalized.sessionId !== undefined
+        ? { sessionId: finalized.sessionId }
+        : {}),
+      ok: finalized.ok,
+      cancelled: finalized.cancelled,
+      timedOut: finalized.timedOut,
+      persistSessions: this.persistSessions,
+    });
+    return finalized;
   }
 }
 
-function usageFromAcp(value: unknown): RuntimeUsage | undefined {
-  const record = asRecord(value);
-  if (!record) return undefined;
-  const inputTokens =
-    typeof record.inputTokens === "number"
-      ? record.inputTokens
-      : typeof record.input_tokens === "number"
-        ? record.input_tokens
-        : undefined;
-  const outputTokens =
-    typeof record.outputTokens === "number"
-      ? record.outputTokens
-      : typeof record.output_tokens === "number"
-        ? record.output_tokens
-        : undefined;
-  if (inputTokens === undefined && outputTokens === undefined) return undefined;
-  return {
-    ...(inputTokens !== undefined ? { inputTokens } : {}),
-    ...(outputTokens !== undefined ? { outputTokens } : {}),
-  };
-}
+/** Alias matching Path C V10-3 naming (`AcpAdapter`). */
+export { AcpJsonRpcAdapter as AcpAdapter };
 
 /** Optional RuntimeAdapter-shaped facade for registry registration. */
 export function acpAsLegacyRuntimeFacade(adapter: AcpJsonRpcAdapter): {

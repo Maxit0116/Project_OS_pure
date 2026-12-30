@@ -1,17 +1,27 @@
 /**
  * Map CLI `--runner` aliases onto concrete {@link EvalAgentRunner} factories.
  */
+import {
+  AcpJsonRpcAdapter,
+  ClaudeCodeAdapter,
+  CodexCliAdapter,
+  acpAsLegacyRuntimeFacade,
+  type RuntimeAdapter,
+} from "../../services/harness/runtime-adapters/index.js";
 import { createMockReferenceRunner } from "../runner.js";
 import type { EvalAgentRunner } from "../types.js";
 import { createAgentToolLoopEvalRunner } from "./agent-tool-loop-runner.js";
 import {
-  createClaudeCodeEvalRunner,
-  createCodexEvalRunner,
-} from "./cli-runtime-runner.js";
-import {
   createDeepSeekEvalRunner,
   type DeepSeekEvalRunnerOptions,
 } from "./deepseek-runner.js";
+import {
+  createAcpRuntimeEvalRunner,
+  createClaudeCodeRuntimeEvalRunner,
+  createCodexRuntimeEvalRunner,
+  preflightRuntimeAdapter,
+  type RuntimeAdapterEvalProfile,
+} from "./runtime-adapter-runner.js";
 
 export type EvalRunnerAlias =
   | "mock"
@@ -22,6 +32,8 @@ export type EvalRunnerAlias =
   | "path-b-claude-code"
   | "codex"
   | "path-b-codex"
+  | "acp"
+  | "path-c-acp"
   | "deepseek"
   | "openai-compatible";
 
@@ -34,9 +46,14 @@ export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "path-b-claude-code",
   "codex",
   "path-b-codex",
+  "acp",
+  "path-c-acp",
   "deepseek",
   "openai-compatible",
 ] as const;
+
+export const EXTERNAL_RUNTIME_EVAL_PROFILES: readonly RuntimeAdapterEvalProfile[] =
+  ["claude-code", "codex", "acp"] as const;
 
 export function normalizeRunnerAlias(raw: string): EvalRunnerAlias {
   const value = raw.trim().toLowerCase();
@@ -62,10 +79,32 @@ export function canonicalRunnerId(alias: EvalRunnerAlias): string {
     case "codex":
     case "path-b-codex":
       return "codex";
+    case "acp":
+    case "path-c-acp":
+      return "acp";
     case "deepseek":
     case "openai-compatible":
       return "deepseek";
   }
+}
+
+export function isExternalRuntimeRunnerAlias(alias: EvalRunnerAlias): boolean {
+  const id = canonicalRunnerId(alias);
+  return (
+    id === "claude-code" ||
+    id === "codex" ||
+    id === "acp"
+  );
+}
+
+export function externalRuntimeProfileForAlias(
+  alias: EvalRunnerAlias,
+): RuntimeAdapterEvalProfile | undefined {
+  const id = canonicalRunnerId(alias);
+  if (id === "claude-code" || id === "codex" || id === "acp") {
+    return id;
+  }
+  return undefined;
 }
 
 export interface CreateEvalRunnerByAliasOptions {
@@ -82,9 +121,20 @@ export function createEvalRunnerByAlias(
     case "tool-loop":
       return createAgentToolLoopEvalRunner({ id: "tool-loop" });
     case "claude-code":
-      return createClaudeCodeEvalRunner({ id: "claude-code" });
+      return createClaudeCodeRuntimeEvalRunner({
+        id: "claude-code",
+        requireAvailable: false,
+      });
     case "codex":
-      return createCodexEvalRunner({ id: "codex" });
+      return createCodexRuntimeEvalRunner({
+        id: "codex",
+        requireAvailable: false,
+      });
+    case "acp":
+      return createAcpRuntimeEvalRunner({
+        id: "acp",
+        requireAvailable: false,
+      });
     case "deepseek":
       return createDeepSeekEvalRunner({
         id: "deepseek",
@@ -95,4 +145,26 @@ export function createEvalRunnerByAlias(
       throw new Error(`Unhandled runner: ${_exhaustive}`);
     }
   }
+}
+
+/**
+ * Fail-fast preflight for `--runner claude-code|codex|acp`.
+ * Returns an actionable hint when the binary is missing.
+ */
+export async function preflightEvalRunnerAlias(
+  alias: EvalRunnerAlias,
+): Promise<{ ok: true } | { ok: false; hint: string }> {
+  const profile = externalRuntimeProfileForAlias(alias);
+  if (!profile) return { ok: true };
+  const adapter: RuntimeAdapter =
+    profile === "claude-code"
+      ? new ClaudeCodeAdapter()
+      : profile === "codex"
+        ? new CodexCliAdapter()
+        : (acpAsLegacyRuntimeFacade(
+            new AcpJsonRpcAdapter(),
+          ) as unknown as RuntimeAdapter);
+  const result = await preflightRuntimeAdapter(profile, adapter);
+  if (result.ok) return { ok: true };
+  return { ok: false, hint: result.hint ?? `Runtime '${profile}' unavailable` };
 }

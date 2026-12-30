@@ -29,7 +29,9 @@ import { runEvalSuite } from "./runner.js";
 import {
   EVAL_RUNNER_ALIASES,
   createEvalRunnerByAlias,
+  isExternalRuntimeRunnerAlias,
   normalizeRunnerAlias,
+  preflightEvalRunnerAlias,
   type EvalRunnerAlias,
 } from "./runners/index.js";
 import {
@@ -285,9 +287,9 @@ Options:
   --task ID              Run a single coding task (repeatable)
   --suite NAME           core|endurance|realworld|self-repo|stress|all
                          (default: core — keeps CI fast)
-  --runner NAME          mock|tool-loop|claude-code|codex|deepseek
+  --runner NAME          mock|tool-loop|claude-code|codex|acp|deepseek
                          (also: mock-reference, path-a-tool-loop,
-                          path-b-claude-code, path-b-codex,
+                          path-b-claude-code, path-b-codex, path-c-acp,
                           openai-compatible)
   --model NAME           Override model id for --runner deepseek
                          (default: DEEPSEEK_MODEL or deepseek-chat)
@@ -473,6 +475,14 @@ async function main(): Promise<void> {
         console.warn(
           `[deepseek] DEEPSEEK_API_KEY is unset — tasks will be reported as skipped/errors (CI-safe).`,
         );
+      }
+      if (isExternalRuntimeRunnerAlias(alias)) {
+        const preflight = await preflightEvalRunnerAlias(alias);
+        if (!preflight.ok) {
+          console.error(preflight.hint);
+          process.exitCode = 1;
+          return;
+        }
       }
       const runner = createEvalRunnerByAlias(alias, {
         ...(isDeepSeek

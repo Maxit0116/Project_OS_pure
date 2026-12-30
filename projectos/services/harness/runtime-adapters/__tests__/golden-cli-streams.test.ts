@@ -156,6 +156,7 @@ describe("golden Claude Code stream-json fixtures", () => {
       child.emit("close", 0, null);
     });
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
     });
@@ -180,6 +181,7 @@ describe("golden Claude Code stream-json fixtures", () => {
       child.emit("close", 1, null);
     });
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
     });
@@ -196,6 +198,7 @@ describe("golden Claude Code stream-json fixtures", () => {
       queueMicrotask(() => controller.abort("stop"));
     });
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
       defaultTimeoutMs: 60_000,
@@ -285,6 +288,7 @@ describe("golden Codex NDJSON fixtures", () => {
       child.emit("close", 0, null);
     });
     const adapter = new CodexCliAdapter({
+      persistSessions: false,
       which: () => "/bin/codex",
       spawnImpl,
     });
@@ -310,6 +314,7 @@ describe("golden Codex NDJSON fixtures", () => {
       });
     });
     const adapter = new CodexCliAdapter({
+      persistSessions: false,
       which: () => "/bin/codex",
       spawnImpl,
       defaultTimeoutMs: 15,
@@ -327,6 +332,7 @@ describe("golden Codex NDJSON fixtures", () => {
       child.emit("close", 1, null);
     });
     const adapter = new CodexCliAdapter({
+      persistSessions: false,
       which: () => "/bin/codex",
       spawnImpl,
     });
