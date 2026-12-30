@@ -449,10 +449,12 @@
   --z-workbench-stage-rail: 80;
   /*
    * Body-portaled floating Radial Stage Dial — above side panels (90),
-   * conversation nav (95), and notification surfaces (120/130). Outer host is
-   * pointer-events: none; only the hub / expanded dial accept hits.
+   * conversation nav (95), notification surfaces (120/130), and the
+   * body-portaled Main Prompt host (1600). Stay below command palette /
+   * dialogs (2000+). Outer host is pointer-events: none; only the hub /
+   * expanded dial accept hits.
    */
-  --z-stage-radial-overlay: 1000;
+  --z-stage-radial-overlay: 1850;
   /*
    * Instant banners + toasts, sample panel, and storage center must paint and
    * receive hits above the AI Chat sidebar / conversation nav — never click-through.

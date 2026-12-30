@@ -44,11 +44,12 @@ import {
   resolveActiveStageHub,
   type StageRadialSector,
 } from './stageRadialConfig'
+import {
+  STAGE_RADIAL_COLLAPSE_DELAY_MS,
+  STAGE_RADIAL_DRAG_THRESHOLD_PX,
+} from './stageRadialInteraction'
 import styles from './StageRadialMenu.module.css'
 
-/** Local collapse grace — do not share with ComposerStageDock timing. */
-const STAGE_RADIAL_COLLAPSE_DELAY_MS = 320
-const STAGE_RADIAL_DRAG_THRESHOLD_PX = 4
 const STAGE_RADIAL_ANCHOR_STORAGE_KEY = 'projectos_stage_radial_anchor'
 const DIAL_SIZE = 320
 const DIAL_CENTER = DIAL_SIZE / 2
@@ -429,6 +430,8 @@ export default function StageRadialMenu() {
   const showBadge = unreadNotifications > 0
   const showLive = !showBadge && (diffReviewAttention || agentFlowLive)
 
+  const activePageName = ts(activeHub.labelKey)
+
   const tree = (
     <div className={styles.overlayHost} data-stage-radial-overlay="">
       <motion.div
@@ -436,50 +439,58 @@ export default function StageRadialMenu() {
         data-workbench-stage-rail=""
         data-expanded={expanded ? 'true' : 'false'}
         data-dragging={dragging ? 'true' : 'false'}
+        data-stage-radial-page={activeHub.sectorId}
         style={{ left: displayCenter.x, top: displayCenter.y }}
         animate={{ left: displayCenter.x, top: displayCenter.y }}
         transition={reduceMotion ? { duration: 0.12 } : springSettle}
       >
-        <AnimatePresence mode="wait" initial={false}>
-          {!expanded ? (
-            <motion.button
-              key="pill"
-              type="button"
-              className={styles.pill}
-              aria-label={ts('topBar.stageRadial.label')}
-              aria-expanded={false}
-              aria-haspopup="menu"
-              title={ts(activeHub.labelKey)}
-              initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94 }}
-              transition={motionTransition}
-              onPointerEnter={expandDial}
-              onFocus={expandDial}
-              onPointerDown={beginDrag}
-              onPointerMove={onDragPointerMove}
-              onPointerUp={endDrag}
-              onPointerCancel={endDrag}
-              onDoubleClick={onHubDoubleClick}
-            >
-              <span className={styles.pillIconWrap}>
-                <Icon name={activeHub.icon} size="md" />
-                {showLive ? <span className={styles.liveDot} aria-hidden /> : null}
+        {/*
+          Collapsed pill stays mounted at full opacity (never enter-from-opacity-0).
+          AnimatePresence previously used mode="wait" + initial opacity 0, which left
+          the resting control invisible after the expanded dial exited.
+        */}
+        {!expanded ? (
+          <button
+            type="button"
+            className={styles.pill}
+            data-stage-radial-collapsed-pill=""
+            data-stage-radial-page-label={activePageName}
+            aria-label={`${ts('topBar.stageRadial.label')}: ${activePageName}`}
+            aria-expanded={false}
+            aria-haspopup="menu"
+            title={activePageName}
+            onPointerEnter={expandDial}
+            onFocus={expandDial}
+            onPointerDown={beginDrag}
+            onPointerMove={onDragPointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onDoubleClick={onHubDoubleClick}
+          >
+            <span className={styles.pillIconWrap}>
+              <Icon name={activeHub.icon} size="md" />
+              {showLive ? <span className={styles.liveDot} aria-hidden /> : null}
+            </span>
+            <span className={styles.pillLabel}>{activePageName}</span>
+            {showBadge ? (
+              <span className={styles.unreadBadge} aria-hidden>
+                {unreadNotifications > 99 ? '99+' : unreadNotifications}
               </span>
-              <span className={styles.pillLabel}>{ts(activeHub.labelKey)}</span>
-              {showBadge ? (
-                <span className={styles.unreadBadge} aria-hidden>
-                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
-                </span>
-              ) : null}
-            </motion.button>
-          ) : (
+            ) : (
+              <span className={styles.pillChevron} aria-hidden />
+            )}
+          </button>
+        ) : null}
+
+        <AnimatePresence initial={false}>
+          {expanded ? (
             <motion.div
               key="dial"
               ref={dialRef}
               className={styles.dial}
               role="menu"
               aria-label={ts('topBar.stageRadial.label')}
+              data-stage-radial-expanded-dial=""
               initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.82 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.88 }}
@@ -700,7 +711,7 @@ export default function StageRadialMenu() {
                   .join(', ')}
               </span>
             </motion.div>
-          )}
+          ) : null}
         </AnimatePresence>
       </motion.div>
     </div>
