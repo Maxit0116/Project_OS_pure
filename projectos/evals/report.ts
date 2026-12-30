@@ -2,13 +2,20 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { emptyTaxonomyCounts } from "./grader.js";
+import {
+  evaluateRegressionGate,
+  renderFailureDistributionMarkdown,
+  renderRegressionGateMarkdown,
+} from "./gate.js";
 import type {
   EvalGradeResult,
   EvalReport,
   EvalTaskDefinition,
   EvalTaskReport,
   FailureTaxonomy,
+  RegressionGateThresholds,
   ReportComparison,
+  TrajectoryFailureDistribution,
 } from "./types.js";
 
 export function buildReport(input: {
@@ -16,6 +23,9 @@ export function buildReport(input: {
   tasks: readonly EvalTaskDefinition[];
   grades: readonly EvalGradeResult[];
   generatedAt?: string;
+  /** k for Pass@k (default 1; single-attempt suites → passAtK === passAt1). */
+  passAtKValue?: number;
+  failureDistribution?: TrajectoryFailureDistribution;
 }): EvalReport {
   const byId = new Map(input.grades.map((g) => [g.taskId, g]));
   const taskReports: EvalTaskReport[] = input.tasks.map((task) => {
@@ -36,8 +46,10 @@ export function buildReport(input: {
   const totalDurationMs = taskReports.reduce((sum, t) => sum + t.durationMs, 0);
   const taxonomy = emptyTaxonomyCounts();
   for (const t of taskReports) {
-    if (t.failureTaxonomy) {
-      taxonomy[t.failureTaxonomy] += 1;
+    // Prefer trajectory classifier primary when present.
+    const bucket = t.trajectoryClassification?.primary ?? t.failureTaxonomy;
+    if (bucket) {
+      taxonomy[bucket] += 1;
     }
   }
 
@@ -54,14 +66,21 @@ export function buildReport(input: {
     totalCostUsd += t.telemetry.totalCostUsd ?? 0;
   }
 
+  const passAt1 = total === 0 ? 0 : passed / total;
+  const passAtKValue = input.passAtKValue ?? 1;
+  // Single-attempt suite: Pass@k collapses to Pass@1 for k >= 1.
+  const passAtK = passAt1;
+
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: input.generatedAt ?? new Date().toISOString(),
     runnerId: input.runnerId,
     total,
     passed,
     failed,
-    passAt1: total === 0 ? 0 : passed / total,
+    passAt1,
+    passAtK,
+    passAtKValue,
     totalTurns,
     totalDurationMs,
     avgTurns: total === 0 ? 0 : totalTurns / total,
@@ -78,6 +97,9 @@ export function buildReport(input: {
           },
         }
       : {}),
+    ...(input.failureDistribution
+      ? { failureDistribution: input.failureDistribution }
+      : {}),
   };
 }
 
@@ -89,6 +111,9 @@ export function renderMarkdownReport(report: EvalReport): string {
   lines.push(`- **Generated**: ${report.generatedAt}`);
   lines.push(
     `- **Pass@1**: ${(report.passAt1 * 100).toFixed(1)}% (${report.passed}/${report.total})`,
+  );
+  lines.push(
+    `- **Pass@k** (k=${report.passAtKValue ?? 1}): ${((report.passAtK ?? report.passAt1) * 100).toFixed(1)}%`,
   );
   lines.push(`- **Avg turns**: ${report.avgTurns.toFixed(2)}`);
   lines.push(`- **Avg duration**: ${report.avgDurationMs.toFixed(0)} ms`);
@@ -114,6 +139,12 @@ export function renderMarkdownReport(report: EvalReport): string {
     lines.push(`| _(none)_ | 0 |`);
   }
   lines.push("");
+
+  if (report.failureDistribution) {
+    lines.push(renderFailureDistributionMarkdown(report.failureDistribution).trimEnd());
+    lines.push("");
+  }
+
   lines.push(`## Tasks`);
   lines.push("");
   for (const task of report.tasks) {
@@ -124,7 +155,19 @@ export function renderMarkdownReport(report: EvalReport): string {
     lines.push(`- Turns: ${task.turns}`);
     lines.push(`- Duration: ${task.durationMs} ms`);
     if (!task.passed) {
-      lines.push(`- Taxonomy: \`${task.failureTaxonomy}\``);
+      const primary =
+        task.trajectoryClassification?.primary ?? task.failureTaxonomy;
+      lines.push(`- Taxonomy: \`${primary}\``);
+      if (task.trajectoryClassification) {
+        const tc = task.trajectoryClassification;
+        if (tc.allBuckets.length > 1) {
+          lines.push(
+            `- All buckets: ${tc.allBuckets.map((b) => `\`${b}\``).join(", ")}`,
+          );
+        }
+        lines.push(`- Fix hint: ${tc.fixHint}`);
+        lines.push(`- Diagnostic: ${tc.diagnosticExcerpt}`);
+      }
       for (const reason of task.reasons) {
         lines.push(`- Reason: ${reason}`);
       }
@@ -148,12 +191,24 @@ export function writeReports(outputDir: string, report: EvalReport): {
   return { jsonPath, mdPath };
 }
 
+function taxonomyDelta(
+  baseline: Readonly<Record<FailureTaxonomy, number>>,
+  candidate: Readonly<Record<FailureTaxonomy, number>>,
+): Record<FailureTaxonomy, number> {
+  const out = emptyTaxonomyCounts();
+  for (const key of Object.keys(out) as FailureTaxonomy[]) {
+    out[key] = (candidate[key] ?? 0) - (baseline[key] ?? 0);
+  }
+  return out;
+}
+
 /**
- * Baseline vs candidate comparison for iterative V1→V2→V3 gates.
+ * Baseline vs candidate comparison for iterative V1→V2→V3→V4 gates.
  */
 export function compareReports(
   baseline: EvalReport,
   candidate: EvalReport,
+  thresholds?: RegressionGateThresholds,
 ): ReportComparison {
   const baselineById = new Map(baseline.tasks.map((t) => [t.taskId, t]));
   const candidateById = new Map(candidate.tasks.map((t) => [t.taskId, t]));
@@ -185,35 +240,59 @@ export function compareReports(
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([taxonomy, count]) => ({ taxonomy, count }));
 
-  const gateReasons: string[] = [];
-  if (regressions.length > 0) {
-    gateReasons.push(`Regressions vs baseline: ${regressions.join(", ")}`);
-  }
-  const gatePass = regressions.length === 0;
+  const baselinePassAtK = baseline.passAtK ?? baseline.passAt1;
+  const candidatePassAtK = candidate.passAtK ?? candidate.passAt1;
 
-  return {
+  const partial: ReportComparison = {
     baselineRunnerId: baseline.runnerId,
     candidateRunnerId: candidate.runnerId,
     baselinePassAt1: baseline.passAt1,
     candidatePassAt1: candidate.passAt1,
     passAt1Delta: candidate.passAt1 - baseline.passAt1,
+    baselinePassAtK,
+    candidatePassAtK,
+    passAtKDelta: candidatePassAtK - baselinePassAtK,
     regressions,
     improvements,
     turnCountDelta: avg(candidate, "turns") - avg(baseline, "turns"),
     durationDeltaMs: avg(candidate, "durationMs") - avg(baseline, "durationMs"),
     topFailureTaxonomy,
-    gatePass,
-    gateReasons,
+    failureTaxonomyDelta: taxonomyDelta(
+      baseline.failureTaxonomyCounts,
+      candidate.failureTaxonomyCounts,
+    ),
+    gatePass: true,
+    gateReasons: [],
+  };
+
+  const gate = evaluateRegressionGate({
+    baseline,
+    candidate,
+    comparison: partial,
+    thresholds,
+  });
+
+  return {
+    ...partial,
+    gatePass: gate.passed,
+    gateReasons: gate.reasons,
+    gate,
   };
 }
 
 export function renderComparisonMarkdown(comparison: ReportComparison): string {
+  if (comparison.gate) {
+    // Prefer the richer gate table when gate evaluation is attached.
+    // Callers that have baseline/candidate reports should use renderGateReportMarkdown.
+  }
+
   const lines: string[] = [
     `# Eval Comparison`,
     "",
     `- Baseline: \`${comparison.baselineRunnerId}\` Pass@1 ${(comparison.baselinePassAt1 * 100).toFixed(1)}%`,
     `- Candidate: \`${comparison.candidateRunnerId}\` Pass@1 ${(comparison.candidatePassAt1 * 100).toFixed(1)}%`,
     `- Pass@1 Δ: ${(comparison.passAt1Delta * 100).toFixed(1)} pp`,
+    `- Pass@k Δ: ${(comparison.passAtKDelta * 100).toFixed(1)} pp`,
     `- Turn Δ: ${comparison.turnCountDelta.toFixed(2)}`,
     `- Duration Δ: ${comparison.durationDeltaMs.toFixed(0)} ms`,
     `- Gate: ${comparison.gatePass ? "PASS" : "FAIL"}`,
@@ -240,6 +319,38 @@ export function renderComparisonMarkdown(comparison: ReportComparison): string {
       lines.push(`- \`${row.taxonomy}\`: ${row.count}`);
     }
   }
+  if (comparison.gateReasons.length > 0) {
+    lines.push("", `## Gate violations`, "");
+    for (const reason of comparison.gateReasons) {
+      lines.push(`- ${reason}`);
+    }
+  }
   lines.push("");
   return `${lines.join("\n").trimEnd()}\n`;
+}
+
+/** Full gate Markdown using baseline + candidate reports. */
+export function renderGateReportMarkdown(input: {
+  baseline: EvalReport;
+  candidate: EvalReport;
+  comparison: ReportComparison;
+}): string {
+  const gate = input.comparison.gate;
+  if (!gate) {
+    return renderComparisonMarkdown(input.comparison);
+  }
+  return renderRegressionGateMarkdown({
+    comparison: input.comparison,
+    gate,
+    baseline: input.baseline,
+    candidate: input.candidate,
+  });
+}
+
+export function writeJsonReport(path: string, report: unknown): void {
+  writeFileSync(path, `${JSON.stringify(report, null, 2)}\n`, "utf8");
+}
+
+export function writeMarkdownReport(path: string, markdown: string): void {
+  writeFileSync(path, markdown.endsWith("\n") ? markdown : `${markdown}\n`, "utf8");
 }

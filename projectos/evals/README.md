@@ -8,8 +8,8 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
 - Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B).
 - Deterministic grading via file assertions, touch/scope constraints, local commands, and tool-trajectory checks.
-- Failure taxonomy + `eval-report.json` / `eval-report.md` with optional token/cost telemetry.
-- `--compare` scorecards via `compareReports(baseline, candidate)` for Pass@1 delta, regressions, turn/duration deltas, and gate checks.
+- **AG-14** trajectory failure-taxonomy classifier + Markdown/JSON regression gate (`--gate`, `--report-md`, `--report-json`).
+- `--compare` scorecards via `compareReports(baseline, candidate)` for Pass@1 / Pass@k delta, regressions, turn/token/cost deltas, and gate checks.
 
 Scores are **offline only** — they never become user-task acceptance (same invariant as harness V-3 offline eval).
 
@@ -28,8 +28,8 @@ npx tsx evals/cli.ts --runner tool-loop --out /tmp/eval-a
 npx tsx evals/cli.ts --runner claude-code --task bugfix-typo-constant
 npx tsx evals/cli.ts --runner codex --task bugfix-typo-constant
 
-# Compare mock vs Path A vs Path B on the same fixtures
-npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
+# Compare mock vs Path A and fail CI on regressions
+npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json --out /tmp/eval-cmp
 ```
 
 ## Runners
@@ -69,6 +69,8 @@ const { report } = await runEvalSuite({ runner: myRunner, tasks: EVAL_TASKS });
 ```
 evals/
   types.ts / runner.ts / grader.ts / report.ts / fixtures.ts / cli.ts
+  classifier.ts       # AG-14 trajectory failure taxonomy
+  gate.ts             # AG-14 configurable regression gate
   runners/            # Path A + Path B EvalAgentRunner implementations
   tasks/
     index.ts          # catalog (22 tasks)
@@ -76,6 +78,29 @@ evals/
     expected/<id>/    # oracle overlays for mock-reference + equals checks
 ```
 
-## Failure taxonomy
+## Failure taxonomy (V4 / AG-14)
 
-`patch_mismatch` · `context_missing` · `typecheck_failed` · `test_failed` · `tool_error_loop` · `timeout` · `scope_violation` · `other`
+`context_overflow` · `edit_mismatch` · `stuck_loop` · `test_regression` · `permission_denied` · `timeout_or_hang` · `incomplete_plan` · `unknown`
+
+The classifier analyzes failed trajectories (tool errors, timeouts, patch mismatches, sandbox denials, unresolved tests, early stops) and emits:
+
+- per-task primary + multi-bucket classification
+- diagnostic excerpt + actionable fix hint
+- suite-level failure-distribution summary
+
+## Regression gate
+
+```bash
+npx tsx evals/cli.ts --compare mock,tool-loop --gate \
+  --max-pass-at-1-drop 0 \
+  --max-turn-regression 2 \
+  --max-token-regression-ratio 1.5 \
+  --report-md --report-json
+```
+
+Gate fails (non-zero exit) when:
+
+- Pass@1 / Pass@k drops beyond threshold
+- previously-passing tasks regress
+- avg turns / token / cost ratios exceed caps
+- a configured **critical** failure bucket appears newly non-zero
