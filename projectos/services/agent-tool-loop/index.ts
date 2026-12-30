@@ -144,3 +144,44 @@ export type {
   LlmSummarizer,
   CompactOptions,
 } from "./compaction/index.js";
+
+/** AG-10 Repo Map / Code Graph semantic context + live loop hook helpers. */
+export {
+  buildRepoMap,
+  repoMapToPromptBlock,
+  DEFAULT_REPO_MAP_MAX_TOKENS,
+  createCodeGraphContextTools,
+  CODE_GRAPH_CONTEXT_TOOL_NAMES,
+  resolveLoopHooks,
+  createPlanningHook,
+  createCompactionHook,
+  createCodeGraphHookTools,
+  buildInjectedRepoMap,
+  appendRepoMapToSystemPrompt,
+  appendTurnToCompactionState,
+  applyCompactionToMessages,
+  planEventToLoopEvent,
+} from "./context/index.js";
+export type {
+  RepoMapOptions,
+  RepoMapFileEntry,
+  RepoMapResult,
+  CodeGraphContextToolName,
+  CodeGraphContextToolOptions,
+  SymbolReferenceHit,
+  SymbolReferencesResult,
+  ImpactSubgraphNode,
+  ImpactSubgraphEdge,
+  ImpactSubgraphResult,
+  PlanningHookConfig,
+  CompactionHookConfig,
+  RepoMapHookConfig,
+  CodeGraphToolsHookConfig,
+  ResolvedLoopHooks,
+} from "./context/index.js";
+export type {
+  AgentToolLoopPlanningOptions,
+  AgentToolLoopCompactionOptions,
+  AgentToolLoopRepoMapOptions,
+  AgentToolLoopCodeGraphToolsOptions,
+} from "./types.js";
