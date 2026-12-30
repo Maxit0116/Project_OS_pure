@@ -1,0 +1,564 @@
+/**
+ * Structured hanging-test / timeout diagnostics (Path C V9-3).
+ *
+ * Pure helpers — parse partial `node --test` / vitest / jest / pytest output
+ * captured right before a timeout kill, and inject `--test-timeout` into
+ * `node --test` invocations so unsettled promises fail fast with the exact
+ * test name instead of hanging until the outer shell timeout.
+ *
+ * No new LLM tool schemas; compose via the golden `bash` primitive.
+ */
+
+export type TestRunnerKind =
+  | "node-test"
+  | "vitest"
+  | "jest"
+  | "pytest"
+  | "unknown";
+
+export interface HangDiagnosticReport {
+  runner: TestRunnerKind;
+  /** Last test that started (TAP `# Subtest:` / vitest `❯` / etc.). */
+  lastStartedTest: string | null;
+  /** Alias of lastStartedTest when no pass/fail was observed for it. */
+  unfinishedTest: string | null;
+  passedCount: number | null;
+  failedCount: number | null;
+  /** Compact root-cause hint for the model. */
+  rootCauseHint: string;
+  /** Actionable block, always < 15 lines. */
+  diagnosticBlock: string;
+  elapsedMs: number;
+  command: string;
+}
+
+const MAX_DIAG_LINES = 14;
+
+function combinedOutput(stdout: string, stderr: string): string {
+  if (!stderr) return stdout ?? "";
+  if (!stdout) return stderr;
+  return `${stdout}\n${stderr}`;
+}
+
+function detectRunner(command: string, output: string): TestRunnerKind {
+  const cmd = command.toLowerCase();
+  if (
+    /\bnode\b/.test(cmd) &&
+    /--test\b/.test(cmd)
+  ) {
+    return "node-test";
+  }
+  if (/\bvitest\b/.test(cmd) || /\bvitest\b/i.test(output)) return "vitest";
+  if (/\bjest\b/.test(cmd) || /PASS\s+|FAIL\s+/.test(output)) {
+    // Prefer jest when command says so; also when classic jest banners appear.
+    if (/\bjest\b/.test(cmd) || /Tests:\s+\d+\s+failed/.test(output)) {
+      return "jest";
+    }
+  }
+  if (
+    /\bpytest\b/.test(cmd) ||
+    /\bpython\b.*-m\s+pytest/.test(cmd) ||
+    /={5,}\s*(test session starts|FAILURES|short test summary)/i.test(output)
+  ) {
+    return "pytest";
+  }
+  if (/\bjest\b/.test(cmd)) return "jest";
+  // Heuristic from output alone
+  if (/# Subtest:|^(ok|not ok)\s+\d+/m.test(output)) return "node-test";
+  if (/[✔✖✓×]|❯\s+\S+.*\.test\./.test(output) && /Test Files|Duration/i.test(output)) {
+    return "vitest";
+  }
+  if (/passed in|FAILED|PASSED|::test_/.test(output)) return "pytest";
+  return "unknown";
+}
+
+interface ParsedProgress {
+  lastStartedTest: string | null;
+  unfinishedTest: string | null;
+  passedCount: number | null;
+  failedCount: number | null;
+  finishedNames: Set<string>;
+}
+
+function parseNodeTest(output: string): ParsedProgress {
+  const finishedNames = new Set<string>();
+  let lastStartedTest: string | null = null;
+  let passedCount = 0;
+  let failedCount = 0;
+  let sawPassFail = false;
+
+  const lines = output.split(/\r?\n/);
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+
+    // TAP: # Subtest: name
+    const sub = line.match(/^\s*#\s*Subtest:\s+(.+)\s*$/);
+    if (sub) {
+      lastStartedTest = sub[1]!.trim();
+      continue;
+    }
+
+    // Node default reporter: ▶ suite / ❯ name  OR indented titles before ✔/✖
+    const play = line.match(/^\s*[▶►]\s+(.+)\s*$/);
+    if (play) {
+      lastStartedTest = play[1]!.trim();
+      continue;
+    }
+
+    // TAP ok / not ok
+    const tapOk = line.match(/^\s*(not )?ok\s+\d+\s+-\s+(.+?)(?:\s+#.*)?\s*$/);
+    if (tapOk) {
+      sawPassFail = true;
+      const name = tapOk[2]!.trim();
+      finishedNames.add(name);
+      if (tapOk[1]) failedCount += 1;
+      else passedCount += 1;
+      continue;
+    }
+
+    // Unicode reporters: ✔ name (12ms) / ✖ name
+    const mark = line.match(/^\s*([✔✓✖×✘]|PASS|FAIL)\s+(.+?)(?:\s+\([\d.]+m?s\))?\s*$/);
+    if (mark) {
+      sawPassFail = true;
+      const name = mark[2]!.trim();
+      finishedNames.add(name);
+      if (/[✖×✘]|FAIL/.test(mark[1]!)) failedCount += 1;
+      else passedCount += 1;
+      // Starting a new case often isn't printed separately; treat mark lines
+      // as completion of that name.
+      continue;
+    }
+
+    // "… name" running (node sometimes prints the title then hangs)
+    const dots = line.match(/^\s*[·•…]\s+(.+)\s*$/);
+    if (dots) {
+      lastStartedTest = dots[1]!.trim();
+    }
+  }
+
+  let unfinishedTest: string | null = null;
+  if (lastStartedTest && !finishedNames.has(lastStartedTest)) {
+    // Suite names may be parents; still useful as "last started".
+    unfinishedTest = lastStartedTest;
+  } else if (lastStartedTest && finishedNames.has(lastStartedTest)) {
+    unfinishedTest = null;
+  }
+
+  // If TAP nested: last `# Subtest:` that never got ok/not ok is unfinished.
+  // Walk again for nested names more carefully.
+  const startedStack: string[] = [];
+  for (const raw of lines) {
+    const line = raw.trimEnd();
+    const sub = line.match(/^\s*#\s*Subtest:\s+(.+)\s*$/);
+    if (sub) {
+      startedStack.push(sub[1]!.trim());
+      lastStartedTest = sub[1]!.trim();
+      continue;
+    }
+    const tapOk = line.match(/^\s*(not )?ok\s+\d+\s+-\s+(.+?)(?:\s+#.*)?\s*$/);
+    if (tapOk) {
+      const name = tapOk[2]!.trim();
+      // pop matching or last
+      const idx = startedStack.lastIndexOf(name);
+      if (idx >= 0) startedStack.splice(idx, 1);
+      else startedStack.pop();
+    }
+  }
+  if (startedStack.length > 0) {
+    unfinishedTest = startedStack[startedStack.length - 1]!;
+    lastStartedTest = unfinishedTest;
+  }
+
+  return {
+    lastStartedTest,
+    unfinishedTest,
+    passedCount: sawPassFail || passedCount > 0 ? passedCount : null,
+    failedCount: sawPassFail || failedCount > 0 ? failedCount : null,
+    finishedNames,
+  };
+}
+
+function parseVitest(output: string): ParsedProgress {
+  const finishedNames = new Set<string>();
+  let lastStartedTest: string | null = null;
+  let passedCount: number | null = null;
+  let failedCount: number | null = null;
+
+  const summary = output.match(
+    /Tests\s+(\d+)\s+failed\s*\|\s*(\d+)\s+passed/i,
+  ) ?? output.match(/(\d+)\s+failed.*?(\d+)\s+passed/i);
+  if (summary) {
+    failedCount = Number(summary[1]);
+    passedCount = Number(summary[2]);
+  } else {
+    const passedOnly = output.match(/Tests\s+(\d+)\s+passed/i);
+    if (passedOnly) passedCount = Number(passedOnly[1]);
+  }
+
+  for (const raw of output.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    const running = line.match(/^\s*[❯>]\s+(.+?)\s*(?:\(?\d*\)?)?\s*$/);
+    if (running && !/[✔✓✖×]/.test(line)) {
+      lastStartedTest = running[1]!.trim();
+      continue;
+    }
+    const mark = line.match(
+      /^\s*([✔✓✖×✘]|✓|×)\s+(.+?)(?:\s+\([\d.]+m?s\))?\s*$/,
+    );
+    if (mark) {
+      const name = mark[2]!.trim();
+      finishedNames.add(name);
+      lastStartedTest = lastStartedTest ?? name;
+      continue;
+    }
+    // FAIL  path > suite > test
+    const fail = line.match(/^\s*FAIL\s+(.+)\s*$/);
+    if (fail) {
+      lastStartedTest = fail[1]!.trim();
+    }
+  }
+
+  const unfinished =
+    lastStartedTest && !finishedNames.has(lastStartedTest)
+      ? lastStartedTest
+      : lastStartedTest && !/[✔✓]/.test(output.slice(output.lastIndexOf(lastStartedTest)))
+        ? lastStartedTest
+        : null;
+
+  return {
+    lastStartedTest,
+    unfinishedTest: unfinished,
+    passedCount,
+    failedCount,
+    finishedNames,
+  };
+}
+
+function parseJest(output: string): ParsedProgress {
+  const finishedNames = new Set<string>();
+  let lastStartedTest: string | null = null;
+  let passedCount: number | null = null;
+  let failedCount: number | null = null;
+
+  const summary = output.match(
+    /Tests:\s+(\d+)\s+failed,\s+(\d+)\s+passed/i,
+  );
+  if (summary) {
+    failedCount = Number(summary[1]);
+    passedCount = Number(summary[2]);
+  } else {
+    const passed = output.match(/Tests:\s+(\d+)\s+passed/i);
+    if (passed) passedCount = Number(passed[1]);
+    const failed = output.match(/Tests:\s+(\d+)\s+failed/i);
+    if (failed) failedCount = Number(failed[1]);
+  }
+
+  for (const raw of output.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    const run = line.match(/^\s*(?:RUNS|●)\s+(.+)\s*$/);
+    if (run) {
+      lastStartedTest = run[1]!.trim();
+      continue;
+    }
+    const mark = line.match(/^\s*(✓|✕|×|√)\s+(.+?)(?:\s+\([\d.]+m?s\))?\s*$/);
+    if (mark) {
+      finishedNames.add(mark[2]!.trim());
+      continue;
+    }
+  }
+
+  const unfinished =
+    lastStartedTest && !finishedNames.has(lastStartedTest)
+      ? lastStartedTest
+      : null;
+
+  return {
+    lastStartedTest,
+    unfinishedTest: unfinished,
+    passedCount,
+    failedCount,
+    finishedNames,
+  };
+}
+
+function parsePytest(output: string): ParsedProgress {
+  const finishedNames = new Set<string>();
+  let lastStartedTest: string | null = null;
+  let passedCount: number | null = null;
+  let failedCount: number | null = null;
+
+  const summary = output.match(/(\d+)\s+failed(?:,\s*(\d+)\s+passed)?/i);
+  if (summary) {
+    failedCount = Number(summary[1]);
+    if (summary[2]) passedCount = Number(summary[2]);
+  } else {
+    const passed = output.match(/(\d+)\s+passed/i);
+    if (passed) passedCount = Number(passed[1]);
+  }
+
+  for (const raw of output.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    // verbose: path::test PASSED/FAILED or bare path::test when hanging
+    const row = line.match(
+      /^(\S+::\S+|\S+\.py::\S+)(?:\s+(PASSED|FAILED|ERROR|SKIPPED))?\s*$/,
+    );
+    if (row) {
+      const name = row[1]!;
+      lastStartedTest = name;
+      if (row[2]) {
+        finishedNames.add(name);
+      }
+      continue;
+    }
+    // progress dots line doesn't name tests; ignore
+  }
+
+  const unfinished =
+    lastStartedTest && !finishedNames.has(lastStartedTest)
+      ? lastStartedTest
+      : null;
+
+  return {
+    lastStartedTest,
+    unfinishedTest: unfinished,
+    passedCount,
+    failedCount,
+    finishedNames,
+  };
+}
+
+function rootCauseFor(
+  runner: TestRunnerKind,
+  unfinished: string | null,
+  elapsedMs: number,
+): string {
+  if (runner === "node-test" && unfinished) {
+    return "unsettled Promise / open handle / missing abort cleanup";
+  }
+  if (runner === "node-test") {
+    return "node --test hung without finishing a case (likely open handle or unsettled Promise)";
+  }
+  if (runner === "vitest" || runner === "jest") {
+    return unfinished
+      ? "test case started but never settled (async leak / missing await / open handle)"
+      : "test runner timed out (async leak / open handle / deadlock)";
+  }
+  if (runner === "pytest") {
+    return unfinished
+      ? "pytest case started but never returned (blocking I/O / missing timeout / deadlock)"
+      : "pytest session timed out";
+  }
+  if (elapsedMs >= 30_000) {
+    return "command exceeded timeout with no recognizable test progress";
+  }
+  return "command timed out before completion";
+}
+
+function buildBlock(input: {
+  runner: TestRunnerKind;
+  command: string;
+  elapsedMs: number;
+  lastStartedTest: string | null;
+  unfinishedTest: string | null;
+  passedCount: number | null;
+  failedCount: number | null;
+  rootCauseHint: string;
+}): string {
+  const lines: string[] = [
+    "=== hang / timeout diagnostic ===",
+    `runner: ${input.runner}`,
+    `elapsedMs: ${input.elapsedMs}`,
+    `lastStarted: ${input.lastStartedTest ?? "(unknown)"}`,
+    `unfinished: ${input.unfinishedTest ?? "(none detected)"}`,
+    `passed: ${input.passedCount ?? "?"}`,
+    `failed: ${input.failedCount ?? "?"}`,
+    `hint: ${input.rootCauseHint}`,
+  ];
+
+  if (input.runner === "node-test") {
+    lines.push(
+      "action: re-run with --test-timeout=15000 (see withNodeTestTimeout)",
+      "action: inspect unfinished case for missing AbortSignal / drain()",
+    );
+  } else if (input.runner === "vitest") {
+    lines.push("action: re-run unfinished file with --testTimeout=15000 --reporter=verbose");
+  } else if (input.runner === "jest") {
+    lines.push("action: re-run with --testTimeout=15000 --verbose");
+  } else if (input.runner === "pytest") {
+    lines.push("action: re-run unfinished node with -vv --timeout=15");
+  } else {
+    lines.push("action: re-run with a tighter per-test timeout and verbose reporter");
+  }
+
+  lines.push(`command: ${truncateCmd(input.command)}`);
+  lines.push("=== end diagnostic ===");
+
+  // Hard cap < 15 lines
+  return lines.slice(0, MAX_DIAG_LINES).join("\n");
+}
+
+function truncateCmd(command: string, max = 160): string {
+  const one = command.replace(/\s+/g, " ").trim();
+  if (one.length <= max) return one;
+  return `${one.slice(0, max - 1)}…`;
+}
+
+/**
+ * Parse partial test-runner output captured before a timeout kill.
+ */
+export function analyzeCommandTimeout(
+  command: string,
+  stdout: string,
+  stderr: string,
+  elapsedMs: number,
+): HangDiagnosticReport {
+  const output = combinedOutput(stdout, stderr);
+  const runner = detectRunner(command, output);
+
+  let parsed: ParsedProgress;
+  switch (runner) {
+    case "node-test":
+      parsed = parseNodeTest(output);
+      break;
+    case "vitest":
+      parsed = parseVitest(output);
+      break;
+    case "jest":
+      parsed = parseJest(output);
+      break;
+    case "pytest":
+      parsed = parsePytest(output);
+      break;
+    default:
+      parsed = parseNodeTest(output);
+      if (!parsed.lastStartedTest) parsed = parseVitest(output);
+      if (!parsed.lastStartedTest) parsed = parsePytest(output);
+      break;
+  }
+
+  const rootCauseHint = rootCauseFor(
+    runner,
+    parsed.unfinishedTest,
+    elapsedMs,
+  );
+
+  const diagnosticBlock = buildBlock({
+    runner,
+    command,
+    elapsedMs,
+    lastStartedTest: parsed.lastStartedTest,
+    unfinishedTest: parsed.unfinishedTest,
+    passedCount: parsed.passedCount,
+    failedCount: parsed.failedCount,
+    rootCauseHint,
+  });
+
+  return {
+    runner,
+    lastStartedTest: parsed.lastStartedTest,
+    unfinishedTest: parsed.unfinishedTest,
+    passedCount: parsed.passedCount,
+    failedCount: parsed.failedCount,
+    rootCauseHint,
+    diagnosticBlock,
+    elapsedMs,
+    command,
+  };
+}
+
+function commandHasTestTimeout(tokens: readonly string[]): boolean {
+  return tokens.some(
+    (t) =>
+      t === "--test-timeout" ||
+      t.startsWith("--test-timeout=") ||
+      t === "--testTimeout" ||
+      t.startsWith("--testTimeout="),
+  );
+}
+
+function isNodeBinary(token: string): boolean {
+  return (
+    token === "node" ||
+    token.endsWith("/node") ||
+    token.endsWith("\\node") ||
+    token.endsWith("\\node.exe") ||
+    token.endsWith("/node.exe")
+  );
+}
+
+function isNodeTestInvocation(tokens: readonly string[]): boolean {
+  // node [--flags] --test [...]
+  const nodeIdx = tokens.findIndex((t) => isNodeBinary(t));
+  if (nodeIdx < 0) {
+    // bare argv already starting at flags (no binary)
+    return tokens.includes("--test");
+  }
+  return tokens.slice(nodeIdx + 1).includes("--test");
+}
+
+function tokenizeCommand(command: string): string[] {
+  // Lightweight shell-ish split: respects simple double/single quotes.
+  const tokens: string[] = [];
+  let cur = "";
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur) {
+        tokens.push(cur);
+        cur = "";
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur) tokens.push(cur);
+  return tokens;
+}
+
+function injectTimeoutIntoTokens(
+  tokens: string[],
+  timeoutMs: number,
+): string[] {
+  if (!isNodeTestInvocation(tokens) || commandHasTestTimeout(tokens)) {
+    return [...tokens];
+  }
+  const out = [...tokens];
+  const testIdx = out.indexOf("--test");
+  if (testIdx < 0) return out;
+  // Place timeout immediately after `--test` so it binds to the test runner.
+  out.splice(testIdx + 1, 0, `--test-timeout=${Math.max(1, Math.floor(timeoutMs))}`);
+  return out;
+}
+
+/**
+ * Inject `--test-timeout=<ms>` into `node --test` invocations when absent.
+ * Leaves other commands unchanged. Accepts a shell string or argv array.
+ */
+export function withNodeTestTimeout(command: string, timeoutMs: number): string;
+export function withNodeTestTimeout(
+  command: readonly string[],
+  timeoutMs: number,
+): string[];
+export function withNodeTestTimeout(
+  command: string | readonly string[],
+  timeoutMs: number,
+): string | string[] {
+  if (typeof command !== "string") {
+    return injectTimeoutIntoTokens([...command], timeoutMs);
+  }
+  const tokens = tokenizeCommand(command);
+  if (!isNodeTestInvocation(tokens) || commandHasTestTimeout(tokens)) {
+    return command;
+  }
+  return injectTimeoutIntoTokens(tokens, timeoutMs).join(" ");
+}
