@@ -23,12 +23,17 @@ export {
   applyHunksToText,
   applyWorkspacePatch,
   buildMatchContextHint,
+  expandClosestWindow,
   findClosestPatchCandidates,
   findExactMatches,
   findNormalizedLineMatches,
   findOccurrenceLines,
+  formatNumberedLines,
   locatePatchMatches,
+  matchModeFromTier,
   normalizeNewlines,
+  CLOSEST_WINDOW_MAX_LINES,
+  CLOSEST_WINDOW_MIN_LINES,
   SMALL_FILE_FULL_WRITE_BYTES,
 } from "./patch-editor.js";
 export type {
@@ -36,8 +41,10 @@ export type {
   ApplyPatchResult,
   ClosestPatchCandidate,
   PatchHunk,
+  PatchMatchMode,
   PatchMatchSpan,
   PatchMatchTier,
+  PatchMismatchDetails,
 } from "./patch-editor.js";
 export {
   applyMultiFileTransaction,

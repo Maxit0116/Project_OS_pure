@@ -698,9 +698,146 @@ describe("createDeepSeekEvalRunner", () => {
       expect(trace.notes).toMatch(/best-of-n=2/);
       expect(trace.notes).toMatch(/mode=conditional/);
       expect(trace.notes).toMatch(/promoted=true/);
+      expect(trace.bestOfN).toEqual(
+        expect.objectContaining({
+          maxAttempts: 2,
+          attemptsRun: 1,
+          escalated: false,
+          winnerIndex: 0,
+          winnerPassed: true,
+          rescued: false,
+        }),
+      );
       // Inner loop runs only when BestOfN invokes runAttempt — mocked BonN
       // short-circuits, so AgentToolLoop stays unused.
       expect(loopSpy).not.toHaveBeenCalled();
+    } finally {
+      bonSpy.mockRestore();
+      loopSpy.mockRestore();
+    }
+  });
+
+  it("reports winning attempt turns + Best-of-N rescue telemetry", async () => {
+    const { BestOfNWorktreeRunner } = await import(
+      "../../services/harness/best-of-n-worktree-runner.js"
+    );
+    const bonSpy = vi
+      .spyOn(BestOfNWorktreeRunner.prototype, "run")
+      .mockImplementation(async (opts) => {
+        // Simulate Attempt 1 (12 turns, fail) then Attempt 2 (10 turns, pass).
+        await opts.runAttempt({
+          attempt: 1,
+          workspaceDir: `${opts.targetWorkspace}__a1`,
+        });
+        await opts.runAttempt({
+          attempt: 2,
+          workspaceDir: opts.targetWorkspace,
+          priorFailureBrief: {
+            attempt: 1,
+            failedChecks: ["tsc"],
+            typecheckErrors: [],
+            testFailures: [],
+            modifiedFiles: [],
+            summary: "attempt 1 failed",
+            avoidRepeating: [],
+          },
+        });
+        return {
+          winnerIndex: 1,
+          attemptsRun: 2,
+          escalated: true,
+          promoted: true,
+          candidates: [
+            {
+              attempt: 1,
+              passed: false,
+              tscClean: false,
+              score: 10,
+              durationMs: 12,
+              summary: "FAILED",
+            },
+            {
+              attempt: 2,
+              passed: true,
+              tscClean: true,
+              score: 1210,
+              durationMs: 10,
+              summary: "PASSED",
+            },
+          ],
+        };
+      });
+
+    let call = 0;
+    const loopSpy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options: AgentToolLoopOptions) => {
+        call += 1;
+        const turnCount = call === 1 ? 12 : 10;
+        const now = new Date().toISOString();
+        return stubLoopResult(options, {
+          status: "completed",
+          stopReason: "completed",
+          turns: Array.from({ length: turnCount }, (_, i) => ({
+            turn: i + 1,
+            startedAt: now,
+            completedAt: now,
+            latencyMs: 1,
+            assistantOutput: "x",
+            toolCalls: [],
+            fileDiffs: [],
+            verifications: [],
+          })),
+        });
+      });
+
+    try {
+      const task = getEvalTask("bugfix-typo-constant");
+      const { workspaceDir, dispose } = materializeFixture(
+        task.fixtureId ?? task.id,
+      );
+      disposers.push(dispose);
+      applyExpectedOverlay(workspaceDir, task.fixtureId ?? task.id);
+      const runner = createDeepSeekEvalRunner({
+        bestOfN: 2,
+        bestOfNMode: "conditional",
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      });
+      const trace = await runner.runTask({ task, workspaceDir });
+      expect(trace.turns).toBe(10);
+      expect(trace.totalTurnsAcrossAttempts).toBe(22);
+      expect(trace.bestOfN).toEqual({
+        maxAttempts: 2,
+        attemptsRun: 2,
+        escalated: true,
+        winnerIndex: 1,
+        winnerPassed: true,
+        rescued: true,
+      });
+      expect(trace.notes).toMatch(/rescued=true/);
+      expect(trace.notes).toMatch(/winnerTurns=10/);
+      expect(trace.notes).toMatch(/totalTurnsAcrossAttempts=22/);
+
+      const grade = gradeTask({
+        task: {
+          ...task,
+          grading: { ...task.grading, maxTurns: 18 },
+        },
+        workspaceDir,
+        trace: {
+          ...trace,
+          toolCalls: [{ name: "write_file", ok: true, path: "src/greet.js" }],
+          filesWritten: ["src/greet.js"],
+        },
+      });
+      expect(grade.passed).toBe(true);
+      expect(grade.turns).toBe(10);
+      expect(grade.totalTurnsAcrossAttempts).toBe(22);
+      expect(grade.bestOfN?.rescued).toBe(true);
     } finally {
       bonSpy.mockRestore();
       loopSpy.mockRestore();

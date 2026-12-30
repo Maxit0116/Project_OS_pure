@@ -151,19 +151,40 @@ function resolveAllowedPaths(
   ];
 }
 
-function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
+function mapToolCalls(
+  result: AgentToolLoopResult,
+  events: readonly AgentToolLoopEvent[] = [],
+): EvalToolCallTrace[] {
+  const argsByCallId = new Map<string, Record<string, unknown>>();
+  for (const event of events) {
+    if (event.kind === "tool_call" && event.arguments) {
+      argsByCallId.set(event.callId, event.arguments);
+    }
+  }
+  // Prefer result.events when the local buffer was empty (engine mirror).
+  for (const event of result.events ?? []) {
+    if (event.kind === "tool_call" && event.arguments && !argsByCallId.has(event.callId)) {
+      argsByCallId.set(event.callId, event.arguments);
+    }
+  }
+
   const out: EvalToolCallTrace[] = [];
   for (const turn of result.turns) {
     for (const call of turn.toolCalls) {
       const pathArg =
         typeof call.data?.path === "string" ? call.data.path : undefined;
+      const args = argsByCallId.get(call.callId);
+      const pathFromArgs =
+        pathArg ??
+        (args && typeof args.path === "string" ? args.path : undefined);
       out.push({
         name: call.toolName,
         ok: call.ok && call.isError !== true,
         ...(call.isError || !call.ok
           ? { error: redactSecrets(call.content).slice(0, 400) }
           : {}),
-        ...(pathArg ? { path: pathArg } : {}),
+        ...(pathFromArgs ? { path: pathFromArgs } : {}),
+        ...(args ? { args } : {}),
       });
       // Outcome-first compatibility: any file-mutation tool satisfies write_file.
       if (
@@ -177,7 +198,7 @@ function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
           out.push({
             name: "write_file",
             ok: true,
-            ...(pathArg ? { path: pathArg } : {}),
+            ...(pathFromArgs ? { path: pathFromArgs } : {}),
           });
         }
       }
@@ -371,7 +392,10 @@ export function createDeepSeekEvalRunner(
             if (result.messages && result.messages.length > 0) {
               sessionMessages = result.messages;
             }
-            allToolCalls.push(...mapToolCalls(result));
+            // Prefer events collected via onEvent (includes tool_call args);
+            // fall back to result.events when the engine mirrors them.
+            const eventSource = events.length > 0 ? events : result.events;
+            allToolCalls.push(...mapToolCalls(result, eventSource));
             for (const path of collectFilesWritten(
               result,
               events,
@@ -380,11 +404,9 @@ export function createDeepSeekEvalRunner(
             )) {
               allFilesWritten.add(path);
             }
-            // Prefer events collected via onEvent (includes post_edit_verifier);
-            // fall back to result.events when the engine mirrors them.
             const tel = telemetryFromToolLoopResult(
               result,
-              events.length > 0 ? events : result.events,
+              eventSource,
             );
             telemetry = mergeRunTelemetry(telemetry, tel);
             // Clear per-prompt event buffer so multi-turn follow-ups don't
@@ -462,6 +484,7 @@ export function createDeepSeekEvalRunner(
         return {
           taskId: ctx.task.id,
           turns: once.turns,
+          totalTurnsAcrossAttempts: once.turns,
           durationMs: Math.max(1, Date.now() - started),
           toolCalls: once.toolCalls,
           filesWritten: once.filesWritten,
@@ -469,17 +492,28 @@ export function createDeepSeekEvalRunner(
           ...(once.error ? { error: once.error } : {}),
           ...(once.stopReason ? { stopReason: once.stopReason } : {}),
           telemetry: once.telemetry,
+          bestOfN: {
+            maxAttempts: 1,
+            attemptsRun: 1,
+            escalated: false,
+            winnerIndex: 0,
+            winnerPassed: !once.error && !once.timedOut,
+            rescued: false,
+          },
           notes: `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
         };
       }
 
-      // V9-2: conditional (or parallel) Best-of-N worktree escalation.
-      const aggregateToolCalls: EvalToolCallTrace[] = [];
-      const aggregateFiles = new Set<string>();
-      let totalTurns = 0;
-      let timedOut = false;
-      let error: string | undefined;
-      let stopReason: string | undefined;
+      // V9-2 / V10-2: conditional (or parallel) Best-of-N worktree escalation.
+      // Grade maxTurns against the **winning** attempt's turns only; still
+      // record totalTurnsAcrossAttempts + bestOfN on every task.
+      const attemptToolCalls: EvalToolCallTrace[][] = [];
+      const attemptFiles: string[][] = [];
+      const attemptTurns: number[] = [];
+      const attemptErrors: Array<string | undefined> = [];
+      const attemptStopReasons: Array<string | undefined> = [];
+      const attemptTimedOut: boolean[] = [];
+      let totalTurnsAcrossAttempts = 0;
       let telemetry: EvalRunTelemetry = {
         inputTokens: 0,
         outputTokens: 0,
@@ -498,42 +532,71 @@ export function createDeepSeekEvalRunner(
             attempt,
             ...(priorFailureBrief ? { priorFailureBrief } : {}),
           });
-          aggregateToolCalls.push(...once.toolCalls);
-          for (const f of once.filesWritten) aggregateFiles.add(f);
-          totalTurns += once.turns;
+          attemptToolCalls.push(once.toolCalls);
+          attemptFiles.push(once.filesWritten);
+          attemptTurns.push(once.turns);
+          attemptErrors.push(once.error);
+          attemptStopReasons.push(once.stopReason);
+          attemptTimedOut.push(once.timedOut);
+          totalTurnsAcrossAttempts += once.turns;
           telemetry = mergeRunTelemetry(telemetry, once.telemetry);
-          if (once.timedOut) timedOut = true;
-          // Keep the latest attempt's error/stop — winner promotion is independent.
-          if (once.error) error = once.error;
-          if (once.stopReason) stopReason = once.stopReason;
         },
       });
 
       const winner = bonResult.candidates[bonResult.winnerIndex];
+      const winnerIndex = Math.max(0, bonResult.winnerIndex);
+      const winnerTurns =
+        attemptTurns[winnerIndex] ??
+        attemptTurns[attemptTurns.length - 1] ??
+        0;
+      const winnerPassed = winner?.passed === true;
+      const rescued =
+        bonResult.escalated === true && winnerPassed && winnerIndex > 0;
+
+      // Prefer the winning attempt's trajectory for grading stuck_loop / tools.
+      const winnerToolCalls =
+        attemptToolCalls[winnerIndex] ?? attemptToolCalls.flat();
+      const winnerFiles = new Set<string>(
+        attemptFiles[winnerIndex] ?? attemptFiles.flat(),
+      );
+
+      let error = attemptErrors[winnerIndex];
+      let stopReason = attemptStopReasons[winnerIndex];
+      let timedOut = attemptTimedOut[winnerIndex] === true;
       // If the promoted winner verified green, clear soft attempt errors so the
       // suite grades the promoted workspace rather than a stale failure note.
-      if (winner?.passed) {
+      if (winnerPassed) {
         error = undefined;
         timedOut = false;
       }
 
       return {
         taskId: ctx.task.id,
-        turns: totalTurns,
+        turns: winnerTurns,
+        totalTurnsAcrossAttempts,
         durationMs: Math.max(1, Date.now() - started),
-        toolCalls: aggregateToolCalls,
-        filesWritten: [...aggregateFiles].sort(),
+        toolCalls: winnerToolCalls,
+        filesWritten: [...winnerFiles].sort(),
         ...(timedOut ? { timedOut: true } : {}),
         ...(error ? { error } : {}),
         ...(stopReason ? { stopReason } : {}),
         telemetry,
+        bestOfN: {
+          maxAttempts: bestOfN,
+          attemptsRun: bonResult.attemptsRun,
+          escalated: bonResult.escalated,
+          winnerIndex,
+          winnerPassed,
+          rescued,
+        },
         notes: [
           `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
           `best-of-n=${bestOfN} mode=${bestOfNMode}`,
           `attempts=${bonResult.attemptsRun} escalated=${bonResult.escalated}`,
-          `winner=${bonResult.winnerIndex} promoted=${bonResult.promoted}`,
+          `winner=${winnerIndex} promoted=${bonResult.promoted}`,
+          `winnerTurns=${winnerTurns} totalTurnsAcrossAttempts=${totalTurnsAcrossAttempts}`,
           winner
-            ? `winnerScore=${winner.score} winnerPassed=${winner.passed}`
+            ? `winnerScore=${winner.score} winnerPassed=${winnerPassed} rescued=${rescued}`
             : "winner=none",
         ].join("; "),
       };
