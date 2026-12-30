@@ -133,7 +133,12 @@ describe("createOpenAiCompatibleToolLoopModel", () => {
     expect(response.usage).toEqual({ inputTokens: 11, outputTokens: 7 });
     expect(response.finishReason).toBe("tool_calls");
 
-    const [, init] = fetchImpl.mock.calls[0]!;
+    const firstCall = fetchImpl.mock.calls[0] as
+      | [input: unknown, init?: RequestInit]
+      | undefined;
+    expect(firstCall).toBeDefined();
+    const init = firstCall?.[1];
+    expect(init).toBeDefined();
     const headers = (init as RequestInit).headers as Record<string, string>;
     expect(headers.Authorization).toBe("Bearer sk-test-key-should-not-leak");
     const body = JSON.parse(String((init as RequestInit).body)) as {

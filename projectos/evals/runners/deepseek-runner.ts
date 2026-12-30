@@ -239,9 +239,9 @@ export function createDeepSeekEvalRunner(
               maxTurns:
                 options.maxTurns ?? ctx.task.grading.maxTurns ?? 12,
               maxWallClockMs: ctx.task.timeoutMs ?? 120_000,
-              maxTokens: options.maxOutputTokens
-                ? options.maxOutputTokens * 8
-                : undefined,
+              ...(options.maxOutputTokens
+                ? { maxTokens: options.maxOutputTokens * 8 }
+                : {}),
             },
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             onEvent: (event) => events.push(event),

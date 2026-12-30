@@ -35,6 +35,7 @@ function write(root: string, rel: string, contents: string): void {
 function ctxFor(root: string): AgentToolExecutionContext {
   return {
     workspaceRoot: root,
+    projectOSRoot: join(root, ".projectos"),
     projectId: "p",
     runId: "r",
     nodeId: "n",
