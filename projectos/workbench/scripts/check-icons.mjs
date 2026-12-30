@@ -81,11 +81,18 @@ for (const file of walk(src)) {
       const attrs = node.attributes.properties.filter(ts.isJsxAttribute)
       const get = (key) => attrs.find((a) => a.name.getText(sf) === key)
 
-      if (rel === 'layout/WorkbenchStageRail.tsx' && (icons.has(tag) || tag === 'Icon')) {
+      if (
+        (rel === 'layout/WorkbenchStageRail.tsx' ||
+          rel === 'layout/stageRadial/StageRadialMenu.tsx') &&
+        (icons.has(tag) || tag === 'Icon')
+      ) {
         const name = get('name')?.initializer
-        if (tag !== 'Icon' || !name || !ts.isStringLiteral(name) || !name.text.startsWith('view.')) {
+        // Dynamic `name={sector.icon}` is OK in the radial dial; string literals must be view.*.
+        if (tag === 'Icon' && name && ts.isStringLiteral(name) && !name.text.startsWith('view.')) {
           report(sf, node, 'Main navigation icons must use <Icon name="view.…" />')
-        } else {
+        } else if (tag !== 'Icon' && icons.has(tag)) {
+          report(sf, node, 'Main navigation icons must use <Icon name="view.…" />')
+        } else if (tag === 'Icon' && name && ts.isStringLiteral(name) && name.text.startsWith('view.')) {
           navigation.push({ node, value: name.text })
         }
       }
@@ -146,6 +153,28 @@ for (const file of walk(src)) {
         node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
       for (const p of node.initializer.properties) {
         if (ts.isPropertyAssignment(p)) navigation.push({ node: p, value: p.initializer.getText(sf) })
+      }
+    }
+
+    if (
+      rel === 'layout/stageRadial/stageRadialConfig.ts' &&
+      ts.isVariableDeclaration(node) &&
+      node.name.getText(sf) === 'STAGE_RADIAL_PRIMARY_ICONS' &&
+      node.initializer
+    ) {
+      let init = node.initializer
+      if (ts.isSatisfiesExpression(init)) init = init.expression
+      if (ts.isAsExpression(init)) init = init.expression
+      if (ts.isArrayLiteralExpression(init)) {
+        for (const el of init.elements) {
+          if (ts.isStringLiteral(el)) {
+            if (!el.text.startsWith('view.')) {
+              report(sf, el, 'Stage radial primary icons must be view.* registry keys')
+            } else {
+              navigation.push({ node: el, value: el.text })
+            }
+          }
+        }
       }
     }
     ts.forEachChild(node, visit)

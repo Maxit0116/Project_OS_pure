@@ -18,7 +18,7 @@
 /* The card whose diagram is on Diagram Graph's stage: an accent edge, no layout shift. */
 .root[data-diagram-ref-viewing='true'] {
   border-color: var(--tech-accent, var(--tech-border-strong));
-  box-shadow: inset 2px 0 0 var(--tech-accent, var(--tech-border-strong));
+  box-shadow: inset 2px 0 0 var(--tech-accent, var(--tech-border-strong)); /* accent-bar-ok: viewing marker */
 }
 
 .chipViewing {
