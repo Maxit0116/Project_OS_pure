@@ -98,7 +98,20 @@ export function gradeTask(input: {
     setFail("timeout_or_hang", "Runner timed out");
   }
   if (trace.error) {
-    setFail("unknown", `Runner error: ${trace.error}`);
+    // Classify live engine stopReasons instead of dumping all into `unknown`.
+    // Path A / DeepSeek emit `max_turns` / `token_budget` / `wall_clock` here.
+    const err = trace.error;
+    if (/\bwall[_ -]?clock\b|timed?\s*out|timeout/i.test(err)) {
+      setFail("timeout_or_hang", `Runner error: ${err}`);
+    } else if (/\btoken[_]?budget\b|\bcost[_]?budget\b|context\s*(overflow|window|limit)/i.test(err)) {
+      setFail("context_overflow", `Runner error: ${err}`);
+    } else if (/\bmax[_]?turns\b|budget_exhausted/i.test(err)) {
+      setFail("incomplete_plan", `Runner error: ${err}`);
+    } else if (/unavailable on PATH|not on PATH|adapter unavailable|API key|DEEPSEEK_API_KEY/i.test(err)) {
+      setFail("unknown", `Runner error: ${err}`);
+    } else {
+      setFail("unknown", `Runner error: ${err}`);
+    }
   }
 
   const maxConsecutive = grading.maxConsecutiveToolErrors ?? 3;

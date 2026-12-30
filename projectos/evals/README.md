@@ -125,6 +125,19 @@ The classifier analyzes failed trajectories (tool errors, timeouts, patch mismat
 - diagnostic excerpt + actionable fix hint
 - suite-level failure-distribution summary
 
+Live engine stopReasons are mapped explicitly: `token_budget` → `context_overflow`, `max_turns` / explore-only zero-edit → `incomplete_plan`. `unknown` is reserved for genuinely unclassified errors (missing CLI/API key, opaque provider aborts).
+
+## Real-LLM `maxTurns` budgets
+
+Task `grading.maxTurns` is the live-runner turn ceiling (mock / oracle tool-loop still finish in 1–3 turns):
+
+| Task shape | Typical `maxTurns` |
+|---|---|
+| Simple bugfix / tool-use | 8–10 |
+| Feature / refactor / self-heal | 10–12 |
+| Multi-file / multi-turn | 12–16 |
+| Endurance | 24–35 |
+
 ## Regression gate
 
 ```bash
