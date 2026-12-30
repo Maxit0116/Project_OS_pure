@@ -91,3 +91,56 @@ export type {
   AgentToolLoopTurnRecord,
   AgentToolLoopResult,
 } from "./types.js";
+
+/** AG-04 Plan-Execute-Replan hooks (standalone; register via createPlanningTools). */
+export {
+  PlanExecuteReplanMachine,
+  getNextRunnableSubtasks,
+  computePlanProgress,
+  createPlanningTools,
+  PLANNING_TOOL_NAMES,
+  DEFAULT_REPLAN_POLICY,
+} from "./planning/index.js";
+export type {
+  PlanMachineOptions,
+  PlanningToolName,
+  SubtaskStatus,
+  PlanSubtask,
+  TaskPlan,
+  PlanEvent,
+  ReplanTriggerReason,
+  ReplanPolicy,
+  PlanProgress,
+  ReplanOp,
+  ReplanPatch,
+  ReplanPrompt,
+  CreatePlanInput,
+  UpdatePlanStepInput,
+} from "./planning/index.js";
+
+/** AG-05 structured context compaction hooks (standalone; invoke between turns). */
+export {
+  ContextCompactionEngine,
+  compactSession,
+  compactSessionSync,
+  buildDeterministicSummary,
+  estimateTokensFromText,
+  estimateTurnTokens,
+  estimateSessionTokens,
+  mergeBudget,
+  thresholdTokens,
+  summaryToPromptText,
+  DEFAULT_TOKEN_BUDGET,
+} from "./compaction/index.js";
+export type {
+  TaskPlanSnapshot,
+  ArtifactPointer,
+  CompactedSessionSummary,
+  CompactionTurn,
+  CompactionSessionState,
+  TokenBudgetConfig,
+  TokenEstimate,
+  CompactionResult,
+  LlmSummarizer,
+  CompactOptions,
+} from "./compaction/index.js";
