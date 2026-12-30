@@ -142,3 +142,40 @@ export {
   mergeAgentWorktree,
   removeAgentWorktree,
 } from "./worktree.js";
+export {
+  CLAUDE_CODE_COMMAND,
+  CLAUDE_CODE_RUNTIME_ID,
+  CODEX_COMMAND,
+  CODEX_RUNTIME_ID,
+  ClaudeCodeAdapter,
+  CodexCliAdapter,
+  ExternalCliExecutorAdapter,
+  NdjsonStreamParser,
+  createRuntimeAdapters,
+  normalizeClaudeCodeEvent,
+  normalizeCodexEvent,
+  probeClaudeCode,
+  probeCodex,
+  probeRuntimeBinaries,
+  selectRuntimeAdapter,
+  whichOnPath,
+} from "./runtime-adapters/index.js";
+export type {
+  RuntimeAdapter,
+  RuntimePreference,
+  RuntimeProbeResult,
+  RuntimeProfileId,
+  RuntimeRunInput,
+  RuntimeRunResult,
+  RuntimeStreamEvent,
+  RuntimeUsage,
+} from "./runtime-adapters/index.js";
+export { createExecutorRegistry } from "./default-executors.js";
+export type { CreateExecutorRegistryOptions } from "./default-executors.js";
+export {
+  isRuntimeExecutorSelection,
+  resolveModelExecution,
+  resolveRuntimePreference,
+  runExecutorMetadata,
+} from "./executor-selection.js";
+export type { ModelExecutionSnapshot } from "./executor-selection.js";
