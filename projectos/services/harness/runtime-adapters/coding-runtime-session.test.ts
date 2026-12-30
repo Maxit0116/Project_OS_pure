@@ -92,6 +92,7 @@ describe("ClaudeCodeAdapter session resume + approval", () => {
     });
 
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
     });
@@ -127,6 +128,7 @@ describe("ClaudeCodeAdapter session resume + approval", () => {
       child.emit("close", 0, null);
     });
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
     });
@@ -151,6 +153,7 @@ describe("ClaudeCodeAdapter session resume + approval", () => {
       child.emit("close", 0, null);
     });
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
     });
@@ -170,6 +173,7 @@ describe("ClaudeCodeAdapter session resume + approval", () => {
       queueMicrotask(() => controller.abort("stop"));
     });
     const adapter = new ClaudeCodeAdapter({
+      persistSessions: false,
       which: () => "/bin/claude",
       spawnImpl,
       defaultTimeoutMs: 60_000,
@@ -213,6 +217,7 @@ describe("CodexCliAdapter session resume", () => {
     });
 
     const adapter = new CodexCliAdapter({
+      persistSessions: false,
       which: () => "/bin/codex",
       spawnImpl,
     });
@@ -302,6 +307,7 @@ describe("AcpJsonRpcAdapter stdio round-trip", () => {
     });
 
     const adapter = new AcpJsonRpcAdapter({
+      persistSessions: false,
       which: () => "/usr/bin/acp-agent",
       spawnImpl,
       defaultTimeoutMs: 5_000,
@@ -362,6 +368,7 @@ describe("AcpJsonRpcAdapter stdio round-trip", () => {
 
     const seen: string[] = [];
     const adapter = new AcpJsonRpcAdapter({
+      persistSessions: false,
       which: () => "/usr/bin/acp-agent",
       spawnImpl,
     });
@@ -419,7 +426,8 @@ describe("CodingEngineSelector", () => {
   it("selectCodingEngine picks first in default order", () => {
     const sessions = [
       new AgentToolLoopAdapter(),
-      new ClaudeCodeAdapter({ which: () => "/bin/claude" }).asCodingSession(),
+      new ClaudeCodeAdapter({
+      persistSessions: false, which: () => "/bin/claude" }).asCodingSession(),
     ];
     expect(selectCodingEngine(sessions, "auto")?.engineId).toBe("claude-code");
   });

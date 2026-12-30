@@ -32,14 +32,36 @@ export interface RuntimeUsage {
   outputTokens?: number;
   durationMs?: number;
   totalCostUsd?: number;
+  /**
+   * Prompt-cache hit / cache-read tokens when the CLI JSON stream reports them
+   * (Claude `cache_read_input_tokens`, Codex cached usage, ACP usage updates).
+   */
+  promptCacheHitTokens?: number;
 }
 
 /**
+ * Path C V10-3 flagship stream vocabulary (emitted alongside legacy aliases).
+ * Prefer these names for new consumers; adapters still emit `text_delta` /
+ * `tool_result` / `diff_preview` for back-compat.
+ */
+export type FlagshipRuntimeStreamEventType =
+  | "tool_start"
+  | "tool_end"
+  | "file_diff"
+  | "assistant_delta"
+  | "usage"
+  | "error"
+  | "done";
+
+/**
  * Normalized streaming events shared by every coding runtime adapter.
- * `file_change` is retained for back-compat; prefer `diff_preview` for Path C.
+ * `file_change` is retained for back-compat; prefer `diff_preview` / `file_diff`.
+ * V10-3 also emits `assistant_delta` / `tool_end` / `file_diff` aliases.
  */
 export type RuntimeStreamEvent =
   | { type: "text_delta"; text: string }
+  /** V10-3 alias of `text_delta`. */
+  | { type: "assistant_delta"; text: string }
   | { type: "reasoning_delta"; text: string }
   | {
       type: "tool_start";
@@ -54,8 +76,23 @@ export type RuntimeStreamEvent =
       output?: string;
       isError?: boolean;
     }
+  /** V10-3 alias of `tool_result`. */
+  | {
+      type: "tool_end";
+      toolCallId: string;
+      name?: string;
+      output?: string;
+      isError?: boolean;
+    }
   | {
       type: "diff_preview";
+      path: string;
+      kind: "add" | "update" | "delete";
+      diff?: string;
+    }
+  /** V10-3 alias of `diff_preview`. */
+  | {
+      type: "file_diff";
       path: string;
       kind: "add" | "update" | "delete";
       diff?: string;
@@ -162,6 +199,18 @@ export interface CodingRuntimeRunInput {
   ) => ApprovalDecision | Promise<ApprovalDecision>;
 }
 
+export interface RuntimeHangDiagnostics {
+  runner: string;
+  lastStartedTest: string | null;
+  unfinishedTest: string | null;
+  passedCount: number | null;
+  failedCount: number | null;
+  rootCauseHint: string;
+  diagnosticBlock: string;
+  elapsedMs: number;
+  command: string;
+}
+
 export interface RuntimeRunResult {
   ok: boolean;
   cancelled: boolean;
@@ -173,6 +222,8 @@ export interface RuntimeRunResult {
   errorMessage?: string;
   /** Native session id captured for `--resume` / follow-ups. */
   sessionId?: string;
+  /** Present when the CLI stalled and was killed after the wall-clock timeout. */
+  hangDiagnostics?: RuntimeHangDiagnostics;
 }
 
 export interface RuntimeAdapter {
