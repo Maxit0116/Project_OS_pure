@@ -12,15 +12,20 @@ const PLANNING_TOOL_NAMES = new Set([
   "update_plan_step",
   "replan",
   "get_plan_status",
+  // V5-3: task decomposition / parallel worktree coordination.
+  "delegate_subtask",
 ]);
 
 const VERIFIER_TOOL_NAMES = new Set([
   "run_diagnostics",
   "lsp_diagnostics",
+  // V5-2: TypeScript LanguageService navigation feeds verifier follow-up.
   "lsp_definition",
   "lsp_references",
   "lsp_type_info",
   "run_shell",
+  // V5-4: targeted test selection before full verification.
+  "select_impacted_tests",
 ]);
 
 export interface PhaseInferContext {

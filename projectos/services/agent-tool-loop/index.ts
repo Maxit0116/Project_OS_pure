@@ -92,11 +92,22 @@ export {
   lspDefinitionTool,
   lspReferencesTool,
   lspTypeInfoTool,
+  selectImpactedTestsTool,
+  selectImpactedTests,
+  conventionTestCandidates,
+  isTestPath,
+  isSourcePath,
+  buildLenientImportGraph,
+  listChangedFilesFromGit,
 } from "./tools/index.js";
 export type {
   StructuredDiagnostic,
   DiagnosticsCommandResult,
   DiagnosticsCommandRunner,
+  SelectImpactedTestsInput,
+  SelectImpactedTestsResult,
+  ImpactedTestReason,
+  ImportGraphSnapshot,
 } from "./tools/index.js";
 export {
   TypeScriptSymbolBridge,

@@ -45,6 +45,7 @@ export const AGENT_TOOL_LOOP_BUILTIN_NAMES = [
   "lsp_type_info",
   "lsp_diagnostics",
   "run_diagnostics",
+  "select_impacted_tests",
 ] as const;
 
 export type AgentToolLoopBuiltinName = (typeof AGENT_TOOL_LOOP_BUILTIN_NAMES)[number];

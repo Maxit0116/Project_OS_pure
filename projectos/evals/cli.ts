@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CLI: run the eval suite with mock / Path A / Path B runners.
+ * CLI: run the eval suite with mock / Path A / Path B / DeepSeek runners.
  *
  *   npx tsx evals/cli.ts
  *   npx tsx evals/cli.ts --runner tool-loop
@@ -8,6 +8,7 @@
  *   npx tsx evals/cli.ts --suite stress
  *   npx tsx evals/cli.ts --suite all --runner mock
  *   npx tsx evals/cli.ts --runner claude-code --task bugfix-typo-constant
+ *   npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2
  *   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-out
  *   npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
  */
@@ -48,6 +49,28 @@ import type {
   ReportComparison,
 } from "./types.js";
 
+/** Load KEY=VALUE pairs from an optional env file into process.env (no overwrite). */
+function loadEnvFile(path: string): void {
+  const raw = readFileSync(path, "utf8");
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    let value = trimmed.slice(eq + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (!process.env[key]) {
+      process.env[key] = value;
+    }
+  }
+}
+
 function parseArgs(argv: string[]): {
   outDir: string;
   taskIds: string[] | null;
@@ -59,6 +82,10 @@ function parseArgs(argv: string[]): {
   thresholds: RegressionGateThresholds;
   reportMd: string | null | true;
   reportJson: string | null | true;
+  model: string | null;
+  envFile: string | null;
+  concurrency: number | null;
+  maxTokens: number | null;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -70,11 +97,23 @@ function parseArgs(argv: string[]): {
   const thresholds: RegressionGateThresholds = {};
   let reportMd: string | null | true = null;
   let reportJson: string | null | true = null;
+  let model: string | null = null;
+  let envFile: string | null = null;
+  let concurrency: number | null = null;
+  let maxTokens: number | null = null;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
     const n = Number(raw);
     if (!Number.isFinite(n)) throw new Error(`${flag} requires a finite number`);
+    return n;
+  };
+
+  const readInt = (flag: string, raw: string | undefined): number => {
+    const n = readFloat(flag, raw);
+    if (!Number.isInteger(n) || n <= 0) {
+      throw new Error(`${flag} requires a positive integer`);
+    }
     return n;
   };
 
@@ -96,6 +135,18 @@ function parseArgs(argv: string[]): {
       const next = argv[++i];
       if (!next) throw new Error("--suite requires an id");
       suite = normalizeSuiteId(next);
+    } else if (arg === "--model") {
+      const next = argv[++i];
+      if (!next) throw new Error("--model requires a model id");
+      model = next;
+    } else if (arg === "--env-file") {
+      const next = argv[++i];
+      if (!next) throw new Error("--env-file requires a path");
+      envFile = resolve(next);
+    } else if (arg === "--concurrency") {
+      concurrency = readInt("--concurrency", argv[++i]);
+    } else if (arg === "--max-tokens") {
+      maxTokens = readInt("--max-tokens", argv[++i]);
     } else if (arg === "--compare") {
       compare = true;
       const next = argv[i + 1];
@@ -193,6 +244,10 @@ function parseArgs(argv: string[]): {
     thresholds,
     reportMd,
     reportJson,
+    model,
+    envFile,
+    concurrency,
+    maxTokens,
   };
 }
 
@@ -216,9 +271,18 @@ Options:
   --task ID              Run a single coding task (repeatable)
   --suite NAME           core|endurance|stress|all
                          (default: core — keeps CI fast)
-  --runner NAME          mock|tool-loop|claude-code|codex
+  --runner NAME          mock|tool-loop|claude-code|codex|deepseek
                          (also: mock-reference, path-a-tool-loop,
-                          path-b-claude-code, path-b-codex)
+                          path-b-claude-code, path-b-codex,
+                          openai-compatible)
+  --model NAME           Override model id for --runner deepseek
+                         (default: DEEPSEEK_MODEL or deepseek-chat)
+  --env-file PATH        Load KEY=VALUE env (e.g. DEEPSEEK_API_KEY) from a
+                         local file not checked into git; does not overwrite
+                         existing process.env entries
+  --concurrency N        Max parallel coding tasks (default 1; deepseek
+                         defaults to 2 when unset)
+  --max-tokens N         Per-turn max completion tokens for live LLM runners
   --compare [LIST]       Run multiple runners and write scorecard diffs.
                          LIST is optional comma-separated runner ids;
                          default compare set is mock,tool-loop,claude-code,codex.
@@ -245,6 +309,8 @@ Examples:
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
   npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
   npx tsx evals/cli.ts --runner tool-loop --gate-baseline ./baselines/mock.json --gate
+  npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2 --max-tokens 2048
+  DEEPSEEK_API_KEY=… npx tsx evals/cli.ts --runner deepseek --task bugfix-typo-constant
 
 Available suites: ${EVAL_SUITE_IDS.join(", ")}
 Available runners: ${EVAL_RUNNER_ALIASES.join(", ")}
@@ -330,6 +396,15 @@ function resolveCodingTasks(args: {
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.envFile) {
+    try {
+      loadEnvFile(args.envFile);
+      console.log(`Loaded env file: ${args.envFile}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Failed to load --env-file ${args.envFile}: ${message}`);
+    }
+  }
   const codingTasks = resolveCodingTasks(args);
 
   mkdirSync(args.outDir, { recursive: true });
@@ -358,7 +433,23 @@ async function main(): Promise<void> {
 
   if (codingTasks.length > 0) {
     for (const alias of args.runners) {
-      const runner = createEvalRunnerByAlias(alias);
+      const isDeepSeek =
+        alias === "deepseek" || alias === "openai-compatible";
+      if (isDeepSeek && !process.env.DEEPSEEK_API_KEY?.trim()) {
+        console.warn(
+          `[deepseek] DEEPSEEK_API_KEY is unset — tasks will be reported as skipped/errors (CI-safe).`,
+        );
+      }
+      const runner = createEvalRunnerByAlias(alias, {
+        ...(isDeepSeek
+          ? {
+              deepseek: {
+                ...(args.model ? { model: args.model } : {}),
+                ...(args.maxTokens ? { maxOutputTokens: args.maxTokens } : {}),
+              },
+            }
+          : {}),
+      });
       const runnerOut = join(
         args.outDir,
         args.runners.length > 1 || suiteIncludesStress(args.suite)
@@ -366,11 +457,18 @@ async function main(): Promise<void> {
           : ".",
       );
       mkdirSync(runnerOut, { recursive: true });
-      const { report } = await runEvalSuite({ runner, tasks: codingTasks });
+      const concurrency =
+        args.concurrency ??
+        (isDeepSeek ? 2 : 1);
+      const { report } = await runEvalSuite({
+        runner,
+        tasks: codingTasks,
+        concurrency,
+      });
       reports.push(report);
       const { jsonPath, mdPath } = writeReports(runnerOut, report);
       console.log(
-        `\n=== ${report.runnerId} (suite=${args.suite}, tasks=${codingTasks.length}) ===`,
+        `\n=== ${report.runnerId} (suite=${args.suite}, tasks=${codingTasks.length}, concurrency=${concurrency}) ===`,
       );
       printScorecard(report);
       console.log(`Wrote ${jsonPath}`);
