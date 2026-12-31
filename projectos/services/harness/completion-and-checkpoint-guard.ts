@@ -247,10 +247,10 @@ export function parseTestRunnerScore(output: string): TestScore | null {
     };
   }
 
-  // node --test / tap-ish: "# tests 10" / "# pass 8" / "# fail 2"
-  const nodeTests = text.match(/#\s*tests\s+(\d+)/i);
-  const nodePass = text.match(/#\s*pass(?:es)?\s+(\d+)/i);
-  const nodeFail = text.match(/#\s*fail(?:ures?)?\s+(\d+)/i);
+  // node --test: TAP (`# tests 10`) or spec reporter (`ℹ tests 10`, Node 20+).
+  const nodeTests = text.match(/(?:#|ℹ)\s*tests\s+(\d+)/i);
+  const nodePass = text.match(/(?:#|ℹ)\s*pass(?:es)?\s+(\d+)/i);
+  const nodeFail = text.match(/(?:#|ℹ)\s*fail(?:ures?)?\s+(\d+)/i);
   if (nodePass || nodeFail || nodeTests) {
     const passed = nodePass ? Number(nodePass[1]) : 0;
     const failed = nodeFail

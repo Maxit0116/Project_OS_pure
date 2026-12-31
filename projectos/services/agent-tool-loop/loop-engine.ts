@@ -1683,7 +1683,7 @@ export class AgentToolLoopEngine {
                           rollbackBackend = best.checkpoint.backend;
                           attemptLedger = best.ledger;
                           rollbackUserMessage =
-                            `Best-checkpoint rollback: restored ` +
+                            `Dead-end rollback: restored ` +
                             `${best.restoredPaths.length} file(s) to the best ` +
                             `scored progress ` +
                             `(${best.checkpoint.score.passed} passed / ` +

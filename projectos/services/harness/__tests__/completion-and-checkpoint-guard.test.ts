@@ -81,6 +81,9 @@ describe("parseTestRunnerScore", () => {
     expect(
       parseTestRunnerScore("# tests 10\n# pass 8\n# fail 2\n"),
     ).toEqual({ passed: 8, failed: 2 });
+    expect(
+      parseTestRunnerScore("ℹ tests 1\nℹ pass 0\nℹ fail 1\n"),
+    ).toEqual({ passed: 0, failed: 1 });
     expect(parseTestRunnerScore("8 passing\n2 failing")).toEqual({
       passed: 8,
       failed: 2,
