@@ -234,6 +234,10 @@ describe("eval catalog", () => {
     }
     expect(listEvalTaskIds()).toContain("hard-eng-contract-migration");
     expect(listEvalTaskIds()).toContain("hard-eng-fullstack-sse-drain");
+    const sseDrain = getEvalTask("hard-eng-fullstack-sse-drain");
+    expect(sseDrain.prompt).toMatch(/event: ready/);
+    expect(sseDrain.prompt).toMatch(/\{"ok":true\}/);
+    expect(sseDrain.prompt).toMatch(/no extra keys|do not invent/i);
   });
 
   it("has fixtures and expected overlays for every coding task", () => {

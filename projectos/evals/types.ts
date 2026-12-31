@@ -211,6 +211,24 @@ export interface EvalRunTelemetry {
     catches: number;
     repairs: number;
   };
+  /**
+   * Path C V22: heterogeneous fast/flagship per-tier token/call/latency
+   * breakdown for exact Pareto Frontier reports.
+   */
+  tierUsage?: {
+    fast: {
+      calls: number;
+      inputTokens: number;
+      outputTokens: number;
+      latencyMs: number;
+    };
+    flagship: {
+      calls: number;
+      inputTokens: number;
+      outputTokens: number;
+      latencyMs: number;
+    };
+  };
 }
 
 /**

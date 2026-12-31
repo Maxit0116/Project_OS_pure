@@ -183,6 +183,38 @@ export function mergeRunTelemetry(
             (a.specVerifier?.repairs ?? 0) + (b.specVerifier?.repairs ?? 0),
         }
       : undefined;
+  const tierUsage =
+    a.tierUsage || b.tierUsage
+      ? {
+          fast: {
+            calls:
+              (a.tierUsage?.fast.calls ?? 0) + (b.tierUsage?.fast.calls ?? 0),
+            inputTokens:
+              (a.tierUsage?.fast.inputTokens ?? 0) +
+              (b.tierUsage?.fast.inputTokens ?? 0),
+            outputTokens:
+              (a.tierUsage?.fast.outputTokens ?? 0) +
+              (b.tierUsage?.fast.outputTokens ?? 0),
+            latencyMs:
+              (a.tierUsage?.fast.latencyMs ?? 0) +
+              (b.tierUsage?.fast.latencyMs ?? 0),
+          },
+          flagship: {
+            calls:
+              (a.tierUsage?.flagship.calls ?? 0) +
+              (b.tierUsage?.flagship.calls ?? 0),
+            inputTokens:
+              (a.tierUsage?.flagship.inputTokens ?? 0) +
+              (b.tierUsage?.flagship.inputTokens ?? 0),
+            outputTokens:
+              (a.tierUsage?.flagship.outputTokens ?? 0) +
+              (b.tierUsage?.flagship.outputTokens ?? 0),
+            latencyMs:
+              (a.tierUsage?.flagship.latencyMs ?? 0) +
+              (b.tierUsage?.flagship.latencyMs ?? 0),
+          },
+        }
+      : undefined;
   const verifierMetrics =
     a.verifierMetrics || b.verifierMetrics
       ? mergeVerifierMetrics(
@@ -222,5 +254,6 @@ export function mergeRunTelemetry(
       ? { behavioralNudges }
       : {}),
     ...(specVerifier ? { specVerifier } : {}),
+    ...(tierUsage ? { tierUsage } : {}),
   };
 }

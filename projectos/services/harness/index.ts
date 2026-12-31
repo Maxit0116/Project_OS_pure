@@ -203,9 +203,13 @@ export {
   createHeterogeneousDagExecutor,
   createRuntimeSessionDagExecutor,
   findOwnershipViolations,
+  listConflictedFiles,
   validateTaskDag,
 } from "./dag-worktree-orchestrator.js";
 export type {
+  DagConflictResolver,
+  DagConflictResolverInput,
+  DagConflictResolverResult,
   DagEngineId,
   DagNodeExecutor,
   DagNodeExecutorContext,
@@ -213,6 +217,9 @@ export type {
   DagNodeResult,
   DagNodeSpec,
   DagNodeStatus,
+  DagPostMergeDiffVerify,
+  DagPostMergeDiffVerifyInput,
+  DagPostMergeDiffVerifyResult,
   DagRunResult,
   DagRuntimeVerifierSpec,
   DagVerifyCommandResult,
@@ -433,6 +440,33 @@ export type {
   TieredModelProvider,
   TieredModelProviderOptions,
 } from "./model-tier-router.js";
+export {
+  DEFAULT_DIFF_VERIFIER_ESCALATE_AT,
+  DEFAULT_HETEROGENEOUS_FAST_MODEL,
+  DEFAULT_HETEROGENEOUS_FLAGSHIP_MODEL,
+  DEFAULT_HETEROGENEOUS_TIER_CONFIG,
+  DEFAULT_MAX_FLAGSHIP_TURNS_PER_TASK,
+  DEFAULT_MULTIFILE_COMPLEXITY_THRESHOLD,
+  TieredModelRouter,
+  createHeterogeneousTieredProvider,
+  createTieredModelRouter,
+  createTieredRouterProvider,
+  resolveFlagshipEnvConfig,
+  resolveHeterogeneousTierConfig,
+} from "./model-router.js";
+export type {
+  FlagshipEnvConfig,
+  HeterogeneousEscalationReason,
+  HeterogeneousModelTier,
+  HeterogeneousRouteContext,
+  HeterogeneousTierConfig,
+  HeterogeneousTierDecision,
+  HeterogeneousTierUsageStats,
+  HeterogeneousTieredProvider,
+  HeterogeneousTieredProviderOptions,
+  TierUsageBreakdown,
+  TierUsageBucket,
+} from "./model-router.js";
 export {
   DEFAULT_MAX_TOOL_CALLS,
   DEFAULT_PREVIEW_MAX_CHARS,

@@ -372,13 +372,14 @@ Options:
                          real-repo-replay|runtime-fullstack|hard-engineering|stress|all
                          (default: core — keeps CI fast)
   --runner NAME          mock|tool-loop|claude-code|codex|acp|grok-build|
-                         deepseek|deepseek-baseline
+                         deepseek|deepseek-baseline|tiered-router
                          (also: mock-reference, path-a-tool-loop,
                           path-b-claude-code, path-b-codex, path-c-acp,
                           path-c-grok-build, openai-compatible)
   --model NAME           Override model id for --runner deepseek /
-                         deepseek-baseline (default: DEEPSEEK_MODEL or
-                         deepseek-chat)
+                         deepseek-baseline / tiered-router (default:
+                         DEEPSEEK_MODEL or deepseek-chat). For tiered-router,
+                         flagship uses FLAGSHIP_MODEL when set.
   --env-file PATH        Load KEY=VALUE env (e.g. DEEPSEEK_API_KEY) from a
                          local file not checked into git; does not overwrite
                          existing process.env entries
@@ -406,6 +407,9 @@ Options:
                          DEEPSEEK_REASONER_MODEL||deepseek-reasoner). Also
                          enabled by DEEPSEEK_TIERED_MODELS=1. Default off.
                          Ignored for deepseek-baseline (always off).
+                         Prefer --runner tiered-router for V22 heterogeneous
+                         fast/flagship routing (FLAGSHIP_API_KEY|GROK_BUILD_API_KEY
+                         + FLAGSHIP_BASE_URL; falls back to fast alone).
   --save-trajectories DIR
                          V15-3: persist sanitized CodingTrajectoryRecord
                          entries via TrajectoryStore under DIR (JSONL +
@@ -561,7 +565,8 @@ function isDeepSeekAlias(alias: EvalRunnerAlias): boolean {
   return (
     alias === "deepseek" ||
     alias === "openai-compatible" ||
-    alias === "deepseek-baseline"
+    alias === "deepseek-baseline" ||
+    alias === "tiered-router"
   );
 }
 
@@ -721,6 +726,9 @@ async function main(): Promise<void> {
           : {}),
         ...(alias === "deepseek-baseline"
           ? { deepseekBaseline: deepseekOpts }
+          : {}),
+        ...(alias === "tiered-router"
+          ? { tieredRouter: deepseekOpts }
           : {}),
       });
       const runnerOut = join(

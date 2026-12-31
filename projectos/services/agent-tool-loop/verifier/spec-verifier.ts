@@ -88,6 +88,18 @@ export const SPEC_VERIFIER_SYSTEM_PROMPT = [
   "- SIGTERM graceful drain / 503-while-draining behavior",
   "- concurrency / edge-case clauses stated in the SPEC",
   "",
+  "Schema / payload preservation (REQUIRED):",
+  "- When an existing endpoint already emits a concrete JSON/SSE payload shape",
+  "  (e.g. health `{\"ok\":true}` or SSE `event: ready\\ndata: {\"ok\":true}`), the",
+  "  diff MUST preserve that exact schema unless the SPEC explicitly requests a",
+  "  change.",
+  "- Flag unrequested EXTRA JSON keys on existing endpoints (e.g. adding `\"ts\"`",
+  "  to `{\"ok\":true}` so it becomes `{\"ok\":true,\"ts\":...}`) as FAIL — even if the",
+  "  original keys remain. Payload subsetting / silent field invention is a",
+  "  contract violation.",
+  "- SSE frames must keep the stated `event:` name AND the exact `data:` JSON",
+  "  object keys (no invented timestamps, request ids, or wrappers).",
+  "",
   "Reply with EXACTLY one of:",
   "  PASS",
   "  FAIL: <semicolon-separated concrete contract violations>",
@@ -261,6 +273,7 @@ export function buildSpecVerifierRepairPrompt(
   lines.push(
     "",
     "Do not claim completion until every listed contract requirement matches the SPEC (exact field names, cursor semantics, status codes, SSE frames, drain behavior).",
+    "Preserve existing endpoint payload schemas — do not invent extra JSON keys (e.g. do not add \"ts\" to {\"ok\":true}).",
   );
   return lines.join("\n");
 }
