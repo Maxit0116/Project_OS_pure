@@ -12,6 +12,13 @@
  */
 
 import { ProjectOSError } from "../../../errors.js";
+import {
+  detectBashMutations,
+  enrichBashToolOutcome,
+  resolveTestHangTimeouts,
+  snapshotWorkspaceGit,
+  type BashMutationReport,
+} from "../../harness/bash-test-watchdog.js";
 import { runHarnessShell } from "../../harness/run-shell.js";
 import {
   analyzeCommandTimeout,
@@ -184,16 +191,108 @@ export const bashTool: AgentToolDefinition = {
       process.platform === "win32"
         ? withServer
         : withBashPipefail(withServer);
-    const timeoutMs =
+    let timeoutMs =
       typeof args.timeoutMs === "number" && args.timeoutMs >= 100
         ? Math.min(args.timeoutMs, 300_000)
         : 60_000;
+    // V30 Track B: test/build commands get short idle+wall hang limits so a
+    // single async deadlock cannot burn the full task wall-clock.
+    const hangLimits = resolveTestHangTimeouts(command, {
+      callerTimeoutMs: timeoutMs,
+    });
+    if (hangLimits.isTestOrBuild) {
+      timeoutMs = Math.min(timeoutMs, hangLimits.wallTimeoutMs);
+    }
     const cwd =
       typeof args.cwd === "string" && args.cwd.trim()
         ? args.cwd.trim()
         : undefined;
     const argv = shellArgv(command);
     const policyTool = "shell" as const;
+
+    // V30 Track B: lightweight git snapshot so bash-bypassed edits are visible.
+    const beforeSnap = await snapshotWorkspaceGit(ctx.workspaceRoot);
+
+    const finalize = async (input: {
+      ok: boolean;
+      combined: string;
+      timedOut?: boolean;
+      idleTimedOut?: boolean;
+      durationMs?: number;
+      hangDiagnostic?: string;
+      payloadBase: Record<string, unknown>;
+      verificationSummary: string;
+      exitCode: number | null;
+      stdout: string;
+      stderr: string;
+    }) => {
+      let mutation: BashMutationReport | undefined;
+      try {
+        const afterSnap = await snapshotWorkspaceGit(ctx.workspaceRoot);
+        mutation = detectBashMutations(beforeSnap, afterSnap);
+      } catch {
+        mutation = undefined;
+      }
+
+      const enriched = enrichBashToolOutcome({
+        workspaceRoot: ctx.workspaceRoot,
+        command,
+        output: input.combined,
+        ok: input.ok,
+        ...(input.timedOut !== undefined ? { timedOut: input.timedOut } : {}),
+        ...(input.idleTimedOut !== undefined
+          ? { idleTimedOut: input.idleTimedOut }
+          : {}),
+        ...(input.durationMs !== undefined
+          ? { durationMs: input.durationMs }
+          : {}),
+        ...(mutation ? { mutation } : {}),
+      });
+
+      const hangDiagnostic =
+        enriched.hangDiagnostic ?? input.hangDiagnostic;
+
+      const payload: Record<string, unknown> = {
+        ...input.payloadBase,
+        output: enriched.output,
+        bashEditDetected: enriched.bashEditDetected,
+        mutatedFiles: enriched.mutatedFiles,
+      };
+      if (enriched.testHangDetected) {
+        payload.testHangDetected = true;
+        payload.hangReason = enriched.hangReason;
+        payload.testHangKills = enriched.testHangKills;
+      }
+      if (hangDiagnostic) payload.hangDiagnostic = hangDiagnostic;
+      if (enriched.bashEditNote) payload.bashEditNote = enriched.bashEditNote;
+      if (enriched.failureFingerprint) {
+        payload.failureFingerprint = enriched.failureFingerprint;
+      }
+      if (enriched.repeatedFailure) {
+        payload.repeatedFailure = true;
+        payload.repeatedFailureWarning = enriched.repeatedFailureWarning;
+      }
+
+      return {
+        ok: input.ok,
+        isError: !input.ok,
+        content: prependBashTsDiagnostics(
+          ctx.workspaceRoot,
+          JSON.stringify(payload, null, 2),
+        ),
+        data: payload,
+        verification: {
+          ok: input.ok,
+          summary: input.verificationSummary,
+          exitCode: input.exitCode,
+          ...(input.durationMs !== undefined
+            ? { durationMs: input.durationMs }
+            : {}),
+          stdout: input.stdout,
+          stderr: input.stderr,
+        },
+      };
+    };
 
     try {
       if (
@@ -245,6 +344,17 @@ export const bashTool: AgentToolDefinition = {
         }
 
         const extraBins = resolveExtraBinDirs(ctx);
+        const baseWatchdog = ctx.durability.subprocessWatchdog;
+        const watchdog = hangLimits.isTestOrBuild
+          ? {
+              ...baseWatchdog,
+              wallClockTimeoutMs: hangLimits.wallTimeoutMs,
+              idleTimeoutMs: hangLimits.idleTimeoutMs,
+              // Keep grace at ≥2s for clean process-group reclaim on hang.
+              gracePeriodMs: Math.max(baseWatchdog.gracePeriodMs ?? 1_000, 2_000),
+            }
+          : baseWatchdog;
+
         const result = await runShellWithDurability({
           workspaceRoot: ctx.workspaceRoot,
           command: argv.command,
@@ -257,7 +367,7 @@ export const bashTool: AgentToolDefinition = {
             ? { commandSandbox: ctx.durability.commandSandbox }
             : {}),
           ...(extraBins ? { extraReadOnlyBinDirs: extraBins } : {}),
-          watchdog: ctx.durability.subprocessWatchdog,
+          watchdog,
         });
 
         const stdout = result.stdout ?? "";
@@ -280,50 +390,46 @@ export const bashTool: AgentToolDefinition = {
           hangDiagnostic = enriched.hangDiagnostic;
         }
         const ok = result.status === "passed" && !result.blocked;
-        const payload = {
+        return finalize({
           ok,
-          exitCode: result.exitCode,
-          durationMs: result.durationMs,
+          combined,
           timedOut: result.timedOut,
-          ...(result.idleTimedOut ? { idleTimedOut: true } : {}),
-          blocked: Boolean(result.blocked),
-          sandbox: result.sandbox,
+          ...(result.idleTimedOut !== undefined
+            ? { idleTimedOut: result.idleTimedOut }
+            : {}),
+          durationMs: result.durationMs,
+          ...(hangDiagnostic ? { hangDiagnostic } : {}),
+          exitCode: result.exitCode,
           stdout,
           stderr,
-          output: combined,
-          ...(hangDiagnostic ? { hangDiagnostic } : {}),
-          ...(result.watchdogReason
-            ? { watchdogReason: result.watchdogReason }
-            : {}),
-          ...(result.processCleanup
-            ? { processCleanup: result.processCleanup }
-            : {}),
-        };
-        return {
-          ok,
-          isError: !ok,
-          content: prependBashTsDiagnostics(
-            ctx.workspaceRoot,
-            JSON.stringify(payload, null, 2),
-          ),
-          data: payload,
-          verification: {
+          payloadBase: {
             ok,
-            summary: ok
-              ? `Command passed (exit ${result.exitCode ?? 0})`
-              : result.blocked
-                ? `Command blocked: ${combined.slice(0, 500)}`
-                : result.idleTimedOut
-                  ? "Command idle-timed out (subprocess watchdog)"
-                  : result.timedOut
-                    ? "Command timed out (subprocess watchdog)"
-                    : `Command failed (exit ${result.exitCode})`,
             exitCode: result.exitCode,
             durationMs: result.durationMs,
+            timedOut: result.timedOut,
+            ...(result.idleTimedOut ? { idleTimedOut: true } : {}),
+            blocked: Boolean(result.blocked),
+            sandbox: result.sandbox,
             stdout,
             stderr,
+            ...(hangDiagnostic ? { hangDiagnostic } : {}),
+            ...(result.watchdogReason
+              ? { watchdogReason: result.watchdogReason }
+              : {}),
+            ...(result.processCleanup
+              ? { processCleanup: result.processCleanup }
+              : {}),
           },
-        };
+          verificationSummary: ok
+            ? `Command passed (exit ${result.exitCode ?? 0})`
+            : result.blocked
+              ? `Command blocked: ${combined.slice(0, 500)}`
+              : result.idleTimedOut
+                ? "Command idle-timed out (subprocess watchdog)"
+                : result.timedOut
+                  ? "Command timed out (subprocess watchdog)"
+                  : `Command failed (exit ${result.exitCode})`,
+        });
       }
 
       const extraBins = resolveExtraBinDirs(ctx);
@@ -369,39 +475,32 @@ export const bashTool: AgentToolDefinition = {
         hangDiagnostic = enriched.hangDiagnostic;
       }
       const ok = result.status === "passed" && !result.blocked;
-      const payload = {
+      return finalize({
         ok,
-        exitCode: result.exitCode,
-        durationMs: result.durationMs,
+        combined,
         timedOut: result.timedOut,
-        blocked: Boolean(result.blocked),
-        sandbox: result.sandbox,
+        durationMs: result.durationMs,
+        ...(hangDiagnostic ? { hangDiagnostic } : {}),
+        exitCode: result.exitCode,
         stdout,
         stderr,
-        output: combined,
-        ...(hangDiagnostic ? { hangDiagnostic } : {}),
-      };
-      return {
-        ok,
-        isError: !ok,
-        content: prependBashTsDiagnostics(
-          ctx.workspaceRoot,
-          JSON.stringify(payload, null, 2),
-        ),
-        data: payload,
-        verification: {
+        payloadBase: {
           ok,
-          summary: ok
-            ? `Command passed (exit ${result.exitCode ?? 0})`
-            : result.blocked
-              ? `Command blocked: ${combined.slice(0, 500)}`
-              : `Command failed (exit ${result.exitCode})`,
           exitCode: result.exitCode,
           durationMs: result.durationMs,
+          timedOut: result.timedOut,
+          blocked: Boolean(result.blocked),
+          sandbox: result.sandbox,
           stdout,
           stderr,
+          ...(hangDiagnostic ? { hangDiagnostic } : {}),
         },
-      };
+        verificationSummary: ok
+          ? `Command passed (exit ${result.exitCode ?? 0})`
+          : result.blocked
+            ? `Command blocked: ${combined.slice(0, 500)}`
+            : `Command failed (exit ${result.exitCode})`,
+      });
     } catch (error) {
       if (
         error instanceof ProjectOSError &&
