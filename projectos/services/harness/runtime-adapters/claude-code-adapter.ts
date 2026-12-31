@@ -1,4 +1,4 @@
-import { NdjsonStreamParser } from "./ndjson.js";
+import { buildSanitizedCliEnv } from "./cli-env.js";
 import { normalizeClaudeCodeEvent } from "./normalize.js";
 import {
   CLAUDE_CODE_COMMAND,
@@ -19,9 +19,13 @@ import {
   persistCompletedSession,
   resolvePersistedSessionId,
 } from "./session-store.js";
+import { StreamEventParser } from "./stream-event-parser.js";
 import { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
 import {
   CLAUDE_CODE_RUNTIME_ID,
+  DEFAULT_PERMISSION_TIMEOUT_MS,
+  resolveResumeSessionId,
+  resolveWorktreeBinding,
   toCodingRunInput,
   toRuntimeRunInput,
   type ApprovalRequest,
@@ -43,7 +47,8 @@ export interface ClaudeCodeAdapterOptions {
   defaultTimeoutMs?: number;
   /**
    * Claude `--permission-mode`. Default `acceptEdits` for headless Agent runs.
-   * Use `default` / `plan` when wiring `onApprovalRequest`.
+   * Use `default` / `plan` when wiring `onApprovalRequest` /
+   * `onPermissionRequest`.
    */
   permissionMode?: "acceptEdits" | "bypassPermissions" | "default" | "plan";
   /**
@@ -53,6 +58,8 @@ export interface ClaudeCodeAdapterOptions {
   persistSessions?: boolean;
   /** Grace period between SIGTERM and SIGKILL for cancel/timeout. */
   killGraceMs?: number;
+  /** Default permission-hook timeout (safe deny on expiry). */
+  permissionTimeoutMs?: number;
 }
 
 /**
@@ -74,6 +81,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   >;
   private readonly persistSessions: boolean;
   private readonly killGraceMs: number | undefined;
+  private readonly permissionTimeoutMs: number;
 
   constructor(options: ClaudeCodeAdapterOptions = {}) {
     this.command = options.command ?? CLAUDE_CODE_COMMAND;
@@ -84,6 +92,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     this.permissionMode = options.permissionMode ?? "acceptEdits";
     this.persistSessions = options.persistSessions !== false;
     this.killGraceMs = options.killGraceMs;
+    this.permissionTimeoutMs =
+      options.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
   }
 
   /** Path C engine id (same as {@link id}). */
@@ -92,7 +102,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   buildArgv(
-    input: Pick<RuntimeRunInput, "prompt" | "cwd" | "sessionId">,
+    input: Pick<RuntimeRunInput, "prompt" | "cwd" | "sessionId" | "resumeSessionId">,
   ): string[] {
     const prompt = input.prompt.trim();
     if (!prompt) throw new Error("Claude Code prompt must be non-empty");
@@ -106,8 +116,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       this.permissionMode,
       "--include-partial-messages",
     ];
-    if (input.sessionId?.trim()) {
-      argv.push("--resume", input.sessionId.trim());
+    const resume = resolveResumeSessionId(input);
+    if (resume) {
+      argv.push("--resume", resume);
     }
     return argv;
   }
@@ -139,11 +150,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
     // When resuming, keep the caller-provided (or durable-store) session id as
     // canonical — Claude may emit a fresh system.init tag that must not overwrite it.
-    const workspaceRoot = input.worktree?.cwd ?? input.cwd;
+    const worktree = resolveWorktreeBinding(input);
+    const workspaceRoot = worktree.cwd;
+    const requestedSessionId = resolveResumeSessionId(input);
     const canonicalSessionId = resolvePersistedSessionId({
       workspaceRoot,
       adapter: CLAUDE_CODE_RUNTIME_ID,
-      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      ...(requestedSessionId !== undefined
+        ? { sessionId: requestedSessionId }
+        : {}),
       persistSessions: this.persistSessions,
     });
     const args = this.buildArgv({
@@ -160,8 +175,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       emit({ type: "session_id", sessionId: canonicalSessionId });
     }
     const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
+    const permissionTimeoutMs =
+      input.permissionTimeoutMs ?? this.permissionTimeoutMs;
 
-    const parser = new NdjsonStreamParser();
+    const parser = new StreamEventParser({
+      label: "Claude Code",
+      normalize: normalizeClaudeCodeEvent,
+    });
     const pendingApprovals: Promise<void>[] = [];
     const sessionAllow = new Set<string>();
 
@@ -176,10 +196,15 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       pendingApprovals.push(
         (async () => {
           if (sessionAllow.has(request.toolName)) return;
-          const decision = await resolveApproval(
-            request,
-            input.onApprovalRequest,
-          );
+          const decision = await resolveApproval(request, {
+            ...(input.onApprovalRequest
+              ? { onApprovalRequest: input.onApprovalRequest }
+              : {}),
+            ...(input.onPermissionRequest
+              ? { onPermissionRequest: input.onPermissionRequest }
+              : {}),
+            timeoutMs: permissionTimeoutMs,
+          });
           if (decision === "allow-session") {
             sessionAllow.add(request.toolName);
           }
@@ -194,27 +219,25 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       );
     };
 
-    const ingestNormalized = (raw: unknown): void => {
-      for (const event of normalizeClaudeCodeEvent(raw)) {
-        if (event.type === "session_id" && canonicalSessionId) {
-          // Ignore per-invocation tags on --resume (Claude Code quirk).
-          continue;
-        }
-        if (event.type === "approval_request") {
-          handleApproval({
-            requestId: event.requestId,
-            toolName: event.toolName,
-            ...(event.input !== undefined ? { input: event.input } : {}),
-            ...(event.reason ? { reason: event.reason } : {}),
-          });
-          continue;
-        }
-        emit(event);
+    const ingestNormalized = (event: RuntimeStreamEvent): void => {
+      if (event.type === "session_id" && canonicalSessionId) {
+        // Ignore per-invocation tags on --resume (Claude Code quirk).
+        return;
       }
+      if (event.type === "approval_request") {
+        handleApproval({
+          requestId: event.requestId,
+          toolName: event.toolName,
+          ...(event.input !== undefined ? { input: event.input } : {}),
+          ...(event.reason ? { reason: event.reason } : {}),
+        });
+        return;
+      }
+      emit(event);
     };
 
     const ingest = (chunk: string): void => {
-      for (const raw of parser.push(chunk)) ingestNormalized(raw);
+      for (const event of parser.push(chunk)) ingestNormalized(event);
     };
 
     const processResult = await runCliProcess({
@@ -222,8 +245,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       args,
       cwd: workspaceRoot,
       timeoutMs,
+      env: buildSanitizedCliEnv({
+        ...(input.env ? { overrides: input.env } : {}),
+      }),
       ...(input.signal ? { signal: input.signal } : {}),
-      ...(input.env ? { env: { ...process.env, ...input.env } } : {}),
       ...(this.spawnImpl ? { spawnImpl: this.spawnImpl } : {}),
       ...(this.killGraceMs !== undefined
         ? { killGraceMs: this.killGraceMs }
@@ -231,7 +256,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       onStdout: ingest,
     });
 
-    for (const raw of parser.flush()) ingestNormalized(raw);
+    for (const event of parser.flush()) ingestNormalized(event);
     await Promise.all(pendingApprovals);
 
     let hangDiagnostics: RuntimeRunResult["hangDiagnostics"];
@@ -322,6 +347,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       ...input,
       prompt: followUpPrompt,
       sessionId: sid,
+      resumeSessionId: sid,
     });
   }
 

@@ -1,10 +1,14 @@
-import type {
-  ApprovalDecision,
-  ApprovalRequest,
-  RuntimeHangDiagnostics,
-  RuntimeRunResult,
-  RuntimeStreamEvent,
-  RuntimeUsage,
+import {
+  DEFAULT_PERMISSION_TIMEOUT_MS,
+  type ApprovalDecision,
+  type ApprovalRequest,
+  type ApprovalRequestHandler,
+  type PermissionDecision,
+  type PermissionRequestHandler,
+  type RuntimeHangDiagnostics,
+  type RuntimeRunResult,
+  type RuntimeStreamEvent,
+  type RuntimeUsage,
 } from "./types.js";
 
 /**
@@ -78,19 +82,115 @@ export function buildRunResult(input: {
   };
 }
 
+function permissionToApproval(decision: PermissionDecision): ApprovalDecision {
+  if (!decision.approved) return "deny";
+  return decision.rememberForSession ? "allow-session" : "allow";
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  onTimeout: () => T,
+): Promise<T> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return Promise.resolve(onTimeout());
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(onTimeout());
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        // Hook threw → safe deny (never hang / never auto-allow on failure).
+        resolve(onTimeout());
+      },
+    );
+  });
+}
+
+export interface ResolveApprovalOptions {
+  onApprovalRequest?: ApprovalRequestHandler;
+  onPermissionRequest?: PermissionRequestHandler;
+  /**
+   * Wall-clock budget for the hook. Defaults to
+   * {@link DEFAULT_PERMISSION_TIMEOUT_MS}. Timeout → deny.
+   */
+  timeoutMs?: number;
+  /**
+   * When no hook is registered, return this decision.
+   * Default `"allow"` matches headless acceptEdits / workspace-write defaults.
+   */
+  defaultDecision?: ApprovalDecision;
+}
+
 /**
- * Resolve an approval decision, defaulting to `allow` when no hook is
- * provided (matches headless acceptEdits / workspace-write defaults).
+ * Resolve an approval decision with a hard timeout.
+ *
+ * Headless / CI runs MUST never hang waiting for interactive stdin: when a hook
+ * is provided but does not settle within `timeoutMs`, the decision is `deny`.
+ * Prefer {@link onPermissionRequest}; fall back to legacy
+ * {@link onApprovalRequest}.
  */
 export async function resolveApproval(
   request: ApprovalRequest,
-  onApprovalRequest?: (
-    request: ApprovalRequest,
-  ) => ApprovalDecision | Promise<ApprovalDecision>,
+  onApprovalRequestOrOptions?:
+    | ApprovalRequestHandler
+    | ResolveApprovalOptions,
+  maybeTimeoutMs?: number,
 ): Promise<ApprovalDecision> {
-  if (!onApprovalRequest) return "allow";
-  const decision = await onApprovalRequest(request);
-  if (decision === "allow" || decision === "deny" || decision === "allow-session") {
+  // Back-compat: resolveApproval(req, handler) and resolveApproval(req, handler, ms)
+  let options: ResolveApprovalOptions;
+  if (typeof onApprovalRequestOrOptions === "function") {
+    options = {
+      onApprovalRequest: onApprovalRequestOrOptions,
+      ...(maybeTimeoutMs !== undefined ? { timeoutMs: maybeTimeoutMs } : {}),
+    };
+  } else {
+    options = onApprovalRequestOrOptions ?? {};
+  }
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
+  const defaultDecision = options.defaultDecision ?? "allow";
+
+  if (!options.onPermissionRequest && !options.onApprovalRequest) {
+    return defaultDecision;
+  }
+
+  const denyOnTimeout = (): ApprovalDecision => "deny";
+
+  if (options.onPermissionRequest) {
+    const hook = options.onPermissionRequest;
+    const decision = await withTimeout(
+      Promise.resolve().then(() => hook(request)),
+      timeoutMs,
+      () => ({ approved: false, reason: "permission hook timed out" }),
+    );
+    return permissionToApproval(decision);
+  }
+
+  const hook = options.onApprovalRequest!;
+  const decision = await withTimeout(
+    Promise.resolve().then(() => hook(request)),
+    timeoutMs,
+    denyOnTimeout,
+  );
+  if (
+    decision === "allow" ||
+    decision === "deny" ||
+    decision === "allow-session"
+  ) {
     return decision;
   }
   return "deny";

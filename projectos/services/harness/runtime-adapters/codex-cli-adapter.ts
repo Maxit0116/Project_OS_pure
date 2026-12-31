@@ -1,4 +1,4 @@
-import { NdjsonStreamParser } from "./ndjson.js";
+import { buildSanitizedCliEnv } from "./cli-env.js";
 import { normalizeCodexEvent } from "./normalize.js";
 import {
   CODEX_COMMAND,
@@ -19,9 +19,13 @@ import {
   persistCompletedSession,
   resolvePersistedSessionId,
 } from "./session-store.js";
+import { StreamEventParser } from "./stream-event-parser.js";
 import { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
 import {
   CODEX_RUNTIME_ID,
+  DEFAULT_PERMISSION_TIMEOUT_MS,
+  resolveResumeSessionId,
+  resolveWorktreeBinding,
   toRuntimeRunInput,
   type ApprovalRequest,
   type CodingRuntimeRunInput,
@@ -54,6 +58,8 @@ export interface CodexCliAdapterOptions {
   persistSessions?: boolean;
   /** Grace period between SIGTERM and SIGKILL for cancel/timeout. */
   killGraceMs?: number;
+  /** Default permission-hook timeout (safe deny on expiry). */
+  permissionTimeoutMs?: number;
 }
 
 /**
@@ -75,6 +81,7 @@ export class CodexCliAdapter implements RuntimeAdapter {
   private readonly ephemeral: boolean;
   private readonly persistSessions: boolean;
   private readonly killGraceMs: number | undefined;
+  private readonly permissionTimeoutMs: number;
 
   constructor(options: CodexCliAdapterOptions = {}) {
     this.command = options.command ?? CODEX_COMMAND;
@@ -86,6 +93,8 @@ export class CodexCliAdapter implements RuntimeAdapter {
     this.persistSessions =
       options.ephemeral === true ? false : options.persistSessions !== false;
     this.killGraceMs = options.killGraceMs;
+    this.permissionTimeoutMs =
+      options.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
   }
 
   get engineId(): typeof CODEX_RUNTIME_ID {
@@ -93,11 +102,11 @@ export class CodexCliAdapter implements RuntimeAdapter {
   }
 
   buildArgv(
-    input: Pick<RuntimeRunInput, "prompt" | "cwd" | "sessionId">,
+    input: Pick<RuntimeRunInput, "prompt" | "cwd" | "sessionId" | "resumeSessionId">,
   ): string[] {
     const prompt = input.prompt.trim();
     if (!prompt) throw new Error("Codex prompt must be non-empty");
-    const sessionId = input.sessionId?.trim();
+    const sessionId = resolveResumeSessionId(input);
     if (sessionId) {
       // `codex exec resume --json <thread_id> <prompt>`
       return ["exec", "resume", "--json", sessionId, prompt];
@@ -128,11 +137,15 @@ export class CodexCliAdapter implements RuntimeAdapter {
       };
     }
 
-    const workspaceRoot = input.worktree?.cwd ?? input.cwd;
+    const worktree = resolveWorktreeBinding(input);
+    const workspaceRoot = worktree.cwd;
+    const requestedSessionId = resolveResumeSessionId(input);
     const canonicalSessionId = resolvePersistedSessionId({
       workspaceRoot,
       adapter: CODEX_RUNTIME_ID,
-      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      ...(requestedSessionId !== undefined
+        ? { sessionId: requestedSessionId }
+        : {}),
       persistSessions: this.persistSessions,
     });
     const args = this.buildArgv({
@@ -149,8 +162,13 @@ export class CodexCliAdapter implements RuntimeAdapter {
       emit({ type: "session_id", sessionId: canonicalSessionId });
     }
     const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
+    const permissionTimeoutMs =
+      input.permissionTimeoutMs ?? this.permissionTimeoutMs;
 
-    const parser = new NdjsonStreamParser();
+    const parser = new StreamEventParser({
+      label: "Codex",
+      normalize: normalizeCodexEvent,
+    });
     const pendingApprovals: Promise<void>[] = [];
     const sessionAllow = new Set<string>();
 
@@ -165,7 +183,15 @@ export class CodexCliAdapter implements RuntimeAdapter {
       pendingApprovals.push(
         (async () => {
           if (sessionAllow.has(request.toolName)) return;
-          const decision = await resolveApproval(request, input.onApprovalRequest);
+          const decision = await resolveApproval(request, {
+            ...(input.onApprovalRequest
+              ? { onApprovalRequest: input.onApprovalRequest }
+              : {}),
+            ...(input.onPermissionRequest
+              ? { onPermissionRequest: input.onPermissionRequest }
+              : {}),
+            timeoutMs: permissionTimeoutMs,
+          });
           if (decision === "allow-session") {
             sessionAllow.add(request.toolName);
           }
@@ -180,26 +206,24 @@ export class CodexCliAdapter implements RuntimeAdapter {
       );
     };
 
-    const ingestNormalized = (raw: unknown): void => {
-      for (const event of normalizeCodexEvent(raw)) {
-        if (event.type === "session_id" && canonicalSessionId) {
-          continue;
-        }
-        if (event.type === "approval_request") {
-          handleApproval({
-            requestId: event.requestId,
-            toolName: event.toolName,
-            ...(event.input !== undefined ? { input: event.input } : {}),
-            ...(event.reason ? { reason: event.reason } : {}),
-          });
-          continue;
-        }
-        emit(event);
+    const ingestNormalized = (event: RuntimeStreamEvent): void => {
+      if (event.type === "session_id" && canonicalSessionId) {
+        return;
       }
+      if (event.type === "approval_request") {
+        handleApproval({
+          requestId: event.requestId,
+          toolName: event.toolName,
+          ...(event.input !== undefined ? { input: event.input } : {}),
+          ...(event.reason ? { reason: event.reason } : {}),
+        });
+        return;
+      }
+      emit(event);
     };
 
     const ingest = (chunk: string): void => {
-      for (const raw of parser.push(chunk)) ingestNormalized(raw);
+      for (const event of parser.push(chunk)) ingestNormalized(event);
     };
 
     const processResult = await runCliProcess({
@@ -207,8 +231,10 @@ export class CodexCliAdapter implements RuntimeAdapter {
       args,
       cwd: workspaceRoot,
       timeoutMs,
+      env: buildSanitizedCliEnv({
+        ...(input.env ? { overrides: input.env } : {}),
+      }),
       ...(input.signal ? { signal: input.signal } : {}),
-      ...(input.env ? { env: { ...process.env, ...input.env } } : {}),
       ...(this.spawnImpl ? { spawnImpl: this.spawnImpl } : {}),
       ...(this.killGraceMs !== undefined
         ? { killGraceMs: this.killGraceMs }
@@ -216,7 +242,7 @@ export class CodexCliAdapter implements RuntimeAdapter {
       onStdout: ingest,
     });
 
-    for (const raw of parser.flush()) ingestNormalized(raw);
+    for (const event of parser.flush()) ingestNormalized(event);
     await Promise.all(pendingApprovals);
 
     let hangDiagnostics: RuntimeRunResult["hangDiagnostics"];
@@ -253,10 +279,13 @@ export class CodexCliAdapter implements RuntimeAdapter {
 
     // Prefer the last agent_message text as the result summary when present.
     const textParts = events
-      .filter((event): event is Extract<RuntimeStreamEvent, { type: "text_delta" }> =>
-        event.type === "text_delta")
+      .filter(
+        (event): event is Extract<RuntimeStreamEvent, { type: "text_delta" }> =>
+          event.type === "text_delta",
+      )
       .map((event) => event.text);
-    const resultText = textParts.length > 0 ? textParts[textParts.length - 1] : undefined;
+    const resultText =
+      textParts.length > 0 ? textParts[textParts.length - 1] : undefined;
 
     const metaSession =
       canonicalSessionId ??
@@ -305,6 +334,7 @@ export class CodexCliAdapter implements RuntimeAdapter {
       ...input,
       prompt: followUpPrompt,
       sessionId: sid,
+      resumeSessionId: sid,
     });
   }
 

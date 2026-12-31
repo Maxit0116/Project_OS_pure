@@ -1,3 +1,4 @@
+import { buildSanitizedCliEnv } from "./cli-env.js";
 import { NdjsonStreamParser } from "./ndjson.js";
 import { normalizeAcpEvent } from "./normalize.js";
 import {
@@ -19,9 +20,12 @@ import {
   persistCompletedSession,
   resolvePersistedSessionId,
 } from "./session-store.js";
+import { extractFinalResultText } from "./stream-event-parser.js";
 import { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
 import {
   ACP_RUNTIME_ID,
+  DEFAULT_PERMISSION_TIMEOUT_MS,
+  resolveResumeSessionId,
   type ApprovalDecision,
   type ApprovalRequest,
   type CodingRuntimeRunInput,
@@ -51,6 +55,8 @@ export interface AcpJsonRpcAdapterOptions {
   persistSessions?: boolean;
   /** Grace period between SIGTERM and SIGKILL for cancel/timeout. */
   killGraceMs?: number;
+  /** Default permission-hook timeout (safe deny on expiry). */
+  permissionTimeoutMs?: number;
 }
 
 type JsonRpcMessage = {
@@ -95,6 +101,7 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
   private readonly clientVersion: string;
   private readonly persistSessions: boolean;
   private readonly killGraceMs: number | undefined;
+  private readonly permissionTimeoutMs: number;
   private nextId = 1;
 
   constructor(options: AcpJsonRpcAdapterOptions = {}) {
@@ -107,6 +114,8 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     this.clientVersion = options.clientVersion ?? "0.0.0";
     this.persistSessions = options.persistSessions !== false;
     this.killGraceMs = options.killGraceMs;
+    this.permissionTimeoutMs =
+      options.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
   }
 
   async probe(): Promise<RuntimeProbeResult> {
@@ -129,6 +138,7 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       ...input,
       prompt: followUpPrompt,
       sessionId: sid,
+      resumeSessionId: sid,
     });
   }
 
@@ -160,17 +170,37 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     >();
     let writeStdin: ((chunk: string) => void) | undefined;
     let closeStdin: (() => void) | undefined;
-    const workspaceRoot = input.worktree.cwd;
+    const workspaceRoot =
+      input.worktree.cwd?.trim() ||
+      input.worktree.worktreePath?.trim() ||
+      "";
+    if (!workspaceRoot) {
+      throw new Error("ACP run requires worktree.cwd (or worktreePath)");
+    }
+    const requestedSessionId = resolveResumeSessionId(input);
     let sessionId = resolvePersistedSessionId({
       workspaceRoot,
       adapter: ACP_RUNTIME_ID,
-      ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+      ...(requestedSessionId !== undefined
+        ? { sessionId: requestedSessionId }
+        : {}),
       persistSessions: this.persistSessions,
     });
     let sawPromptResult = false;
     const sessionAllow = new Set<string>();
+    const pendingPermissions: Promise<void>[] = [];
     const parser = new NdjsonStreamParser();
     const timeoutMs = input.timeoutMs ?? this.defaultTimeoutMs;
+    const permissionTimeoutMs =
+      input.permissionTimeoutMs ?? this.permissionTimeoutMs;
+    const emitParseWarning = (line: string, error: string): void => {
+      const preview = line.length > 160 ? `${line.slice(0, 160)}…` : line;
+      emit({
+        type: "error",
+        message: `ACP: skipped malformed JSON-RPC line (${error}): ${preview}`,
+        fatal: false,
+      });
+    };
 
     const send = (
       method: string,
@@ -243,7 +273,15 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       if (sessionAllow.has(request.toolName)) {
         decision = "allow-session";
       } else {
-        decision = await resolveApproval(request, input.onApprovalRequest);
+        decision = await resolveApproval(request, {
+          ...(input.onApprovalRequest
+            ? { onApprovalRequest: input.onApprovalRequest }
+            : {}),
+          ...(input.onPermissionRequest
+            ? { onPermissionRequest: input.onPermissionRequest }
+            : {}),
+          timeoutMs: permissionTimeoutMs,
+        });
         if (decision === "allow-session") {
           sessionAllow.add(request.toolName);
         }
@@ -306,7 +344,9 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
         method === "session/request_permission" ||
         method === "request_permission"
       ) {
-        void handlePermissionRequest(message.id ?? null, message.params);
+        pendingPermissions.push(
+          handlePermissionRequest(message.id ?? null, message.params),
+        );
         return;
       }
 
@@ -317,7 +357,11 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     };
 
     const ingest = (chunk: string): void => {
-      for (const raw of parser.push(chunk)) onMessage(raw);
+      for (const raw of parser.push(chunk, (issue) =>
+        emitParseWarning(issue.line, issue.error),
+      )) {
+        onMessage(raw);
+      }
     };
 
     let handshakeError: string | undefined;
@@ -327,8 +371,10 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       cwd: workspaceRoot,
       timeoutMs,
       pipeStdin: true,
+      env: buildSanitizedCliEnv({
+        ...(input.env ? { overrides: input.env } : {}),
+      }),
       ...(input.signal ? { signal: input.signal } : {}),
-      ...(input.env ? { env: { ...process.env, ...input.env } } : {}),
       ...(this.spawnImpl ? { spawnImpl: this.spawnImpl } : {}),
       ...(this.killGraceMs !== undefined
         ? { killGraceMs: this.killGraceMs }
@@ -401,6 +447,9 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
               ],
             });
             sawPromptResult = true;
+            // Settle mid-prompt permission hooks before closing stdin so deny
+            // / allow responses are written and fatal errors are recorded.
+            await Promise.all(pendingPermissions);
             const stopReason = asString(asRecord(promptResult)?.stopReason);
             if (stopReason && stopReason !== "end_turn" && stopReason !== "stop") {
               // Non-fatal notice; still emit done below.
@@ -420,7 +469,14 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       },
     });
 
-    for (const raw of parser.flush()) onMessage(raw);
+    for (const raw of parser.flush((issue) =>
+      emitParseWarning(issue.line, issue.error),
+    )) {
+      onMessage(raw);
+    }
+
+    // Catch any late permission notifications that arrived after prompt.
+    await Promise.all(pendingPermissions);
 
     // Reject any dangling JSON-RPC waiters so we never hang.
     for (const [id, waiter] of pending) {
@@ -461,12 +517,7 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       emit({ type: "error", message: handshakeError, fatal: true });
     }
 
-    const textParts = events
-      .filter((e): e is Extract<RuntimeStreamEvent, { type: "text_delta" }> =>
-        e.type === "text_delta")
-      .map((e) => e.text);
-    const resultText =
-      textParts.length > 0 ? textParts.join("") : undefined;
+    const resultText = extractFinalResultText(events);
 
     ensureDoneEvent(events, emit, {
       exitCode: processResult.exitCode,
@@ -487,8 +538,13 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
         : {}),
       ...(hangDiagnostics ? { hangDiagnostics } : {}),
     });
+    // Never override a fatal stream error (e.g. permission deny).
+    const hasFatalError = result.events.some(
+      (event) => event.type === "error" && event.fatal,
+    );
     const finalized =
       result.ok === false &&
+      !hasFatalError &&
       sawPromptResult &&
       !handshakeError &&
       !processResult.cancelled &&
@@ -532,10 +588,14 @@ export function acpAsLegacyRuntimeFacade(adapter: AcpJsonRpcAdapter): {
     timeoutMs?: number;
     env?: NodeJS.ProcessEnv;
     sessionId?: string;
+    resumeSessionId?: string;
+    worktreePath?: string;
     onEvent?: (event: RuntimeStreamEvent) => void;
     onApprovalRequest?: (
       request: ApprovalRequest,
     ) => ApprovalDecision | Promise<ApprovalDecision>;
+    onPermissionRequest?: CodingRuntimeRunInput["onPermissionRequest"];
+    permissionTimeoutMs?: number;
   }) => Promise<RuntimeRunResult>;
   resumeSession: (
     sessionId: string,
@@ -545,10 +605,13 @@ export function acpAsLegacyRuntimeFacade(adapter: AcpJsonRpcAdapter): {
       signal?: AbortSignal;
       timeoutMs?: number;
       env?: NodeJS.ProcessEnv;
+      worktreePath?: string;
       onEvent?: (event: RuntimeStreamEvent) => void;
       onApprovalRequest?: (
         request: ApprovalRequest,
       ) => ApprovalDecision | Promise<ApprovalDecision>;
+      onPermissionRequest?: CodingRuntimeRunInput["onPermissionRequest"];
+      permissionTimeoutMs?: number;
     },
   ) => Promise<RuntimeRunResult>;
 } {
@@ -561,25 +624,50 @@ export function acpAsLegacyRuntimeFacade(adapter: AcpJsonRpcAdapter): {
     run: (input) =>
       adapter.run({
         prompt: input.prompt,
-        worktree: { cwd: input.cwd },
+        worktree: {
+          cwd: input.worktreePath?.trim() || input.cwd,
+          ...(input.worktreePath
+            ? { worktreePath: input.worktreePath, isolated: true }
+            : {}),
+        },
         ...(input.signal ? { signal: input.signal } : {}),
         ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
         ...(input.env ? { env: input.env } : {}),
         ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        ...(input.resumeSessionId
+          ? { resumeSessionId: input.resumeSessionId }
+          : {}),
         ...(input.onEvent ? { onEvent: input.onEvent } : {}),
         ...(input.onApprovalRequest
           ? { onApprovalRequest: input.onApprovalRequest }
           : {}),
+        ...(input.onPermissionRequest
+          ? { onPermissionRequest: input.onPermissionRequest }
+          : {}),
+        ...(input.permissionTimeoutMs !== undefined
+          ? { permissionTimeoutMs: input.permissionTimeoutMs }
+          : {}),
       }),
     resumeSession: (sessionId, followUpPrompt, input) =>
       adapter.resumeSession(sessionId, followUpPrompt, {
-        worktree: { cwd: input.cwd },
+        worktree: {
+          cwd: input.worktreePath?.trim() || input.cwd,
+          ...(input.worktreePath
+            ? { worktreePath: input.worktreePath, isolated: true }
+            : {}),
+        },
         ...(input.signal ? { signal: input.signal } : {}),
         ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
         ...(input.env ? { env: input.env } : {}),
         ...(input.onEvent ? { onEvent: input.onEvent } : {}),
         ...(input.onApprovalRequest
           ? { onApprovalRequest: input.onApprovalRequest }
+          : {}),
+        ...(input.onPermissionRequest
+          ? { onPermissionRequest: input.onPermissionRequest }
+          : {}),
+        ...(input.permissionTimeoutMs !== undefined
+          ? { permissionTimeoutMs: input.permissionTimeoutMs }
           : {}),
       }),
   };
