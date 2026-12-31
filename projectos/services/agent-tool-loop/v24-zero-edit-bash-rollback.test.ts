@@ -327,6 +327,136 @@ describe("V24 / V25 zero-edit exit-0 bash spin guard", () => {
   });
 });
 
+describe("V27.1 official-test-only lastVerificationPassed", () => {
+  it("does NOT latch green for node /tmp/debug.mjs exiting 0", () => {
+    const breaker = createDeadEndCircuitBreaker();
+    breaker.observeEditResult({
+      toolName: "edit_file",
+      arguments: { path: "a.ts", old_string: "a", new_string: "b" },
+      ok: true,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+
+    breaker.observeBashResult({
+      toolName: "bash",
+      arguments: { command: "node /tmp/debug.mjs" },
+      ok: true,
+      content: "ok\n",
+      turn: 1,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+
+    // Inline eval / tsx scratch scripts also must not latch green.
+    breaker.observeBashResult({
+      toolName: "bash",
+      arguments: { command: "node -e \"console.log('probe')\"" },
+      ok: true,
+      content: "probe\n",
+      turn: 2,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+
+    breaker.observeBashResult({
+      toolName: "bash",
+      arguments: { command: "tsx /tmp/scratch.ts" },
+      ok: true,
+      content: "ok\n",
+      turn: 3,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+
+    breaker.observeBashResult({
+      toolName: "bash",
+      arguments: { command: "cat src/a.ts" },
+      ok: true,
+      content: "export {}\n",
+      turn: 4,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+  });
+
+  it("never hard-blocks node --test test.ts when lastVerificationPassed is false", () => {
+    const breaker = createDeadEndCircuitBreaker({
+      zeroEditExit0SoftThreshold: 3,
+      zeroEditExit0HardThreshold: 5,
+    });
+    breaker.observeEditResult({
+      toolName: "edit_file",
+      arguments: { path: "a.ts", old_string: "a", new_string: "b" },
+      ok: true,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+
+    // Build zero-edit exit-0 streak with probe commands.
+    for (let i = 0; i < 4; i += 1) {
+      breaker.observeBashResult({
+        toolName: "bash",
+        arguments: { command: `node -e "console.log(${i})"` },
+        ok: true,
+        content: `out ${i}`,
+        turn: i + 1,
+      });
+    }
+    expect(breaker.getZeroEditExit0BashStreak()).toBe(4);
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+
+    // Probe bash would be hard-blocked…
+    const probeBlocked = breaker.maybeBlockBash({
+      toolName: "bash",
+      arguments: { command: "ls -la" },
+    });
+    expect(probeBlocked).not.toBeNull();
+    expect(probeBlocked!.reason).toBe("zero_edit_exit0_spin");
+    expect(probeBlocked!.content).not.toMatch(
+      /Verification already passed/i,
+    );
+
+    // …but the official repo test must NEVER be hard-blocked while red.
+    const official = breaker.maybeBlockBash({
+      toolName: "bash",
+      arguments: { command: "node --test test.ts" },
+    });
+    expect(official).toBeNull();
+  });
+
+  it("DOES latch green for official node --test test.ts exiting 0", () => {
+    const breaker = createDeadEndCircuitBreaker();
+    breaker.observeEditResult({
+      toolName: "edit_file",
+      arguments: { path: "a.ts", old_string: "a", new_string: "b" },
+      ok: true,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+
+    breaker.observeBashResult({
+      toolName: "bash",
+      arguments: { command: "node --test test.ts" },
+      ok: true,
+      content: "# pass 4\n",
+      turn: 1,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(true);
+
+    // After green, official tests may still be blocked by zero-edit guard
+    // (conclude path) — that is intentional post-green behavior.
+    for (let i = 0; i < 4; i += 1) {
+      breaker.observeBashResult({
+        toolName: "bash",
+        arguments: { command: `echo probe-${i}` },
+        ok: true,
+        content: "ok",
+        turn: i + 2,
+      });
+    }
+    const blocked = breaker.maybeBlockBash({
+      toolName: "bash",
+      arguments: { command: "node --test test.ts" },
+    });
+    expect(blocked).not.toBeNull();
+    expect(blocked!.content).toMatch(/Verification already passed/i);
+  });
+});
+
 describe("V24 git-native dead-end rollback checkpoint", () => {
   it("clean runs perform 0 rollbacks", () => {
     const root = tempWorkspace();

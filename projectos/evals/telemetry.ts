@@ -112,6 +112,8 @@ export function telemetryFromToolLoopResult(
   const deadEndRollbacks = result.deadEndRollbacks ?? 0;
   const rollbackBackend = result.rollbackBackend;
   const behavioralNudges = result.behavioralNudges ?? 0;
+  const compactedToolOutputs = result.compactedToolOutputs ?? 0;
+  const compactedCharsSaved = result.compactedCharsSaved ?? 0;
   const specVerifier = result.specVerifier;
   const hasExplore =
     exploreCalls > 0 ||
@@ -130,6 +132,11 @@ export function telemetryFromToolLoopResult(
     rollbackBackend !== undefined;
   const hasBehavioralNudges =
     result.behavioralNudges !== undefined || behavioralNudges > 0;
+  const hasCompaction =
+    result.compactedToolOutputs !== undefined ||
+    result.compactedCharsSaved !== undefined ||
+    compactedToolOutputs > 0 ||
+    compactedCharsSaved > 0;
   const hasSpecVerifier =
     specVerifier !== undefined &&
     (specVerifier.checks > 0 ||
@@ -162,6 +169,9 @@ export function telemetryFromToolLoopResult(
         }
       : {}),
     ...(hasBehavioralNudges ? { behavioralNudges } : {}),
+    ...(hasCompaction
+      ? { compactedToolOutputs, compactedCharsSaved }
+      : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
   };
 }
@@ -187,6 +197,10 @@ export function mergeRunTelemetry(
   const rollbackBackend = b.rollbackBackend ?? a.rollbackBackend;
   const behavioralNudges =
     (a.behavioralNudges ?? 0) + (b.behavioralNudges ?? 0);
+  const compactedToolOutputs =
+    (a.compactedToolOutputs ?? 0) + (b.compactedToolOutputs ?? 0);
+  const compactedCharsSaved =
+    (a.compactedCharsSaved ?? 0) + (b.compactedCharsSaved ?? 0);
   const specVerifier =
     a.specVerifier || b.specVerifier
       ? {
@@ -276,6 +290,12 @@ export function mergeRunTelemetry(
       : {}),
     ...(a.behavioralNudges !== undefined || b.behavioralNudges !== undefined
       ? { behavioralNudges }
+      : {}),
+    ...(a.compactedToolOutputs !== undefined ||
+    b.compactedToolOutputs !== undefined ||
+    a.compactedCharsSaved !== undefined ||
+    b.compactedCharsSaved !== undefined
+      ? { compactedToolOutputs, compactedCharsSaved }
       : {}),
     ...(specVerifier ? { specVerifier } : {}),
     ...(tierUsage ? { tierUsage } : {}),

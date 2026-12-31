@@ -264,4 +264,62 @@ describe("trajectory-persist (V15/V17 --save-trajectories)", () => {
     const md = renderMarkdownReport(report);
     expect(md).toContain("rollbackBackend=git");
   });
+
+  it("V27.1: persists compactedToolOutputs & compactedCharsSaved cleanly", () => {
+    const tel = telemetryFromToolLoopResult({
+      usage: { inputTokens: 20, outputTokens: 4, toolCalls: 2 },
+      compactedToolOutputs: 6,
+      compactedCharsSaved: 12_500,
+    } as AgentToolLoopResult);
+    expect(tel.compactedToolOutputs).toBe(6);
+    expect(tel.compactedCharsSaved).toBe(12_500);
+
+    const dir = tempDir("traj-persist-v27-1-");
+    const task = taskReport({
+      passed: true,
+      failureTaxonomy: null,
+      reasons: [],
+      telemetry: tel,
+    });
+    const record = evalTaskToCodingTrajectory({
+      report: reportOf([task]),
+      task,
+      suite: "tier3-engineering",
+      model: "deepseek-chat",
+      index: 0,
+    });
+    expect(record.compactedToolOutputs).toBe(6);
+    expect(record.compactedCharsSaved).toBe(12_500);
+    expect(record.verifierSummary).toContain("compactedToolOutputs=6");
+    expect(record.verifierSummary).toContain("compactedCharsSaved=12500");
+
+    const saved = saveEvalReportTrajectories({
+      dir,
+      report: reportOf([task]),
+      suite: "tier3-engineering",
+      model: "deepseek-chat",
+    });
+    expect(saved.saved).toBe(1);
+    const jsonl = readFileSync(join(dir, "trajectories.jsonl"), "utf8");
+    expect(jsonl).toContain('"compactedToolOutputs":6');
+    expect(jsonl).toContain('"compactedCharsSaved":12500');
+
+    const report = buildReport({
+      runnerId: "deepseek",
+      tasks: [
+        {
+          id: task.taskId,
+          name: task.name,
+          prompt: task.prompt,
+          category: task.category,
+        } as never,
+      ],
+      grades: [task],
+    });
+    expect(report.telemetryTotals?.compactedToolOutputs).toBe(6);
+    expect(report.telemetryTotals?.compactedCharsSaved).toBe(12_500);
+    const md = renderMarkdownReport(report);
+    expect(md).toContain("compactedToolOutputs=6");
+    expect(md).toContain("compactedCharsSaved=12500");
+  });
 });

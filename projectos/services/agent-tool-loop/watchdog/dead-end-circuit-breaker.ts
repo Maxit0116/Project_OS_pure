@@ -14,13 +14,17 @@
  *    signals (`ECONNREFUSED`, `ok: false`, …) regardless of exit code.
  *    First trigger → trailing user pivot; second consecutive trigger
  *    (≥ hard-block threshold) → hard-block the duplicate bash call.
- * 4. V24 / V25: Post-edit zero-edit exit-0 bash spin — after any source edit,
- *    count ALL consecutive exit-0 bash commands (command string ignored).
- *    Soft nudge at streak 3; hard-block further zero-edit bash at streak ≥5.
- *    Resets on any source edit or non-zero bash exit.
+ * 4. V24 / V25 / V27.1: Post-edit zero-edit exit-0 bash spin — after any
+ *    source edit, count ALL consecutive exit-0 bash commands (command string
+ *    ignored). Soft nudge at streak 3; hard-block further zero-edit bash at
+ *    streak ≥5. Resets on any source edit or non-zero bash exit.
  *    V25: "conclude immediately" ONLY when `lastVerificationPassed === true`.
  *    When verification is still failing / unverified, emit pivot/redesign
  *    (never "conclude") so dead-end rollback can rescue stuck runs.
+ *    V27.1: `lastVerificationPassed` latches ONLY from DiffVerifier with
+ *    `testsSkipped === false` or an official repo test runner (never
+ *    `/tmp` / `-e` scratch probes). Official tests are never hard-blocked
+ *    by the zero-edit breaker while verification is still red.
  */
 
 import { createHash } from "node:crypto";
@@ -375,15 +379,40 @@ function buildZeroEditExit0BlockContent(
   ].join("\n\n");
 }
 
-/** True when a bash command looks like an official test / typecheck run. */
+/**
+ * V27.1: True only for an official repo test runner command.
+ *
+ * Allowed: `vitest`, `jest`, `pytest`, `go test`, `cargo test`,
+ * `npm`/`pnpm`/`yarn`/`bun` `test`, and `node --test`.
+ *
+ * Explicitly rejects `/tmp/` scratch targets, `node`/`tsx` `-e`/`--eval`
+ * inline scripts, and generic probe commands (`cat`/`ls`/`grep`/…).
+ * Typecheck-only commands (`tsc`, `node --check`) do NOT latch green.
+ */
 export function looksLikeVerificationCommand(command: string): boolean {
   const c = command.toLowerCase();
+  // Scratch /tmp targets and inline eval never count as official verification.
+  if (
+    /(?:^|[\s"'`=])\/tmp\//.test(c) ||
+    /(?:^|[\s])(?:-e|--eval)\b/.test(c) ||
+    /\b(?:node|tsx|npx|bunx)\s+[^\n]*\/tmp\//.test(c)
+  ) {
+    return false;
+  }
+  // Generic filesystem / probe commands never latch green.
+  if (
+    /^\s*(?:cat|ls|grep|rg|find|echo|pwd|which|type|head|tail|wc)\b/.test(c)
+  ) {
+    return false;
+  }
   return (
-    /\b(npm|pnpm|yarn)\s+(test|run\s+test)\b/.test(c) ||
+    /\b(?:npm|pnpm|yarn|bun)\s+(?:test|run\s+test)\b/.test(c) ||
     (/\bnode\b/.test(c) && /--test\b/.test(c)) ||
-    /\b(vitest|jest|pytest|mocha|tap)\b/.test(c) ||
-    /\btsc\b/.test(c) ||
-    /\bnode\s+--check\b/.test(c)
+    /\b(?:npx\s+|bunx\s+)?vitest\b/.test(c) ||
+    /\b(?:npx\s+|bunx\s+)?jest\b/.test(c) ||
+    /\bpytest\b/.test(c) ||
+    /\bgo\s+test\b/.test(c) ||
+    /\bcargo\s+test\b/.test(c)
   );
 }
 
@@ -527,9 +556,17 @@ export class DeadEndCircuitBreaker {
   }): DeadEndBashBlock | null {
     if (!isBashTool(input.toolName)) return null;
 
+    const command = extractBashCommand(input.arguments);
+    // V27.1: never hard-block an official repo test under the zero-edit
+    // exit-0 breaker while verification is still FAILING / unverified —
+    // the canary false-green path was blocking `node --test test.ts`.
+    const allowOfficialTestThrough =
+      looksLikeVerificationCommand(command) && !this.lastVerificationPassed;
+
     // V24: zero-edit exit-0 spin — block once streak already hit hard threshold
     // (or the next call would push past it after a soft nudge).
     if (
+      !allowOfficialTestThrough &&
       this.hasSourceEditObserved &&
       this.zeroEditExit0BashStreak >= this.zeroEditExit0HardThreshold
     ) {
@@ -546,6 +583,7 @@ export class DeadEndCircuitBreaker {
       };
     }
     if (
+      !allowOfficialTestThrough &&
       this.hasSourceEditObserved &&
       this.zeroEditSoftNudgeFired &&
       this.zeroEditExit0BashStreak + 1 >= this.zeroEditExit0HardThreshold

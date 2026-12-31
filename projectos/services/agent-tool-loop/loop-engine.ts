@@ -132,6 +132,7 @@ import {
 } from "./zero-diff-finish-gate.js";
 import {
   createDeadEndCircuitBreaker,
+  looksLikeVerificationCommand,
   type DeadEndCircuitBreaker,
 } from "./watchdog/dead-end-circuit-breaker.js";
 import {
@@ -1408,21 +1409,38 @@ export class AgentToolLoopEngine {
                 }
               }
               if (result.verification?.ok === true) {
-                // Official workspace tests / diagnostics that passed count as
-                // a verification pass (DiffVerifier may still flag
-                // behavioralIncomplete separately for syntax-only JS gates).
-                lastVerificationPassTurn = turn;
-                deadEndRollback?.refreshGreenCheckpoint(options.workspaceRoot);
-                deadEndRollback?.observeVerificationOrBash({ ok: true });
-                // V25: latch green so zero-edit bash guard may conclude.
-                deadEndBreaker?.observeVerificationPassed();
+                // V27.1: generic bash `verification.ok` (every exit-0 shell
+                // attaches one) must NOT latch lastVerificationPassed —
+                // that false-greened `/tmp` debug scripts and then hard-blocked
+                // the real `node --test` run. Only official repo test runners
+                // (and DiffVerifier with testsSkipped===false) latch green.
+                const verifyCmd =
+                  typeof call?.arguments?.command === "string"
+                    ? call.arguments.command
+                    : "";
+                if (looksLikeVerificationCommand(verifyCmd)) {
+                  lastVerificationPassTurn = turn;
+                  deadEndRollback?.refreshGreenCheckpoint(
+                    options.workspaceRoot,
+                  );
+                  deadEndRollback?.observeVerificationOrBash({ ok: true });
+                  deadEndBreaker?.observeVerificationPassed();
+                }
               } else if (result.verification && result.verification.ok === false) {
+                const verifyCmd =
+                  typeof call?.arguments?.command === "string"
+                    ? call.arguments.command
+                    : "";
                 deadEndRollback?.observeVerificationOrBash({
                   ok: false,
                   content: result.verification.summary,
                 });
-                // V25: clear green — never tell the model to conclude.
-                deadEndBreaker?.observeVerificationFailed();
+                // V27.1: clear green only for official test failures (or leave
+                // soft-fail clearing to observeBashResult). Avoid wiping a
+                // real green latch when an incidental `false`/`cat` fails.
+                if (looksLikeVerificationCommand(verifyCmd)) {
+                  deadEndBreaker?.observeVerificationFailed();
+                }
               }
 
               if (deadEndBreaker && call) {
@@ -1476,18 +1494,14 @@ export class AgentToolLoopEngine {
                       content: result.content,
                       turn,
                     });
-                    // V24: edit→fail cycles only for test/verify-like bash
-                    // (ignore incidental `ls` / `cat` that would clear the
-                    // pending-edit flag without a real verification signal).
+                    // V24/V27.1: edit→fail cycles only for official repo test
+                    // runners (ignore incidental `ls` / `cat` / `/tmp` probes).
                     const bashCmd =
                       typeof call.arguments?.command === "string"
                         ? call.arguments.command
                         : "";
                     const testOrVerifyLike =
-                      /\b(npm|pnpm|yarn)\s+(test|run\s+test)\b/i.test(bashCmd) ||
-                      (/\bnode\b/i.test(bashCmd) && /--test\b/i.test(bashCmd)) ||
-                      /\b(vitest|jest|pytest|mocha|tap)\b/i.test(bashCmd) ||
-                      /\btsc\b/i.test(bashCmd);
+                      looksLikeVerificationCommand(bashCmd);
                     if (testOrVerifyLike) {
                       const verifyOk = result.ok && !result.isError;
                       deadEndRollback?.observeVerificationOrBash({
@@ -1902,6 +1916,12 @@ export class AgentToolLoopEngine {
 
             if (!report.passed) {
               // V23: DiffVerifier failure → escalate repair turn(s) to flagship.
+              // V27.1: clear green — DiffVerifier red must never conclude.
+              deadEndBreaker?.observeVerificationFailed();
+              deadEndRollback?.observeVerificationOrBash({
+                ok: false,
+                content: formatVerificationReportSummary(report),
+              });
               errorsOrRetries += 1;
               syncRouteSignals(routeSignals, {
                 diffVerifierFailures: (routeSignals?.diffVerifierFailures ?? 0) + 1,
@@ -2004,6 +2024,14 @@ export class AgentToolLoopEngine {
               lastVerifierBehavioralIncomplete = behavioralIncomplete;
               if (!behavioralIncomplete) {
                 lastVerificationPassTurn = turn;
+              }
+              // V27.1: DiffVerifier green latch only when real tests ran
+              // (`testsSkipped === false`). Syntax-only / skipped-test passes
+              // must not set lastVerificationPassed.
+              if (report.passed && report.testsSkipped !== true) {
+                deadEndBreaker?.observeVerificationPassed();
+                deadEndRollback?.refreshGreenCheckpoint(options.workspaceRoot);
+                deadEndRollback?.observeVerificationOrBash({ ok: true });
               }
               trajectory.emit({
                 kind: "post_edit_verifier",
@@ -2468,6 +2496,10 @@ export class AgentToolLoopEngine {
             report,
           });
           if (report.passed) {
+            // V27.1: final DiffVerifier gate latches green only when tests ran.
+            if (report.testsSkipped !== true) {
+              deadEndBreaker?.observeVerificationPassed();
+            }
             trajectory.emit({
               kind: "post_edit_verifier",
               phase: "approved",
@@ -2478,6 +2510,8 @@ export class AgentToolLoopEngine {
               passed: true,
               summary: formatVerificationReportSummary(report),
             });
+          } else {
+            deadEndBreaker?.observeVerificationFailed();
           }
         } catch {
           // Final gate must never mask the primary stop reason.
