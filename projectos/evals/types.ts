@@ -127,6 +127,16 @@ export interface EvalToolCallTrace {
    * Stable JSON-serializable object; omitted when the runner cannot recover args.
    */
   args?: Record<string, unknown>;
+  /**
+   * Path C V17: wall-clock duration of the tool execution in milliseconds.
+   * Propagated into TrajectoryStore `durationMs` (was hard-coded 0 in V16).
+   */
+  durationMs?: number;
+  /**
+   * Path C V17: redacted, bounded preview of tool stdout/result content for
+   * TrajectoryStore `outputPreview` (was mostly empty in V16).
+   */
+  outputPreview?: string;
 }
 
 /**

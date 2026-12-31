@@ -140,6 +140,8 @@ function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
         typeof call.data?.path === "string"
           ? call.data.path
           : undefined;
+      const durationMs = Math.max(0, Number(call.durationMs) || 0);
+      const outputPreview = String(call.content ?? "").slice(0, 800);
       out.push({
         name: call.toolName,
         ok: call.ok && call.isError !== true,
@@ -147,6 +149,8 @@ function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
           ? { error: call.content.slice(0, 400) }
           : {}),
         ...(pathArg ? { path: pathArg } : {}),
+        durationMs,
+        ...(outputPreview ? { outputPreview } : {}),
       });
       // Outcome-first compatibility: any file-mutation tool satisfies write_file
       // (covers golden edit_file/write_file plus legacy edit_patch / apply_patch).
@@ -162,6 +166,8 @@ function mapToolCalls(result: AgentToolLoopResult): EvalToolCallTrace[] {
             name: "write_file",
             ok: true,
             ...(pathArg ? { path: pathArg } : {}),
+            durationMs,
+            ...(outputPreview ? { outputPreview } : {}),
           });
         }
       }

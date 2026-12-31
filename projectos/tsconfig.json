@@ -26,6 +26,9 @@
     "node_modules",
     "desktop/release",
     "workbench",
-    "validation/node-compat.d.ts"
+    "validation/node-compat.d.ts",
+    "evals/tasks/fixtures",
+    "evals/tasks/expected",
+    "evals/suites/**/verify-cli.ts"
   ]
 }

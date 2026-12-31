@@ -1,17 +1,17 @@
-import type { Job } from "./types.ts";
-
-type Entry = { key: string; job: Job };
-
-const q: Entry[] = [];
-
-export function enqueue(key: string, job: Job): void {
-  q.push({ key, job });
+export interface QueueItem<T> {
+  priority: number;
+  fn: (signal: AbortSignal) => Promise<T>;
+  resolve: (v: T) => void;
+  reject: (e: unknown) => void;
+  signal?: AbortSignal;
+  key?: string;
 }
 
-export function dequeue(): Entry | undefined {
-  return q.shift();
-}
-
-export function queueSize(): number {
-  return q.length;
+export function createPriorityQueue<T>() {
+  const items: QueueItem<T>[] = [];
+  return {
+    enqueue(item: QueueItem<T>): void { items.push(item); },
+    dequeue(): QueueItem<T> | undefined { return items.shift(); },
+    pendingCount(): number { return items.length; },
+  };
 }

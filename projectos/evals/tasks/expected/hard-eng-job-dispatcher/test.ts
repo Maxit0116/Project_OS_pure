@@ -1,141 +1,77 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createDispatcher, DrainingError } from "./src/index.ts";
+import { createDispatcher } from "./src/index.ts";
 
-function sleep(ms: number) {
+function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-describe("job dispatcher", () => {
-  it("runs higher priority first", async () => {
-    const order: string[] = [];
-    const d = createDispatcher({
-      maxTokens: 10,
-      refillPerMs: 1,
-      idempotencyTtlMs: 5_000,
-    });
-    await Promise.all([
-      d.submit("a", {
-        id: "a",
-        priority: 1,
-        run: async () => {
-          order.push("a");
-        },
-      }),
-      d.submit("b", {
-        id: "b",
-        priority: 10,
-        run: async () => {
-          order.push("b");
-        },
-      }),
-    ]);
-    assert.deepEqual(order, ["b", "a"]);
-  });
-
-  it("respects token bucket rate", async () => {
-    const d = createDispatcher({
-      maxTokens: 1,
-      refillPerMs: 0.05,
-      idempotencyTtlMs: 1_000,
-    });
-    const started: number[] = [];
-    const t0 = Date.now();
-    const mk = (id: string) =>
-      d.submit(id, {
-        id,
-        priority: 0,
-        run: async () => {
-          started.push(Date.now() - t0);
-          await sleep(5);
-        },
-      });
-    await Promise.all([mk("1"), mk("2")]);
-    assert.ok(started[1]! - started[0]! >= 15);
-  });
-
-  it("coalesces idempotent keys", async () => {
-    let runs = 0;
-    const d = createDispatcher({
-      maxTokens: 5,
-      refillPerMs: 1,
-      idempotencyTtlMs: 10_000,
-    });
-    const job = {
-      id: "j",
-      priority: 0,
-      run: async () => {
-        runs += 1;
-        await sleep(20);
-      },
-    };
-    await Promise.all([d.submit("same", job), d.submit("same", job)]);
-    assert.equal(runs, 1);
-  });
-
-  it("stops dequeuing when AbortSignal fires", async () => {
-    const ac = new AbortController();
-    const d = createDispatcher({
-      maxTokens: 10,
-      refillPerMs: 1,
-      idempotencyTtlMs: 1_000,
-      signal: ac.signal,
-    });
-    let ran = false;
-    const first = d.submit("x", {
-      id: "x",
-      priority: 0,
-      run: async () => {
-        await sleep(30);
-        ran = true;
-      },
-    });
-    ac.abort();
+describe("job dispatcher SPEC", () => {
+  it("runs higher priority before lower when both are queued", async () => {
+    const order: number[] = [];
+    const d = createDispatcher({ concurrency: 1, rate: 100, perMs: 1, ttlMs: 50 });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const blocker = d.submit(async () => { await gate; });
     await sleep(5);
-    let rejected = false;
-    try {
-      await d.submit("y", {
-        id: "y",
-        priority: 0,
-        run: async () => {},
-      });
-    } catch (e) {
-      rejected = e instanceof DOMException && e.name === "AbortError";
-    }
-    await first;
-    assert.equal(ran, true);
-    assert.equal(rejected, true);
+    const low = d.submit(async () => { order.push(1); return 1; }, { priority: 1 });
+    const high = d.submit(async () => { order.push(10); return 10; }, { priority: 10 });
+    release();
+    await Promise.all([blocker, low, high]);
+    assert.deepEqual(order, [10, 1]);
+    await d.drain();
   });
 
-  it("drain rejects new work and waits for in-flight", async () => {
-    const d = createDispatcher({
-      maxTokens: 10,
-      refillPerMs: 1,
-      idempotencyTtlMs: 1_000,
-    });
-    let done = false;
-    const inflight = d.submit("z", {
-      id: "z",
-      priority: 0,
-      run: async () => {
-        await sleep(40);
-        done = true;
-      },
-    });
-    const draining = d.drain();
-    let threw = false;
-    try {
-      await d.submit("nope", {
-        id: "nope",
-        priority: 0,
-        run: async () => {},
-      });
-    } catch (e) {
-      threw = e instanceof DrainingError;
-    }
+  it("rate-limits starts", async () => {
+    const started: number[] = [];
+    const d = createDispatcher({ concurrency: 4, rate: 2, perMs: 80, ttlMs: 50 });
+    const jobs = [0, 1, 2, 3].map((i) =>
+      d.submit(async () => { started.push(Date.now()); await sleep(10); return i; }),
+    );
+    await Promise.all(jobs);
+    assert.equal(started.length, 4);
+    const span = started[2]! - started[0]!;
+    assert.ok(span >= 60, `expected rate gap, got ${span}ms`);
+    await d.drain();
+  });
+
+  it("cancels via AbortSignal", async () => {
+    const d = createDispatcher({ concurrency: 1, rate: 10, perMs: 1, ttlMs: 50 });
+    const ac = new AbortController();
+    const p = d.submit(async () => {
+      await sleep(300);
+      return 1;
+    }, { signal: ac.signal });
+    await sleep(20);
+    ac.abort();
+    await assert.rejects(p, /abort/i);
+    await d.drain();
+  });
+
+  it("coalesces idempotency keys and skips caching errors", async () => {
+    let runs = 0;
+    const d = createDispatcher({ concurrency: 2, rate: 50, perMs: 1, ttlMs: 200 });
+    const a = d.submit(async () => { runs += 1; await sleep(40); return "ok"; }, { key: "k1" });
+    const b = d.submit(async () => { runs += 1; return "other"; }, { key: "k1" });
+    assert.equal(await a, "ok");
+    assert.equal(await b, "ok");
+    assert.equal(runs, 1);
+    let fails = 0;
+    await assert.rejects(d.submit(async () => { fails += 1; throw new Error("boom"); }, { key: "err" }), /boom/);
+    await assert.rejects(d.submit(async () => { fails += 1; throw new Error("boom"); }, { key: "err" }), /boom/);
+    assert.equal(fails, 2);
+    await d.drain();
+  });
+
+  it("drain rejects new submits and waits for in-flight", async () => {
+    const d = createDispatcher({ concurrency: 1, rate: 10, perMs: 1, ttlMs: 50 });
+    let finished = false;
+    const inflight = d.submit(async () => { await sleep(80); finished = true; });
+    await sleep(5);
+    const drained = d.drain();
+    await assert.rejects(d.submit(async () => 1), /drain/i);
+    await drained;
+    assert.equal(finished, true);
     await inflight;
-    await draining;
-    assert.equal(done, true);
-    assert.equal(threw, true);
   });
 });

@@ -229,6 +229,11 @@ function mapToolCalls(
       const pathFromArgs =
         pathArg ??
         (args && typeof args.path === "string" ? args.path : undefined);
+      const durationMs = Math.max(0, Number(call.durationMs) || 0);
+      const outputPreview = redactSecrets(String(call.content ?? "")).slice(
+        0,
+        800,
+      );
       out.push({
         name: call.toolName,
         ok: call.ok && call.isError !== true,
@@ -237,6 +242,8 @@ function mapToolCalls(
           : {}),
         ...(pathFromArgs ? { path: pathFromArgs } : {}),
         ...(args ? { args } : {}),
+        durationMs,
+        ...(outputPreview ? { outputPreview } : {}),
       });
       // Outcome-first compatibility: any file-mutation tool satisfies write_file.
       if (
@@ -251,6 +258,8 @@ function mapToolCalls(
             name: "write_file",
             ok: true,
             ...(pathFromArgs ? { path: pathFromArgs } : {}),
+            durationMs,
+            ...(outputPreview ? { outputPreview } : {}),
           });
         }
       }
@@ -431,6 +440,10 @@ export function createDeepSeekEvalRunner(
           durationMs: Math.max(1, Date.now() - started),
           toolCalls: [],
           filesWritten: [],
+          model:
+            options.model?.trim() ||
+            resolveDeepSeekConfig().model ||
+            DEFAULT_DEEPSEEK_MODEL,
           error: resolved.missingKey,
           notes: pathC.rawBaseline
             ? "deepseek-baseline runner skipped (missing API key)"
@@ -649,6 +662,7 @@ export function createDeepSeekEvalRunner(
           durationMs: Math.max(1, Date.now() - started),
           toolCalls: once.toolCalls,
           filesWritten: once.filesWritten,
+          model: modelLabel,
           ...(timedOut ? { timedOut: true } : {}),
           ...(once.error ? { error: once.error } : {}),
           ...(once.stopReason
@@ -773,6 +787,7 @@ export function createDeepSeekEvalRunner(
         durationMs: Math.max(1, Date.now() - started),
         toolCalls: winnerToolCalls,
         filesWritten: [...winnerFiles].sort(),
+        model: modelLabel,
         ...(timedOut ? { timedOut: true } : {}),
         ...(error ? { error } : {}),
         ...(stopReason ? { stopReason } : {}),

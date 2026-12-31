@@ -126,6 +126,28 @@ export interface RunWorkspaceVerificationOptions {
   maxDiffChars?: number;
   /** Injectable runner (unit tests). */
   runner?: VerificationCommandRunner;
+  /**
+   * Path C V17: skip redundant identical passing `tsc`/test re-runs when the
+   * workspace fingerprint is unchanged. Default **true**. Set false in unit
+   * tests that assert every command invocation.
+   */
+  verificationCache?: boolean;
+  /** Optional injectable cache (defaults to the process-shared cache). */
+  cache?: {
+    lookup: (input: {
+      workspaceRoot: string;
+      fingerprintDigest: string;
+      commandDigest: string;
+    }) => VerificationReport | null;
+    save: (
+      input: {
+        workspaceRoot: string;
+        fingerprintDigest: string;
+        commandDigest: string;
+      },
+      report: VerificationReport,
+    ) => void;
+  };
 }
 
 export interface AgentToolLoopPostEditVerifierOptions {

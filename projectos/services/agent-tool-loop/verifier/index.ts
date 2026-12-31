@@ -68,3 +68,17 @@ export {
   canInjectPostEditRepair,
   isWorkspaceEditToolName,
 } from "./hook.js";
+
+export {
+  VERIFICATION_CACHE_HIT_NOTE,
+  WorkspaceVerificationCache,
+  sharedWorkspaceVerificationCache,
+  clearSharedWorkspaceVerificationCache,
+  digestWorkspaceFingerprint,
+  digestVerificationCommands,
+  workspaceVerificationFingerprints,
+} from "./verification-cache.js";
+export type {
+  VerificationCacheKeyInput,
+  VerificationCacheEntry,
+} from "./verification-cache.js";

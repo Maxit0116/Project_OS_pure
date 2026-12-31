@@ -102,8 +102,10 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 | `self-repo` | 6 Project OS–pattern multi-file TypeScript tasks (V9-4) | no |
 | `large-repo` | 6 blind-discovery tasks on a ~40-file monorepo (V10-1; V11-3 behavioral) | no |
 | `real-repo-replay` | 6 full-repo tasks on a live `projectos/` snapshot (V13-1 behavioral) | no |
+| `runtime-fullstack` | 6 live HTTP/API Node server tasks (V14-3 / V16) | no |
+| `hard-engineering` | 6 tier-2 multi-module tasks (V17; unsaturated ceiling) | no |
 | `stress` | 5 deterministic V3/V4 module stress scenarios | no |
-| `all` | core + endurance + realworld + self-repo + large-repo + real-repo-replay + stress | no |
+| `all` | core + endurance + realworld + self-repo + large-repo + real-repo-replay + runtime-fullstack + hard-engineering + stress | no |
 
 ## Runners
 
