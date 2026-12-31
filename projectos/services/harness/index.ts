@@ -449,10 +449,12 @@ export {
   DEFAULT_MULTIFILE_COMPLEXITY_THRESHOLD,
   TieredModelRouter,
   createHeterogeneousTieredProvider,
+  createRouteSignalState,
   createTieredModelRouter,
   createTieredRouterProvider,
   resolveFlagshipEnvConfig,
   resolveHeterogeneousTierConfig,
+  routeContextFromSignals,
 } from "./model-router.js";
 export type {
   FlagshipEnvConfig,
@@ -464,6 +466,7 @@ export type {
   HeterogeneousTierUsageStats,
   HeterogeneousTieredProvider,
   HeterogeneousTieredProviderOptions,
+  RouteSignalState,
   TierUsageBreakdown,
   TierUsageBucket,
 } from "./model-router.js";

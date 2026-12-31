@@ -87,10 +87,12 @@ import type {
   AgentToolExecutionContext,
   AgentToolLoopModel,
   AgentToolLoopOptions,
+  AgentToolLoopRouteSignals,
   AgentToolLoopResult,
   AgentToolLoopTurnRecord,
   AgentVerificationRecord,
 } from "./types.js";
+import type { VerificationReport } from "./verifier/types.js";
 import {
   buildCleanContextRepairPrompt,
   buildDeterministicRepairPrompt,
@@ -214,6 +216,61 @@ function nowIso(): string {
 
 function newEventId(runId: string, seq: number): string {
   return `evt_${runId}_${seq}`;
+}
+
+/** Runtime source / config paths that count toward multi-file escalation. */
+const ROUTE_SIGNAL_SOURCE_PATH_RE =
+  /\.(?:[cm]?[jt]sx?|mjs|cjs|py|go|rs|java|json|toml|ya?ml)$/iu;
+
+function isRouteSignalSourcePath(path: string): boolean {
+  const trimmed = path.trim();
+  if (!trimmed) return false;
+  // Ignore obvious test fixtures / lockfiles.
+  if (/(?:^|\/)(?:node_modules|dist|build|coverage)\//i.test(trimmed)) {
+    return false;
+  }
+  return ROUTE_SIGNAL_SOURCE_PATH_RE.test(trimmed);
+}
+
+function syncRouteSignals(
+  signals: AgentToolLoopRouteSignals | undefined,
+  patch: {
+    deadEndBreakerTriggers?: number;
+    specVerifierCatch?: boolean;
+    diffVerifierFailures?: number;
+    touchedPaths?: readonly string[];
+    errorsOrRetries?: number;
+  },
+): void {
+  if (!signals) return;
+  if (typeof patch.deadEndBreakerTriggers === "number") {
+    signals.deadEndBreakerTriggers = Math.max(
+      signals.deadEndBreakerTriggers,
+      Math.floor(patch.deadEndBreakerTriggers),
+    );
+  }
+  if (patch.specVerifierCatch === true) {
+    signals.specVerifierCatch = true;
+  }
+  if (typeof patch.diffVerifierFailures === "number") {
+    signals.diffVerifierFailures = Math.max(
+      signals.diffVerifierFailures,
+      Math.floor(patch.diffVerifierFailures),
+    );
+  }
+  if (typeof patch.errorsOrRetries === "number") {
+    signals.errorsOrRetries = Math.max(
+      signals.errorsOrRetries,
+      Math.floor(patch.errorsOrRetries),
+    );
+  }
+  if (patch.touchedPaths) {
+    for (const path of patch.touchedPaths) {
+      if (isRouteSignalSourcePath(path)) {
+        signals.touchedSourceFiles.add(path);
+      }
+    }
+  }
 }
 
 function isDurabilityArmed(runtime: DurabilityRuntime): boolean {
@@ -386,6 +443,15 @@ export class AgentToolLoopEngine {
     /** V21: circuit-breaker + behavioral nudge telemetry. */
     let deadEndBreakerTriggers = 0;
     let behavioralNudges = 0;
+    /** V23: live routing signal bag (caller-owned; per-task isolation). */
+    const routeSignals = options.routeSignals;
+    /**
+     * Last DiffVerifier `testsSkipped` observation — used by V23 mid-loop
+     * SPEC rescue when the model keeps emitting tools (no clean stop).
+     */
+    let lastDiffTestsSkipped: boolean | undefined;
+    /** Soft repair / tool-failure counter mirrored into routeSignals. */
+    let errorsOrRetries = 0;
     /** V19: identical/no-op edit hard-block + repetitive bash pivot. */
     const deadEndBreaker = resolveDeadEndCircuitBreaker({
       includeBuiltins,
@@ -1179,6 +1245,18 @@ export class AgentToolLoopEngine {
                   isWorkspaceEditToolName(result.toolName))
               ) {
                 lastSourceEditTurn = turn;
+                const touchedPaths: string[] = [];
+                if (result.fileDiffs) {
+                  for (const d of result.fileDiffs) touchedPaths.push(d.path);
+                } else if (
+                  typeof result.data?.path === "string" &&
+                  result.data.path.trim()
+                ) {
+                  touchedPaths.push(result.data.path);
+                }
+                if (touchedPaths.length > 0) {
+                  syncRouteSignals(routeSignals, { touchedPaths });
+                }
                 if (
                   result.fileDiffs?.some((d) =>
                     /\.(?:[cm]?js)$/iu.test(d.path),
@@ -1259,6 +1337,12 @@ export class AgentToolLoopEngine {
                       // hard-block also fails the tool call itself (see executeOne).
                       pendingDeadEndHint = pivot.userMessage;
                       deadEndBreakerTriggers += 1;
+                      // V23: escalate the NEXT LLM call to flagship immediately.
+                      syncRouteSignals(routeSignals, {
+                        deadEndBreakerTriggers,
+                        errorsOrRetries: errorsOrRetries + 1,
+                      });
+                      errorsOrRetries += 1;
                       trajectory.emit({
                         kind: "stuck_loop",
                         intervention: {
@@ -1595,6 +1679,7 @@ export class AgentToolLoopEngine {
               ...(options.signal ? { signal: options.signal } : {}),
             });
             postEditVerifierRan = true;
+            lastDiffTestsSkipped = report.testsSkipped === true;
 
             trajectory.emit({
               kind: "post_edit_verifier",
@@ -1612,6 +1697,12 @@ export class AgentToolLoopEngine {
             let repairPrompt: string | undefined;
 
             if (!report.passed) {
+              // V23: DiffVerifier failure → escalate repair turn(s) to flagship.
+              errorsOrRetries += 1;
+              syncRouteSignals(routeSignals, {
+                diffVerifierFailures: (routeSignals?.diffVerifierFailures ?? 0) + 1,
+                errorsOrRetries,
+              });
               repairPrompt = buildDeterministicRepairPrompt(report);
               repairInstructions = [
                 ...report.typecheckErrors.map(
@@ -1752,6 +1843,7 @@ export class AgentToolLoopEngine {
                   turn,
                   maxTurns,
                   toolCallCount: toolCalls.length,
+                  deadEndBreakerTriggers,
                 })
               ) {
                 specVerifierUsed = true;
@@ -1806,6 +1898,12 @@ export class AgentToolLoopEngine {
                 ) {
                   specVerifierMetrics.catches += 1;
                   specVerifierMetrics.repairs += 1;
+                  // V23: SPEC catch → escalate repair turn to flagship.
+                  errorsOrRetries += 1;
+                  syncRouteSignals(routeSignals, {
+                    specVerifierCatch: true,
+                    errorsOrRetries,
+                  });
                   pendingSpecRepairHint =
                     buildSpecVerifierRepairPrompt(specResult);
                   armFinishRepairGrace(
@@ -1916,6 +2014,161 @@ export class AgentToolLoopEngine {
             timestamp: nowIso(),
           });
           break;
+        } else if (
+          // V23: Pre-exhaustion / post-breaker SPEC rescue while the model is
+          // still emitting tools (stuck toward max_turns). Still capped at 1×.
+          postEditVerifier.enabled &&
+          postEditVerifier.specVerifier &&
+          !specVerifierUsed &&
+          lastSourceEditTurn > 0 &&
+          turn < maxTurns &&
+          (deadEndBreakerTriggers >= 1 ||
+            maxTurns - turn <= 4)
+        ) {
+          const fallbackDiffs = trajectory.fileDiffs.map((d) => ({
+            path: d.path,
+            diff: d.diff,
+          }));
+          const runVerification =
+            postEditVerifier.runVerification ?? runWorkspaceVerification;
+          const mergedExtraBinDirs = [
+            ...(options.extraReadOnlyBinDirs ?? []),
+            ...(postEditVerifier.extraReadOnlyBinDirs ?? []),
+          ];
+          let rescueReport: VerificationReport | undefined;
+          try {
+            rescueReport = await runVerification({
+              workspaceRoot: options.workspaceRoot,
+              fallbackDiffs,
+              typecheck: postEditVerifier.typecheck,
+              runTests: postEditVerifier.runTests,
+              ...(postEditVerifier.testCommand
+                ? { testCommand: postEditVerifier.testCommand }
+                : {}),
+              ...(postEditVerifier.tscBinPath
+                ? { tscBinPath: postEditVerifier.tscBinPath }
+                : {}),
+              ...(mergedExtraBinDirs.length > 0
+                ? { extraReadOnlyBinDirs: mergedExtraBinDirs }
+                : {}),
+              timeoutMs: postEditVerifier.timeoutMs,
+              ...(options.signal ? { signal: options.signal } : {}),
+            });
+            postEditVerifierRan = true;
+            lastDiffTestsSkipped = rescueReport.testsSkipped === true;
+            if (!rescueReport.passed) {
+              errorsOrRetries += 1;
+              syncRouteSignals(routeSignals, {
+                diffVerifierFailures:
+                  (routeSignals?.diffVerifierFailures ?? 0) + 1,
+                errorsOrRetries,
+              });
+            }
+            trajectory.emit({
+              kind: "post_edit_verifier",
+              phase: "deterministic",
+              turn,
+              repairRound: postEditState.repairRoundsUsed,
+              maxRepairRounds: postEditVerifier.maxRepairRounds,
+              timestamp: nowIso(),
+              passed: rescueReport.passed,
+              summary: formatVerificationReportSummary(rescueReport),
+              report: rescueReport,
+            });
+          } catch {
+            // Rescue must never abort the primary loop.
+          }
+
+          const testsSkipped =
+            rescueReport?.testsSkipped === true ||
+            lastDiffTestsSkipped === true;
+
+          if (
+            rescueReport &&
+            shouldRunSpecVerifier({
+              enabled: true,
+              testsSkipped,
+              sourceEdited: true,
+              alreadyUsed: specVerifierUsed,
+              turn,
+              maxTurns,
+              toolCallCount: toolCalls.length,
+              deadEndBreakerTriggers,
+            })
+          ) {
+            specVerifierUsed = true;
+            const lastVerificationOutput = [
+              formatVerificationReportSummary(rescueReport),
+              ...(rescueReport.notes ?? []),
+            ]
+              .filter(Boolean)
+              .join("\n");
+            const specResult = await runSpecVerifier(
+              {
+                taskRequirements: options.userPrompt,
+                diffSummary: rescueReport.diffSummary,
+                report: rescueReport,
+                lastVerificationOutput,
+                ...(options.signal ? { signal: options.signal } : {}),
+              },
+              {
+                ...(postEditVerifier.specReviewer
+                  ? { specReviewer: postEditVerifier.specReviewer }
+                  : {}),
+                model: postEditVerifier.criticModel ?? options.model,
+              },
+            );
+            if (!specResult.skipped) {
+              specVerifierMetrics.checks += 1;
+            }
+            trajectory.emit({
+              kind: "post_edit_verifier",
+              phase: "spec_contract",
+              turn,
+              repairRound: postEditState.repairRoundsUsed,
+              maxRepairRounds: postEditVerifier.maxRepairRounds,
+              timestamp: nowIso(),
+              passed: specResult.verdict === "pass",
+              summary: specResult.skipped
+                ? "spec verifier skipped (no live reviewer)"
+                : specResult.verdict === "pass"
+                  ? "SPEC contract PASS (V23 early rescue)"
+                  : `SPEC contract FAIL: ${specResult.violations.join("; ").slice(0, 300)}`,
+              ...(specResult.violations.length > 0
+                ? { repairInstructions: specResult.violations }
+                : {}),
+            });
+            if (
+              specResult.verdict === "fail" &&
+              !specResult.skipped &&
+              turn < maxTurns
+            ) {
+              specVerifierMetrics.catches += 1;
+              specVerifierMetrics.repairs += 1;
+              errorsOrRetries += 1;
+              syncRouteSignals(routeSignals, {
+                specVerifierCatch: true,
+                errorsOrRetries,
+              });
+              pendingSpecRepairHint =
+                buildSpecVerifierRepairPrompt(specResult);
+              armFinishRepairGrace(
+                finishRepairGrace,
+                "post_edit_verifier_repair",
+              );
+              trajectory.emit({
+                kind: "post_edit_verifier",
+                phase: "repair_injected",
+                turn,
+                repairRound: postEditState.repairRoundsUsed,
+                maxRepairRounds: postEditVerifier.maxRepairRounds,
+                timestamp: nowIso(),
+                passed: false,
+                repairInstructions: specResult.violations,
+                summary: pendingSpecRepairHint.slice(0, 400),
+              });
+            }
+          }
         }
 
         if (turn === maxTurns) {

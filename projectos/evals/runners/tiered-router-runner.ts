@@ -1,7 +1,13 @@
 /**
- * Path C V22 — `--runner tiered-router` eval bridge.
+ * Path C V23 — `--runner tiered-router` eval bridge.
  *
- * Heterogeneous multi-engine tiered routing:
+ * Heterogeneous multi-engine tiered routing with **strict per-task isolation**:
+ *   - Every `runTask` owns its own `TieredModelRouter` + `RouteSignalState`
+ *   - Live runtime signals from AgentToolLoop (dead-end breaker, DiffVerifier /
+ *     specVerifier catches, touched source files) — NEVER grader metadata
+ *   - Concurrency-safe under default `--concurrency 2` (no shared `__contextSlot`)
+ *
+ * Providers:
  *   - fast: DeepSeek / OpenAI-compatible (`DEEPSEEK_API_KEY`, `deepseek-chat`)
  *   - flagship: configured via `FLAGSHIP_API_KEY`|`GROK_BUILD_API_KEY` +
  *     `FLAGSHIP_BASE_URL` (+ optional `FLAGSHIP_MODEL`)
@@ -14,10 +20,15 @@
  */
 import {
   createHeterogeneousTieredProvider,
+  createRouteSignalState,
   createTieredModelRouter,
   resolveFlagshipEnvConfig,
+  routeContextFromSignals,
   type HeterogeneousRouteContext,
+  type HeterogeneousTieredProvider,
+  type RouteSignalState,
   type TierUsageBreakdown,
+  type TieredModelRouter,
 } from "../../services/harness/model-router.js";
 import type { AgentToolLoopModel } from "../../services/agent-tool-loop/index.js";
 import type { EvalAgentRunner, EvalRunTelemetry, EvalTaskContext } from "../types.js";
@@ -42,40 +53,44 @@ export interface TieredRouterEvalRunnerOptions
    * fallback.
    */
   flagshipModelOverride?: AgentToolLoopModel;
-  /** Optional injected routing context resolver (unit tests / live wiring). */
+  /**
+   * Optional injected routing context resolver (unit tests). When omitted,
+   * live {@link RouteSignalState} from AgentToolLoop drives routing.
+   * Must NOT read grader metadata (`task.grading.*`).
+   */
   resolveRouteContext?: (
     ctx: EvalTaskContext,
+    signals: RouteSignalState,
   ) => HeterogeneousRouteContext | undefined;
 }
 
-function estimateMultifileComplexity(ctx: EvalTaskContext): number {
-  const paths = new Set<string>();
-  for (const p of ctx.task.grading.mustTouchPaths ?? []) paths.add(p);
-  for (const a of ctx.task.grading.fileAssertions ?? []) paths.add(a.path);
-  return paths.size;
-}
-
-function defaultRouteContext(ctx: EvalTaskContext): HeterogeneousRouteContext {
-  const files = estimateMultifileComplexity(ctx);
-  return {
-    ...(files >= 3 ? { highComplexityMultifile: files } : {}),
-  };
+export interface IsolatedTieredRouterTask {
+  model: HeterogeneousTieredProvider;
+  router: TieredModelRouter;
+  signals: RouteSignalState;
+  getTierUsage: () => TierUsageBreakdown;
+  flagshipConfigured: boolean;
 }
 
 /**
- * Build the heterogeneous fast/flagship AgentToolLoopModel, or report a
- * missing fast-tier key (flagship absence is never an error).
+ * Build an isolated fast/flagship provider + router + signal bag for ONE task.
+ * Call once per `runTask` — never reuse across concurrent tasks.
  */
-export function resolveTieredRouterModels(
+export function createIsolatedTieredRouterTask(
   options: TieredRouterEvalRunnerOptions = {},
-):
-  | {
-      model: AgentToolLoopModel;
-      router: ReturnType<typeof createTieredModelRouter>;
-      getTierUsage: () => TierUsageBreakdown;
-      flagshipConfigured: boolean;
+  ctxForResolver?: EvalTaskContext,
+): IsolatedTieredRouterTask | { missingKey: string } {
+  const signals = createRouteSignalState();
+  const resolveContext = (): HeterogeneousRouteContext => {
+    if (options.resolveRouteContext && ctxForResolver) {
+      return (
+        options.resolveRouteContext(ctxForResolver, signals) ??
+        routeContextFromSignals(signals)
+      );
     }
-  | { missingKey: string } {
+    return routeContextFromSignals(signals);
+  };
+
   if (options.modelOverride) {
     const flagshipConfigured = options.flagshipModelOverride !== undefined;
     const router = createTieredModelRouter({
@@ -85,10 +100,20 @@ export function resolveTieredRouterModels(
     if (!flagshipConfigured) {
       router.markFlagshipUnavailable("flagship provider unset");
     }
-    return {
-      model: options.modelOverride,
+
+    const provider = createHeterogeneousTieredProvider({
       router,
-      getTierUsage: () => router.getTierUsage(),
+      fast: options.modelOverride,
+      ...(options.flagshipModelOverride
+        ? { flagship: options.flagshipModelOverride }
+        : {}),
+      resolveContext,
+    });
+    return {
+      model: provider,
+      router,
+      signals,
+      getTierUsage: () => provider.getTierUsage(),
       flagshipConfigured,
     };
   }
@@ -142,49 +167,67 @@ export function resolveTieredRouterModels(
     router.markFlagshipUnavailable(flagshipEnv.unavailableReason);
   }
 
-  // Mutable slot filled by createTieredRouterEvalRunner so resolveContext can
-  // see the current EvalTaskContext without closing over a stale value.
-  const contextSlot: { current?: EvalTaskContext } = {};
-
   const provider = createHeterogeneousTieredProvider({
     router,
     fast,
     ...(flagship ? { flagship } : {}),
-    resolveContext: () => {
-      if (!contextSlot.current) return {};
-      return (
-        options.resolveRouteContext?.(contextSlot.current) ??
-        defaultRouteContext(contextSlot.current)
-      );
-    },
+    resolveContext,
   });
-
-  // Attach the slot so the runner can update it per task.
-  (provider as AgentToolLoopModel & { __contextSlot?: typeof contextSlot }).__contextSlot =
-    contextSlot;
 
   return {
     model: provider,
     router,
+    signals,
     getTierUsage: () => provider.getTierUsage(),
     flagshipConfigured: flagship !== undefined,
   };
 }
 
 /**
+ * Credential / availability probe. Prefer
+ * {@link createIsolatedTieredRouterTask} for live per-task runs.
+ */
+export function resolveTieredRouterModels(
+  options: TieredRouterEvalRunnerOptions = {},
+):
+  | {
+      model: AgentToolLoopModel;
+      router: ReturnType<typeof createTieredModelRouter>;
+      getTierUsage: () => TierUsageBreakdown;
+      flagshipConfigured: boolean;
+      signals: RouteSignalState;
+    }
+  | { missingKey: string } {
+  const isolated = createIsolatedTieredRouterTask(options);
+  if ("missingKey" in isolated) return isolated;
+  return {
+    model: isolated.model,
+    router: isolated.router,
+    getTierUsage: isolated.getTierUsage,
+    flagshipConfigured: isolated.flagshipConfigured,
+    signals: isolated.signals,
+  };
+}
+
+/**
  * Live eval runner for `--runner tiered-router`. Reuses the Path C DeepSeek
  * AgentToolLoop surface with a heterogeneous fast/flagship model provider.
+ *
+ * V23: each `runTask` constructs a fresh router + RouteSignalState + provider
+ * so concurrent tasks never cross-talk on `resetUsage` / route context.
  */
 export function createTieredRouterEvalRunner(
   options: TieredRouterEvalRunnerOptions = {},
 ): EvalAgentRunner {
-  const resolved = resolveTieredRouterModels(options);
+  // Probe credentials once so missing-key skip is consistent (no secrets logged).
+  const probe = createIsolatedTieredRouterTask(options);
+  const missingKey = "missingKey" in probe ? probe.missingKey : undefined;
 
-  if ("missingKey" in resolved) {
-    return {
-      id: options.id ?? TIERED_ROUTER_RUNNER_ID,
-      async runTask(ctx) {
-        const started = Date.now();
+  return {
+    id: options.id ?? TIERED_ROUTER_RUNNER_ID,
+    async runTask(ctx: EvalTaskContext) {
+      const started = Date.now();
+      if (missingKey) {
         return {
           taskId: ctx.task.id,
           turns: 0,
@@ -192,38 +235,37 @@ export function createTieredRouterEvalRunner(
           toolCalls: [],
           filesWritten: [],
           model: options.model?.trim() || DEFAULT_DEEPSEEK_MODEL,
-          error: resolved.missingKey,
+          error: missingKey,
           notes: "tiered-router skipped (missing DEEPSEEK_API_KEY for fast tier)",
         };
-      },
-    };
-  }
-
-  const inner = createDeepSeekEvalRunner({
-    ...options,
-    id: options.id ?? TIERED_ROUTER_RUNNER_ID,
-    modelOverride: resolved.model,
-    // Heterogeneous router owns escalation; disable DeepSeek-internal reasoner.
-    tieredModels: false,
-  });
-
-  return {
-    id: inner.id,
-    async runTask(ctx: EvalTaskContext) {
-      const slot = (
-        resolved.model as AgentToolLoopModel & {
-          __contextSlot?: { current?: EvalTaskContext };
-        }
-      ).__contextSlot;
-      if (slot) slot.current = ctx;
-
-      resolved.router.resetUsage();
-      if (!resolved.flagshipConfigured) {
-        resolved.router.markFlagshipUnavailable("flagship not configured");
       }
 
+      // Strict per-task isolation: fresh router + signals + provider every run.
+      const isolated = createIsolatedTieredRouterTask(options, ctx);
+      if ("missingKey" in isolated) {
+        return {
+          taskId: ctx.task.id,
+          turns: 0,
+          durationMs: Math.max(1, Date.now() - started),
+          toolCalls: [],
+          filesWritten: [],
+          model: options.model?.trim() || DEFAULT_DEEPSEEK_MODEL,
+          error: isolated.missingKey,
+          notes: "tiered-router skipped (missing DEEPSEEK_API_KEY for fast tier)",
+        };
+      }
+
+      const inner = createDeepSeekEvalRunner({
+        ...options,
+        id: options.id ?? TIERED_ROUTER_RUNNER_ID,
+        modelOverride: isolated.model,
+        // Heterogeneous router owns escalation; disable DeepSeek-internal reasoner.
+        tieredModels: false,
+        routeSignals: isolated.signals,
+      });
+
       const trace = await inner.runTask(ctx);
-      const tierUsage = resolved.getTierUsage();
+      const tierUsage = isolated.getTierUsage();
       const telemetry: EvalRunTelemetry = {
         ...(trace.telemetry ?? {}),
         tierUsage,
@@ -238,8 +280,8 @@ export function createTieredRouterEvalRunner(
         telemetry,
         notes: [
           trace.notes,
-          resolved.flagshipConfigured
-            ? "tiered-router: flagship configured"
+          isolated.flagshipConfigured
+            ? "tiered-router: flagship configured (per-task isolated)"
             : "tiered-router: single-provider fallback (no flagship key/base URL)",
         ]
           .filter(Boolean)

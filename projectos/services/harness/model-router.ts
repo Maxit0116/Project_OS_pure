@@ -1,15 +1,19 @@
 /**
- * Path C V22 — Heterogeneous Multi-Engine Tiered Routing.
+ * Path C V23 — Heterogeneous Multi-Engine Tiered Routing.
  *
  * Provider-agnostic `TieredModelRouter` with two execution tiers:
  *   - `fast` (e.g. `deepseek-chat`): routine exploration, reads, straightforward edits
  *   - `flagship` (Grok Build / configured flagship via env): escalated on concrete
- *     high-complexity signals
+ *     **live runtime** high-complexity signals (never grader metadata)
  *
  * Escalation triggers (priority order):
  *   1. `deadEndBreakerTriggers > 0` (stuck-loop / repetitive probe breaker)
  *   2. `specVerifier` catch OR repeated `DiffVerifier` failure
- *   3. high-complexity multi-file task hint
+ *   3. high-complexity multi-file from **runtime** `touchedSourceFiles` (≥3)
+ *      when errors/retries are also present
+ *
+ * Each task run must own an isolated `TieredModelRouter` + `RouteSignalState`
+ * (no shared module/runner slots — concurrency-safe).
  *
  * Telemetry exposes exact per-tier token/call/latency breakdown for Pareto
  * Frontier reports (Pass@1 vs cost/tokens vs latency). When no flagship API
@@ -80,12 +84,71 @@ export interface HeterogeneousRouteContext {
   /** DiffVerifier failure count (escalate when > 0, or >= threshold). */
   diffVerifierFailures?: number;
   /**
-   * Explicit high-complexity multi-file hint (task prompt / grader /
-   * ownership span). Boolean or count of distinct files expected.
+   * High-complexity multi-file signal from **live runtime** edited files
+   * (never grader `mustTouchPaths`). Boolean or count of distinct source
+   * files touched so far. Escalate only when errors/retries also fire
+   * (see {@link routeContextFromSignals}).
    */
   highComplexityMultifile?: boolean | number;
+  /**
+   * Soft error/retry signal (tool failures, repair injections) that makes
+   * multi-file work eligible for flagship without requiring a breaker trip.
+   */
+  hasErrorsOrRetries?: boolean;
   /** Test / caller override. */
   forceTier?: HeterogeneousModelTier;
+}
+
+/**
+ * Mutable per-run routing signal bag. Own one instance per task — never share
+ * across concurrent `runTask` calls.
+ */
+export interface RouteSignalState {
+  deadEndBreakerTriggers: number;
+  specVerifierCatch: boolean;
+  diffVerifierFailures: number;
+  /** Distinct runtime source files edited by the agent so far. */
+  touchedSourceFiles: Set<string>;
+  /** Soft tool-failure / repair-retry counter (not a hard breaker). */
+  errorsOrRetries: number;
+}
+
+export function createRouteSignalState(): RouteSignalState {
+  return {
+    deadEndBreakerTriggers: 0,
+    specVerifierCatch: false,
+    diffVerifierFailures: 0,
+    touchedSourceFiles: new Set(),
+    errorsOrRetries: 0,
+  };
+}
+
+/**
+ * Project live {@link RouteSignalState} into a routing context.
+ * Never reads grader metadata — only runtime counters / touched files.
+ */
+export function routeContextFromSignals(
+  state: RouteSignalState,
+  extras?: Partial<HeterogeneousRouteContext>,
+): HeterogeneousRouteContext {
+  const files = state.touchedSourceFiles.size;
+  const hasErrorsOrRetries =
+    state.errorsOrRetries > 0 ||
+    state.deadEndBreakerTriggers > 0 ||
+    state.specVerifierCatch ||
+    state.diffVerifierFailures > 0;
+  const multifileEligible =
+    files >= DEFAULT_MULTIFILE_COMPLEXITY_THRESHOLD && hasErrorsOrRetries;
+  return {
+    deadEndBreakerTriggers: state.deadEndBreakerTriggers,
+    ...(state.specVerifierCatch ? { specVerifierCatch: true } : {}),
+    ...(state.diffVerifierFailures > 0
+      ? { diffVerifierFailures: state.diffVerifierFailures }
+      : {}),
+    ...(multifileEligible ? { highComplexityMultifile: files } : {}),
+    ...(hasErrorsOrRetries ? { hasErrorsOrRetries: true } : {}),
+    ...extras,
+  };
 }
 
 export interface TierUsageBucket {
@@ -405,11 +468,21 @@ function detectEscalation(
   }
   if (config.escalateOnHighComplexityMultifile) {
     const hint = context.highComplexityMultifile;
-    if (hint === true) return "high_complexity_multifile";
+    const multifile =
+      hint === true ||
+      (typeof hint === "number" &&
+        Number.isFinite(hint) &&
+        hint >= DEFAULT_MULTIFILE_COMPLEXITY_THRESHOLD);
+    // V23: multi-file alone is not enough — require an error/retry signal so
+    // clean multi-file tasks stay on fast (audit: turn-1 flagship burn).
     if (
-      typeof hint === "number" &&
-      Number.isFinite(hint) &&
-      hint >= DEFAULT_MULTIFILE_COMPLEXITY_THRESHOLD
+      multifile &&
+      (context.hasErrorsOrRetries === true ||
+        context.specVerifierCatch === true ||
+        (typeof context.diffVerifierFailures === "number" &&
+          context.diffVerifierFailures >= DEFAULT_DIFF_VERIFIER_ESCALATE_AT) ||
+        (typeof context.deadEndBreakerTriggers === "number" &&
+          context.deadEndBreakerTriggers > 0))
     ) {
       return "high_complexity_multifile";
     }

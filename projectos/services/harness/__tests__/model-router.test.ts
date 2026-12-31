@@ -15,9 +15,11 @@ import {
   DEFAULT_MAX_FLAGSHIP_TURNS_PER_TASK,
   TieredModelRouter,
   createHeterogeneousTieredProvider,
+  createRouteSignalState,
   createTieredModelRouter,
   resolveFlagshipEnvConfig,
   resolveHeterogeneousTierConfig,
+  routeContextFromSignals,
   type HeterogeneousTierDecision,
 } from "../model-router.js";
 
@@ -145,14 +147,23 @@ describe("TieredModelRouter.route", () => {
     expect(d.reason).toBe("diff_verifier_failure");
   });
 
-  it("escalates on high-complexity multi-file hint", () => {
+  it("escalates on high-complexity multi-file only when errors/retries also present (V23)", () => {
     const router = createTieredModelRouter({ flagshipModel: "flagship-xl" });
-    expect(router.route({ highComplexityMultifile: true }).reason).toBe(
-      "high_complexity_multifile",
-    );
-    expect(router.route({ highComplexityMultifile: 5 }).reason).toBe(
-      "high_complexity_multifile",
-    );
+    // Clean multi-file alone stays on fast — no turn-1 flagship burn.
+    expect(router.route({ highComplexityMultifile: true }).tier).toBe("fast");
+    expect(router.route({ highComplexityMultifile: 5 }).tier).toBe("fast");
+    expect(
+      router.route({
+        highComplexityMultifile: 5,
+        hasErrorsOrRetries: true,
+      }).reason,
+    ).toBe("high_complexity_multifile");
+    expect(
+      router.route({
+        highComplexityMultifile: true,
+        hasErrorsOrRetries: true,
+      }).reason,
+    ).toBe("high_complexity_multifile");
     expect(router.route({ highComplexityMultifile: 1 }).tier).toBe("fast");
   });
 
@@ -190,6 +201,20 @@ describe("TieredModelRouter.route", () => {
     const d = router.route({ deadEndBreakerTriggers: 9 });
     expect(d.tier).toBe("fast");
     expect(d.reason).toBe("max_flagship_cap");
+  });
+});
+
+describe("routeContextFromSignals (V23)", () => {
+  it("maps live signals without grader metadata", () => {
+    const signals = createRouteSignalState();
+    expect(routeContextFromSignals(signals).highComplexityMultifile).toBeUndefined();
+    signals.touchedSourceFiles.add("a.ts");
+    signals.touchedSourceFiles.add("b.ts");
+    signals.touchedSourceFiles.add("c.ts");
+    expect(routeContextFromSignals(signals).highComplexityMultifile).toBeUndefined();
+    signals.diffVerifierFailures = 1;
+    expect(routeContextFromSignals(signals).highComplexityMultifile).toBe(3);
+    expect(routeContextFromSignals(signals).diffVerifierFailures).toBe(1);
   });
 });
 

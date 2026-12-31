@@ -26,6 +26,7 @@ import {
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
   type AgentToolLoopResult,
+  type AgentToolLoopRouteSignals,
 } from "../../services/agent-tool-loop/index.js";
 import { diffChangedPaths } from "../fixtures.js";
 
@@ -162,6 +163,12 @@ export interface DeepSeekEvalRunnerOptions {
    * Default: `DEEPSEEK_REASONER_MODEL` or {@link DEFAULT_DEEPSEEK_REASONER_MODEL}.
    */
   reasonerModel?: string;
+  /**
+   * Path C V23: per-task mutable routing signal bag wired into AgentToolLoop.
+   * Owned by `--runner tiered-router` (isolated per task). Never shared across
+   * concurrent runs.
+   */
+  routeSignals?: AgentToolLoopRouteSignals;
 }
 
 function fixtureIdOf(ctx: EvalTaskContext): string {
@@ -556,6 +563,9 @@ export function createDeepSeekEvalRunner(
               },
               ...(sessionMessages ? { sessionMessages } : {}),
               ...(ctx.signal ? { signal: ctx.signal } : {}),
+              ...(options.routeSignals
+                ? { routeSignals: options.routeSignals }
+                : {}),
               onEvent: (event) => events.push(event),
             });
 

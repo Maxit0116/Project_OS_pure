@@ -713,6 +713,26 @@ export interface AgentToolLoopOptions {
    * Opt-in (default false) so unit tests and `deepseek-baseline` stay pure.
    */
   zeroDiffFinishGate?: boolean;
+  /**
+   * Path C V23: mutable per-run routing signal bag updated live by the loop
+   * (dead-end breaker, DiffVerifier / specVerifier catches, touched source
+   * files). Owned by the caller — never shared across concurrent tasks.
+   * Heterogeneous routers read this via `resolveContext` each turn.
+   */
+  routeSignals?: AgentToolLoopRouteSignals;
+}
+
+/**
+ * Live runtime escalation signals for heterogeneous tiered routing (V23).
+ * Matches {@link RouteSignalState} from the harness model-router without
+ * importing that module (avoids a types cycle).
+ */
+export interface AgentToolLoopRouteSignals {
+  deadEndBreakerTriggers: number;
+  specVerifierCatch: boolean;
+  diffVerifierFailures: number;
+  touchedSourceFiles: Set<string>;
+  errorsOrRetries: number;
 }
 
 export interface AgentToolLoopTurnRecord {

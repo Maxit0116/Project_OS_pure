@@ -82,6 +82,62 @@ describe("shouldRunSpecVerifier", () => {
       }),
     ).toBe(false);
   });
+
+  it("V23: fires early after dead-end breaker even with tool calls this turn", () => {
+    expect(
+      shouldRunSpecVerifier({
+        enabled: true,
+        testsSkipped: true,
+        sourceEdited: true,
+        alreadyUsed: false,
+        turn: 2,
+        maxTurns: 12,
+        toolCallCount: 3,
+        deadEndBreakerTriggers: 1,
+      }),
+    ).toBe(true);
+  });
+
+  it("V23: fires on pre-exhaustion (remaining turns ≤ 4) while still tooling", () => {
+    expect(
+      shouldRunSpecVerifier({
+        enabled: true,
+        testsSkipped: true,
+        sourceEdited: true,
+        alreadyUsed: false,
+        turn: 8,
+        maxTurns: 12,
+        toolCallCount: 2,
+      }),
+    ).toBe(true);
+    // Remaining = 5 → too early for pre-exhaustion without breaker.
+    expect(
+      shouldRunSpecVerifier({
+        enabled: true,
+        testsSkipped: true,
+        sourceEdited: true,
+        alreadyUsed: false,
+        turn: 7,
+        maxTurns: 12,
+        toolCallCount: 2,
+      }),
+    ).toBe(false);
+  });
+
+  it("V23: mid-loop rescue still skips when unit tests already ran", () => {
+    expect(
+      shouldRunSpecVerifier({
+        enabled: true,
+        testsSkipped: false,
+        sourceEdited: true,
+        alreadyUsed: false,
+        turn: 10,
+        maxTurns: 12,
+        toolCallCount: 1,
+        deadEndBreakerTriggers: 2,
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("parseSpecVerifierVerdict", () => {
