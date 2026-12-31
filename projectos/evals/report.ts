@@ -63,6 +63,11 @@ export function buildReport(input: {
   let outputTokens = 0;
   let totalCostUsd = 0;
   let promptCacheHitTokens = 0;
+  let exploreCalls = 0;
+  let subagentTokens = 0;
+  let zeroDiffNudgesTriggered = 0;
+  let hasExploreTelemetry = false;
+  let hasZeroDiffTelemetry = false;
   let tasksWithTelemetry = 0;
   let verifierTotals = emptyVerifierMetrics();
   let hasVerifierMetrics = false;
@@ -73,6 +78,18 @@ export function buildReport(input: {
     outputTokens += t.telemetry.outputTokens ?? 0;
     totalCostUsd += t.telemetry.totalCostUsd ?? 0;
     promptCacheHitTokens += t.telemetry.promptCacheHitTokens ?? 0;
+    if (
+      t.telemetry.exploreCalls !== undefined ||
+      t.telemetry.subagentTokens !== undefined
+    ) {
+      hasExploreTelemetry = true;
+      exploreCalls += t.telemetry.exploreCalls ?? 0;
+      subagentTokens += t.telemetry.subagentTokens ?? 0;
+    }
+    if (t.telemetry.zeroDiffNudgesTriggered !== undefined) {
+      hasZeroDiffTelemetry = true;
+      zeroDiffNudgesTriggered += t.telemetry.zeroDiffNudgesTriggered;
+    }
     if (t.telemetry.verifierMetrics) {
       hasVerifierMetrics = true;
       verifierTotals = mergeVerifierMetrics(
@@ -115,6 +132,8 @@ export function buildReport(input: {
             verifierMetrics: hasVerifierMetrics
               ? verifierTotals
               : emptyVerifierMetrics(),
+            ...(hasExploreTelemetry ? { exploreCalls, subagentTokens } : {}),
+            ...(hasZeroDiffTelemetry ? { zeroDiffNudgesTriggered } : {}),
           },
         }
       : {}),
@@ -155,6 +174,17 @@ export function renderMarkdownReport(report: EvalReport): string {
         `- **Verifier**: checks=${vm.checksRun}, failuresCaught=${vm.failuresCaught},` +
           ` repairsSucceeded=${vm.repairsSucceeded}, tscSkipped=${vm.tscSkippedCount}` +
           (vm.skippedReason ? ` (${vm.skippedReason})` : ""),
+      );
+    }
+    if (
+      tel.exploreCalls !== undefined ||
+      tel.subagentTokens !== undefined ||
+      tel.zeroDiffNudgesTriggered !== undefined
+    ) {
+      lines.push(
+        `- **Path C V14-1**: exploreCalls=${tel.exploreCalls ?? 0},` +
+          ` subagentTokens=${tel.subagentTokens ?? 0},` +
+          ` zeroDiffNudges=${tel.zeroDiffNudgesTriggered ?? 0}`,
       );
     }
   }

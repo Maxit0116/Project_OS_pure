@@ -106,6 +106,17 @@ import {
   snapshotWorkspaceFiles,
   workspaceHasChangesSince,
 } from "./verifier/index.js";
+import {
+  ZERO_DIFF_FINISH_NUDGE,
+  ZERO_DIFF_NUDGE_LIMIT,
+  createZeroDiffFinishGateState,
+  markZeroDiffFinishNudgeInjected,
+  observeBashMutationForZeroDiffGate,
+  observeEditPathsForZeroDiffGate,
+  resolveZeroDiffFinishGate,
+  shouldInjectZeroDiffFinishNudge,
+  zeroDiffFinishGateEvent,
+} from "./zero-diff-finish-gate.js";
 
 const DEFAULT_MAX_TURNS = 24;
 const DEFAULT_MAX_WALL_MS = 180_000;
@@ -269,6 +280,12 @@ export class AgentToolLoopEngine {
     const postEditVerifier = resolvePostEditVerifier(options);
     const postEditState = createPostEditVerifierState();
     let pendingPostEditRepairHint: string | null = null;
+    /** Path C V14-1: opt-in zero-diff premature-finish gate (max 1 nudge). */
+    const zeroDiffFinishGate = resolveZeroDiffFinishGate(
+      options.zeroDiffFinishGate,
+    );
+    const zeroDiffState = createZeroDiffFinishGateState();
+    let pendingZeroDiffHint: string | null = null;
     /** V11-1 / V12-2: track workspace mutations beyond discipline editCount (bash/git/mtime). */
     let workspaceMutated = false;
     /** V12-2: baseline mtime/size fingerprint for non-git temp workspaces. */
@@ -687,6 +704,11 @@ export class AgentToolLoopEngine {
           pendingDisciplineHint = null;
         }
 
+        if (pendingZeroDiffHint) {
+          messages.push({ role: "user", content: pendingZeroDiffHint });
+          pendingZeroDiffHint = null;
+        }
+
         if (pendingPostEditRepairHint) {
           messages.push({ role: "user", content: pendingPostEditRepairHint });
           pendingPostEditRepairHint = null;
@@ -1037,6 +1059,19 @@ export class AgentToolLoopEngine {
               isWorkspaceEditToolName(result.toolName)
             ) {
               workspaceMutated = true;
+              if (result.fileDiffs && result.fileDiffs.length > 0) {
+                observeEditPathsForZeroDiffGate(
+                  zeroDiffState,
+                  result.fileDiffs.map((d) => d.path),
+                );
+              } else if (
+                typeof result.data?.path === "string" &&
+                result.data.path.trim()
+              ) {
+                observeEditPathsForZeroDiffGate(zeroDiffState, [
+                  result.data.path,
+                ]);
+              }
             } else if (result.toolName === "bash") {
               // bash may mutate via sed/heredoc without fileDiffs — check
               // git porcelain OR non-git mtime/size fingerprint (V12-2).
@@ -1047,6 +1082,7 @@ export class AgentToolLoopEngine {
                 )
               ) {
                 workspaceMutated = true;
+                observeBashMutationForZeroDiffGate(zeroDiffState);
               }
             }
           }
@@ -1420,6 +1456,30 @@ export class AgentToolLoopEngine {
             );
             // Continue the loop so the model can verify before finishing.
             continue;
+          } else if (
+            // Path C V14-1: refuse premature zero-edit finish once (max 1 nudge).
+            // postEditVerifier never fires without an edit — this catches the
+            // incomplete_plan / explore-only exit that V13 A/B exposed.
+            shouldInjectZeroDiffFinishNudge({
+              enabled: zeroDiffFinishGate,
+              state: zeroDiffState,
+              turn,
+              maxTurns,
+              toolCallCount: toolCalls.length,
+              workspaceMutated,
+              nudgeLimit: ZERO_DIFF_NUDGE_LIMIT,
+            })
+          ) {
+            pendingZeroDiffHint = ZERO_DIFF_FINISH_NUDGE;
+            markZeroDiffFinishNudgeInjected(zeroDiffState);
+            trajectory.emit(
+              zeroDiffFinishGateEvent({
+                turn,
+                timestamp: nowIso(),
+                nudgeIndex: zeroDiffState.nudgesTriggered,
+              }),
+            );
+            continue;
           }
 
           stopReason = "completed";
@@ -1649,6 +1709,9 @@ export class AgentToolLoopEngine {
               exploreCalls: exploreUsageSink.length,
             },
           }
+        : {}),
+      ...(zeroDiffFinishGate
+        ? { zeroDiffNudgesTriggered: zeroDiffState.nudgesTriggered }
         : {}),
     });
   }

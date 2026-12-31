@@ -12,6 +12,8 @@
  * - `bash`: no auto `--test-timeout=15000` / no hang-diagnostic attachment
  * - no Explore / subagent delegation
  * - no explore-to-edit coding-discipline nudges
+ * - no `explore_codebase` (enableExploreSubagent: false)
+ * - no zero-diff finish gate (zeroDiffFinishGate: false)
  */
 import { readFileSync } from "node:fs";
 
@@ -70,6 +72,8 @@ export const DEEPSEEK_BASELINE_PROFILE = {
   bashAutoTestTimeout: false,
   bashHangDiagnostics: false,
   exploreSubagentDelegation: false,
+  enableExploreSubagent: false,
+  zeroDiffFinishGate: false,
 } as const;
 
 export type DeepSeekBaselineEvalRunnerOptions = Omit<
@@ -441,6 +445,9 @@ export function createDeepSeekBaselineEvalRunner(
     contextCompactor: false,
     codingDiscipline: false,
     delegation: false,
+    // CRITICAL: keep A/B honest — never enable Path C V14-1 gates here.
+    enableExploreSubagent: false,
+    zeroDiffFinishGate: false,
     tools: createDeepSeekBaselineTools(),
   });
   return runner;
