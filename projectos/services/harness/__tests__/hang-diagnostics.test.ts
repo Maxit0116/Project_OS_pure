@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   analyzeCommandTimeout,
+  looksLikeForegroundLongLivedServer,
+  withForegroundServerTimeout,
   withNodeTestTimeout,
 } from "../hang-diagnostics.js";
 
@@ -247,5 +249,85 @@ test_pool.py::test_drain
     const lines = report.diagnosticBlock.split("\n");
     expect(lines.length).toBeGreaterThan(5);
     expect(lines.length).toBeLessThan(15);
+  });
+
+  describe("foreground server hang guard (V15-1)", () => {
+    it("detects node server.mjs / src/server.js / npm run dev", () => {
+      expect(looksLikeForegroundLongLivedServer("node server.mjs")).toBe(true);
+      expect(looksLikeForegroundLongLivedServer("node src/server.js")).toBe(
+        true,
+      );
+      expect(looksLikeForegroundLongLivedServer("node ./server.js")).toBe(true);
+      expect(looksLikeForegroundLongLivedServer("npm run dev")).toBe(true);
+      expect(looksLikeForegroundLongLivedServer("pnpm start")).toBe(true);
+      expect(looksLikeForegroundLongLivedServer("yarn dev")).toBe(true);
+    });
+
+    it("does NOT flag node --test or node -e one-shots", () => {
+      expect(looksLikeForegroundLongLivedServer("node --test test.ts")).toBe(
+        false,
+      );
+      expect(
+        looksLikeForegroundLongLivedServer(
+          "node --experimental-strip-types --test foo.test.ts",
+        ),
+      ).toBe(false);
+      expect(
+        looksLikeForegroundLongLivedServer(`node -e "console.log(1)"`),
+      ).toBe(false);
+      expect(
+        looksLikeForegroundLongLivedServer(
+          "node --test --test-timeout=15000 test.ts",
+        ),
+      ).toBe(false);
+    });
+
+    it("does NOT flag already-backgrounded or timeout-wrapped commands", () => {
+      expect(
+        looksLikeForegroundLongLivedServer(
+          "node server.mjs & PID=$!; sleep 0.3; curl -sf http://127.0.0.1:3000/; kill $PID",
+        ),
+      ).toBe(false);
+      expect(
+        looksLikeForegroundLongLivedServer("timeout 8s node server.mjs"),
+      ).toBe(false);
+      expect(looksLikeForegroundLongLivedServer("node server.mjs &")).toBe(
+        false,
+      );
+    });
+
+    it("wraps foreground servers with timeout 8s without breaking other cmds", () => {
+      expect(withForegroundServerTimeout("node server.mjs")).toBe(
+        "timeout 8s node server.mjs",
+      );
+      expect(withForegroundServerTimeout("npm run dev", 10)).toBe(
+        "timeout 10s npm run dev",
+      );
+      expect(withForegroundServerTimeout("node --test test.ts")).toBe(
+        "node --test test.ts",
+      );
+      expect(withForegroundServerTimeout(`node -e "console.log(1)"`)).toBe(
+        `node -e "console.log(1)"`,
+      );
+      expect(
+        withForegroundServerTimeout(["node", "server.mjs"]),
+      ).toEqual(["timeout", "8s", "node", "server.mjs"]);
+      expect(
+        withForegroundServerTimeout(["node", "--test", "t.ts"]),
+      ).toEqual(["node", "--test", "t.ts"]);
+    });
+
+    it("analyzeCommandTimeout surfaces server-hang action for node server.mjs", () => {
+      const report = analyzeCommandTimeout(
+        "node server.mjs",
+        "Listening on 3000\n",
+        "",
+        56_300,
+      );
+      expect(report.rootCauseHint).toMatch(/long-lived server/i);
+      expect(report.diagnosticBlock).toMatch(/curl/);
+      expect(report.diagnosticBlock).toMatch(/PID/);
+      expect(report.diagnosticBlock.split("\n").length).toBeLessThan(15);
+    });
   });
 });

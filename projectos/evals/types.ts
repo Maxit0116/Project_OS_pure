@@ -199,6 +199,8 @@ export interface EvalRunTelemetry {
 export const NON_FATAL_EVAL_STOP_REASONS = [
   "max_turns",
   "token_budget",
+  /** V15-1 canonical alias of token_budget (KV-cache-aware ceiling). */
+  "budget_exceeded",
 ] as const;
 
 export type NonFatalEvalStopReason =
@@ -232,9 +234,10 @@ export interface EvalRunTrace {
   timedOut?: boolean;
   error?: string;
   /**
-   * Structured AgentToolLoop / runner stop reason (e.g. `max_turns`,
-   * `token_budget`, `wall_clock`, `completed`). Soft budget stops are
-   * recorded here without setting `error`.
+   * Structured AgentToolLoop / runner stop reason.
+   * Canonical V15-1 set: `completed` | `max_turns` | `budget_exceeded` |
+   * `aborted` | `error` (plus diagnostic aliases like `wall_clock`).
+   * Soft budget stops are recorded here without setting `error`.
    */
   stopReason?: string;
   /** Optional free-form notes for reports. */
@@ -274,6 +277,12 @@ export interface EvalGradeResult {
   totalTurnsAcrossAttempts?: number;
   durationMs: number;
   changedPaths: readonly string[];
+  /**
+   * V15-1: structured stop reason propagated from {@link EvalRunTrace}
+   * into JSON/Markdown eval reports (`completed` | `max_turns` |
+   * `budget_exceeded` | `aborted` | `error` | …).
+   */
+  stopReason?: string;
   telemetry?: EvalRunTelemetry;
   /** Best-of-N accounting mirrored from the run trace. */
   bestOfN?: EvalBestOfNTelemetry;

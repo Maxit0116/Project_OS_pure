@@ -221,15 +221,20 @@ export function gradeTask(input: {
   if (trace.timedOut) {
     setFail("timeout_or_hang", "Runner timed out");
   }
-  // Soft budget stops (`max_turns` / `token_budget`) are structured metadata —
-  // never fail Pass@1 solely because the loop exhausted a soft budget when the
-  // workspace already satisfies grading assertions (V6-1). Fatal / hard errors
-  // still get AG-14 taxonomy classification instead of collapsing to unknown (V6-4).
+  // Soft budget stops (`max_turns` / `token_budget` / `budget_exceeded`) are
+  // structured metadata — never fail Pass@1 solely because the loop exhausted
+  // a soft budget when the workspace already satisfies grading assertions
+  // (V6-1 / V15-1). Fatal / hard errors still get AG-14 taxonomy classification
+  // instead of collapsing to unknown (V6-4).
   if (trace.error && !isNonFatalEvalStopReason(trace.error)) {
     const err = trace.error;
     if (/\bwall[_ -]?clock\b|timed?\s*out|timeout/i.test(err)) {
       setFail("timeout_or_hang", `Runner error: ${err}`);
-    } else if (/\btoken[_]?budget\b|\bcost[_]?budget\b|context\s*(overflow|window|limit)/i.test(err)) {
+    } else if (
+      /\btoken[_]?budget\b|\bbudget_exceeded\b|\bcost[_]?budget\b|context\s*(overflow|window|limit)/i.test(
+        err,
+      )
+    ) {
       setFail("context_overflow", `Runner error: ${err}`);
     } else if (/\bmax[_]?turns\b|budget_exhausted/i.test(err)) {
       setFail("incomplete_plan", `Runner error: ${err}`);
@@ -380,6 +385,7 @@ export function gradeTask(input: {
     turns: trace.turns,
     durationMs: trace.durationMs,
     changedPaths,
+    ...(trace.stopReason ? { stopReason: trace.stopReason } : {}),
     ...(trace.totalTurnsAcrossAttempts !== undefined
       ? { totalTurnsAcrossAttempts: trace.totalTurnsAcrossAttempts }
       : {}),

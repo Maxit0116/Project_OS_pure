@@ -139,13 +139,14 @@ export interface DeepSeekEvalRunnerOptions {
   /** Override Explore / subagent delegation (default off). */
   delegation?: boolean;
   /**
-   * Path C V14-1: register isolated `explore_codebase` subagent.
-   * Default **true** for upgraded deepseek (force false for baseline /
-   * `--no-explore`). Ignored when `rawBaseline` is true.
+   * Path C V15-1: register isolated `explore_codebase` subagent.
+   * Default **false** (opt-in via `--explore` / `enableExploreSubagent: true`).
+   * V14 default-on burned +259k tokens with 0 wins on medium repos.
+   * Ignored when `rawBaseline` is true (always off).
    */
   enableExploreSubagent?: boolean;
   /**
-   * Path C V14-1: refuse premature zero-edit finish once.
+   * Path C V14-1 / V15-1: refuse premature zero-edit finish once.
    * Default **true** for upgraded deepseek (force false for baseline /
    * `--no-zero-diff-gate`). Ignored when `rawBaseline` is true.
    */
@@ -397,8 +398,8 @@ export function resolveDeepSeekPathCOptions(
     contextCompactor: options.contextCompactor !== false,
     codingDiscipline: options.codingDiscipline !== false,
     delegation: options.delegation === true,
-    // V14-1: explore_codebase + zero-diff finish gate default ON for Path C.
-    enableExploreSubagent: options.enableExploreSubagent !== false,
+    // V15-1: explore_codebase is opt-in (default off); zero-diff gate stays ON.
+    enableExploreSubagent: options.enableExploreSubagent === true,
     zeroDiffFinishGate: options.zeroDiffFinishGate !== false,
     // V14-2: heterogeneous model tiering is opt-in only.
     tieredModels: options.tieredModels === true,

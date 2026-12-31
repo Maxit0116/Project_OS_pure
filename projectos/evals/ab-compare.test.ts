@@ -171,7 +171,8 @@ describe("deepseek-baseline Path C config", () => {
       postEditVerifier: true,
       contextCompactor: true,
       codingDiscipline: true,
-      enableExploreSubagent: true,
+      // V15-1: explore is opt-in (default false); zero-diff gate stays on.
+      enableExploreSubagent: false,
       zeroDiffFinishGate: true,
       tieredModels: false,
       exactMatchEditFile: false,
@@ -180,6 +181,10 @@ describe("deepseek-baseline Path C config", () => {
     });
     expect(resolveDeepSeekPathCOptions({ bestOfN: 3 }).bestOfN).toBe(3);
     expect(resolveDeepSeekPathCOptions({ rawBaseline: true }).bestOfN).toBe(1);
+    expect(
+      resolveDeepSeekPathCOptions({ enableExploreSubagent: true })
+        .enableExploreSubagent,
+    ).toBe(true);
     expect(
       resolveDeepSeekPathCOptions({ enableExploreSubagent: false })
         .enableExploreSubagent,
@@ -306,7 +311,8 @@ describe("deepseek-baseline Path C config", () => {
       dispose();
       expect(seen[0]?.postEditVerifier).toMatchObject({ enabled: true });
       expect(seen[0]?.contextCompactor).toBe(true);
-      expect(seen[0]?.enableExploreSubagent).toBe(true);
+      // V15-1: explore opt-in (default false); zero-diff gate stays on.
+      expect(seen[0]?.enableExploreSubagent).toBe(false);
       expect(seen[0]?.zeroDiffFinishGate).toBe(true);
     } finally {
       spy.mockRestore();

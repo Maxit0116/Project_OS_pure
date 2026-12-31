@@ -561,6 +561,25 @@ export {
 } from "./zero-diff-finish-gate.js";
 export type { ZeroDiffFinishGateState } from "./zero-diff-finish-gate.js";
 
+/** Path C V15-1 KV-cache-aware effective token budget + finish/repair grace. */
+export {
+  KV_CACHE_HIT_COST_RATIO,
+  FINISH_REPAIR_GRACE_TURNS,
+  FINISH_REPAIR_GRACE_TOKENS,
+  computeEffectiveTokens,
+  createFinishRepairGraceState,
+  armFinishRepairGrace,
+  evaluateTokenBudgetExhaustion,
+  shouldAutoArmFinishRepairGrace,
+  normalizeAgentStopReason,
+} from "./effective-token-budget.js";
+export type {
+  AgentStopReason,
+  TokenUsageForBudget,
+  FinishRepairGraceState,
+  BudgetExhaustionDecision,
+} from "./effective-token-budget.js";
+
 /** V8-2 / V11-1 Git-Native Independent Clean-Context Verifier (`DiffVerifier`). */
 export {
   DEFAULT_VERIFICATION_TIMEOUT_MS,

@@ -1,0 +1,183 @@
+/**
+ * V15 consolidation — --save-trajectories bridge coverage.
+ */
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  evalTaskToCodingTrajectory,
+  saveEvalReportTrajectories,
+} from "./trajectory-persist.js";
+import type { EvalReport, EvalRunTrace, EvalTaskReport } from "./types.js";
+
+const disposers: Array<() => void> = [];
+
+afterEach(() => {
+  while (disposers.length > 0) {
+    disposers.pop()?.();
+  }
+});
+
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  disposers.push(() => {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  });
+  return dir;
+}
+
+function taskReport(
+  overrides: Partial<EvalTaskReport> = {},
+): EvalTaskReport {
+  return {
+    taskId: "bugfix-typo-constant",
+    name: "Fix typo",
+    prompt: "Fix the typo",
+    category: "bugfix",
+    passed: false,
+    failureTaxonomy: "incomplete_plan",
+    reasons: ["No file changes"],
+    turns: 3,
+    durationMs: 1_200,
+    changedPaths: [],
+    stopReason: "max_turns",
+    telemetry: {
+      inputTokens: 1_000,
+      outputTokens: 100,
+      promptCacheHitTokens: 400,
+      subagentTokens: 0,
+      toolCalls: 2,
+    },
+    ...overrides,
+  };
+}
+
+function reportOf(tasks: EvalTaskReport[]): EvalReport {
+  return {
+    schemaVersion: 2,
+    generatedAt: "2026-12-31T00:00:00.000Z",
+    runnerId: "deepseek",
+    total: tasks.length,
+    passed: tasks.filter((t) => t.passed).length,
+    failed: tasks.filter((t) => !t.passed).length,
+    passAt1: 0,
+    passAtK: 0,
+    passAtKValue: 1,
+    totalTurns: tasks.reduce((s, t) => s + t.turns, 0),
+    totalDurationMs: tasks.reduce((s, t) => s + t.durationMs, 0),
+    avgTurns: 0,
+    avgDurationMs: 0,
+    failureTaxonomyCounts: {
+      context_overflow: 0,
+      edit_mismatch: 0,
+      stuck_loop: 0,
+      test_regression: 0,
+      permission_denied: 0,
+      timeout_or_hang: 0,
+      incomplete_plan: 1,
+      unknown: 0,
+    },
+    tasks,
+  };
+}
+
+describe("trajectory-persist (V15 --save-trajectories)", () => {
+  it("maps eval task + trace into a CodingTrajectoryRecord", () => {
+    const task = taskReport();
+    const trace: EvalRunTrace = {
+      taskId: task.taskId,
+      turns: 3,
+      durationMs: 1_200,
+      toolCalls: [
+        {
+          name: "read_file",
+          ok: true,
+          path: "src/index.js",
+          args: { path: "src/index.js" },
+        },
+        {
+          name: "bash",
+          ok: false,
+          error: "DEEPSEEK_API_KEY=sk-test-fake-0000 exploded",
+          args: { command: "echo $DEEPSEEK_API_KEY" },
+        },
+      ],
+      filesWritten: [],
+      stopReason: "max_turns",
+    };
+
+    const record = evalTaskToCodingTrajectory({
+      report: reportOf([task]),
+      task,
+      trace,
+      suite: "core",
+      model: "deepseek-chat",
+      index: 0,
+    });
+
+    expect(record.taskId).toBe("bugfix-typo-constant");
+    expect(record.runner).toBe("deepseek");
+    expect(record.suite).toBe("core");
+    expect(record.model).toBe("deepseek-chat");
+    expect(record.stopReason).toBe("max_turns");
+    expect(record.failureClass).toBe("incomplete_plan");
+    expect(record.tokens.cachedInput).toBe(400);
+    // KV-aware: (1000-400) + round(400*0.1) + 100 = 600+40+100 = 740
+    expect(record.tokens.effectiveTokens).toBe(740);
+    expect(record.toolCalls).toHaveLength(2);
+    expect(record.toolCalls[0]?.name).toBe("read_file");
+  });
+
+  it("saves sanitized trajectories + analysis when dir is provided", () => {
+    const dir = tempDir("traj-persist-");
+    const task = taskReport();
+    const report = reportOf([task]);
+    const traces: EvalRunTrace[] = [
+      {
+        taskId: task.taskId,
+        turns: 3,
+        durationMs: 1_200,
+        toolCalls: [
+          {
+            name: "bash",
+            ok: false,
+            error: "Authorization: Bearer sk-test-fake-0000",
+            args: { command: "curl -H 'Authorization: Bearer sk-test-fake-0000'" },
+          },
+        ],
+        filesWritten: [],
+        stopReason: "max_turns",
+      },
+    ];
+
+    const result = saveEvalReportTrajectories({
+      dir,
+      report,
+      traces,
+      suite: "core",
+      model: "deepseek-chat",
+    });
+
+    expect(result.saved).toBe(1);
+    expect(existsSync(join(dir, "trajectories.jsonl"))).toBe(true);
+    expect(existsSync(join(dir, "self-improvement-report.md"))).toBe(true);
+    expect(result.fixturesExported).toBe(1);
+    expect(readdirSync(join(dir, "regression-fixtures")).length).toBe(1);
+
+    const jsonl = readFileSync(join(dir, "trajectories.jsonl"), "utf8");
+    expect(jsonl).not.toContain("sk-test-fake-0000");
+    expect(jsonl).toContain("[REDACTED]");
+  });
+});

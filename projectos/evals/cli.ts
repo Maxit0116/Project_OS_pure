@@ -51,6 +51,7 @@ import {
   type EvalSuiteId,
 } from "./suites.js";
 import { runStressSuite } from "./stress/index.js";
+import { saveEvalReportTrajectories } from "./trajectory-persist.js";
 import type {
   EvalReport,
   FailureTaxonomy,
@@ -102,7 +103,7 @@ function parseArgs(argv: string[]): {
   abCandidatePath: string | null;
   abOutMd: string | null;
   abOutJson: string | null;
-  /** Path C V14-1: force-enable explore_codebase on deepseek (default on). */
+  /** Path C V15-1: force-enable explore_codebase on deepseek (default off / opt-in). */
   explore: boolean | null;
   /** Path C V14-1: force-disable zero-diff finish gate on deepseek. */
   noZeroDiffGate: boolean;
@@ -111,6 +112,11 @@ function parseArgs(argv: string[]): {
    * Default false; also enabled by DEEPSEEK_TIERED_MODELS=1.
    */
   tieredModels: boolean;
+  /**
+   * Path C V15-3: when set, persist sanitized CodingTrajectoryRecord entries
+   * via TrajectoryStore under this directory. Default null = no-op (CI-safe).
+   */
+  saveTrajectoriesDir: string | null;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -136,6 +142,7 @@ function parseArgs(argv: string[]): {
   let explore: boolean | null = null;
   let noZeroDiffGate = false;
   let tieredModels = false;
+  let saveTrajectoriesDir: string | null = null;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -287,6 +294,10 @@ function parseArgs(argv: string[]): {
       noZeroDiffGate = true;
     } else if (arg === "--tiered-models") {
       tieredModels = true;
+    } else if (arg === "--save-trajectories") {
+      const next = argv[++i];
+      if (!next) throw new Error("--save-trajectories requires a directory path");
+      saveTrajectoriesDir = resolve(next);
     } else if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
@@ -335,6 +346,7 @@ function parseArgs(argv: string[]): {
     explore,
     noZeroDiffGate,
     tieredModels,
+    saveTrajectoriesDir,
   };
 }
 
@@ -382,9 +394,9 @@ Options:
                          only on DiffVerifier failure does Attempt 2+ spawn
                          in a fresh clean-slate worktree with a priorFailureBrief.
                          Ignored for --runner deepseek-baseline (always 1).
-  --explore              V14-1: force-enable explore_codebase on --runner
-                         deepseek (already default-on for Path C).
-  --no-explore           V14-1: disable explore_codebase on --runner deepseek.
+  --explore              V15-1: opt-in explore_codebase on --runner deepseek
+                         (default off after V14 +259k token tax / 0 wins).
+  --no-explore           V15-1: explicitly keep explore_codebase off (default).
                          Ignored for deepseek-baseline (always off).
   --no-zero-diff-gate    V14-1: disable the zero-diff finish gate on --runner
                          deepseek (default-on for Path C). Ignored for
@@ -394,6 +406,12 @@ Options:
                          DEEPSEEK_REASONER_MODEL||deepseek-reasoner). Also
                          enabled by DEEPSEEK_TIERED_MODELS=1. Default off.
                          Ignored for deepseek-baseline (always off).
+  --save-trajectories DIR
+                         V15-3: persist sanitized CodingTrajectoryRecord
+                         entries via TrajectoryStore under DIR (JSONL +
+                         per-run JSON + self-improvement report + failed
+                         regression fixtures). Opt-in; omitted by default
+                         so CI stays fast and clean.
   --ab-compare           V13-2 honest A/B scorecard. Without JSON paths, runs
                          deepseek-baseline then deepseek on --suite and diffs.
   --ab-baseline PATH     Baseline eval-report.json for offline A/B compare.
@@ -704,7 +722,7 @@ async function main(): Promise<void> {
       const concurrency =
         args.concurrency ??
         (isDeepSeek ? 2 : 1);
-      const { report } = await runEvalSuite({
+      const { report, traces } = await runEvalSuite({
         runner,
         tasks: codingTasks,
         concurrency,
@@ -717,6 +735,24 @@ async function main(): Promise<void> {
       printScorecard(report);
       console.log(`Wrote ${jsonPath}`);
       console.log(`Wrote ${mdPath}`);
+      if (args.saveTrajectoriesDir) {
+        const trajOut =
+          args.runners.length > 1 || args.abCompare
+            ? join(args.saveTrajectoriesDir, runner.id)
+            : args.saveTrajectoriesDir;
+        const saved = saveEvalReportTrajectories({
+          dir: trajOut,
+          report,
+          traces,
+          suite: args.suite,
+          model: args.model,
+        });
+        console.log(
+          `Trajectories: saved ${saved.saved} → ${saved.dir}` +
+            (saved.analysisPath ? ` | report ${saved.analysisPath}` : "") +
+            ` | fixtures ${saved.fixturesExported}`,
+        );
+      }
       if (report.failed > 0 && !args.compare && !args.gate && !args.abCompare) {
         process.exitCode = 1;
       }

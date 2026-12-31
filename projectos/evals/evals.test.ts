@@ -544,7 +544,11 @@ describe("grader", () => {
     const workspaceDir = trackMaterialize("bugfix-typo-constant");
     applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
 
-    for (const stopReason of ["max_turns", "token_budget"] as const) {
+    for (const stopReason of [
+      "max_turns",
+      "token_budget",
+      "budget_exceeded",
+    ] as const) {
       const grade = gradeTask({
         task,
         workspaceDir,
@@ -556,7 +560,28 @@ describe("grader", () => {
       });
       expect(grade.passed).toBe(true);
       expect(grade.failureTaxonomy).toBeNull();
+      expect(grade.stopReason).toBe(stopReason);
     }
+  });
+
+  it("propagates stopReason into EvalTaskResult / markdown reports (V15-1)", () => {
+    const task = getEvalTask("bugfix-typo-constant");
+    const workspaceDir = trackMaterialize("bugfix-typo-constant");
+    applyExpectedOverlay(workspaceDir, "bugfix-typo-constant");
+    const grade = gradeTask({
+      task,
+      workspaceDir,
+      trace: baseTrace({ stopReason: "budget_exceeded" }),
+    });
+    expect(grade.stopReason).toBe("budget_exceeded");
+    const report = buildReport({
+      runnerId: "deepseek",
+      tasks: [task],
+      grades: [grade],
+    });
+    expect(report.tasks[0]?.stopReason).toBe("budget_exceeded");
+    const md = renderMarkdownReport(report);
+    expect(md).toMatch(/Stop reason: `budget_exceeded`/);
   });
 
   it("accepts edit_patch / apply_multi_file_patch as write_file equivalents (outcome-first)", () => {

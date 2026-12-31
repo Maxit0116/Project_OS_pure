@@ -216,6 +216,9 @@ export function renderMarkdownReport(report: EvalReport): string {
     lines.push("");
     lines.push(`- Category: \`${task.category}\``);
     lines.push(`- Turns: ${task.turns}`);
+    if (task.stopReason) {
+      lines.push(`- Stop reason: \`${task.stopReason}\``);
+    }
     if (task.totalTurnsAcrossAttempts !== undefined) {
       lines.push(
         `- Total turns across attempts: ${task.totalTurnsAcrossAttempts}`,
