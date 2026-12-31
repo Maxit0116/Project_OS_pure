@@ -1,7 +1,7 @@
 /**
- * GC-6.6 product semantic: openAgentFlowForRun must flip canvasOverlay to
- * agent-flow AND bind workbench.activeRunId (same-run context). Overlay-only
- * open that leaves the idle empty page is insufficient.
+ * GC-6.6 product semantic: openAgentFlowForRun must open the agent-flow center
+ * tab AND bind workbench.activeRunId (same-run context). Tab-open without
+ * binding the run leaves the idle empty page and is insufficient.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatSessionStore } from '../../state/chatSessionStore'
@@ -20,13 +20,13 @@ describe('GC-6.6 associated Run jump (store semantic)', () => {
 
   it('openAgentFlowForRun opens agent-flow and binds activeRunId', () => {
     expect(useChatSessionStore.getState().agentFlowOpen).toBe(false)
-    expect(useChatSessionStore.getState().canvasOverlay).not.toBe('agent-flow')
+    expect(useWorkbenchStore.getState().centerTab).not.toBe('agent-flow')
     expect(useWorkbenchStore.getState().activeRunId).toBeNull()
 
     useChatSessionStore.getState().openAgentFlowForRun('run_jump_1')
 
     expect(useChatSessionStore.getState().agentFlowOpen).toBe(true)
-    expect(useChatSessionStore.getState().canvasOverlay).toBe('agent-flow')
+    expect(useWorkbenchStore.getState().centerTab).toBe('agent-flow')
     expect(useWorkbenchStore.getState().activeRunId).toBe('run_jump_1')
   })
 
@@ -64,7 +64,7 @@ describe('GC-6.6 associated Run jump (store semantic)', () => {
     })
 
     useChatSessionStore.getState().openAgentFlowForRun('run_missing_xyz')
-    expect(useChatSessionStore.getState().canvasOverlay).toBe('agent-flow')
+    expect(useWorkbenchStore.getState().centerTab).toBe('agent-flow')
     expect(useWorkbenchStore.getState().activeRunId).toBe('run_missing_xyz')
 
     // restoreRunFlow is async — wait for honest error surface

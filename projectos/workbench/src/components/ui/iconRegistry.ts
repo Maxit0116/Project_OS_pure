@@ -26,6 +26,7 @@ import {
   RefreshCw,
   Scan,
   Search,
+  Settings2,
   Sparkles,
   Spline,
   Trash2,
@@ -83,6 +84,7 @@ export const ICON_REGISTRY = {
   'view.agentFlow': custom(AgentFlowIcon, 'Agent 流程'),
   'view.agentFlowTimeline': lucide(History, 'Agent 时间轴'),
   'view.agentPool': lucide(UsersRound, 'Agent Pool'),
+  'view.settings': lucide(Settings2, '设置'),
 
   'entity.github': { icon: GithubIcon, label: 'GitHub', source: 'brand' },
   'entity.agent': lucide(Bot, 'Agent'),
