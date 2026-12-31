@@ -38,6 +38,10 @@ import type {
   PostEditVerifierEventPhase,
   VerificationReport,
 } from "./verifier/types.js";
+import type {
+  CleanContextDiagnosisInput,
+  CleanContextDiagnosisResult,
+} from "./verifier/clean-context-diagnostician.js";
 import type { AgentToolProfile } from "./tool-profile.js";
 import {
   FULL_BUILTIN_TOOL_NAMES,
@@ -641,6 +645,27 @@ export interface AgentToolLoopOptions {
     editFailCycleThreshold?: number;
   };
   /**
+   * V28 Track B: 1-shot clean-context architectural diagnostician after a
+   * dead-end rollback. Default-on whenever dead-end rollback is armed; set
+   * `false` to keep only the default fresh-start trailing user message.
+   * Optional object form supports injectable `diagnose` for tests.
+   */
+  cleanContextRollbackDiagnosis?:
+    | boolean
+    | {
+        enabled?: boolean;
+        timeoutMs?: number;
+        /**
+         * Injectable diagnostician (unit / loop tests). When omitted, the
+         * loop's model is used with `tools: []` and bounded maxOutputTokens.
+         */
+        diagnose?: (
+          input: CleanContextDiagnosisInput,
+        ) =>
+          | Promise<CleanContextDiagnosisResult>
+          | CleanContextDiagnosisResult;
+      };
+  /**
    * Prior conversation messages to continue on this session (multi-turn
    * follow-ups). When set, the loop seeds from these messages and appends
    * `userPrompt` instead of starting a cold system+user transcript.
@@ -881,6 +906,12 @@ export interface AgentToolLoopResult {
    * is configured, even if `deadEndRollbacks` stayed 0.
    */
   rollbackBackend?: "git" | "snapshot" | "disabled";
+  /**
+   * V28 Track B: true when the clean-context architectural diagnostician
+   * produced a usable pivot plan that was injected into the trailing
+   * rollback user message. Additive / optional.
+   */
+  rollbackDiagnosisUsed?: boolean;
   /**
    * V21: how many behavioral-verification nudges were injected this run
    * (syntax-only DiffVerifier → runtime probe; capped at 1).

@@ -100,6 +100,7 @@ import type {
 } from "./types.js";
 import type { VerificationReport } from "./verifier/types.js";
 import {
+  appendDiagnosisToFreshStartMessage,
   buildCleanContextRepairPrompt,
   buildDeterministicRepairPrompt,
   buildSpecVerifierRepairPrompt,
@@ -109,7 +110,9 @@ import {
   emptySpecVerifierMetrics,
   formatVerificationReportSummary,
   isWorkspaceEditToolName,
+  listWorkspaceFilesForDiagnosis,
   resolvePostEditVerifier,
+  runCleanContextDiagnosis,
   runSpecVerifier,
   runWorkspaceVerification,
   shouldRunPostEditVerifier,
@@ -117,6 +120,7 @@ import {
   verifierMetricsFromEvents,
   snapshotWorkspaceFiles,
   workspaceHasChangesSince,
+  type CleanContextDiagnosisDeps,
   type SpecVerifierMetrics,
 } from "./verifier/index.js";
 import {
@@ -221,6 +225,31 @@ function resolveDeadEndRollbackCheckpoint(
       ? { editFailCycleThreshold: raw.editFailCycleThreshold }
       : {}),
   });
+}
+
+/**
+ * V28 Track B: clean-context architectural diagnosis after dead-end rollback.
+ * Default-on whenever dead-end rollback is armed; opt out via
+ * `cleanContextRollbackDiagnosis: false`.
+ */
+function resolveCleanContextRollbackDiagnosis(
+  options: Pick<AgentToolLoopOptions, "cleanContextRollbackDiagnosis">,
+  deadEndRollbackArmed: boolean,
+): {
+  enabled: boolean;
+  timeoutMs?: number;
+  diagnose?: CleanContextDiagnosisDeps["diagnose"];
+} {
+  if (!deadEndRollbackArmed) return { enabled: false };
+  const raw = options.cleanContextRollbackDiagnosis;
+  if (raw === false) return { enabled: false };
+  if (raw === undefined || raw === true) return { enabled: true };
+  if (raw.enabled === false) return { enabled: false };
+  return {
+    enabled: true,
+    ...(raw.timeoutMs !== undefined ? { timeoutMs: raw.timeoutMs } : {}),
+    ...(raw.diagnose ? { diagnose: raw.diagnose } : {}),
+  };
 }
 
 /** V20: bash that exercises HTTP/SSE/shutdown after a source edit. */
@@ -564,6 +593,12 @@ export class AgentToolLoopEngine {
     });
     let deadEndRollbacks = 0;
     let pendingDeadEndHint: string | null = null;
+    /** V28 Track B: clean-context diagnosis after dead-end rollback. */
+    const rollbackDiagnosis = resolveCleanContextRollbackDiagnosis(
+      options,
+      deadEndRollback !== null,
+    );
+    let rollbackDiagnosisUsed = false;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
         ? await createBuiltinToolsWithMcp(
@@ -1566,7 +1601,51 @@ export class AgentToolLoopEngine {
                     });
                     if (action) {
                       deadEndRollbacks = deadEndRollback.getDeadEndRollbacks();
-                      pendingDeadEndHint = action.userMessage;
+                      let rollbackUserMessage = action.userMessage;
+
+                      // V28 Track B: 1-shot clean-context architectural
+                      // diagnosis (zero prior tunnel-vision turns). Errors /
+                      // timeouts never crash the loop — keep default message.
+                      if (rollbackDiagnosis.enabled) {
+                        try {
+                          const diagnosis = await runCleanContextDiagnosis(
+                            {
+                              taskPrompt: options.userPrompt,
+                              revertedDiffSummary:
+                                action.revertedDiffSummary ?? "",
+                              restoredPaths: action.result.restoredPaths,
+                              failingOutput: action.failureSignature ?? "",
+                              workspaceFiles: listWorkspaceFilesForDiagnosis(
+                                options.workspaceRoot,
+                              ),
+                              ...(options.signal
+                                ? { signal: options.signal }
+                                : {}),
+                            },
+                            {
+                              model: options.model,
+                              ...(rollbackDiagnosis.diagnose
+                                ? { diagnose: rollbackDiagnosis.diagnose }
+                                : {}),
+                              ...(rollbackDiagnosis.timeoutMs !== undefined
+                                ? { timeoutMs: rollbackDiagnosis.timeoutMs }
+                                : {}),
+                            },
+                          );
+                          if (diagnosis.used && diagnosis.diagnosisText) {
+                            rollbackUserMessage =
+                              appendDiagnosisToFreshStartMessage(
+                                action.userMessage,
+                                diagnosis.diagnosisText,
+                              );
+                            rollbackDiagnosisUsed = true;
+                          }
+                        } catch {
+                          // Diagnostician must never crash the main loop.
+                        }
+                      }
+
+                      pendingDeadEndHint = rollbackUserMessage;
                       trajectory.emit({
                         kind: "stuck_loop",
                         intervention: {
@@ -1574,7 +1653,7 @@ export class AgentToolLoopEngine {
                           reason: "repeated_failure",
                           fingerprint: `dead_end_rollback:${action.rollbackBackend}:${action.result.treeSha.slice(0, 12)}`,
                           consecutiveCount: deadEndRollbacks,
-                          systemMessage: action.userMessage,
+                          systemMessage: rollbackUserMessage,
                         },
                         turn,
                         timestamp: nowIso(),
@@ -2640,6 +2719,7 @@ export class AgentToolLoopEngine {
         ? {
             deadEndRollbacks,
             rollbackBackend: deadEndRollback.getRollbackBackend(),
+            ...(rollbackDiagnosisUsed ? { rollbackDiagnosisUsed: true } : {}),
           }
         : {}),
       ...(behavioralNudges > 0 || postEditVerifier.enabled

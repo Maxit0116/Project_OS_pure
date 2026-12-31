@@ -63,6 +63,16 @@ export interface DeadEndRollbackAction {
   editFailCycles: number;
   deadEndBreakerTriggers: number;
   rollbackBackend: Exclude<DeadEndRollbackBackend, "disabled">;
+  /**
+   * V28: latest failing verification / bash signature observed before
+   * rollback (for clean-context architectural diagnosis).
+   */
+  failureSignature?: string;
+  /**
+   * V28: brief unified / textual summary of the broken approach that was
+   * just reverted (captured BEFORE restore; bounded ~4k chars).
+   */
+  revertedDiffSummary?: string;
 }
 
 /** Skip dirs when walking for the file-snapshot backend. */
@@ -352,6 +362,77 @@ function buildFreshStartMessage(input: {
   ].join(" ");
 }
 
+const REVERTED_DIFF_CHAR_BUDGET = 4_000;
+
+/**
+ * Capture a brief summary of the broken worktree vs the clean checkpoint
+ * BEFORE restore, for the V28 clean-context diagnostician.
+ */
+function captureRevertedDiffSummary(input: {
+  workspaceRoot: string;
+  backend: Exclude<DeadEndRollbackBackend, "disabled">;
+  treeSha: string | null;
+  fileSnapshot: FileSnapshot | null;
+}): string {
+  const root = resolve(input.workspaceRoot);
+  if (input.backend === "git" && input.treeSha) {
+    const diff = runGit(root, [
+      "diff",
+      "--no-color",
+      "--stat",
+      input.treeSha,
+    ]);
+    const unified = runGit(root, [
+      "diff",
+      "--no-color",
+      input.treeSha,
+    ]);
+    const parts: string[] = [];
+    if (diff.ok && diff.stdout) parts.push(diff.stdout);
+    if (unified.ok && unified.stdout) parts.push(unified.stdout);
+    const joined = parts.join("\n").trim();
+    if (joined) {
+      return joined.length > REVERTED_DIFF_CHAR_BUDGET
+        ? joined.slice(0, REVERTED_DIFF_CHAR_BUDGET) +
+            `\n…[truncated ${joined.length - REVERTED_DIFF_CHAR_BUDGET} chars]`
+        : joined;
+    }
+  }
+
+  if (input.backend === "snapshot" && input.fileSnapshot) {
+    const lines: string[] = [];
+    for (const [rel, baseline] of input.fileSnapshot.files) {
+      const abs = join(root, rel);
+      let current: string | null = null;
+      try {
+        if (existsSync(abs) && statSync(abs).isFile()) {
+          current = readFileSync(abs, "utf8");
+        }
+      } catch {
+        current = null;
+      }
+      if (current === null || current === baseline) continue;
+      lines.push(`--- a/${rel}`);
+      lines.push(`+++ b/${rel}`);
+      // Keep a tiny before/after snippet only (bounded overall below).
+      const before = baseline.slice(0, 400).replace(/\n/g, "\\n");
+      const after = current.slice(0, 400).replace(/\n/g, "\\n");
+      lines.push(`@@ reverted @@`);
+      lines.push(`-${before}`);
+      lines.push(`+${after}`);
+      if (lines.join("\n").length > REVERTED_DIFF_CHAR_BUDGET) break;
+    }
+    const joined = lines.join("\n").trim();
+    if (joined) {
+      return joined.length > REVERTED_DIFF_CHAR_BUDGET
+        ? joined.slice(0, REVERTED_DIFF_CHAR_BUDGET) + "\n…[truncated]"
+        : joined;
+    }
+  }
+
+  return "";
+}
+
 /**
  * Stateful mid-run green-checkpoint + single-shot dead-end rollback.
  */
@@ -574,6 +655,16 @@ export class DeadEndRollbackCheckpoint {
       this.editFailCycles >= this.editFailCycleThreshold;
     if (!should) return null;
 
+    // V28: capture the broken approach BEFORE restore for clean-context
+    // architectural diagnosis (workspace is still dirty here).
+    const revertedDiffSummary = captureRevertedDiffSummary({
+      workspaceRoot: input.workspaceRoot,
+      backend: this.backend as Exclude<DeadEndRollbackBackend, "disabled">,
+      treeSha: this.treeSha,
+      fileSnapshot: this.fileSnapshot,
+    });
+    const failureSignature = this.lastFailureSignature || undefined;
+
     let result: DeadEndRollbackResult;
     if (this.backend === "git" && this.treeSha) {
       result = restoreTrackedToTree(input.workspaceRoot, this.treeSha);
@@ -602,10 +693,10 @@ export class DeadEndRollbackCheckpoint {
         editFailCycles: this.editFailCycleThreshold,
         deadEndBreakerTriggers: input.deadEndBreakerTriggers,
         backend: result.rollbackBackend,
-        ...(this.lastFailureSignature
-          ? { failureSignature: this.lastFailureSignature }
-          : {}),
+        ...(failureSignature ? { failureSignature } : {}),
       }),
+      ...(failureSignature ? { failureSignature } : {}),
+      ...(revertedDiffSummary ? { revertedDiffSummary } : {}),
     };
   }
 }
