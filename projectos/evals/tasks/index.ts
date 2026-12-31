@@ -21,7 +21,7 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  * - **runtime-fullstack** (6): V14-3 / V16 Path C live HTTP/API Node server tasks graded by
  *   booting `server.mjs` + `runRuntimeVerification` (`--suite runtime-fullstack`)
  * - **hard-engineering** (6): V17 tier-2 multi-module tasks (`--suite hard-engineering`)
- * - **tier3-engineering** (8): V24/V27 tier-3 multi-module tasks (`--suite tier3-engineering`)
+ * - **tier3-engineering** (12): V24/V27/V29 tier-3 multi-module tasks (`--suite tier3-engineering`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -901,7 +901,7 @@ export const RUNTIME_FULLSTACK_EVAL_TASKS: readonly EvalTaskDefinition[] =
 export const HARD_ENGINEERING_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("hard-engineering"));
 
-/** V24 tier-3 engineering suite. */
+/** V24/V27/V29 tier-3 engineering suite. */
 export const TIER3_ENGINEERING_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("tier3-engineering"));
 

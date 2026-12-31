@@ -1,7 +1,7 @@
 /**
- * V24/V27 tier3-engineering suite regression.
+ * V24/V27/V29 tier3-engineering suite regression.
  *
- * Unpatched fixtures must fail grading 8/8; gold overlays must pass 8/8.
+ * Unpatched fixtures must fail grading 12/12; gold overlays must pass 12/12.
  */
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -33,10 +33,10 @@ const TRACE = {
   filesWritten: ["src"] as string[],
 };
 
-describe("V27 tier3-engineering suite", () => {
-  it("catalog has exactly 8 tier3-engineering tasks", () => {
-    expect(TIER3_ENGINEERING_EVAL_TASKS).toHaveLength(8);
-    expect(filterCodingTasksBySuite("tier3-engineering")).toHaveLength(8);
+describe("V29 tier3-engineering suite", () => {
+  it("catalog has exactly 12 tier3-engineering tasks", () => {
+    expect(TIER3_ENGINEERING_EVAL_TASKS).toHaveLength(12);
+    expect(filterCodingTasksBySuite("tier3-engineering")).toHaveLength(12);
     for (const task of TIER3_ENGINEERING_EVAL_TASKS) {
       expect(task.suites).toEqual(["tier3-engineering"]);
     }
@@ -49,10 +49,14 @@ describe("V27 tier3-engineering suite", () => {
       "tier3-idempotent-retry-queue",
       "tier3-wal-crash-recovery",
       "tier3-sse-proxy-backpressure-resume",
+      "tier3-event-sourcing-outbox-idempotency",
+      "tier3-incremental-dag-cache-invalidation",
+      "tier3-streaming-json-framer-backpressure",
+      "tier3-rbac-policy-inheritance-conflict",
     ]);
   });
 
-  it("unpatched fixtures fail grading 8/8", () => {
+  it("unpatched fixtures fail grading 12/12", () => {
     for (const task of TIER3_ENGINEERING_EVAL_TASKS) {
       const workspaceDir = trackMaterialize(task.fixtureId ?? task.id);
       const grade = gradeTask({
@@ -66,7 +70,7 @@ describe("V27 tier3-engineering suite", () => {
     }
   }, 300_000);
 
-  it("gold overlays pass grading 8/8", () => {
+  it("gold overlays pass grading 12/12", () => {
     for (const task of TIER3_ENGINEERING_EVAL_TASKS) {
       const workspaceDir = trackMaterialize(task.fixtureId ?? task.id);
       applyExpectedOverlay(workspaceDir, task.expectedId ?? task.id);
