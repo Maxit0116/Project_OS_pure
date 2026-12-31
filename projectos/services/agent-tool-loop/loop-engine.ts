@@ -84,6 +84,10 @@ import {
   resolveEnableExploreSubagent,
   type ExploreSubagentUsage,
 } from "../harness/explore-subagent.js";
+import {
+  resolveCompletionAndCheckpointGuard,
+  type CompletionAndCheckpointGuard,
+} from "../harness/completion-and-checkpoint-guard.js";
 import type {
   AgentFileDiffRecord,
   AgentLoopMessage,
@@ -594,6 +598,16 @@ export class AgentToolLoopEngine {
     });
     let deadEndRollbacks = 0;
     let pendingDeadEndHint: string | null = null;
+    /** V30 Track A: best-checkpoint + time-to-first-edit + pre-finish gates. */
+    const completionGuard = resolveCompletionAndCheckpointGuard({
+      includeBuiltins,
+      ...(options.completionAndCheckpointGuard !== undefined
+        ? {
+            completionAndCheckpointGuard: options.completionAndCheckpointGuard,
+          }
+        : {}),
+    });
+    let pendingCompletionGuardHint: string | null = null;
     /** V28 Track B: clean-context diagnosis after dead-end rollback. */
     const rollbackDiagnosis = resolveCleanContextRollbackDiagnosis(
       options,
@@ -1087,6 +1101,24 @@ export class AgentToolLoopEngine {
           pendingZeroDiffHint = null;
         }
 
+        if (pendingCompletionGuardHint) {
+          messages.push({ role: "user", content: pendingCompletionGuardHint });
+          pendingCompletionGuardHint = null;
+        }
+
+        // V30 Track A: time-to-first-edit / post-rollback zero-edit nudges.
+        if (completionGuard) {
+          completionGuard.observeTurnAfterRollback();
+          const firstEditNudge = completionGuard.maybeTimeToFirstEditNudge({
+            turn,
+            toolCalls: trajectory.toolCallCount(),
+            workspaceRoot: options.workspaceRoot,
+          });
+          if (firstEditNudge) {
+            messages.push({ role: "user", content: firstEditNudge.message });
+          }
+        }
+
         if (pendingPostEditRepairHint) {
           messages.push({ role: "user", content: pendingPostEditRepairHint });
           pendingPostEditRepairHint = null;
@@ -1424,6 +1456,7 @@ export class AgentToolLoopEngine {
                 ) {
                   touchedPaths.push(result.data.path);
                 }
+                completionGuard?.observeSourceEdit(touchedPaths);
                 if (touchedPaths.length > 0) {
                   syncRouteSignals(routeSignals, { touchedPaths });
                 }
@@ -1461,6 +1494,14 @@ export class AgentToolLoopEngine {
                   );
                   deadEndRollback?.observeVerificationOrBash({ ok: true });
                   deadEndBreaker?.observeVerificationPassed();
+                  completionGuard?.observeTestOutput({
+                    output: String(
+                      result.content ?? result.verification.summary ?? "",
+                    ),
+                    workspaceRoot: options.workspaceRoot,
+                    turn,
+                    isVerificationCommand: true,
+                  });
                 }
               } else if (result.verification && result.verification.ok === false) {
                 const verifyCmd =
@@ -1476,6 +1517,14 @@ export class AgentToolLoopEngine {
                 // real green latch when an incidental `false`/`cat` fails.
                 if (looksLikeVerificationCommand(verifyCmd)) {
                   deadEndBreaker?.observeVerificationFailed();
+                  completionGuard?.observeTestOutput({
+                    output: String(
+                      result.content ?? result.verification.summary ?? "",
+                    ),
+                    workspaceRoot: options.workspaceRoot,
+                    turn,
+                    isVerificationCommand: true,
+                  });
                 }
               }
 
@@ -1544,6 +1593,12 @@ export class AgentToolLoopEngine {
                         ok: verifyOk,
                         content: result.content,
                       });
+                      completionGuard?.observeTestOutput({
+                        output: String(result.content ?? ""),
+                        workspaceRoot: options.workspaceRoot,
+                        turn,
+                        isVerificationCommand: true,
+                      });
                       if (verifyOk && lastSourceEditTurn > 0) {
                         deadEndRollback?.refreshGreenCheckpoint(
                           options.workspaceRoot,
@@ -1594,8 +1649,16 @@ export class AgentToolLoopEngine {
                     errorsOrRetries += 1;
                   }
 
-                  // V24 Path #3: at most one git-native rollback per run.
-                  if (deadEndRollback) {
+                  // V24 Path #3 + V30 Track A: at most one rollback per run.
+                  // Gate: never while test scores are improving; only after
+                  // ≥3 consecutive flat/regressed edit→test cycles (when
+                  // scores were observed). After a legacy empty/green wipe,
+                  // immediately re-apply bestCheckpoint when it has edits so
+                  // partial progress is not lost to HEAD amnesia.
+                  if (
+                    deadEndRollback &&
+                    (completionGuard?.shouldAllowDeadEndRollback() ?? true)
+                  ) {
                     const action = deadEndRollback.maybeRollback({
                       workspaceRoot: options.workspaceRoot,
                       deadEndBreakerTriggers,
@@ -1603,6 +1666,35 @@ export class AgentToolLoopEngine {
                     if (action) {
                       deadEndRollbacks = deadEndRollback.getDeadEndRollbacks();
                       let rollbackUserMessage = action.userMessage;
+                      let restoredPaths = action.result.restoredPaths;
+                      let rollbackBackend = action.rollbackBackend;
+                      let attemptLedger = "";
+
+                      // V30: restore bestCheckpoint (non-empty progress) over
+                      // the destructive empty-HEAD wipe when available.
+                      if (completionGuard?.hasBestCheckpointWithEdits()) {
+                        const best = completionGuard.restoreBestCheckpoint(
+                          options.workspaceRoot,
+                        );
+                        if (best) {
+                          restoredPaths = best.restoredPaths;
+                          rollbackBackend = best.checkpoint.backend;
+                          attemptLedger = best.ledger;
+                          rollbackUserMessage =
+                            `Best-checkpoint rollback: restored ` +
+                            `${best.restoredPaths.length} file(s) to the best ` +
+                            `scored progress ` +
+                            `(${best.checkpoint.score.passed} passed / ` +
+                            `${best.checkpoint.score.failed} failed) instead of ` +
+                            `wiping to empty HEAD.`;
+                        }
+                      }
+                      if (!attemptLedger && completionGuard) {
+                        attemptLedger = completionGuard.buildLedgerForPrune(
+                          completionGuard.getTelemetry()
+                            .bestCheckpointRestores > 0,
+                        );
+                      }
 
                       // V28 Track B: 1-shot clean-context architectural
                       // diagnosis (zero prior tunnel-vision turns). Errors /
@@ -1615,7 +1707,7 @@ export class AgentToolLoopEngine {
                               taskPrompt: options.userPrompt,
                               revertedDiffSummary:
                                 action.revertedDiffSummary ?? "",
-                              restoredPaths: action.result.restoredPaths,
+                              restoredPaths,
                               failingOutput: action.failureSignature ?? "",
                               workspaceFiles: listWorkspaceFilesForDiagnosis(
                                 options.workspaceRoot,
@@ -1648,12 +1740,13 @@ export class AgentToolLoopEngine {
                       // attention-anchored to failed lock.ts edits / test
                       // spam. Keep messages[0]/messages[1] byte-identical
                       // for KV-cache; replace the rest with ONE pivot brief.
+                      // V30: always preserve the compact Attempt & Diff Ledger.
                       rollbackUserMessage = buildPostRollbackPivotBrief({
-                        restoredPaths: action.result.restoredPaths,
-                        backend: action.rollbackBackend,
+                        restoredPaths,
+                        backend: rollbackBackend,
                         editFailCycles: action.editFailCycles,
                         deadEndBreakerTriggers: action.deadEndBreakerTriggers,
-                        baseFreshStartMessage: action.userMessage,
+                        baseFreshStartMessage: rollbackUserMessage,
                         ...(action.failureSignature
                           ? { failureSignature: action.failureSignature }
                           : {}),
@@ -1661,6 +1754,10 @@ export class AgentToolLoopEngine {
                           ? { diagnosisText }
                           : {}),
                       });
+                      if (attemptLedger) {
+                        rollbackUserMessage =
+                          `${rollbackUserMessage}\n\n${attemptLedger}`;
+                      }
 
                       messages = pruneRevertedTurnsOnRollback(
                         messages,
@@ -1675,7 +1772,7 @@ export class AgentToolLoopEngine {
                         intervention: {
                           kind: "reflect",
                           reason: "repeated_failure",
-                          fingerprint: `dead_end_rollback:${action.rollbackBackend}:${action.result.treeSha.slice(0, 12)}`,
+                          fingerprint: `dead_end_rollback:${rollbackBackend}:${action.result.treeSha.slice(0, 12)}`,
                           consecutiveCount: deadEndRollbacks,
                           systemMessage: rollbackUserMessage,
                         },
@@ -1766,6 +1863,7 @@ export class AgentToolLoopEngine {
               ) {
                 workspaceMutated = true;
                 observeBashMutationForZeroDiffGate(zeroDiffState);
+                completionGuard?.observeSourceEdit([]);
               }
             }
           }
@@ -2338,6 +2436,27 @@ export class AgentToolLoopEngine {
               }),
             );
             continue;
+          } else if (
+            // V30 Track A: pre-finish completion & dirty-test verification gate
+            // (zero-edit / prompt-named untouched / dirty-since-last-test).
+            // Hard-capped at 2 rejections per run — never infinite.
+            completionGuard &&
+            toolCalls.length === 0 &&
+            turn < maxTurns
+          ) {
+            const rejection = completionGuard.evaluatePreFinishGate({
+              userPrompt: options.userPrompt,
+              workspaceRoot: options.workspaceRoot,
+              isCodingTask: includeBuiltins,
+            });
+            if (rejection) {
+              pendingCompletionGuardHint = rejection.message;
+              armFinishRepairGrace(
+                finishRepairGrace,
+                "zero_diff_finish_gate",
+              );
+              continue;
+            }
           }
 
           stopReason = "completed";
@@ -2762,6 +2881,16 @@ export class AgentToolLoopEngine {
             compactedToolOutputs: compactedToolOutputsTotal,
             compactedCharsSaved: compactedCharsSavedTotal,
           }
+        : {}),
+      ...(completionGuard
+        ? (() => {
+            const t = completionGuard.getTelemetry();
+            return {
+              bestCheckpointRestores: t.bestCheckpointRestores,
+              zeroEditGuardTriggers: t.zeroEditGuardTriggers,
+              preFinishGateTriggers: t.preFinishGateTriggers,
+            };
+          })()
         : {}),
     });
   }

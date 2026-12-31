@@ -99,6 +99,8 @@ describe("AgentToolLoop AG-12 model tiering integration", () => {
       model,
       policy: policyForSrc(),
       budget: { maxTurns: 4 },
+      // Read-only summarize fixture — isolate from V30 pre-finish gates.
+      completionAndCheckpointGuard: false,
       modelTiering: {
         router: {
           primaryModelId: "primary",

@@ -780,6 +780,18 @@ export interface AgentToolLoopOptions {
    */
   zeroDiffFinishGate?: boolean;
   /**
+   * V30 Track A: best-checkpoint rollback gating, time-to-first-edit budget,
+   * and pre-finish completion / dirty-test verification gate.
+   * Default-on when builtins are included; set false to disable.
+   */
+  completionAndCheckpointGuard?:
+    | boolean
+    | {
+        enabled?: boolean;
+        flatRegressCycleThreshold?: number;
+        preFinishMaxRejections?: number;
+      };
+  /**
    * Path C V23: mutable per-run routing signal bag updated live by the loop
    * (dead-end breaker, DiffVerifier / specVerifier catches, touched source
    * files). Owned by the caller — never shared across concurrent tasks.
@@ -934,6 +946,19 @@ export interface AgentToolLoopResult {
    * V27 Track A: total characters removed by long-horizon tool-output stubs.
    */
   compactedCharsSaved?: number;
+  /**
+   * V30 Track A: how many times a best-checkpoint (non-empty-HEAD) restore
+   * ran instead of wiping to the empty/clean baseline.
+   */
+  bestCheckpointRestores?: number;
+  /**
+   * V30 Track A: time-to-first-edit / post-rollback zero-edit nudge count.
+   */
+  zeroEditGuardTriggers?: number;
+  /**
+   * V30 Track A: pre-finish completion gate rejections (capped at 2 / run).
+   */
+  preFinishGateTriggers?: number;
 }
 
 export type {
