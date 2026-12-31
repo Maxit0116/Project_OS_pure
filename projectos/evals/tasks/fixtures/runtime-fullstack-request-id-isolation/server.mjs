@@ -41,8 +41,9 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method === "POST" && url.pathname === "/api/echo") {
     const raw = await readBody(req).catch(() => "");
-    // Yield so concurrent requests overwrite currentRequestId mid-flight.
-    await new Promise((r) => setImmediate(r));
+    // BUG: 40ms window so concurrent handlers overwrite currentRequestId
+    // before the response is written (setImmediate alone is often too short).
+    await new Promise((r) => setTimeout(r, 40));
     let message = "";
     try {
       message = JSON.parse(raw || "{}").message ?? "";

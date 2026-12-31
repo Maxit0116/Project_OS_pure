@@ -249,7 +249,16 @@ function requestIdSequentialAssertions(): RuntimeHttpAssertion[] {
 }
 
 function requestIdBurst(): RuntimeParallelBurst {
-  const ids = ["req-alpha", "req-bravo", "req-charlie", "req-delta", "req-echo"];
+  const ids = [
+    "req-alpha",
+    "req-bravo",
+    "req-charlie",
+    "req-delta",
+    "req-echo",
+    "req-foxtrot",
+    "req-golf",
+    "req-hotel",
+  ];
   return {
     name: "concurrent-echo",
     requests: ids.map((id) => ({

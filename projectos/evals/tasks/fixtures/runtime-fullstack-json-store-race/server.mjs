@@ -29,7 +29,7 @@ function readBody(req) {
 async function bump() {
   // BUG: yield between read and write so concurrent requests race.
   const current = counter;
-  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setTimeout(r, 15));
   counter = current + 1;
   return counter;
 }
