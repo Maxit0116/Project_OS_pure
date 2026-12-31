@@ -30,6 +30,7 @@ import {
   LARGE_REPO_EVAL_TASKS,
   REAL_REPO_REPLAY_EVAL_TASKS,
   REALWORLD_EVAL_TASKS,
+  RUNTIME_FULLSTACK_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   renderMarkdownReport,
   runEvalSuite,
@@ -106,7 +107,8 @@ describe("eval catalog", () => {
         REALWORLD_EVAL_TASKS.length +
         SELF_REPO_EVAL_TASKS.length +
         LARGE_REPO_EVAL_TASKS.length +
-        REAL_REPO_REPLAY_EVAL_TASKS.length,
+        REAL_REPO_REPLAY_EVAL_TASKS.length +
+        RUNTIME_FULLSTACK_EVAL_TASKS.length,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -188,6 +190,27 @@ describe("eval catalog", () => {
     }
     expect(listEvalTaskIds()).toContain("real-repo-replay-hang-heredoc");
     expect(listEvalTaskIds()).toContain("real-repo-replay-sandbox-bind");
+  });
+
+  it("adds V14-3 runtime-fullstack live HTTP suite (3 tasks)", () => {
+    expect(RUNTIME_FULLSTACK_EVAL_TASKS).toHaveLength(3);
+    expect(filterCodingTasksBySuite("runtime-fullstack")).toHaveLength(3);
+    expect(normalizeSuiteId("RUNTIME-FULLSTACK")).toBe("runtime-fullstack");
+    for (const task of RUNTIME_FULLSTACK_EVAL_TASKS) {
+      expect(task.suites).toEqual(["runtime-fullstack"]);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+      expect(task.grading.mustTouchPaths).toEqual(["server.mjs"]);
+      expect(task.prompt.toLowerCase()).toMatch(/live http|http contract|boots the/);
+    }
+    expect(listEvalTaskIds()).toContain(
+      "runtime-fullstack-auth-middleware-order",
+    );
+    expect(listEvalTaskIds()).toContain(
+      "runtime-fullstack-pagination-cursor",
+    );
+    expect(listEvalTaskIds()).toContain(
+      "runtime-fullstack-graceful-error-json",
+    );
   });
 
   it("has fixtures and expected overlays for every coding task", () => {
