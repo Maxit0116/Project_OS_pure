@@ -198,6 +198,36 @@ test_pool.py::test_drain
       expect(next).toContain("--test-timeout=10000");
       expect(next).toContain("path with spaces/test.ts");
     });
+
+    it("V12-2: preserves newlines in multiline bash heredocs", () => {
+      const heredoc = [
+        "cat <<'EOF' > out.txt",
+        "line1",
+        "line2",
+        "EOF",
+      ].join("\n");
+      // Non-node-test: returned byte-identical (early return).
+      expect(withNodeTestTimeout(heredoc, 15_000)).toBe(heredoc);
+
+      // node --test + heredoc: inject timeout without flattening newlines.
+      const nodeHeredoc = [
+        "node --test <<'EOF'",
+        "import test from 'node:test';",
+        "test('ok', () => {});",
+        "EOF",
+      ].join("\n");
+      const next = withNodeTestTimeout(nodeHeredoc, 15_000);
+      expect(next).toContain("\n");
+      expect(next.split("\n")).toEqual([
+        "node --test --test-timeout=15000 <<'EOF'",
+        "import test from 'node:test';",
+        "test('ok', () => {});",
+        "EOF",
+      ]);
+      // Heredoc body must remain intact (no space-joined flatten).
+      expect(next).not.toBe(next.replace(/\n/g, " "));
+      expect(next).toContain("import test from 'node:test';\ntest('ok'");
+    });
   });
 
   it("end-to-end: hanging TAP + withNodeTestTimeout action guidance", () => {

@@ -1,10 +1,23 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ExecCommand } from "../../../contracts/exec-command.js";
+import { withNodeTestTimeout } from "../hang-diagnostics.js";
 import {
   DEFAULT_NODE_TEST_TIMEOUT_MS,
   prepareCommandWithNodeTestTimeout,
+  runOsSandboxedCommand,
 } from "../os-sandbox-runner.js";
+
+const tempRoots: string[] = [];
+
+afterEach(() => {
+  for (const root of tempRoots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 function cmd(
   command: string,
@@ -74,6 +87,68 @@ describe("prepareCommandWithNodeTestTimeout", () => {
       12_000,
     );
     expect(prepared.args).toContain("--test-timeout=12000");
+  });
+
+  it("V12-2: preserves multiline heredoc newlines in bash -lc scripts", () => {
+    const heredoc = [
+      "cat <<'EOF' > out.txt",
+      "line1",
+      "line2",
+      "EOF",
+    ].join("\n");
+    const prepared = prepareCommandWithNodeTestTimeout(
+      cmd("/bin/bash", ["-lc", heredoc]),
+    );
+    expect(prepared.args[1]).toBe(heredoc);
+    expect(prepared.args[1]).toContain("\nline1\nline2\n");
+
+    // node --test wrapped in a heredoc-bearing script must keep newlines.
+    const nodeHeredoc = [
+      "node --test <<'EOF'",
+      "import test from 'node:test';",
+      "test('ok', () => {});",
+      "EOF",
+    ].join("\n");
+    const preparedNode = prepareCommandWithNodeTestTimeout(
+      cmd("/bin/bash", ["-lc", nodeHeredoc]),
+    );
+    expect(preparedNode.args[1]).toContain("\n");
+    expect(preparedNode.args[1]).toContain("--test-timeout=15000");
+    expect(preparedNode.args[1]?.split("\n")[0]).toBe(
+      "node --test --test-timeout=15000 <<'EOF'",
+    );
+  });
+});
+
+describe("V12-2 heredoc end-to-end via withNodeTestTimeout + os-sandbox-runner", () => {
+  it("writes multiline file contents through a real bash heredoc", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-heredoc-"));
+    tempRoots.push(root);
+
+    const heredoc = [
+      "cat <<'EOF' > out.txt",
+      "line1",
+      "line2",
+      "EOF",
+    ].join("\n");
+
+    // Prove the timeout helper leaves non-node-test heredocs intact.
+    expect(withNodeTestTimeout(heredoc, 15_000)).toBe(heredoc);
+
+    const result = await runOsSandboxedCommand({
+      cwd: root,
+      command: {
+        command: "/bin/bash",
+        args: ["-lc", heredoc],
+        timeoutMs: 5_000,
+      },
+      approvalResolved: true,
+    });
+
+    expect(result.blocked).toBeFalsy();
+    expect(result.status).toBe("passed");
+    expect(result.command.args[1]).toBe(heredoc);
+    expect(readFileSync(join(root, "out.txt"), "utf8")).toBe("line1\nline2\n");
   });
 });
 

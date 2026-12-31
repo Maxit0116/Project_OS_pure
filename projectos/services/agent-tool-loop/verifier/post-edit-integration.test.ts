@@ -639,6 +639,149 @@ describe("postEditVerifier loop integration", () => {
     expect(repair).toBeDefined();
   });
 
+  it("V12-2: triggers on pure-bash edit in non-git temp workspace via mtime fingerprint", async () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src", "migrate.ts"), "export const v = 1;\n");
+
+    let verifyCalls = 0;
+    const model = new ScriptedModel([
+      {
+        output: "mutate via bash heredoc",
+        toolCalls: [
+          {
+            id: "b1",
+            name: "bash",
+            arguments: {
+              command:
+                "cat <<'EOF' > src/migrate.ts\nexport const v = 2;\nEOF",
+            },
+          },
+        ],
+      },
+      { output: "migration done", finishReason: "stop" },
+    ]);
+
+    const result = await runAgentToolLoop({
+      workspaceRoot: root,
+      projectId: "p",
+      runId: "r-nongit-bash",
+      userPrompt: "Apply schema migration via shell.",
+      model,
+      policy: policyForSrc(),
+      includeBuiltins: false,
+      tools: [
+        {
+          name: "bash",
+          description: "stub bash that rewrites a file (no fileDiffs)",
+          readOnly: false,
+          parameters: {
+            type: "object",
+            properties: { command: { type: "string" } },
+            required: ["command"],
+            additionalProperties: false,
+          },
+          async execute() {
+            writeFileSync(
+              join(root, "src", "migrate.ts"),
+              "export const v = 2;\n",
+            );
+            return {
+              ok: true,
+              content: JSON.stringify({ ok: true, exitCode: 0, stdout: "ok" }),
+            };
+          },
+        },
+      ],
+      codingDiscipline: false,
+      contextCompactor: false,
+      sandboxApprovalResolved: true,
+      policyAskResolved: true,
+      budget: { maxTurns: 6, maxWallClockMs: 20_000 },
+      postEditVerifier: {
+        enabled: true,
+        maxRepairRounds: 0,
+        runTests: false,
+        runVerification: async () => {
+          verifyCalls += 1;
+          return cleanReport();
+        },
+      },
+    });
+
+    expect(result.status).toBe("completed");
+    expect(verifyCalls).toBeGreaterThanOrEqual(1);
+    expect(result.verifierMetrics?.checksRun).toBeGreaterThanOrEqual(1);
+  });
+
+  it("V12-2: records verifierMetrics on max_turns budget exit after edits", async () => {
+    const root = tempWorkspace();
+    writeFileSync(join(root, "src", "a.ts"), "export const a = 1;\n");
+
+    let verifyCalls = 0;
+    const model = new ScriptedModel([
+      {
+        output: "edit",
+        toolCalls: [
+          {
+            id: "c1",
+            name: "write_file",
+            arguments: {
+              path: "src/a.ts",
+              contents: "export const a = 2;\n",
+            },
+          },
+        ],
+      },
+      {
+        output: "keep going",
+        toolCalls: [
+          {
+            id: "c2",
+            name: "write_file",
+            arguments: {
+              path: "src/a.ts",
+              contents: "export const a = 3;\n",
+            },
+          },
+        ],
+      },
+    ]);
+
+    const result = await runAgentToolLoop({
+      workspaceRoot: root,
+      projectId: "p",
+      runId: "r-budget-final",
+      userPrompt: "Edit until budget.",
+      model,
+      policy: policyForSrc(),
+      toolProfile: "golden",
+      codingDiscipline: false,
+      contextCompactor: false,
+      sandboxApprovalResolved: true,
+      policyAskResolved: true,
+      budget: { maxTurns: 2, maxWallClockMs: 20_000 },
+      postEditVerifier: {
+        enabled: true,
+        maxRepairRounds: 0,
+        runTests: false,
+        runVerification: async () => {
+          verifyCalls += 1;
+          return cleanReport();
+        },
+      },
+    });
+
+    expect(result.status).toBe("budget_exhausted");
+    expect(result.stopReason).toBe("max_turns");
+    expect(verifyCalls).toBeGreaterThanOrEqual(1);
+    expect(result.verifierMetrics).toEqual({
+      checksRun: verifyCalls,
+      failuresCaught: 0,
+      repairsSucceeded: 0,
+      tscSkippedCount: 0,
+    });
+  });
+
   it("clean pass adds zero extra model turns when already green", async () => {
     const root = tempWorkspace();
     writeFileSync(join(root, "src", "ok.ts"), "export const ok = false;\n");

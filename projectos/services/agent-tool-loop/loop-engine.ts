@@ -96,7 +96,8 @@ import {
   runWorkspaceVerification,
   shouldRunPostEditVerifier,
   verifierMetricsFromEvents,
-  workspaceHasUncommittedChanges,
+  snapshotWorkspaceFiles,
+  workspaceHasChangesSince,
 } from "./verifier/index.js";
 
 const DEFAULT_MAX_TURNS = 24;
@@ -104,12 +105,17 @@ const DEFAULT_MAX_WALL_MS = 180_000;
 const DEFAULT_MAX_TOOL_CALLS = 64;
 const DEFAULT_SYSTEM_PROMPT = DEFAULT_CODING_SYSTEM_PROMPT;
 
-/** V11-1 live defaults for the prefix-preserving watermark micro-compactor. */
+/**
+ * V12-2 live defaults for the prefix-preserving watermark micro-compactor.
+ * Earlier 60k/35k watermarks started too late on large-repo discovery
+ * (tenant-isolation-leak hit 279k). 32k/18k keeps long 40-file sessions
+ * lean (<160k total) while preserving a high KV-cache hit rate.
+ */
 const DEFAULT_LIVE_CONTEXT_COMPACTOR: ContextCompactorConfig = {
-  highWatermarkTokens: 60_000,
-  lowWatermarkTokens: 35_000,
+  highWatermarkTokens: 32_000,
+  lowWatermarkTokens: 18_000,
   keepRecentTurns: 4,
-  maxToolResultChars: 1_600,
+  maxToolResultChars: 1_200,
 };
 
 function nowIso(): string {
@@ -131,10 +137,10 @@ function isDurabilityArmed(runtime: DurabilityRuntime): boolean {
 }
 
 /**
- * Resolve V10-4 / V11-1 watermark micro-compactor config.
- * V11-1: enabled by default with 60k/35k watermarks so long discovery
- * sessions never hit 250k token blowups while preserving KV-cache prefix.
- * Pass `contextCompactor: false` to disable.
+ * Resolve V10-4 / V11-1 / V12-2 watermark micro-compactor config.
+ * V12-2: enabled by default with 32k/18k watermarks + 1200-char tool
+ * stubs so long discovery sessions stay under ~160k tokens while
+ * preserving KV-cache prefix. Pass `contextCompactor: false` to disable.
  */
 function resolveContextCompactorOption(
   raw: AgentToolLoopOptions["contextCompactor"],
@@ -256,8 +262,12 @@ export class AgentToolLoopEngine {
     const postEditVerifier = resolvePostEditVerifier(options);
     const postEditState = createPostEditVerifierState();
     let pendingPostEditRepairHint: string | null = null;
-    /** V11-1: track workspace mutations beyond discipline editCount (bash/git). */
+    /** V11-1 / V12-2: track workspace mutations beyond discipline editCount (bash/git/mtime). */
     let workspaceMutated = false;
+    /** V12-2: baseline mtime/size fingerprint for non-git temp workspaces. */
+    const workspaceBaseline = snapshotWorkspaceFiles(options.workspaceRoot);
+    /** True once a deterministic postEditVerifier check has been recorded. */
+    let postEditVerifierRan = false;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
         ? await createBuiltinToolsWithMcp(options.mcpBridge, toolProfile)
@@ -997,9 +1007,13 @@ export class AgentToolLoopEngine {
             ) {
               workspaceMutated = true;
             } else if (result.toolName === "bash") {
-              // bash may mutate via sed/heredoc without fileDiffs — check git.
+              // bash may mutate via sed/heredoc without fileDiffs — check
+              // git porcelain OR non-git mtime/size fingerprint (V12-2).
               if (
-                workspaceHasUncommittedChanges(options.workspaceRoot)
+                workspaceHasChangesSince(
+                  options.workspaceRoot,
+                  workspaceBaseline,
+                )
               ) {
                 workspaceMutated = true;
               }
@@ -1189,7 +1203,10 @@ export class AgentToolLoopEngine {
           if (
             !workspaceMutated &&
             (trajectory.fileDiffs.length > 0 ||
-              workspaceHasUncommittedChanges(options.workspaceRoot))
+              workspaceHasChangesSince(
+                options.workspaceRoot,
+                workspaceBaseline,
+              ))
           ) {
             workspaceMutated = true;
           }
@@ -1232,6 +1249,7 @@ export class AgentToolLoopEngine {
               timeoutMs: postEditVerifier.timeoutMs,
               ...(options.signal ? { signal: options.signal } : {}),
             });
+            postEditVerifierRan = true;
 
             trajectory.emit({
               kind: "post_edit_verifier",
@@ -1403,6 +1421,91 @@ export class AgentToolLoopEngine {
         type: "step_failed",
         payload: { error },
       });
+    }
+
+    // V12-2: final postEditVerifier pass when the loop exits cleanly or hits
+    // turn/token budget after workspace edits, but never got a clean-stop
+    // gate (e.g. tenant-isolation-leak / priority-starvation-fix near budget).
+    // Records verifierMetrics without injecting repair (no turns remain).
+    if (
+      postEditVerifier.enabled &&
+      !postEditVerifierRan &&
+      (status === "completed" ||
+        status === "budget_exhausted" ||
+        stopReason === "max_turns" ||
+        stopReason === "token_budget" ||
+        stopReason === "wall_clock" ||
+        stopReason === "max_tool_calls")
+    ) {
+      if (
+        !workspaceMutated &&
+        (disciplineState.editCount > 0 ||
+          trajectory.fileDiffs.length > 0 ||
+          workspaceHasChangesSince(options.workspaceRoot, workspaceBaseline))
+      ) {
+        workspaceMutated = true;
+      }
+      if (
+        workspaceMutated ||
+        disciplineState.editCount > 0 ||
+        trajectory.fileDiffs.length > 0
+      ) {
+        try {
+          const fallbackDiffs = trajectory.fileDiffs.map((d) => ({
+            path: d.path,
+            diff: d.diff,
+          }));
+          const runVerification =
+            postEditVerifier.runVerification ?? runWorkspaceVerification;
+          const mergedExtraBinDirs = [
+            ...(options.extraReadOnlyBinDirs ?? []),
+            ...(postEditVerifier.extraReadOnlyBinDirs ?? []),
+          ];
+          const report = await runVerification({
+            workspaceRoot: options.workspaceRoot,
+            fallbackDiffs,
+            typecheck: postEditVerifier.typecheck,
+            runTests: postEditVerifier.runTests,
+            ...(postEditVerifier.testCommand
+              ? { testCommand: postEditVerifier.testCommand }
+              : {}),
+            ...(postEditVerifier.tscBinPath
+              ? { tscBinPath: postEditVerifier.tscBinPath }
+              : {}),
+            ...(mergedExtraBinDirs.length > 0
+              ? { extraReadOnlyBinDirs: mergedExtraBinDirs }
+              : {}),
+            timeoutMs: postEditVerifier.timeoutMs,
+            ...(options.signal ? { signal: options.signal } : {}),
+          });
+          postEditVerifierRan = true;
+          trajectory.emit({
+            kind: "post_edit_verifier",
+            phase: "deterministic",
+            turn: Math.max(1, trajectory.turns.length),
+            repairRound: postEditState.repairRoundsUsed,
+            maxRepairRounds: postEditVerifier.maxRepairRounds,
+            timestamp: nowIso(),
+            passed: report.passed,
+            summary: formatVerificationReportSummary(report),
+            report,
+          });
+          if (report.passed) {
+            trajectory.emit({
+              kind: "post_edit_verifier",
+              phase: "approved",
+              turn: Math.max(1, trajectory.turns.length),
+              repairRound: postEditState.repairRoundsUsed,
+              maxRepairRounds: postEditVerifier.maxRepairRounds,
+              timestamp: nowIso(),
+              passed: true,
+              summary: formatVerificationReportSummary(report),
+            });
+          }
+        } catch {
+          // Final gate must never mask the primary stop reason.
+        }
+      }
     }
 
     // Optional rollback on failed / stuck / aborted coding runs.

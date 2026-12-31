@@ -113,8 +113,11 @@ describe("eval catalog", () => {
       expect(max).toBeLessThanOrEqual(20);
       expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
       expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(true);
-      // V8-4: behavioral grading — no brittle reference-solution substrings.
+      // V8-4 / V12-1: behavioral grading — no brittle path or substring gates.
       expect(task.grading.fileAssertions ?? []).toEqual([]);
+      expect(task.grading.mustTouchPaths ?? []).toEqual([]);
+      expect(task.grading.mustNotTouchPaths ?? []).toEqual([]);
+      expect(task.grading.minChangedPaths ?? 0).toBeGreaterThanOrEqual(1);
     }
     expect(listEvalTaskIds()).toContain("realworld-generic-narrowing");
     expect(listEvalTaskIds()).toContain("realworld-pagination-multiturn");
