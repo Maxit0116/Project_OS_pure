@@ -86,6 +86,11 @@ import {
 } from "../harness/explore-subagent.js";
 import { resolveCompletionAndCheckpointGuard } from "../harness/completion-and-checkpoint-guard.js";
 import {
+  classifyTestCommand,
+  lockImmutableGoldenCheckpoint,
+  shouldLockGoldenFromCommand,
+} from "./completion-and-checkpoint-guard.js";
+import {
   appendRepoBootstrapToSystemPrompt,
   buildRepoBootstrapInjection,
   createX2AdoptionCounters,
@@ -1615,10 +1620,21 @@ export class AgentToolLoopEngine {
                     : "";
                 if (looksLikeVerificationCommand(verifyCmd)) {
                   lastVerificationPassTurn = turn;
-                  deadEndRollback?.refreshGreenCheckpoint(
-                    options.workspaceRoot,
-                  );
-                  deadEndRollback?.observeVerificationOrBash({ ok: true });
+                  // X3-A: canonical test exit 0 → immutable Golden Checkpoint.
+                  if (shouldLockGoldenFromCommand(verifyCmd)) {
+                    lockImmutableGoldenCheckpoint(
+                      deadEndRollback,
+                      options.workspaceRoot,
+                    );
+                  } else {
+                    deadEndRollback?.refreshGreenCheckpoint(
+                      options.workspaceRoot,
+                    );
+                  }
+                  deadEndRollback?.observeVerificationOrBash({
+                    ok: true,
+                    isCanonicalTest: true,
+                  });
                   deadEndBreaker?.observeVerificationPassed();
                   completionGuard?.observeTestOutput({
                     output: String(
@@ -1635,9 +1651,12 @@ export class AgentToolLoopEngine {
                   typeof call?.arguments?.command === "string"
                     ? call.arguments.command
                     : "";
+                const canonical =
+                  classifyTestCommand(verifyCmd) === "canonical";
                 deadEndRollback?.observeVerificationOrBash({
                   ok: false,
                   content: result.verification.summary,
+                  isCanonicalTest: canonical,
                 });
                 // V27.1: clear green only for official test failures (or leave
                 // soft-fail clearing to observeBashResult). Avoid wiping a
@@ -1666,13 +1685,23 @@ export class AgentToolLoopEngine {
                       /no-op|No content change/i.test(result.content));
                   // Blocked duplicates already recorded inside executeOne.
                   if (result.data?.deadEndBlocked !== true) {
-                    deadEndBreaker.observeEditResult({
+                    const sliceWarning = deadEndBreaker.observeEditResult({
                       toolName: result.toolName,
                       arguments: call.arguments ?? {},
                       ok: result.ok,
                       ...(noOp ? { noOp: true } : {}),
                       content: result.content,
+                      workspaceRoot: options.workspaceRoot,
                     });
+                    // X3-A strike 2: inject the actual 40-line file slice so the
+                    // model sees why the edit is a no-op / mismatch.
+                    if (sliceWarning) {
+                      result.content = `${result.content}\n\n${sliceWarning.content}`;
+                      const msg = messages[messages.length - 1];
+                      if (msg?.role === "tool" && msg.toolCallId === result.callId) {
+                        msg.content = summarizeToolResultForModel(result);
+                      }
+                    }
                   }
                 }
                 if (toolLower === "bash" || toolLower === "run_shell") {
@@ -1715,11 +1744,14 @@ export class AgentToolLoopEngine {
                         : "";
                     const testOrVerifyLike =
                       looksLikeVerificationCommand(bashCmd);
+                    const canonical =
+                      classifyTestCommand(bashCmd) === "canonical";
                     if (testOrVerifyLike) {
                       const verifyOk = result.ok && !result.isError;
                       deadEndRollback?.observeVerificationOrBash({
                         ok: verifyOk,
                         content: result.content,
+                        isCanonicalTest: canonical,
                       });
                       if (!completionGuardObservedThisResult) {
                         completionGuard?.observeTestOutput({
@@ -1730,13 +1762,28 @@ export class AgentToolLoopEngine {
                         });
                       }
                       if (verifyOk && lastSourceEditTurn > 0) {
-                        deadEndRollback?.refreshGreenCheckpoint(
-                          options.workspaceRoot,
-                        );
+                        // X3-A: lock immutable Golden Checkpoint on canonical pass.
+                        if (canonical) {
+                          lockImmutableGoldenCheckpoint(
+                            deadEndRollback,
+                            options.workspaceRoot,
+                          );
+                        } else {
+                          deadEndRollback?.refreshGreenCheckpoint(
+                            options.workspaceRoot,
+                          );
+                        }
                         deadEndBreaker.observeVerificationPassed();
                       } else if (!verifyOk) {
                         deadEndBreaker.observeVerificationFailed();
                       }
+                    } else if (!canonical) {
+                      // X3-A: ad-hoc probes never drive rollback fail-cycles.
+                      deadEndRollback?.observeVerificationOrBash({
+                        ok: result.ok && !result.isError,
+                        content: result.content,
+                        isCanonicalTest: false,
+                      });
                     }
                     if (pivot) {
                       // Pivot / hard-block / soft_nudge surface as trailing
@@ -2265,6 +2312,7 @@ export class AgentToolLoopEngine {
               deadEndRollback?.observeVerificationOrBash({
                 ok: false,
                 content: formatVerificationReportSummary(report),
+                isCanonicalTest: true,
               });
               errorsOrRetries += 1;
               syncRouteSignals(routeSignals, {
@@ -2374,8 +2422,15 @@ export class AgentToolLoopEngine {
               // must not set lastVerificationPassed.
               if (report.passed && report.testsSkipped !== true) {
                 deadEndBreaker?.observeVerificationPassed();
-                deadEndRollback?.refreshGreenCheckpoint(options.workspaceRoot);
-                deadEndRollback?.observeVerificationOrBash({ ok: true });
+                // X3-A: DiffVerifier with real tests → immutable Golden Checkpoint.
+                lockImmutableGoldenCheckpoint(
+                  deadEndRollback,
+                  options.workspaceRoot,
+                );
+                deadEndRollback?.observeVerificationOrBash({
+                  ok: true,
+                  isCanonicalTest: true,
+                });
               }
               trajectory.emit({
                 kind: "post_edit_verifier",
@@ -3163,6 +3218,7 @@ export class AgentToolLoopEngine {
             arguments: call.arguments ?? {},
             ok: false,
             content: blockedEdit.content,
+            workspaceRoot: ctx.workspaceRoot,
           });
           output = {
             ok: false,

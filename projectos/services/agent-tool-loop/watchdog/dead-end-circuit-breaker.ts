@@ -2,9 +2,11 @@
  * Path C V19 / V20 / V24 — Dead-End Circuit Breaker.
  *
  * Stops live DeepSeek failure modes:
- * 1. Identical / no-op `edit_file` death spirals (≥2 consecutive identical
- *    target+args or no-op/same-failure) — hard-blocks the duplicate call and
- *    returns a concise error with a file snippet + any active TS diagnostics.
+ * 1. Identical / no-op `edit_file` death spirals — X3-A caps consecutive
+ *    repeating/no-op streaks at 3 per `(tool, path)`:
+ *    strike 2 → inject a 40-line file slice into the tool result;
+ *    strike 3 → hard-block that `(tool, path)` with a concrete strategy pivot.
+ *    Identical full-args duplicates also hard-block at the same threshold.
  * 2. Repetitive failing `bash` test/probe runs (≥3 consecutive identical /
  *    near-identical failures with no intervening file edits) — injects a
  *    trailing **user** pivot nudge (never mid-run `system`, so the KV-cache
@@ -47,7 +49,10 @@ const EDIT_TOOL_NAMES = new Set(["edit_file", "write_file"]);
 
 const BASH_TOOL_NAMES = new Set(["bash", "run_shell"]);
 
-const DEFAULT_IDENTICAL_EDIT_THRESHOLD = 2;
+/** X3-A: hard-block at strike 3 (never allow streak > 3 on identical no-ops). */
+const DEFAULT_IDENTICAL_EDIT_THRESHOLD = 3;
+/** X3-A: inject a 40-line file slice into the tool result at this strike. */
+const DEFAULT_EDIT_SLICE_STRIKE = 2;
 const DEFAULT_REPETITIVE_BASH_THRESHOLD = 3;
 /** V20: hard-block duplicate no-edit probe after a prior pivot (≈5–6 probes). */
 const DEFAULT_NO_EDIT_BASH_HARD_BLOCK_THRESHOLD = 5;
@@ -55,8 +60,10 @@ const DEFAULT_NO_EDIT_BASH_HARD_BLOCK_THRESHOLD = 5;
 const DEFAULT_ZERO_EDIT_EXIT0_SOFT_THRESHOLD = 3;
 /** V24: hard-block further zero-edit exit-0 bash at this streak. */
 const DEFAULT_ZERO_EDIT_EXIT0_HARD_THRESHOLD = 5;
-const SNIPPET_RADIUS = 4;
-const MAX_SNIPPET_CHARS = 1_200;
+/** X3-A: ~40-line window (20 above + target + 19 below). */
+const SNIPPET_RADIUS = 20;
+const MAX_SNIPPET_CHARS = 4_000;
+const MAX_SNIPPET_LINES = 40;
 
 /** Soft-failure signals that appear inside exit-0 probe stdout/stderr. */
 const SOFT_FAILURE_RE =
@@ -69,8 +76,13 @@ const BARE_PORT_RE = /(?::)\d{4,5}\b/g;
 const PID_RE = /\b(?:pid|process)[=:\s]+\d+\b/gi;
 
 export interface DeadEndCircuitBreakerOptions {
-  /** Consecutive identical edit signatures before hard-block (default 2). */
+  /** Consecutive identical / no-op edits before hard-block (default 3). */
   identicalEditThreshold?: number;
+  /**
+   * X3-A: strike at which a 40-line file slice is injected into the tool
+   * result without hard-blocking (default 2). Must be < identicalEditThreshold.
+   */
+  editSliceStrike?: number;
   /** Consecutive identical failing / no-edit probes before pivot nudge (default 3). */
   repetitiveBashThreshold?: number;
   /**
@@ -93,7 +105,8 @@ export interface DeadEndCircuitBreakerOptions {
 export type DeadEndEditBlockReason =
   | "identical_arguments"
   | "identical_no_op"
-  | "identical_failure";
+  | "identical_failure"
+  | "path_repetition";
 
 export interface DeadEndEditBlock {
   blocked: true;
@@ -103,6 +116,15 @@ export interface DeadEndEditBlock {
   /** Tool result content for the model (includes snippet + diagnostics). */
   content: string;
   path?: string;
+}
+
+/** X3-A: soft annotation returned on strike 2 (file slice, no hard-block). */
+export interface DeadEndEditSliceWarning {
+  blocked: false;
+  kind: "file_slice";
+  streak: number;
+  path: string;
+  content: string;
 }
 
 export type DeadEndBashPivotKind = "pivot" | "hard_block" | "soft_nudge";
@@ -278,9 +300,16 @@ function snippetAroundTarget(
     const firstLine = needle.split(/\r?\n/u)[0] ?? needle;
     center = lines.findIndex((line) => line.includes(firstLine.slice(0, 80)));
   }
-  if (center < 0) center = Math.min(20, Math.floor(lines.length / 2));
-  const start = Math.max(0, center - SNIPPET_RADIUS);
-  const end = Math.min(lines.length, center + SNIPPET_RADIUS + 1);
+  // Prefer the middle of the file when the needle is absent so a ~40-line
+  // window still covers the typical edit region (not just the file head).
+  if (center < 0) center = Math.floor(lines.length / 2);
+  let start = Math.max(0, center - SNIPPET_RADIUS);
+  let end = Math.min(lines.length, center + SNIPPET_RADIUS + 1);
+  // Cap to MAX_SNIPPET_LINES (~40) centered on the target region.
+  if (end - start > MAX_SNIPPET_LINES) {
+    start = Math.max(0, center - Math.floor(MAX_SNIPPET_LINES / 2));
+    end = Math.min(lines.length, start + MAX_SNIPPET_LINES);
+  }
   const body = lines
     .slice(start, end)
     .map((line, idx) => `${String(start + idx + 1).padStart(4, " ")}| ${line}`)
@@ -289,7 +318,26 @@ function snippetAroundTarget(
     body.length > MAX_SNIPPET_CHARS
       ? `${body.slice(0, MAX_SNIPPET_CHARS)}\n…[truncated]`
       : body;
-  return `Current file snippet (${relativePath}):\n${clipped}`;
+  return `Current file snippet (${relativePath}, ${end - start} lines):\n${clipped}`;
+}
+
+function buildSliceWarningContent(input: {
+  streak: number;
+  path: string;
+  snippet?: string;
+  diagnosticsBlock?: string;
+}): string {
+  const lines = [
+    `Dead-end circuit breaker: repeating/no-op edit on ${input.path} ` +
+      `(streak=${input.streak}/${DEFAULT_IDENTICAL_EDIT_THRESHOLD}).`,
+    "Your last edit was a no-op or mismatched the file. Inspect the actual " +
+      "40-line slice below, then pivot: re-read the failing test, inspect types, " +
+      "or try a different region/file. One more identical (tool, path) repetition " +
+      "will be hard-blocked.",
+    input.diagnosticsBlock,
+    input.snippet,
+  ].filter(Boolean);
+  return lines.join("\n\n");
 }
 
 function buildBlockContent(input: {
@@ -304,17 +352,25 @@ function buildBlockContent(input: {
       ? "identical edit_file arguments"
       : input.reason === "identical_no_op"
         ? "identical no-op edit (file unchanged)"
-        : "identical edit_file failure";
+        : input.reason === "path_repetition"
+          ? "repeating (tool, path) no-op/fail edits"
+          : "identical edit_file failure";
   const lines = [
     `Dead-end circuit breaker: blocked duplicate ${reasonLabel} ` +
       `(streak=${input.streak}).`,
     input.path ? `Target: ${input.path}` : undefined,
-    "Do NOT re-issue the same edit. Inspect the actual lines below, form a " +
-      "new hypothesis, or revert with `git checkout -- <file>` and try a different fix.",
+    "STRATEGY PIVOT REQUIRED: Do NOT re-issue the same edit on this path. " +
+      "Re-read the failing test, inspect types/diagnostics, try a different file " +
+      "or approach, or revert with `git checkout -- <file>` before editing again.",
     input.diagnosticsBlock,
     input.snippet,
   ].filter(Boolean);
   return lines.join("\n\n");
+}
+
+function pathKey(toolName: string, path: string | undefined): string | null {
+  if (!path) return null;
+  return `${normalizeText(toolName)}:${normalizeText(path)}`;
 }
 
 function buildNoEditProbePivotMessage(streak: number): string {
@@ -421,6 +477,7 @@ export function looksLikeVerificationCommand(command: string): boolean {
  */
 export class DeadEndCircuitBreaker {
   private readonly identicalEditThreshold: number;
+  private readonly editSliceStrike: number;
   private readonly repetitiveBashThreshold: number;
   private readonly noEditBashHardBlockThreshold: number;
   private readonly zeroEditExit0SoftThreshold: number;
@@ -429,6 +486,15 @@ export class DeadEndCircuitBreaker {
   private lastEditSignature: string | null = null;
   private lastEditOutcomeKey: string | null = null;
   private editStreak = 0;
+  /**
+   * X3-A: consecutive no-op / failing edits keyed by `(tool, path)` so slight
+   * argument variations cannot bypass the streak cap.
+   */
+  private lastPathKey: string | null = null;
+  private pathEditStreak = 0;
+  private lastPathOutcomeKey: string | null = null;
+  /** Paths currently hard-blocked until a successful non-noop edit elsewhere. */
+  private blockedPathKeys = new Set<string>();
 
   /** V19: non-zero / isError failing bash streak. */
   private lastBashFingerprint: string | null = null;
@@ -464,8 +530,17 @@ export class DeadEndCircuitBreaker {
   private lastVerificationPassed = false;
 
   constructor(options: DeadEndCircuitBreakerOptions = {}) {
-    this.identicalEditThreshold =
-      options.identicalEditThreshold ?? DEFAULT_IDENTICAL_EDIT_THRESHOLD;
+    this.identicalEditThreshold = Math.max(
+      2,
+      options.identicalEditThreshold ?? DEFAULT_IDENTICAL_EDIT_THRESHOLD,
+    );
+    this.editSliceStrike = Math.max(
+      1,
+      Math.min(
+        this.identicalEditThreshold - 1,
+        options.editSliceStrike ?? DEFAULT_EDIT_SLICE_STRIKE,
+      ),
+    );
     this.repetitiveBashThreshold =
       options.repetitiveBashThreshold ?? DEFAULT_REPETITIVE_BASH_THRESHOLD;
     this.noEditBashHardBlockThreshold = Math.max(
@@ -486,8 +561,10 @@ export class DeadEndCircuitBreaker {
   }
 
   /**
-   * Pre-execution gate for edit_file / write_file. Returns a hard-block when
-   * the normalized target+args match the previous edit (≥ threshold).
+   * Pre-execution gate for edit_file / write_file. Returns a hard-block when:
+   * - the normalized target+args match the previous edit (≥ threshold), OR
+   * - the same `(tool, path)` has already hit the no-op/fail streak cap, OR
+   * - the next `(tool, path)` repetition would push streak past the cap.
    */
   maybeBlockEdit(input: {
     toolName: string;
@@ -495,9 +572,75 @@ export class DeadEndCircuitBreaker {
     workspaceRoot: string;
   }): DeadEndEditBlock | null {
     if (!isEditTool(input.toolName)) return null;
+    const path = extractEditPath(input.arguments);
+    const pKey = pathKey(input.toolName, path);
     const signature = normalizeEditSignature(input.toolName, input.arguments);
+
+    const buildBlock = (
+      reason: DeadEndEditBlockReason,
+      streak: number,
+      fingerprint: string,
+    ): DeadEndEditBlock => {
+      const snippet = path
+        ? snippetAroundTarget(input.workspaceRoot, path, input.arguments)
+        : undefined;
+      let diagnosticsBlock: string | undefined;
+      if (path && isTsEditPath(path)) {
+        try {
+          const diags = collectInlineTsDiagnostics({
+            workspaceRoot: input.workspaceRoot,
+            filePath: path,
+          });
+          diagnosticsBlock = formatTsDiagnosticsBlock(diags);
+        } catch {
+          // ignore
+        }
+      }
+      return {
+        blocked: true,
+        reason,
+        fingerprint,
+        streak,
+        content: buildBlockContent({
+          reason,
+          streak,
+          ...(path ? { path } : {}),
+          ...(snippet ? { snippet } : {}),
+          ...(diagnosticsBlock ? { diagnosticsBlock } : {}),
+        }),
+        ...(path ? { path } : {}),
+      };
+    };
+
+    // Already hard-blocked this (tool, path) for the current dead-end streak.
+    if (pKey && this.blockedPathKeys.has(pKey)) {
+      return buildBlock(
+        "path_repetition",
+        Math.max(this.pathEditStreak + 1, this.identicalEditThreshold),
+        pKey,
+      );
+    }
+
+    // Same (tool, path) no-op/fail streak about to exceed the cap.
+    if (
+      pKey &&
+      this.lastPathKey === pKey &&
+      (this.lastPathOutcomeKey === "noop" ||
+        this.lastPathOutcomeKey === "fail") &&
+      this.pathEditStreak + 1 >= this.identicalEditThreshold
+    ) {
+      this.blockedPathKeys.add(pKey);
+      return buildBlock(
+        this.lastPathOutcomeKey === "noop"
+          ? "identical_no_op"
+          : "path_repetition",
+        this.pathEditStreak + 1,
+        pKey,
+      );
+    }
+
     if (this.lastEditSignature !== signature) {
-      // Different edit — allow; streak resets after observation.
+      // Different full-args edit — allow; path streak handled above / on observe.
       return null;
     }
     // Same signature as last call. Streak already counts the prior execution;
@@ -505,42 +648,22 @@ export class DeadEndCircuitBreaker {
     const nextStreak = this.editStreak + 1;
     if (nextStreak < this.identicalEditThreshold) return null;
 
-    const path = extractEditPath(input.arguments);
-    const snippet = path
-      ? snippetAroundTarget(input.workspaceRoot, path, input.arguments)
-      : undefined;
-    let diagnosticsBlock: string | undefined;
-    if (path && isTsEditPath(path)) {
-      try {
-        const diags = collectInlineTsDiagnostics({
-          workspaceRoot: input.workspaceRoot,
-          filePath: path,
-        });
-        diagnosticsBlock = formatTsDiagnosticsBlock(diags);
-      } catch {
-        // ignore
-      }
-    }
     const reason: DeadEndEditBlockReason =
       this.lastEditOutcomeKey === "noop"
         ? "identical_no_op"
         : this.lastEditOutcomeKey === "fail"
           ? "identical_failure"
           : "identical_arguments";
-    return {
-      blocked: true,
-      reason,
-      fingerprint: signature,
-      streak: nextStreak,
-      content: buildBlockContent({
-        reason,
-        streak: nextStreak,
-        ...(path ? { path } : {}),
-        ...(snippet ? { snippet } : {}),
-        ...(diagnosticsBlock ? { diagnosticsBlock } : {}),
-      }),
-      ...(path ? { path } : {}),
-    };
+    // Only latch a path-wide block for no-op/fail streaks. Identical-args
+    // blocks after a successful edit must still allow a *different* edit on
+    // the same path (V19 contract).
+    if (
+      pKey &&
+      (this.lastEditOutcomeKey === "noop" || this.lastEditOutcomeKey === "fail")
+    ) {
+      this.blockedPathKeys.add(pKey);
+    }
+    return buildBlock(reason, nextStreak, signature);
   }
 
   /**
@@ -628,6 +751,10 @@ export class DeadEndCircuitBreaker {
   /**
    * Record an edit_file / write_file outcome (or a blocked duplicate).
    * Call after execution (or immediately after a hard-block).
+   *
+   * X3-A: on strike {@link editSliceStrike} of a repeating/no-op `(tool, path)`
+   * edit, returns a soft file-slice warning to append to the tool result.
+   * Hard-block remains the job of {@link maybeBlockEdit} at strike ≥ threshold.
    */
   observeEditResult(input: {
     toolName: string;
@@ -636,8 +763,9 @@ export class DeadEndCircuitBreaker {
     /** True when the tool reported no content change. */
     noOp?: boolean;
     content?: string;
-  }): void {
-    if (!isEditTool(input.toolName)) return;
+    workspaceRoot?: string;
+  }): DeadEndEditSliceWarning | null {
+    if (!isEditTool(input.toolName)) return null;
     this.editsSinceBashFailure += 1;
     this.bashFailStreak = 0;
     this.lastBashFingerprint = null;
@@ -655,6 +783,8 @@ export class DeadEndCircuitBreaker {
     this.zeroEditHardBlockFired = false;
     this.lastVerificationPassed = false;
 
+    const path = extractEditPath(input.arguments);
+    const pKey = pathKey(input.toolName, path);
     const signature = normalizeEditSignature(input.toolName, input.arguments);
     const outcomeKey = !input.ok
       ? "fail"
@@ -681,6 +811,73 @@ export class DeadEndCircuitBreaker {
     this.lastEditOutcomeKey = outcomeKey;
     // Keep combined for debugging callers.
     void combined;
+
+    // X3-A path-keyed streak: consecutive no-op/fail on the same (tool, path),
+    // even when arguments vary slightly between attempts.
+    let sliceWarning: DeadEndEditSliceWarning | null = null;
+    if (outcomeKey === "ok") {
+      // Successful mutation clears path block + streak.
+      if (pKey) this.blockedPathKeys.delete(pKey);
+      this.lastPathKey = pKey;
+      this.pathEditStreak = 0;
+      this.lastPathOutcomeKey = "ok";
+      return null;
+    }
+
+    if (pKey && this.lastPathKey === pKey) {
+      this.pathEditStreak += 1;
+    } else {
+      this.pathEditStreak = 1;
+      this.lastPathKey = pKey;
+    }
+    this.lastPathOutcomeKey = outcomeKey;
+
+    if (
+      pKey &&
+      path &&
+      this.pathEditStreak === this.editSliceStrike &&
+      input.workspaceRoot
+    ) {
+      const snippet = snippetAroundTarget(
+        input.workspaceRoot,
+        path,
+        input.arguments,
+      );
+      let diagnosticsBlock: string | undefined;
+      if (isTsEditPath(path)) {
+        try {
+          const diags = collectInlineTsDiagnostics({
+            workspaceRoot: input.workspaceRoot,
+            filePath: path,
+          });
+          diagnosticsBlock = formatTsDiagnosticsBlock(diags);
+        } catch {
+          // ignore
+        }
+      }
+      sliceWarning = {
+        blocked: false,
+        kind: "file_slice",
+        streak: this.pathEditStreak,
+        path,
+        content: buildSliceWarningContent({
+          streak: this.pathEditStreak,
+          path,
+          ...(snippet ? { snippet } : {}),
+          ...(diagnosticsBlock ? { diagnosticsBlock } : {}),
+        }),
+      };
+    }
+
+    // Cap recorded streak — never allow conceptual streak > threshold.
+    if (this.pathEditStreak > this.identicalEditThreshold) {
+      this.pathEditStreak = this.identicalEditThreshold;
+    }
+    if (pKey && this.pathEditStreak >= this.identicalEditThreshold) {
+      this.blockedPathKeys.add(pKey);
+    }
+
+    return sliceWarning;
   }
 
   /**
@@ -1007,6 +1204,17 @@ export class DeadEndCircuitBreaker {
   /** Test helpers */
   getEditStreak(): number {
     return this.editStreak;
+  }
+
+  /** X3-A: consecutive no-op/fail streak for the current (tool, path). */
+  getPathEditStreak(): number {
+    return this.pathEditStreak;
+  }
+
+  /** X3-A: whether `(tool, path)` is currently hard-blocked. */
+  isPathBlocked(toolName: string, path: string): boolean {
+    const key = pathKey(toolName, path);
+    return key ? this.blockedPathKeys.has(key) : false;
   }
 
   getBashFailStreak(): number {

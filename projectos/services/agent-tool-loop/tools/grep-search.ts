@@ -77,6 +77,9 @@ function tryRipgrep(input: {
   const rg = resolveRgBinary();
   if (!rg) return null;
 
+  // X3-A: always pass an explicit search path. Under agent/CI runtimes stdin is
+  // often a readable socket; ripgrep's heuristic then searches stdin instead of
+  // `./` and returns false-negative "(no matches)" for symbols that exist on disk.
   const args = [
     "--line-number",
     "--no-heading",
@@ -88,10 +91,14 @@ function tryRipgrep(input: {
     // Cap rg's own match stream slightly above our bound so we can mark truncated.
     "--max-count",
     String(Math.max(1, input.maxMatches)),
+    // Prefer workspace files over ignore rules that accidentally hide src/.
+    "--no-messages",
   ];
   if (input.caseInsensitive) args.push("-i");
   if (input.literal) args.push("-F");
-  args.push("--", input.pattern);
+  // Use -e so patterns starting with `-` cannot be parsed as flags, then an
+  // explicit path after `--` so stdin is never searched.
+  args.push("-e", input.pattern, "--", ".");
 
   const cwd = input.scopePath
     ? resolve(input.workspaceRoot, input.scopePath)
@@ -104,18 +111,21 @@ function tryRipgrep(input: {
       encoding: "utf8",
       maxBuffer: 4 * 1024 * 1024,
       timeout: 15_000,
+      // Close stdin so rg cannot treat the agent pipe/socket as search input.
+      stdio: ["ignore", "pipe", "pipe"],
     });
     // rg exits 0 = matches, 1 = no matches, 2 = error
     if (result.status !== 0 && result.status !== 1) return null;
     const parsed = parseRgOutput(result.stdout ?? "", input.maxMatches);
     const hits = parsed.hits
       .map((hit) => {
+        const cleaned = hit.path.replace(/^\.\//, "");
         const relative = input.scopePath
-          ? `${input.scopePath.replace(/\/$/, "")}/${hit.path}`.replace(
+          ? `${input.scopePath.replace(/\/$/, "")}/${cleaned}`.replace(
               /\/+/g,
               "/",
             )
-          : hit.path;
+          : cleaned;
         return { ...hit, path: relative.replace(/^\.\//, "") };
       })
       .filter((hit) => {

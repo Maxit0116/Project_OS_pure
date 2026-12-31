@@ -8,11 +8,17 @@
  */
 
 import {
-  DEFAULT_REPO_BOOTSTRAP_MAX_TOKENS,
   discoverRepoBootstrap,
   formatRepoBootstrapBlock,
   type RepoBootstrapResult,
 } from "../harness/repo-context-bootstrap.js";
+
+/**
+ * X3-A: Turn-1 repoBootstrap stays ultra-lean so the static prefix remains
+ * tiny and cache-hot. Emits only canonical test/build/typecheck commands +
+ * AGENTS.md / CLAUDE.md rules (skips noisy cursor-rules / CI boilerplate).
+ */
+export const DEFAULT_REPO_BOOTSTRAP_MAX_TOKENS = 180;
 import {
   createPromptCacheMonitor,
   createTaskBudgetController,
@@ -110,7 +116,7 @@ export interface RepoBootstrapHookConfig {
 
 /**
  * Default-on for builtin coding runs (same convention as repo-map). Explicit
- * `false` disables. Object form allows a custom token cap (default ≤600).
+ * `false` disables. Object form allows a custom token cap (default ≤180).
  */
 export function resolveRepoBootstrapHook(
   raw:
@@ -139,6 +145,28 @@ export function resolveRepoBootstrapHook(
   };
 }
 
+/**
+ * X3-A: strip noisy bootstrap sections so Turn-1 only keeps instruction files
+ * (AGENTS.md / CLAUDE.md) plus package/makefile/py/go/cargo test+build hints.
+ */
+export function leanRepoBootstrapResult(
+  result: RepoBootstrapResult,
+): RepoBootstrapResult {
+  return {
+    ...result,
+    // Keep AGENTS.md / CLAUDE.md only — drop .cursor/rules noise.
+    instructions: result.instructions.filter(
+      (file) =>
+        file.path === "AGENTS.md" ||
+        file.path === "CLAUDE.md" ||
+        /(^|\/)(AGENTS|CLAUDE)\.md$/i.test(file.path),
+    ),
+    cursorRules: [],
+    // Cap CI noise — prefer package scripts / makefile targets instead.
+    ciCommands: [],
+  };
+}
+
 export interface RepoBootstrapInjection {
   block: string;
   result: RepoBootstrapResult;
@@ -149,14 +177,17 @@ export interface RepoBootstrapInjection {
  * Discover + format a compact bootstrap block. Safe to call on non-repos
  * (returns a tiny header-only block). Never includes wall-clock timestamps
  * so the frozen system prefix stays byte-stable across turns.
+ *
+ * X3-A default cap is 180 tokens (canonical commands + AGENTS/CLAUDE only).
  */
 export function buildRepoBootstrapInjection(
   workspaceRoot: string,
   maxTokens: number = DEFAULT_REPO_BOOTSTRAP_MAX_TOKENS,
 ): RepoBootstrapInjection {
-  const result = discoverRepoBootstrap(workspaceRoot);
+  const discovered = discoverRepoBootstrap(workspaceRoot);
   // Keep discoveredAt literal so format stays cache-stable.
-  result.discoveredAt = "turn-1";
+  discovered.discoveredAt = "turn-1";
+  const result = leanRepoBootstrapResult(discovered);
   const block = formatRepoBootstrapBlock(result, maxTokens);
   const estimatedTokens = Math.max(1, Math.ceil(block.length / 4));
   return { block, result, estimatedTokens };

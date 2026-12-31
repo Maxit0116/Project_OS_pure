@@ -34,7 +34,12 @@ export type {
   DiagnosticsProjectMode,
 } from "./diagnostics.js";
 export { runShellTool } from "./run-shell.js";
-export { bashTool } from "./bash.js";
+export {
+  bashTool,
+  formatExitCodeMarker,
+  alignOkWithExitCode,
+  listPorcelainPaths,
+} from "./bash.js";
 export { codegraphQueryTool } from "./codegraph-query.js";
 export { lspDiagnosticsTool } from "./lsp-diagnostics.js";
 export {

@@ -32,6 +32,7 @@ export type {
   DeadEndCircuitBreakerOptions,
   DeadEndEditBlock,
   DeadEndEditBlockReason,
+  DeadEndEditSliceWarning,
   DeadEndBashPivot,
   DeadEndBashPivotKind,
   DeadEndBashBlock,
@@ -43,6 +44,7 @@ export {
   createDeadEndRollbackCheckpoint,
   pruneRevertedTurnsOnRollback,
   assertOpenAiCompatibleMessagePairing,
+  isCanonicalRepoTestCommand,
 } from "./dead-end-rollback.js";
 export type {
   DeadEndRollbackCheckpointOptions,

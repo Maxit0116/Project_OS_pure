@@ -11,6 +11,10 @@
  * sandbox-injected PATH that exposes host `projectos/node_modules/.bin/tsc`.
  */
 
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+
 import { ProjectOSError } from "../../../errors.js";
 import {
   detectBashMutations,
@@ -41,6 +45,141 @@ import { listChangedFilesFromGit } from "./select-impacted-tests.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
 
 const DEFAULT_SHELL = process.platform === "win32" ? "cmd.exe" : "/bin/bash";
+
+/** X3-A: unmistakable exit-code marker for the model + completion gates. */
+export function formatExitCodeMarker(exitCode: number | null): string {
+  const code = exitCode === null || exitCode === undefined ? -1 : exitCode;
+  return `[EXIT_CODE=${code}]`;
+}
+
+/**
+ * X3-A: align ok/isError with the real process exit code. Pipefail makes
+ * mid-pipe failures non-zero; this ensures we never report success when
+ * exitCode !== 0.
+ */
+export function alignOkWithExitCode(
+  ok: boolean,
+  exitCode: number | null,
+): boolean {
+  if (typeof exitCode === "number" && exitCode !== 0) return false;
+  return ok;
+}
+
+/**
+ * Expand an untracked directory reported by porcelain (`?? src/`) into the
+ * concrete file paths underneath so heredoc writes are never lost.
+ */
+function expandUntrackedDir(workspaceRoot: string, relDir: string): string[] {
+  const abs = join(workspaceRoot, relDir);
+  if (!existsSync(abs)) return [];
+  try {
+    if (!statSync(abs).isDirectory()) return [relDir.replace(/\/$/, "")];
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  const walk = (dirAbs: string, dirRel: string): void => {
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(dirAbs);
+    } catch {
+      return;
+    }
+    for (const name of entries) {
+      if (name === "." || name === ".." || name === ".git") continue;
+      const childAbs = join(dirAbs, name);
+      const childRel = dirRel ? `${dirRel}/${name}` : name;
+      try {
+        const st = statSync(childAbs);
+        if (st.isDirectory()) {
+          walk(childAbs, childRel);
+        } else if (st.isFile()) {
+          out.push(childRel.replace(/\\/g, "/"));
+        }
+      } catch {
+        // skip
+      }
+    }
+  };
+  walk(abs, relDir.replace(/\/$/, ""));
+  return out;
+}
+
+/**
+ * X3-A: supplement mutation detection with a fresh `git status --porcelain`
+ * so heredoc writes / untracked files (e.g. `src/builder.ts`) are never lost
+ * from edit accounting. Expands untracked directory entries (`?? src/`).
+ */
+export function listPorcelainPaths(workspaceRoot: string): string[] {
+  try {
+    // -uall expands untracked dirs into per-file paths when supported.
+    const result = spawnSync(
+      "git",
+      ["status", "--porcelain", "-uall"],
+      {
+        cwd: workspaceRoot,
+        encoding: "utf8",
+        timeout: 5_000,
+        windowsHide: true,
+        maxBuffer: 2 * 1024 * 1024,
+      },
+    );
+    if (result.status !== 0 || result.error) return [];
+    const paths: string[] = [];
+    for (const line of String(result.stdout ?? "").split("\n")) {
+      if (!line.trim()) continue;
+      let pathPart = line.slice(3);
+      const rename = pathPart.indexOf(" -> ");
+      if (rename >= 0) pathPart = pathPart.slice(rename + 4);
+      const rel = pathPart.replace(/^"|"$/g, "").trim().replace(/\\/g, "/");
+      if (!rel) continue;
+      if (rel.endsWith("/")) {
+        paths.push(...expandUntrackedDir(workspaceRoot, rel));
+      } else {
+        paths.push(rel);
+      }
+    }
+    return [...new Set(paths)].sort();
+  } catch {
+    return [];
+  }
+}
+
+function mergeMutationReport(
+  mutation: BashMutationReport | undefined,
+  workspaceRoot: string,
+): BashMutationReport | undefined {
+  const porcelainPaths = listPorcelainPaths(workspaceRoot);
+  if (!mutation && porcelainPaths.length === 0) return mutation;
+  const merged = new Set<string>([
+    ...(mutation?.mutatedFiles ?? []),
+    ...porcelainPaths,
+  ]);
+  // If porcelain is non-empty but detectBashMutations missed paths (heredoc
+  // untracked writes), promote them into the mutation report.
+  if (merged.size === 0) {
+    return (
+      mutation ?? {
+        bashEditDetected: false,
+        mutatedFiles: [],
+        sourceEditDetected: false,
+        beforeOk: true,
+        afterOk: true,
+      }
+    );
+  }
+  const mutatedFiles = [...merged].sort();
+  const sourceEditDetected = mutatedFiles.some((p) =>
+    /\.(?:[cm]?[jt]sx?|mjs|cjs|json|md|py|go|rs)$/i.test(p),
+  );
+  return {
+    bashEditDetected: mutatedFiles.length > 0,
+    mutatedFiles,
+    sourceEditDetected,
+    beforeOk: mutation?.beforeOk ?? true,
+    afterOk: mutation?.afterOk ?? true,
+  };
+}
 
 function resolveExtraBinDirs(
   ctx: AgentToolExecutionContext,
@@ -279,13 +418,23 @@ export const bashTool: AgentToolDefinition = {
       } catch {
         mutation = undefined;
       }
+      // X3-A: merge fresh porcelain so heredoc/untracked writes are accounted.
+      mutation = mergeMutationReport(mutation, ctx.workspaceRoot);
+
+      // X3-A: never report success when the real exit code is non-zero
+      // (pipefail mid-pipe failures must surface as failed).
+      const ok = alignOkWithExitCode(input.ok, input.exitCode);
+      const exitMarker = formatExitCodeMarker(input.exitCode);
+      const combinedWithExit = input.combined
+        ? `${input.combined}\n${exitMarker}`
+        : exitMarker;
 
       // V30 hang/mutation enrichment first — then X2-A structured compression.
       const enriched = enrichBashToolOutcome({
         workspaceRoot: ctx.workspaceRoot,
         command,
-        output: input.combined,
-        ok: input.ok,
+        output: combinedWithExit,
+        ok,
         ...(input.timedOut !== undefined ? { timedOut: input.timedOut } : {}),
         ...(input.idleTimedOut !== undefined
           ? { idleTimedOut: input.idleTimedOut }
@@ -306,9 +455,17 @@ export const bashTool: AgentToolDefinition = {
         ...(ctx.x2Adoption ? { x2Adoption: ctx.x2Adoption } : {}),
       });
 
+      // Ensure the EXIT_CODE marker survives compression.
+      let outputText = compressed.output;
+      if (!/\[EXIT_CODE=-?\d+\]/.test(outputText)) {
+        outputText = outputText ? `${outputText}\n${exitMarker}` : exitMarker;
+      }
+
       const payload: Record<string, unknown> = {
         ...input.payloadBase,
-        output: compressed.output,
+        ok,
+        exitCode: input.exitCode,
+        output: outputText,
         bashEditDetected: enriched.bashEditDetected,
         mutatedFiles: enriched.mutatedFiles,
       };
@@ -335,17 +492,23 @@ export const bashTool: AgentToolDefinition = {
         payload.repeatedFailureWarning = enriched.repeatedFailureWarning;
       }
 
+      const verificationSummary = ok
+        ? input.verificationSummary.replace(/\bfailed\b/i, "passed")
+        : /failed|blocked|timed out/i.test(input.verificationSummary)
+          ? input.verificationSummary
+          : `Command failed (exit ${input.exitCode ?? "unknown"})`;
+
       return {
-        ok: input.ok,
-        isError: !input.ok,
+        ok,
+        isError: !ok,
         content: prependBashTsDiagnostics(
           ctx.workspaceRoot,
           JSON.stringify(payload, null, 2),
         ),
         data: payload,
         verification: {
-          ok: input.ok,
-          summary: input.verificationSummary,
+          ok,
+          summary: verificationSummary,
           exitCode: input.exitCode,
           ...(input.durationMs !== undefined
             ? { durationMs: input.durationMs }
