@@ -6,7 +6,11 @@
  * orphan Node servers. Offline / no API keys.
  */
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  spawn,
+  type ChildProcessByStdio,
+} from "node:child_process";
+import type { Readable } from "node:stream";
 import { createServer } from "node:net";
 
 const DEFAULT_READY_TIMEOUT_MS = 10_000;
@@ -175,7 +179,10 @@ function isJsonSubset(
   return { ok: true };
 }
 
-function killProcessGroup(child: ChildProcessWithoutNullStreams): void {
+/** stdin is ignored; stdout/stderr are piped for readiness tails. */
+type RuntimeServerProcess = ChildProcessByStdio<null, Readable, Readable>;
+
+function killProcessGroup(child: RuntimeServerProcess): void {
   const pid = child.pid;
   if (pid === undefined) {
     try {
@@ -390,7 +397,7 @@ export async function runRuntimeVerification(
   const wallStarted = Date.now();
   let stdoutTail = "";
   let stderrTail = "";
-  let child: ChildProcessWithoutNullStreams | null = null;
+  let child: RuntimeServerProcess | null = null;
   let exitCode: number | null = null;
   let exitSignal: NodeJS.Signals | null = null;
   let spawnError: string | undefined;
