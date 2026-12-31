@@ -141,6 +141,7 @@ export {
   resolveEditFilePatchHunks,
   resolveEditFileHunks,
   writeFileTool,
+  codeIntelTool,
   applyMultiFilePatchTool,
   refactorSymbolTool,
   runDiagnosticsTool,
@@ -178,6 +179,7 @@ export type {
   SelectImpactedTestsResult,
   ImpactedTestReason,
   ImportGraphSnapshot,
+  CodeIntelAction,
 } from "./tools/index.js";
 export {
   TypeScriptSymbolBridge,

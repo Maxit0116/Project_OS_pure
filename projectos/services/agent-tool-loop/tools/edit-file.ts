@@ -1,10 +1,17 @@
 /**
  * Golden `edit_file` primitive — unified exact + trimmed-indentation fuzzy
- * patch with structured nearby-line diff hints. Supports single or multi-hunk
- * edits. Absorbs the legacy `edit_file_patch` / `edit_patch` surfaces for the
- * default golden profile.
+ * patch with structured nearby-line diff hints. Supports single or atomic
+ * multi-hunk `edits[]` (V18). Absorbs the legacy `edit_file_patch` /
+ * `edit_patch` / `hunks[]` surfaces for the default golden profile.
+ *
+ * After successful `.ts`/`.tsx` edits, appends a compact `[TS Diagnostics]`
+ * block when the lazy Language Service reports errors (omitted when clean).
  */
 
+import {
+  appendTsDiagnosticsBlock,
+  collectInlineTsDiagnostics,
+} from "../../harness/ts-language-service.js";
 import {
   applyWorkspacePatch,
   type PatchHunk,
@@ -25,9 +32,72 @@ function toPatchHunk(hunk: SearchReplaceHunk): PatchHunk {
   };
 }
 
+function parseEditEntries(
+  value: unknown,
+  label: "edits" | "hunks",
+):
+  | { ok: true; hunks: SearchReplaceHunk[] }
+  | { ok: false; error: string } {
+  if (!Array.isArray(value)) {
+    return {
+      ok: false,
+      error: `${label} must be an array of { old_string, new_string, replace_all? }`,
+    };
+  }
+  const hunks: SearchReplaceHunk[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return {
+        ok: false,
+        error:
+          `${label} must be { old_string, new_string } or { oldText, newText }`,
+      };
+    }
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.old_string === "string" &&
+      typeof record.new_string === "string"
+    ) {
+      hunks.push({
+        old_string: record.old_string,
+        new_string: record.new_string,
+        ...(record.replace_all === true || record.replaceAll === true
+          ? { replace_all: true }
+          : {}),
+      });
+      continue;
+    }
+    if (
+      typeof record.oldText === "string" &&
+      typeof record.newText === "string"
+    ) {
+      hunks.push({
+        old_string: record.oldText,
+        new_string: record.newText,
+        ...(record.replaceAll === true || record.replace_all === true
+          ? { replace_all: true }
+          : {}),
+      });
+      continue;
+    }
+    return {
+      ok: false,
+      error:
+        `${label} must be { old_string, new_string } or { oldText, newText }`,
+    };
+  }
+  if (hunks.length === 0) {
+    return { ok: false, error: `${label} must contain at least one entry` };
+  }
+  return { ok: true, hunks };
+}
+
 /**
- * Accept golden `old_string`/`new_string` OR legacy `oldText`/`newText` at the
- * top level / inside hunks[], so callers migrating from edit_patch stay sharp.
+ * Accept golden `old_string`/`new_string`, atomic multi-hunk `edits[]`, or
+ * legacy `oldText`/`newText` / `hunks[]`, so callers stay sharp.
+ *
+ * All multi-hunk forms are validated atomically by applyWorkspacePatch —
+ * nothing is written unless every hunk matches uniquely (or replace_all).
  */
 export function resolveEditFileHunks(
   args: Record<string, unknown>,
@@ -38,13 +108,26 @@ export function resolveEditFileHunks(
     typeof args.old_string === "string" || typeof args.new_string === "string";
   const hasCamelSingle =
     typeof args.oldText === "string" || typeof args.newText === "string";
+  const hasEdits = args.edits !== undefined;
   const hasHunks = args.hunks !== undefined;
 
-  if ((hasSnakeSingle || hasCamelSingle) && hasHunks) {
+  if (hasEdits && hasHunks) {
     return {
       ok: false,
-      error: "Provide either top-level old/new text or hunks[], not both",
+      error: "Provide either edits[] or hunks[], not both",
     };
+  }
+
+  if ((hasSnakeSingle || hasCamelSingle) && (hasEdits || hasHunks)) {
+    return {
+      ok: false,
+      error:
+        "Provide either top-level old/new text or edits[]/hunks[], not both",
+    };
+  }
+
+  if (hasEdits) {
+    return parseEditEntries(args.edits, "edits");
   }
 
   if (hasSnakeSingle || (hasHunks && !hasCamelSingle)) {
@@ -55,53 +138,8 @@ export function resolveEditFileHunks(
     if (!hasHunks || hasSnakeSingle) return snake;
   }
 
-  if (hasHunks && Array.isArray(args.hunks)) {
-    const hunks: SearchReplaceHunk[] = [];
-    for (const item of args.hunks) {
-      if (!item || typeof item !== "object" || Array.isArray(item)) {
-        return {
-          ok: false,
-          error:
-            "hunks must be { old_string, new_string } or { oldText, newText }",
-        };
-      }
-      const record = item as Record<string, unknown>;
-      if (
-        typeof record.old_string === "string" &&
-        typeof record.new_string === "string"
-      ) {
-        hunks.push({
-          old_string: record.old_string,
-          new_string: record.new_string,
-          ...(record.replace_all === true || record.replaceAll === true
-            ? { replace_all: true }
-            : {}),
-        });
-        continue;
-      }
-      if (
-        typeof record.oldText === "string" &&
-        typeof record.newText === "string"
-      ) {
-        hunks.push({
-          old_string: record.oldText,
-          new_string: record.newText,
-          ...(record.replaceAll === true || record.replace_all === true
-            ? { replace_all: true }
-            : {}),
-        });
-        continue;
-      }
-      return {
-        ok: false,
-        error:
-          "hunks must be { old_string, new_string } or { oldText, newText }",
-      };
-    }
-    if (hunks.length === 0) {
-      return { ok: false, error: "hunks must contain at least one entry" };
-    }
-    return { ok: true, hunks };
+  if (hasHunks) {
+    return parseEditEntries(args.hunks, "hunks");
   }
 
   if (typeof args.oldText === "string" && typeof args.newText === "string") {
@@ -123,17 +161,30 @@ export function resolveEditFileHunks(
     ok: false,
     error:
       "edit_file requires old_string + new_string (or oldText + newText), " +
-      "or a non-empty hunks[]",
+      "or a non-empty edits[] / hunks[]",
   };
 }
+
+const EDIT_ENTRY_SCHEMA = {
+  type: "object",
+  properties: {
+    old_string: { type: "string" },
+    new_string: { type: "string" },
+    replace_all: { type: "boolean" },
+    oldText: { type: "string" },
+    newText: { type: "string" },
+    replaceAll: { type: "boolean" },
+  },
+  additionalProperties: false,
+} as const;
 
 export const editFileTool: AgentToolDefinition = {
   name: "edit_file",
   description:
     "Precision Search/Replace edit (exact→trimmed→indent unique match; " +
-    "atomic; returns unified diff + nearby-line hints on mismatch). " +
-    "Supports single or multi-hunk edits. Prefer over full rewrites. " +
-    "Trust the returned diff — do not re-read the whole file after a successful patch.",
+    "atomic multi-hunk edits[]; returns unified diff + nearby-line hints on mismatch). " +
+    "Prefer over full rewrites. Trust the returned diff — do not re-read the " +
+    "whole file after a successful patch. TS edits may append [TS Diagnostics].",
   readOnly: false,
   parameters: {
     type: "object",
@@ -154,22 +205,17 @@ export const editFileTool: AgentToolDefinition = {
         type: "boolean",
         description: "Replace every occurrence",
       },
+      edits: {
+        type: "array",
+        description:
+          "Atomic multi-hunk edits (exclusive with top-level old/new_string and hunks[])",
+        items: EDIT_ENTRY_SCHEMA,
+      },
       hunks: {
         type: "array",
         description:
-          "Multi-hunk edits (exclusive with top-level old/new_string)",
-        items: {
-          type: "object",
-          properties: {
-            old_string: { type: "string" },
-            new_string: { type: "string" },
-            replace_all: { type: "boolean" },
-            oldText: { type: "string" },
-            newText: { type: "string" },
-            replaceAll: { type: "boolean" },
-          },
-          additionalProperties: false,
-        },
+          "Legacy alias for edits[] (exclusive with top-level old/new_string)",
+        items: EDIT_ENTRY_SCHEMA,
       },
     },
     required: ["path"],
@@ -258,10 +304,24 @@ export const editFileTool: AgentToolDefinition = {
         : { message: "No content change" }),
     };
 
+    const diagEntries = collectInlineTsDiagnostics({
+      workspaceRoot: ctx.workspaceRoot,
+      filePath: relativePath,
+    });
+    const content = appendTsDiagnosticsBlock(
+      JSON.stringify(summary, null, 2),
+      diagEntries,
+    );
+
     return {
       ok: true,
-      content: JSON.stringify(summary, null, 2),
-      data: summary,
+      content,
+      data: {
+        ...summary,
+        ...(diagEntries.length > 0
+          ? { tsDiagnostics: diagEntries.map((d) => d.text) }
+          : {}),
+      },
       ...(result.fileDiff ? { fileDiffs: [result.fileDiff] } : {}),
     };
   },

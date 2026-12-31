@@ -1,8 +1,8 @@
 /**
- * V7-1 tool profiles for AgentToolLoop.
+ * V7-1 / V18 tool profiles for AgentToolLoop.
  *
- * - `golden` (default for coding runs / evals): 6 orthogonal Claude-Code/Codex-style
- *   primitives — read_file, edit_file, write_file, glob, grep, bash.
+ * - `golden` (default for coding runs / evals): ≤7 orthogonal Claude-Code/Codex-style
+ *   primitives — read_file, edit_file, write_file, glob, grep, bash, code_intel.
  * - `full` (opt-in / legacy): the historical ~17-tool builtin surface for advanced
  *   callers and unit tests that exercise LSP / diagnostics / multi-file packs.
  */
@@ -13,7 +13,7 @@ export type AgentToolProfile = (typeof AGENT_TOOL_PROFILES)[number];
 /** Default for AgentToolLoop coding sessions and eval runners. */
 export const DEFAULT_AGENT_TOOL_PROFILE: AgentToolProfile = "golden";
 
-/** The 6 orthogonal golden primitives (LLM-visible by default). */
+/** The ≤7 orthogonal golden primitives (LLM-visible by default). */
 export const GOLDEN_TOOL_NAMES = [
   "read_file",
   "edit_file",
@@ -21,6 +21,7 @@ export const GOLDEN_TOOL_NAMES = [
   "glob",
   "grep",
   "bash",
+  "code_intel",
 ] as const;
 
 export type GoldenToolName = (typeof GOLDEN_TOOL_NAMES)[number];

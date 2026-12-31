@@ -419,7 +419,7 @@ describe("V13-3 isolated explore child loop", () => {
     expect(result.status).toBe("completed");
     expect(result.toolProfile).toBe("golden");
 
-    // Parent tools = golden 6 + explore_codebase.
+    // Parent tools = golden (≤7) + explore_codebase.
     const parentToolNames = parent.requests[0]!.tools.map((t) => t.function.name);
     expect(parentToolNames).toContain(EXPLORE_CODEBASE_TOOL_NAME);
     for (const name of GOLDEN_TOOL_NAMES) {
@@ -463,7 +463,7 @@ describe("V13-3 isolated explore child loop", () => {
     expect(exploreChild.requests[0]!.systemPrompt).toMatch(/read-only explore/i);
   });
 
-  it("does not register explore_codebase when disabled (golden stays 6)", async () => {
+  it("does not register explore_codebase when disabled (golden stays ≤7)", async () => {
     const root = tempWorkspace();
     const model = new ScriptedModel([
       { output: "done", finishReason: "stop" },

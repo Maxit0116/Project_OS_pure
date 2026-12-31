@@ -2,8 +2,15 @@
  * Golden `write_file` primitive — atomic create/overwrite with workspace
  * boundary enforcement. Prefer `edit_file` for targeted patches on existing
  * source; use this for new files or intentional full rewrites.
+ *
+ * After successful `.ts`/`.tsx` writes, appends a compact `[TS Diagnostics]`
+ * block when the lazy Language Service reports errors (omitted when clean).
  */
 
+import {
+  appendTsDiagnosticsBlock,
+  collectInlineTsDiagnostics,
+} from "../../harness/ts-language-service.js";
 import { applyWorkspacePatch } from "../patch-editor.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
@@ -13,7 +20,8 @@ export const writeFileTool: AgentToolDefinition = {
   name: "write_file",
   description:
     "Atomically create or overwrite a workspace file (full contents). " +
-    "Prefer edit_file for targeted patches on existing source.",
+    "Prefer edit_file for targeted patches on existing source. " +
+    "TS writes may append [TS Diagnostics].",
   readOnly: false,
   parameters: {
     type: "object",
@@ -94,10 +102,25 @@ export const writeFileTool: AgentToolDefinition = {
         : { message: "No content change" }),
     };
 
+    const diagEntries = collectInlineTsDiagnostics({
+      workspaceRoot: ctx.workspaceRoot,
+      filePath: relativePath,
+    });
+    const content = appendTsDiagnosticsBlock(
+      JSON.stringify(summary, null, 2),
+      diagEntries,
+    );
+
     return {
       ok: true,
-      content: JSON.stringify(summary, null, 2),
-      data: { ...summary, path: relativePath },
+      content,
+      data: {
+        ...summary,
+        path: relativePath,
+        ...(diagEntries.length > 0
+          ? { tsDiagnostics: diagEntries.map((d) => d.text) }
+          : {}),
+      },
       ...(result.fileDiff ? { fileDiffs: [result.fileDiff] } : {}),
     };
   },

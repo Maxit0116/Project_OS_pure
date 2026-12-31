@@ -6,6 +6,8 @@ export { editPatchTool } from "./edit-patch.js";
 export { editFilePatchTool, resolveEditFilePatchHunks } from "./patch-edit.js";
 export { editFileTool, resolveEditFileHunks } from "./edit-file.js";
 export { writeFileTool } from "./write-file.js";
+export { codeIntelTool } from "./code-intel.js";
+export type { CodeIntelAction } from "./code-intel.js";
 export { applyMultiFilePatchTool } from "./multi-file-patch.js";
 export { refactorSymbolTool } from "./refactor-symbol.js";
 export {
