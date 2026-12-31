@@ -560,6 +560,9 @@ export {
   canInjectPostEditRepair,
   isWorkspaceEditToolName,
   workspaceHasUncommittedChanges,
+  snapshotWorkspaceFiles,
+  workspaceFingerprintChanged,
+  workspaceHasChangesSince,
   discoverWorkspaceTsconfigProjects,
   hasWorkspaceTsconfigProjects,
   emptyVerifierMetrics,
@@ -582,6 +585,7 @@ export type {
   PostEditVerifierEventDetail,
   CleanContextDiffVerifierDeps,
   AgentToolLoopVerifierMetrics,
+  WorkspaceFileFingerprint,
 } from "./verifier/index.js";
 
 /** AG-12 Model Tiering Router & Prompt-Cache Stability. */

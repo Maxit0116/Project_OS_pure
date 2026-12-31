@@ -19,6 +19,9 @@ import {
   formatVerificationReportSummary,
   resolveVerificationTsc,
   runWorkspaceVerification,
+  snapshotWorkspaceFiles,
+  workspaceFingerprintChanged,
+  workspaceHasChangesSince,
   workspaceHasUncommittedChanges,
 } from "./workspace-verification.js";
 import type { VerificationCommandRunner } from "./types.js";
@@ -176,6 +179,20 @@ describe("discoverWorkspaceTsconfigProjects / git dirty (V11-1)", () => {
     expect(workspaceHasUncommittedChanges(root)).toBe(false);
     writeFileSync(join(root, "a.ts"), "export const a = 2;\n");
     expect(workspaceHasUncommittedChanges(root)).toBe(true);
+  });
+
+  it("V12-2: detects pure-bash edits in non-git workspaces via mtime fingerprint", () => {
+    const root = tempWorkspace("atl-nongit-fp-");
+    writeFileSync(join(root, "schema.ts"), "export const v = 1;\n");
+    const baseline = snapshotWorkspaceFiles(root);
+    expect(workspaceHasChangesSince(root, baseline)).toBe(false);
+    expect(workspaceHasUncommittedChanges(root)).toBe(false);
+
+    writeFileSync(join(root, "schema.ts"), "export const v = 2;\n");
+    expect(workspaceHasChangesSince(root, baseline)).toBe(true);
+    expect(
+      workspaceFingerprintChanged(baseline, snapshotWorkspaceFiles(root)),
+    ).toBe(true);
   });
 });
 
