@@ -1474,6 +1474,7 @@ export class AgentToolLoopEngine {
                   pendingHttpSseBehavioralCheck = true;
                 }
               }
+              let completionGuardObservedThisResult = false;
               if (result.verification?.ok === true) {
                 // V27.1: generic bash `verification.ok` (every exit-0 shell
                 // attaches one) must NOT latch lastVerificationPassed —
@@ -1499,6 +1500,7 @@ export class AgentToolLoopEngine {
                     turn,
                     isVerificationCommand: true,
                   });
+                  completionGuardObservedThisResult = true;
                 }
               } else if (result.verification && result.verification.ok === false) {
                 const verifyCmd =
@@ -1522,6 +1524,7 @@ export class AgentToolLoopEngine {
                     turn,
                     isVerificationCommand: true,
                   });
+                  completionGuardObservedThisResult = true;
                 }
               }
 
@@ -1590,12 +1593,14 @@ export class AgentToolLoopEngine {
                         ok: verifyOk,
                         content: result.content,
                       });
-                      completionGuard?.observeTestOutput({
-                        output: String(result.content ?? ""),
-                        workspaceRoot: options.workspaceRoot,
-                        turn,
-                        isVerificationCommand: true,
-                      });
+                      if (!completionGuardObservedThisResult) {
+                        completionGuard?.observeTestOutput({
+                          output: String(result.content ?? ""),
+                          workspaceRoot: options.workspaceRoot,
+                          turn,
+                          isVerificationCommand: true,
+                        });
+                      }
                       if (verifyOk && lastSourceEditTurn > 0) {
                         deadEndRollback?.refreshGreenCheckpoint(
                           options.workspaceRoot,

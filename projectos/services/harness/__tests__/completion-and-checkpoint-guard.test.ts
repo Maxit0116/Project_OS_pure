@@ -139,7 +139,8 @@ describe("best-checkpoint snapshot / restore vs empty-HEAD wipe", () => {
       workspaceRoot: root,
       turn: 2,
     });
-    expect(first.improved).toBe(true);
+    // First parsed score is a baseline capture, not an improving cycle.
+    expect(first.improved).toBe(false);
     expect(first.capturedBestCheckpoint).toBe(true);
     expect(guard.hasBestCheckpointWithEdits()).toBe(true);
     expect(listModifiedSourceFiles(root)).toContain("src/app.ts");
@@ -260,6 +261,29 @@ describe("no-rollback while improving", () => {
       workspaceRoot: root,
       turn: 5,
     });
+    expect(guard.getConsecutiveFlatOrRegressed()).toBe(
+      FLAT_REGRESS_CYCLE_THRESHOLD,
+    );
+    expect(guard.shouldAllowDeadEndRollback()).toBe(true);
+  });
+
+  it("allows rollback after 3 consecutive non-improving baseline cycles", () => {
+    const root = tempRoot();
+    initGitRepo(root);
+    const guard = createCompletionAndCheckpointGuard();
+    writeFileSync(join(root, "src", "app.ts"), "export const a = 1;\n", "utf8");
+
+    for (let i = 0; i < FLAT_REGRESS_CYCLE_THRESHOLD; i += 1) {
+      guard.observeSourceEdit(["src/app.ts"]);
+      guard.observeTestOutput({
+        output: "# tests 1\n# pass 0\n# fail 1\n",
+        workspaceRoot: root,
+        turn: 1 + i,
+      });
+      if (i + 1 < FLAT_REGRESS_CYCLE_THRESHOLD) {
+        expect(guard.shouldAllowDeadEndRollback()).toBe(false);
+      }
+    }
     expect(guard.getConsecutiveFlatOrRegressed()).toBe(
       FLAT_REGRESS_CYCLE_THRESHOLD,
     );

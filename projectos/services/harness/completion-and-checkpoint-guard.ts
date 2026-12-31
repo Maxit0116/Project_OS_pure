@@ -709,8 +709,16 @@ export class CompletionAndCheckpointGuard {
     }
 
     this.hasParsedScore = true;
-    const improved = isStrictlyBetterScore(score, this.lastScore);
-    this.lastCycleImproved = improved;
+    // First parsed score is a baseline, not an "improving" cycle. Treating it
+    // as improved reset the flat/regress streak and blocked the legacy 3×
+    // edit→fail rollback (V24/V28/V29 loop tests).
+    const improvedVsPrevious =
+      this.lastScore !== null &&
+      isStrictlyBetterScore(score, this.lastScore);
+    const captureWorthy =
+      this.lastScore === null ||
+      isStrictlyBetterScore(score, this.lastScore);
+    this.lastCycleImproved = improvedVsPrevious;
 
     if (score.failed > 0 || score.passed === 0) {
       this.lastFailingAssertion = extractFailingAssertionSummary(input.output);
@@ -727,22 +735,29 @@ export class CompletionAndCheckpointGuard {
     const edited =
       modified.length > 0 ? modified : [...this.editedPaths].sort();
 
-    if (improved && edited.length > 0) {
+    if (captureWorthy && edited.length > 0) {
       capturedBestCheckpoint = this.captureBestCheckpoint({
         workspaceRoot: input.workspaceRoot,
         score,
         editedPaths: edited,
         turn: input.turn,
       });
+    }
+
+    if (improvedVsPrevious) {
       this.consecutiveFlatOrRegressed = 0;
     } else if (this.pendingEditSinceTest) {
-      // Flat or regressed after an edit→test cycle.
+      // Baseline, flat, or regressed after an edit→test cycle.
       this.consecutiveFlatOrRegressed += 1;
     }
 
     this.lastScore = score;
     this.pendingEditSinceTest = false;
-    return { score, capturedBestCheckpoint, improved };
+    return {
+      score,
+      capturedBestCheckpoint,
+      improved: improvedVsPrevious,
+    };
   }
 
   /**
