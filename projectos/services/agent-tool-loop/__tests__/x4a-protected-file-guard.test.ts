@@ -99,6 +99,19 @@ describe("X4-A extractProtectedPathsFromPrompt", () => {
     ).toContain("README.md");
   });
 
+  it("does not treat a later write target as protected after 'do not modify it'", () => {
+    expect(
+      extractProtectedPathsFromPrompt(
+        "Read input.json (do not modify it) and write output.json with { name, score } extracted from the nested payload.",
+      ),
+    ).toEqual([]);
+    expect(
+      extractProtectedPathsFromPrompt(
+        "Fix the import in src/app.js so the app works. Do not modify src/lib.js.",
+      ),
+    ).toEqual(["src/lib.js"]);
+  });
+
   it("merges prompt paths with explicit config overrides", () => {
     const resolved = resolveProtectedPaths({
       userPrompt: "do not modify package.json",

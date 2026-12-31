@@ -69,6 +69,14 @@ describe("X4-A extractPromptNamedRequiredPaths", () => {
     expect(named).toContain("src/builder.ts");
     expect(named).toContain("src/types.ts");
   });
+
+  it("excludes do-not-modify paths from the required-path set", () => {
+    const named = extractPromptNamedRequiredPaths(
+      "Fix the import in src/app.js so the app works. Do not modify src/lib.js.",
+    );
+    expect(named).toContain("src/app.js");
+    expect(named).not.toContain("src/lib.js");
+  });
 });
 
 describe("X4-A listActualWorkspaceDiffPaths", () => {

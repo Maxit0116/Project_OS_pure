@@ -21,6 +21,7 @@ import {
   isCanonicalRepoTestCommand,
 } from "./watchdog/dead-end-rollback.js";
 import { looksLikeVerificationCommand } from "./watchdog/dead-end-circuit-breaker.js";
+import { extractProtectedPathsFromPrompt } from "./protected-files.js";
 
 export { isCanonicalRepoTestCommand };
 
@@ -222,11 +223,17 @@ export function listActualWorkspaceDiffPaths(workspaceRoot: string): string[] {
  */
 export function extractPromptNamedRequiredPaths(userPrompt: string): string[] {
   const found = new Set<string>();
+  const protectedPaths = new Set(extractProtectedPathsFromPrompt(userPrompt));
   const add = (rel: string): void => {
     const p = rel.replace(/\\/g, "/").trim();
     if (!p || isNoisePath(p)) return;
     if (!isSourceLikePath(p)) return;
-    found.add(p);
+    // Paths the prompt forbids editing are not finish requirements.
+    if (protectedPaths.has(p)) return;
+    const base = p.includes("/") ? p.slice(p.lastIndexOf("/") + 1) : p;
+    if (![...protectedPaths].some((prot) => prot === p || prot === base)) {
+      found.add(p);
+    }
   };
 
   const rooted =

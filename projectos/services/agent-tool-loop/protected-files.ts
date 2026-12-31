@@ -11,11 +11,13 @@ import { normalizeWorkspaceRelative } from "./path-safety.js";
 /** Marker the model sees when a write is refused. */
 export const PROTECTED_FILE_MARKER = "[PROTECTED_FILE]";
 
-const PROTECTED_LINE_RE =
-  /(?:protected\s+files?|do\s+not\s+(?:modify|edit|change|touch)|don't\s+(?:modify|edit|change|touch)|must\s+not\s+(?:modify|edit|change|touch)|never\s+(?:modify|edit|change|touch))\s*[:=]?\s*([^\n]+)/gi;
+const PROTECTED_CUE_RE =
+  /(?:protected\s+files?\s*[:=]?|\b(?:do\s+not|don't|must\s+not|never)\s+(?:modify|edit|change|touch)\b)/gi;
 
-const PATH_TOKEN_RE =
-  /[`"']?((?:[\w.-]+\/)*[\w.-]+\.[A-Za-z0-9]+)[`"']?/g;
+const PATH_AT_START_RE =
+  /^[`"']?((?:[\w.-]+\/)*[\w.-]+\.[A-Za-z0-9]+)[`"']?/;
+
+const LIST_SEP_RE = /^(?:\s*[,;]\s*|\s+and\s+|\s+)/i;
 
 /**
  * Normalize a candidate path for set membership (strip ./, unify separators).
@@ -30,37 +32,40 @@ export function normalizeProtectedPath(raw: string): string {
   }
 }
 
-function collectPathTokens(fragment: string): string[] {
+/**
+ * Consume a consecutive path list immediately after a protective cue.
+ * Stops at the first non-path token so "do not modify it) and write
+ * output.json" does not treat `output.json` as protected.
+ */
+function collectImmediatePathList(fragment: string): string[] {
   const out: string[] = [];
-  const text = fragment.trim();
-  if (!text) return out;
-  PATH_TOKEN_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = PATH_TOKEN_RE.exec(text)) !== null) {
-    const norm = normalizeProtectedPath(match[1] ?? "");
+  let rest = fragment.trim();
+  while (rest) {
+    const match = PATH_AT_START_RE.exec(rest);
+    if (!match?.[1]) break;
+    const norm = normalizeProtectedPath(match[1]);
     if (norm) out.push(norm);
-  }
-  // Bare filename without extension separator already captured; also accept
-  // comma/space-separated tokens that look like paths.
-  if (out.length === 0) {
-    for (const part of text.split(/[,;\s]+/)) {
-      const norm = normalizeProtectedPath(part);
-      if (norm && /[./]/.test(norm)) out.push(norm);
-    }
+    rest = rest.slice(match[0].length);
+    const sep = LIST_SEP_RE.exec(rest);
+    if (!sep) break;
+    rest = rest.slice(sep[0].length);
   }
   return out;
 }
 
 /**
  * Extract protected / do-not-modify file patterns from a task prompt.
+ * Only paths that appear immediately after the cue (or as a comma list
+ * after `protected files:`) are collected.
  */
 export function extractProtectedPathsFromPrompt(prompt: string): string[] {
   if (!prompt?.trim()) return [];
   const found = new Set<string>();
-  PROTECTED_LINE_RE.lastIndex = 0;
+  PROTECTED_CUE_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = PROTECTED_LINE_RE.exec(prompt)) !== null) {
-    for (const path of collectPathTokens(match[1] ?? "")) {
+  while ((match = PROTECTED_CUE_RE.exec(prompt)) !== null) {
+    const after = prompt.slice(match.index + match[0].length);
+    for (const path of collectImmediatePathList(after)) {
       found.add(path);
     }
   }
