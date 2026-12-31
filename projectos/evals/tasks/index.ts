@@ -1,6 +1,7 @@
 import type { EvalTaskDefinition } from "../types.js";
 import { LARGE_REPO_EVAL_TASK_DEFINITIONS } from "../suites/large-repo/index.js";
 import { REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS } from "../suites/real-repo-replay/index.js";
+import { RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS } from "../suites/runtime-fullstack/index.js";
 import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
 import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/materialize.js";
 
@@ -15,6 +16,8 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  * - **large-repo** (6): V10-1 Path C blind-discovery tasks on a ~40-file monorepo (`--suite large-repo`)
  * - **real-repo-replay** (6): V13-1 Path C full-repo commit-replay against a live
  *   `projectos/` snapshot (hundreds of real TS sources; behavioral vitest + tsc)
+ * - **runtime-fullstack** (3): V14-3 Path C live HTTP/API Node server tasks graded by
+ *   booting `server.mjs` + `runRuntimeVerification` (`--suite runtime-fullstack`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -850,6 +853,9 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
 
   // ── V13-1 Path C: six full-repo real Project OS commit-replay tasks ──
   ...REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS,
+
+  // ── V14-3 Path C: live HTTP/API runtime full-stack verifier tasks ──
+  ...RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS,
 ];
 
 /** Core CI suite — the original 22 coding tasks. */
@@ -876,6 +882,10 @@ export const LARGE_REPO_EVAL_TASKS: readonly EvalTaskDefinition[] =
 /** V13-1 full-repo commit-replay suite — live projectos/ snapshot tasks. */
 export const REAL_REPO_REPLAY_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("real-repo-replay"));
+
+/** V14-3 runtime full-stack suite — live HTTP/API server verification tasks. */
+export const RUNTIME_FULLSTACK_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) => task.suites?.includes("runtime-fullstack"));
 
 export function getEvalTask(id: string): EvalTaskDefinition {
   const task = EVAL_TASKS.find((t) => t.id === id);

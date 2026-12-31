@@ -42,9 +42,18 @@ export {
   SELF_REPO_EVAL_TASKS,
   LARGE_REPO_EVAL_TASKS,
   REAL_REPO_REPLAY_EVAL_TASKS,
+  RUNTIME_FULLSTACK_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
+
+export {
+  RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS,
+  RUNTIME_FULLSTACK_TASK_IDS,
+  buildRuntimeFullstackSpec,
+  isRuntimeFullstackTaskId,
+} from "./suites/runtime-fullstack/index.js";
+export type { RuntimeFullstackTaskId } from "./suites/runtime-fullstack/index.js";
 
 export {
   REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS,

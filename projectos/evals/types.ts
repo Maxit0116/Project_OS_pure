@@ -26,7 +26,8 @@ export type EvalTaskSuite =
   | "realworld"
   | "self-repo"
   | "large-repo"
-  | "real-repo-replay";
+  | "real-repo-replay"
+  | "runtime-fullstack";
 
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
