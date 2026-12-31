@@ -150,6 +150,8 @@ export class TrajectoryRecorder {
     rollbackBackend?: AgentToolLoopResult["rollbackBackend"];
     behavioralNudges?: number;
     specVerifier?: AgentToolLoopResult["specVerifier"];
+    compactedToolOutputs?: number;
+    compactedCharsSaved?: number;
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -208,6 +210,12 @@ export class TrajectoryRecorder {
         ? { behavioralNudges: input.behavioralNudges }
         : {}),
       ...(input.specVerifier ? { specVerifier: input.specVerifier } : {}),
+      ...(input.compactedToolOutputs !== undefined
+        ? { compactedToolOutputs: input.compactedToolOutputs }
+        : {}),
+      ...(input.compactedCharsSaved !== undefined
+        ? { compactedCharsSaved: input.compactedCharsSaved }
+        : {}),
     };
   }
 }

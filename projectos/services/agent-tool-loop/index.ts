@@ -442,6 +442,16 @@ export {
   appendTurnToCompactionState,
   applyCompactionToMessages,
   planEventToLoopEvent,
+  ContextCompactor,
+  compactStaleToolOutputs,
+  maybeCompactLongHorizonContext,
+  resolveLongHorizonCompactionConfig,
+  buildStaleToolOutputStub,
+  shouldTriggerLongHorizonCompaction,
+  COMPACTABLE_READ_TOOLS,
+  PRESERVE_EDIT_TOOLS,
+  LONG_HORIZON_IMMUTABLE_PREFIX,
+  DEFAULT_LONG_HORIZON_COMPACTION,
 } from "./context/index.js";
 export type {
   RepoMapOptions,
@@ -459,11 +469,15 @@ export type {
   RepoMapHookConfig,
   CodeGraphToolsHookConfig,
   ResolvedLoopHooks,
+  LongHorizonCompactionConfig,
+  ResolvedLongHorizonCompactionConfig,
+  LongHorizonCompactionResult,
 } from "./context/index.js";
 export type {
   AgentToolLoopPlanningOptions,
   AgentToolLoopCompactionOptions,
   AgentToolLoopContextCompactorOptions,
+  AgentToolLoopContextCompactionOptions,
   AgentToolLoopRepoMapOptions,
   AgentToolLoopCodeGraphToolsOptions,
   AgentToolLoopCheckpointOptions,

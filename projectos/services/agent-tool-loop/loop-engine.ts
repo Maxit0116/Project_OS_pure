@@ -72,6 +72,12 @@ import {
   type ContextCompactorConfig,
 } from "../harness/context-compactor.js";
 import {
+  maybeCompactLongHorizonContext,
+  resolveLongHorizonCompactionConfig,
+  type LongHorizonCompactionConfig,
+  type ResolvedLongHorizonCompactionConfig,
+} from "./context/compactor.js";
+import {
   aggregateExploreSubagentUsage,
   appendExplorePromptHint,
   createExploreCodebaseTool,
@@ -397,6 +403,51 @@ function applyMicroCompactorToMessages(
   };
 }
 
+/**
+ * Resolve V27 long-horizon stale tool-output compaction.
+ * Enabled by default; pass `contextCompaction: false` to disable.
+ */
+function resolveLongHorizonCompactionOption(
+  raw: AgentToolLoopOptions["contextCompaction"],
+): ResolvedLongHorizonCompactionConfig {
+  return resolveLongHorizonCompactionConfig(raw);
+}
+
+function applyLongHorizonCompactionToMessages(
+  messages: AgentLoopMessage[],
+  config: ResolvedLongHorizonCompactionConfig,
+): {
+  messages: AgentLoopMessage[];
+  compacted: boolean;
+  reason: string;
+  compactedToolOutputs: number;
+  compactedCharsSaved: number;
+  tokensBefore: number;
+  tokensAfter: number;
+} {
+  const partial: LongHorizonCompactionConfig = {
+    enabled: config.enabled,
+    tokenThreshold: config.tokenThreshold,
+    turnThreshold: config.turnThreshold,
+    keepRecentTurns: config.keepRecentTurns,
+    minCharsToCompact: config.minCharsToCompact,
+  };
+  const result = maybeCompactLongHorizonContext({
+    messages,
+    enabled: config.enabled,
+    config: partial,
+  });
+  return {
+    messages: result.messages,
+    compacted: result.compacted,
+    reason: result.reason,
+    compactedToolOutputs: result.compactedToolOutputs,
+    compactedCharsSaved: result.compactedCharsSaved,
+    tokensBefore: result.tokensBefore,
+    tokensAfter: result.tokensAfter,
+  };
+}
+
 export class AgentToolLoopEngine {
   async run(options: AgentToolLoopOptions): Promise<AgentToolLoopResult> {
     const startedAt = nowIso();
@@ -706,6 +757,11 @@ export class AgentToolLoopEngine {
     const microCompactor = resolveContextCompactorOption(
       options.contextCompactor,
     );
+    const longHorizonCompaction = resolveLongHorizonCompactionOption(
+      options.contextCompaction,
+    );
+    let compactedToolOutputsTotal = 0;
+    let compactedCharsSavedTotal = 0;
 
     let messages: AgentLoopMessage[];
     const priorSession = options.sessionMessages;
@@ -1071,6 +1127,29 @@ export class AgentToolLoopEngine {
               timestamp: nowIso(),
               tokenEstimateBefore: micro.tokensBefore,
               tokenEstimateAfter: micro.tokensAfter,
+            });
+          }
+        }
+
+        // V27 Track A: long-horizon stale read-only tool-output compaction
+        // (KV-cache prefix preserved; edit diffs + recent turns untouched).
+        if (longHorizonCompaction.enabled) {
+          const longHorizon = applyLongHorizonCompactionToMessages(
+            messages,
+            longHorizonCompaction,
+          );
+          messages = longHorizon.messages;
+          if (longHorizon.compacted) {
+            compactedToolOutputsTotal += longHorizon.compactedToolOutputs;
+            compactedCharsSavedTotal += longHorizon.compactedCharsSaved;
+            trajectory.emit({
+              kind: "compaction",
+              compacted: true,
+              reason: longHorizon.reason,
+              turn,
+              timestamp: nowIso(),
+              tokenEstimateBefore: longHorizon.tokensBefore,
+              tokenEstimateAfter: longHorizon.tokensAfter,
             });
           }
         }
@@ -2537,6 +2616,14 @@ export class AgentToolLoopEngine {
       specVerifierMetrics.catches > 0 ||
       specVerifierMetrics.repairs > 0
         ? { specVerifier: { ...specVerifierMetrics } }
+        : {}),
+      ...(longHorizonCompaction.enabled ||
+      compactedToolOutputsTotal > 0 ||
+      compactedCharsSavedTotal > 0
+        ? {
+            compactedToolOutputs: compactedToolOutputsTotal,
+            compactedCharsSaved: compactedCharsSavedTotal,
+          }
         : {}),
     });
   }
