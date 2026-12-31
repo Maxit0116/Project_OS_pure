@@ -27,7 +27,8 @@ export type EvalTaskSuite =
   | "self-repo"
   | "large-repo"
   | "real-repo-replay"
-  | "runtime-fullstack";
+  | "runtime-fullstack"
+  | "hard-engineering";
 
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
@@ -231,6 +232,13 @@ export interface EvalRunTrace {
   toolCalls: readonly EvalToolCallTrace[];
   /** Workspace-relative paths the runner reports writing. */
   filesWritten: readonly string[];
+  /**
+   * Path C V17: resolved model id for this run (e.g. `deepseek-chat`,
+   * `deepseek-reasoner`, Grok Build model). Used by TrajectoryStore so
+   * `--save-trajectories` does not fall back to `"unknown"` when `--model`
+   * was omitted from the CLI.
+   */
+  model?: string;
   timedOut?: boolean;
   error?: string;
   /**

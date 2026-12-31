@@ -31,6 +31,7 @@ import {
   REAL_REPO_REPLAY_EVAL_TASKS,
   REALWORLD_EVAL_TASKS,
   RUNTIME_FULLSTACK_EVAL_TASKS,
+  HARD_ENGINEERING_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   renderMarkdownReport,
   runEvalSuite,
@@ -108,7 +109,8 @@ describe("eval catalog", () => {
         SELF_REPO_EVAL_TASKS.length +
         LARGE_REPO_EVAL_TASKS.length +
         REAL_REPO_REPLAY_EVAL_TASKS.length +
-        RUNTIME_FULLSTACK_EVAL_TASKS.length,
+        RUNTIME_FULLSTACK_EVAL_TASKS.length +
+        HARD_ENGINEERING_EVAL_TASKS.length,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -220,6 +222,18 @@ describe("eval catalog", () => {
     expect(listEvalTaskIds()).toContain(
       "runtime-fullstack-request-id-isolation",
     );
+  });
+
+  it("adds V17 hard-engineering tier-2 suite (6 tasks)", () => {
+    expect(HARD_ENGINEERING_EVAL_TASKS).toHaveLength(6);
+    expect(filterCodingTasksBySuite("hard-engineering")).toHaveLength(6);
+    expect(normalizeSuiteId("HARD-ENGINEERING")).toBe("hard-engineering");
+    for (const task of HARD_ENGINEERING_EVAL_TASKS) {
+      expect(task.suites).toEqual(["hard-engineering"]);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+    }
+    expect(listEvalTaskIds()).toContain("hard-eng-contract-migration");
+    expect(listEvalTaskIds()).toContain("hard-eng-fullstack-sse-drain");
   });
 
   it("has fixtures and expected overlays for every coding task", () => {

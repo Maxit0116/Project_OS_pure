@@ -17,6 +17,7 @@ export const EVAL_SUITE_IDS: readonly EvalSuiteId[] = [
   "large-repo",
   "real-repo-replay",
   "runtime-fullstack",
+  "hard-engineering",
   "stress",
   "all",
 ] as const;

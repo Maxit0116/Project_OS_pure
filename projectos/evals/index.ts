@@ -43,6 +43,7 @@ export {
   LARGE_REPO_EVAL_TASKS,
   REAL_REPO_REPLAY_EVAL_TASKS,
   RUNTIME_FULLSTACK_EVAL_TASKS,
+  HARD_ENGINEERING_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
@@ -54,6 +55,13 @@ export {
   isRuntimeFullstackTaskId,
 } from "./suites/runtime-fullstack/index.js";
 export type { RuntimeFullstackTaskId } from "./suites/runtime-fullstack/index.js";
+
+export {
+  HARD_ENGINEERING_EVAL_TASK_DEFINITIONS,
+  buildHardEngFullstackSpec,
+  isHardEngFullstackTaskId,
+  HARD_ENG_FULLSTACK_TASK_ID,
+} from "./suites/hard-engineering/index.js";
 
 export {
   REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS,
