@@ -65,15 +65,32 @@ export function alignOkWithExitCode(
   return ok;
 }
 
+/** Build/temp/cache paths that must never inflate bashMutationEdits. */
+const PORCELAIN_NOISE_DIR_RE =
+  /(^|\/)(?:node_modules|dist|build|\.cache|\.vitest|coverage|\.next|\.turbo|eval-output|\.projectos)(\/|$)/i;
+const PORCELAIN_NOISE_FILE_RE = /\.(?:tmp|log|map|tsbuildinfo)$/i;
+
+export function isNoisePorcelainPath(relPath: string): boolean {
+  const normalized = relPath.replace(/\\/g, "/");
+  if (!normalized || normalized.startsWith(".git/")) return true;
+  if (PORCELAIN_NOISE_DIR_RE.test(normalized)) return true;
+  if (PORCELAIN_NOISE_FILE_RE.test(normalized)) return true;
+  return false;
+}
+
 /**
  * Expand an untracked directory reported by porcelain (`?? src/`) into the
- * concrete file paths underneath so heredoc writes are never lost.
+ * concrete file paths underneath so heredoc writes are never lost. Skips
+ * noise dirs (node_modules/dist/build/.cache/.vitest/…).
  */
 function expandUntrackedDir(workspaceRoot: string, relDir: string): string[] {
   const abs = join(workspaceRoot, relDir);
   if (!existsSync(abs)) return [];
   try {
-    if (!statSync(abs).isDirectory()) return [relDir.replace(/\/$/, "")];
+    if (!statSync(abs).isDirectory()) {
+      const rel = relDir.replace(/\/$/, "");
+      return isNoisePorcelainPath(rel) ? [] : [rel];
+    }
   } catch {
     return [];
   }
@@ -87,8 +104,19 @@ function expandUntrackedDir(workspaceRoot: string, relDir: string): string[] {
     }
     for (const name of entries) {
       if (name === "." || name === ".." || name === ".git") continue;
+      if (
+        name === "node_modules" ||
+        name === "dist" ||
+        name === "build" ||
+        name === ".cache" ||
+        name === ".vitest" ||
+        name === "coverage"
+      ) {
+        continue;
+      }
       const childAbs = join(dirAbs, name);
       const childRel = dirRel ? `${dirRel}/${name}` : name;
+      if (isNoisePorcelainPath(childRel)) continue;
       try {
         const st = statSync(childAbs);
         if (st.isDirectory()) {
@@ -106,16 +134,17 @@ function expandUntrackedDir(workspaceRoot: string, relDir: string): string[] {
 }
 
 /**
- * X3-A: supplement mutation detection with a fresh `git status --porcelain`
- * so heredoc writes / untracked files (e.g. `src/builder.ts`) are never lost
- * from edit accounting. Expands untracked directory entries (`?? src/`).
+ * X3-A / X4-A: list porcelain paths with `--untracked-files=normal` so
+ * `.gitignore`d build/temp/cache outputs are ignored. Filters noise dirs/files
+ * and expands untracked directory entries (`?? src/`) for heredoc writes.
  */
 export function listPorcelainPaths(workspaceRoot: string): string[] {
   try {
-    // -uall expands untracked dirs into per-file paths when supported.
+    // --untracked-files=normal respects .gitignore (unlike showing ignored
+    // build artifacts). Expand dirs ourselves so heredoc creates are kept.
     const result = spawnSync(
       "git",
-      ["status", "--porcelain", "-uall"],
+      ["status", "--porcelain", "--untracked-files=normal"],
       {
         cwd: workspaceRoot,
         encoding: "utf8",
@@ -132,41 +161,49 @@ export function listPorcelainPaths(workspaceRoot: string): string[] {
       const rename = pathPart.indexOf(" -> ");
       if (rename >= 0) pathPart = pathPart.slice(rename + 4);
       const rel = pathPart.replace(/^"|"$/g, "").trim().replace(/\\/g, "/");
-      if (!rel) continue;
+      if (!rel || isNoisePorcelainPath(rel.replace(/\/$/, ""))) continue;
       if (rel.endsWith("/")) {
         paths.push(...expandUntrackedDir(workspaceRoot, rel));
       } else {
         paths.push(rel);
       }
     }
-    return [...new Set(paths)].sort();
+    return [...new Set(paths.filter((p) => !isNoisePorcelainPath(p)))].sort();
   } catch {
     return [];
   }
 }
 
-function mergeMutationReport(
+/**
+ * X4-A: merge mutation detection with the *delta* of filtered porcelain
+ * (after − before). Never re-counts pre-existing dirtiness or noise paths
+ * from test runners (dist/, .cache/, *.tmp, *.log, .vitest/, …).
+ */
+export function mergeMutationReport(
   mutation: BashMutationReport | undefined,
   workspaceRoot: string,
+  beforePorcelainPaths: readonly string[] = [],
 ): BashMutationReport | undefined {
-  const porcelainPaths = listPorcelainPaths(workspaceRoot);
-  if (!mutation && porcelainPaths.length === 0) return mutation;
-  const merged = new Set<string>([
-    ...(mutation?.mutatedFiles ?? []),
-    ...porcelainPaths,
-  ]);
-  // If porcelain is non-empty but detectBashMutations missed paths (heredoc
-  // untracked writes), promote them into the mutation report.
+  const afterPorcelain = listPorcelainPaths(workspaceRoot);
+  const beforeSet = new Set(
+    beforePorcelainPaths.filter((p) => !isNoisePorcelainPath(p)),
+  );
+  const newlyDirty = afterPorcelain.filter((p) => !beforeSet.has(p));
+
+  const filteredMutationFiles = (mutation?.mutatedFiles ?? []).filter(
+    (p) => !isNoisePorcelainPath(p),
+  );
+
+  const merged = new Set<string>([...filteredMutationFiles, ...newlyDirty]);
   if (merged.size === 0) {
-    return (
-      mutation ?? {
-        bashEditDetected: false,
-        mutatedFiles: [],
-        sourceEditDetected: false,
-        beforeOk: true,
-        afterOk: true,
-      }
-    );
+    if (!mutation && newlyDirty.length === 0) return mutation;
+    return {
+      bashEditDetected: false,
+      mutatedFiles: [],
+      sourceEditDetected: false,
+      beforeOk: mutation?.beforeOk ?? true,
+      afterOk: mutation?.afterOk ?? true,
+    };
   }
   const mutatedFiles = [...merged].sort();
   const sourceEditDetected = mutatedFiles.some((p) =>
@@ -397,6 +434,8 @@ export const bashTool: AgentToolDefinition = {
 
     // V30 Track B: lightweight git snapshot so bash-bypassed edits are visible.
     const beforeSnap = await snapshotWorkspaceGit(ctx.workspaceRoot);
+    // X4-A: pre-command porcelain so we only count *newly* dirty source paths.
+    const beforePorcelainPaths = listPorcelainPaths(ctx.workspaceRoot);
 
     const finalize = async (input: {
       ok: boolean;
@@ -418,8 +457,13 @@ export const bashTool: AgentToolDefinition = {
       } catch {
         mutation = undefined;
       }
-      // X3-A: merge fresh porcelain so heredoc/untracked writes are accounted.
-      mutation = mergeMutationReport(mutation, ctx.workspaceRoot);
+      // X3-A / X4-A: merge porcelain *delta* (noise-filtered) so heredoc
+      // untracked writes are kept without counting test-runner build/cache.
+      mutation = mergeMutationReport(
+        mutation,
+        ctx.workspaceRoot,
+        beforePorcelainPaths,
+      );
 
       // X3-A: never report success when the real exit code is non-zero
       // (pipefail mid-pipe failures must surface as failed).

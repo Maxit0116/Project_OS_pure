@@ -87,9 +87,19 @@ import {
 import { resolveCompletionAndCheckpointGuard } from "../harness/completion-and-checkpoint-guard.js";
 import {
   classifyTestCommand,
+  createActualDiffRequiredPathGateState,
+  evaluateActualDiffRequiredPathGate,
   lockImmutableGoldenCheckpoint,
   shouldLockGoldenFromCommand,
 } from "./completion-and-checkpoint-guard.js";
+import {
+  buildMidRunDiagnosticPivotMessage,
+  createMidRunDiagnosticPivotState,
+  observeMidRunBashVerification,
+  resetMidRunPivotStreakOnSourceEdit,
+  shouldInjectMidRunDiagnosticPivot,
+} from "./mid-run-diagnostic-pivot.js";
+import { resolveProtectedPaths } from "./protected-files.js";
 import {
   appendRepoBootstrapToSystemPrompt,
   buildRepoBootstrapInjection,
@@ -641,6 +651,11 @@ export class AgentToolLoopEngine {
         : {}),
     });
     let pendingCompletionGuardHint: string | null = null;
+    /** X4-A: actual-diff required-path gate (independent of harness in-memory counters). */
+    const actualDiffPathGate = createActualDiffRequiredPathGateState();
+    /** X4-A: mid-run clean-context diagnostic pivot (max 2×/run). */
+    const midRunPivotState = createMidRunDiagnosticPivotState();
+    let pendingMidRunPivotHint: string | null = null;
     /** X2-A: drained live-steering directives for the next model turn. */
     let pendingSteeringHint: string | null = null;
     /** V28 Track B: clean-context diagnosis after dead-end rollback. */
@@ -745,6 +760,12 @@ export class AgentToolLoopEngine {
     const registry = new AgentToolRegistry();
     registry.registerAll(tools);
 
+    // X4-A: resolve protected paths once from prompt + optional config.
+    const protectedPaths = resolveProtectedPaths({
+      userPrompt: options.userPrompt,
+      ...(options.protectedPaths ? { protectedPaths: options.protectedPaths } : {}),
+    });
+
     const execCtx: AgentToolExecutionContext = {
       workspaceRoot: options.workspaceRoot,
       projectId: options.projectId,
@@ -775,6 +796,7 @@ export class AgentToolLoopEngine {
       options.extraReadOnlyBinDirs.length > 0
         ? { extraReadOnlyBinDirs: options.extraReadOnlyBinDirs }
         : {}),
+      ...(protectedPaths.length > 0 ? { protectedPaths } : {}),
       x2Adoption,
     };
 
@@ -1164,6 +1186,12 @@ export class AgentToolLoopEngine {
         if (pendingCompletionGuardHint) {
           messages.push({ role: "user", content: pendingCompletionGuardHint });
           pendingCompletionGuardHint = null;
+        }
+
+        // X4-A: mid-run diagnostic pivot (trailing user; KV prefix untouched).
+        if (pendingMidRunPivotHint) {
+          messages.push({ role: "user", content: pendingMidRunPivotHint });
+          pendingMidRunPivotHint = null;
         }
 
         // X2-A: mid-run steering drained after prior tool calls (trailing only).
@@ -1577,6 +1605,8 @@ export class AgentToolLoopEngine {
               ) {
                 lastSourceEditTurn = turn;
                 deadEndRollback?.observeSourceEdit();
+                // X4-A: a real source edit breaks the bash-fail tunnel streak.
+                resetMidRunPivotStreakOnSourceEdit(midRunPivotState);
                 const touchedPaths: string[] = [];
                 if (result.fileDiffs) {
                   for (const d of result.fileDiffs) touchedPaths.push(d.path);
@@ -1672,6 +1702,24 @@ export class AgentToolLoopEngine {
                     isVerificationCommand: true,
                   });
                   completionGuardObservedThisResult = true;
+                }
+              }
+
+              // X4-A: mid-run pivot accounting (independent of dead-end breaker).
+              if (call) {
+                const toolLower = result.toolName.toLowerCase();
+                if (toolLower === "bash" || toolLower === "run_shell") {
+                  const bashCmd =
+                    typeof call.arguments?.command === "string"
+                      ? call.arguments.command
+                      : "";
+                  observeMidRunBashVerification({
+                    state: midRunPivotState,
+                    command: bashCmd,
+                    ok: result.ok && !result.isError,
+                    turn,
+                    output: String(result.content ?? ""),
+                  });
                 }
               }
 
@@ -2053,6 +2101,21 @@ export class AgentToolLoopEngine {
               x2Adoption.steeringInjections += drained.directives.length;
               pendingSteeringHint = drained.directives.join("\n");
             }
+          }
+
+          // X4-A: mid-run diagnostic pivot after consecutive failing test/check
+          // bash (or late-run still-red with no new green checkpoint). Cap 2×.
+          if (
+            !pendingMidRunPivotHint &&
+            shouldInjectMidRunDiagnosticPivot({
+              state: midRunPivotState,
+              turn,
+            })
+          ) {
+            pendingMidRunPivotHint = buildMidRunDiagnosticPivotMessage({
+              state: midRunPivotState,
+              workspaceRoot: options.workspaceRoot,
+            });
           }
         }
 
@@ -2649,6 +2712,24 @@ export class AgentToolLoopEngine {
             });
             if (rejection) {
               pendingCompletionGuardHint = rejection.message;
+              armFinishRepairGrace(
+                finishRepairGrace,
+                "zero_diff_finish_gate",
+              );
+              continue;
+            }
+            // X4-A: also verify prompt-named paths against *actual* git diff
+            // (ignores in-memory editedPaths that drift after rollbacks/bash).
+            // Only armed alongside the V30 completion guard so read-only /
+            // inspect fixtures that opt out stay undisturbed.
+            const actualDiffRejection = evaluateActualDiffRequiredPathGate({
+              userPrompt: options.userPrompt,
+              workspaceRoot: options.workspaceRoot,
+              state: actualDiffPathGate,
+              isCodingTask: includeBuiltins,
+            });
+            if (actualDiffRejection) {
+              pendingCompletionGuardHint = actualDiffRejection.message;
               armFinishRepairGrace(
                 finishRepairGrace,
                 "zero_diff_finish_gate",
