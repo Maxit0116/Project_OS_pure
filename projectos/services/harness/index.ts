@@ -252,6 +252,26 @@ export type {
   DagWorktreeRuntimeOptions,
 } from "./dag-worktree-runtime.js";
 export {
+  DEFAULT_HARNESS_ENGINE_ORDER,
+  HarnessEngineDispatcher,
+  createHarnessEngineDispatcher,
+  defaultCommandForEngine,
+  normalizeDagRuntimeEvent,
+  normalizeRuntimeStreamEvent,
+} from "./engine-dispatcher.js";
+export type {
+  EngineCapabilityProber,
+  EngineCapabilitySnapshot,
+  EngineDispatchRequest,
+  EngineDispatchResult,
+  ExternalCliHarnessEngineId,
+  HarnessEngineDispatcherOptions,
+  HarnessEngineId,
+  ResolvedHarnessEngineId,
+  UnifiedEngineEvent,
+  UnifiedEngineEventHandler,
+} from "./engine-dispatcher.js";
+export {
   allocateFreePort,
   formatRuntimeVerificationDiagnostic,
   runRuntimeVerification,
