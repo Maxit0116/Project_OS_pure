@@ -17,6 +17,13 @@ import {
   type HarnessDispatchRouteDeps,
   type LocalApiRouteRegistrar,
 } from "./harness-dispatch-routes.js";
+import {
+  registerNextGenBotRoutes,
+  type NextGenBotRouteDeps,
+} from "./next-gen-bot-routes.js";
+
+export { registerNextGenBotRoutes } from "./next-gen-bot-routes.js";
+export type { NextGenBotRouteDeps, NextGenBotRouteState } from "./next-gen-bot-routes.js";
 
 export type LocalApiHttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "OPTIONS";
 
@@ -121,6 +128,13 @@ export type LocalApiHttpServerOptions = {
    * Set false to register manually via {@link registerHarnessDispatchRoutes}.
    */
   registerHarnessRoutes?: boolean;
+  /** Next-Gen Bot M2-B deps (injectable state / engines for tests). */
+  nextGenBot?: NextGenBotRouteDeps;
+  /**
+   * When true (default), register Next-Gen Bot routes on create.
+   * Set false to register manually via {@link registerNextGenBotRoutes}.
+   */
+  registerNextGenRoutes?: boolean;
 };
 
 export type LocalApiHttpServerHandle = {
@@ -145,6 +159,10 @@ export async function createLocalApiHttpServer(
 
   if (options.registerHarnessRoutes !== false) {
     registerHarnessDispatchRoutes(router, options.harness ?? {});
+  }
+
+  if (options.registerNextGenRoutes !== false) {
+    registerNextGenBotRoutes(router, options.nextGenBot ?? {});
   }
 
   const server = createServer((req, res) => {
