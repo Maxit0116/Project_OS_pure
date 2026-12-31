@@ -357,6 +357,12 @@ export interface AgentToolExecutionContext {
    * builtins are armed so tools can record without importing the loop.
    */
   x2Adoption?: X2AdoptionCounters;
+  /**
+   * X4-A: protected / do-not-modify paths resolved from the task prompt and
+   * optional `AgentToolLoopOptions.protectedPaths`. edit_file / write_file
+   * refuse these with a `[PROTECTED_FILE]` error.
+   */
+  protectedPaths?: readonly string[];
 }
 
 export interface LspDiagnostic {
@@ -843,6 +849,12 @@ export interface AgentToolLoopOptions {
    * Heterogeneous routers read this via `resolveContext` each turn.
    */
   routeSignals?: AgentToolLoopRouteSignals;
+  /**
+   * X4-A: optional explicit protected / do-not-modify paths (merged with
+   * paths extracted from `userPrompt`, e.g. "do not modify package.json").
+   * edit_file / write_file refuse these with `[PROTECTED_FILE]`.
+   */
+  protectedPaths?: readonly string[];
 }
 
 /**

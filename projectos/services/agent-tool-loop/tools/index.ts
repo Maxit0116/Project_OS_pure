@@ -39,6 +39,8 @@ export {
   formatExitCodeMarker,
   alignOkWithExitCode,
   listPorcelainPaths,
+  isNoisePorcelainPath,
+  mergeMutationReport,
 } from "./bash.js";
 export { codegraphQueryTool } from "./codegraph-query.js";
 export { lspDiagnosticsTool } from "./lsp-diagnostics.js";

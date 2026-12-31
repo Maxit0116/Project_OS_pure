@@ -181,6 +181,11 @@ export {
   DEFAULT_DIAGNOSTICS_TIMEOUT_MS,
   runShellTool,
   bashTool,
+  formatExitCodeMarker,
+  alignOkWithExitCode,
+  listPorcelainPaths,
+  isNoisePorcelainPath,
+  mergeMutationReport,
   codegraphQueryTool,
   lspDiagnosticsTool,
   lspDefinitionTool,
@@ -621,6 +626,53 @@ export {
   zeroDiffFinishGateEvent,
 } from "./zero-diff-finish-gate.js";
 export type { ZeroDiffFinishGateState } from "./zero-diff-finish-gate.js";
+
+/** X3-A / X4-A completion helpers + actual-diff required-path gate. */
+export {
+  lockImmutableGoldenCheckpoint,
+  shouldLockGoldenFromCommand,
+  classifyTestCommand,
+  isCanonicalRepoTestCommand,
+  PRE_FINISH_GATE_MARKER,
+  ACTUAL_DIFF_REQUIRED_PATH_MAX_REJECTIONS,
+  listActualWorkspaceDiffPaths,
+  extractPromptNamedRequiredPaths,
+  formatMissingRequiredPathsReject,
+  createActualDiffRequiredPathGateState,
+  evaluateActualDiffRequiredPathGate,
+} from "./completion-and-checkpoint-guard.js";
+export type {
+  ActualDiffRequiredPathRejection,
+  ActualDiffRequiredPathGateState,
+} from "./completion-and-checkpoint-guard.js";
+
+/** X4-A protected-file guard for edit_file / write_file. */
+export {
+  PROTECTED_FILE_MARKER,
+  normalizeProtectedPath,
+  extractProtectedPathsFromPrompt,
+  resolveProtectedPaths,
+  isProtectedPath,
+  formatProtectedFileError,
+} from "./protected-files.js";
+
+/** X4-A mid-run clean-context diagnostic pivot. */
+export {
+  MID_RUN_PIVOT_FAIL_STREAK,
+  MID_RUN_PIVOT_TURN_FLOOR,
+  MID_RUN_PIVOT_MAX_PER_RUN,
+  MID_RUN_PIVOT_MAX_CHARS,
+  createMidRunDiagnosticPivotState,
+  looksLikeTestOrCheckCommand,
+  observeMidRunBashVerification,
+  resetMidRunPivotStreakOnSourceEdit,
+  shouldInjectMidRunDiagnosticPivot,
+  extractSharpestFailingAssertion,
+  listUntouchedSrcSiblings,
+  compactGitDiffStat,
+  buildMidRunDiagnosticPivotMessage,
+} from "./mid-run-diagnostic-pivot.js";
+export type { MidRunDiagnosticPivotState } from "./mid-run-diagnostic-pivot.js";
 
 /** Path C V15-1 KV-cache-aware effective token budget + finish/repair grace. */
 export {

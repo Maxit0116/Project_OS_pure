@@ -46,6 +46,10 @@ import {
 } from "../patch-editor.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
+import {
+  formatProtectedFileError,
+  isProtectedPath,
+} from "../protected-files.js";
 import type { AgentToolDefinition } from "../types.js";
 import {
   mapSurgicalTierToPatch,
@@ -462,6 +466,20 @@ export const editFileTool: AgentToolDefinition = {
         ok: false,
         isError: true,
         content: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    // X4-A: refuse prompt-/config-protected paths before any disk write.
+    if (
+      ctx.protectedPaths &&
+      ctx.protectedPaths.length > 0 &&
+      isProtectedPath(relativePath, ctx.protectedPaths)
+    ) {
+      return {
+        ok: false,
+        isError: true,
+        content: formatProtectedFileError(relativePath),
+        data: { protected: true, path: relativePath },
       };
     }
 

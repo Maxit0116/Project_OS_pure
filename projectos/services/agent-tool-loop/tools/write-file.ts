@@ -18,6 +18,10 @@ import {
 import { applyWorkspacePatch } from "../patch-editor.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
+import {
+  formatProtectedFileError,
+  isProtectedPath,
+} from "../protected-files.js";
 import type { AgentToolDefinition } from "../types.js";
 
 export const writeFileTool: AgentToolDefinition = {
@@ -55,6 +59,20 @@ export const writeFileTool: AgentToolDefinition = {
         ok: false,
         isError: true,
         content: "write_file requires string contents",
+      };
+    }
+
+    // X4-A: refuse prompt-/config-protected paths before any disk write.
+    if (
+      ctx.protectedPaths &&
+      ctx.protectedPaths.length > 0 &&
+      isProtectedPath(relativePath, ctx.protectedPaths)
+    ) {
+      return {
+        ok: false,
+        isError: true,
+        content: formatProtectedFileError(relativePath),
+        data: { protected: true, path: relativePath },
       };
     }
 
