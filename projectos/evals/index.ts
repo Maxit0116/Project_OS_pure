@@ -67,6 +67,17 @@ export {
 export { TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS } from "./suites/tier3-engineering/index.js";
 
 export {
+  formatOfflineVerifyJson,
+  formatOfflineVerifyMarkdown,
+  runOfflineVerify,
+} from "./offline-verify.js";
+export type {
+  OfflineVerifyCheck,
+  OfflineVerifyOptions,
+  OfflineVerifyReport,
+} from "./offline-verify.js";
+
+export {
   REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS,
   REAL_REPO_REPLAY_TASK_IDS,
   materializeRealRepoReplaySuite,

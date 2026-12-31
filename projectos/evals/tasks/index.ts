@@ -21,7 +21,7 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  * - **runtime-fullstack** (6): V14-3 / V16 Path C live HTTP/API Node server tasks graded by
  *   booting `server.mjs` + `runRuntimeVerification` (`--suite runtime-fullstack`)
  * - **hard-engineering** (6): V17 tier-2 multi-module tasks (`--suite hard-engineering`)
- * - **tier3-engineering** (4): V24 tier-3 multi-module tasks (`--suite tier3-engineering`)
+ * - **tier3-engineering** (8): V24/V27 tier-3 multi-module tasks (`--suite tier3-engineering`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
