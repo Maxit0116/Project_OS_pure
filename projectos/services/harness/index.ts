@@ -197,6 +197,42 @@ export type {
   PriorFailureBrief,
 } from "./best-of-n-worktree-runner.js";
 export {
+  DagWorktreeOrchestrator,
+  createDagWorktreeOrchestrator,
+  createHeterogeneousDagExecutor,
+  createRuntimeSessionDagExecutor,
+  findOwnershipViolations,
+  validateTaskDag,
+} from "./dag-worktree-orchestrator.js";
+export type {
+  DagEngineId,
+  DagNodeExecutor,
+  DagNodeExecutorContext,
+  DagNodeExecutorResult,
+  DagNodeResult,
+  DagNodeSpec,
+  DagNodeStatus,
+  DagRunResult,
+  DagRuntimeVerifierSpec,
+  DagVerifyCommandResult,
+  DagWorktreeOrchestratorOptions,
+  ValidateTaskDagErr,
+  ValidateTaskDagOk,
+  ValidateTaskDagResult,
+} from "./dag-worktree-orchestrator.js";
+export {
+  allocateFreePort,
+  formatRuntimeVerificationDiagnostic,
+  runRuntimeVerification,
+} from "./runtime-verifier.js";
+export type {
+  RuntimeAssertionResult,
+  RuntimeHttpAssertion,
+  RuntimeReadyCheck,
+  RuntimeVerificationResult,
+  RuntimeVerifierSpec,
+} from "./runtime-verifier.js";
+export {
   CLAUDE_CODE_COMMAND,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_COMMAND,
