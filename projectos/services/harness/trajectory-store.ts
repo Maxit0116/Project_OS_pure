@@ -87,6 +87,20 @@ export interface CodingTrajectoryRecord {
    * compaction.
    */
   compactedCharsSaved?: number;
+  /**
+   * V29 Track A / V28 Track B: true when clean-context architectural
+   * diagnosis was injected after a dead-end rollback.
+   */
+  rollbackDiagnosisUsed?: boolean;
+  /**
+   * V29 Track A: count of cross-file `[TS Diagnostics]` caller lines
+   * actually surfaced to the model this run (post compact/debounce).
+   */
+  crossFileDiagnosticsSurfaced?: number;
+  /**
+   * V29 Track A: count of `[Import Cycle]` lines surfaced this run.
+   */
+  importCycleDiagnosticsSurfaced?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;
@@ -350,6 +364,25 @@ function sanitizeRecord(
           compactedCharsSaved: Math.max(
             0,
             Number(record.compactedCharsSaved) || 0,
+          ),
+        }
+      : {}),
+    ...(record.rollbackDiagnosisUsed === true
+      ? { rollbackDiagnosisUsed: true }
+      : {}),
+    ...(record.crossFileDiagnosticsSurfaced !== undefined
+      ? {
+          crossFileDiagnosticsSurfaced: Math.max(
+            0,
+            Number(record.crossFileDiagnosticsSurfaced) || 0,
+          ),
+        }
+      : {}),
+    ...(record.importCycleDiagnosticsSurfaced !== undefined
+      ? {
+          importCycleDiagnosticsSurfaced: Math.max(
+            0,
+            Number(record.importCycleDiagnosticsSurfaced) || 0,
           ),
         }
       : {}),

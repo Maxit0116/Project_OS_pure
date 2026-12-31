@@ -6,11 +6,14 @@
  * V19: After successful `.ts`/`.tsx` writes, **prepends** a compact
  * `[TS Diagnostics]` block at line 1 when the lazy Language Service reports
  * errors (omitted when clean).
+ *
+ * V29 Track A: shares edit_file's compact/debounced cross-file impact path
+ * so full rewrites do not re-introduce verbose caller chatter.
  */
 
 import {
-  collectInlineTsDiagnostics,
-  prependTsDiagnosticsBlock,
+  collectPostEditTsImpact,
+  formatPostEditImpactBlocks,
 } from "../../harness/ts-language-service.js";
 import { applyWorkspacePatch } from "../patch-editor.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
@@ -22,7 +25,8 @@ export const writeFileTool: AgentToolDefinition = {
   description:
     "Atomically create or overwrite a workspace file (full contents). " +
     "Prefer edit_file for targeted patches on existing source. " +
-    "TS errors surface as [TS Diagnostics] at line 1.",
+    "TS errors (compact cross-file callers + import cycles) surface as " +
+    "[TS Diagnostics] at line 1.",
   readOnly: false,
   parameters: {
     type: "object",
@@ -104,15 +108,20 @@ export const writeFileTool: AgentToolDefinition = {
         : { message: "No content change" }),
     };
 
-    const diagEntries = collectInlineTsDiagnostics({
+    const impact = collectPostEditTsImpact({
       workspaceRoot: ctx.workspaceRoot,
       filePath: relativePath,
+    });
+    const formatted = formatPostEditImpactBlocks(impact, {
+      debounceKey: ctx.workspaceRoot,
     });
     const lean =
       `write_file ${changed ? "ok" : "no-op"}: ${relativePath} ` +
       `(${bytesWritten} bytes)`;
-    // V19: diagnostics at line 1 (before confirmation).
-    const content = prependTsDiagnosticsBlock(lean, diagEntries);
+    // V19/V29: compact diagnostics at line 1 (before confirmation).
+    const content = formatted.block
+      ? `${formatted.block}\n\n${lean}`
+      : lean;
 
     return {
       ok: true,
@@ -120,8 +129,30 @@ export const writeFileTool: AgentToolDefinition = {
       data: {
         ...summary,
         path: relativePath,
-        ...(diagEntries.length > 0
-          ? { tsDiagnostics: diagEntries.map((d) => d.text) }
+        ...(formatted.surfacedDiagnostics.length > 0
+          ? {
+              tsDiagnostics: formatted.surfacedDiagnostics.map((d) => d.text),
+            }
+          : {}),
+        ...(formatted.surfacedImportCycles.length > 0
+          ? {
+              importCycles: formatted.surfacedImportCycles.map((c) => c.text),
+            }
+          : {}),
+        ...(formatted.crossFileDiagnosticsSurfaced > 0
+          ? {
+              crossFileDiagnosticsSurfaced:
+                formatted.crossFileDiagnosticsSurfaced,
+            }
+          : {}),
+        ...(formatted.importCycleDiagnosticsSurfaced > 0
+          ? {
+              importCycleDiagnosticsSurfaced:
+                formatted.importCycleDiagnosticsSurfaced,
+            }
+          : {}),
+        ...(formatted.crossFileDebounced
+          ? { crossFileDiagnosticsDebounced: true }
           : {}),
       },
       ...(result.fileDiff ? { fileDiffs: [result.fileDiff] } : {}),

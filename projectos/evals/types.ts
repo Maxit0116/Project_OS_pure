@@ -223,6 +223,20 @@ export interface EvalRunTelemetry {
    * compaction this run.
    */
   compactedCharsSaved?: number;
+  /**
+   * V29 / V28 Track B: true when clean-context architectural diagnosis was
+   * injected after a dead-end rollback.
+   */
+  rollbackDiagnosisUsed?: boolean;
+  /**
+   * V29 Track A: cross-file `[TS Diagnostics]` caller lines surfaced
+   * (post compact/debounce) across edit_file/write_file this run.
+   */
+  crossFileDiagnosticsSurfaced?: number;
+  /**
+   * V29 Track A: `[Import Cycle]` lines surfaced this run.
+   */
+  importCycleDiagnosticsSurfaced?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;
@@ -391,6 +405,12 @@ export interface EvalReportTelemetryTotals {
   compactedToolOutputs?: number;
   /** Suite-level V27 long-horizon compaction chars saved. */
   compactedCharsSaved?: number;
+  /** Suite-level V29/V28 Track B: tasks that used rollback diagnosis. */
+  rollbackDiagnosisUsed?: number;
+  /** Suite-level V29 Track A: cross-file diagnostic lines surfaced. */
+  crossFileDiagnosticsSurfaced?: number;
+  /** Suite-level V29 Track A: import-cycle diagnostic lines surfaced. */
+  importCycleDiagnosticsSurfaced?: number;
   /** Suite-level V21 SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;

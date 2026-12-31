@@ -1,6 +1,6 @@
 /**
- * Path C V18 / V27 Track A / V28 Track A — Lazy in-process TypeScript
- * Language Service.
+ * Path C V18 / V27 Track A / V28 Track A / V29 Track A — Lazy in-process
+ * TypeScript Language Service.
  *
  * Initialized only on first `.ts`/`.tsx` edit or `code_intel` call per workspace
  * root (zero startup cost when unused). Discovers the nearest `tsconfig.json`,
@@ -14,6 +14,11 @@
  * V28 Track A: `getPostEditCrossFileImpact` — bounded broken-caller diagnostics
  * on direct/barrel importers + DFS runtime import-cycle detection (ignores
  * `import type` / `export type`), surfaced automatically from `edit_file`.
+ *
+ * V29 Track A: compact/debounced cross-file inline output — at most 2 concise
+ * caller lines (≤120 chars, 1 per file) + a `(+N more across M files)` summary,
+ * with identical consecutive cross-file signatures suppressed to cut edit-loop
+ * token chatter. Local diagnostics and `[Import Cycle]` always surface.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -26,8 +31,15 @@ const MAX_DIAGNOSTICS = 10;
 const MAX_REFERENCES = 40;
 const MAX_WORKSPACE_SYMBOLS = 40;
 const SNIPPET_MAX_CHARS = 160;
-/** V28: max cross-file broken-caller diagnostic lines inlined into edit_file. */
-const MAX_CROSS_FILE_BROKEN_CALLERS = 5;
+/**
+ * V28/V29: max cross-file broken-caller diagnostics *collected* for impact
+ * analysis (display is capped separately by {@link MAX_CROSS_FILE_INLINE_LINES}).
+ */
+const MAX_CROSS_FILE_BROKEN_CALLERS = 16;
+/** V29: max cross-file caller lines actually inlined into tool output. */
+export const MAX_CROSS_FILE_INLINE_LINES = 2;
+/** V29: truncate each inlined cross-file diagnostic line. */
+export const CROSS_FILE_LINE_MAX_CHARS = 120;
 /** V28: max importer files to re-check after an edit. */
 const DEFAULT_MAX_BROKEN_FILES = 8;
 /** V28: bound import-graph walk for cycle detection / importer scan. */
@@ -113,11 +125,53 @@ export interface TsImportCycle {
   text: string;
 }
 
-/** V28: combined post-edit impact (local + broken callers + cycles). */
+/** V28/V29: combined post-edit impact (local + broken callers + cycles). */
 export interface TsPostEditCrossFileImpact {
+  /**
+   * Combined local + cross-file diagnostics (pre-cap / pre-debounce). Kept for
+   * V28 back-compat consumers; prefer {@link localDiagnostics} /
+   * {@link crossFileDiagnostics} for V29 compact formatting.
+   */
   diagnostics: TsDiagEntry[];
+  /** Diagnostics belonging to the edited file itself. */
+  localDiagnostics: TsDiagEntry[];
+  /** Broken-caller diagnostics from importer files (pre-cap / pre-debounce). */
+  crossFileDiagnostics: TsDiagEntry[];
   importCycles: TsImportCycle[];
 }
+
+/** V29: options when formatting post-edit impact for tool output. */
+export interface TsPostEditImpactFormatOptions {
+  /**
+   * Debounce key (typically workspace root). When set, identical consecutive
+   * cross-file error signatures are suppressed for this key.
+   */
+  debounceKey?: string;
+  /** When false, skip cross-file signature debounce (default true when key set). */
+  debounceCrossFile?: boolean;
+}
+
+/** V29: compact presentation + surfacing telemetry for one post-edit impact. */
+export interface TsPostEditImpactFormatResult {
+  /** Combined `[TS Diagnostics]` / `[Import Cycle]` block, or undefined. */
+  block: string | undefined;
+  /** Local + inlined (non-debounced) cross-file diagnostics actually shown. */
+  surfacedDiagnostics: TsDiagEntry[];
+  /** Import cycles actually shown. */
+  surfacedImportCycles: TsImportCycle[];
+  /** Cross-file diagnostic lines inlined into the block (0 when debounced). */
+  crossFileDiagnosticsSurfaced: number;
+  /** Import-cycle lines inlined into the block. */
+  importCycleDiagnosticsSurfaced: number;
+  /** True when cross-file output was omitted due to identical prior signature. */
+  crossFileDebounced: boolean;
+}
+
+/**
+ * V29: last cross-file error signature per debounce key (workspace root).
+ * Cleared on dispose / empty impact so a later regression re-surfaces.
+ */
+const lastCrossFileSignatureByKey = new Map<string, string>();
 
 export interface TsLanguageServiceOptions {
   workspaceRoot: string;
@@ -351,31 +405,215 @@ export function formatImportCycleBlock(
   return cycles.map((cycle) => cycle.text).join("\n");
 }
 
+/** V29: truncate a diagnostic line to ≤ maxChars (ellipsis when clipped). */
+export function truncateCrossFileDiagLine(
+  text: string,
+  maxChars: number = CROSS_FILE_LINE_MAX_CHARS,
+): string {
+  const trimmed = text.replace(/\s+/gu, " ").trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  if (maxChars <= 1) return "…";
+  return `${trimmed.slice(0, maxChars - 1)}…`;
+}
+
 /**
- * V28: Prepend `[TS Diagnostics]` and/or `[Import Cycle]` at line 1 of tool
- * content (before any unified-diff preview).
+ * V29: Build a stable signature for cross-file errors (1 entry per caller
+ * file → first error text). Used to debounce identical consecutive edits.
+ */
+export function crossFileDiagnosticSignature(
+  diagnostics: readonly TsDiagEntry[],
+): string {
+  const byFile = new Map<string, string>();
+  for (const entry of diagnostics) {
+    if (byFile.has(entry.file)) continue;
+    byFile.set(entry.file, truncateCrossFileDiagLine(entry.text));
+  }
+  return [...byFile.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([file, text]) => `${file}\0${text}`)
+    .join("\n");
+}
+
+/** Clear cross-file debounce state (all keys, or one workspace key). */
+export function clearCrossFileDiagnosticDebounce(key?: string): void {
+  if (key === undefined) {
+    lastCrossFileSignatureByKey.clear();
+    return;
+  }
+  lastCrossFileSignatureByKey.delete(resolve(key));
+}
+
+/**
+ * V29: Compact cross-file lines — at most {@link MAX_CROSS_FILE_INLINE_LINES}
+ * (1 per broken caller file, truncated), plus a summary when more remain.
+ */
+export function formatCompactCrossFileDiagLines(
+  diagnostics: readonly TsDiagEntry[],
+  options?: {
+    maxLines?: number;
+    maxChars?: number;
+  },
+): string[] {
+  const maxLines = Math.max(
+    1,
+    Math.floor(options?.maxLines ?? MAX_CROSS_FILE_INLINE_LINES),
+  );
+  const maxChars = Math.max(
+    8,
+    Math.floor(options?.maxChars ?? CROSS_FILE_LINE_MAX_CHARS),
+  );
+  if (diagnostics.length === 0) return [];
+
+  const firstByFile = new Map<string, TsDiagEntry>();
+  for (const entry of diagnostics) {
+    if (!firstByFile.has(entry.file)) firstByFile.set(entry.file, entry);
+  }
+  const uniqueFiles = firstByFile.size;
+  const selected = [...firstByFile.values()].slice(0, maxLines);
+  const lines = selected.map((entry) =>
+    truncateCrossFileDiagLine(entry.text, maxChars),
+  );
+  const shownFiles = selected.length;
+  const moreErrors = Math.max(0, diagnostics.length - lines.length);
+  const moreFiles = Math.max(0, uniqueFiles - shownFiles);
+  if (moreErrors > 0) {
+    if (moreFiles > 0) {
+      lines.push(
+        `(+${moreErrors} more across ${moreFiles} file${moreFiles === 1 ? "" : "s"})`,
+      );
+    } else {
+      lines.push(`(+${moreErrors} more)`);
+    }
+  }
+  return lines;
+}
+
+function splitImpactDiagnostics(impact: {
+  diagnostics?: readonly TsDiagEntry[];
+  localDiagnostics?: readonly TsDiagEntry[];
+  crossFileDiagnostics?: readonly TsDiagEntry[];
+  editedFile?: string;
+}): { local: TsDiagEntry[]; crossFile: TsDiagEntry[] } {
+  if (impact.localDiagnostics || impact.crossFileDiagnostics) {
+    return {
+      local: [...(impact.localDiagnostics ?? [])],
+      crossFile: [...(impact.crossFileDiagnostics ?? [])],
+    };
+  }
+  const all = impact.diagnostics ?? [];
+  if (!impact.editedFile) {
+    return { local: [...all], crossFile: [] };
+  }
+  const editedNorm = normalizeRel(impact.editedFile);
+  const local: TsDiagEntry[] = [];
+  const crossFile: TsDiagEntry[] = [];
+  for (const entry of all) {
+    if (normalizeRel(entry.file) === editedNorm) local.push(entry);
+    else crossFile.push(entry);
+  }
+  return { local, crossFile };
+}
+
+/**
+ * V29: Format compact post-edit impact blocks with cross-file capping +
+ * consecutive-signature debounce. Local errors + import cycles always surface.
+ */
+export function formatPostEditImpactBlocks(
+  impact: {
+    diagnostics?: readonly TsDiagEntry[];
+    localDiagnostics?: readonly TsDiagEntry[];
+    crossFileDiagnostics?: readonly TsDiagEntry[];
+    importCycles?: readonly TsImportCycle[];
+    /** Optional edited path — used only when local/cross splits are absent. */
+    editedFile?: string;
+  },
+  options?: TsPostEditImpactFormatOptions,
+): TsPostEditImpactFormatResult {
+  const { local, crossFile } = splitImpactDiagnostics(impact);
+  const importCycles = [...(impact.importCycles ?? [])];
+
+  const debounceKey =
+    options?.debounceKey !== undefined
+      ? resolve(options.debounceKey)
+      : undefined;
+  const debounceEnabled =
+    debounceKey !== undefined && options?.debounceCrossFile !== false;
+
+  let crossFileDebounced = false;
+  let crossToShow = crossFile;
+  if (debounceEnabled && debounceKey) {
+    const signature = crossFileDiagnosticSignature(crossFile);
+    if (signature.length === 0) {
+      lastCrossFileSignatureByKey.delete(debounceKey);
+    } else {
+      const previous = lastCrossFileSignatureByKey.get(debounceKey);
+      if (previous === signature) {
+        crossFileDebounced = true;
+        crossToShow = [];
+      } else {
+        lastCrossFileSignatureByKey.set(debounceKey, signature);
+      }
+    }
+  }
+
+  const compactCrossLines = formatCompactCrossFileDiagLines(crossToShow);
+  // Reconstruct surfaced cross-file entries (first-per-file, capped) for data.
+  const surfacedCrossEntries: TsDiagEntry[] = [];
+  if (!crossFileDebounced && crossToShow.length > 0) {
+    const seen = new Set<string>();
+    for (const entry of crossToShow) {
+      if (seen.has(entry.file)) continue;
+      seen.add(entry.file);
+      surfacedCrossEntries.push({
+        ...entry,
+        text: truncateCrossFileDiagLine(entry.text),
+      });
+      if (surfacedCrossEntries.length >= MAX_CROSS_FILE_INLINE_LINES) break;
+    }
+  }
+
+  const diagLines = [
+    ...formatTsDiagnosticLines(local, Math.max(MAX_DIAGNOSTICS, local.length)),
+    ...compactCrossLines,
+  ];
+  const blocks: string[] = [];
+  if (diagLines.length > 0) {
+    blocks.push(`${TS_DIAGNOSTICS_BLOCK_HEADER}\n${diagLines.join("\n")}`);
+  }
+  const cycleBlock = formatImportCycleBlock(importCycles);
+  if (cycleBlock) blocks.push(cycleBlock);
+
+  return {
+    block: blocks.length > 0 ? blocks.join("\n\n") : undefined,
+    surfacedDiagnostics: [...local, ...surfacedCrossEntries],
+    surfacedImportCycles: importCycles,
+    crossFileDiagnosticsSurfaced: surfacedCrossEntries.length,
+    importCycleDiagnosticsSurfaced: importCycles.length,
+    crossFileDebounced,
+  };
+}
+
+/**
+ * V28/V29: Prepend `[TS Diagnostics]` and/or `[Import Cycle]` at line 1 of
+ * tool content (before any unified-diff preview). V29 applies compact
+ * cross-file capping; pass `debounceKey` to suppress identical consecutive
+ * cross-file signatures.
  */
 export function prependPostEditImpactBlocks(
   content: string,
   impact: {
     diagnostics?: readonly TsDiagEntry[];
+    localDiagnostics?: readonly TsDiagEntry[];
+    crossFileDiagnostics?: readonly TsDiagEntry[];
     importCycles?: readonly TsImportCycle[];
+    editedFile?: string;
   },
+  options?: TsPostEditImpactFormatOptions,
 ): string {
-  const blocks: string[] = [];
-  const diagBlock = formatTsDiagnosticsBlock(
-    impact.diagnostics ?? [],
-    Math.max(
-      MAX_DIAGNOSTICS + MAX_CROSS_FILE_BROKEN_CALLERS,
-      (impact.diagnostics ?? []).length,
-    ),
-  );
-  if (diagBlock) blocks.push(diagBlock);
-  const cycleBlock = formatImportCycleBlock(impact.importCycles ?? []);
-  if (cycleBlock) blocks.push(cycleBlock);
-  if (blocks.length === 0) return content;
+  const formatted = formatPostEditImpactBlocks(impact, options);
+  if (!formatted.block) return content;
   const body = content.replace(/^\uFEFF?/, "").replace(/^\n+/, "");
-  return `${blocks.join("\n\n")}\n\n${body}`;
+  return `${formatted.block}\n\n${body}`;
 }
 
 const serviceCache = new Map<string, TsLanguageService>();
@@ -405,6 +643,7 @@ export function disposeTsLanguageService(workspaceRoot: string): void {
   if (!existing) return;
   existing.dispose();
   serviceCache.delete(key);
+  clearCrossFileDiagnosticDebounce(key);
 }
 
 export function disposeAllTsLanguageServices(): void {
@@ -412,6 +651,7 @@ export function disposeAllTsLanguageServices(): void {
     service.dispose();
   }
   serviceCache.clear();
+  clearCrossFileDiagnosticDebounce();
 }
 
 /** Test helper — current cache size. */
@@ -745,10 +985,20 @@ export class TsLanguageService {
     options?: TsPostEditCrossFileImpactOptions,
   ): TsPostEditCrossFileImpact {
     if (!this.available || this._disposed) {
-      return { diagnostics: [], importCycles: [] };
+      return {
+        diagnostics: [],
+        localDiagnostics: [],
+        crossFileDiagnostics: [],
+        importCycles: [],
+      };
     }
     if (!isTsEditPath(editedFilePath) && !isTypeScriptLike(editedFilePath)) {
-      return { diagnostics: [], importCycles: [] };
+      return {
+        diagnostics: [],
+        localDiagnostics: [],
+        crossFileDiagnostics: [],
+        importCycles: [],
+      };
     }
 
     const maxBrokenFiles = Math.max(
@@ -793,6 +1043,8 @@ export class TsLanguageService {
     const cycle = this.detectImportCycleFrom(absolute);
     return {
       diagnostics: [...local, ...crossFile],
+      localDiagnostics: local,
+      crossFileDiagnostics: crossFile,
       importCycles: cycle ? [cycle] : [],
     };
   }
@@ -1591,8 +1843,15 @@ function relativeModuleCandidates(
   return out;
 }
 
+const EMPTY_POST_EDIT_IMPACT: TsPostEditCrossFileImpact = {
+  diagnostics: [],
+  localDiagnostics: [],
+  crossFileDiagnostics: [],
+  importCycles: [],
+};
+
 /**
- * V28: After a successful edit/write on a `.ts`/`.tsx` file, collect local +
+ * V28/V29: After a successful edit/write on a `.ts`/`.tsx` file, collect local +
  * cross-file broken-caller diagnostics and any runtime import cycles.
  */
 export function collectPostEditTsImpact(input: {
@@ -1602,11 +1861,11 @@ export function collectPostEditTsImpact(input: {
   maxDiagnostics?: number;
 }): TsPostEditCrossFileImpact {
   if (!isTsEditPath(input.filePath)) {
-    return { diagnostics: [], importCycles: [] };
+    return { ...EMPTY_POST_EDIT_IMPACT };
   }
   try {
     const service = getOrCreateTsLanguageService(input.workspaceRoot);
-    if (!service.available) return { diagnostics: [], importCycles: [] };
+    if (!service.available) return { ...EMPTY_POST_EDIT_IMPACT };
     // Prefer disk contents after a successful write.
     service.invalidateFile(input.filePath);
     return service.getPostEditCrossFileImpact(input.filePath, {
@@ -1618,14 +1877,15 @@ export function collectPostEditTsImpact(input: {
         : {}),
     });
   } catch {
-    return { diagnostics: [], importCycles: [] };
+    return { ...EMPTY_POST_EDIT_IMPACT };
   }
 }
 
 /**
  * After a successful edit/write on a `.ts`/`.tsx` file, collect inline
- * diagnostics (lazy-init). V28: includes up to 5 cross-file broken-caller
- * errors. Returns [] for non-TS paths / unavailable services.
+ * diagnostics (lazy-init). V28/V29: includes cross-file broken-caller errors
+ * (compact display is applied by {@link formatPostEditImpactBlocks}).
+ * Returns [] for non-TS paths / unavailable services.
  */
 export function collectInlineTsDiagnostics(input: {
   workspaceRoot: string;

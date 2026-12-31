@@ -322,4 +322,100 @@ describe("trajectory-persist (V15/V17 --save-trajectories)", () => {
     expect(md).toContain("compactedToolOutputs=6");
     expect(md).toContain("compactedCharsSaved=12500");
   });
+
+  it("V29: serializes rollbackDiagnosisUsed + diagnostic surface counts", () => {
+    const tel = telemetryFromToolLoopResult(
+      {
+        usage: { inputTokens: 30, outputTokens: 6, toolCalls: 4 },
+        rollbackDiagnosisUsed: true,
+        events: [
+          {
+            kind: "tool_result",
+            turn: 1,
+            callId: "c1",
+            toolName: "edit_file",
+            ok: true,
+            durationMs: 12,
+            content: "[TS Diagnostics]\nsrc/b.ts:1:1 TS2345: x",
+            timestamp: "2026-12-31T00:00:00.000Z",
+            data: {
+              crossFileDiagnosticsSurfaced: 2,
+              importCycleDiagnosticsSurfaced: 1,
+            },
+          },
+          {
+            kind: "tool_result",
+            turn: 2,
+            callId: "c2",
+            toolName: "edit_file",
+            ok: true,
+            durationMs: 8,
+            content: "edit_file ok",
+            timestamp: "2026-12-31T00:00:01.000Z",
+            data: {
+              crossFileDiagnosticsSurfaced: 1,
+            },
+          },
+        ],
+      } as unknown as AgentToolLoopResult,
+    );
+    expect(tel.rollbackDiagnosisUsed).toBe(true);
+    expect(tel.crossFileDiagnosticsSurfaced).toBe(3);
+    expect(tel.importCycleDiagnosticsSurfaced).toBe(1);
+
+    const dir = tempDir("traj-persist-v29-");
+    const task = taskReport({
+      passed: true,
+      failureTaxonomy: null,
+      reasons: [],
+      telemetry: tel,
+    });
+    const record = evalTaskToCodingTrajectory({
+      report: reportOf([task]),
+      task,
+      suite: "tier3-engineering",
+      model: "deepseek-chat",
+      index: 0,
+    });
+    expect(record.rollbackDiagnosisUsed).toBe(true);
+    expect(record.crossFileDiagnosticsSurfaced).toBe(3);
+    expect(record.importCycleDiagnosticsSurfaced).toBe(1);
+    expect(record.verifierSummary).toContain("rollbackDiagnosisUsed=true");
+    expect(record.verifierSummary).toContain("crossFileDiagnosticsSurfaced=3");
+    expect(record.verifierSummary).toContain(
+      "importCycleDiagnosticsSurfaced=1",
+    );
+
+    const saved = saveEvalReportTrajectories({
+      dir,
+      report: reportOf([task]),
+      suite: "tier3-engineering",
+      model: "deepseek-chat",
+    });
+    expect(saved.saved).toBe(1);
+    const jsonl = readFileSync(join(dir, "trajectories.jsonl"), "utf8");
+    expect(jsonl).toContain('"rollbackDiagnosisUsed":true');
+    expect(jsonl).toContain('"crossFileDiagnosticsSurfaced":3');
+    expect(jsonl).toContain('"importCycleDiagnosticsSurfaced":1');
+
+    const report = buildReport({
+      runnerId: "deepseek",
+      tasks: [
+        {
+          id: task.taskId,
+          name: task.name,
+          prompt: task.prompt,
+          category: task.category,
+        } as never,
+      ],
+      grades: [task],
+    });
+    expect(report.telemetryTotals?.rollbackDiagnosisUsed).toBe(1);
+    expect(report.telemetryTotals?.crossFileDiagnosticsSurfaced).toBe(3);
+    expect(report.telemetryTotals?.importCycleDiagnosticsSurfaced).toBe(1);
+    const md = renderMarkdownReport(report);
+    expect(md).toContain("rollbackDiagnosisUsed=1");
+    expect(md).toContain("crossFileDiagnosticsSurfaced=3");
+    expect(md).toContain("importCycleDiagnosticsSurfaced=1");
+  });
 });

@@ -88,16 +88,41 @@ export function cacheHitRate(inputTokens: number, cacheHits: number): number {
   return Math.min(1, cacheHits / inputTokens);
 }
 
+/**
+ * V29: Aggregate cross-file / import-cycle diagnostic surfacing counts from
+ * edit_file / write_file tool_result payloads (post compact/debounce).
+ */
+export function diagnosticSurfaceCountsFromEvents(
+  events: readonly AgentToolLoopEvent[],
+): {
+  crossFileDiagnosticsSurfaced: number;
+  importCycleDiagnosticsSurfaced: number;
+} {
+  let crossFileDiagnosticsSurfaced = 0;
+  let importCycleDiagnosticsSurfaced = 0;
+  for (const event of events) {
+    if (event.kind !== "tool_result" || !event.data) continue;
+    const cross = event.data.crossFileDiagnosticsSurfaced;
+    const cycles = event.data.importCycleDiagnosticsSurfaced;
+    if (typeof cross === "number" && Number.isFinite(cross) && cross > 0) {
+      crossFileDiagnosticsSurfaced += Math.floor(cross);
+    }
+    if (typeof cycles === "number" && Number.isFinite(cycles) && cycles > 0) {
+      importCycleDiagnosticsSurfaced += Math.floor(cycles);
+    }
+  }
+  return { crossFileDiagnosticsSurfaced, importCycleDiagnosticsSurfaced };
+}
+
 /** Build EvalRunTelemetry from an AgentToolLoop result + collected events. */
 export function telemetryFromToolLoopResult(
   result: AgentToolLoopResult,
   events?: readonly AgentToolLoopEvent[],
 ): EvalRunTelemetry {
+  const allEvents = events ?? result.events ?? [];
   const inputTokens = result.usage.inputTokens;
   const promptCacheHitTokens = result.usage.cacheReadInputTokens ?? 0;
-  const verifierMetrics = verifierMetricsFromEvents(
-    events ?? result.events ?? [],
-  );
+  const verifierMetrics = verifierMetricsFromEvents(allEvents);
   const hasVerifier =
     verifierMetrics.checksRun > 0 ||
     verifierMetrics.repaired > 0 ||
@@ -114,6 +139,12 @@ export function telemetryFromToolLoopResult(
   const behavioralNudges = result.behavioralNudges ?? 0;
   const compactedToolOutputs = result.compactedToolOutputs ?? 0;
   const compactedCharsSaved = result.compactedCharsSaved ?? 0;
+  const rollbackDiagnosisUsed = result.rollbackDiagnosisUsed === true;
+  const diagnosticSurfaces = diagnosticSurfaceCountsFromEvents(allEvents);
+  const crossFileDiagnosticsSurfaced =
+    diagnosticSurfaces.crossFileDiagnosticsSurfaced;
+  const importCycleDiagnosticsSurfaced =
+    diagnosticSurfaces.importCycleDiagnosticsSurfaced;
   const specVerifier = result.specVerifier;
   const hasExplore =
     exploreCalls > 0 ||
@@ -121,9 +152,7 @@ export function telemetryFromToolLoopResult(
     result.subagentUsage !== undefined;
   const hasZeroDiff =
     result.zeroDiffNudgesTriggered !== undefined ||
-    (events ?? result.events ?? []).some(
-      (e) => e.kind === "zero_diff_finish_gate",
-    );
+    allEvents.some((e) => e.kind === "zero_diff_finish_gate");
   const hasV21Breaker =
     result.deadEndBreakerTriggers !== undefined || deadEndBreakerTriggers > 0;
   const hasV24Rollback =
@@ -143,6 +172,11 @@ export function telemetryFromToolLoopResult(
       specVerifier.catches > 0 ||
       specVerifier.repairs > 0 ||
       result.specVerifier !== undefined);
+  const hasV29Diagnostics =
+    rollbackDiagnosisUsed ||
+    crossFileDiagnosticsSurfaced > 0 ||
+    importCycleDiagnosticsSurfaced > 0 ||
+    result.rollbackDiagnosisUsed !== undefined;
   return {
     inputTokens,
     outputTokens: result.usage.outputTokens,
@@ -171,6 +205,19 @@ export function telemetryFromToolLoopResult(
     ...(hasBehavioralNudges ? { behavioralNudges } : {}),
     ...(hasCompaction
       ? { compactedToolOutputs, compactedCharsSaved }
+      : {}),
+    ...(hasV29Diagnostics
+      ? {
+          ...(rollbackDiagnosisUsed || result.rollbackDiagnosisUsed !== undefined
+            ? { rollbackDiagnosisUsed }
+            : {}),
+          ...(crossFileDiagnosticsSurfaced > 0
+            ? { crossFileDiagnosticsSurfaced }
+            : {}),
+          ...(importCycleDiagnosticsSurfaced > 0
+            ? { importCycleDiagnosticsSurfaced }
+            : {}),
+        }
       : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
   };
@@ -201,6 +248,14 @@ export function mergeRunTelemetry(
     (a.compactedToolOutputs ?? 0) + (b.compactedToolOutputs ?? 0);
   const compactedCharsSaved =
     (a.compactedCharsSaved ?? 0) + (b.compactedCharsSaved ?? 0);
+  const rollbackDiagnosisUsed =
+    a.rollbackDiagnosisUsed === true || b.rollbackDiagnosisUsed === true;
+  const crossFileDiagnosticsSurfaced =
+    (a.crossFileDiagnosticsSurfaced ?? 0) +
+    (b.crossFileDiagnosticsSurfaced ?? 0);
+  const importCycleDiagnosticsSurfaced =
+    (a.importCycleDiagnosticsSurfaced ?? 0) +
+    (b.importCycleDiagnosticsSurfaced ?? 0);
   const specVerifier =
     a.specVerifier || b.specVerifier
       ? {
@@ -296,6 +351,18 @@ export function mergeRunTelemetry(
     a.compactedCharsSaved !== undefined ||
     b.compactedCharsSaved !== undefined
       ? { compactedToolOutputs, compactedCharsSaved }
+      : {}),
+    ...(a.rollbackDiagnosisUsed !== undefined ||
+    b.rollbackDiagnosisUsed !== undefined
+      ? { rollbackDiagnosisUsed }
+      : {}),
+    ...(a.crossFileDiagnosticsSurfaced !== undefined ||
+    b.crossFileDiagnosticsSurfaced !== undefined
+      ? { crossFileDiagnosticsSurfaced }
+      : {}),
+    ...(a.importCycleDiagnosticsSurfaced !== undefined ||
+    b.importCycleDiagnosticsSurfaced !== undefined
+      ? { importCycleDiagnosticsSurfaced }
       : {}),
     ...(specVerifier ? { specVerifier } : {}),
     ...(tierUsage ? { tierUsage } : {}),

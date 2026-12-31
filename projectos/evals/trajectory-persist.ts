@@ -161,6 +161,19 @@ function verifierSummaryOf(task: EvalTaskReport): string | undefined {
       `compactedCharsSaved=${task.telemetry.compactedCharsSaved}`,
     );
   }
+  if (task.telemetry?.rollbackDiagnosisUsed) {
+    parts.push("rollbackDiagnosisUsed=true");
+  }
+  if (task.telemetry?.crossFileDiagnosticsSurfaced) {
+    parts.push(
+      `crossFileDiagnosticsSurfaced=${task.telemetry.crossFileDiagnosticsSurfaced}`,
+    );
+  }
+  if (task.telemetry?.importCycleDiagnosticsSurfaced) {
+    parts.push(
+      `importCycleDiagnosticsSurfaced=${task.telemetry.importCycleDiagnosticsSurfaced}`,
+    );
+  }
   if (parts.length === 0) return undefined;
   return parts.join(" | ");
 }
@@ -250,6 +263,21 @@ export function evalTaskToCodingTrajectory(input: {
       : {}),
     ...(task.telemetry?.compactedCharsSaved !== undefined
       ? { compactedCharsSaved: task.telemetry.compactedCharsSaved }
+      : {}),
+    ...(task.telemetry?.rollbackDiagnosisUsed === true
+      ? { rollbackDiagnosisUsed: true }
+      : {}),
+    ...(task.telemetry?.crossFileDiagnosticsSurfaced !== undefined
+      ? {
+          crossFileDiagnosticsSurfaced:
+            task.telemetry.crossFileDiagnosticsSurfaced,
+        }
+      : {}),
+    ...(task.telemetry?.importCycleDiagnosticsSurfaced !== undefined
+      ? {
+          importCycleDiagnosticsSurfaced:
+            task.telemetry.importCycleDiagnosticsSurfaced,
+        }
       : {}),
     ...(task.telemetry?.specVerifier
       ? { specVerifier: { ...task.telemetry.specVerifier } }
