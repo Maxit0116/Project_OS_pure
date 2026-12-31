@@ -26,11 +26,55 @@ export {
   type RuntimeRunInput,
   type RuntimeRunResult,
   type FlagshipRuntimeStreamEventType,
+  type ProductionRuntimeStreamEventType,
   type RuntimeHangDiagnostics,
   type RuntimeStreamEvent,
   type RuntimeUsage,
   type WorktreeBinding,
 } from "./types.js";
+export {
+  PRODUCTION_STREAM_EVENT_TYPES,
+  ProductionStreamParser,
+  captureSessionIdForResume,
+  toProductionStreamEvent,
+  toProductionStreamEvents,
+  type ProductionStreamEvent,
+  type ProductionStreamEventType,
+  type ProductionStreamParserOptions,
+  type ProductionStreamParserResult,
+} from "./production-stream.js";
+export {
+  IsolatedWorktreeError,
+  createIsolatedAdapterWorktree,
+  createTempGitRepoForTests,
+  withIsolatedWorktree,
+  type GitRunner,
+  type IsolatedWorktreeHandle,
+  type IsolatedWorktreeOptions,
+  type IsolatedWorktreeRunResult,
+} from "./isolated-worktree.js";
+export {
+  ADAPTER_HEALTH_COMMANDS,
+  AdapterHealthProber,
+  classifyRunFailure,
+  createAdapterHealthProber,
+  toCodingEngineId,
+  toDualEngineId,
+  type AdapterFailureKind,
+  type AdapterFailureRecord,
+  type AdapterHealthProberOptions,
+  type AdapterHealthSnapshot,
+} from "./adapter-health.js";
+export {
+  DualEngineFailoverOrchestrator,
+  createDualEngineFailoverOrchestrator,
+  formatHandoffPromptPrefix,
+  type DualEngineFailoverOrchestratorOptions,
+  type EvaluateFailoverInput,
+  type EvaluateFailoverResult,
+  type FailoverHandoffBrief,
+  type FailoverTrigger,
+} from "./dual-engine-failover.js";
 export {
   buildSanitizedCliEnv,
   CLI_ENV_AUTH_ALLOWLIST,
@@ -93,6 +137,7 @@ export {
   buildRunResult,
   collectSessionMeta,
   ensureDoneEvent,
+  extractResumeSessionId,
   resolveApproval,
   type ResolveApprovalOptions,
 } from "./session-helpers.js";

@@ -57,14 +57,32 @@ export type FlagshipRuntimeStreamEventType =
   | "done";
 
 /**
+ * X4-D production stream vocabulary (stable external contract).
+ * Prefer these names for new workbench / trajectory consumers; see
+ * `production-stream.ts` for the mapper from legacy events.
+ */
+export type ProductionRuntimeStreamEventType =
+  | "token"
+  | "tool_start"
+  | "tool_end"
+  | "file_edit"
+  | "diagnostic"
+  | "session_id"
+  | "completed"
+  | "error";
+
+/**
  * Normalized streaming events shared by every coding runtime adapter.
  * `file_change` is retained for back-compat; prefer `diff_preview` / `file_diff`.
  * V10-3 also emits `assistant_delta` / `tool_end` / `file_diff` aliases.
+ * X4-D adds `token` / `file_edit` / `diagnostic` / `completed` production aliases.
  */
 export type RuntimeStreamEvent =
   | { type: "text_delta"; text: string }
   /** V10-3 alias of `text_delta`. */
   | { type: "assistant_delta"; text: string }
+  /** X4-D production alias of `text_delta`. */
+  | { type: "token"; text: string }
   | { type: "reasoning_delta"; text: string }
   | {
       type: "tool_start";
@@ -79,7 +97,7 @@ export type RuntimeStreamEvent =
       output?: string;
       isError?: boolean;
     }
-  /** V10-3 alias of `tool_result`. */
+  /** V10-3 / X4-D alias of `tool_result`. */
   | {
       type: "tool_end";
       toolCallId: string;
@@ -100,6 +118,13 @@ export type RuntimeStreamEvent =
       kind: "add" | "update" | "delete";
       diff?: string;
     }
+  /** X4-D production alias of `diff_preview`. */
+  | {
+      type: "file_edit";
+      path: string;
+      kind: "add" | "update" | "delete";
+      diff?: string;
+    }
   | {
       type: "file_change";
       path: string;
@@ -114,8 +139,26 @@ export type RuntimeStreamEvent =
     }
   | { type: "session_id"; sessionId: string }
   | { type: "usage"; usage: RuntimeUsage }
+  /**
+   * Non-fatal stream / parse / hang notice. Prefer this over `error` with
+   * `fatal: false` for new emitters (malformed NDJSON, stall hints, …).
+   */
+  | {
+      type: "diagnostic";
+      message: string;
+      code?: string;
+      severity?: "info" | "warning" | "error";
+    }
   | {
       type: "done";
+      result?: string;
+      usage?: RuntimeUsage;
+      exitCode?: number | null;
+      sessionId?: string;
+    }
+  /** X4-D production alias of `done`. */
+  | {
+      type: "completed";
       result?: string;
       usage?: RuntimeUsage;
       exitCode?: number | null;

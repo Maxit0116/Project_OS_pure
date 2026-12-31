@@ -85,18 +85,36 @@ export class StreamEventParser {
   private warningFromIssue(issue: NdjsonParseIssue): RuntimeStreamEvent {
     const preview =
       issue.line.length > 160 ? `${issue.line.slice(0, 160)}…` : issue.line;
+    // Back-compat: still emit non-fatal `error`. Callers that want the X4-D
+    // production vocabulary should map via `toProductionStreamEvents`, which
+    // turns this into a `diagnostic` (+ kept non-fatal `error`).
     return {
       type: "error",
       message: `${this.label}: skipped malformed JSON line (${issue.error}): ${preview}`,
       fatal: false,
     };
   }
+
+  /**
+   * Same as {@link warningFromIssue} but returns a `diagnostic` event for
+   * callers that prefer the X4-D production vocabulary at the parser edge.
+   */
+  diagnosticFromIssue(issue: NdjsonParseIssue): RuntimeStreamEvent {
+    const preview =
+      issue.line.length > 160 ? `${issue.line.slice(0, 160)}…` : issue.line;
+    return {
+      type: "diagnostic",
+      message: `${this.label}: skipped malformed JSON line (${issue.error}): ${preview}`,
+      code: "malformed_ndjson",
+      severity: "warning",
+    };
+  }
 }
 
 /**
  * Extract assistant result text from a normalized event list.
- * Prefers an explicit `done.result`; otherwise concatenates `text_delta`
- * chunks (ACP streams) / messages (Claude / Codex).
+ * Prefers an explicit `done` / `completed` result; otherwise concatenates
+ * `text_delta` / `token` chunks (ACP streams) / messages (Claude / Codex).
  */
 export function extractFinalResultText(
   events: readonly RuntimeStreamEvent[],
@@ -104,9 +122,15 @@ export function extractFinalResultText(
   let doneResult: string | undefined;
   const textParts: string[] = [];
   for (const event of events) {
-    if (event.type === "done" && event.result !== undefined) {
+    if (
+      (event.type === "done" || event.type === "completed") &&
+      event.result !== undefined
+    ) {
       doneResult = event.result;
-    } else if (event.type === "text_delta" && event.text) {
+    } else if (
+      (event.type === "text_delta" || event.type === "token") &&
+      event.text
+    ) {
       textParts.push(event.text);
     }
   }
@@ -125,7 +149,12 @@ export function extractLatestUsage(
   let usage: RuntimeUsage | undefined;
   for (const event of events) {
     if (event.type === "usage") usage = event.usage;
-    if (event.type === "done" && event.usage) usage = event.usage;
+    if (
+      (event.type === "done" || event.type === "completed") &&
+      event.usage
+    ) {
+      usage = event.usage;
+    }
   }
   return usage;
 }

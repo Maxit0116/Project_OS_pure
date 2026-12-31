@@ -14,7 +14,8 @@ import {
 /**
  * Collect session id + usage from a normalized event stream, preferring the
  * first session_id (canonical for Claude `--resume` — later system.init tags
- * on resume invocations are not trustworthy).
+ * on resume invocations are not trustworthy). Also honors X4-D `completed`
+ * aliases of `done`.
  */
 export function collectSessionMeta(events: readonly RuntimeStreamEvent[]): {
   sessionId?: string;
@@ -31,7 +32,7 @@ export function collectSessionMeta(events: readonly RuntimeStreamEvent[]): {
     if (event.type === "usage") {
       usage = event.usage;
     }
-    if (event.type === "done") {
+    if (event.type === "done" || event.type === "completed") {
       if (event.usage) usage = event.usage;
       if (event.result !== undefined) resultText = event.result;
       if (event.sessionId && !sessionId) sessionId = event.sessionId;
@@ -207,7 +208,9 @@ export function ensureDoneEvent(
     usage?: RuntimeUsage;
   },
 ): void {
-  const existing = events.find((event) => event.type === "done");
+  const existing = events.find(
+    (event) => event.type === "done" || event.type === "completed",
+  );
   if (!existing) {
     emit({
       type: "done",
@@ -218,7 +221,7 @@ export function ensureDoneEvent(
     });
     return;
   }
-  if (existing.type === "done") {
+  if (existing.type === "done" || existing.type === "completed") {
     if (existing.exitCode === undefined) existing.exitCode = opts.exitCode;
     if (existing.result === undefined && opts.resultText !== undefined) {
       existing.result = opts.resultText;
@@ -230,4 +233,18 @@ export function ensureDoneEvent(
       existing.usage = opts.usage;
     }
   }
+}
+
+/**
+ * Extract the canonical resume session id from a completed run result,
+ * preferring an explicit result.sessionId then the first stream `session_id`.
+ */
+export function extractResumeSessionId(result: {
+  sessionId?: string;
+  events?: readonly RuntimeStreamEvent[];
+}): string | undefined {
+  const direct = result.sessionId?.trim();
+  if (direct) return direct;
+  if (!result.events) return undefined;
+  return collectSessionMeta(result.events).sessionId?.trim() || undefined;
 }
