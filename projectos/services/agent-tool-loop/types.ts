@@ -594,14 +594,16 @@ export interface AgentToolLoopOptions {
    */
   enableCodeIntel?: boolean;
   /**
-   * V19: dead-end circuit breaker (identical/no-op edit hard-block +
-   * repetitive failing bash pivot nudge). Default-on when builtins are
-   * included; set false to disable.
+   * V19/V20: dead-end circuit breaker (identical/no-op edit hard-block +
+   * repetitive failing / exit-0 no-edit bash pivot + hard-block).
+   * Default-on when builtins are included; set false to disable.
    */
   deadEndCircuitBreaker?: boolean | {
     enabled?: boolean;
     identicalEditThreshold?: number;
     repetitiveBashThreshold?: number;
+    /** V20: hard-block no-edit probe spin after prior pivot (default 5). */
+    noEditBashHardBlockThreshold?: number;
   };
   /**
    * Prior conversation messages to continue on this session (multi-turn

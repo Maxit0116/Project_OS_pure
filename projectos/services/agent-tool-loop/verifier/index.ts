@@ -40,6 +40,7 @@ export {
   workspaceHasChangesSince,
   discoverWorkspaceTsconfigProjects,
   hasWorkspaceTsconfigProjects,
+  looksLikeHttpSseServerSource,
 } from "./workspace-verification.js";
 
 export type { WorkspaceFileFingerprint } from "./workspace-verification.js";

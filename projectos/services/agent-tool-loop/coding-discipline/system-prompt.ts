@@ -8,6 +8,10 @@
  * cover the common TS feedback path without schema overhead every turn.
  * Advanced packs (LSP, diagnostics, multi-file) remain available only under
  * toolProfile "full".
+ *
+ * V20: fold concise HTTP/SSE runtime-probe guidance into this frozen prefix
+ * (zero mid-run mutations) so agents verify streams with AbortController and
+ * stop spinning once official tests pass. Keep under the V5 char baseline.
  */
 
 export const DEFAULT_CODING_SYSTEM_PROMPT =
@@ -15,7 +19,10 @@ export const DEFAULT_CODING_SYSTEM_PROMPT =
   "Create or overwrite files with write_file. Apply targeted edit_file " +
   "patches (prefer over full rewrites; trust the returned diff; heed " +
   "[TS Diagnostics] at line 1). " +
-  "Verify once via bash when needed — skip redundant re-runs. " +
+  "Verify once via bash — skip redundant re-runs. " +
+  "HTTP/SSE: after final edit, one probe for HTTP+SSE " +
+  "(AbortController/close so res.text() never hangs)+SIGTERM drain; " +
+  "never spin once official tests pass. " +
   "Self-correct from tool errors. Finish with a concise summary " +
   "and no tools.";
 

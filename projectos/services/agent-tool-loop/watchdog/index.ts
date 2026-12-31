@@ -23,12 +23,17 @@ export {
   DeadEndCircuitBreaker,
   createDeadEndCircuitBreaker,
   normalizeEditSignature,
+  normalizeProbeOutput,
+  fingerprintBashProbe,
+  hasSoftFailureSignal,
 } from "./dead-end-circuit-breaker.js";
 export type {
   DeadEndCircuitBreakerOptions,
   DeadEndEditBlock,
   DeadEndEditBlockReason,
   DeadEndBashPivot,
+  DeadEndBashPivotKind,
+  DeadEndBashBlock,
 } from "./dead-end-circuit-breaker.js";
 
 export {
