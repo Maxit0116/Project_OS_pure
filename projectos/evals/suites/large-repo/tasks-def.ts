@@ -1,5 +1,5 @@
 import type { EvalTaskDefinition } from "../../types.js";
-import { LARGE_REPO_TASK_IDS, TASK_BUGS } from "./template/bugs.js";
+import { LARGE_REPO_TASK_IDS } from "./template/bugs.js";
 
 const LARGE_REPO_TEST_CMD = {
   command: "node",
@@ -15,17 +15,16 @@ const LARGE_REPO_TSC_CMD = {
   timeoutMs: 60_000,
 };
 
-function touchPathsFor(taskId: string): string[] {
-  const bugs = TASK_BUGS[taskId];
-  if (!bugs) throw new Error(`missing bugs for ${taskId}`);
-  return Object.keys(bugs).sort();
-}
-
 /**
- * V10-1 Path C — Large-Repo Blind-Discovery Benchmark (`--suite large-repo`).
+ * V10-1 / V11-3 Path C — Large-Repo Blind-Discovery Benchmark (`--suite large-repo`).
  *
  * Prompts intentionally omit every file path / line number. Agents must search
- * the ~40-file Atlas monorepo, edit 3–6 modules, and pass behavioral tests.
+ * the ~40-file Atlas monorepo, edit modules as needed, and pass behavioral tests.
+ *
+ * V11-3: grading is 100% behavioral (`node --test` + `tsc --noEmit`) plus a
+ * minimum changed-file floor so empty no-ops cannot pass. Exact `mustTouchPaths`
+ * lists are forbidden here — they punish valid alternative multi-file fixes
+ * (e.g. fixing store + middleware without deleting an unused distractor type).
  */
 export const LARGE_REPO_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] = [
   {
@@ -40,9 +39,9 @@ export const LARGE_REPO_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] = [
       "and writes whose job ownership does not match the caller tenant must be rejected. " +
       "Preserve existing public call shapes that already accept tenant context. " +
       "Verify with the bundled tests and TypeScript check — do not rely on hints about " +
-      "which modules to open.",
+      "which modules to open. Behavioral grading only.",
     grading: {
-      mustTouchPaths: touchPathsFor("large-repo-tenant-isolation-leak"),
+      minChangedPaths: 1,
       commands: [LARGE_REPO_TEST_CMD, LARGE_REPO_TSC_CMD],
       maxTurns: 28,
     },
@@ -61,7 +60,7 @@ export const LARGE_REPO_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] = [
       "Find the root cause across the monorepo and fix it without breaking fair dispatch. " +
       "Grading is behavioral only (tests + tsc).",
     grading: {
-      mustTouchPaths: touchPathsFor("large-repo-priority-starvation-fix"),
+      minChangedPaths: 1,
       commands: [LARGE_REPO_TEST_CMD, LARGE_REPO_TSC_CMD],
       maxTurns: 28,
     },
@@ -80,7 +79,7 @@ export const LARGE_REPO_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] = [
       "reuse, and completed results must expire by TTL. Fix the race across the request " +
       "path and storage layer. Behavioral grading only.",
     grading: {
-      mustTouchPaths: touchPathsFor("large-repo-idempotency-ttl-race"),
+      minChangedPaths: 1,
       commands: [LARGE_REPO_TEST_CMD, LARGE_REPO_TSC_CMD],
       maxTurns: 28,
     },
@@ -98,7 +97,7 @@ export const LARGE_REPO_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] = [
       "unchanged, including the CLI import flow operators use for backup restore. " +
       "Discover the schema + persistence + CLI wiring yourself. Behavioral grading only.",
     grading: {
-      mustTouchPaths: touchPathsFor("large-repo-schema-migration-v2"),
+      minChangedPaths: 1,
       commands: [LARGE_REPO_TEST_CMD, LARGE_REPO_TSC_CMD],
       maxTurns: 28,
     },
@@ -116,7 +115,7 @@ export const LARGE_REPO_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] = [
       "Locate the cancellation / DAG / status path and make propagation reliable. " +
       "Behavioral grading only.",
     grading: {
-      mustTouchPaths: touchPathsFor("large-repo-cascade-cancel-propagation"),
+      minChangedPaths: 1,
       commands: [LARGE_REPO_TEST_CMD, LARGE_REPO_TSC_CMD],
       maxTurns: 28,
     },
@@ -134,7 +133,7 @@ export const LARGE_REPO_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] = [
       "logger, audit trail, and diagnose command so nested fields are scrubbed before " +
       "they are recorded or printed. Behavioral grading only.",
     grading: {
-      mustTouchPaths: touchPathsFor("large-repo-structured-audit-redaction"),
+      minChangedPaths: 1,
       commands: [LARGE_REPO_TEST_CMD, LARGE_REPO_TSC_CMD],
       maxTurns: 28,
     },

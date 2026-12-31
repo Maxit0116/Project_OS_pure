@@ -1,9 +1,12 @@
 /**
- * V10-1 Path C — `--suite large-repo`
+ * V10-1 / V11-3 Path C — `--suite large-repo`
  *
  * Large-repo blind-discovery benchmark: realistic ~40-file TypeScript monorepo
  * (packages/core|store|scheduler|api|cli) with six hard multi-file tasks.
  * Prompts contain ZERO file paths — agents must glob/grep/discover.
+ *
+ * V11-3 grading: behavioral `node --test` + `tsc --noEmit` only, plus
+ * `minChangedPaths: 1` (no brittle exact `mustTouchPaths` lists).
  *
  * Template + materializer: `template/`, `materialize.ts`
  * Fixtures: `tasks/fixtures/large-repo-<task>/`

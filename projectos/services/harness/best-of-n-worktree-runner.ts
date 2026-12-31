@@ -102,7 +102,7 @@ export interface BestOfNWorktreeRunnerOptions {
   maxBriefItems?: number;
 }
 
-interface IsolatedWorkspace {
+export interface IsolatedWorkspace {
   path: string;
   kind: "git-worktree" | "temp-copy";
   /** Internal git repo root used for `git worktree remove` (git-worktree only). */
@@ -530,6 +530,57 @@ function toCandidateSummary(c: InternalCandidate): BestOfNCandidateSummary {
   };
 }
 
+/** True when the isolated workspace has any file edits vs its checkout / target. */
+export function workspaceHasEdits(
+  workspace: IsolatedWorkspace,
+  targetWorkspace: string,
+): boolean {
+  const target = resolve(targetWorkspace);
+  if (workspace.kind === "git-worktree" || isGitRepository(workspace.path)) {
+    const changes = listGitChanges(workspace.path);
+    if (changes.modified.length > 0 || changes.deleted.length > 0) return true;
+  }
+  const fallback = listCopyFallbackChanges(workspace.path, target);
+  return fallback.modified.length > 0 || fallback.deleted.length > 0;
+}
+
+function isAbortLikeError(err: unknown): boolean {
+  if (err instanceof Error) {
+    return /abort|timeout|timed.?out|wall.?clock/i.test(err.message);
+  }
+  if (typeof err === "string") {
+    return /abort|timeout|timed.?out|wall.?clock/i.test(err);
+  }
+  return false;
+}
+
+function whenAborted(signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve) => {
+    if (!signal) return;
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
+
+function emptyFailedReport(notes: string[]): VerificationReport {
+  return {
+    passed: false,
+    typecheckErrors: [],
+    testFailures: [],
+    diffSummary: {
+      changedFiles: [],
+      unifiedDiff: "",
+      truncated: false,
+      source: "git",
+    },
+    durationMs: 0,
+    notes,
+  };
+}
+
 function pickWinnerIndex(candidates: readonly InternalCandidate[]): number {
   if (candidates.length === 0) return -1;
   let best = 0;
@@ -579,6 +630,9 @@ export class BestOfNWorktreeRunner {
       attempt: number,
       priorFailureBrief?: PriorFailureBrief,
     ): Promise<InternalCandidate> => {
+      // V11-2: even when already aborted, still create/verify a worktree only if
+      // a prior attempt left edits — but a brand-new attempt with an aborted
+      // signal has nothing to salvage, so fail closed quickly.
       if (options.signal?.aborted) {
         throw new Error("BestOfNWorktreeRunner aborted");
       }
@@ -588,13 +642,102 @@ export class BestOfNWorktreeRunner {
       });
       created.push(workspace);
       const started = Date.now();
-      await options.runAttempt({
-        attempt,
-        workspaceDir: workspace.path,
-        ...(priorFailureBrief ? { priorFailureBrief } : {}),
-        ...(options.signal ? { signal: options.signal } : {}),
-      });
-      const report = await verify(workspace.path);
+
+      let attemptError: unknown;
+      let attemptSettled = false;
+      const attemptPromise = Promise.resolve()
+        .then(() =>
+          options.runAttempt({
+            attempt,
+            workspaceDir: workspace.path,
+            ...(priorFailureBrief ? { priorFailureBrief } : {}),
+            ...(options.signal ? { signal: options.signal } : {}),
+          }),
+        )
+        .then(
+          () => {
+            attemptSettled = true;
+          },
+          (err: unknown) => {
+            attemptSettled = true;
+            attemptError = err;
+          },
+        );
+
+      // Race the attempt against AbortSignal so a hung tool loop cannot block
+      // salvage verification of an already-green worktree past wall-clock.
+      await Promise.race([attemptPromise, whenAborted(options.signal)]);
+
+      const abortedMidFlight =
+        Boolean(options.signal?.aborted) && !attemptSettled;
+
+      // V11-2 timeout-safe salvage: if the attempt timed out / aborted AFTER
+      // making edits, run a quick deterministic verification before discard.
+      // A green worktree (official tests + tsc --noEmit) is a valid winner.
+      if (abortedMidFlight) {
+        // Detach the still-running attempt; do not await it (may hang forever).
+        void attemptPromise;
+        const hasEdits = workspaceHasEdits(workspace, target);
+        let report: VerificationReport;
+        if (hasEdits) {
+          try {
+            report = await verify(workspace.path);
+          } catch (verifyErr) {
+            report = emptyFailedReport([
+              `salvage verify failed: ${
+                verifyErr instanceof Error
+                  ? verifyErr.message
+                  : String(verifyErr)
+              }`,
+            ]);
+          }
+        } else {
+          report = emptyFailedReport([
+            "attempt aborted mid-flight with no workspace edits",
+          ]);
+        }
+        const score = scoreBestOfNCandidate(report);
+        const tscClean = report.typecheckErrors.length === 0;
+        const durationMs = Math.max(1, Date.now() - started);
+        return {
+          attempt,
+          workspace,
+          report,
+          score,
+          durationMs,
+          passed: report.passed,
+          tscClean,
+          summary: formatVerificationReportSummary(report),
+        };
+      }
+
+      // Normal path: attempt settled (success or throw). Verify unless a
+      // non-abort error left no salvageable workspace.
+      if (
+        attemptError &&
+        !isAbortLikeError(attemptError) &&
+        !options.signal?.aborted
+      ) {
+        // Still verify when edits exist so partial scoring can pick a winner.
+        if (!workspaceHasEdits(workspace, target)) {
+          throw attemptError;
+        }
+      }
+
+      let report: VerificationReport;
+      try {
+        report = await verify(workspace.path);
+      } catch (verifyErr) {
+        if (attemptError && !isAbortLikeError(attemptError)) {
+          throw attemptError;
+        }
+        report = emptyFailedReport([
+          `verify failed: ${
+            verifyErr instanceof Error ? verifyErr.message : String(verifyErr)
+          }`,
+        ]);
+      }
+
       const score = scoreBestOfNCandidate(report);
       const tscClean = report.typecheckErrors.length === 0;
       const durationMs = Math.max(1, Date.now() - started);
@@ -611,38 +754,56 @@ export class BestOfNWorktreeRunner {
     };
 
     try {
-      if (mode === "parallel") {
-        const tasks = Array.from({ length: maxAttempts }, (_, i) =>
-          runOne(i + 1),
-        );
-        const results = await Promise.all(tasks);
-        candidates.push(...results);
-        escalated = maxAttempts > 1;
-      } else {
-        // Conditional escalation.
-        const first = await runOne(1);
-        candidates.push(first);
-
-        if (first.passed || maxAttempts <= 1) {
-          // Fast path — zero extra attempts.
-        } else {
-          escalated = true;
-          let lastBrief = buildPriorFailureBrief(
-            first.attempt,
-            first.report,
-            maxBriefItems,
+      try {
+        if (mode === "parallel") {
+          const tasks = Array.from({ length: maxAttempts }, (_, i) =>
+            runOne(i + 1),
           );
-          for (let attempt = 2; attempt <= maxAttempts; attempt += 1) {
-            const next = await runOne(attempt, lastBrief);
-            candidates.push(next);
-            if (next.passed) break;
-            lastBrief = buildPriorFailureBrief(
-              next.attempt,
-              next.report,
+          // Settle each attempt independently so one abort/hang does not wipe
+          // siblings that already produced a salvageable worktree.
+          const settled = await Promise.allSettled(tasks);
+          for (const item of settled) {
+            if (item.status === "fulfilled") candidates.push(item.value);
+          }
+          escalated = maxAttempts > 1;
+        } else {
+          // Conditional escalation.
+          const first = await runOne(1);
+          candidates.push(first);
+
+          if (first.passed || maxAttempts <= 1) {
+            // Fast path — zero extra attempts.
+          } else {
+            escalated = true;
+            let lastBrief = buildPriorFailureBrief(
+              first.attempt,
+              first.report,
               maxBriefItems,
             );
+            for (let attempt = 2; attempt <= maxAttempts; attempt += 1) {
+              if (options.signal?.aborted) break;
+              try {
+                const next = await runOne(attempt, lastBrief);
+                candidates.push(next);
+                if (next.passed) break;
+                lastBrief = buildPriorFailureBrief(
+                  next.attempt,
+                  next.report,
+                  maxBriefItems,
+                );
+              } catch (err) {
+                // Keep prior candidates (may already be green via salvage).
+                if (isAbortLikeError(err) || options.signal?.aborted) break;
+                throw err;
+              }
+            }
           }
         }
+      } catch (err) {
+        // V11-2: if we already have candidates (incl. salvage-verified), still
+        // promote the best one instead of discarding the workspace diff.
+        if (candidates.length === 0) throw err;
+        if (!isAbortLikeError(err) && !options.signal?.aborted) throw err;
       }
 
       const winnerIndex = pickWinnerIndex(candidates);

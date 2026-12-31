@@ -91,15 +91,26 @@ import {
   cleanContextDiffVerifierFromRouter,
   createPostEditVerifierState,
   formatVerificationReportSummary,
+  isWorkspaceEditToolName,
   resolvePostEditVerifier,
   runWorkspaceVerification,
   shouldRunPostEditVerifier,
+  verifierMetricsFromEvents,
+  workspaceHasUncommittedChanges,
 } from "./verifier/index.js";
 
 const DEFAULT_MAX_TURNS = 24;
 const DEFAULT_MAX_WALL_MS = 180_000;
 const DEFAULT_MAX_TOOL_CALLS = 64;
 const DEFAULT_SYSTEM_PROMPT = DEFAULT_CODING_SYSTEM_PROMPT;
+
+/** V11-1 live defaults for the prefix-preserving watermark micro-compactor. */
+const DEFAULT_LIVE_CONTEXT_COMPACTOR: ContextCompactorConfig = {
+  highWatermarkTokens: 60_000,
+  lowWatermarkTokens: 35_000,
+  keepRecentTurns: 4,
+  maxToolResultChars: 1_600,
+};
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -119,19 +130,28 @@ function isDurabilityArmed(runtime: DurabilityRuntime): boolean {
   );
 }
 
-/** Resolve opt-in V10-4 watermark micro-compactor config (off by default). */
+/**
+ * Resolve V10-4 / V11-1 watermark micro-compactor config.
+ * V11-1: enabled by default with 60k/35k watermarks so long discovery
+ * sessions never hit 250k token blowups while preserving KV-cache prefix.
+ * Pass `contextCompactor: false` to disable.
+ */
 function resolveContextCompactorOption(
   raw: AgentToolLoopOptions["contextCompactor"],
 ): { enabled: boolean; config: ContextCompactorConfig } {
-  if (raw === undefined || raw === false) {
+  if (raw === false) {
     return { enabled: false, config: {} };
   }
-  if (raw === true) {
-    return { enabled: true, config: {} };
+  if (raw === undefined || raw === true) {
+    return {
+      enabled: true,
+      config: { ...DEFAULT_LIVE_CONTEXT_COMPACTOR },
+    };
   }
   return {
     enabled: raw.enabled !== false,
     config: {
+      ...DEFAULT_LIVE_CONTEXT_COMPACTOR,
       ...(raw.contextWindowTokens !== undefined
         ? { contextWindowTokens: raw.contextWindowTokens }
         : {}),
@@ -236,6 +256,8 @@ export class AgentToolLoopEngine {
     const postEditVerifier = resolvePostEditVerifier(options);
     const postEditState = createPostEditVerifierState();
     let pendingPostEditRepairHint: string | null = null;
+    /** V11-1: track workspace mutations beyond discipline editCount (bash/git). */
+    let workspaceMutated = false;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
         ? await createBuiltinToolsWithMcp(options.mcpBridge, toolProfile)
@@ -688,7 +710,7 @@ export class AgentToolLoopEngine {
           },
         });
 
-        // V10-4: watermark micro-compactor (prefix-preserving; opt-in).
+        // V10-4 / V11-1: watermark micro-compactor (prefix-preserving; on by default).
         if (microCompactor.enabled) {
           const micro = applyMicroCompactorToMessages(messages, microCompactor);
           messages = micro.messages;
@@ -967,6 +989,22 @@ export class AgentToolLoopEngine {
 
         if (turnToolResults.length > 0) {
           observeToolResultsForDiscipline(disciplineState, turnToolResults);
+          for (const result of turnToolResults) {
+            if (!result.ok) continue;
+            if (
+              (result.fileDiffs && result.fileDiffs.length > 0) ||
+              isWorkspaceEditToolName(result.toolName)
+            ) {
+              workspaceMutated = true;
+            } else if (result.toolName === "bash") {
+              // bash may mutate via sed/heredoc without fileDiffs — check git.
+              if (
+                workspaceHasUncommittedChanges(options.workspaceRoot)
+              ) {
+                workspaceMutated = true;
+              }
+            }
+          }
         }
 
         previousToolNames = toolCalls.map((call) => call.name);
@@ -1146,10 +1184,20 @@ export class AgentToolLoopEngine {
           // optional clean-context critic). Takes precedence over the soft
           // pre-finish nudge when armed and edits were made — catches the
           // "node --test passed but tsc failed" confirmation-bias miss.
+          // V11-1: also treat git-dirty / edit-tool / fileDiff workspace
+          // mutations as "edited" so bash-only edits still arm the gate.
+          if (
+            !workspaceMutated &&
+            (trajectory.fileDiffs.length > 0 ||
+              workspaceHasUncommittedChanges(options.workspaceRoot))
+          ) {
+            workspaceMutated = true;
+          }
           if (
             shouldRunPostEditVerifier({
               enabled: postEditVerifier.enabled,
               editCount: disciplineState.editCount,
+              workspaceChanged: workspaceMutated,
               repairRoundsUsed: postEditState.repairRoundsUsed,
               maxRepairRounds: postEditVerifier.maxRepairRounds,
               turn,
@@ -1435,6 +1483,10 @@ export class AgentToolLoopEngine {
       return metrics;
     })();
 
+    const verifierMetrics = postEditVerifier.enabled
+      ? verifierMetricsFromEvents(trajectory.events)
+      : undefined;
+
     return trajectory.buildResult({
       runId: options.runId,
       projectId: options.projectId,
@@ -1448,6 +1500,7 @@ export class AgentToolLoopEngine {
       ...(isDurabilityArmed(durability) ? { durability: durabilityMeta } : {}),
       ...(budgetTotals ? { estimatedCostUsd: budgetTotals.costUsd } : {}),
       ...(tieringMetrics ? { tiering: tieringMetrics } : {}),
+      ...(verifierMetrics ? { verifierMetrics } : {}),
       messages: [...messages],
       toolProfile,
     });
