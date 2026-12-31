@@ -119,6 +119,10 @@ export interface DagNodeResult {
   worktreePath: string | null;
   error: string | null;
   notes: string | null;
+  /** V22: true when merge-conflict self-repair resolved this node. */
+  conflictRepaired?: boolean;
+  /** V22: post-merge DiffVerifier outcome (null when not run). */
+  postMergeVerifierPassed?: boolean | null;
 }
 
 export interface DagRunResult {
@@ -153,6 +157,62 @@ export interface DagVerifyCommandResult {
   status: number | null;
 }
 
+/**
+ * V22 — Injectable merge-conflict self-repair callback.
+ *
+ * Receives conflicted paths (with git conflict markers still present), both
+ * node goals, and the integration repo root. Must rewrite conflicted files to
+ * a resolved state (markers removed). Return `{ ok: true, notes? }` on
+ * success or `{ ok: false, reason }` to abort the merge cleanly.
+ */
+export interface DagConflictResolverInput {
+  repoRoot: string;
+  conflictedFiles: readonly string[];
+  /** Node currently being merged (incoming). */
+  incomingNode: DagNodeSpec;
+  /** Last successfully merged sibling that likely owns the overlapping edits. */
+  baseNode: DagNodeSpec | null;
+  /** Incoming node goal / prompt. */
+  incomingGoal: string;
+  /** Base / already-merged node goal when known. */
+  baseGoal: string | null;
+  /** Raw `git diff --name-only --diff-filter=U` output paths. */
+  signal?: AbortSignal;
+}
+
+export interface DagConflictResolverResult {
+  ok: boolean;
+  notes?: string;
+  reason?: string;
+  /** Optional paths the resolver touched (defaults to conflictedFiles). */
+  resolvedFiles?: string[];
+}
+
+export type DagConflictResolver = (
+  input: DagConflictResolverInput,
+) => Promise<DagConflictResolverResult> | DagConflictResolverResult;
+
+/**
+ * V22 — Optional post-merge DiffVerifier gate. Defaults to re-running the
+ * node's `verifyCommand` inside the integration worktree when set.
+ */
+export interface DagPostMergeDiffVerifyInput {
+  repoRoot: string;
+  node: DagNodeSpec;
+  mergeCommitSha: string;
+  changedFiles: readonly string[];
+  conflictRepaired: boolean;
+}
+
+export interface DagPostMergeDiffVerifyResult {
+  ok: boolean;
+  error?: string;
+}
+
+export type DagPostMergeDiffVerify = (
+  input: DagPostMergeDiffVerifyInput,
+) => Promise<DagPostMergeDiffVerifyResult> | DagPostMergeDiffVerifyResult;
+
 export interface DagWorktreeOrchestratorOptions {
   /** Absolute path to the git repository root (integration workspace). */
   repoRoot: string;
@@ -177,6 +237,19 @@ export interface DagWorktreeOrchestratorOptions {
   runRuntimeVerification?: (
     spec: RuntimeVerifierSpec,
   ) => Promise<RuntimeVerificationResult>;
+  /**
+   * V22: Automatic merge-conflict self-repair. When a node merge hits
+   * conflicts, invoke this callback with conflict markers + both node goals,
+   * then stage resolved files and complete the merge. Abort cleanly if
+   * unresolvable / unset.
+   */
+  conflictResolver?: DagConflictResolver;
+  /**
+   * V22: Post-merge DiffVerifier. When omitted and the node has
+   * `verifyCommand`, that command is re-run in the integration repo after a
+   * successful (possibly repaired) merge.
+   */
+  postMergeDiffVerify?: DagPostMergeDiffVerify;
 }
 
 // ---------------------------------------------------------------------------
@@ -195,6 +268,14 @@ function runGit(cwd: string, args: readonly string[]): GitResult {
     cwd,
     encoding: "utf8",
     maxBuffer: 20 * 1024 * 1024,
+    env: {
+      ...process.env,
+      // Never block on an interactive editor / credential prompt in CI.
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_EDITOR: "true",
+      EDITOR: "true",
+      VISUAL: "true",
+    },
   });
   return {
     ok: result.status === 0,
@@ -480,7 +561,33 @@ function emptyNodeResult(
     worktreePath: partial.worktreePath ?? null,
     error: partial.error ?? null,
     notes: partial.notes ?? null,
+    ...(partial.conflictRepaired !== undefined
+      ? { conflictRepaired: partial.conflictRepaired }
+      : {}),
+    ...(partial.postMergeVerifierPassed !== undefined
+      ? { postMergeVerifierPassed: partial.postMergeVerifierPassed }
+      : {}),
   };
+}
+
+/** List paths with unresolved git merge conflicts (`U` status). */
+export function listConflictedFiles(repoRoot: string): string[] {
+  const diff = runGit(repoRoot, [
+    "diff",
+    "--name-only",
+    "--diff-filter=U",
+  ]);
+  if (!diff.ok && !diff.stdout.trim()) return [];
+  return diff.stdout
+    .split("\n")
+    .map((l) => l.trim().replace(/\\/gu, "/"))
+    .filter(Boolean)
+    .sort();
+}
+
+function abortMergeState(repoRoot: string): void {
+  runGit(repoRoot, ["merge", "--abort"]);
+  runGit(repoRoot, ["cherry-pick", "--abort"]);
 }
 
 // ---------------------------------------------------------------------------
@@ -721,6 +828,8 @@ export class DagWorktreeOrchestrator {
     const results = new Map<string, DagNodeResult>();
     const contextStore = new Map<string, unknown>();
     const activeWorktrees: ActiveWorktree[] = [];
+    /** Most recently merged coding node — used as conflict-repair "base" goal. */
+    let lastMergedNodeId: string | null = null;
     /** Serializes merges so the integration branch is never corrupted. */
     let mergeChain: Promise<void> = Promise.resolve();
 
@@ -1077,19 +1186,132 @@ export class DagWorktreeOrchestrator {
             `Merge dag node ${node.id}: ${node.title}`,
             nodeCommitSha,
           ]);
-          if (!merge.ok) {
-            runGit(repoRoot, ["merge", "--abort"]);
-            // Also try cherry-pick abort in case merge left us mid-cherry-pick
-            // (some git versions / strategies).
-            runGit(repoRoot, ["cherry-pick", "--abort"]);
+          if (merge.ok) {
+            const sha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
             return {
-              ok: false as const,
-              reason: merge.stderr || merge.stdout || "merge conflict",
-              sha: null as string | null,
+              ok: true as const,
+              reason: null as string | null,
+              sha,
+              conflictRepaired: false,
             };
           }
-          const sha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
-          return { ok: true as const, reason: null, sha };
+
+          const conflictReason =
+            merge.stderr || merge.stdout || "merge conflict";
+          const conflictedFiles = listConflictedFiles(repoRoot);
+
+          // V22: Automatic merge-conflict self-repair via injectable callback.
+          if (options.conflictResolver && conflictedFiles.length > 0) {
+            const baseNode = lastMergedNodeId
+              ? (byId.get(lastMergedNodeId) ?? null)
+              : null;
+            let repair: DagConflictResolverResult;
+            try {
+              repair = await options.conflictResolver({
+                repoRoot,
+                conflictedFiles,
+                incomingNode: node,
+                baseNode,
+                incomingGoal: node.prompt,
+                baseGoal: baseNode?.prompt ?? null,
+                ...(options.signal ? { signal: options.signal } : {}),
+              });
+            } catch (err) {
+              abortMergeState(repoRoot);
+              return {
+                ok: false as const,
+                reason: `conflict self-repair threw: ${
+                  err instanceof Error ? err.message : String(err)
+                }`,
+                sha: null as string | null,
+                conflictRepaired: false,
+              };
+            }
+
+            if (repair.ok) {
+              const toStage =
+                repair.resolvedFiles && repair.resolvedFiles.length > 0
+                  ? repair.resolvedFiles
+                  : conflictedFiles;
+              for (const rel of toStage) {
+                const staged = runGit(repoRoot, ["add", "--", rel]);
+                if (!staged.ok) {
+                  abortMergeState(repoRoot);
+                  return {
+                    ok: false as const,
+                    reason: `conflict self-repair staging failed for ${rel}: ${
+                      staged.stderr || staged.stdout
+                    }`,
+                    sha: null as string | null,
+                    conflictRepaired: false,
+                  };
+                }
+              }
+              // Remaining unmerged paths → abort.
+              const stillConflicted = listConflictedFiles(repoRoot);
+              if (stillConflicted.length > 0) {
+                abortMergeState(repoRoot);
+                return {
+                  ok: false as const,
+                  reason: `conflict self-repair left unresolved: ${stillConflicted.join(", ")}`,
+                  sha: null as string | null,
+                  conflictRepaired: false,
+                };
+              }
+              runGit(repoRoot, [
+                "config",
+                "user.email",
+                "dag-orchestrator@projectos.local",
+              ]);
+              runGit(repoRoot, [
+                "config",
+                "user.name",
+                "Dag Worktree Orchestrator",
+              ]);
+              const commit = runGit(repoRoot, [
+                "commit",
+                "-m",
+                `Merge dag node ${node.id} (conflict self-repair): ${node.title}`,
+              ]);
+              if (!commit.ok) {
+                abortMergeState(repoRoot);
+                return {
+                  ok: false as const,
+                  reason: `conflict self-repair commit failed: ${
+                    commit.stderr || commit.stdout
+                  }`,
+                  sha: null as string | null,
+                  conflictRepaired: false,
+                };
+              }
+              const sha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
+              return {
+                ok: true as const,
+                reason: repair.notes ?? null,
+                sha,
+                conflictRepaired: true,
+              };
+            }
+
+            abortMergeState(repoRoot);
+            return {
+              ok: false as const,
+              reason:
+                repair.reason ||
+                conflictReason ||
+                "conflict self-repair declined",
+              sha: null as string | null,
+              conflictRepaired: false,
+            };
+          }
+
+          abortMergeState(repoRoot);
+          return {
+            ok: false as const,
+            reason: conflictReason,
+            sha: null as string | null,
+            conflictRepaired: false,
+          };
         });
 
         if (!mergeOutcome.ok) {
@@ -1105,16 +1327,80 @@ export class DagWorktreeOrchestrator {
               conflictReason: mergeOutcome.reason,
               notes,
               engine,
+              conflictRepaired: false,
+              postMergeVerifierPassed: null,
             }),
           );
           markSkippedDependents(node.id, mergeOutcome.reason ?? "conflict");
           return;
         }
 
+        // V22: Post-merge DiffVerifier (after clean or repaired merge).
+        let postMergeVerifierPassed: boolean | null = null;
+        const postMergeVerify =
+          options.postMergeDiffVerify ??
+          (node.verifyCommand
+            ? async (input: DagPostMergeDiffVerifyInput) => {
+                const verify = await runVerify(
+                  input.repoRoot,
+                  node.verifyCommand!,
+                );
+                return {
+                  ok: verify.ok,
+                  ...(verify.ok
+                    ? {}
+                    : {
+                        error: `post-merge verifyCommand failed (status=${verify.status}): ${
+                          verify.stderr || verify.stdout || "non-zero exit"
+                        }`,
+                      }),
+                };
+              }
+            : undefined);
+
+        if (postMergeVerify) {
+          const post = await postMergeVerify({
+            repoRoot,
+            node,
+            mergeCommitSha: mergeOutcome.sha!,
+            changedFiles,
+            conflictRepaired: mergeOutcome.conflictRepaired,
+          });
+          postMergeVerifierPassed = post.ok;
+          if (!post.ok) {
+            // Soft-fail the node: merge already landed, but gate failed —
+            // mark verifier_rejected so dependents skip; leave tree as-is
+            // (caller may reset). Prefer not to rewrite history here.
+            results.set(
+              node.id,
+              emptyNodeResult(node, {
+                status: "verifier_rejected",
+                durationMs: Math.max(1, Date.now() - nodeStarted),
+                changedFiles,
+                verifierPassed: false,
+                mergeCommitSha: mergeOutcome.sha,
+                worktreePath,
+                error: post.error ?? "post-merge DiffVerifier failed",
+                notes,
+                engine,
+                conflictRepaired: mergeOutcome.conflictRepaired,
+                postMergeVerifierPassed: false,
+              }),
+            );
+            markSkippedDependents(
+              node.id,
+              post.error ?? "post-merge DiffVerifier failed",
+            );
+            return;
+          }
+        }
+
         // Publish optional post-merge context for dependents.
         if (execResult && "sharedContext" in execResult) {
           contextStore.set(node.id, execResult.sharedContext);
         }
+
+        lastMergedNodeId = node.id;
 
         results.set(
           node.id,
@@ -1127,6 +1413,8 @@ export class DagWorktreeOrchestrator {
             worktreePath,
             notes,
             engine,
+            conflictRepaired: mergeOutcome.conflictRepaired,
+            postMergeVerifierPassed,
           }),
         );
       } finally {

@@ -569,4 +569,175 @@ describe("DagWorktreeOrchestrator", () => {
     expect(runGit(repo, ["rev-parse", "HEAD"]).stdout).toBe(baseSha);
     expect(listWorktrees(repo)).toHaveLength(1);
   });
+
+  it("V22: resolves overlapping-file merge conflicts via conflict self-repair + post-merge DiffVerifier", async () => {
+    const repo = initGitRepo({
+      "README.md": "# fixture\n",
+      "src/shared.ts": "export const shared = 0;\n",
+    });
+
+    let releaseFirst: (() => void) | undefined;
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirst = () => resolve();
+    });
+
+    const executor: DagNodeExecutor = {
+      async execute(ctx) {
+        if (ctx.node.id === "writer-a") {
+          writeInWorktree(
+            ctx.worktreePath,
+            "src/shared.ts",
+            "export const shared = 'A';\n",
+          );
+          releaseFirst?.();
+          return { notes: "writer-a" };
+        }
+        if (ctx.node.id === "writer-b") {
+          await firstStarted;
+          writeInWorktree(
+            ctx.worktreePath,
+            "src/shared.ts",
+            "export const shared = 'B';\n",
+          );
+          return { notes: "writer-b" };
+        }
+        throw new Error(`unexpected ${ctx.node.id}`);
+      },
+    };
+
+    const repairCalls: string[][] = [];
+    const postMergeCalls: string[] = [];
+
+    const result = await new DagWorktreeOrchestrator().run({
+      repoRoot: repo,
+      nodes: [
+        {
+          id: "writer-a",
+          title: "Write A",
+          prompt: "set shared=A for feature A",
+          dependsOn: [],
+          engine: "claude-code",
+          ownedPaths: ["src/"],
+          verifyCommand: "node -e \"process.exit(0)\"",
+        },
+        {
+          id: "writer-b",
+          title: "Write B",
+          prompt: "set shared=B for feature B",
+          dependsOn: [],
+          engine: "codex",
+          ownedPaths: ["src/"],
+          verifyCommand: "node -e \"process.exit(0)\"",
+        },
+      ],
+      executor,
+      maxConcurrency: 2,
+      integrationBranch: "projectos/dag-integration/test-conflict-repair",
+      conflictResolver: async (input) => {
+        repairCalls.push([...input.conflictedFiles]);
+        expect(input.conflictedFiles).toContain("src/shared.ts");
+        expect(input.incomingGoal).toMatch(/shared=/);
+        // Prefer incoming goal marker (deterministic).
+        writeFileSync(
+          join(input.repoRoot, "src/shared.ts"),
+          "export const shared = 'REPAIRED';\n",
+          "utf8",
+        );
+        return { ok: true, notes: "merged via self-repair", resolvedFiles: ["src/shared.ts"] };
+      },
+      postMergeDiffVerify: async (input) => {
+        postMergeCalls.push(input.node.id);
+        const body = readFileSync(join(input.repoRoot, "src/shared.ts"), "utf8");
+        if (!body.includes("REPAIRED") && !body.includes("'A'") && !body.includes("'B'")) {
+          return { ok: false, error: "unexpected shared.ts content" };
+        }
+        return { ok: true };
+      },
+    });
+
+    expect(result.success).toBe(true);
+    expect(repairCalls.length).toBe(1);
+    expect(postMergeCalls.length).toBe(2);
+
+    const byId = Object.fromEntries(result.nodes.map((n) => [n.id, n]));
+    expect(byId["writer-a"]?.status).toBe("merged");
+    expect(byId["writer-b"]?.status).toBe("merged");
+    const repaired = result.nodes.find((n) => n.conflictRepaired === true);
+    expect(repaired).toBeTruthy();
+    expect(repaired?.postMergeVerifierPassed).toBe(true);
+
+    expect(readFileSync(join(repo, "src/shared.ts"), "utf8")).toBe(
+      "export const shared = 'REPAIRED';\n",
+    );
+    expect(existsSync(join(repo, ".git", "MERGE_HEAD"))).toBe(false);
+    // Guaranteed worktree cleanup — only main repo remains.
+    expect(listWorktrees(repo)).toEqual([repo]);
+  });
+
+  it("V22: aborts cleanly when conflict self-repair declines, with zero leaked worktrees", async () => {
+    const repo = initGitRepo({
+      "README.md": "# fixture\n",
+      "src/shared.ts": "export const shared = 0;\n",
+    });
+
+    let releaseFirst: (() => void) | undefined;
+    const firstStarted = new Promise<void>((resolve) => {
+      releaseFirst = () => resolve();
+    });
+
+    const result = await new DagWorktreeOrchestrator().run({
+      repoRoot: repo,
+      nodes: [
+        {
+          id: "writer-a",
+          title: "Write A",
+          prompt: "A",
+          dependsOn: [],
+          engine: "path-c",
+          verifyCommand: "node -e \"process.exit(0)\"",
+        },
+        {
+          id: "writer-b",
+          title: "Write B",
+          prompt: "B",
+          dependsOn: [],
+          engine: "path-c",
+          verifyCommand: "node -e \"process.exit(0)\"",
+        },
+      ],
+      executor: {
+        async execute(ctx) {
+          if (ctx.node.id === "writer-a") {
+            writeInWorktree(
+              ctx.worktreePath,
+              "src/shared.ts",
+              "export const shared = 'A';\n",
+            );
+            releaseFirst?.();
+            return {};
+          }
+          await firstStarted;
+          writeInWorktree(
+            ctx.worktreePath,
+            "src/shared.ts",
+            "export const shared = 'B';\n",
+          );
+          return {};
+        },
+      },
+      maxConcurrency: 2,
+      integrationBranch: "projectos/dag-integration/test-conflict-decline",
+      conflictResolver: async () => ({
+        ok: false,
+        reason: "unresolvable semantic conflict",
+      }),
+    });
+
+    expect(result.success).toBe(false);
+    const statuses = result.nodes.map((n) => n.status).sort();
+    expect(statuses).toContain("merged");
+    expect(statuses).toContain("conflict");
+    expect(existsSync(join(repo, ".git", "MERGE_HEAD"))).toBe(false);
+    expect(listWorktrees(repo)).toEqual([repo]);
+  });
 });

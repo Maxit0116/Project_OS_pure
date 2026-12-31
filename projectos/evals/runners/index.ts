@@ -68,3 +68,9 @@ export {
   type EvalRunnerAlias,
   type CreateEvalRunnerByAliasOptions,
 } from "./resolve-runner.js";
+export {
+  createTieredRouterEvalRunner,
+  resolveTieredRouterModels,
+  TIERED_ROUTER_RUNNER_ID,
+  type TieredRouterEvalRunnerOptions,
+} from "./tiered-router-runner.js";

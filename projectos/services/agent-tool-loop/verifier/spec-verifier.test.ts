@@ -130,6 +130,63 @@ describe("buildSpecVerifierMessages", () => {
   });
 });
 
+describe("V22 schema / payload preservation", () => {
+  it("system prompt requires flagging unrequested extra JSON keys", () => {
+    expect(SPEC_VERIFIER_SYSTEM_PROMPT).toMatch(/Schema \/ payload preservation/i);
+    expect(SPEC_VERIFIER_SYSTEM_PROMPT).toMatch(/unrequested EXTRA JSON keys/i);
+    expect(SPEC_VERIFIER_SYSTEM_PROMPT).toMatch(/"ts"/);
+    expect(SPEC_VERIFIER_SYSTEM_PROMPT).toMatch(/event: ready/);
+  });
+
+  it("repair prompt reminds agents not to invent extra payload fields", () => {
+    const repair = buildSpecVerifierRepairPrompt({
+      verdict: "fail",
+      violations: [
+        'GET /health added unrequested key "ts" to {"ok":true}',
+      ],
+      durationMs: 1,
+    });
+    expect(repair).toMatch(/Preserve existing endpoint payload schemas/);
+    expect(repair).toMatch(/do not add "ts"/);
+  });
+
+  it("catches invented SSE/health payload keys via injectable reviewer", async () => {
+    const report = sampleReport({
+      diffSummary: {
+        changedFiles: ["server.mjs"],
+        unifiedDiff: [
+          "--- a/server.mjs",
+          "+++ b/server.mjs",
+          "@@ -1,3 +1,4 @@",
+          '-writeSse(res, "ready", { ok: true });',
+          '+writeSse(res, "ready", { ok: true, ts: Date.now() });',
+        ].join("\n"),
+        truncated: false,
+        source: "workspace_fallback",
+      },
+    });
+    const result = await runSpecVerifier(
+      {
+        taskRequirements:
+          'SSE must emit event: ready\\ndata: {"ok":true} with no extra JSON keys.',
+        diffSummary: report.diffSummary,
+        report,
+      },
+      {
+        specReviewer: () => ({
+          verdict: "fail",
+          violations: [
+            'SSE ready frame added unrequested key "ts" — expected {"ok":true}',
+          ],
+          durationMs: 1,
+        }),
+      },
+    );
+    expect(result.verdict).toBe("fail");
+    expect(result.violations[0]).toMatch(/ts/);
+  });
+});
+
 describe("runSpecVerifier", () => {
   it("catches nextCursor off-by-one via injectable specReviewer", async () => {
     const report = sampleReport();

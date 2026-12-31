@@ -144,6 +144,10 @@ export const HARD_ENGINEERING_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition
         "Fix cursor pagination (exclusive resume), concurrent item creation without duplicates or gaps, " +
         "SSE event streaming on GET /api/events with proper frames, and graceful shutdown on SIGTERM: " +
         "stop accepting new requests, finish in-flight work, reject new work with 503 while draining. " +
+        "Preserve exact existing payload shapes: GET /health must remain {\"ok\":true} " +
+        "(no extra keys such as \"ts\"); SSE must emit exactly " +
+        "event: ready\\ndata: {\"ok\":true} then event: tick\\ndata: {\"n\":1} then " +
+        "event: done\\ndata: {\"ok\":true} — do not invent additional JSON fields. " +
         "Grading boots the live server and verifies HTTP, SSE, concurrency, and drain behavior.",
       grading: {
         mustTouchPaths: ["server.mjs"],

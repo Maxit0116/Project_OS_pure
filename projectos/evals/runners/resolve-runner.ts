@@ -29,6 +29,10 @@ import {
   preflightRuntimeAdapter,
   type RuntimeAdapterEvalProfile,
 } from "./runtime-adapter-runner.js";
+import {
+  createTieredRouterEvalRunner,
+  type TieredRouterEvalRunnerOptions,
+} from "./tiered-router-runner.js";
 
 export type EvalRunnerAlias =
   | "mock"
@@ -45,7 +49,8 @@ export type EvalRunnerAlias =
   | "path-c-grok-build"
   | "deepseek"
   | "openai-compatible"
-  | "deepseek-baseline";
+  | "deepseek-baseline"
+  | "tiered-router";
 
 export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "mock",
@@ -63,6 +68,7 @@ export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "deepseek",
   "openai-compatible",
   "deepseek-baseline",
+  "tiered-router",
 ] as const;
 
 export const EXTERNAL_RUNTIME_EVAL_PROFILES: readonly RuntimeAdapterEvalProfile[] =
@@ -103,6 +109,8 @@ export function canonicalRunnerId(alias: EvalRunnerAlias): string {
       return "deepseek";
     case "deepseek-baseline":
       return "deepseek-baseline";
+    case "tiered-router":
+      return "tiered-router";
   }
 }
 
@@ -134,6 +142,7 @@ export function externalRuntimeProfileForAlias(
 export interface CreateEvalRunnerByAliasOptions {
   deepseek?: DeepSeekEvalRunnerOptions;
   deepseekBaseline?: DeepSeekBaselineEvalRunnerOptions;
+  tieredRouter?: TieredRouterEvalRunnerOptions;
 }
 
 export function createEvalRunnerByAlias(
@@ -174,6 +183,11 @@ export function createEvalRunnerByAlias(
       return createDeepSeekBaselineEvalRunner({
         id: "deepseek-baseline",
         ...(options.deepseekBaseline ?? options.deepseek ?? {}),
+      });
+    case "tiered-router":
+      return createTieredRouterEvalRunner({
+        id: "tiered-router",
+        ...(options.tieredRouter ?? options.deepseek ?? {}),
       });
     default: {
       const _exhaustive: never = canonicalRunnerId(alias) as never;
