@@ -41,9 +41,20 @@ export {
   REALWORLD_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   LARGE_REPO_EVAL_TASKS,
+  REAL_REPO_REPLAY_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
+
+export {
+  REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS,
+  REAL_REPO_REPLAY_TASK_IDS,
+  materializeRealRepoReplaySuite,
+  materializeRealRepoReplayWorkspace,
+  smokeBehavioralGrade,
+  countSnapshotTsSources,
+  projectosRootForReplay,
+} from "./suites/real-repo-replay/index.js";
 
 export {
   DEFAULT_EVAL_SUITE,

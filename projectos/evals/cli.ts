@@ -285,7 +285,8 @@ function printHelp(): void {
 Options:
   --out DIR              Output directory (default: ./eval-output)
   --task ID              Run a single coding task (repeatable)
-  --suite NAME           core|endurance|realworld|self-repo|large-repo|stress|all
+  --suite NAME           core|endurance|realworld|self-repo|large-repo|
+                         real-repo-replay|stress|all
                          (default: core — keeps CI fast)
   --runner NAME          mock|tool-loop|claude-code|codex|acp|deepseek
                          (also: mock-reference, path-a-tool-loop,
