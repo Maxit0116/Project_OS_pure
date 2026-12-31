@@ -646,6 +646,19 @@ export interface AgentToolLoopOptions {
    */
   delegation?: boolean | AgentToolLoopDelegationOptions;
   /**
+   * Path C V13-3 isolated read-only explore subagent (`explore_codebase`).
+   * Opt-in (default false) so the golden 6-primitive profile stays unchanged.
+   * When enabled, registers a single delegated tool that runs discovery in a
+   * clean child loop and returns only a compact `<explore_report>`.
+   */
+  enableExploreSubagent?: boolean;
+  /**
+   * Optional child-model resolver for `explore_codebase` (defaults to parent).
+   */
+  resolveExploreModel?: (
+    question: string,
+  ) => AgentToolLoopModel | undefined | Promise<AgentToolLoopModel | undefined>;
+  /**
    * V6-3 coding discipline: explore-to-edit budget nudge + pre-finish
    * verification gate. Default-on when builtins are included; set false to
    * disable. Nudges are trailing messages only (prompt-cache prefix untouched).
@@ -736,6 +749,18 @@ export interface AgentToolLoopResult {
    * (even if checksRun is 0 because no workspace mutation occurred).
    */
   verifierMetrics?: AgentToolLoopVerifierMetrics;
+  /**
+   * Aggregate token/tool usage from isolated explore_codebase child loops
+   * (Path C V13-3). Absent when explore was never enabled or never called.
+   */
+  subagentUsage?: {
+    inputTokens: number;
+    outputTokens: number;
+    toolCalls: number;
+    turns: number;
+    durationMs: number;
+    exploreCalls: number;
+  };
 }
 
 export type {
