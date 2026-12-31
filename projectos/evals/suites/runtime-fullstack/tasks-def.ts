@@ -5,7 +5,7 @@ import type { EvalCommandSpec, EvalTaskDefinition } from "../../types.js";
 import { RUNTIME_FULLSTACK_TASK_IDS } from "./specs.js";
 
 const SUITE_DIR = dirname(fileURLToPath(import.meta.url));
-const VERIFY_CLI = join(SUITE_DIR, "verify-cli.ts");
+const VERIFY_CLI = join(SUITE_DIR, "verify-cli.mjs");
 
 function runtimeVerifyCommand(taskId: string): EvalCommandSpec {
   return {

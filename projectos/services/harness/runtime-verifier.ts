@@ -6,8 +6,15 @@
  * orphan Node servers. Offline / no API keys.
  */
 
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import {
+  spawn,
+  type ChildProcess,
+  type ChildProcessByStdio,
+} from "node:child_process";
 import { createServer } from "node:net";
+import type { Readable } from "node:stream";
+
+type RuntimeServerProcess = ChildProcessByStdio<null, Readable, Readable>;
 
 const DEFAULT_READY_TIMEOUT_MS = 10_000;
 const DEFAULT_TOTAL_TIMEOUT_MS = 20_000;
@@ -175,7 +182,7 @@ function isJsonSubset(
   return { ok: true };
 }
 
-function killProcessGroup(child: ChildProcessWithoutNullStreams): void {
+function killProcessGroup(child: ChildProcess): void {
   const pid = child.pid;
   if (pid === undefined) {
     try {
@@ -263,9 +270,11 @@ async function runOneAssertion(
   try {
     const init: RequestInit = {
       method: assertion.method,
-      headers: assertion.headers,
       signal: AbortSignal.timeout(timeoutMs),
     };
+    if (assertion.headers !== undefined) {
+      init.headers = assertion.headers;
+    }
     if (assertion.body !== undefined) {
       init.body = assertion.body;
     }
@@ -390,7 +399,7 @@ export async function runRuntimeVerification(
   const wallStarted = Date.now();
   let stdoutTail = "";
   let stderrTail = "";
-  let child: ChildProcessWithoutNullStreams | null = null;
+  let child: RuntimeServerProcess | null = null;
   let exitCode: number | null = null;
   let exitSignal: NodeJS.Signals | null = null;
   let spawnError: string | undefined;
@@ -435,7 +444,7 @@ export async function runRuntimeVerification(
       PORT: String(port),
     };
 
-    child = spawn(exe, args, {
+    const spawned: RuntimeServerProcess = spawn(exe, args, {
       cwd: spec.cwd,
       env,
       shell: false,
@@ -443,18 +452,19 @@ export async function runRuntimeVerification(
       detached: useProcessGroup,
       windowsHide: true,
     });
+    child = spawned;
 
-    child.stdout?.on("data", (chunk: Buffer) => {
+    spawned.stdout.on("data", (chunk: Buffer) => {
       stdoutTail = appendBounded(stdoutTail, chunk.toString("utf8"));
     });
-    child.stderr?.on("data", (chunk: Buffer) => {
+    spawned.stderr.on("data", (chunk: Buffer) => {
       stderrTail = appendBounded(stderrTail, chunk.toString("utf8"));
     });
-    child.once("error", (error) => {
+    spawned.once("error", (error) => {
       spawnError = error instanceof Error ? error.message : String(error);
       dead = true;
     });
-    child.once("close", (code, signal) => {
+    spawned.once("close", (code, signal) => {
       exitCode = code;
       exitSignal = signal;
       dead = true;

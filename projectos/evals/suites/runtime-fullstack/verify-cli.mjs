@@ -6,6 +6,9 @@
  *
  * cwd must be the materialised workspace containing server.mjs.
  * Uses live runRuntimeVerification (ephemeral PORT, process-group cleanup).
+ *
+ * Written as .mjs so package `tsc` does not require allowImportingTsExtensions
+ * for the strip-types `.ts` imports used at runtime.
  */
 
 import {
@@ -17,7 +20,7 @@ import {
   runRuntimeVerification,
 } from "../../../services/harness/runtime-verifier.ts";
 
-function parseArgs(argv: string[]): { taskId: string } {
+function parseArgs(argv) {
   let taskId = "";
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -29,12 +32,12 @@ function parseArgs(argv: string[]): { taskId: string } {
     }
   }
   if (!taskId) {
-    throw new Error("Usage: verify-cli.ts --task <runtime-fullstack-…>");
+    throw new Error("Usage: verify-cli.mjs --task <runtime-fullstack-…>");
   }
   return { taskId };
 }
 
-async function main(): Promise<void> {
+async function main() {
   const { taskId } = parseArgs(process.argv.slice(2));
   if (!isRuntimeFullstackTaskId(taskId)) {
     throw new Error(`Unknown runtime-fullstack task: ${taskId}`);
