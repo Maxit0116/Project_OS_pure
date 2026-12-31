@@ -201,6 +201,16 @@ export interface EvalRunTelemetry {
   subagentTokens?: number;
   /** Path C V14-1: zero-diff finish nudges injected (0 or 1). */
   zeroDiffNudgesTriggered?: number;
+  /** V21: dead-end circuit-breaker pivots / hard-blocks this run. */
+  deadEndBreakerTriggers?: number;
+  /** V21: behavioral-verification nudges injected this run (0 or 1). */
+  behavioralNudges?: number;
+  /** V21 Path #4: SPEC/contract verifier counters. */
+  specVerifier?: {
+    checks: number;
+    catches: number;
+    repairs: number;
+  };
 }
 
 /**
@@ -330,6 +340,16 @@ export interface EvalReportTelemetryTotals {
   subagentTokens?: number;
   /** Suite-level zero-diff finish nudges (Path C V14-1). */
   zeroDiffNudgesTriggered?: number;
+  /** Suite-level V21 dead-end circuit-breaker triggers. */
+  deadEndBreakerTriggers?: number;
+  /** Suite-level V21 behavioral nudges. */
+  behavioralNudges?: number;
+  /** Suite-level V21 SPEC/contract verifier counters. */
+  specVerifier?: {
+    checks: number;
+    catches: number;
+    repairs: number;
+  };
 }
 
 export interface EvalReport {

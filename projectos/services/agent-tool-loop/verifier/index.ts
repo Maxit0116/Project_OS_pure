@@ -61,6 +61,25 @@ export {
 } from "./clean-context-diff-verifier.js";
 
 export {
+  DEFAULT_SPEC_DIFF_CHAR_BUDGET,
+  SPEC_VERIFIER_SYSTEM_PROMPT,
+  emptySpecVerifierMetrics,
+  shouldRunSpecVerifier,
+  buildSpecVerifierMessages,
+  parseSpecVerifierVerdict,
+  buildSpecVerifierRepairPrompt,
+  runSpecVerifier,
+} from "./spec-verifier.js";
+export type {
+  SpecVerifierVerdict,
+  SpecVerifierMetrics,
+  SpecVerifierResult,
+  SpecVerifierInput,
+  SpecReviewer,
+  SpecVerifierDeps,
+} from "./spec-verifier.js";
+
+export {
   DEFAULT_MAX_REPAIR_ROUNDS,
   DEFAULT_POST_EDIT_TIMEOUT_MS,
   WORKSPACE_EDIT_TOOL_NAMES,

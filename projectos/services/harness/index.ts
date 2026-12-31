@@ -343,6 +343,7 @@ export {
   looksLikeForegroundLongLivedServer,
   commandAlreadyBoundedOrBackgrounded,
   foregroundServerHangHint,
+  shellSingleQuote,
   DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
 } from "./hang-diagnostics.js";
 export type {

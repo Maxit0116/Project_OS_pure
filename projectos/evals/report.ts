@@ -66,8 +66,12 @@ export function buildReport(input: {
   let exploreCalls = 0;
   let subagentTokens = 0;
   let zeroDiffNudgesTriggered = 0;
+  let deadEndBreakerTriggers = 0;
+  let behavioralNudges = 0;
+  let specVerifierTotals = { checks: 0, catches: 0, repairs: 0 };
   let hasExploreTelemetry = false;
   let hasZeroDiffTelemetry = false;
+  let hasV21Telemetry = false;
   let tasksWithTelemetry = 0;
   let verifierTotals = emptyVerifierMetrics();
   let hasVerifierMetrics = false;
@@ -89,6 +93,20 @@ export function buildReport(input: {
     if (t.telemetry.zeroDiffNudgesTriggered !== undefined) {
       hasZeroDiffTelemetry = true;
       zeroDiffNudgesTriggered += t.telemetry.zeroDiffNudgesTriggered;
+    }
+    if (
+      t.telemetry.deadEndBreakerTriggers !== undefined ||
+      t.telemetry.behavioralNudges !== undefined ||
+      t.telemetry.specVerifier !== undefined
+    ) {
+      hasV21Telemetry = true;
+      deadEndBreakerTriggers += t.telemetry.deadEndBreakerTriggers ?? 0;
+      behavioralNudges += t.telemetry.behavioralNudges ?? 0;
+      if (t.telemetry.specVerifier) {
+        specVerifierTotals.checks += t.telemetry.specVerifier.checks;
+        specVerifierTotals.catches += t.telemetry.specVerifier.catches;
+        specVerifierTotals.repairs += t.telemetry.specVerifier.repairs;
+      }
     }
     if (t.telemetry.verifierMetrics) {
       hasVerifierMetrics = true;
@@ -134,6 +152,13 @@ export function buildReport(input: {
               : emptyVerifierMetrics(),
             ...(hasExploreTelemetry ? { exploreCalls, subagentTokens } : {}),
             ...(hasZeroDiffTelemetry ? { zeroDiffNudgesTriggered } : {}),
+            ...(hasV21Telemetry
+              ? {
+                  deadEndBreakerTriggers,
+                  behavioralNudges,
+                  specVerifier: { ...specVerifierTotals },
+                }
+              : {}),
           },
         }
       : {}),
@@ -185,6 +210,18 @@ export function renderMarkdownReport(report: EvalReport): string {
         `- **Path C V14-1**: exploreCalls=${tel.exploreCalls ?? 0},` +
           ` subagentTokens=${tel.subagentTokens ?? 0},` +
           ` zeroDiffNudges=${tel.zeroDiffNudgesTriggered ?? 0}`,
+      );
+    }
+    if (
+      tel.deadEndBreakerTriggers !== undefined ||
+      tel.behavioralNudges !== undefined ||
+      tel.specVerifier !== undefined
+    ) {
+      const sv = tel.specVerifier;
+      lines.push(
+        `- **Path C V21**: deadEndBreakerTriggers=${tel.deadEndBreakerTriggers ?? 0},` +
+          ` behavioralNudges=${tel.behavioralNudges ?? 0},` +
+          ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
       );
     }
   }
@@ -264,6 +301,18 @@ export function renderMarkdownReport(report: EvalReport): string {
         lines.push(
           `- Verifier: checks=${vm.checksRun}, failuresCaught=${vm.failuresCaught},` +
             ` repairsSucceeded=${vm.repairsSucceeded}, tscSkipped=${vm.tscSkippedCount}`,
+        );
+      }
+      if (
+        tel.deadEndBreakerTriggers !== undefined ||
+        tel.behavioralNudges !== undefined ||
+        tel.specVerifier !== undefined
+      ) {
+        const sv = tel.specVerifier;
+        lines.push(
+          `- V21: deadEndBreakerTriggers=${tel.deadEndBreakerTriggers ?? 0},` +
+            ` behavioralNudges=${tel.behavioralNudges ?? 0},` +
+            ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
         );
       }
     }

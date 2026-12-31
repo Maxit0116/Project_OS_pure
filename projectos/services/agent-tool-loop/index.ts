@@ -639,6 +639,14 @@ export {
   digestWorkspaceFingerprint,
   digestVerificationCommands,
   workspaceVerificationFingerprints,
+  DEFAULT_SPEC_DIFF_CHAR_BUDGET,
+  SPEC_VERIFIER_SYSTEM_PROMPT,
+  emptySpecVerifierMetrics,
+  shouldRunSpecVerifier,
+  buildSpecVerifierMessages,
+  parseSpecVerifierVerdict,
+  buildSpecVerifierRepairPrompt,
+  runSpecVerifier,
 } from "./verifier/index.js";
 export type {
   VerificationTypecheckError,
@@ -658,6 +666,12 @@ export type {
   CleanContextDiffVerifierDeps,
   AgentToolLoopVerifierMetrics,
   WorkspaceFileFingerprint,
+  SpecVerifierVerdict,
+  SpecVerifierMetrics,
+  SpecVerifierResult,
+  SpecVerifierInput,
+  SpecReviewer,
+  SpecVerifierDeps,
 } from "./verifier/index.js";
 
 /** AG-12 Model Tiering Router & Prompt-Cache Stability. */

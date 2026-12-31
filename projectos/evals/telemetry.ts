@@ -108,6 +108,9 @@ export function telemetryFromToolLoopResult(
       (result.subagentUsage.outputTokens ?? 0)
     : 0;
   const zeroDiffNudgesTriggered = result.zeroDiffNudgesTriggered ?? 0;
+  const deadEndBreakerTriggers = result.deadEndBreakerTriggers ?? 0;
+  const behavioralNudges = result.behavioralNudges ?? 0;
+  const specVerifier = result.specVerifier;
   const hasExplore =
     exploreCalls > 0 ||
     subagentTokens > 0 ||
@@ -117,6 +120,16 @@ export function telemetryFromToolLoopResult(
     (events ?? result.events ?? []).some(
       (e) => e.kind === "zero_diff_finish_gate",
     );
+  const hasV21Breaker =
+    result.deadEndBreakerTriggers !== undefined || deadEndBreakerTriggers > 0;
+  const hasBehavioralNudges =
+    result.behavioralNudges !== undefined || behavioralNudges > 0;
+  const hasSpecVerifier =
+    specVerifier !== undefined &&
+    (specVerifier.checks > 0 ||
+      specVerifier.catches > 0 ||
+      specVerifier.repairs > 0 ||
+      result.specVerifier !== undefined);
   return {
     inputTokens,
     outputTokens: result.usage.outputTokens,
@@ -135,6 +148,9 @@ export function telemetryFromToolLoopResult(
         }
       : {}),
     ...(hasZeroDiff ? { zeroDiffNudgesTriggered } : {}),
+    ...(hasV21Breaker ? { deadEndBreakerTriggers } : {}),
+    ...(hasBehavioralNudges ? { behavioralNudges } : {}),
+    ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
   };
 }
 
@@ -152,6 +168,21 @@ export function mergeRunTelemetry(
   const subagentTokens = (a.subagentTokens ?? 0) + (b.subagentTokens ?? 0);
   const zeroDiffNudgesTriggered =
     (a.zeroDiffNudgesTriggered ?? 0) + (b.zeroDiffNudgesTriggered ?? 0);
+  const deadEndBreakerTriggers =
+    (a.deadEndBreakerTriggers ?? 0) + (b.deadEndBreakerTriggers ?? 0);
+  const behavioralNudges =
+    (a.behavioralNudges ?? 0) + (b.behavioralNudges ?? 0);
+  const specVerifier =
+    a.specVerifier || b.specVerifier
+      ? {
+          checks:
+            (a.specVerifier?.checks ?? 0) + (b.specVerifier?.checks ?? 0),
+          catches:
+            (a.specVerifier?.catches ?? 0) + (b.specVerifier?.catches ?? 0),
+          repairs:
+            (a.specVerifier?.repairs ?? 0) + (b.specVerifier?.repairs ?? 0),
+        }
+      : undefined;
   const verifierMetrics =
     a.verifierMetrics || b.verifierMetrics
       ? mergeVerifierMetrics(
@@ -183,5 +214,13 @@ export function mergeRunTelemetry(
     b.zeroDiffNudgesTriggered !== undefined
       ? { zeroDiffNudgesTriggered }
       : {}),
+    ...(a.deadEndBreakerTriggers !== undefined ||
+    b.deadEndBreakerTriggers !== undefined
+      ? { deadEndBreakerTriggers }
+      : {}),
+    ...(a.behavioralNudges !== undefined || b.behavioralNudges !== undefined
+      ? { behavioralNudges }
+      : {}),
+    ...(specVerifier ? { specVerifier } : {}),
   };
 }

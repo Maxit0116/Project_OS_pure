@@ -66,6 +66,16 @@ export interface CodingTrajectoryRecord {
   toolCalls: CodingTrajectoryToolCall[];
   changedPaths: string[];
   verifierSummary?: string;
+  /** V21: dead-end circuit-breaker pivots / hard-blocks. */
+  deadEndBreakerTriggers?: number;
+  /** V21: behavioral-verification nudges injected. */
+  behavioralNudges?: number;
+  /** V21 Path #4: SPEC/contract verifier counters. */
+  specVerifier?: {
+    checks: number;
+    catches: number;
+    repairs: number;
+  };
   failureClass?: TrajectoryFailureClass;
   errorSummary?: string;
 }
@@ -280,6 +290,31 @@ function sanitizeRecord(
       : [],
     ...(record.verifierSummary !== undefined
       ? { verifierSummary: String(record.verifierSummary) }
+      : {}),
+    ...(record.deadEndBreakerTriggers !== undefined
+      ? {
+          deadEndBreakerTriggers: Math.max(
+            0,
+            Number(record.deadEndBreakerTriggers) || 0,
+          ),
+        }
+      : {}),
+    ...(record.behavioralNudges !== undefined
+      ? {
+          behavioralNudges: Math.max(
+            0,
+            Number(record.behavioralNudges) || 0,
+          ),
+        }
+      : {}),
+    ...(record.specVerifier
+      ? {
+          specVerifier: {
+            checks: Math.max(0, Number(record.specVerifier.checks) || 0),
+            catches: Math.max(0, Number(record.specVerifier.catches) || 0),
+            repairs: Math.max(0, Number(record.specVerifier.repairs) || 0),
+          },
+        }
       : {}),
     ...(record.failureClass !== undefined
       ? { failureClass: record.failureClass }

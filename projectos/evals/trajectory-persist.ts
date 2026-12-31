@@ -117,20 +117,36 @@ function buildTokens(task: EvalTaskReport): CodingTrajectoryRecord["tokens"] {
 
 function verifierSummaryOf(task: EvalTaskReport): string | undefined {
   const vm = task.telemetry?.verifierMetrics;
-  if (!vm) return undefined;
+  const sv = task.telemetry?.specVerifier;
+  const parts: string[] = [];
   if (
-    vm.checksRun <= 0 &&
-    vm.failuresCaught <= 0 &&
-    vm.repairsSucceeded <= 0 &&
-    vm.tscSkippedCount <= 0
+    vm &&
+    (vm.checksRun > 0 ||
+      vm.failuresCaught > 0 ||
+      vm.repairsSucceeded > 0 ||
+      vm.tscSkippedCount > 0)
   ) {
-    return undefined;
+    parts.push(
+      `checks=${vm.checksRun} failures=${vm.failuresCaught}` +
+        ` repairsOk=${vm.repairsSucceeded} tscSkipped=${vm.tscSkippedCount}` +
+        (vm.skippedReason ? ` skippedReason=${vm.skippedReason}` : ""),
+    );
   }
-  return (
-    `checks=${vm.checksRun} failures=${vm.failuresCaught}` +
-    ` repairsOk=${vm.repairsSucceeded} tscSkipped=${vm.tscSkippedCount}` +
-    (vm.skippedReason ? ` skippedReason=${vm.skippedReason}` : "")
-  );
+  if (sv && (sv.checks > 0 || sv.catches > 0 || sv.repairs > 0)) {
+    parts.push(
+      `specVerifier checks=${sv.checks} catches=${sv.catches} repairs=${sv.repairs}`,
+    );
+  }
+  if (task.telemetry?.deadEndBreakerTriggers) {
+    parts.push(
+      `deadEndBreakerTriggers=${task.telemetry.deadEndBreakerTriggers}`,
+    );
+  }
+  if (task.telemetry?.behavioralNudges) {
+    parts.push(`behavioralNudges=${task.telemetry.behavioralNudges}`);
+  }
+  if (parts.length === 0) return undefined;
+  return parts.join(" | ");
 }
 
 function trajectoryIdFor(
@@ -201,6 +217,15 @@ export function evalTaskToCodingTrajectory(input: {
     toolCalls: mapToolCalls(trace),
     changedPaths: [...task.changedPaths],
     ...(verifierSummary ? { verifierSummary } : {}),
+    ...(task.telemetry?.deadEndBreakerTriggers !== undefined
+      ? { deadEndBreakerTriggers: task.telemetry.deadEndBreakerTriggers }
+      : {}),
+    ...(task.telemetry?.behavioralNudges !== undefined
+      ? { behavioralNudges: task.telemetry.behavioralNudges }
+      : {}),
+    ...(task.telemetry?.specVerifier
+      ? { specVerifier: { ...task.telemetry.specVerifier } }
+      : {}),
     ...(failureClass && !task.passed ? { failureClass } : {}),
     ...(errorSummary ? { errorSummary } : {}),
   };

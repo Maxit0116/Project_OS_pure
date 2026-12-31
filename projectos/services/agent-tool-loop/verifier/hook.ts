@@ -49,6 +49,7 @@ export function resolvePostEditVerifier(
       typecheck: true,
       runTests: true,
       cleanContextCritic: false,
+      specVerifier: false,
       timeoutMs: DEFAULT_POST_EDIT_TIMEOUT_MS,
     };
   }
@@ -60,6 +61,8 @@ export function resolvePostEditVerifier(
       typecheck: true,
       runTests: true,
       cleanContextCritic: false,
+      // V21: SPEC/contract verifier on by default whenever DiffVerifier is armed.
+      specVerifier: true,
       timeoutMs: DEFAULT_POST_EDIT_TIMEOUT_MS,
     };
   }
@@ -81,6 +84,7 @@ export function resolvePostEditVerifier(
       ? { extraReadOnlyBinDirs: opts.extraReadOnlyBinDirs }
       : {}),
     cleanContextCritic: opts.cleanContextCritic === true,
+    specVerifier: opts.specVerifier !== false,
     timeoutMs: opts.timeoutMs ?? DEFAULT_POST_EDIT_TIMEOUT_MS,
     ...(opts.criticModel ? { criticModel: opts.criticModel } : {}),
     ...(opts.resolveCriticModel
@@ -88,6 +92,7 @@ export function resolvePostEditVerifier(
       : {}),
     ...(opts.runVerification ? { runVerification: opts.runVerification } : {}),
     ...(opts.reviewDiff ? { reviewDiff: opts.reviewDiff } : {}),
+    ...(opts.specReviewer ? { specReviewer: opts.specReviewer } : {}),
   };
 }
 

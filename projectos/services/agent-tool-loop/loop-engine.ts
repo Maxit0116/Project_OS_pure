@@ -94,17 +94,22 @@ import type {
 import {
   buildCleanContextRepairPrompt,
   buildDeterministicRepairPrompt,
+  buildSpecVerifierRepairPrompt,
   canInjectPostEditRepair,
   cleanContextDiffVerifierFromRouter,
   createPostEditVerifierState,
+  emptySpecVerifierMetrics,
   formatVerificationReportSummary,
   isWorkspaceEditToolName,
   resolvePostEditVerifier,
+  runSpecVerifier,
   runWorkspaceVerification,
   shouldRunPostEditVerifier,
+  shouldRunSpecVerifier,
   verifierMetricsFromEvents,
   snapshotWorkspaceFiles,
   workspaceHasChangesSince,
+  type SpecVerifierMetrics,
 } from "./verifier/index.js";
 import {
   ZERO_DIFF_FINISH_NUDGE,
@@ -374,6 +379,13 @@ export class AgentToolLoopEngine {
     let pendingHttpSseBehavioralCheck = false;
     let pendingFinalEditVerifyHint: string | null = null;
     let finalEditVerifyNudgeUsed = false;
+    /** V21: SPEC/contract verifier runs at most once. */
+    let specVerifierUsed = false;
+    let pendingSpecRepairHint: string | null = null;
+    const specVerifierMetrics: SpecVerifierMetrics = emptySpecVerifierMetrics();
+    /** V21: circuit-breaker + behavioral nudge telemetry. */
+    let deadEndBreakerTriggers = 0;
+    let behavioralNudges = 0;
     /** V19: identical/no-op edit hard-block + repetitive bash pivot. */
     const deadEndBreaker = resolveDeadEndCircuitBreaker({
       includeBuiltins,
@@ -828,6 +840,11 @@ export class AgentToolLoopEngine {
           pendingFinalEditVerifyHint = null;
         }
 
+        if (pendingSpecRepairHint) {
+          messages.push({ role: "user", content: pendingSpecRepairHint });
+          pendingSpecRepairHint = null;
+        }
+
         // V6-3: explore-to-edit budget nudge (trailing message; not cache prefix).
         if (
           shouldInjectExploreToEditNudge({
@@ -1241,6 +1258,7 @@ export class AgentToolLoopEngine {
                       // Pivot / hard-block both surface as trailing user nudges;
                       // hard-block also fails the tool call itself (see executeOne).
                       pendingDeadEndHint = pivot.userMessage;
+                      deadEndBreakerTriggers += 1;
                       trajectory.emit({
                         kind: "stuck_loop",
                         intervention: {
@@ -1710,12 +1728,103 @@ export class AgentToolLoopEngine {
                 turn < maxTurns
               ) {
                 finalEditVerifyNudgeUsed = true;
+                behavioralNudges += 1;
                 pendingFinalEditVerifyHint = BEHAVIORAL_RUNTIME_VERIFY_NUDGE;
                 armFinishRepairGrace(
                   finishRepairGrace,
                   "post_edit_verifier_repair",
                 );
                 continue;
+              }
+
+              // V21 Path #4: Independent Clean-Context SPEC/Contract Verifier.
+              // Only when DiffVerifier had no automated test suite — 0 cost on
+              // large-repo / any workspace where unit tests already ran.
+              if (
+                shouldRunSpecVerifier({
+                  enabled: postEditVerifier.specVerifier,
+                  testsSkipped: report.testsSkipped === true,
+                  sourceEdited:
+                    lastSourceEditTurn > 0 ||
+                    workspaceMutated ||
+                    disciplineState.editCount > 0,
+                  alreadyUsed: specVerifierUsed,
+                  turn,
+                  maxTurns,
+                  toolCallCount: toolCalls.length,
+                })
+              ) {
+                specVerifierUsed = true;
+                const lastVerificationOutput = [
+                  formatVerificationReportSummary(report),
+                  ...(report.notes ?? []),
+                ]
+                  .filter(Boolean)
+                  .join("\n");
+                const specResult = await runSpecVerifier(
+                  {
+                    taskRequirements: options.userPrompt,
+                    diffSummary: report.diffSummary,
+                    report,
+                    lastVerificationOutput,
+                    ...(options.signal ? { signal: options.signal } : {}),
+                  },
+                  {
+                    ...(postEditVerifier.specReviewer
+                      ? { specReviewer: postEditVerifier.specReviewer }
+                      : {}),
+                    // Prefer critic model when provided; else coding model.
+                    model:
+                      postEditVerifier.criticModel ?? options.model,
+                  },
+                );
+                if (!specResult.skipped) {
+                  specVerifierMetrics.checks += 1;
+                }
+                trajectory.emit({
+                  kind: "post_edit_verifier",
+                  phase: "spec_contract",
+                  turn,
+                  repairRound: postEditState.repairRoundsUsed,
+                  maxRepairRounds: postEditVerifier.maxRepairRounds,
+                  timestamp: nowIso(),
+                  passed: specResult.verdict === "pass",
+                  summary:
+                    specResult.skipped
+                      ? "spec verifier skipped (no live reviewer)"
+                      : specResult.verdict === "pass"
+                        ? "SPEC contract PASS"
+                        : `SPEC contract FAIL: ${specResult.violations.join("; ").slice(0, 300)}`,
+                  ...(specResult.violations.length > 0
+                    ? { repairInstructions: specResult.violations }
+                    : {}),
+                });
+                if (
+                  specResult.verdict === "fail" &&
+                  !specResult.skipped &&
+                  turn < maxTurns
+                ) {
+                  specVerifierMetrics.catches += 1;
+                  specVerifierMetrics.repairs += 1;
+                  pendingSpecRepairHint =
+                    buildSpecVerifierRepairPrompt(specResult);
+                  armFinishRepairGrace(
+                    finishRepairGrace,
+                    "post_edit_verifier_repair",
+                  );
+                  trajectory.emit({
+                    kind: "post_edit_verifier",
+                    phase: "repair_injected",
+                    turn,
+                    repairRound: postEditState.repairRoundsUsed,
+                    maxRepairRounds: postEditVerifier.maxRepairRounds,
+                    timestamp: nowIso(),
+                    passed: false,
+                    repairInstructions: specResult.violations,
+                    summary: pendingSpecRepairHint.slice(0, 400),
+                  });
+                  continue;
+                }
               }
             }
             // Repair budget exhausted or no turns left: fall through and stop.
@@ -1760,6 +1869,11 @@ export class AgentToolLoopEngine {
               lastVerifierBehavioralIncomplete || pendingHttpSseBehavioralCheck
                 ? BEHAVIORAL_RUNTIME_VERIFY_NUDGE
                 : POST_FINAL_EDIT_VERIFY_NUDGE;
+            if (
+              pendingFinalEditVerifyHint === BEHAVIORAL_RUNTIME_VERIFY_NUDGE
+            ) {
+              behavioralNudges += 1;
+            }
             armFinishRepairGrace(
               finishRepairGrace,
               "post_edit_verifier_repair",
@@ -2027,6 +2141,18 @@ export class AgentToolLoopEngine {
         : {}),
       ...(zeroDiffFinishGate
         ? { zeroDiffNudgesTriggered: zeroDiffState.nudgesTriggered }
+        : {}),
+      ...(deadEndBreaker
+        ? { deadEndBreakerTriggers }
+        : {}),
+      ...(behavioralNudges > 0 || postEditVerifier.enabled
+        ? { behavioralNudges }
+        : {}),
+      ...(postEditVerifier.specVerifier ||
+      specVerifierMetrics.checks > 0 ||
+      specVerifierMetrics.catches > 0 ||
+      specVerifierMetrics.repairs > 0
+        ? { specVerifier: { ...specVerifierMetrics } }
         : {}),
     });
   }
