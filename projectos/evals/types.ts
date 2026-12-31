@@ -28,7 +28,8 @@ export type EvalTaskSuite =
   | "large-repo"
   | "real-repo-replay"
   | "runtime-fullstack"
-  | "hard-engineering";
+  | "hard-engineering"
+  | "tier3-engineering";
 
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
@@ -203,6 +204,8 @@ export interface EvalRunTelemetry {
   zeroDiffNudgesTriggered?: number;
   /** V21: dead-end circuit-breaker pivots / hard-blocks this run. */
   deadEndBreakerTriggers?: number;
+  /** V24 Path #3: git-native dead-end rollbacks this run (0 or 1). */
+  deadEndRollbacks?: number;
   /** V21: behavioral-verification nudges injected this run (0 or 1). */
   behavioralNudges?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
@@ -360,6 +363,8 @@ export interface EvalReportTelemetryTotals {
   zeroDiffNudgesTriggered?: number;
   /** Suite-level V21 dead-end circuit-breaker triggers. */
   deadEndBreakerTriggers?: number;
+  /** Suite-level V24 Path #3 dead-end rollbacks. */
+  deadEndRollbacks?: number;
   /** Suite-level V21 behavioral nudges. */
   behavioralNudges?: number;
   /** Suite-level V21 SPEC/contract verifier counters. */

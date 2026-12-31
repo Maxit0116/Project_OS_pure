@@ -1,0 +1,5 @@
+{
+  "name": "tier3-protocol-framing-backpressure",
+  "private": true,
+  "type": "module"
+}

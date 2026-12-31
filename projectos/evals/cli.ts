@@ -369,7 +369,8 @@ Options:
   --out DIR              Output directory (default: ./eval-output)
   --task ID              Run a single coding task (repeatable)
   --suite NAME           core|endurance|realworld|self-repo|large-repo|
-                         real-repo-replay|runtime-fullstack|hard-engineering|stress|all
+                         real-repo-replay|runtime-fullstack|hard-engineering|
+                         tier3-engineering|stress|all
                          (default: core — keeps CI fast)
   --runner NAME          mock|tool-loop|claude-code|codex|acp|grok-build|
                          deepseek|deepseek-baseline|tiered-router
@@ -451,6 +452,7 @@ Examples:
   npx tsx evals/cli.ts --suite real-repo-replay --runner mock
   npx tsx evals/cli.ts --suite runtime-fullstack --runner mock
   npx tsx evals/cli.ts --suite hard-engineering --runner mock
+  npx tsx evals/cli.ts --suite tier3-engineering --runner mock
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
@@ -532,12 +534,14 @@ function printScorecard(report: EvalReport): void {
     }
     if (
       t.deadEndBreakerTriggers !== undefined ||
+      t.deadEndRollbacks !== undefined ||
       t.behavioralNudges !== undefined ||
       t.specVerifier !== undefined
     ) {
       const sv = t.specVerifier;
       console.log(
-        `Path C V21: deadEndBreakerTriggers=${t.deadEndBreakerTriggers ?? 0}` +
+        `Path C V21/V24: deadEndBreakerTriggers=${t.deadEndBreakerTriggers ?? 0}` +
+          ` deadEndRollbacks=${t.deadEndRollbacks ?? 0}` +
           ` behavioralNudges=${t.behavioralNudges ?? 0}` +
           ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
       );

@@ -142,6 +142,9 @@ function verifierSummaryOf(task: EvalTaskReport): string | undefined {
       `deadEndBreakerTriggers=${task.telemetry.deadEndBreakerTriggers}`,
     );
   }
+  if (task.telemetry?.deadEndRollbacks) {
+    parts.push(`deadEndRollbacks=${task.telemetry.deadEndRollbacks}`);
+  }
   if (task.telemetry?.behavioralNudges) {
     parts.push(`behavioralNudges=${task.telemetry.behavioralNudges}`);
   }
@@ -219,6 +222,9 @@ export function evalTaskToCodingTrajectory(input: {
     ...(verifierSummary ? { verifierSummary } : {}),
     ...(task.telemetry?.deadEndBreakerTriggers !== undefined
       ? { deadEndBreakerTriggers: task.telemetry.deadEndBreakerTriggers }
+      : {}),
+    ...(task.telemetry?.deadEndRollbacks !== undefined
+      ? { deadEndRollbacks: task.telemetry.deadEndRollbacks }
       : {}),
     ...(task.telemetry?.behavioralNudges !== undefined
       ? { behavioralNudges: task.telemetry.behavioralNudges }

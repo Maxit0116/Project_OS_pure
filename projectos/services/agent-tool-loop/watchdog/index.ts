@@ -34,7 +34,18 @@ export type {
   DeadEndBashPivot,
   DeadEndBashPivotKind,
   DeadEndBashBlock,
+  DeadEndBashBlockReason,
 } from "./dead-end-circuit-breaker.js";
+
+export {
+  DeadEndRollbackCheckpoint,
+  createDeadEndRollbackCheckpoint,
+} from "./dead-end-rollback.js";
+export type {
+  DeadEndRollbackCheckpointOptions,
+  DeadEndRollbackAction,
+  DeadEndRollbackResult,
+} from "./dead-end-rollback.js";
 
 export {
   startWatchedProcess,

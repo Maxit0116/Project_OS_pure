@@ -594,8 +594,9 @@ export interface AgentToolLoopOptions {
    */
   enableCodeIntel?: boolean;
   /**
-   * V19/V20: dead-end circuit breaker (identical/no-op edit hard-block +
-   * repetitive failing / exit-0 no-edit bash pivot + hard-block).
+   * V19/V20/V24: dead-end circuit breaker (identical/no-op edit hard-block +
+   * repetitive failing / exit-0 no-edit bash pivot + hard-block +
+   * command-agnostic zero-edit exit-0 spin guard).
    * Default-on when builtins are included; set false to disable.
    */
   deadEndCircuitBreaker?: boolean | {
@@ -604,6 +605,21 @@ export interface AgentToolLoopOptions {
     repetitiveBashThreshold?: number;
     /** V20: hard-block no-edit probe spin after prior pivot (default 5). */
     noEditBashHardBlockThreshold?: number;
+    /** V24: soft nudge after N zero-edit exit-0 bash (default 3). */
+    zeroEditExit0SoftThreshold?: number;
+    /** V24: hard-block zero-edit exit-0 bash at streak (default 5). */
+    zeroEditExit0HardThreshold?: number;
+  };
+  /**
+   * V24 Path #3: git-native dead-end rollback checkpoint.
+   * Default-on with the dead-end breaker (Path C); set false to disable.
+   * At most one mid-run restore of tracked files to the last clean/green
+   * write-tree checkpoint when breaker triggers ≥2 or edit→fail cycles ≥3.
+   */
+  deadEndRollback?: boolean | {
+    enabled?: boolean;
+    breakerTriggerThreshold?: number;
+    editFailCycleThreshold?: number;
   };
   /**
    * Prior conversation messages to continue on this session (multi-turn
@@ -830,6 +846,10 @@ export interface AgentToolLoopResult {
    * V21: how many dead-end circuit-breaker pivots / hard-blocks fired this run.
    */
   deadEndBreakerTriggers?: number;
+  /**
+   * V24 Path #3: how many git-native dead-end rollbacks ran this run (0 or 1).
+   */
+  deadEndRollbacks?: number;
   /**
    * V21: how many behavioral-verification nudges were injected this run
    * (syntax-only DiffVerifier → runtime probe; capped at 1).

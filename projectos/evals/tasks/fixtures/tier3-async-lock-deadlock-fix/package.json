@@ -1,0 +1,5 @@
+{
+  "name": "tier3-async-lock-deadlock-fix",
+  "private": true,
+  "type": "module"
+}

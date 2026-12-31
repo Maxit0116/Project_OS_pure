@@ -52,6 +52,7 @@
     "evals:materialize-real-repo-replay": "npx --yes tsx@4.19.2 evals/suites/real-repo-replay/materialize.ts",
     "eval:runtime-fullstack": "npx --yes tsx@4.19.2 evals/cli.ts --suite runtime-fullstack --out ./eval-output-runtime-fullstack",
     "eval:hard-engineering": "npx --yes tsx@4.19.2 evals/cli.ts --suite hard-engineering --out ./eval-output-hard-engineering",
+    "eval:tier3-engineering": "npx --yes tsx@4.19.2 evals/cli.ts --suite tier3-engineering --out ./eval-output-tier3-engineering",
     "eval:stress": "npx --yes tsx@4.19.2 evals/cli.ts --suite stress --out ./eval-output-stress",
     "eval:all": "npx --yes tsx@4.19.2 evals/cli.ts --suite all --out ./eval-output-all",
     "eval:deepseek": "npx --yes tsx@4.19.2 evals/cli.ts --runner deepseek --suite core --concurrency 2 --out ./eval-output-deepseek",

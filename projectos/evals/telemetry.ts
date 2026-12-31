@@ -109,6 +109,7 @@ export function telemetryFromToolLoopResult(
     : 0;
   const zeroDiffNudgesTriggered = result.zeroDiffNudgesTriggered ?? 0;
   const deadEndBreakerTriggers = result.deadEndBreakerTriggers ?? 0;
+  const deadEndRollbacks = result.deadEndRollbacks ?? 0;
   const behavioralNudges = result.behavioralNudges ?? 0;
   const specVerifier = result.specVerifier;
   const hasExplore =
@@ -122,6 +123,8 @@ export function telemetryFromToolLoopResult(
     );
   const hasV21Breaker =
     result.deadEndBreakerTriggers !== undefined || deadEndBreakerTriggers > 0;
+  const hasV24Rollback =
+    result.deadEndRollbacks !== undefined || deadEndRollbacks > 0;
   const hasBehavioralNudges =
     result.behavioralNudges !== undefined || behavioralNudges > 0;
   const hasSpecVerifier =
@@ -149,6 +152,7 @@ export function telemetryFromToolLoopResult(
       : {}),
     ...(hasZeroDiff ? { zeroDiffNudgesTriggered } : {}),
     ...(hasV21Breaker ? { deadEndBreakerTriggers } : {}),
+    ...(hasV24Rollback ? { deadEndRollbacks } : {}),
     ...(hasBehavioralNudges ? { behavioralNudges } : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
   };
@@ -170,6 +174,8 @@ export function mergeRunTelemetry(
     (a.zeroDiffNudgesTriggered ?? 0) + (b.zeroDiffNudgesTriggered ?? 0);
   const deadEndBreakerTriggers =
     (a.deadEndBreakerTriggers ?? 0) + (b.deadEndBreakerTriggers ?? 0);
+  const deadEndRollbacks =
+    (a.deadEndRollbacks ?? 0) + (b.deadEndRollbacks ?? 0);
   const behavioralNudges =
     (a.behavioralNudges ?? 0) + (b.behavioralNudges ?? 0);
   const specVerifier =
@@ -249,6 +255,9 @@ export function mergeRunTelemetry(
     ...(a.deadEndBreakerTriggers !== undefined ||
     b.deadEndBreakerTriggers !== undefined
       ? { deadEndBreakerTriggers }
+      : {}),
+    ...(a.deadEndRollbacks !== undefined || b.deadEndRollbacks !== undefined
+      ? { deadEndRollbacks }
       : {}),
     ...(a.behavioralNudges !== undefined || b.behavioralNudges !== undefined
       ? { behavioralNudges }
