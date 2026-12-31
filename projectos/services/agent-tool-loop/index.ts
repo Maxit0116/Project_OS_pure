@@ -11,6 +11,27 @@ export {
   runAgentToolLoop,
 } from "./loop-engine.js";
 export {
+  createX2AdoptionCounters,
+  resolveRepoBootstrapHook,
+  buildRepoBootstrapInjection,
+  appendRepoBootstrapToSystemPrompt,
+  resolveX2PromptCacheBudget,
+  recordX2PrefixHash,
+  resolveX2TimeMachineSteering,
+  mapSurgicalTierToPatch,
+  matchModeFromSurgicalTiers,
+  recordSurgicalTier,
+  X2_BASH_COMPRESS_THRESHOLD_CHARS,
+} from "./x2-adoption.js";
+export type {
+  X2AdoptionCounters,
+  X2AdoptionMetrics,
+  X2PromptCacheBudgetRuntime,
+  X2TimeMachineSteeringRuntime,
+  RepoBootstrapHookConfig,
+  RepoBootstrapInjection,
+} from "./x2-adoption.js";
+export {
   AgentToolRegistry,
   mergeToolDefinitions,
 } from "./tool-registry.js";
@@ -142,6 +163,7 @@ export {
   editFileTool,
   resolveEditFilePatchHunks,
   resolveEditFileHunks,
+  applyEditHunksWithSurgicalFallback,
   writeFileTool,
   codeIntelTool,
   applyMultiFilePatchTool,

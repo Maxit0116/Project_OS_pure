@@ -19,6 +19,10 @@ import {
   snapshotWorkspaceGit,
   type BashMutationReport,
 } from "../../harness/bash-test-watchdog.js";
+import {
+  compressToolOutput,
+  DEFAULT_COMPRESS_MAX_CHARS,
+} from "../../harness/output-compressor.js";
 import { runHarnessShell } from "../../harness/run-shell.js";
 import {
   analyzeCommandTimeout,
@@ -32,6 +36,7 @@ import {
 } from "../../harness/ts-language-service.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { resolveHostProjectOsBinDir } from "../sandbox/os-sandbox-wrapper.js";
+import { X2_BASH_COMPRESS_THRESHOLD_CHARS } from "../x2-adoption.js";
 import { listChangedFilesFromGit } from "./select-impacted-tests.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
 
@@ -116,6 +121,47 @@ function shellArgv(command: string): { command: string; args: string[] } {
  * V19: when bash mutates `.ts`/`.tsx` (heredoc / sed / cp), optionally attach a
  * compact top-of-output `[TS Diagnostics]` summary for newly dirty TS files.
  */
+/**
+ * X2-A: fold verbose test/typecheck/build logs via output-compressor while
+ * leaving short outputs untouched. Runs AFTER V30 hang/mutation enrichment
+ * so watchdog telemetry stays intact.
+ */
+function maybeCompressBashOutput(input: {
+  output: string;
+  workspaceRoot: string;
+  isTestOrBuild: boolean;
+  x2Adoption?: AgentToolExecutionContext["x2Adoption"];
+}): {
+  output: string;
+  compressed?: boolean;
+  compression?: ReturnType<typeof compressToolOutput>;
+} {
+  const raw = input.output;
+  if (raw.length <= X2_BASH_COMPRESS_THRESHOLD_CHARS) {
+    return { output: raw };
+  }
+  // Only fold when the command looks like a test/typecheck/build OR the
+  // payload is already very large (cat dumps still benefit from structure).
+  if (!input.isTestOrBuild && raw.length < X2_BASH_COMPRESS_THRESHOLD_CHARS * 2) {
+    return { output: raw };
+  }
+  const compression = compressToolOutput(raw, {
+    maxChars: DEFAULT_COMPRESS_MAX_CHARS,
+    workspaceRoot: input.workspaceRoot,
+  });
+  if (compression.compressedChars >= raw.length) {
+    return { output: raw };
+  }
+  if (input.x2Adoption) {
+    input.x2Adoption.outputCompressions += 1;
+  }
+  return {
+    output: compression.text,
+    compressed: true,
+    compression,
+  };
+}
+
 function prependBashTsDiagnostics(
   workspaceRoot: string,
   content: string,
@@ -234,6 +280,7 @@ export const bashTool: AgentToolDefinition = {
         mutation = undefined;
       }
 
+      // V30 hang/mutation enrichment first — then X2-A structured compression.
       const enriched = enrichBashToolOutcome({
         workspaceRoot: ctx.workspaceRoot,
         command,
@@ -252,12 +299,27 @@ export const bashTool: AgentToolDefinition = {
       const hangDiagnostic =
         enriched.hangDiagnostic ?? input.hangDiagnostic;
 
+      const compressed = maybeCompressBashOutput({
+        output: enriched.output,
+        workspaceRoot: ctx.workspaceRoot,
+        isTestOrBuild: hangLimits.isTestOrBuild,
+        ...(ctx.x2Adoption ? { x2Adoption: ctx.x2Adoption } : {}),
+      });
+
       const payload: Record<string, unknown> = {
         ...input.payloadBase,
-        output: enriched.output,
+        output: compressed.output,
         bashEditDetected: enriched.bashEditDetected,
         mutatedFiles: enriched.mutatedFiles,
       };
+      if (compressed.compressed) {
+        payload.outputCompressed = true;
+        payload.outputOriginalChars = compressed.compression?.originalChars;
+        payload.outputCompressedChars = compressed.compression?.compressedChars;
+        if (compressed.compression?.runner) {
+          payload.outputRunner = compressed.compression.runner;
+        }
+      }
       if (enriched.testHangDetected) {
         payload.testHangDetected = true;
         payload.hangReason = enriched.hangReason;

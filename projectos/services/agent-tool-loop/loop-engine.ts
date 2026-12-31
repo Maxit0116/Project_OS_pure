@@ -85,6 +85,18 @@ import {
   type ExploreSubagentUsage,
 } from "../harness/explore-subagent.js";
 import { resolveCompletionAndCheckpointGuard } from "../harness/completion-and-checkpoint-guard.js";
+import {
+  appendRepoBootstrapToSystemPrompt,
+  buildRepoBootstrapInjection,
+  createX2AdoptionCounters,
+  recordX2PrefixHash,
+  resolveRepoBootstrapHook,
+  resolveX2PromptCacheBudget,
+  resolveX2TimeMachineSteering,
+  type X2AdoptionCounters,
+  type X2PromptCacheBudgetRuntime,
+  type X2TimeMachineSteeringRuntime,
+} from "./x2-adoption.js";
 import type {
   AgentFileDiffRecord,
   AgentLoopMessage,
@@ -512,6 +524,25 @@ export class AgentToolLoopEngine {
     const runBudgetGuard = tieringRuntime?.runBudget
       ? new RunBudgetGuard(tieringRuntime.runBudget)
       : null;
+    /** X2-A: adoption counters shared with edit_file / bash via execCtx. */
+    const x2Adoption: X2AdoptionCounters = createX2AdoptionCounters();
+    const x2CacheBudget: X2PromptCacheBudgetRuntime | null =
+      resolveX2PromptCacheBudget({
+        promptCacheEnabled: Boolean(tieringRuntime?.promptCacheEnabled),
+        ...(options.x2TaskBudget !== undefined
+          ? { taskBudget: options.x2TaskBudget }
+          : {}),
+      });
+    const x2TimeMachine: X2TimeMachineSteeringRuntime =
+      resolveX2TimeMachineSteering({
+        workspaceRoot: options.workspaceRoot,
+        ...(options.turnCheckpoints !== undefined
+          ? { turnCheckpoints: options.turnCheckpoints }
+          : {}),
+        ...(options.liveSteering !== undefined
+          ? { liveSteering: options.liveSteering }
+          : {}),
+      });
     let preferLowerCost = false;
     let forceCompactOnce = false;
     let previousToolNames: string[] = [];
@@ -605,6 +636,8 @@ export class AgentToolLoopEngine {
         : {}),
     });
     let pendingCompletionGuardHint: string | null = null;
+    /** X2-A: drained live-steering directives for the next model turn. */
+    let pendingSteeringHint: string | null = null;
     /** V28 Track B: clean-context diagnosis after dead-end rollback. */
     const rollbackDiagnosis = resolveCleanContextRollbackDiagnosis(
       options,
@@ -737,6 +770,7 @@ export class AgentToolLoopEngine {
       options.extraReadOnlyBinDirs.length > 0
         ? { extraReadOnlyBinDirs: options.extraReadOnlyBinDirs }
         : {}),
+      x2Adoption,
     };
 
     if (
@@ -763,8 +797,9 @@ export class AgentToolLoopEngine {
       };
     }
 
-    // V17: build the system prefix once. Explore hint + repo-map must both
-    // fold into the same frozen string — never mutate mid-run (KV-cache).
+    // V17 / X2-A: build the system prefix once. Explore hint + repo-map +
+    // repo-bootstrap must all fold into the same frozen string — never mutate
+    // mid-run (KV-cache / prompt-cache prefix stability).
     let effectiveSystemPrompt = exploreEnabled
       ? appendExplorePromptHint(systemPrompt)
       : systemPrompt;
@@ -794,6 +829,29 @@ export class AgentToolLoopEngine {
         directoryCount: repoMap.directoryCount,
         timestamp: nowIso(),
       });
+    }
+
+    // X2-A Turn-1: discover AGENTS.md / package scripts / Makefile / CI
+    // commands (≤600 tokens) and fold into the same frozen prefix.
+    const repoBootstrapHook = resolveRepoBootstrapHook(
+      options.repoBootstrap,
+      includeBuiltins,
+    );
+    if (!continuingSession && repoBootstrapHook.enabled) {
+      try {
+        const injection = buildRepoBootstrapInjection(
+          options.workspaceRoot,
+          repoBootstrapHook.maxTokens,
+        );
+        effectiveSystemPrompt = appendRepoBootstrapToSystemPrompt(
+          effectiveSystemPrompt,
+          injection.block,
+        );
+        x2Adoption.repoBootstrapInjected = true;
+        x2Adoption.repoBootstrapTokens = injection.estimatedTokens;
+      } catch {
+        // Bootstrap is best-effort; never block the loop on discovery errors.
+      }
     }
 
     const compactionHook = hooks.compaction.enabled
@@ -1103,6 +1161,12 @@ export class AgentToolLoopEngine {
           pendingCompletionGuardHint = null;
         }
 
+        // X2-A: mid-run steering drained after prior tool calls (trailing only).
+        if (pendingSteeringHint) {
+          messages.push({ role: "user", content: pendingSteeringHint });
+          pendingSteeringHint = null;
+        }
+
         // V30 Track A: time-to-first-edit / post-rollback zero-edit nudges.
         if (completionGuard) {
           completionGuard.observeTurnAfterRollback();
@@ -1306,6 +1370,51 @@ export class AgentToolLoopEngine {
           });
         }
 
+        // X2-A: PromptCacheMonitor records the frozen system prefix each turn
+        // (byte-stable alongside V17 PromptCacheTelemetryTracker).
+        recordX2PrefixHash(x2CacheBudget, x2Adoption, {
+          turn,
+          prefixText: effectiveSystemPrompt,
+        });
+
+        // X2-A TaskBudgetController: soft → compact/downgrade; hard → pause.
+        if (x2CacheBudget?.budget) {
+          const budgetDirective = x2CacheBudget.budget.record({
+            inputTokens: modelResponse.usage?.inputTokens ?? 0,
+            outputTokens: modelResponse.usage?.outputTokens ?? 0,
+            ...(modelResponse.usage?.cacheReadInputTokens !== undefined
+              ? {
+                  cachedInputTokens: modelResponse.usage.cacheReadInputTokens,
+                }
+              : {}),
+          });
+          if (budgetDirective.action === "compact_and_downgrade") {
+            x2Adoption.budgetCompactSignals += 1;
+            preferLowerCost = true;
+            if (compactionHook) forceCompactOnce = true;
+            trajectory.emit({
+              kind: "budget",
+              reason: "soft_token_warning",
+              detail: `x2_task_budget: ${budgetDirective.reason}`,
+              timestamp: nowIso(),
+              tokensUsed: budgetDirective.totals.totalTokens,
+              costUsd: budgetDirective.totals.estimatedCostUsd,
+            });
+          } else if (budgetDirective.action === "pause_for_approval") {
+            x2Adoption.budgetPauseSignals += 1;
+            status = "budget_exhausted";
+            stopReason = "token_budget";
+            trajectory.emit({
+              kind: "budget",
+              reason: "token_budget",
+              detail: `x2_task_budget: ${budgetDirective.reason}`,
+              timestamp: nowIso(),
+              tokensUsed: budgetDirective.totals.totalTokens,
+              costUsd: budgetDirective.totals.estimatedCostUsd,
+            });
+          }
+        }
+
         if (runBudgetGuard) {
           const verdict = runBudgetGuard.record({
             phase: turnPhase,
@@ -1359,7 +1468,9 @@ export class AgentToolLoopEngine {
           }
         }
 
-        const hardStopped = status === "budget_exhausted" && Boolean(runBudgetGuard);
+        const hardStopped =
+          status === "budget_exhausted" &&
+          (Boolean(runBudgetGuard) || Boolean(x2CacheBudget?.budget));
         const toolCalls = hardStopped ? [] : (modelResponse.toolCalls ?? []);
         messages.push({
           role: "assistant",
@@ -1406,6 +1517,23 @@ export class AgentToolLoopEngine {
           }
 
           if (toExecute.length > 0) {
+            // X2-A opt-in: lightweight turn checkpoint before mutating tools.
+            // Does not replace V30 CompletionAndCheckpointGuard.
+            const hasMutating = toExecute.some(
+              (call) => !registry.isReadOnly(call.name),
+            );
+            if (hasMutating && x2TimeMachine.checkpoints) {
+              try {
+                x2TimeMachine.checkpoints.createCheckpoint({
+                  turn,
+                  label: `pre-tools-turn-${turn}`,
+                });
+                x2Adoption.turnCheckpoints += 1;
+              } catch {
+                // Non-fatal: time-machine is best-effort.
+              }
+            }
+
             const executed = await this.executeToolCalls(
               toExecute,
               registry,
@@ -1869,6 +1997,16 @@ export class AgentToolLoopEngine {
               }
             }
           }
+
+          // X2-A: drain live steering after tool calls (urgent first) into a
+          // trailing user message for the next turn — never mutates the prefix.
+          if (x2TimeMachine.steering && x2TimeMachine.steering.size() > 0) {
+            const drained = x2TimeMachine.steering.drainForNextStep();
+            if (drained.directives.length > 0) {
+              x2Adoption.steeringInjections += drained.directives.length;
+              pendingSteeringHint = drained.directives.join("\n");
+            }
+          }
         }
 
         previousToolNames = toolCalls.map((call) => call.name);
@@ -1915,7 +2053,10 @@ export class AgentToolLoopEngine {
           },
         });
 
-        if (status === "budget_exhausted" && runBudgetGuard) {
+        if (
+          status === "budget_exhausted" &&
+          (runBudgetGuard || x2CacheBudget?.budget)
+        ) {
           // Hard-stop after recording the turn that crossed the budget.
           break;
         }
@@ -2893,6 +3034,17 @@ export class AgentToolLoopEngine {
               preFinishGateTriggers: t.preFinishGateTriggers,
             };
           })()
+        : {}),
+      // X2-A adoption metrics (always present when builtins run so callers can
+      // assert surgicalFuzzyEdits / syntaxCheckRejections / etc.).
+      ...(includeBuiltins ||
+      x2Adoption.repoBootstrapInjected ||
+      x2Adoption.outputCompressions > 0 ||
+      x2Adoption.surgicalFuzzyEdits > 0 ||
+      x2Adoption.syntaxCheckRejections > 0 ||
+      x2Adoption.steeringInjections > 0 ||
+      x2Adoption.turnCheckpoints > 0
+        ? { x2Adoption: { ...x2Adoption } }
         : {}),
     });
   }
