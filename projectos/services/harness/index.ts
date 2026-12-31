@@ -355,15 +355,22 @@ export {
   isTsEditPath,
   formatTsDiagnosticLines,
   formatTsDiagnosticsBlock,
+  formatImportCycleBlock,
   appendTsDiagnosticsBlock,
   prependTsDiagnosticsBlock,
+  prependPostEditImpactBlocks,
   collectInlineTsDiagnostics,
+  collectPostEditTsImpact,
   TS_DIAGNOSTICS_BLOCK_HEADER,
+  IMPORT_CYCLE_BLOCK_HEADER,
 } from "./ts-language-service.js";
 export type {
   TsDiagEntry,
   TsSymbolHit,
   TsLanguageServiceOptions,
+  TsPostEditCrossFileImpact,
+  TsPostEditCrossFileImpactOptions,
+  TsImportCycle,
 } from "./ts-language-service.js";
 export {
   analyzeCommandTimeout,

@@ -1,5 +1,6 @@
 /**
- * Path C V18 / V27 Track A — Lazy in-process TypeScript Language Service.
+ * Path C V18 / V27 Track A / V28 Track A — Lazy in-process TypeScript
+ * Language Service.
  *
  * Initialized only on first `.ts`/`.tsx` edit or `code_intel` call per workspace
  * root (zero startup cost when unused). Discovers the nearest `tsconfig.json`,
@@ -9,6 +10,10 @@
  *
  * V27 adds true lazy cross-file queries: `goToDefinition`, `findReferences`,
  * `hoverSignature`, and `workspaceSymbols`.
+ *
+ * V28 Track A: `getPostEditCrossFileImpact` — bounded broken-caller diagnostics
+ * on direct/barrel importers + DFS runtime import-cycle detection (ignores
+ * `import type` / `export type`), surfaced automatically from `edit_file`.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -21,8 +26,16 @@ const MAX_DIAGNOSTICS = 10;
 const MAX_REFERENCES = 40;
 const MAX_WORKSPACE_SYMBOLS = 40;
 const SNIPPET_MAX_CHARS = 160;
+/** V28: max cross-file broken-caller diagnostic lines inlined into edit_file. */
+const MAX_CROSS_FILE_BROKEN_CALLERS = 5;
+/** V28: max importer files to re-check after an edit. */
+const DEFAULT_MAX_BROKEN_FILES = 8;
+/** V28: bound import-graph walk for cycle detection / importer scan. */
+const MAX_IMPORT_GRAPH_NODES = 64;
+const MAX_IMPORTER_SCAN_FILES = 200;
 
 export const TS_DIAGNOSTICS_BLOCK_HEADER = "[TS Diagnostics]";
+export const IMPORT_CYCLE_BLOCK_HEADER = "[Import Cycle]";
 
 export interface TsDiagEntry {
   /** Compact `file:line:col TSxxxx: message` line. */
@@ -82,6 +95,28 @@ export interface TsFindReferencesOptions {
 
 export interface TsWorkspaceSymbolsOptions {
   maxResults?: number;
+}
+
+/** V28: options for post-edit cross-file impact analysis. */
+export interface TsPostEditCrossFileImpactOptions {
+  /** Max importer files to re-check (default 8). */
+  maxBrokenFiles?: number;
+  /** Max diagnostic lines for the edited file itself (default 10). */
+  maxDiagnostics?: number;
+}
+
+/** V28: one detected runtime import cycle. */
+export interface TsImportCycle {
+  /** Workspace-relative paths, including the closing return to the start. */
+  path: string[];
+  /** Compact line: `[Import Cycle] a.ts -> b.ts -> a.ts`. */
+  text: string;
+}
+
+/** V28: combined post-edit impact (local + broken callers + cycles). */
+export interface TsPostEditCrossFileImpact {
+  diagnostics: TsDiagEntry[];
+  importCycles: TsImportCycle[];
 }
 
 export interface TsLanguageServiceOptions {
@@ -302,10 +337,45 @@ export function prependTsDiagnosticsBlock(
   content: string,
   entries: readonly TsDiagEntry[],
 ): string {
-  const block = formatTsDiagnosticsBlock(entries);
+  const block = formatTsDiagnosticsBlock(entries, Math.max(MAX_DIAGNOSTICS, entries.length));
   if (!block) return content;
   const body = content.replace(/^\uFEFF?/, "").replace(/^\n+/, "");
   return `${block}\n\n${body}`;
+}
+
+/** Format `[Import Cycle] a -> b -> a` lines (undefined when empty). */
+export function formatImportCycleBlock(
+  cycles: readonly TsImportCycle[],
+): string | undefined {
+  if (cycles.length === 0) return undefined;
+  return cycles.map((cycle) => cycle.text).join("\n");
+}
+
+/**
+ * V28: Prepend `[TS Diagnostics]` and/or `[Import Cycle]` at line 1 of tool
+ * content (before any unified-diff preview).
+ */
+export function prependPostEditImpactBlocks(
+  content: string,
+  impact: {
+    diagnostics?: readonly TsDiagEntry[];
+    importCycles?: readonly TsImportCycle[];
+  },
+): string {
+  const blocks: string[] = [];
+  const diagBlock = formatTsDiagnosticsBlock(
+    impact.diagnostics ?? [],
+    Math.max(
+      MAX_DIAGNOSTICS + MAX_CROSS_FILE_BROKEN_CALLERS,
+      (impact.diagnostics ?? []).length,
+    ),
+  );
+  if (diagBlock) blocks.push(diagBlock);
+  const cycleBlock = formatImportCycleBlock(impact.importCycles ?? []);
+  if (cycleBlock) blocks.push(cycleBlock);
+  if (blocks.length === 0) return content;
+  const body = content.replace(/^\uFEFF?/, "").replace(/^\n+/, "");
+  return `${blocks.join("\n\n")}\n\n${body}`;
 }
 
 const serviceCache = new Map<string, TsLanguageService>();
@@ -631,7 +701,10 @@ export class TsLanguageService {
    * Fast single-file syntactic + semantic diagnostics (max 10 compact lines).
    * Prefer this after edits — milliseconds, no `tsc` spawn.
    */
-  getFileDiagnostics(filePath: string): TsDiagEntry[] {
+  getFileDiagnostics(
+    filePath: string,
+    options?: { max?: number },
+  ): TsDiagEntry[] {
     if (!this.available || this._disposed) return [];
     if (!isTsEditPath(filePath) && !isTypeScriptLike(filePath)) return [];
     const service = this.ensureService();
@@ -642,6 +715,7 @@ export class TsLanguageService {
     const rel = this.toRelative(absolute);
     if (shouldExcludePath(rel)) return [];
 
+    const max = Math.max(1, Math.floor(options?.max ?? MAX_DIAGNOSTICS));
     const syntactic = service.getSyntacticDiagnostics(absolute);
     const semantic = service.getSemanticDiagnostics(absolute);
     const mapped = [
@@ -653,7 +727,74 @@ export class TsLanguageService {
       if (a.line !== b.line) return a.line - b.line;
       return a.column - b.column;
     });
-    return mapped.slice(0, MAX_DIAGNOSTICS);
+    return mapped.slice(0, max);
+  }
+
+  /**
+   * V28: After editing `editedFilePath`, collect:
+   *  1. Local diagnostics on the edited file
+   *  2. Broken-caller diagnostics on direct / barrel importers (bounded)
+   *  3. Runtime import cycles reachable from the edited file (ignores
+   *     `import type` / `export type` edges)
+   *
+   * Kept fast (<250ms typical) via importer / graph node caps — never spawns
+   * `tsc`.
+   */
+  getPostEditCrossFileImpact(
+    editedFilePath: string,
+    options?: TsPostEditCrossFileImpactOptions,
+  ): TsPostEditCrossFileImpact {
+    if (!this.available || this._disposed) {
+      return { diagnostics: [], importCycles: [] };
+    }
+    if (!isTsEditPath(editedFilePath) && !isTypeScriptLike(editedFilePath)) {
+      return { diagnostics: [], importCycles: [] };
+    }
+
+    const maxBrokenFiles = Math.max(
+      1,
+      Math.floor(options?.maxBrokenFiles ?? DEFAULT_MAX_BROKEN_FILES),
+    );
+    const maxDiagnostics = Math.max(
+      1,
+      Math.floor(options?.maxDiagnostics ?? MAX_DIAGNOSTICS),
+    );
+
+    const absolute = this.resolveAbsolute(editedFilePath);
+    this.openFile(editedFilePath);
+
+    const local = this.getFileDiagnostics(editedFilePath, {
+      max: maxDiagnostics,
+    });
+
+    const importers = this.findDirectAndBarrelImporters(absolute).slice(
+      0,
+      maxBrokenFiles,
+    );
+    const crossFile: TsDiagEntry[] = [];
+    const seenDiag = new Set(local.map((d) => d.text));
+    for (const importerAbs of importers) {
+      if (crossFile.length >= MAX_CROSS_FILE_BROKEN_CALLERS) break;
+      const rel = this.toRelative(importerAbs);
+      if (shouldExcludePath(rel)) continue;
+      this.openFile(rel);
+      const diags = this.getFileDiagnostics(rel, {
+        max: MAX_CROSS_FILE_BROKEN_CALLERS,
+      });
+      for (const diag of diags) {
+        if (diag.severity !== "error") continue;
+        if (seenDiag.has(diag.text)) continue;
+        seenDiag.add(diag.text);
+        crossFile.push(diag);
+        if (crossFile.length >= MAX_CROSS_FILE_BROKEN_CALLERS) break;
+      }
+    }
+
+    const cycle = this.detectImportCycleFrom(absolute);
+    return {
+      diagnostics: [...local, ...crossFile],
+      importCycles: cycle ? [cycle] : [],
+    };
   }
 
   /**
@@ -1066,6 +1207,179 @@ export class TsLanguageService {
     this.snapshots.clear();
   }
 
+  /**
+   * Files that import or re-export `editedAbsolute` (direct), plus one hop of
+   * files that import barrels which re-export it. Bounded scan.
+   */
+  private findDirectAndBarrelImporters(editedAbsolute: string): string[] {
+    const service = this.ensureService();
+    const program = service?.getProgram();
+    if (!program) return [];
+
+    const editedNorm = resolve(editedAbsolute);
+    const direct = new Set<string>();
+    const barrels = new Set<string>();
+    let scanned = 0;
+
+    for (const sourceFile of program.getSourceFiles()) {
+      if (sourceFile.isDeclarationFile) continue;
+      const abs = resolve(sourceFile.fileName);
+      if (abs === editedNorm) continue;
+      const rel = this.safeRelative(abs);
+      if (!rel || shouldExcludePath(rel) || !isTypeScriptLike(abs)) continue;
+      if (++scanned > MAX_IMPORTER_SCAN_FILES) break;
+
+      const edges = collectModuleEdges(sourceFile);
+      for (const edge of edges) {
+        const target = this.resolveRelativeModule(abs, edge.specifier);
+        if (!target || resolve(target) !== editedNorm) continue;
+        direct.add(abs);
+        if (edge.kind === "export" && !edge.isTypeOnly) {
+          barrels.add(abs);
+        }
+        break;
+      }
+    }
+
+    // One hop through barrels: callers of a barrel that re-exports the edit.
+    if (barrels.size > 0) {
+      scanned = 0;
+      for (const sourceFile of program.getSourceFiles()) {
+        if (sourceFile.isDeclarationFile) continue;
+        const abs = resolve(sourceFile.fileName);
+        if (abs === editedNorm || direct.has(abs)) continue;
+        const rel = this.safeRelative(abs);
+        if (!rel || shouldExcludePath(rel) || !isTypeScriptLike(abs)) continue;
+        if (++scanned > MAX_IMPORTER_SCAN_FILES) break;
+
+        const edges = collectModuleEdges(sourceFile);
+        for (const edge of edges) {
+          const target = this.resolveRelativeModule(abs, edge.specifier);
+          if (!target) continue;
+          if (barrels.has(resolve(target))) {
+            direct.add(abs);
+            break;
+          }
+        }
+      }
+    }
+
+    return [...direct];
+  }
+
+  /**
+   * DFS cycle detector from `startAbsolute` following runtime (value) relative
+   * imports / re-exports only. Ignores `import type` and `export type`.
+   */
+  private detectImportCycleFrom(
+    startAbsolute: string,
+  ): TsImportCycle | undefined {
+    const start = resolve(startAbsolute);
+    const stack: string[] = [];
+    const visiting = new Set<string>();
+    const done = new Set<string>();
+    let nodes = 0;
+    let cycleAbs: string[] | undefined;
+
+    const dfs = (file: string): boolean => {
+      if (cycleAbs) return true;
+      if (done.has(file)) return false;
+      if (visiting.has(file)) {
+        const idx = stack.indexOf(file);
+        if (idx >= 0) {
+          cycleAbs = [...stack.slice(idx), file];
+          return true;
+        }
+        return false;
+      }
+      if (++nodes > MAX_IMPORT_GRAPH_NODES) return false;
+
+      visiting.add(file);
+      stack.push(file);
+      for (const next of this.valueImportTargets(file)) {
+        if (dfs(next)) return true;
+      }
+      stack.pop();
+      visiting.delete(file);
+      done.add(file);
+      return false;
+    };
+
+    dfs(start);
+    if (!cycleAbs || cycleAbs.length < 2) return undefined;
+    const path = cycleAbs.map((abs) => this.toRelative(abs));
+    return {
+      path,
+      text: `${IMPORT_CYCLE_BLOCK_HEADER} ${path.join(" -> ")}`,
+    };
+  }
+
+  /** Runtime value-import / re-export targets of `absolute` (relative only). */
+  private valueImportTargets(absolute: string): string[] {
+    const service = this.ensureService();
+    const program = service?.getProgram();
+    let sourceFile = program?.getSourceFile(absolute);
+    if (!sourceFile) {
+      // Ensure the file is opened so the program can see it.
+      const rel = this.safeRelative(absolute);
+      if (rel) this.openFile(rel);
+      sourceFile = this.ensureService()?.getProgram()?.getSourceFile(absolute);
+    }
+    if (!sourceFile && existsSync(absolute)) {
+      try {
+        sourceFile = ts.createSourceFile(
+          absolute,
+          this.readSnapshotOrDisk(absolute),
+          DEFAULT_SCRIPT_TARGET,
+          true,
+          scriptKindForPath(absolute),
+        );
+      } catch {
+        return [];
+      }
+    }
+    if (!sourceFile) return [];
+
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const edge of collectModuleEdges(sourceFile)) {
+      if (edge.isTypeOnly) continue;
+      const target = this.resolveRelativeModule(absolute, edge.specifier);
+      if (!target) continue;
+      const norm = resolve(target);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      out.push(norm);
+    }
+    return out;
+  }
+
+  /**
+   * Resolve a relative module specifier to an on-disk / in-program `.ts`/
+   * `.tsx`/`.js`/`.mjs` file, including `index.ts` barrels. Non-relative
+   * specifiers return undefined.
+   */
+  private resolveRelativeModule(
+    fromAbsolute: string,
+    specifier: string,
+  ): string | undefined {
+    if (!specifier.startsWith(".")) return undefined;
+    const candidates = relativeModuleCandidates(fromAbsolute, specifier);
+    const program = this.ensureService()?.getProgram();
+    const programFiles = new Set(
+      (program?.getSourceFiles() ?? []).map((sf) => resolve(sf.fileName)),
+    );
+
+    for (const candidate of candidates) {
+      const norm = resolve(candidate);
+      if (this.snapshots.has(norm) || programFiles.has(norm) || existsSync(norm)) {
+        const rel = this.safeRelative(norm);
+        if (rel && !shouldExcludePath(rel)) return norm;
+      }
+    }
+    return undefined;
+  }
+
   private definitionBySymbol(symbolName: string): TsSymbolHit | null {
     const service = this.ensureService();
     if (!service) return null;
@@ -1188,22 +1502,134 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
+interface ModuleEdge {
+  specifier: string;
+  isTypeOnly: boolean;
+  kind: "import" | "export";
+}
+
+/** Top-level import / export-from edges (relative + package; caller filters). */
+function collectModuleEdges(sourceFile: ts.SourceFile): ModuleEdge[] {
+  const edges: ModuleEdge[] = [];
+  for (const stmt of sourceFile.statements) {
+    if (
+      ts.isImportDeclaration(stmt) &&
+      stmt.moduleSpecifier &&
+      ts.isStringLiteralLike(stmt.moduleSpecifier)
+    ) {
+      edges.push({
+        specifier: stmt.moduleSpecifier.text,
+        isTypeOnly: stmt.importClause?.isTypeOnly === true,
+        kind: "import",
+      });
+      continue;
+    }
+    if (
+      ts.isExportDeclaration(stmt) &&
+      stmt.moduleSpecifier &&
+      ts.isStringLiteralLike(stmt.moduleSpecifier)
+    ) {
+      edges.push({
+        specifier: stmt.moduleSpecifier.text,
+        isTypeOnly: stmt.isTypeOnly === true,
+        kind: "export",
+      });
+      continue;
+    }
+    if (
+      ts.isImportEqualsDeclaration(stmt) &&
+      ts.isExternalModuleReference(stmt.moduleReference) &&
+      stmt.moduleReference.expression &&
+      ts.isStringLiteralLike(stmt.moduleReference.expression)
+    ) {
+      edges.push({
+        specifier: stmt.moduleReference.expression.text,
+        isTypeOnly: stmt.isTypeOnly === true,
+        kind: "import",
+      });
+    }
+  }
+  return edges;
+}
+
+/**
+ * Candidate absolute paths for a relative module specifier, including
+ * extension rewriting (`.js` → `.ts`) and `index.*` barrels.
+ */
+function relativeModuleCandidates(
+  fromAbsolute: string,
+  specifier: string,
+): string[] {
+  const dir = dirname(fromAbsolute);
+  const raw = resolve(dir, specifier);
+  const stripped = raw.replace(/\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$/iu, "");
+  const bases = raw === stripped ? [raw] : [raw, stripped];
+  const out: string[] = [];
+  const push = (path: string) => {
+    out.push(path);
+  };
+  for (const base of bases) {
+    push(base);
+    for (const ext of [
+      ".ts",
+      ".tsx",
+      ".mts",
+      ".cts",
+      ".js",
+      ".jsx",
+      ".mjs",
+      ".cjs",
+    ]) {
+      push(base + ext);
+    }
+    push(join(base, "index.ts"));
+    push(join(base, "index.tsx"));
+    push(join(base, "index.mts"));
+    push(join(base, "index.js"));
+    push(join(base, "index.mjs"));
+  }
+  return out;
+}
+
+/**
+ * V28: After a successful edit/write on a `.ts`/`.tsx` file, collect local +
+ * cross-file broken-caller diagnostics and any runtime import cycles.
+ */
+export function collectPostEditTsImpact(input: {
+  workspaceRoot: string;
+  filePath: string;
+  maxBrokenFiles?: number;
+  maxDiagnostics?: number;
+}): TsPostEditCrossFileImpact {
+  if (!isTsEditPath(input.filePath)) {
+    return { diagnostics: [], importCycles: [] };
+  }
+  try {
+    const service = getOrCreateTsLanguageService(input.workspaceRoot);
+    if (!service.available) return { diagnostics: [], importCycles: [] };
+    // Prefer disk contents after a successful write.
+    service.invalidateFile(input.filePath);
+    return service.getPostEditCrossFileImpact(input.filePath, {
+      ...(input.maxBrokenFiles !== undefined
+        ? { maxBrokenFiles: input.maxBrokenFiles }
+        : {}),
+      ...(input.maxDiagnostics !== undefined
+        ? { maxDiagnostics: input.maxDiagnostics }
+        : {}),
+    });
+  } catch {
+    return { diagnostics: [], importCycles: [] };
+  }
+}
+
 /**
  * After a successful edit/write on a `.ts`/`.tsx` file, collect inline
- * diagnostics (lazy-init). Returns [] for non-TS paths / unavailable services.
+ * diagnostics (lazy-init). V28: includes up to 5 cross-file broken-caller
+ * errors. Returns [] for non-TS paths / unavailable services.
  */
 export function collectInlineTsDiagnostics(input: {
   workspaceRoot: string;
   filePath: string;
 }): TsDiagEntry[] {
-  if (!isTsEditPath(input.filePath)) return [];
-  try {
-    const service = getOrCreateTsLanguageService(input.workspaceRoot);
-    if (!service.available) return [];
-    // Prefer disk contents after a successful write.
-    service.invalidateFile(input.filePath);
-    return service.getFileDiagnostics(input.filePath);
-  } catch {
-    return [];
-  }
+  return collectPostEditTsImpact(input).diagnostics;
 }
