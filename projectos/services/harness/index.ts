@@ -316,6 +316,24 @@ export type {
   TsDiagnosticInfo,
 } from "./ts-query-cli.js";
 export {
+  TsLanguageService,
+  getOrCreateTsLanguageService,
+  disposeTsLanguageService,
+  disposeAllTsLanguageServices,
+  findNearestTsconfig,
+  isTsEditPath,
+  formatTsDiagnosticLines,
+  formatTsDiagnosticsBlock,
+  appendTsDiagnosticsBlock,
+  collectInlineTsDiagnostics,
+  TS_DIAGNOSTICS_BLOCK_HEADER,
+} from "./ts-language-service.js";
+export type {
+  TsDiagEntry,
+  TsSymbolHit,
+  TsLanguageServiceOptions,
+} from "./ts-language-service.js";
+export {
   analyzeCommandTimeout,
   withNodeTestTimeout,
   withForegroundServerTimeout,

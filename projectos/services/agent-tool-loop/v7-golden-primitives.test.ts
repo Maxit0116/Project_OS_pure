@@ -1,6 +1,6 @@
 /**
- * V7-1: Golden 6-primitive tool profile, durability canonicalization,
- * schema footprint reduction, and multi-turn session continuity.
+ * V7-1 / V18: Golden ≤7-primitive tool profile (incl. code_intel), durability
+ * canonicalization, schema footprint reduction, and multi-turn session continuity.
  */
 import {
   mkdirSync,
@@ -92,9 +92,11 @@ class ScriptedModel implements AgentToolLoopModel {
 }
 
 describe("V7-1 golden tool profile", () => {
-  it("exposes exactly the 6 golden primitives", () => {
+  it("exposes exactly the ≤7 golden primitives (incl. code_intel)", () => {
     const names = createGoldenTools().map((tool) => tool.name);
     expect(names).toEqual([...GOLDEN_TOOL_NAMES]);
+    expect(names).toHaveLength(7);
+    expect(names).toContain("code_intel");
     expect(createToolsForProfile("golden").map((t) => t.name)).toEqual(names);
   });
 
@@ -233,7 +235,7 @@ describe("V7-1 golden tool profile", () => {
       toolsJsonReductionRatio,
       estimatedTokenReductionRatio,
     } = measureToolSchemaReduction();
-    expect(golden.toolCount).toBe(6);
+    expect(golden.toolCount).toBe(7);
     expect(full.toolCount).toBe(17);
     expect(toolsJsonReductionRatio).toBeGreaterThanOrEqual(0.4);
     expect(estimatedTokenReductionRatio).toBeGreaterThanOrEqual(0.4);

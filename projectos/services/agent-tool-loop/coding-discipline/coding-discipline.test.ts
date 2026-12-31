@@ -102,7 +102,7 @@ describe("coding prefix footprint + cache stability", () => {
       Math.floor(LEGACY_CODING_PREFIX_FOOTPRINT.estimatedPrefixTokens * 0.7),
     );
     expect(reduction).toBeGreaterThanOrEqual(0.3);
-    expect(footprint.toolCount).toBe(6);
+    expect(footprint.toolCount).toBe(7);
   });
 
   it("keeps full profile at 17 tools for legacy callers", () => {
@@ -116,7 +116,7 @@ describe("coding prefix footprint + cache stability", () => {
   it("reduces golden tool schema by ≥40% vs full profile", () => {
     const { golden, full, toolsJsonReductionRatio, estimatedTokenReductionRatio } =
       measureToolSchemaReduction();
-    expect(golden.toolCount).toBe(6);
+    expect(golden.toolCount).toBe(7);
     expect(full.toolCount).toBe(17);
     expect(toolsJsonReductionRatio).toBeGreaterThanOrEqual(0.4);
     expect(estimatedTokenReductionRatio).toBeGreaterThanOrEqual(0.4);

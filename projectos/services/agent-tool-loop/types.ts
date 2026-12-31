@@ -581,8 +581,8 @@ export interface AgentToolLoopOptions {
   includeBuiltins?: boolean;
   /**
    * V7-1 tool surface profile.
-   * - `golden` (default): 6 orthogonal primitives (read_file, edit_file,
-   *   write_file, glob, grep, bash).
+   * - `golden` (default): ≤7 orthogonal primitives (read_file, edit_file,
+   *   write_file, glob, grep, bash, code_intel).
    * - `full`: legacy ~17-tool advanced surface (LSP, diagnostics, MCP, …).
    */
   toolProfile?: AgentToolProfile;

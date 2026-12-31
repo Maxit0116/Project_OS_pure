@@ -13,6 +13,7 @@ import {
   applyMultiFilePatchTool,
   bashTool,
   codegraphQueryTool,
+  codeIntelTool,
   editFilePatchTool,
   editFileTool,
   editPatchTool,
@@ -41,7 +42,7 @@ export function createBuiltinTools(): AgentToolDefinition[] {
   return createToolsForProfile("full");
 }
 
-/** The 6 orthogonal golden primitives (+ no advanced packs). */
+/** The ≤7 orthogonal golden primitives (+ no advanced packs). */
 export function createGoldenTools(): AgentToolDefinition[] {
   return [
     readFileTool,
@@ -50,6 +51,7 @@ export function createGoldenTools(): AgentToolDefinition[] {
     globTool,
     grepTool,
     bashTool,
+    codeIntelTool,
   ];
 }
 
