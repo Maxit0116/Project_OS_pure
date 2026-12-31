@@ -1,0 +1,5 @@
+{
+  "name": "tier3-event-sourcing-outbox-idempotency",
+  "private": true,
+  "type": "module"
+}

@@ -14,7 +14,7 @@ const TS_TSC_CMD: EvalCommandSpec = {
   timeoutMs: 45_000,
 };
 
-/** V24/V27 tier-3 hard-engineering suite — eight multi-module TypeScript tasks. */
+/** V24/V27/V29 tier-3 hard-engineering suite — twelve multi-module TypeScript tasks. */
 export const TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] =
   [
     {
@@ -188,5 +188,98 @@ export const TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinitio
         maxTurns: 28,
       },
       timeoutMs: 150_000,
+    },
+    {
+      id: "tier3-event-sourcing-outbox-idempotency",
+      name: "Transactional outbox: atomic commit, idempotent consumer, replay order",
+      category: "bugfix",
+      suites: ["tier3-engineering"],
+      prompt:
+        "The event-sourced transactional outbox can partially commit (domain without outbox) " +
+        "under simulated crash, the consumer re-invokes handlers on at-least-once redelivery " +
+        "instead of deduping by idempotency key, and crash-replay sorts by key rather than seq " +
+        "while restore drops processed receipts. Fix store/outbox/consumer/replay so commits are " +
+        "atomic, consumers are idempotent, and replay stays ordered and consistent after restore. " +
+        "Grading is behavioral only.",
+      grading: {
+        mustTouchPaths: [
+          "src/store.ts",
+          "src/outbox.ts",
+          "src/consumer.ts",
+          "src/replay.ts",
+        ],
+        commands: [TS_TEST_CMD, TS_TSC_CMD],
+        maxTurns: 32,
+      },
+      timeoutMs: 180_000,
+    },
+    {
+      id: "tier3-incremental-dag-cache-invalidation",
+      name: "Incremental DAG: content-hash memo, diamond dirty, stale eviction",
+      category: "bugfix",
+      suites: ["tier3-engineering"],
+      prompt:
+        "The incremental build DAG hashes only local content (ignoring dependency hashes), " +
+        "invalidate() dirties only the changed node so diamond dependents stay stale, and " +
+        "cache.evict is a no-op leaving old artifacts after rebuild. Fix hash/invalidate/cache " +
+        "(and builder wiring) so content-addressed memoization, transitive dirty propagation, " +
+        "and stale-artifact eviction all hold. Grading is behavioral only.",
+      grading: {
+        mustTouchPaths: [
+          "src/hash.ts",
+          "src/invalidate.ts",
+          "src/cache.ts",
+          "src/builder.ts",
+        ],
+        commands: [TS_TEST_CMD, TS_TSC_CMD],
+        maxTurns: 32,
+      },
+      timeoutMs: 180_000,
+    },
+    {
+      id: "tier3-streaming-json-framer-backpressure",
+      name: "Streaming JSON framer: UTF-8 splits, backpressure, incomplete EOF",
+      category: "bugfix",
+      suites: ["tier3-engineering"],
+      prompt:
+        "The chunked NDJSON/length-prefixed stream framer corrupts multi-byte UTF-8 sequences " +
+        "split across chunks, backpressure never pauses at highWater or resumes after drain, " +
+        "and truncated frames at EOF are silently dropped instead of raising incomplete_eof. " +
+        "Fix utf8/framer/backpressure/stream so partial UTF-8 reassembles, pause/resume watermarks " +
+        "hold, and EOF errors are clean. Grading is behavioral only.",
+      grading: {
+        mustTouchPaths: [
+          "src/utf8.ts",
+          "src/framer.ts",
+          "src/backpressure.ts",
+          "src/stream.ts",
+        ],
+        commands: [TS_TEST_CMD, TS_TSC_CMD],
+        maxTurns: 30,
+      },
+      timeoutMs: 180_000,
+    },
+    {
+      id: "tier3-rbac-policy-inheritance-conflict",
+      name: "Hierarchical RBAC: deny precedence, wildcards, cycle-safe roles, audit",
+      category: "bugfix",
+      suites: ["tier3-engineering"],
+      prompt:
+        "The hierarchical RBAC evaluator lets allow win over explicit deny, resource wildcards " +
+        "only exact-match, role inheritance emits duplicates on cycles instead of a visited-set " +
+        "expansion, and audit entries disagree with the decision. Fix match/roles/policy/audit " +
+        "so deny precedes allow, docs:* matches, cycles are unique/safe, and audits mirror " +
+        "decisions. Grading is behavioral only.",
+      grading: {
+        mustTouchPaths: [
+          "src/match.ts",
+          "src/roles.ts",
+          "src/policy.ts",
+          "src/audit.ts",
+        ],
+        commands: [TS_TEST_CMD, TS_TSC_CMD],
+        maxTurns: 30,
+      },
+      timeoutMs: 180_000,
     },
   ];

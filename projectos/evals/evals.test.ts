@@ -226,9 +226,9 @@ describe("eval catalog", () => {
     );
   });
 
-  it("adds V27 tier3-engineering suite (8 tasks)", () => {
-    expect(TIER3_ENGINEERING_EVAL_TASKS).toHaveLength(8);
-    expect(filterCodingTasksBySuite("tier3-engineering")).toHaveLength(8);
+  it("adds V29 tier3-engineering suite (12 tasks)", () => {
+    expect(TIER3_ENGINEERING_EVAL_TASKS).toHaveLength(12);
+    expect(filterCodingTasksBySuite("tier3-engineering")).toHaveLength(12);
     expect(normalizeSuiteId("TIER3-ENGINEERING")).toBe("tier3-engineering");
     for (const task of TIER3_ENGINEERING_EVAL_TASKS) {
       expect(task.suites).toEqual(["tier3-engineering"]);
@@ -243,6 +243,16 @@ describe("eval catalog", () => {
     expect(listEvalTaskIds()).toContain("tier3-idempotent-retry-queue");
     expect(listEvalTaskIds()).toContain("tier3-wal-crash-recovery");
     expect(listEvalTaskIds()).toContain("tier3-sse-proxy-backpressure-resume");
+    expect(listEvalTaskIds()).toContain("tier3-event-sourcing-outbox-idempotency");
+    expect(listEvalTaskIds()).toContain(
+      "tier3-incremental-dag-cache-invalidation",
+    );
+    expect(listEvalTaskIds()).toContain(
+      "tier3-streaming-json-framer-backpressure",
+    );
+    expect(listEvalTaskIds()).toContain(
+      "tier3-rbac-policy-inheritance-conflict",
+    );
   });
 
   it("adds V17 hard-engineering tier-2 suite (6 tasks)", () => {
