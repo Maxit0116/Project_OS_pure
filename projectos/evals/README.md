@@ -9,12 +9,14 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - **16 realworld** multi-file TypeScript commit-replay tasks (V7-4 + V8-4) via `--suite realworld` — V12-1 grades behavioral only (`node --test` + `tsc --noEmit` + `minChangedPaths: 1`).
 - **6 self-repo** Path C multi-file TypeScript tasks (V9-4) via `--suite self-repo`.
 - **6 large-repo** Path C blind-discovery tasks on a ~40-file TypeScript monorepo (V10-1) via `--suite large-repo`.
+- **6 real-repo-replay** Path C full-repo commit-replay tasks (V13-1) via `--suite real-repo-replay` — isolated snapshot of the live `projectos/` tree (hundreds of real TS sources; behavioral vitest + focused `tsc --noEmit`).
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
-- Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `deepseek` (live OpenAI-compatible / DeepSeek).
+- Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `acp` (Path C ACP), `grok-build` (V13-4 Grok Build Cloud Agents), `deepseek` (live OpenAI-compatible / DeepSeek), `deepseek-baseline` (V13-2 raw DeepSeek harness with Path C upgrades off).
 - Deterministic grading via file assertions, touch/scope constraints, local commands, and tool-trajectory checks.
 - **AG-14** trajectory failure-taxonomy classifier + Markdown/JSON regression gate (`--gate`, `--report-md`, `--report-json`).
 - `--compare` scorecards via `compareReports(baseline, candidate)` for Pass@1 / Pass@k delta, regressions, turn/token/cost deltas, and gate checks.
+- **V13-2** `--ab-compare` honest A/B scorecard (McNemar win/loss + Pass@1 / tokens / wall-clock deltas) for `deepseek-baseline` vs Path C `deepseek`.
 - **V5-4** `select_impacted_tests` coding tool (import-graph + convention test selection) for fast edit-fix loops.
 
 Scores are **offline only** — they never become user-task acceptance (same invariant as harness V-3 offline eval).
@@ -46,10 +48,14 @@ npx tsx evals/cli.ts --suite self-repo --runner tool-loop
 npm run eval:large-repo
 npx tsx evals/cli.ts --suite large-repo --runner tool-loop
 
+# V13-1 full-repo commit-replay against a live projectos/ snapshot
+npm run eval:real-repo-replay
+npx tsx evals/cli.ts --suite real-repo-replay --runner tool-loop
+
 # AG-13 stress harness (checkpoint / watchdog / worktree)
 npm run eval:stress
 
-# Everything (core + endurance + realworld + self-repo + large-repo + stress)
+# Everything (core + endurance + realworld + self-repo + large-repo + real-repo-replay + stress)
 npm run eval:all
 
 # Path B (requires `claude` / `codex` on PATH)
@@ -62,6 +68,15 @@ export DEEPSEEK_API_KEY=…   # or --env-file ./path/to/.env.local (not checked 
 npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2 --max-tokens 2048
 npx tsx evals/cli.ts --runner deepseek --max-tokens 4096 --max-run-tokens 200000
 npx tsx evals/cli.ts --runner deepseek --model deepseek-chat --task bugfix-typo-constant
+
+# V13-2 raw DeepSeek baseline (Path C upgrades off) + live A/B vs upgraded deepseek
+# (--ab-compare works with core, realworld, large-repo, real-repo-replay, …)
+npx tsx evals/cli.ts --runner deepseek-baseline --suite core
+npx tsx evals/cli.ts --ab-compare --suite core --ab-out-md /tmp/ab.md --ab-out-json /tmp/ab.json
+npx tsx evals/cli.ts --ab-compare --suite real-repo-replay --ab-baseline /tmp/base.json --ab-candidate /tmp/cand.json
+
+# V13-4 Grok Build Cloud Agents (requires GROK_BUILD_API_KEY or CURSOR_API_KEY; never commit keys)
+npx tsx evals/cli.ts --runner grok-build --suite core
 
 # Compare mock vs Path A and fail CI on regressions
 npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json --out /tmp/eval-cmp
@@ -76,8 +91,9 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 | `realworld` | 16 multi-file TypeScript commit-replay tasks (V7-4 + V8-4; V12-1 behavioral) | no |
 | `self-repo` | 6 Project OS–pattern multi-file TypeScript tasks (V9-4) | no |
 | `large-repo` | 6 blind-discovery tasks on a ~40-file monorepo (V10-1; V11-3 behavioral) | no |
+| `real-repo-replay` | 6 full-repo tasks on a live `projectos/` snapshot (V13-1 behavioral) | no |
 | `stress` | 5 deterministic V3/V4 module stress scenarios | no |
-| `all` | core + endurance + realworld + self-repo + large-repo + stress | no |
+| `all` | core + endurance + realworld + self-repo + large-repo + real-repo-replay + stress | no |
 
 ## Runners
 
@@ -88,7 +104,9 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 | `claude-code` / `path-b-claude-code` | `claude-code` | Path C Claude Code CLI runtime adapter |
 | `codex` / `path-b-codex` | `codex` | Path C Codex CLI runtime adapter |
 | `acp` / `path-c-acp` | `acp` | Path C ACP JSON-RPC runtime adapter |
-| `deepseek` / `openai-compatible` | `deepseek` | Live DeepSeek / OpenAI-compatible chat-completions tool loop |
+| `grok-build` / `path-c-grok-build` | `grok-build` | V13-4 Grok Build Cloud Agents REST adapter |
+| `deepseek` / `openai-compatible` | `deepseek` | Live DeepSeek / OpenAI-compatible chat-completions tool loop (Path C upgrades on) |
+| `deepseek-baseline` | `deepseek-baseline` | V13-2 raw DeepSeek harness — same model/tools/grader, Path C upgrades off |
 
 Live DeepSeek env (never commit keys):
 
@@ -97,6 +115,14 @@ Live DeepSeek env (never commit keys):
 | `DEEPSEEK_API_KEY` | _(required)_ | Bearer token; runner skips tasks if unset |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible base URL |
 | `DEEPSEEK_MODEL` | `deepseek-chat` | Model id (override with `--model`) |
+
+Grok Build env (never commit keys):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `GROK_BUILD_API_KEY` | _(preferred)_ | Bearer token for Cloud Agents API |
+| `CURSOR_API_KEY` | _(fallback)_ | Used only when `GROK_BUILD_API_KEY` is unset |
+| `GROK_BUILD_API_URL` | `https://api.cursor.com` | Cloud Agents API base URL |
 
 ## Plug in an engine
 

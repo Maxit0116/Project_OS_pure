@@ -13,6 +13,7 @@ export type EvalSuiteId =
   | "realworld"
   | "self-repo"
   | "large-repo"
+  | "real-repo-replay"
   | "stress"
   | "all";
 
@@ -22,6 +23,7 @@ export const EVAL_SUITE_IDS: readonly EvalSuiteId[] = [
   "realworld",
   "self-repo",
   "large-repo",
+  "real-repo-replay",
   "stress",
   "all",
 ] as const;
@@ -45,7 +47,14 @@ export function normalizeSuiteId(raw: string): EvalSuiteId {
  */
 export function taskSuitesOf(
   task: EvalTaskDefinition,
-): readonly ("core" | "endurance" | "realworld" | "self-repo" | "large-repo")[] {
+): readonly (
+  | "core"
+  | "endurance"
+  | "realworld"
+  | "self-repo"
+  | "large-repo"
+  | "real-repo-replay"
+)[] {
   if (task.suites && task.suites.length > 0) return task.suites;
   return ["core"];
 }

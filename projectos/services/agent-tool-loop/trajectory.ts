@@ -100,6 +100,7 @@ export class TrajectoryRecorder {
     verifierMetrics?: AgentToolLoopVerifierMetrics;
     messages?: AgentToolLoopResult["messages"];
     toolProfile?: AgentToolLoopResult["toolProfile"];
+    subagentUsage?: AgentToolLoopResult["subagentUsage"];
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -141,6 +142,7 @@ export class TrajectoryRecorder {
         : {}),
       ...(input.messages ? { messages: input.messages } : {}),
       ...(input.toolProfile ? { toolProfile: input.toolProfile } : {}),
+      ...(input.subagentUsage ? { subagentUsage: input.subagentUsage } : {}),
     };
   }
 }

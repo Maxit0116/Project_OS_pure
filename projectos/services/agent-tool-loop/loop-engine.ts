@@ -71,6 +71,13 @@ import {
   type CompactorMessage,
   type ContextCompactorConfig,
 } from "../harness/context-compactor.js";
+import {
+  aggregateExploreSubagentUsage,
+  appendExplorePromptHint,
+  createExploreCodebaseTool,
+  resolveEnableExploreSubagent,
+  type ExploreSubagentUsage,
+} from "../harness/explore-subagent.js";
 import type {
   AgentFileDiffRecord,
   AgentLoopMessage,
@@ -331,6 +338,28 @@ export class AgentToolLoopEngine {
       hookTools.push(...createDelegationTools(coordinator));
     }
 
+    const exploreEnabled = resolveEnableExploreSubagent(
+      options.enableExploreSubagent,
+    );
+    const exploreUsageSink: ExploreSubagentUsage[] = [];
+    if (exploreEnabled) {
+      hookTools.push(
+        createExploreCodebaseTool({
+          workspaceRoot: options.workspaceRoot,
+          projectId: options.projectId,
+          runId: options.runId,
+          model: options.model,
+          policy: options.policy,
+          runChild: (childOptions) => this.run(childOptions),
+          ...(options.signal ? { signal: options.signal } : {}),
+          ...(options.resolveExploreModel
+            ? { resolveChildModel: options.resolveExploreModel }
+            : {}),
+          usageSink: exploreUsageSink,
+        }),
+      );
+    }
+
     const tools = mergeToolDefinitions(
       mergeToolDefinitions(builtinTools, hookTools),
       options.tools ?? [],
@@ -394,7 +423,9 @@ export class AgentToolLoopEngine {
       };
     }
 
-    let effectiveSystemPrompt = systemPrompt;
+    let effectiveSystemPrompt = exploreEnabled
+      ? appendExplorePromptHint(systemPrompt)
+      : systemPrompt;
     const continuingSession = Boolean(
       options.sessionMessages && options.sessionMessages.length > 0,
     );
@@ -1590,6 +1621,11 @@ export class AgentToolLoopEngine {
       ? verifierMetricsFromEvents(trajectory.events)
       : undefined;
 
+    const exploreAggregate =
+      exploreUsageSink.length > 0
+        ? aggregateExploreSubagentUsage(exploreUsageSink)
+        : undefined;
+
     return trajectory.buildResult({
       runId: options.runId,
       projectId: options.projectId,
@@ -1606,6 +1642,14 @@ export class AgentToolLoopEngine {
       ...(verifierMetrics ? { verifierMetrics } : {}),
       messages: [...messages],
       toolProfile,
+      ...(exploreAggregate
+        ? {
+            subagentUsage: {
+              ...exploreAggregate,
+              exploreCalls: exploreUsageSink.length,
+            },
+          }
+        : {}),
     });
   }
 

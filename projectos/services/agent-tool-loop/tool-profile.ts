@@ -28,6 +28,9 @@ export type GoldenToolName = (typeof GOLDEN_TOOL_NAMES)[number];
 /** Optional opt-in when delegation is enabled (not part of the default 6). */
 export const OPTIONAL_DELEGATION_TOOL_NAME = "delegate_subtask" as const;
 
+/** Optional opt-in Path C V13-3 isolated explore subagent (not part of the default 6). */
+export const OPTIONAL_EXPLORE_TOOL_NAME = "explore_codebase" as const;
+
 /**
  * Historical `AGENT_TOOL_LOOP_BUILTIN_NAMES` (16 first-class tools; mcp_dispatch
  * is registered by createBuiltinTools but was never in this const).

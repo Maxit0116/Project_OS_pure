@@ -1,0 +1,4 @@
+{
+  "taskId": "real-repo-replay-hang-heredoc",
+  "engine": "real-repo-replay"
+}

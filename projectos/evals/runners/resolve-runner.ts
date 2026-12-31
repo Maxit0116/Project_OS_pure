@@ -5,12 +5,18 @@ import {
   AcpJsonRpcAdapter,
   ClaudeCodeAdapter,
   CodexCliAdapter,
+  GrokBuildAdapter,
   acpAsLegacyRuntimeFacade,
+  grokBuildAsLegacyRuntimeFacade,
   type RuntimeAdapter,
 } from "../../services/harness/runtime-adapters/index.js";
 import { createMockReferenceRunner } from "../runner.js";
 import type { EvalAgentRunner } from "../types.js";
 import { createAgentToolLoopEvalRunner } from "./agent-tool-loop-runner.js";
+import {
+  createDeepSeekBaselineEvalRunner,
+  type DeepSeekBaselineEvalRunnerOptions,
+} from "./deepseek-baseline-runner.js";
 import {
   createDeepSeekEvalRunner,
   type DeepSeekEvalRunnerOptions,
@@ -19,6 +25,7 @@ import {
   createAcpRuntimeEvalRunner,
   createClaudeCodeRuntimeEvalRunner,
   createCodexRuntimeEvalRunner,
+  createGrokBuildRuntimeEvalRunner,
   preflightRuntimeAdapter,
   type RuntimeAdapterEvalProfile,
 } from "./runtime-adapter-runner.js";
@@ -34,8 +41,11 @@ export type EvalRunnerAlias =
   | "path-b-codex"
   | "acp"
   | "path-c-acp"
+  | "grok-build"
+  | "path-c-grok-build"
   | "deepseek"
-  | "openai-compatible";
+  | "openai-compatible"
+  | "deepseek-baseline";
 
 export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "mock",
@@ -48,12 +58,15 @@ export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "path-b-codex",
   "acp",
   "path-c-acp",
+  "grok-build",
+  "path-c-grok-build",
   "deepseek",
   "openai-compatible",
+  "deepseek-baseline",
 ] as const;
 
 export const EXTERNAL_RUNTIME_EVAL_PROFILES: readonly RuntimeAdapterEvalProfile[] =
-  ["claude-code", "codex", "acp"] as const;
+  ["claude-code", "codex", "acp", "grok-build"] as const;
 
 export function normalizeRunnerAlias(raw: string): EvalRunnerAlias {
   const value = raw.trim().toLowerCase();
@@ -82,9 +95,14 @@ export function canonicalRunnerId(alias: EvalRunnerAlias): string {
     case "acp":
     case "path-c-acp":
       return "acp";
+    case "grok-build":
+    case "path-c-grok-build":
+      return "grok-build";
     case "deepseek":
     case "openai-compatible":
       return "deepseek";
+    case "deepseek-baseline":
+      return "deepseek-baseline";
   }
 }
 
@@ -93,7 +111,8 @@ export function isExternalRuntimeRunnerAlias(alias: EvalRunnerAlias): boolean {
   return (
     id === "claude-code" ||
     id === "codex" ||
-    id === "acp"
+    id === "acp" ||
+    id === "grok-build"
   );
 }
 
@@ -101,7 +120,12 @@ export function externalRuntimeProfileForAlias(
   alias: EvalRunnerAlias,
 ): RuntimeAdapterEvalProfile | undefined {
   const id = canonicalRunnerId(alias);
-  if (id === "claude-code" || id === "codex" || id === "acp") {
+  if (
+    id === "claude-code" ||
+    id === "codex" ||
+    id === "acp" ||
+    id === "grok-build"
+  ) {
     return id;
   }
   return undefined;
@@ -109,6 +133,7 @@ export function externalRuntimeProfileForAlias(
 
 export interface CreateEvalRunnerByAliasOptions {
   deepseek?: DeepSeekEvalRunnerOptions;
+  deepseekBaseline?: DeepSeekBaselineEvalRunnerOptions;
 }
 
 export function createEvalRunnerByAlias(
@@ -135,10 +160,20 @@ export function createEvalRunnerByAlias(
         id: "acp",
         requireAvailable: false,
       });
+    case "grok-build":
+      return createGrokBuildRuntimeEvalRunner({
+        id: "grok-build",
+        requireAvailable: false,
+      });
     case "deepseek":
       return createDeepSeekEvalRunner({
         id: "deepseek",
         ...(options.deepseek ?? {}),
+      });
+    case "deepseek-baseline":
+      return createDeepSeekBaselineEvalRunner({
+        id: "deepseek-baseline",
+        ...(options.deepseekBaseline ?? options.deepseek ?? {}),
       });
     default: {
       const _exhaustive: never = canonicalRunnerId(alias) as never;
@@ -148,8 +183,8 @@ export function createEvalRunnerByAlias(
 }
 
 /**
- * Fail-fast preflight for `--runner claude-code|codex|acp`.
- * Returns an actionable hint when the binary is missing.
+ * Fail-fast preflight for `--runner claude-code|codex|acp|grok-build`.
+ * Returns an actionable hint when the binary / API key is missing.
  */
 export async function preflightEvalRunnerAlias(
   alias: EvalRunnerAlias,
@@ -161,9 +196,11 @@ export async function preflightEvalRunnerAlias(
       ? new ClaudeCodeAdapter()
       : profile === "codex"
         ? new CodexCliAdapter()
-        : (acpAsLegacyRuntimeFacade(
-            new AcpJsonRpcAdapter(),
-          ) as unknown as RuntimeAdapter);
+        : profile === "grok-build"
+          ? grokBuildAsLegacyRuntimeFacade(new GrokBuildAdapter())
+          : (acpAsLegacyRuntimeFacade(
+              new AcpJsonRpcAdapter(),
+            ) as unknown as RuntimeAdapter);
   const result = await preflightRuntimeAdapter(profile, adapter);
   if (result.ok) return { ok: true };
   return { ok: false, hint: result.hint ?? `Runtime '${profile}' unavailable` };

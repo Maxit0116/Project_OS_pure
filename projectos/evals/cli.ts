@@ -9,12 +9,19 @@
  *   npx tsx evals/cli.ts --suite all --runner mock
  *   npx tsx evals/cli.ts --runner claude-code --task bugfix-typo-constant
  *   npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2
+ *   npx tsx evals/cli.ts --runner deepseek-baseline --suite core
+ *   npx tsx evals/cli.ts --ab-compare --suite core
+ *   npx tsx evals/cli.ts --ab-compare --ab-baseline a.json --ab-candidate b.json
  *   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-out
  *   npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
+import {
+  compareAbReports,
+  renderAbCompareMarkdown,
+} from "./ab-compare.js";
 import { EVAL_TASKS, getEvalTask } from "./tasks/index.js";
 import {
   compareReports,
@@ -90,6 +97,11 @@ function parseArgs(argv: string[]): {
   maxTokens: number | null;
   maxRunTokens: number | null;
   bestOfN: 1 | 2 | 3;
+  abCompare: boolean;
+  abBaselinePath: string | null;
+  abCandidatePath: string | null;
+  abOutMd: string | null;
+  abOutJson: string | null;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -107,6 +119,11 @@ function parseArgs(argv: string[]): {
   let maxTokens: number | null = null;
   let maxRunTokens: number | null = null;
   let bestOfN: 1 | 2 | 3 = 1;
+  let abCompare = false;
+  let abBaselinePath: string | null = null;
+  let abCandidatePath: string | null = null;
+  let abOutMd: string | null = null;
+  let abOutJson: string | null = null;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -161,6 +178,28 @@ function parseArgs(argv: string[]): {
         throw new Error("--best-of-n requires 1, 2, or 3");
       }
       bestOfN = n;
+    } else if (arg === "--ab-compare") {
+      abCompare = true;
+    } else if (arg === "--ab-baseline") {
+      const next = argv[++i];
+      if (!next) throw new Error("--ab-baseline requires a JSON path");
+      abBaselinePath = resolve(next);
+      abCompare = true;
+    } else if (arg === "--ab-candidate") {
+      const next = argv[++i];
+      if (!next) throw new Error("--ab-candidate requires a JSON path");
+      abCandidatePath = resolve(next);
+      abCompare = true;
+    } else if (arg === "--ab-out-md") {
+      const next = argv[++i];
+      if (!next) throw new Error("--ab-out-md requires a path");
+      abOutMd = resolve(next);
+      abCompare = true;
+    } else if (arg === "--ab-out-json") {
+      const next = argv[++i];
+      if (!next) throw new Error("--ab-out-json requires a path");
+      abOutJson = resolve(next);
+      abCompare = true;
     } else if (arg === "--compare") {
       compare = true;
       const next = argv[i + 1];
@@ -237,12 +276,16 @@ function parseArgs(argv: string[]): {
   }
 
   const explicitRunners = runners.length > 0;
-  if (runners.length === 0) {
+  // Live A/B: default pair is raw DeepSeek baseline vs upgraded deepseek.
+  if (abCompare && !abBaselinePath && !abCandidatePath && !explicitRunners) {
+    runners.length = 0;
+    runners.push("deepseek-baseline", "deepseek");
+  } else if (runners.length === 0 && !(abCompare && abBaselinePath && abCandidatePath)) {
     runners.push("mock");
   }
   // Expand the default multi-runner compare set only when the user asked for
   // --compare/--gate without naming runners and without a JSON baseline.
-  if (compare && !explicitRunners && !gateBaselinePath) {
+  if (compare && !explicitRunners && !gateBaselinePath && !abCompare) {
     runners.length = 0;
     runners.push("mock", "tool-loop", "claude-code", "codex");
   }
@@ -264,6 +307,11 @@ function parseArgs(argv: string[]): {
     maxTokens,
     maxRunTokens,
     bestOfN,
+    abCompare,
+    abBaselinePath,
+    abCandidatePath,
+    abOutMd,
+    abOutJson,
   };
 }
 
@@ -285,14 +333,17 @@ function printHelp(): void {
 Options:
   --out DIR              Output directory (default: ./eval-output)
   --task ID              Run a single coding task (repeatable)
-  --suite NAME           core|endurance|realworld|self-repo|large-repo|stress|all
+  --suite NAME           core|endurance|realworld|self-repo|large-repo|
+                         real-repo-replay|stress|all
                          (default: core — keeps CI fast)
-  --runner NAME          mock|tool-loop|claude-code|codex|acp|deepseek
+  --runner NAME          mock|tool-loop|claude-code|codex|acp|grok-build|
+                         deepseek|deepseek-baseline
                          (also: mock-reference, path-a-tool-loop,
                           path-b-claude-code, path-b-codex, path-c-acp,
-                          openai-compatible)
-  --model NAME           Override model id for --runner deepseek
-                         (default: DEEPSEEK_MODEL or deepseek-chat)
+                          path-c-grok-build, openai-compatible)
+  --model NAME           Override model id for --runner deepseek /
+                         deepseek-baseline (default: DEEPSEEK_MODEL or
+                         deepseek-chat)
   --env-file PATH        Load KEY=VALUE env (e.g. DEEPSEEK_API_KEY) from a
                          local file not checked into git; does not overwrite
                          existing process.env entries
@@ -307,6 +358,15 @@ Options:
                          When >=2, Attempt 1 runs in an isolated worktree;
                          only on DiffVerifier failure does Attempt 2+ spawn
                          in a fresh clean-slate worktree with a priorFailureBrief.
+                         Ignored for --runner deepseek-baseline (always 1).
+  --ab-compare           V13-2 honest A/B scorecard. Without JSON paths, runs
+                         deepseek-baseline then deepseek on --suite and diffs.
+  --ab-baseline PATH     Baseline eval-report.json for offline A/B compare.
+  --ab-candidate PATH    Candidate eval-report.json for offline A/B compare.
+  --ab-out-md PATH       Write A/B Markdown scorecard (default:
+                         <out>/ab-compare.md).
+  --ab-out-json PATH     Write A/B JSON scorecard (default:
+                         <out>/ab-compare.json).
   --compare [LIST]       Run multiple runners and write scorecard diffs.
                          LIST is optional comma-separated runner ids;
                          default compare set is mock,tool-loop,claude-code,codex.
@@ -331,6 +391,7 @@ Examples:
   npx tsx evals/cli.ts --suite realworld --runner mock
   npx tsx evals/cli.ts --suite self-repo --runner mock
   npx tsx evals/cli.ts --suite large-repo --runner mock
+  npx tsx evals/cli.ts --suite real-repo-replay --runner mock
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
@@ -338,6 +399,10 @@ Examples:
   npx tsx evals/cli.ts --runner tool-loop --gate-baseline ./baselines/mock.json --gate
   npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2 --max-tokens 2048
   npx tsx evals/cli.ts --runner deepseek --max-tokens 4096 --max-run-tokens 200000
+  npx tsx evals/cli.ts --runner deepseek-baseline --suite core
+  npx tsx evals/cli.ts --runner grok-build --suite core
+  npx tsx evals/cli.ts --ab-compare --suite core --ab-out-md /tmp/ab.md --ab-out-json /tmp/ab.json
+  npx tsx evals/cli.ts --ab-compare --suite real-repo-replay --ab-baseline base.json --ab-candidate cand.json
   DEEPSEEK_API_KEY=… npx tsx evals/cli.ts --runner deepseek --task bugfix-typo-constant
 
 Available suites: ${EVAL_SUITE_IDS.join(", ")}
@@ -414,6 +479,44 @@ function loadBaselineReport(path: string): EvalReport {
   return raw;
 }
 
+function isDeepSeekAlias(alias: EvalRunnerAlias): boolean {
+  return (
+    alias === "deepseek" ||
+    alias === "openai-compatible" ||
+    alias === "deepseek-baseline"
+  );
+}
+
+function writeAbCompareArtifacts(input: {
+  outDir: string;
+  baseline: EvalReport;
+  candidate: EvalReport;
+  abOutMd: string | null;
+  abOutJson: string | null;
+}): { jsonPath: string; mdPath: string } {
+  const ab = compareAbReports(input.baseline, input.candidate);
+  const jsonPath =
+    input.abOutJson ?? join(input.outDir, "ab-compare.json");
+  const mdPath = input.abOutMd ?? join(input.outDir, "ab-compare.md");
+  ensureParentDir(jsonPath);
+  ensureParentDir(mdPath);
+  writeJsonReport(jsonPath, ab);
+  writeMarkdownReport(mdPath, renderAbCompareMarkdown(ab));
+  console.log(`\n=== A/B compare (${ab.baselineRunnerId} vs ${ab.candidateRunnerId}) ===`);
+  console.log(
+    `Pass@1 ${(ab.headline.passAt1.baseline * 100).toFixed(1)}% → ${(ab.headline.passAt1.candidate * 100).toFixed(1)}%` +
+      ` (${(ab.headline.passAt1.deltaPp ?? 0) >= 0 ? "+" : ""}${(ab.headline.passAt1.deltaPp ?? 0).toFixed(1)} pp)`,
+  );
+  console.log(
+    `McNemar net wins: ${ab.mcnemar.netWins} ` +
+      `(candidate_won=${ab.mcnemar.candidateOnlyPass}, baseline_won=${ab.mcnemar.baselineOnlyPass}, ` +
+      `both_pass=${ab.mcnemar.bothPass}, both_fail=${ab.mcnemar.bothFail})`,
+  );
+  console.log(`Wrote ${jsonPath}`);
+  console.log(`Wrote ${mdPath}`);
+  return { jsonPath, mdPath };
+}
+
 function ensureParentDir(path: string): void {
   mkdirSync(dirname(path), { recursive: true });
 }
@@ -442,9 +545,30 @@ async function main(): Promise<void> {
       throw new Error(`Failed to load --env-file ${args.envFile}: ${message}`);
     }
   }
-  const codingTasks = resolveCodingTasks(args);
 
   mkdirSync(args.outDir, { recursive: true });
+
+  // Offline A/B: compare two existing eval-report.json files without re-running.
+  if (args.abCompare && args.abBaselinePath && args.abCandidatePath) {
+    const baseline = loadBaselineReport(args.abBaselinePath);
+    const candidate = loadBaselineReport(args.abCandidatePath);
+    writeAbCompareArtifacts({
+      outDir: args.outDir,
+      baseline,
+      candidate,
+      abOutMd: args.abOutMd,
+      abOutJson: args.abOutJson,
+    });
+    return;
+  }
+  if (args.abCompare && (args.abBaselinePath || args.abCandidatePath)) {
+    throw new Error(
+      "--ab-compare with a report file requires both --ab-baseline and --ab-candidate " +
+        "(or omit both to run live deepseek-baseline vs deepseek).",
+    );
+  }
+
+  const codingTasks = resolveCodingTasks(args);
   const reports: EvalReport[] = [];
   const thresholdOpts =
     Object.keys(args.thresholds).length > 0 ? args.thresholds : undefined;
@@ -470,11 +594,10 @@ async function main(): Promise<void> {
 
   if (codingTasks.length > 0) {
     for (const alias of args.runners) {
-      const isDeepSeek =
-        alias === "deepseek" || alias === "openai-compatible";
+      const isDeepSeek = isDeepSeekAlias(alias);
       if (isDeepSeek && !process.env.DEEPSEEK_API_KEY?.trim()) {
         console.warn(
-          `[deepseek] DEEPSEEK_API_KEY is unset — tasks will be reported as skipped/errors (CI-safe).`,
+          `[${alias}] DEEPSEEK_API_KEY is unset — tasks will be reported as skipped/errors (CI-safe).`,
         );
       }
       if (isExternalRuntimeRunnerAlias(alias)) {
@@ -485,23 +608,27 @@ async function main(): Promise<void> {
           return;
         }
       }
+      const deepseekOpts = {
+        ...(args.model ? { model: args.model } : {}),
+        ...(args.maxTokens ? { maxOutputTokens: args.maxTokens } : {}),
+        ...(args.maxRunTokens ? { maxRunTokens: args.maxRunTokens } : {}),
+        ...(alias !== "deepseek-baseline" && args.bestOfN > 1
+          ? { bestOfN: args.bestOfN }
+          : {}),
+      };
       const runner = createEvalRunnerByAlias(alias, {
-        ...(isDeepSeek
-          ? {
-              deepseek: {
-                ...(args.model ? { model: args.model } : {}),
-                ...(args.maxTokens ? { maxOutputTokens: args.maxTokens } : {}),
-                ...(args.maxRunTokens
-                  ? { maxRunTokens: args.maxRunTokens }
-                  : {}),
-                ...(args.bestOfN > 1 ? { bestOfN: args.bestOfN } : {}),
-              },
-            }
+        ...(alias === "deepseek" || alias === "openai-compatible"
+          ? { deepseek: deepseekOpts }
+          : {}),
+        ...(alias === "deepseek-baseline"
+          ? { deepseekBaseline: deepseekOpts }
           : {}),
       });
       const runnerOut = join(
         args.outDir,
-        args.runners.length > 1 || suiteIncludesStress(args.suite)
+        args.runners.length > 1 ||
+          suiteIncludesStress(args.suite) ||
+          args.abCompare
           ? runner.id
           : ".",
       );
@@ -522,7 +649,9 @@ async function main(): Promise<void> {
       printScorecard(report);
       console.log(`Wrote ${jsonPath}`);
       console.log(`Wrote ${mdPath}`);
-      if (report.failed > 0 && !args.compare && !args.gate) process.exitCode = 1;
+      if (report.failed > 0 && !args.compare && !args.gate && !args.abCompare) {
+        process.exitCode = 1;
+      }
     }
   } else if (!suiteIncludesStress(args.suite)) {
     throw new Error(
@@ -532,6 +661,22 @@ async function main(): Promise<void> {
   }
 
   const codingReports = reports.filter((r) => r.runnerId !== "stress-harness");
+
+  if (args.abCompare && codingReports.length >= 2) {
+    writeAbCompareArtifacts({
+      outDir: args.outDir,
+      baseline: codingReports[0]!,
+      candidate: codingReports[1]!,
+      abOutMd: args.abOutMd,
+      abOutJson: args.abOutJson,
+    });
+  } else if (args.abCompare && codingReports.length < 2) {
+    throw new Error(
+      "--ab-compare live mode needs at least two runners " +
+        "(default: deepseek-baseline,deepseek). Pass --ab-baseline/--ab-candidate for offline JSON compare.",
+    );
+  }
+
   let comparisons: ReportComparison[] = [];
   let pairs: Array<{ baseline: EvalReport; candidate: EvalReport }> = [];
 

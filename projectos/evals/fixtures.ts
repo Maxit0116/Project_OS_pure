@@ -13,6 +13,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  diffRealRepoReplayChangedPaths,
+  isRealRepoReplayFixtureDir,
+  materializeRealRepoReplayWorkspace,
+  readRealRepoReplayMarker,
+} from "./suites/real-repo-replay/snapshot-engine.js";
+
 const EVALS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)));
 
 export function evalsRootDir(): string {
@@ -66,6 +73,10 @@ export function writeWorkspaceFile(workspaceDir: string, relPath: string, conten
 
 /**
  * Copy fixture into a unique temp workspace. Caller should dispose when done.
+ *
+ * V13-1: fixtures that contain `.real-repo-replay.json` are expanded into an
+ * isolated full-repo snapshot of `projectos/` with deterministic bug injection
+ * (see `suites/real-repo-replay/snapshot-engine.ts`).
  */
 export function materializeFixture(fixtureId: string): {
   workspaceDir: string;
@@ -74,6 +85,14 @@ export function materializeFixture(fixtureId: string): {
   const src = fixtureDirFor(fixtureId);
   if (!existsSync(src)) {
     throw new Error(`Missing fixture directory: ${src}`);
+  }
+  if (isRealRepoReplayFixtureDir(src)) {
+    const marker = readRealRepoReplayMarker(src);
+    if (!marker) {
+      throw new Error(`Invalid real-repo-replay marker in ${src}`);
+    }
+    const snap = materializeRealRepoReplayWorkspace(marker.taskId);
+    return { workspaceDir: snap.workspaceDir, dispose: snap.dispose };
   }
   const workspaceDir = mkdtempSync(join(tmpdir(), `projectos-eval-${fixtureId}-`));
   cpSync(src, workspaceDir, { recursive: true });
@@ -103,6 +122,13 @@ export function applyExpectedOverlay(workspaceDir: string, expectedId: string): 
 /** Diff workspace vs original fixture; returns changed relative paths. */
 export function diffChangedPaths(workspaceDir: string, fixtureId: string): string[] {
   const fixtureRoot = fixtureDirFor(fixtureId);
+  if (isRealRepoReplayFixtureDir(fixtureRoot)) {
+    const marker = readRealRepoReplayMarker(fixtureRoot);
+    if (!marker) {
+      throw new Error(`Invalid real-repo-replay marker in ${fixtureRoot}`);
+    }
+    return diffRealRepoReplayChangedPaths(workspaceDir, marker.taskId);
+  }
   const fixtureFiles = new Set(listFilesRecursive(fixtureRoot));
   const workspaceFiles = listFilesRecursive(workspaceDir);
   const changed: string[] = [];

@@ -5,6 +5,7 @@ import {
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
   ACP_RUNTIME_ID,
+  GROK_BUILD_RUNTIME_ID,
   type CodingEngineId,
   type CodingEnginePreference,
 } from "../harness/runtime-adapters/types.js";
@@ -16,6 +17,7 @@ export const CodingEngineIdSchema = z.enum([
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
   ACP_RUNTIME_ID,
+  GROK_BUILD_RUNTIME_ID,
   BUILTIN_TOOL_LOOP_RUNTIME_ID,
 ]);
 
@@ -58,6 +60,7 @@ export function isCodingEnginePreference(
     value === CLAUDE_CODE_RUNTIME_ID ||
     value === CODEX_RUNTIME_ID ||
     value === ACP_RUNTIME_ID ||
+    value === GROK_BUILD_RUNTIME_ID ||
     value === BUILTIN_TOOL_LOOP_RUNTIME_ID
   );
 }

@@ -9,7 +9,11 @@ import {
   AcpJsonRpcAdapter,
   ClaudeCodeAdapter,
   CodexCliAdapter,
+  GrokBuildAdapter,
   acpAsLegacyRuntimeFacade,
+  grokBuildAsLegacyRuntimeFacade,
+  type GrokBuildAdapterOptions,
+  type GrokBuildFetchImpl,
   type RuntimeAdapter,
   type RuntimeProbeResult,
   type RuntimeRunResult,
@@ -29,7 +33,11 @@ import type {
 } from "../types.js";
 import { gradeTask } from "../grader.js";
 
-export type RuntimeAdapterEvalProfile = "claude-code" | "codex" | "acp";
+export type RuntimeAdapterEvalProfile =
+  | "claude-code"
+  | "codex"
+  | "acp"
+  | "grok-build";
 
 export interface RuntimeAdapterEvalRunnerOptions {
   id?: string;
@@ -54,6 +62,13 @@ export interface RuntimeAdapterEvalRunnerOptions {
    * Soft-fail mode records an unavailable trace instead (suite still runs).
    */
   requireAvailable?: boolean;
+  /**
+   * Grok Build Cloud Agents options (mock `fetchImpl` for CI; never pass a
+   * live API key into source control).
+   */
+  grokBuild?: GrokBuildAdapterOptions;
+  /** Convenience: inject fetch for `--runner grok-build` unit tests. */
+  fetchImpl?: GrokBuildFetchImpl;
 }
 
 /** Graded task result produced by {@link runRuntimeAdapterEvalTask}. */
@@ -80,6 +95,10 @@ const INSTALL_HINTS: Record<RuntimeAdapterEvalProfile, string> = {
   acp:
     "Install an ACP-compliant coding agent on PATH (default command `acp-agent`) " +
     "or pass a mock binary via tests. See Agent Client Protocol docs for session/load support.",
+  "grok-build":
+    "Set GROK_BUILD_API_KEY (Grok Dashboard → API Keys / Integrations) and optionally " +
+    "GROK_BUILD_API_URL (default https://api.cursor.com) plus GROK_BUILD_REPOSITORY_URL. " +
+    "Docs: https://cursor.com/docs/cloud-agent/api/endpoints",
 };
 
 function fixtureIdOf(ctx: EvalTaskContext): string {
@@ -133,6 +152,17 @@ function createDefaultAdapter(
       ...(options.spawnImpl ? { spawnImpl: options.spawnImpl } : {}),
       ...(options.timeoutMs ? { defaultTimeoutMs: options.timeoutMs } : {}),
     });
+  }
+  if (options.profile === "grok-build") {
+    const grok = new GrokBuildAdapter({
+      persistSessions,
+      ...(options.timeoutMs ? { defaultTimeoutMs: options.timeoutMs } : {}),
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+      ...(options.grokBuild ?? {}),
+      // Explicit fetchImpl on options wins over grokBuild.fetchImpl for tests.
+      ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    });
+    return grokBuildAsLegacyRuntimeFacade(grok);
   }
   const acp = new AcpJsonRpcAdapter({
     persistSessions,
@@ -446,5 +476,15 @@ export function createAcpRuntimeEvalRunner(
     ...options,
     profile: "acp",
     id: options.id ?? "acp",
+  });
+}
+
+export function createGrokBuildRuntimeEvalRunner(
+  options: Omit<RuntimeAdapterEvalRunnerOptions, "profile"> = {},
+): EvalAgentRunner {
+  return createRuntimeAdapterEvalRunner({
+    ...options,
+    profile: "grok-build",
+    id: options.id ?? "grok-build",
   });
 }

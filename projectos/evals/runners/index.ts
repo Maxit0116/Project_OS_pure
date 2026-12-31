@@ -16,6 +16,7 @@ export {
   createClaudeCodeRuntimeEvalRunner,
   createCodexRuntimeEvalRunner,
   createAcpRuntimeEvalRunner,
+  createGrokBuildRuntimeEvalRunner,
   preflightRuntimeAdapter,
   runRuntimeAdapterEvalTask,
   runtimeAdapterInstallHint,
@@ -26,9 +27,20 @@ export {
 } from "./runtime-adapter-runner.js";
 export {
   createDeepSeekEvalRunner,
+  resolveDeepSeekPathCOptions,
   DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
   type DeepSeekEvalRunnerOptions,
 } from "./deepseek-runner.js";
+export {
+  createDeepSeekBaselineEvalRunner,
+  createDeepSeekBaselineTools,
+  createBaselineExactEditFileTool,
+  createBaselineRawBashTool,
+  assertExactOnlyHunks,
+  describeDeepSeekBaselineConfig,
+  DEEPSEEK_BASELINE_PROFILE,
+  type DeepSeekBaselineEvalRunnerOptions,
+} from "./deepseek-baseline-runner.js";
 export {
   createOpenAiCompatibleToolLoopModel,
   extractPromptCacheHitTokens,

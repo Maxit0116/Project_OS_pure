@@ -41,9 +41,20 @@ export {
   REALWORLD_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   LARGE_REPO_EVAL_TASKS,
+  REAL_REPO_REPLAY_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
+
+export {
+  REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS,
+  REAL_REPO_REPLAY_TASK_IDS,
+  materializeRealRepoReplaySuite,
+  materializeRealRepoReplayWorkspace,
+  smokeBehavioralGrade,
+  countSnapshotTsSources,
+  projectosRootForReplay,
+} from "./suites/real-repo-replay/index.js";
 
 export {
   DEFAULT_EVAL_SUITE,
@@ -150,6 +161,11 @@ export {
   runRuntimeAdapterEvalTask,
   runtimeAdapterInstallHint,
   createDeepSeekEvalRunner,
+  createDeepSeekBaselineEvalRunner,
+  createDeepSeekBaselineTools,
+  describeDeepSeekBaselineConfig,
+  resolveDeepSeekPathCOptions,
+  DEEPSEEK_BASELINE_PROFILE,
   createOpenAiCompatibleToolLoopModel,
   createOracleToolLoopModel,
   extractPromptCacheHitTokens,
@@ -173,6 +189,7 @@ export type {
   CliRuntimeEvalRunnerOptions,
   CliRuntimeProfile,
   DeepSeekEvalRunnerOptions,
+  DeepSeekBaselineEvalRunnerOptions,
   EvalRunnerAlias,
   EvalTaskResult,
   OpenAiCompatibleModelOptions,
@@ -181,6 +198,21 @@ export type {
   ToolLoopEvalModelMode,
   CreateEvalRunnerByAliasOptions,
 } from "./runners/index.js";
+
+export {
+  compareAbReports,
+  computeMcNemarSummary,
+  classifyAbTaskOutcome,
+  renderAbCompareMarkdown,
+  abOutcomeDisplayLabel,
+} from "./ab-compare.js";
+export type {
+  AbCompareReport,
+  AbHeadlineMetricPair,
+  AbMcNemarSummary,
+  AbTaskOutcome,
+  AbTaskRow,
+} from "./ab-compare.js";
 
 export type {
   EvalRunTelemetry,

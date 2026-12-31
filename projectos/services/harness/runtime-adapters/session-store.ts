@@ -17,6 +17,7 @@ import {
   ACP_RUNTIME_ID,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
+  GROK_BUILD_RUNTIME_ID,
   type CodingEngineId,
 } from "./types.js";
 
@@ -30,7 +31,8 @@ export const RUNTIME_SESSIONS_RELATIVE_PATH = join(
 export type RuntimeSessionAdapterId =
   | typeof CLAUDE_CODE_RUNTIME_ID
   | typeof CODEX_RUNTIME_ID
-  | typeof ACP_RUNTIME_ID;
+  | typeof ACP_RUNTIME_ID
+  | typeof GROK_BUILD_RUNTIME_ID;
 
 export type RuntimeSessionStatus =
   | "ok"
@@ -58,6 +60,7 @@ const SESSION_ADAPTER_IDS = new Set<string>([
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
   ACP_RUNTIME_ID,
+  GROK_BUILD_RUNTIME_ID,
 ]);
 
 export function isRuntimeSessionAdapterId(

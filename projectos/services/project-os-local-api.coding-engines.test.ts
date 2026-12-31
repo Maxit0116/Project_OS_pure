@@ -190,6 +190,7 @@ describe("V8-3 Path C Dual-Engine LocalApi", () => {
     expect(probe.runtimes["claude-code"]?.available).toBe(false);
     expect(probe.runtimes.codex?.available).toBe(false);
     expect(probe.runtimes.acp?.available).toBe(false);
+    expect(probe.runtimes["grok-build"]?.available).toBe(false);
     expect(probe.runtimes["builtin-tool-loop"]?.available).toBe(true);
     expect(probe.recommendedDefault).toBe("builtin-tool-loop");
 

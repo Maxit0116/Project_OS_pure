@@ -11,17 +11,20 @@ export const CLAUDE_CODE_RUNTIME_ID = "claude-code" as const;
 export const CODEX_RUNTIME_ID = "codex" as const;
 export const ACP_RUNTIME_ID = "acp" as const;
 export const BUILTIN_TOOL_LOOP_RUNTIME_ID = "builtin-tool-loop" as const;
+/** Path C V13-4 flagship Cloud Agents API runtime. */
+export const GROK_BUILD_RUNTIME_ID = "grok-build" as const;
 
 /** Legacy two-CLI profile ids (still used by harness executor selection). */
 export type RuntimeProfileId =
   | typeof CLAUDE_CODE_RUNTIME_ID
   | typeof CODEX_RUNTIME_ID;
 
-/** Full Path C engine surface including ACP + built-in tool-loop. */
+/** Full Path C engine surface including ACP + built-in tool-loop + Grok Build. */
 export type CodingEngineId =
   | RuntimeProfileId
   | typeof ACP_RUNTIME_ID
-  | typeof BUILTIN_TOOL_LOOP_RUNTIME_ID;
+  | typeof BUILTIN_TOOL_LOOP_RUNTIME_ID
+  | typeof GROK_BUILD_RUNTIME_ID;
 
 export type RuntimePreference = RuntimeProfileId | "auto";
 
