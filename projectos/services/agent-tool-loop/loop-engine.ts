@@ -84,10 +84,7 @@ import {
   resolveEnableExploreSubagent,
   type ExploreSubagentUsage,
 } from "../harness/explore-subagent.js";
-import {
-  resolveCompletionAndCheckpointGuard,
-  type CompletionAndCheckpointGuard,
-} from "../harness/completion-and-checkpoint-guard.js";
+import { resolveCompletionAndCheckpointGuard } from "../harness/completion-and-checkpoint-guard.js";
 import type {
   AgentFileDiffRecord,
   AgentLoopMessage,
