@@ -78,6 +78,8 @@ export type {
 export {
   DEFAULT_NODE_TEST_TIMEOUT_MS,
   prepareCommandWithNodeTestTimeout,
+  prepareCommandWithForegroundServerTimeout,
+  prepareCommandWithHangGuards,
   runOsSandboxedCommand,
 } from "./os-sandbox-runner.js";
 export type {
@@ -279,6 +281,11 @@ export type {
 export {
   analyzeCommandTimeout,
   withNodeTestTimeout,
+  withForegroundServerTimeout,
+  looksLikeForegroundLongLivedServer,
+  commandAlreadyBoundedOrBackgrounded,
+  foregroundServerHangHint,
+  DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
 } from "./hang-diagnostics.js";
 export type {
   HangDiagnosticReport,

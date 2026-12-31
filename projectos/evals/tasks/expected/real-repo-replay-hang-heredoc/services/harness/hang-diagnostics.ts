@@ -1,13 +1,20 @@
 /**
- * Structured hanging-test / timeout diagnostics (Path C V9-3).
+ * Structured hanging-test / timeout diagnostics (Path C V9-3 / V15-1).
  *
  * Pure helpers — parse partial `node --test` / vitest / jest / pytest output
  * captured right before a timeout kill, and inject `--test-timeout` into
  * `node --test` invocations so unsettled promises fail fast with the exact
  * test name instead of hanging until the outer shell timeout.
  *
+ * V15-1 also detects foreground long-lived server starts (`node server.mjs`,
+ * `npm run dev`, …) and caps them with a short `timeout` so agents don't burn
+ * the full 60s bash wall-clock waiting for a process that never exits.
+ *
  * No new LLM tool schemas; compose via the golden `bash` primitive.
  */
+
+/** Default wall-clock seconds for foreground long-lived server commands. */
+export const DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC = 8;
 
 export type TestRunnerKind =
   | "node-test"
@@ -331,7 +338,14 @@ function rootCauseFor(
   runner: TestRunnerKind,
   unfinished: string | null,
   elapsedMs: number,
+  command?: string,
 ): string {
+  if (command && looksLikeForegroundLongLivedServer(command)) {
+    return (
+      "foreground long-lived server start never exits " +
+      "(node server.mjs / npm run dev blocks bash until outer timeout)"
+    );
+  }
   if (runner === "node-test" && unfinished) {
     return "unsettled Promise / open handle / missing abort cleanup";
   }
@@ -354,6 +368,10 @@ function rootCauseFor(
   return "command timed out before completion";
 }
 
+const FOREGROUND_SERVER_VERIFY_HINT =
+  "action: verify HTTP in one subshell — " +
+  "`node server.mjs & PID=$!; sleep 0.3; curl -sf http://127.0.0.1:PORT/path; kill $PID`";
+
 function buildBlock(input: {
   runner: TestRunnerKind;
   command: string;
@@ -375,7 +393,12 @@ function buildBlock(input: {
     `hint: ${input.rootCauseHint}`,
   ];
 
-  if (input.runner === "node-test") {
+  if (looksLikeForegroundLongLivedServer(input.command)) {
+    lines.push(FOREGROUND_SERVER_VERIFY_HINT);
+    lines.push(
+      "action: do NOT run long-lived servers in foreground bash (use & + curl + kill)",
+    );
+  } else if (input.runner === "node-test") {
     lines.push(
       "action: re-run with --test-timeout=15000 (see withNodeTestTimeout)",
       "action: inspect unfinished case for missing AbortSignal / drain()",
@@ -440,6 +463,7 @@ export function analyzeCommandTimeout(
     runner,
     parsed.unfinishedTest,
     elapsedMs,
+    command,
   );
 
   const diagnosticBlock = buildBlock({
@@ -586,4 +610,124 @@ export function withNodeTestTimeout(
     return command;
   }
   return injectTimeoutPreservingWhitespace(command, timeoutMs);
+}
+
+// ---------------------------------------------------------------------------
+// Path C V15-1 — foreground long-lived server hang guard
+// ---------------------------------------------------------------------------
+
+const SERVER_SCRIPT_RE =
+  /(?:^|\/)(?:server|app|index|main|dev-server|devserver)(?:\.(?:mjs|cjs|js|ts|mts|cts))?$/i;
+
+const NPM_DEV_SCRIPT_RE =
+  /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|develop)\b/i;
+
+const NODE_SERVER_RE =
+  /\bnode(?:\.exe)?\b(?:\s+--[^\s]+)*\s+(?:\.\/)?(?:src\/|dist\/|server\/|backend\/)?(?:server|app|index|main)(?:\.(?:mjs|cjs|js|ts))?\b/i;
+
+/**
+ * True when the shell string already backgrounds the server (`&`) or wraps
+ * it in `timeout` / `timeout(1)`.
+ */
+export function commandAlreadyBoundedOrBackgrounded(command: string): boolean {
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  // Already under GNU/BusyBox timeout.
+  if (/^\s*timeout\b/i.test(trimmed) || /\btimeout\s+\d/.test(trimmed)) {
+    return true;
+  }
+  // Backgrounded (`cmd &` or `cmd & PID=$!`).
+  if (/(?:^|[\n;])[^&\n;]*&\s*(?:PID=|$|\n|curl|sleep|kill)/m.test(trimmed)) {
+    return true;
+  }
+  if (/&\s*$/.test(trimmed) || /&\s*(?:PID=|curl|sleep|kill)/.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Detect foreground long-lived server starts that never exit on their own
+ * (`node server.mjs`, `npm run dev`, …). Excludes `node --test`, `node -e`,
+ * and already-backgrounded / `timeout`-wrapped commands.
+ */
+export function looksLikeForegroundLongLivedServer(command: string): boolean {
+  const trimmed = command.trim();
+  if (!trimmed) return false;
+  if (commandAlreadyBoundedOrBackgrounded(trimmed)) return false;
+
+  const tokens = tokenizeCommand(trimmed);
+
+  // Never treat test / eval / one-shot node invocations as servers.
+  if (isNodeTestInvocation(tokens)) return false;
+  if (tokens.some((t) => t === "-e" || t === "--eval" || t === "-p" || t === "--print")) {
+    return false;
+  }
+  if (/\bnode\b.*\b--test\b/.test(trimmed)) return false;
+
+  if (NPM_DEV_SCRIPT_RE.test(trimmed)) return true;
+  if (NODE_SERVER_RE.test(trimmed)) return true;
+
+  // argv-style: node … server.mjs / src/server.js
+  const nodeIdx = tokens.findIndex((t) => isNodeBinary(t));
+  if (nodeIdx >= 0) {
+    const after = tokens.slice(nodeIdx + 1).filter((t) => !t.startsWith("-"));
+    const script = after[0];
+    if (script && SERVER_SCRIPT_RE.test(script.replace(/^\.\//, ""))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Wrap a foreground long-lived server command with `timeout <sec>s …` so it
+ * cannot burn the full bash wall-clock (V14 runtime-fullstack hang). Leaves
+ * non-server, already-bounded, `node --test`, and `node -e` commands alone.
+ *
+ * String path preserves newlines / heredoc bodies (prefix only).
+ */
+export function withForegroundServerTimeout(
+  command: string,
+  timeoutSec?: number,
+): string;
+export function withForegroundServerTimeout(
+  command: readonly string[],
+  timeoutSec?: number,
+): string[];
+export function withForegroundServerTimeout(
+  command: string | readonly string[],
+  timeoutSec: number = DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
+): string | string[] {
+  const sec = Math.max(1, Math.floor(timeoutSec));
+  if (typeof command !== "string") {
+    const joined = command.join(" ");
+    if (!looksLikeForegroundLongLivedServer(joined)) {
+      return [...command];
+    }
+    if (command[0]?.toLowerCase() === "timeout") {
+      return [...command];
+    }
+    return ["timeout", `${sec}s`, ...command];
+  }
+  if (!looksLikeForegroundLongLivedServer(command)) {
+    return command;
+  }
+  // Prefix only — never rewrite the body (heredoc-safe).
+  return `timeout ${sec}s ${command}`;
+}
+
+/**
+ * Compact diagnostic string telling the agent how to verify HTTP without
+ * blocking bash on a long-lived server.
+ */
+export function foregroundServerHangHint(command: string): string {
+  return [
+    "=== foreground server hang guard ===",
+    `detected: ${truncateCmd(command)}`,
+    "hint: long-lived servers never exit in foreground bash",
+    FOREGROUND_SERVER_VERIFY_HINT,
+    "=== end diagnostic ===",
+  ].join("\n");
 }

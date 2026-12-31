@@ -1,17 +1,21 @@
 /**
- * Path C V11-2 — OS sandbox command runner with automatic `node --test`
- * hang protection.
+ * Path C V11-2 / V15-1 — OS sandbox command runner with automatic hang
+ * protection.
  *
  * Wraps {@link runSandboxedCommand} so every sandboxed invocation of
  * `node --test` gets `--test-timeout=15000` (unless the caller already set
- * one). On wall-clock / command timeout, attaches {@link analyzeCommandTimeout}
- * diagnostics so the model sees the unfinished test name instead of a mute
- * kill.
+ * one), and foreground long-lived server starts (`node server.mjs`,
+ * `npm run dev`, …) are capped with `timeout 8s` so they cannot burn the
+ * full bash wall-clock. On wall-clock / command timeout, attaches
+ * {@link analyzeCommandTimeout} diagnostics so the model sees the unfinished
+ * test name / server-hang hint instead of a mute kill.
  */
 
 import type { ExecCommand } from "../../contracts/exec-command.js";
 import {
   analyzeCommandTimeout,
+  DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
+  withForegroundServerTimeout,
   withNodeTestTimeout,
 } from "./hang-diagnostics.js";
 import {
@@ -90,12 +94,79 @@ export function prepareCommandWithNodeTestTimeout(
   return command;
 }
 
+/**
+ * V15-1: wrap foreground long-lived server starts with `timeout <sec>s`.
+ * Applies to direct argv (`node server.mjs`) and shell `-lc` scripts.
+ */
+export function prepareCommandWithForegroundServerTimeout(
+  command: ExecCommand,
+  timeoutSec: number = DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
+): ExecCommand {
+  const sec = Math.max(1, Math.floor(timeoutSec));
+  const bin = command.command;
+  const args = [...command.args];
+
+  // Direct: node server.mjs / npm run dev
+  const direct = withForegroundServerTimeout([bin, ...args], sec);
+  if (
+    direct.length !== args.length + 1 ||
+    direct.some((t, i) => t !== (i === 0 ? bin : args[i - 1]))
+  ) {
+    return {
+      ...command,
+      command: direct[0]!,
+      args: direct.slice(1),
+    };
+  }
+
+  // Shell wrapper: bash -lc "node server.mjs"
+  if (isShellBinary(bin)) {
+    const idx = scriptArgIndex(args);
+    if (idx >= 0) {
+      const script = args[idx]!;
+      const next = withForegroundServerTimeout(script, sec);
+      if (next !== script) {
+        const newArgs = [...args];
+        newArgs[idx] = next;
+        return { ...command, args: newArgs };
+      }
+    }
+  }
+
+  return command;
+}
+
+/**
+ * Apply all hang guards (node --test timeout + foreground server cap).
+ */
+export function prepareCommandWithHangGuards(
+  command: ExecCommand,
+  options?: {
+    nodeTestTimeoutMs?: number;
+    foregroundServerTimeoutSec?: number;
+  },
+): ExecCommand {
+  const withNode = prepareCommandWithNodeTestTimeout(
+    command,
+    options?.nodeTestTimeoutMs ?? DEFAULT_NODE_TEST_TIMEOUT_MS,
+  );
+  return prepareCommandWithForegroundServerTimeout(
+    withNode,
+    options?.foregroundServerTimeoutSec ?? DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
+  );
+}
+
 export interface RunOsSandboxedCommandInput extends RunSandboxedCommandInput {
   /**
    * Per-test timeout to inject into bare `node --test` commands.
    * Default {@link DEFAULT_NODE_TEST_TIMEOUT_MS} (15000).
    */
   nodeTestTimeoutMs?: number;
+  /**
+   * V15-1: wall-clock seconds for foreground long-lived server starts.
+   * Default {@link DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC} (8).
+   */
+  foregroundServerTimeoutSec?: number;
 }
 
 export interface RunOsSandboxedCommandResult extends RunSandboxedCommandResult {
@@ -142,10 +213,12 @@ function attachHangDiagnostic(
 export async function runOsSandboxedCommand(
   input: RunOsSandboxedCommandInput,
 ): Promise<RunOsSandboxedCommandResult> {
-  const prepared = prepareCommandWithNodeTestTimeout(
-    input.command,
-    input.nodeTestTimeoutMs ?? DEFAULT_NODE_TEST_TIMEOUT_MS,
-  );
+  const prepared = prepareCommandWithHangGuards(input.command, {
+    nodeTestTimeoutMs:
+      input.nodeTestTimeoutMs ?? DEFAULT_NODE_TEST_TIMEOUT_MS,
+    foregroundServerTimeoutSec:
+      input.foregroundServerTimeoutSec ?? DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
+  });
   const result = await runSandboxedCommand({
     ...input,
     command: prepared,

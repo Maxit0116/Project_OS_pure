@@ -1,3 +1,7 @@
+import {
+  computeEffectiveTokens,
+  type TokenUsageForBudget,
+} from "./effective-token-budget.js";
 import type {
   AgentFileDiffRecord,
   AgentModelTurnUsage,
@@ -47,11 +51,22 @@ export class TrajectoryRecorder {
     inputTokens: number;
     outputTokens: number;
     toolCalls?: number;
+    cacheReadInputTokens?: number;
+    cacheCreationInputTokens?: number;
   }): void {
     this.inputTokens = Math.max(0, usage.inputTokens);
     this.outputTokens = Math.max(0, usage.outputTokens);
     if (usage.toolCalls !== undefined) {
       this.toolCalls = Math.max(0, usage.toolCalls);
+    }
+    if (usage.cacheReadInputTokens !== undefined) {
+      this.cacheReadInputTokens = Math.max(0, usage.cacheReadInputTokens);
+    }
+    if (usage.cacheCreationInputTokens !== undefined) {
+      this.cacheCreationInputTokens = Math.max(
+        0,
+        usage.cacheCreationInputTokens,
+      );
     }
   }
 
@@ -64,8 +79,28 @@ export class TrajectoryRecorder {
     }
   }
 
+  /** Raw cumulative input+output (legacy accounting). */
   totalTokens(): number {
     return this.inputTokens + this.outputTokens;
+  }
+
+  /**
+   * V15-1 KV-cache-aware effective tokens for run-budget checks.
+   * Cache hits count at 10%; falls back to {@link totalTokens} without cache
+   * telemetry.
+   */
+  effectiveTokens(): number {
+    return computeEffectiveTokens(this.usageForBudget());
+  }
+
+  usageForBudget(): TokenUsageForBudget {
+    return {
+      inputTokens: this.inputTokens,
+      outputTokens: this.outputTokens,
+      ...(this.cacheReadInputTokens > 0
+        ? { cacheReadInputTokens: this.cacheReadInputTokens }
+        : {}),
+    };
   }
 
   toolCallCount(): number {
@@ -76,11 +111,19 @@ export class TrajectoryRecorder {
     inputTokens: number;
     outputTokens: number;
     toolCalls: number;
+    cacheReadInputTokens?: number;
+    cacheCreationInputTokens?: number;
   } {
     return {
       inputTokens: this.inputTokens,
       outputTokens: this.outputTokens,
       toolCalls: this.toolCalls,
+      ...(this.cacheReadInputTokens > 0
+        ? { cacheReadInputTokens: this.cacheReadInputTokens }
+        : {}),
+      ...(this.cacheCreationInputTokens > 0
+        ? { cacheCreationInputTokens: this.cacheCreationInputTokens }
+        : {}),
     };
   }
 

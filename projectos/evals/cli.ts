@@ -102,7 +102,7 @@ function parseArgs(argv: string[]): {
   abCandidatePath: string | null;
   abOutMd: string | null;
   abOutJson: string | null;
-  /** Path C V14-1: force-enable explore_codebase on deepseek (default on). */
+  /** Path C V15-1: force-enable explore_codebase on deepseek (default off / opt-in). */
   explore: boolean | null;
   /** Path C V14-1: force-disable zero-diff finish gate on deepseek. */
   noZeroDiffGate: boolean;
@@ -382,9 +382,9 @@ Options:
                          only on DiffVerifier failure does Attempt 2+ spawn
                          in a fresh clean-slate worktree with a priorFailureBrief.
                          Ignored for --runner deepseek-baseline (always 1).
-  --explore              V14-1: force-enable explore_codebase on --runner
-                         deepseek (already default-on for Path C).
-  --no-explore           V14-1: disable explore_codebase on --runner deepseek.
+  --explore              V15-1: opt-in explore_codebase on --runner deepseek
+                         (default off after V14 +259k token tax / 0 wins).
+  --no-explore           V15-1: explicitly keep explore_codebase off (default).
                          Ignored for deepseek-baseline (always off).
   --no-zero-diff-gate    V14-1: disable the zero-diff finish gate on --runner
                          deepseek (default-on for Path C). Ignored for

@@ -10,7 +10,10 @@
 
 import { ProjectOSError } from "../../../errors.js";
 import { runHarnessShell } from "../../harness/run-shell.js";
-import { analyzeCommandTimeout } from "../../harness/hang-diagnostics.js";
+import {
+  analyzeCommandTimeout,
+  withForegroundServerTimeout,
+} from "../../harness/hang-diagnostics.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { resolveHostProjectOsBinDir } from "../sandbox/os-sandbox-wrapper.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
@@ -110,11 +113,15 @@ export const bashTool: AgentToolDefinition = {
     additionalProperties: false,
   },
   async execute(args, ctx) {
-    const command =
+    const rawCommand =
       typeof args.command === "string" ? args.command.trim() : "";
-    if (!command) {
+    if (!rawCommand) {
       return { ok: false, isError: true, content: "command is required" };
     }
+    // V15-1: cap foreground long-lived servers before they burn the 60s bash
+    // wall-clock (runtime-fullstack-pagination-cursor hang). Idempotent when
+    // os-sandbox-runner also applies the same guard on the -lc script.
+    const command = withForegroundServerTimeout(rawCommand);
     const timeoutMs =
       typeof args.timeoutMs === "number" && args.timeoutMs >= 100
         ? Math.min(args.timeoutMs, 300_000)

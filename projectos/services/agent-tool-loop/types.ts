@@ -654,8 +654,9 @@ export interface AgentToolLoopOptions {
    */
   delegation?: boolean | AgentToolLoopDelegationOptions;
   /**
-   * Path C V13-3 isolated read-only explore subagent (`explore_codebase`).
-   * Opt-in (default false) so the golden 6-primitive profile stays unchanged.
+   * Path C V13-3 / V15-1 isolated read-only explore subagent (`explore_codebase`).
+   * Opt-in (default false) — V14 default-on burned +259k tokens with 0 wins on
+   * medium repos; Path C deepseek keeps this off unless `--explore`.
    * When enabled, registers a single delegated tool that runs discovery in a
    * clean child loop and returns only a compact `<explore_report>`.
    */
@@ -746,6 +747,11 @@ export interface AgentToolLoopResult {
   startedAt: string;
   completedAt: string;
   durationMs: number;
+  /**
+   * Canonical V15-1 reasons: `completed` | `max_turns` | `budget_exceeded` |
+   * `aborted` | `error` (plus diagnostic aliases like `wall_clock`).
+   * Token-budget exhaustion uses `budget_exceeded` (KV-cache-aware ceiling).
+   */
   stopReason: string;
   error?: string;
   /** Present when durability hooks were armed for this run. */

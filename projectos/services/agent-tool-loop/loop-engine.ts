@@ -117,6 +117,13 @@ import {
   shouldInjectZeroDiffFinishNudge,
   zeroDiffFinishGateEvent,
 } from "./zero-diff-finish-gate.js";
+import {
+  armFinishRepairGrace,
+  createFinishRepairGraceState,
+  evaluateTokenBudgetExhaustion,
+  normalizeAgentStopReason,
+  shouldAutoArmFinishRepairGrace,
+} from "./effective-token-budget.js";
 
 const DEFAULT_MAX_TURNS = 24;
 const DEFAULT_MAX_WALL_MS = 180_000;
@@ -286,6 +293,8 @@ export class AgentToolLoopEngine {
     );
     const zeroDiffState = createZeroDiffFinishGateState();
     let pendingZeroDiffHint: string | null = null;
+    /** Path C V15-1: finish/repair grace so budget never bypasses gate/repair. */
+    const finishRepairGrace = createFinishRepairGraceState();
     /** V11-1 / V12-2: track workspace mutations beyond discipline editCount (bash/git/mtime). */
     let workspaceMutated = false;
     /** V12-2: baseline mtime/size fingerprint for non-git temp workspaces. */
@@ -650,16 +659,58 @@ export class AgentToolLoopEngine {
           });
           break;
         }
-        if (maxTokens !== undefined && trajectory.totalTokens() >= maxTokens) {
-          status = "budget_exhausted";
-          stopReason = "token_budget";
-          trajectory.emit({
-            kind: "budget",
-            reason: "token_budget",
-            detail: `Exceeded ${maxTokens} token budget`,
-            timestamp: nowIso(),
+        if (maxTokens !== undefined) {
+          // V15-1: auto-arm finish/repair grace before killing the loop so a
+          // zero-diff nudge / DiffVerifier repair is never silently skipped.
+          const autoArm = shouldAutoArmFinishRepairGrace({
+            zeroDiffFinishGate,
+            zeroDiffNudgesRemaining:
+              zeroDiffState.nudgesTriggered < ZERO_DIFF_NUDGE_LIMIT,
+            workspaceMutated:
+              workspaceMutated ||
+              disciplineState.editCount > 0 ||
+              trajectory.fileDiffs.length > 0,
+            postEditVerifierEnabled: postEditVerifier.enabled,
+            postEditRepairsRemaining:
+              postEditState.repairRoundsUsed < postEditVerifier.maxRepairRounds,
+            postEditVerifierRan,
           });
-          break;
+          if (autoArm.arm && autoArm.reason) {
+            armFinishRepairGrace(finishRepairGrace, autoArm.reason);
+          }
+
+          const budgetDecision = evaluateTokenBudgetExhaustion({
+            usage: trajectory.usageForBudget(),
+            maxTokens,
+            grace: finishRepairGrace,
+          });
+          if (budgetDecision.exhausted) {
+            status = "budget_exhausted";
+            stopReason = "budget_exceeded";
+            trajectory.emit({
+              kind: "budget",
+              reason: "token_budget",
+              detail:
+                `Exceeded effective token budget ` +
+                `(${budgetDecision.effectiveTokens}/${budgetDecision.effectiveCeiling}` +
+                `; raw=${trajectory.totalTokens()}, maxTokens=${maxTokens})`,
+              timestamp: nowIso(),
+            });
+            break;
+          }
+          if (budgetDecision.consumedGraceTurn) {
+            trajectory.emit({
+              kind: "budget",
+              reason: "token_budget",
+              detail:
+                `Finish/repair grace turn consumed ` +
+                `(${finishRepairGrace.reason ?? "grace"}; ` +
+                `effective=${budgetDecision.effectiveTokens}/` +
+                `${budgetDecision.effectiveCeiling}; ` +
+                `graceTurnsLeft=${finishRepairGrace.turnsRemaining})`,
+              timestamp: nowIso(),
+            });
+          }
         }
         if (trajectory.toolCallCount() >= maxToolCalls) {
           status = "budget_exhausted";
@@ -1404,6 +1455,11 @@ export class AgentToolLoopEngine {
               postEditState.repairRoundsUsed += 1;
               // Soft nudge already covered by the hard gate this cycle.
               markPreFinishVerificationInjected(disciplineState);
+              // V15-1: reserve finish/repair grace so budget cannot abort repair.
+              armFinishRepairGrace(
+                finishRepairGrace,
+                "post_edit_verifier_repair",
+              );
               trajectory.emit({
                 kind: "post_edit_verifier",
                 phase: "repair_injected",
@@ -1472,6 +1528,8 @@ export class AgentToolLoopEngine {
           ) {
             pendingZeroDiffHint = ZERO_DIFF_FINISH_NUDGE;
             markZeroDiffFinishNudgeInjected(zeroDiffState);
+            // V15-1: reserve finish/repair grace so budget cannot abort the nudge.
+            armFinishRepairGrace(finishRepairGrace, "zero_diff_finish_gate");
             trajectory.emit(
               zeroDiffFinishGateEvent({
                 turn,
@@ -1506,13 +1564,16 @@ export class AgentToolLoopEngine {
       }
     } catch (err) {
       status = options.signal?.aborted ? "aborted" : "failed";
-      stopReason = status;
+      stopReason = status === "aborted" ? "aborted" : "error";
       error = err instanceof Error ? err.message : String(err);
       emitRunEvent({
         type: "step_failed",
         payload: { error },
       });
     }
+
+    // Normalize token-budget aliases toward the V15-1 canonical stopReason.
+    stopReason = normalizeAgentStopReason(stopReason);
 
     // V12-2: final postEditVerifier pass when the loop exits cleanly or hits
     // turn/token budget after workspace edits, but never got a clean-stop
@@ -1525,6 +1586,7 @@ export class AgentToolLoopEngine {
         status === "budget_exhausted" ||
         stopReason === "max_turns" ||
         stopReason === "token_budget" ||
+        stopReason === "budget_exceeded" ||
         stopReason === "wall_clock" ||
         stopReason === "max_tool_calls")
     ) {

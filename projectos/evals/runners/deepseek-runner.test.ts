@@ -9,7 +9,9 @@ import { runWithTimeout } from "../runner.js";
 import {
   createDeepSeekEvalRunner,
   DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
+  resolveDeepSeekPathCOptions,
 } from "./deepseek-runner.js";
+import { createDeepSeekBaselineEvalRunner } from "./deepseek-baseline-runner.js";
 import {
   countSystemMessages,
   createOpenAiCompatibleToolLoopModel,
@@ -1141,6 +1143,65 @@ describe("createDeepSeekEvalRunner", () => {
     } finally {
       bonSpy.mockRestore();
       loopSpy.mockRestore();
+    }
+  });
+});
+
+describe("V15-1 deepseek Path C defaults (explore opt-in)", () => {
+  it("defaults enableExploreSubagent=false and zeroDiffFinishGate=true for deepseek", () => {
+    expect(resolveDeepSeekPathCOptions({})).toMatchObject({
+      enableExploreSubagent: false,
+      zeroDiffFinishGate: true,
+      postEditVerifier: true,
+    });
+    expect(
+      resolveDeepSeekPathCOptions({ enableExploreSubagent: true })
+        .enableExploreSubagent,
+    ).toBe(true);
+  });
+
+  it("keeps deepseek-baseline pure (explore + zeroDiff + verifier all false)", () => {
+    expect(
+      resolveDeepSeekPathCOptions({ rawBaseline: true }),
+    ).toMatchObject({
+      enableExploreSubagent: false,
+      zeroDiffFinishGate: false,
+      postEditVerifier: false,
+    });
+    expect(createDeepSeekBaselineEvalRunner({}).id).toBe("deepseek-baseline");
+  });
+
+  it("wires opt-in --explore through createDeepSeekEvalRunner", async () => {
+    const seen: AgentToolLoopOptions[] = [];
+    const spy = vi
+      .spyOn(agentToolLoop, "runAgentToolLoop")
+      .mockImplementation(async (options) => {
+        seen.push(options);
+        return stubLoopResult(options, {
+          status: "completed",
+          stopReason: "completed",
+        });
+      });
+    try {
+      const { workspaceDir, dispose } = materializeFixture(
+        "bugfix-typo-constant",
+      );
+      disposers.push(dispose);
+      await createDeepSeekEvalRunner({
+        enableExploreSubagent: true,
+        modelOverride: {
+          async completeTurn() {
+            return { output: "ok", finishReason: "stop" };
+          },
+        },
+      }).runTask({
+        task: getEvalTask("bugfix-typo-constant"),
+        workspaceDir,
+      });
+      expect(seen[0]?.enableExploreSubagent).toBe(true);
+      expect(seen[0]?.zeroDiffFinishGate).toBe(true);
+    } finally {
+      spy.mockRestore();
     }
   });
 });
