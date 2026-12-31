@@ -291,11 +291,12 @@ describe("AgentToolLoop live stuck-loop breaker", () => {
     expect(result.stopReason).toBe("stuck_loop");
     expect(result.durability?.stuckLoopReport).toBeTruthy();
 
-    // Recovery hint must have been injected as a system message before a later turn.
+    // V17: recovery hint is a trailing user message (system+tools prefix must
+    // stay byte-stable for KV-cache). Accept either role for older fixtures.
     const sawHint = model.requests.some((req) =>
       req.messages.some(
         (m) =>
-          m.role === "system" &&
+          (m.role === "user" || m.role === "system") &&
           typeof m.content === "string" &&
           m.content.includes("Stuck-loop breaker"),
       ),

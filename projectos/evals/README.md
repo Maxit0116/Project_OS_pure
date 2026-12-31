@@ -11,6 +11,7 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - **6 large-repo** Path C blind-discovery tasks on a ~40-file TypeScript monorepo (V10-1) via `--suite large-repo`.
 - **6 real-repo-replay** Path C full-repo commit-replay tasks (V13-1) via `--suite real-repo-replay` — isolated snapshot of the live `projectos/` tree (hundreds of real TS sources; behavioral vitest + focused `tsc --noEmit`).
 - **6 runtime-fullstack** Path C live HTTP/API Node server tasks (V14-3 / V16) via `--suite runtime-fullstack` — graded by booting `server.mjs` + `runRuntimeVerification` (ephemeral PORT, process-group cleanup; includes SSE + concurrent race bursts).
+- **6 hard-engineering** V17 tier-2 multi-module TypeScript tasks plus one live HTTP drain task via `--suite hard-engineering` — contract migration, job dispatcher (SPEC-driven), txn rollback, indirect root-cause, event compaction, fullstack SSE + SIGTERM drain.
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
 - Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `acp` (Path C ACP), `grok-build` (V13-4 Grok Build Cloud Agents), `deepseek` (live OpenAI-compatible / DeepSeek), `deepseek-baseline` (V13-2 raw DeepSeek harness with Path C upgrades off).
@@ -57,6 +58,10 @@ npx tsx evals/cli.ts --suite real-repo-replay --runner tool-loop
 npm run eval:runtime-fullstack
 npx tsx evals/cli.ts --suite runtime-fullstack --runner mock
 
+# V17 hard-engineering tier-2 suite
+npm run eval:hard-engineering
+npx tsx evals/cli.ts --suite hard-engineering --runner mock
+
 # AG-13 stress harness (checkpoint / watchdog / worktree)
 npm run eval:stress
 
@@ -97,8 +102,10 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 | `self-repo` | 6 Project OS–pattern multi-file TypeScript tasks (V9-4) | no |
 | `large-repo` | 6 blind-discovery tasks on a ~40-file monorepo (V10-1; V11-3 behavioral) | no |
 | `real-repo-replay` | 6 full-repo tasks on a live `projectos/` snapshot (V13-1 behavioral) | no |
+| `runtime-fullstack` | 6 live HTTP/API Node server tasks (V14-3 / V16) | no |
+| `hard-engineering` | 6 tier-2 multi-module tasks (V17; unsaturated ceiling) | no |
 | `stress` | 5 deterministic V3/V4 module stress scenarios | no |
-| `all` | core + endurance + realworld + self-repo + large-repo + real-repo-replay + stress | no |
+| `all` | core + endurance + realworld + self-repo + large-repo + real-repo-replay + runtime-fullstack + hard-engineering + stress | no |
 
 ## Runners
 

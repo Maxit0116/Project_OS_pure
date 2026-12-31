@@ -93,25 +93,30 @@ function reportOf(tasks: EvalTaskReport[]): EvalReport {
   };
 }
 
-describe("trajectory-persist (V15 --save-trajectories)", () => {
+describe("trajectory-persist (V15/V17 --save-trajectories)", () => {
   it("maps eval task + trace into a CodingTrajectoryRecord", () => {
     const task = taskReport();
     const trace: EvalRunTrace = {
       taskId: task.taskId,
       turns: 3,
       durationMs: 1_200,
+      model: "deepseek-chat",
       toolCalls: [
         {
           name: "read_file",
           ok: true,
           path: "src/index.js",
           args: { path: "src/index.js" },
+          durationMs: 12,
+          outputPreview: "export function main() {}",
         },
         {
           name: "bash",
           ok: false,
           error: "DEEPSEEK_API_KEY=sk-test-fake-0000 exploded",
           args: { command: "echo $DEEPSEEK_API_KEY" },
+          durationMs: 88,
+          outputPreview: "DEEPSEEK_API_KEY=sk-test-fake-0000 exploded",
         },
       ],
       filesWritten: [],
@@ -123,7 +128,8 @@ describe("trajectory-persist (V15 --save-trajectories)", () => {
       task,
       trace,
       suite: "core",
-      model: "deepseek-chat",
+      // CLI --model omitted on purpose: V17 must prefer trace.model.
+      model: null,
       index: 0,
     });
 
@@ -131,6 +137,7 @@ describe("trajectory-persist (V15 --save-trajectories)", () => {
     expect(record.runner).toBe("deepseek");
     expect(record.suite).toBe("core");
     expect(record.model).toBe("deepseek-chat");
+    expect(record.model).not.toBe("unknown");
     expect(record.stopReason).toBe("max_turns");
     expect(record.failureClass).toBe("incomplete_plan");
     expect(record.tokens.cachedInput).toBe(400);
@@ -138,6 +145,12 @@ describe("trajectory-persist (V15 --save-trajectories)", () => {
     expect(record.tokens.effectiveTokens).toBe(740);
     expect(record.toolCalls).toHaveLength(2);
     expect(record.toolCalls[0]?.name).toBe("read_file");
+    expect(record.toolCalls[0]?.durationMs).toBe(12);
+    expect(record.toolCalls[0]?.durationMs).toBeGreaterThan(0);
+    expect(record.toolCalls[0]?.outputPreview).toContain("export function main");
+    expect(record.toolCalls[1]?.durationMs).toBe(88);
+    expect(record.toolCalls[1]?.outputPreview).toContain("[REDACTED]");
+    expect(record.toolCalls[1]?.outputPreview).not.toContain("sk-test-fake-0000");
   });
 
   it("saves sanitized trajectories + analysis when dir is provided", () => {

@@ -4,6 +4,10 @@
  * Maps graded eval tasks + run traces into sanitized CodingTrajectoryRecord
  * entries. Opt-in only (`--save-trajectories <dir>`); default CI paths stay
  * untouched.
+ *
+ * Path C V17: propagate real per-tool `durationMs`, resolved `model`, and
+ * redacted `outputPreview` (V16 trajectories had durationMs:0 / model:unknown /
+ * empty previews).
  */
 import { createHash, randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -11,6 +15,7 @@ import { join } from "node:path";
 
 import { computeEffectiveTokens } from "../services/agent-tool-loop/effective-token-budget.js";
 import {
+  redactTrajectorySecrets,
   TrajectoryStore,
   type CodingTrajectoryRecord,
   type CodingTrajectoryToolCall,
@@ -20,6 +25,7 @@ import type {
   EvalReport,
   EvalRunTrace,
   EvalTaskReport,
+  EvalToolCallTrace,
   FailureTaxonomy,
 } from "./types.js";
 
@@ -33,6 +39,9 @@ const FAILURE_CLASSES = new Set<string>([
   "incomplete_plan",
   "unknown",
 ]);
+
+/** Soft cap for trajectory outputPreview before TrajectoryStore clamps further. */
+export const TRAJECTORY_OUTPUT_PREVIEW_MAX_CHARS = 800;
 
 function asFailureClass(
   value: FailureTaxonomy | string | null | undefined,
@@ -52,6 +61,27 @@ function summarizeArgs(args: Record<string, unknown> | undefined): string {
   }
 }
 
+/**
+ * Build a redacted, bounded output preview for TrajectoryStore.
+ * Prefer explicit `outputPreview`, then error text, then path hint.
+ */
+export function buildToolOutputPreview(
+  call: EvalToolCallTrace,
+  maxChars: number = TRAJECTORY_OUTPUT_PREVIEW_MAX_CHARS,
+): string {
+  const raw =
+    (typeof call.outputPreview === "string" && call.outputPreview.trim()
+      ? call.outputPreview
+      : null) ??
+    (typeof call.error === "string" && call.error.trim()
+      ? call.error
+      : null) ??
+    (call.path ? `path=${call.path}` : "");
+  const redacted = redactTrajectorySecrets(raw);
+  if (redacted.length <= maxChars) return redacted;
+  return `${redacted.slice(0, maxChars)}…[truncated ${redacted.length - maxChars} chars]`;
+}
+
 function mapToolCalls(
   trace: EvalRunTrace | undefined,
 ): CodingTrajectoryToolCall[] {
@@ -61,8 +91,8 @@ function mapToolCalls(
     name: call.name,
     argsSummary: summarizeArgs(call.args),
     ok: call.ok,
-    durationMs: 0,
-    outputPreview: call.error ?? (call.path ? `path=${call.path}` : ""),
+    durationMs: Math.max(0, Number(call.durationMs) || 0),
+    outputPreview: buildToolOutputPreview(call),
   }));
 }
 
@@ -123,6 +153,18 @@ function trajectoryIdFor(
   return `${report.runnerId}-${task.taskId}-${digest}`;
 }
 
+/** Prefer trace.model, then explicit CLI model, never empty → "unknown". */
+export function resolveTrajectoryModel(input: {
+  trace?: EvalRunTrace;
+  model?: string | null;
+}): string {
+  const fromTrace = input.trace?.model?.trim();
+  if (fromTrace) return fromTrace;
+  const fromArg = input.model?.trim();
+  if (fromArg) return fromArg;
+  return "unknown";
+}
+
 export function evalTaskToCodingTrajectory(input: {
   report: EvalReport;
   task: EvalTaskReport;
@@ -147,7 +189,10 @@ export function evalTaskToCodingTrajectory(input: {
     taskId: task.taskId,
     suite,
     runner: report.runnerId,
-    model: model?.trim() || "unknown",
+    model: resolveTrajectoryModel({
+      ...(trace ? { trace } : {}),
+      model: model ?? null,
+    }),
     passed: task.passed,
     stopReason: task.stopReason ?? (task.passed ? "completed" : "unknown"),
     turns: task.turns,
@@ -180,13 +225,14 @@ export function saveEvalReportTrajectories(input: {
   let saved = 0;
   for (let i = 0; i < input.report.tasks.length; i += 1) {
     const task = input.report.tasks[i]!;
+    const trace = byTaskId.get(task.taskId);
     store.save(
       evalTaskToCodingTrajectory({
         report: input.report,
         task,
-        trace: byTaskId.get(task.taskId),
+        ...(trace ? { trace } : {}),
         suite: input.suite,
-        model: input.model,
+        model: input.model ?? null,
         index: i,
       }),
     );

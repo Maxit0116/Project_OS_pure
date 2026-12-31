@@ -1,25 +1,7 @@
-# Job dispatcher SPEC
+# Job Dispatcher SPEC
 
-Implement `createDispatcher(options)` returning a dispatcher API.
-
-## Job shape
-```ts
-{ id: string; priority: number; run: () => Promise<void> }
-```
-Higher `priority` runs first.
-
-## Rate limit
-Token bucket: `maxTokens` capacity, refill `refillPerMs` tokens per millisecond.
-Each started job consumes 1 token. If no token, wait until refill (do not throw).
-
-## AbortSignal
-If `options.signal` aborts, stop dequeuing new jobs. In-flight jobs are not killed.
-
-## Idempotency
-`submit(key, job)`: if `key` already in-flight OR completed within `idempotencyTtlMs`, return the same promise (coalesce).
-
-## drain()
-Returns a promise that resolves when all in-flight jobs finish. While draining, `submit` rejects with `DrainingError`.
-
-## createDispatcher options
-`maxTokens`, `refillPerMs`, `idempotencyTtlMs`, optional `signal`.
+1. Priority queue: higher numeric priority runs first; FIFO within same priority.
+2. Token-bucket rate limit: at most `rate` jobs may start per `perMs` window.
+3. Cancellation: AbortSignal abort rejects with a message including `aborted`.
+4. Idempotency: same `key` coalesces in-flight callers; successful results reuse for `ttlMs`; errors are not cached.
+5. drain(): reject new submits with message including `draining`; resolve after in-flight work finishes.

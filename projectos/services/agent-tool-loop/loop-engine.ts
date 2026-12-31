@@ -449,6 +449,8 @@ export class AgentToolLoopEngine {
       };
     }
 
+    // V17: build the system prefix once. Explore hint + repo-map must both
+    // fold into the same frozen string — never mutate mid-run (KV-cache).
     let effectiveSystemPrompt = exploreEnabled
       ? appendExplorePromptHint(systemPrompt)
       : systemPrompt;
@@ -466,7 +468,7 @@ export class AgentToolLoopEngine {
         allowedReadPaths: options.policy.allowedReadPaths,
       });
       effectiveSystemPrompt = appendRepoMapToSystemPrompt(
-        systemPrompt,
+        effectiveSystemPrompt,
         repoMap,
       );
       repoMapIncluded = true;
@@ -725,7 +727,9 @@ export class AgentToolLoopEngine {
         }
 
         if (pendingStuckHint) {
-          messages.push({ role: "system", content: pendingStuckHint });
+          // V17: trailing user message only — mid-run `role: "system"` breaks
+          // prompt-cache prefix stability (system+tools must stay byte-identical).
+          messages.push({ role: "user", content: pendingStuckHint });
           pendingStuckHint = null;
         }
 

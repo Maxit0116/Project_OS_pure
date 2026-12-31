@@ -40,6 +40,11 @@ import type {
   VerificationTestFailure,
   VerificationTypecheckError,
 } from "./types.js";
+import {
+  digestVerificationCommands,
+  sharedWorkspaceVerificationCache,
+  workspaceVerificationFingerprints,
+} from "./verification-cache.js";
 
 export const DEFAULT_VERIFICATION_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_DIFF_CHARS = 48_000;
@@ -689,6 +694,11 @@ export async function runWorkspaceVerification(
   const maxDiffChars = options.maxDiffChars ?? DEFAULT_MAX_DIFF_CHARS;
   const runner = options.runner ?? defaultVerificationCommandRunner;
   const notes: string[] = [];
+  // Injectable runners are almost always unit tests asserting every spawn —
+  // keep cache opt-in for those. Production (default runner) caches by default.
+  const cacheEnabled =
+    options.verificationCache ?? options.runner === undefined;
+  const cache = options.cache ?? sharedWorkspaceVerificationCache;
 
   const diffSummary = collectDiffSummary({
     workspaceRoot: options.workspaceRoot,
@@ -702,8 +712,36 @@ export async function runWorkspaceVerification(
   let testsSkipped = false;
 
   const wantTypecheck = options.typecheck !== false;
+  const wantTestsEarly = options.runTests !== false;
   const tsProjects = discoverWorkspaceTsconfigProjects(options.workspaceRoot);
   const hasTsconfig = tsProjects.length > 0;
+
+  // V17: before spending wall-clock on tsc/tests, reuse a prior identical
+  // passing check when the workspace fingerprint is unchanged.
+  if (cacheEnabled) {
+    const { fingerprintDigest } = workspaceVerificationFingerprints(
+      options.workspaceRoot,
+    );
+    const commandDigest = digestVerificationCommands({
+      typecheck: wantTypecheck,
+      runTests: wantTestsEarly,
+      ...(options.testCommand ? { testCommand: options.testCommand } : {}),
+      ...(tsProjects.length > 0 ? { tscProjects: tsProjects } : {}),
+    });
+    const cached = cache.lookup({
+      workspaceRoot: options.workspaceRoot,
+      fingerprintDigest,
+      commandDigest,
+    });
+    if (cached) {
+      return {
+        ...cached,
+        // Refresh diff summary for the caller; keep cache-hit notes/skip flags.
+        diffSummary,
+        durationMs: Date.now() - started,
+      };
+    }
+  }
 
   if (wantTypecheck && hasTsconfig) {
     // Production never falls back to `npx tsc` (hang risk). Injectable test
@@ -854,7 +892,7 @@ export async function runWorkspaceVerification(
 
   const passed = typecheckErrors.length === 0 && testFailures.length === 0;
 
-  return {
+  const report: VerificationReport = {
     passed,
     typecheckErrors,
     testFailures,
@@ -864,6 +902,30 @@ export async function runWorkspaceVerification(
     ...(testsSkipped ? { testsSkipped: true } : {}),
     ...(notes.length > 0 ? { notes } : {}),
   };
+
+  // V17: remember passing results so DiffVerifier → Best-of-N (or repeated
+  // identical bash/tsc) can skip when the workspace stays byte-identical.
+  if (cacheEnabled && report.passed) {
+    const { fingerprintDigest } = workspaceVerificationFingerprints(
+      options.workspaceRoot,
+    );
+    const commandDigest = digestVerificationCommands({
+      typecheck: wantTypecheck,
+      runTests: options.runTests !== false,
+      ...(options.testCommand ? { testCommand: options.testCommand } : {}),
+      ...(tsProjects.length > 0 ? { tscProjects: tsProjects } : {}),
+    });
+    cache.save(
+      {
+        workspaceRoot: options.workspaceRoot,
+        fingerprintDigest,
+        commandDigest,
+      },
+      report,
+    );
+  }
+
+  return report;
 }
 
 /** Compact one-line summary for repair prompts / events. */

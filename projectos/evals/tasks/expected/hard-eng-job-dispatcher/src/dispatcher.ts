@@ -1,94 +1,110 @@
-import type { Dispatcher, DispatcherOptions, Job } from "./types.ts";
-import { DrainingError } from "./types.ts";
-import { dequeue, enqueue, queueSize } from "./queue.ts";
-import { acquireToken, createBucket } from "./rate-limit.ts";
-import { getCoalesced, track } from "./idempotency.ts";
+import { createPriorityQueue } from "./queue.ts";
+import { createTokenBucket } from "./rate-limit.ts";
+import { createIdempotencyStore } from "./idempotency.ts";
+import type { DispatcherOptions, JobFn, SubmitOptions } from "./types.ts";
 
-export function createDispatcher(options: DispatcherOptions): Dispatcher {
-  const bucket = createBucket(options.maxTokens, options.refillPerMs);
+export function createDispatcher(opts: DispatcherOptions) {
+  const concurrency = Math.max(1, opts.concurrency);
+  const queue = createPriorityQueue<unknown>();
+  const bucket = createTokenBucket(opts.rate, opts.perMs);
+  const idem = createIdempotencyStore(opts.ttlMs);
+  let running = 0;
   let draining = false;
-  let inFlight = 0;
-  let pumping = false;
-  let pumpScheduled = false;
-  let drainResolve: (() => void) | undefined;
+  const drainWaiters: Array<() => void> = [];
 
-  const schedulePump = (): void => {
-    if (pumpScheduled) return;
-    pumpScheduled = true;
-    queueMicrotask(() => {
-      pumpScheduled = false;
+  function maybeResolveDrain(): void {
+    if (draining && running === 0 && queue.pendingCount() === 0) {
+      for (const w of drainWaiters.splice(0)) w();
+    }
+  }
+
+  function pump(): void {
+    while (running < concurrency) {
+      const item = queue.dequeue();
+      if (!item) break;
+      running += 1;
+      void (async () => {
+        try {
+          if (item.signal?.aborted) throw new Error("aborted");
+          await bucket.take();
+          if (item.signal?.aborted) throw new Error("aborted");
+          const result = await new Promise<unknown>((resolve, reject) => {
+            let settled = false;
+            const onAbort = () => {
+              if (!settled) {
+                settled = true;
+                reject(new Error("aborted"));
+              }
+            };
+            if (item.signal) {
+              if (item.signal.aborted) {
+                onAbort();
+                return;
+              }
+              item.signal.addEventListener("abort", onAbort, { once: true });
+            }
+            void item.fn(item.signal ?? new AbortController().signal).then(
+              (v) => {
+                if (!settled) {
+                  settled = true;
+                  resolve(v);
+                }
+              },
+              (e) => {
+                if (!settled) {
+                  settled = true;
+                  reject(e);
+                }
+              },
+            );
+          });
+          if (item.key) idem.complete(item.key, result);
+          item.resolve(result);
+        } catch (e) {
+          if (item.key) idem.fail(item.key, e);
+          item.reject(e);
+        } finally {
+          running -= 1;
+          pump();
+          maybeResolveDrain();
+        }
+      })();
+    }
+  }
+
+  function submit<T>(fn: JobFn<T>, submitOpts?: SubmitOptions): Promise<T> {
+    if (draining) return Promise.reject(new Error("draining"));
+    const key = submitOpts?.key;
+    if (key) {
+      const hit = idem.get(key);
+      if (hit.kind === "hit") return Promise.resolve(hit.value as T);
+      if (hit.kind === "inflight") return idem.wait(key) as Promise<T>;
+      idem.begin(key);
+    }
+    return new Promise<T>((resolve, reject) => {
+      if (submitOpts?.signal?.aborted) {
+        if (key) idem.fail(key, new Error("aborted"));
+        reject(new Error("aborted"));
+        return;
+      }
+      queue.enqueue({
+        priority: submitOpts?.priority ?? 0,
+        fn: fn as JobFn<unknown>,
+        resolve: resolve as (v: unknown) => void,
+        reject,
+        ...(submitOpts?.signal ? { signal: submitOpts.signal } : {}),
+        ...(key ? { key } : {}),
+      });
       pump();
     });
-  };
+  }
 
-  const finishDrainIfIdle = (): void => {
-    if (draining && inFlight === 0 && queueSize() === 0) {
-      drainResolve?.();
-      drainResolve = undefined;
-    }
-  };
+  function drain(): Promise<void> {
+    draining = true;
+    maybeResolveDrain();
+    if (running === 0 && queue.pendingCount() === 0) return Promise.resolve();
+    return new Promise((resolve) => drainWaiters.push(resolve));
+  }
 
-  const pump = (): void => {
-    if (pumping) return;
-    pumping = true;
-    void (async () => {
-      try {
-        while (queueSize() > 0 || inFlight > 0) {
-          const entry = dequeue();
-          if (!entry) {
-            if (inFlight === 0) {
-              await new Promise((r) => setTimeout(r, 1));
-              if (queueSize() === 0 && inFlight === 0) break;
-            } else {
-              await new Promise((r) => setTimeout(r, 1));
-            }
-            continue;
-          }
-          await acquireToken(bucket, options.maxTokens, options.refillPerMs);
-          inFlight += 1;
-          try {
-            await entry.job.run();
-            entry.resolve();
-          } catch (err) {
-            entry.reject(err);
-          } finally {
-            inFlight -= 1;
-            finishDrainIfIdle();
-          }
-        }
-      } finally {
-        pumping = false;
-        finishDrainIfIdle();
-        if (queueSize() > 0 && !options.signal?.aborted) pump();
-      }
-    })();
-  };
-
-  return {
-    submit(key: string, job: Job): Promise<void> {
-      if (draining) return Promise.reject(new DrainingError("draining"));
-      if (options.signal?.aborted) {
-        return Promise.reject(
-          options.signal.reason ?? new DOMException("Aborted", "AbortError"),
-        );
-      }
-      const coalesced = getCoalesced(key, options.idempotencyTtlMs);
-      if (coalesced) return coalesced;
-
-      const p = new Promise<void>((resolve, reject) => {
-        enqueue({ key, job, resolve, reject });
-      });
-      track(key, p, options.idempotencyTtlMs);
-      schedulePump();
-      return p;
-    },
-    drain(): Promise<void> {
-      draining = true;
-      if (inFlight === 0 && queueSize() === 0) return Promise.resolve();
-      return new Promise((resolve) => {
-        drainResolve = resolve;
-        schedulePump();
-      });
-    },
-  };
+  return { submit, drain };
 }

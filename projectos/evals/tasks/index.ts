@@ -2,6 +2,7 @@ import type { EvalTaskDefinition } from "../types.js";
 import { LARGE_REPO_EVAL_TASK_DEFINITIONS } from "../suites/large-repo/index.js";
 import { REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS } from "../suites/real-repo-replay/index.js";
 import { RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS } from "../suites/runtime-fullstack/index.js";
+import { HARD_ENGINEERING_EVAL_TASK_DEFINITIONS } from "../suites/hard-engineering/index.js";
 import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
 import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/materialize.js";
 
@@ -18,6 +19,7 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  *   `projectos/` snapshot (hundreds of real TS sources; behavioral vitest + tsc)
  * - **runtime-fullstack** (6): V14-3 / V16 Path C live HTTP/API Node server tasks graded by
  *   booting `server.mjs` + `runRuntimeVerification` (`--suite runtime-fullstack`)
+ * - **hard-engineering** (6): V17 tier-2 multi-module tasks (`--suite hard-engineering`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -856,6 +858,9 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
 
   // ── V14-3 Path C: live HTTP/API runtime full-stack verifier tasks ──
   ...RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS,
+
+  // ── V17 tier-2 hard-engineering suite ──
+  ...HARD_ENGINEERING_EVAL_TASK_DEFINITIONS,
 ];
 
 /** Core CI suite — the original 22 coding tasks. */
@@ -886,6 +891,10 @@ export const REAL_REPO_REPLAY_EVAL_TASKS: readonly EvalTaskDefinition[] =
 /** V14-3 runtime full-stack suite — live HTTP/API server verification tasks. */
 export const RUNTIME_FULLSTACK_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("runtime-fullstack"));
+
+/** V17 hard-engineering tier-2 suite. */
+export const HARD_ENGINEERING_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) => task.suites?.includes("hard-engineering"));
 
 export function getEvalTask(id: string): EvalTaskDefinition {
   const task = EVAL_TASKS.find((t) => t.id === id);

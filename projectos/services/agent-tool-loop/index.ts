@@ -616,6 +616,13 @@ export {
   hasWorkspaceTsconfigProjects,
   emptyVerifierMetrics,
   verifierMetricsFromEvents,
+  VERIFICATION_CACHE_HIT_NOTE,
+  WorkspaceVerificationCache,
+  sharedWorkspaceVerificationCache,
+  clearSharedWorkspaceVerificationCache,
+  digestWorkspaceFingerprint,
+  digestVerificationCommands,
+  workspaceVerificationFingerprints,
 } from "./verifier/index.js";
 export type {
   VerificationTypecheckError,
