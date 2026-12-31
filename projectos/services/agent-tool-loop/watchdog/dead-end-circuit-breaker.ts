@@ -14,10 +14,13 @@
  *    signals (`ECONNREFUSED`, `ok: false`, …) regardless of exit code.
  *    First trigger → trailing user pivot; second consecutive trigger
  *    (≥ hard-block threshold) → hard-block the duplicate bash call.
- * 4. V24: Post-green / zero-edit exit-0 bash spin — after any source edit,
+ * 4. V24 / V25: Post-edit zero-edit exit-0 bash spin — after any source edit,
  *    count ALL consecutive exit-0 bash commands (command string ignored).
  *    Soft nudge at streak 3; hard-block further zero-edit bash at streak ≥5.
  *    Resets on any source edit or non-zero bash exit.
+ *    V25: "conclude immediately" ONLY when `lastVerificationPassed === true`.
+ *    When verification is still failing / unverified, emit pivot/redesign
+ *    (never "conclude") so dead-end rollback can rescue stuck runs.
  */
 
 import { createHash } from "node:crypto";
@@ -328,23 +331,60 @@ function buildNoEditProbeBlockContent(streak: number): string {
   ].join("\n\n");
 }
 
-function buildZeroEditExit0SoftNudge(streak: number): string {
+function buildZeroEditExit0SoftNudge(
+  streak: number,
+  lastVerificationPassed: boolean,
+): string {
+  if (lastVerificationPassed) {
+    return [
+      `Post-green zero-edit bash guard: ${streak} consecutive exit-0 bash ` +
+        `commands ran with ZERO source edits since the last edit.`,
+      "Verification already passed with no new edits; conclude now unless you " +
+        "have a concrete source edit to make. Do not keep re-probing with " +
+        "slightly varied bash commands.",
+    ].join(" ");
+  }
   return [
-    `Post-green zero-edit bash guard: ${streak} consecutive exit-0 bash ` +
-      `commands ran with ZERO source edits since the last edit.`,
-    "Verification already appears to have passed — conclude now unless you " +
-      "have a concrete source edit to make. Do not keep re-probing with " +
-      "slightly varied bash commands.",
+    `Zero-edit bash spin guard: ${streak} consecutive exit-0 probe bash ` +
+      `commands ran with ZERO source edits while verification is still ` +
+      `FAILING or unverified.`,
+    "Stop spinning on cat/ls/node -e probes. Pivot/redesign (or inspect the " +
+      "failing assertion directly) — keep fixing until tests pass.",
   ].join(" ");
 }
 
-function buildZeroEditExit0BlockContent(streak: number): string {
+function buildZeroEditExit0BlockContent(
+  streak: number,
+  lastVerificationPassed: boolean,
+): string {
+  if (lastVerificationPassed) {
+    return [
+      `Dead-end circuit breaker: hard-blocked zero-edit exit-0 bash spin ` +
+        `(streak=${streak}).`,
+      "Verification already passed with no new edits; conclude now. " +
+        "Stop spinning and conclude immediately. No further zero-edit probe " +
+        "bash is allowed until you make a real source edit (or a command fails).",
+    ].join("\n\n");
+  }
   return [
     `Dead-end circuit breaker: hard-blocked zero-edit exit-0 bash spin ` +
-      `(streak=${streak}).`,
-    "Stop spinning and conclude immediately. No further zero-edit probe " +
-      "bash is allowed until you make a real source edit (or a command fails).",
+      `(streak=${streak}) while verification is still FAILING or unverified.`,
+    "Stop spinning on idle probes. Pivot/redesign (or inspect the failing " +
+      "assertion directly). Make a real source edit toward a different fix " +
+      "before probing again.",
   ].join("\n\n");
+}
+
+/** True when a bash command looks like an official test / typecheck run. */
+export function looksLikeVerificationCommand(command: string): boolean {
+  const c = command.toLowerCase();
+  return (
+    /\b(npm|pnpm|yarn)\s+(test|run\s+test)\b/.test(c) ||
+    (/\bnode\b/.test(c) && /--test\b/.test(c)) ||
+    /\b(vitest|jest|pytest|mocha|tap)\b/.test(c) ||
+    /\btsc\b/.test(c) ||
+    /\bnode\s+--check\b/.test(c)
+  );
 }
 
 /**
@@ -386,6 +426,13 @@ export class DeadEndCircuitBreaker {
   private zeroEditExit0BashStreak = 0;
   private zeroEditSoftNudgeFired = false;
   private zeroEditHardBlockFired = false;
+
+  /**
+   * V25: last DiffVerifier / official test signal. True only after a green
+   * verification; reset on any source edit or failing test/bash.
+   * Gates "conclude immediately" vs "pivot/redesign" messaging.
+   */
+  private lastVerificationPassed = false;
 
   constructor(options: DeadEndCircuitBreakerOptions = {}) {
     this.identicalEditThreshold =
@@ -492,7 +539,10 @@ export class DeadEndCircuitBreaker {
         reason: "zero_edit_exit0_spin",
         fingerprint: `zero_edit_exit0:${this.zeroEditExit0BashStreak}`,
         streak: nextStreak,
-        content: buildZeroEditExit0BlockContent(nextStreak),
+        content: buildZeroEditExit0BlockContent(
+          nextStreak,
+          this.lastVerificationPassed,
+        ),
       };
     }
     if (
@@ -506,7 +556,10 @@ export class DeadEndCircuitBreaker {
         reason: "zero_edit_exit0_spin",
         fingerprint: `zero_edit_exit0:${nextStreak}`,
         streak: nextStreak,
-        content: buildZeroEditExit0BlockContent(nextStreak),
+        content: buildZeroEditExit0BlockContent(
+          nextStreak,
+          this.lastVerificationPassed,
+        ),
       };
     }
 
@@ -557,10 +610,12 @@ export class DeadEndCircuitBreaker {
     this.noEditProbePivotCount = 0;
     this.lastNoEditPivotFingerprint = null;
     // V24: any source edit resets the zero-edit exit-0 bash streak.
+    // V25: any source edit also clears the green verification latch.
     this.hasSourceEditObserved = true;
     this.zeroEditExit0BashStreak = 0;
     this.zeroEditSoftNudgeFired = false;
     this.zeroEditHardBlockFired = false;
+    this.lastVerificationPassed = false;
 
     const signature = normalizeEditSignature(input.toolName, input.arguments);
     const outcomeKey = !input.ok
@@ -601,9 +656,10 @@ export class DeadEndCircuitBreaker {
    * consecutive trigger at the hard-block threshold returns kind "hard_block"
    * (callers should also use {@link maybeBlockBash} pre-exec).
    *
-   * V24: after any source edit, ALL consecutive exit-0 bash (command string
-   * ignored) count toward `zeroEditExit0BashStreak`. Soft nudge at soft
-   * threshold; hard-block at hard threshold.
+   * V24 / V25: after any source edit, ALL consecutive exit-0 bash (command
+   * string ignored) count toward `zeroEditExit0BashStreak`. Soft nudge at soft
+   * threshold; hard-block at hard threshold. Messaging is green-gated:
+   * conclude only when `lastVerificationPassed`; otherwise pivot/redesign.
    */
   observeBashResult(input: {
     toolName: string;
@@ -620,6 +676,19 @@ export class DeadEndCircuitBreaker {
     const probeLike = looksLikeTestOrProbe(command);
     const softFail = hasSoftFailureSignal(input.content);
     const failed = input.isError === true || input.ok === false;
+    const verificationCmd = looksLikeVerificationCommand(command);
+
+    // V25: official test / typecheck commands latch green vs red.
+    if (verificationCmd && !input.blocked) {
+      if (failed || softFail) {
+        this.lastVerificationPassed = false;
+      } else if (input.ok) {
+        this.lastVerificationPassed = true;
+      }
+    } else if (failed && softFail) {
+      // Soft-fail probes (AssertionError / ok:false) also clear green.
+      this.lastVerificationPassed = false;
+    }
 
     // V24 zero-edit exit-0 tracker — command-string agnostic.
     const zeroEditPivot = this.observeZeroEditExit0Bash({
@@ -742,12 +811,13 @@ export class DeadEndCircuitBreaker {
         this.zeroEditExit0HardThreshold,
       );
       this.zeroEditExit0BashStreak = streak;
+      const green = this.lastVerificationPassed;
       return {
         kind: "hard_block",
         fingerprint: `zero_edit_exit0:${streak}`,
         streak,
-        userMessage: buildZeroEditExit0SoftNudge(streak),
-        content: buildZeroEditExit0BlockContent(streak),
+        userMessage: buildZeroEditExit0SoftNudge(streak, green),
+        content: buildZeroEditExit0BlockContent(streak, green),
       };
     }
 
@@ -761,6 +831,7 @@ export class DeadEndCircuitBreaker {
     // Exit-0 success — command string ignored.
     this.zeroEditExit0BashStreak += 1;
     const streak = this.zeroEditExit0BashStreak;
+    const green = this.lastVerificationPassed;
 
     if (streak >= this.zeroEditExit0HardThreshold) {
       if (this.zeroEditHardBlockFired) return null;
@@ -769,8 +840,8 @@ export class DeadEndCircuitBreaker {
         kind: "hard_block",
         fingerprint: `zero_edit_exit0:${streak}`,
         streak,
-        userMessage: buildZeroEditExit0SoftNudge(streak),
-        content: buildZeroEditExit0BlockContent(streak),
+        userMessage: buildZeroEditExit0SoftNudge(streak, green),
+        content: buildZeroEditExit0BlockContent(streak, green),
       };
     }
 
@@ -783,11 +854,26 @@ export class DeadEndCircuitBreaker {
         kind: "soft_nudge",
         fingerprint: `zero_edit_exit0:${streak}`,
         streak,
-        userMessage: buildZeroEditExit0SoftNudge(streak),
+        userMessage: buildZeroEditExit0SoftNudge(streak, green),
       };
     }
 
     return null;
+  }
+
+  /**
+   * V25: DiffVerifier / official workspace tests passed — latch green so the
+   * zero-edit bash guard may emit "conclude" (not pivot/redesign).
+   */
+  observeVerificationPassed(): void {
+    this.lastVerificationPassed = true;
+  }
+
+  /**
+   * V25: DiffVerifier / official workspace tests failed — clear green.
+   */
+  observeVerificationFailed(): void {
+    this.lastVerificationPassed = false;
   }
 
   private observeNoEditProbe(input: {
@@ -905,6 +991,11 @@ export class DeadEndCircuitBreaker {
   /** V24: whether any source edit has been observed this run. */
   hasObservedSourceEdit(): boolean {
     return this.hasSourceEditObserved;
+  }
+
+  /** V25: whether the last verification/test signal is green. */
+  getLastVerificationPassed(): boolean {
+    return this.lastVerificationPassed;
   }
 }
 

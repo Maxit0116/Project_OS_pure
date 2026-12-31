@@ -105,6 +105,7 @@ export type {
 export {
   applyExpectedOverlay,
   diffChangedPaths,
+  ensureFixtureGitRepo,
   evalsRootDir,
   expectedDirFor,
   fixtureDirFor,

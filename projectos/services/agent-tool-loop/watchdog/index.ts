@@ -26,6 +26,7 @@ export {
   normalizeProbeOutput,
   fingerprintBashProbe,
   hasSoftFailureSignal,
+  looksLikeVerificationCommand,
 } from "./dead-end-circuit-breaker.js";
 export type {
   DeadEndCircuitBreakerOptions,
@@ -45,6 +46,7 @@ export type {
   DeadEndRollbackCheckpointOptions,
   DeadEndRollbackAction,
   DeadEndRollbackResult,
+  DeadEndRollbackBackend,
 } from "./dead-end-rollback.js";
 
 export {

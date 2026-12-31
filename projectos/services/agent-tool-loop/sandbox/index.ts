@@ -81,6 +81,7 @@ export {
   resetOsSandboxCapabilityCache,
   evaluateSoftPolicy,
   buildBwrapArgv,
+  computeBwrapSiblingHideOverlays,
   generateSeatbeltProfile,
   wrapSpawnForSeatbelt,
   wrapSpawnForOsSandbox,

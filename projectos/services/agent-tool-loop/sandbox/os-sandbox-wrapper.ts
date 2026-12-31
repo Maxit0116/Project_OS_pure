@@ -22,6 +22,7 @@ import type { ShellSandboxIsolationMode } from "../../../contracts/shell-sandbox
 import {
   buildBwrapArgv,
   canonicalizeIsolationMode,
+  computeBwrapSiblingHideOverlays,
   ensureSeatbeltProfileFile,
   generateSeatbeltProfile,
   getSandboxCapability,
@@ -521,6 +522,7 @@ export function resolveHostProjectOsBinDir(
 
 export {
   buildBwrapArgv,
+  computeBwrapSiblingHideOverlays,
   generateSeatbeltProfile,
   wrapSpawnForSeatbelt,
   wrapSpawnForOsSandbox,

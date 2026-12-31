@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
@@ -19,6 +20,46 @@ import {
   materializeRealRepoReplayWorkspace,
   readRealRepoReplayMarker,
 } from "./suites/real-repo-replay/snapshot-engine.js";
+
+/**
+ * V25: Initialize a clean local git repo inside a materialized eval workspace
+ * so Path C dead-end rollback / `git write-tree` / `git status` work identically
+ * to production repos. No-ops when `.git` already exists.
+ */
+export function ensureFixtureGitRepo(workspaceDir: string): void {
+  const root = resolve(workspaceDir);
+  if (!existsSync(root)) {
+    throw new Error(`ensureFixtureGitRepo: missing workspace ${root}`);
+  }
+  if (existsSync(join(root, ".git"))) return;
+
+  const run = (args: string[]): void => {
+    const result = spawnSync("git", args, {
+      cwd: root,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "Project OS Eval",
+        GIT_AUTHOR_EMAIL: "eval@projectos.local",
+        GIT_COMMITTER_NAME: "Project OS Eval",
+        GIT_COMMITTER_EMAIL: "eval@projectos.local",
+      },
+    });
+    if (result.status !== 0 || result.error) {
+      throw new Error(
+        `ensureFixtureGitRepo git ${args.join(" ")} failed: ` +
+          `${result.stderr || result.error?.message || "unknown"}`,
+      );
+    }
+  };
+
+  run(["init"]);
+  run(["config", "user.email", "eval@projectos.local"]);
+  run(["config", "user.name", "Project OS Eval"]);
+  run(["add", "-A"]);
+  // Empty fixtures still get an empty commit so HEAD exists for write-tree.
+  run(["commit", "--allow-empty", "-m", "init fixture"]);
+}
 
 const EVALS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)));
 
@@ -92,10 +133,14 @@ export function materializeFixture(fixtureId: string): {
       throw new Error(`Invalid real-repo-replay marker in ${src}`);
     }
     const snap = materializeRealRepoReplayWorkspace(marker.taskId);
+    // Real-repo-replay snapshots intentionally exclude `.git`; init one so
+    // dead-end rollback uses the git backend inside the eval sandbox.
+    ensureFixtureGitRepo(snap.workspaceDir);
     return { workspaceDir: snap.workspaceDir, dispose: snap.dispose };
   }
   const workspaceDir = mkdtempSync(join(tmpdir(), `projectos-eval-${fixtureId}-`));
   cpSync(src, workspaceDir, { recursive: true });
+  ensureFixtureGitRepo(workspaceDir);
   return {
     workspaceDir,
     dispose: () => {

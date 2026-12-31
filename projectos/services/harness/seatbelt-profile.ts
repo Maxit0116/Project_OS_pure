@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -59,6 +59,16 @@ export const SENSITIVE_HOME_SUFFIXES = [
   ".kube",
   ".azure",
   ".config/gcloud",
+] as const;
+
+/**
+ * V25: Host paths under `/workspace` that must not leak into linux-bwrap
+ * sandboxes (sibling eval runs + local secrets). Overlay with `--tmpfs`
+ * after the RO root bind; re-bind the active workspace + toolchain afterward.
+ */
+export const WORKSPACE_SIBLING_HIDE_PATHS = [
+  "/workspace/eval-sandbox",
+  "/workspace/local-secrets",
 ] as const;
 
 export type SandboxNetworkPolicy = "deny-all" | "allow-localhost" | "allow-all";
@@ -527,11 +537,83 @@ export interface BuildBwrapArgvInput {
 }
 
 /**
+ * V25: Compute `--tmpfs` overlays that hide sibling `/workspace` trees
+ * (eval-sandbox peers + local-secrets) while keeping the active workspace
+ * reachable. When the workspace lives outside `/workspace` (typical `/tmp`
+ * eval materialization), the entire `/workspace` host tree is hidden so
+ * agents cannot browse sibling eval sandboxes or secrets.
+ *
+ * Toolchain dirs under a hidden prefix must be re-`--ro-bind`'d afterward
+ * (see {@link buildBwrapArgv}).
+ */
+export function computeBwrapSiblingHideOverlays(input: {
+  workspaceRoot: string;
+  /** Filesystem probe override (tests). */
+  pathExists?: (path: string) => boolean;
+  /** Directory listing override for `/workspace/eval-sandbox` (tests). */
+  listDir?: (path: string) => string[];
+}): string[] {
+  const workspace = resolve(input.workspaceRoot);
+  const exists = input.pathExists ?? ((p: string) => existsSync(p));
+  const listDir =
+    input.listDir ??
+    ((p: string): string[] => {
+      try {
+        return readdirSync(p);
+      } catch {
+        return [];
+      }
+    });
+
+  const overlays: string[] = [];
+  const workspaceHost = "/workspace";
+  const evalSandbox = "/workspace/eval-sandbox";
+  const localSecrets = "/workspace/local-secrets";
+
+  const isUnder = (root: string, path: string): boolean =>
+    path === root || path.startsWith(`${root}/`);
+
+  // When the active workspace is NOT under /workspace at all (e.g. /tmp/...),
+  // hide the entire /workspace host mount so agents cannot walk sibling trees.
+  // Toolchain under /workspace is re-exposed via later --ro-bind. Nested
+  // eval-sandbox / local-secrets overlays are unnecessary once /workspace
+  // itself is tmpfs'd (and would fail because those paths vanish).
+  if (exists(workspaceHost) && !isUnder(workspaceHost, workspace)) {
+    overlays.push(workspaceHost);
+    return dedupeAbsolutePaths(overlays);
+  }
+
+  if (exists(localSecrets) && !isUnder(localSecrets, workspace)) {
+    overlays.push(localSecrets);
+  }
+
+  if (exists(evalSandbox)) {
+    if (!isUnder(evalSandbox, workspace)) {
+      // Active workspace is under /workspace but outside eval-sandbox —
+      // hide the whole eval-sandbox tree.
+      overlays.push(evalSandbox);
+    } else {
+      // Active workspace is inside eval-sandbox — hide sibling task dirs only.
+      for (const name of listDir(evalSandbox)) {
+        if (!name || name === "." || name === "..") continue;
+        const sibling = join(evalSandbox, name);
+        if (isUnder(sibling, workspace)) continue;
+        if (exists(sibling)) overlays.push(sibling);
+      }
+    }
+  }
+
+  return dedupeAbsolutePaths(overlays);
+}
+
+/**
  * Construct bubblewrap argv that:
  * - remounts the root filesystem read-only
  * - binds the workspace (and optional extras) + `/tmp` writable
  * - provides a private `/dev` and `/proc`
  * - overlays sensitive credential dirs with empty tmpfs when present
+ * - V25: overlays sibling `/workspace/eval-sandbox` + `/workspace/local-secrets`
+ *   (or the whole `/workspace` host tree when the workspace is elsewhere)
  * - optionally unshares the network namespace
  * - injects read-only toolchain bin dirs onto PATH (offline-safe npm knobs)
  */
@@ -575,6 +657,15 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
 
   for (const root of writable) {
     args.push("--bind", root, root);
+  }
+
+  // V25: hide sibling host trees BEFORE toolchain RO binds so a later
+  // `--ro-bind` of `projectos/node_modules/.bin` (often under /workspace)
+  // still exposes `tsc` on PATH after `/workspace` itself is tmpfs'd.
+  for (const hide of computeBwrapSiblingHideOverlays({
+    workspaceRoot: workspace,
+  })) {
+    args.push("--tmpfs", hide);
   }
 
   for (const dir of toolchainDirsNeedingRoBind(binDirs)) {
