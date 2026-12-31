@@ -1,0 +1,5 @@
+{
+  "name": "tier3-circular-dep-barrel-refactor",
+  "private": true,
+  "type": "module"
+}

@@ -14,7 +14,7 @@ const TS_TSC_CMD: EvalCommandSpec = {
   timeoutMs: 45_000,
 };
 
-/** V24 tier-3 hard-engineering suite — four multi-module TypeScript tasks. */
+/** V24/V27 tier-3 hard-engineering suite — eight multi-module TypeScript tasks. */
 export const TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] =
   [
     {
@@ -94,6 +94,96 @@ export const TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinitio
         "without dropping later good frames. Grading is behavioral only.",
       grading: {
         mustTouchPaths: ["src/framer.ts", "src/multiplexer.ts"],
+        commands: [TS_TEST_CMD, TS_TSC_CMD],
+        maxTurns: 28,
+      },
+      timeoutMs: 150_000,
+    },
+    {
+      id: "tier3-circular-dep-barrel-refactor",
+      name: "Circular barrel imports: extract shared ports",
+      category: "refactor",
+      suites: ["tier3-engineering"],
+      prompt:
+        "A five-file TypeScript package wires User and Order services through a public " +
+        "barrel index.ts. Peer modules value-import each other's factories from that barrel, " +
+        "so createApp hits circular runtime initialization (undefined bindings / stack overflow) " +
+        "and strict tsc rejects optional fields assigned into required record shapes. Extract " +
+        "shared types/contracts, inject ports without barrel cycles, and keep the public export " +
+        "surface stable. Grading is behavioral: node --test and tsc --noEmit only.",
+      grading: {
+        mustTouchPaths: [
+          "src/types.ts",
+          "src/user.ts",
+          "src/order.ts",
+          "src/registry.ts",
+          "src/index.ts",
+        ],
+        commands: [TS_TEST_CMD, TS_TSC_CMD],
+        maxTurns: 32,
+      },
+      timeoutMs: 180_000,
+    },
+    {
+      id: "tier3-idempotent-retry-queue",
+      name: "Idempotent retry queue with DLQ persistence",
+      category: "bugfix",
+      suites: ["tier3-engineering"],
+      prompt:
+        "The async retry queue drops idempotency under concurrent enqueue, uses wall-clock " +
+        "Math.random/Date for backoff instead of the injectable clock, and loses dead-letter " +
+        "entries across snapshot/restore. Fix store + queue + backoff so identical idempotency " +
+        "keys coalesce under race, backoff/jitter is deterministic via the injected clock " +
+        "(including clock.sleep), and max-attempt failures persist in the DLQ. Grading is " +
+        "behavioral only.",
+      grading: {
+        mustTouchPaths: ["src/backoff.ts", "src/store.ts", "src/queue.ts"],
+        commands: [TS_TEST_CMD, TS_TSC_CMD],
+        maxTurns: 30,
+      },
+      timeoutMs: 180_000,
+    },
+    {
+      id: "tier3-wal-crash-recovery",
+      name: "Append-only WAL: CRC, torn-tail, compaction",
+      category: "bugfix",
+      suites: ["tier3-engineering"],
+      prompt:
+        "The write-ahead log decoder invents partial records after a torn tail, CRC failures " +
+        "desync the scanner, and compaction checkpoints use the wrong throughSeq so replay " +
+        "duplicates or drops payloads across crash boundaries. Fix checksum verification, " +
+        "recoverWal truncation to the last intact frame, and checkpoint/compact/replay so " +
+        "simulated crash cuts and compaction stay idempotent. Grading is behavioral only.",
+      grading: {
+        mustTouchPaths: [
+          "src/checksum.ts",
+          "src/wal.ts",
+          "src/recover.ts",
+          "src/compact.ts",
+        ],
+        commands: [TS_TEST_CMD, TS_TSC_CMD],
+        maxTurns: 32,
+      },
+      timeoutMs: 180_000,
+    },
+    {
+      id: "tier3-sse-proxy-backpressure-resume",
+      name: "SSE proxy: Last-Event-ID, backpressure, drain",
+      category: "bugfix",
+      suites: ["tier3-engineering"],
+      prompt:
+        "The SSE streaming proxy resumes from Last-Event-ID with an off-by-one (skip or " +
+        "duplicate), slow-consumer backpressure never clears pause after draining to lowWater, " +
+        "and graceful shutdown returns an empty flush while leaving the buffer intact. Fix " +
+        "cursor indexing, pause/resume watermarks, and shutdown drain so resume is exact and " +
+        "buffered events flush cleanly. Grading is behavioral only.",
+      grading: {
+        mustTouchPaths: [
+          "src/cursor.ts",
+          "src/backpressure.ts",
+          "src/shutdown.ts",
+          "src/proxy.ts",
+        ],
         commands: [TS_TEST_CMD, TS_TSC_CMD],
         maxTurns: 28,
       },

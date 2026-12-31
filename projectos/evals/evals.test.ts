@@ -226,9 +226,9 @@ describe("eval catalog", () => {
     );
   });
 
-  it("adds V24 tier3-engineering suite (4 tasks)", () => {
-    expect(TIER3_ENGINEERING_EVAL_TASKS).toHaveLength(4);
-    expect(filterCodingTasksBySuite("tier3-engineering")).toHaveLength(4);
+  it("adds V27 tier3-engineering suite (8 tasks)", () => {
+    expect(TIER3_ENGINEERING_EVAL_TASKS).toHaveLength(8);
+    expect(filterCodingTasksBySuite("tier3-engineering")).toHaveLength(8);
     expect(normalizeSuiteId("TIER3-ENGINEERING")).toBe("tier3-engineering");
     for (const task of TIER3_ENGINEERING_EVAL_TASKS) {
       expect(task.suites).toEqual(["tier3-engineering"]);
@@ -239,6 +239,10 @@ describe("eval catalog", () => {
     }
     expect(listEvalTaskIds()).toContain("tier3-ts-multimodule-di-refactor");
     expect(listEvalTaskIds()).toContain("tier3-protocol-framing-backpressure");
+    expect(listEvalTaskIds()).toContain("tier3-circular-dep-barrel-refactor");
+    expect(listEvalTaskIds()).toContain("tier3-idempotent-retry-queue");
+    expect(listEvalTaskIds()).toContain("tier3-wal-crash-recovery");
+    expect(listEvalTaskIds()).toContain("tier3-sse-proxy-backpressure-resume");
   });
 
   it("adds V17 hard-engineering tier-2 suite (6 tasks)", () => {

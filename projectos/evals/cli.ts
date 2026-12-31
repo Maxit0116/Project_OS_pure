@@ -14,6 +14,7 @@
  *   npx tsx evals/cli.ts --ab-compare --ab-baseline a.json --ab-candidate b.json
  *   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-out
  *   npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json
+ *   npx tsx evals/cli.ts --offline-verify
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -22,6 +23,11 @@ import {
   compareAbReports,
   renderAbCompareMarkdown,
 } from "./ab-compare.js";
+import {
+  formatOfflineVerifyJson,
+  formatOfflineVerifyMarkdown,
+  runOfflineVerify,
+} from "./offline-verify.js";
 import { EVAL_TASKS, getEvalTask } from "./tasks/index.js";
 import {
   compareReports,
@@ -117,6 +123,10 @@ function parseArgs(argv: string[]): {
    * via TrajectoryStore under this directory. Default null = no-op (CI-safe).
    */
   saveTrajectoriesDir: string | null;
+  /** V27: zero-cost offline pre-flight gate (no LLM calls). */
+  offlineVerify: boolean;
+  /** offline-verify output format: json (default) or markdown. */
+  offlineVerifyFormat: "json" | "markdown";
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -143,6 +153,8 @@ function parseArgs(argv: string[]): {
   let noZeroDiffGate = false;
   let tieredModels = false;
   let saveTrajectoriesDir: string | null = null;
+  let offlineVerify = false;
+  let offlineVerifyFormat: "json" | "markdown" = "json";
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -298,6 +310,15 @@ function parseArgs(argv: string[]): {
       const next = argv[++i];
       if (!next) throw new Error("--save-trajectories requires a directory path");
       saveTrajectoriesDir = resolve(next);
+    } else if (arg === "--offline-verify") {
+      offlineVerify = true;
+    } else if (arg === "--offline-verify-format") {
+      const next = argv[++i];
+      if (next !== "json" && next !== "markdown" && next !== "md") {
+        throw new Error("--offline-verify-format requires json|markdown");
+      }
+      offlineVerifyFormat = next === "md" ? "markdown" : next;
+      offlineVerify = true;
     } else if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
@@ -347,6 +368,8 @@ function parseArgs(argv: string[]): {
     noZeroDiffGate,
     tieredModels,
     saveTrajectoriesDir,
+    offlineVerify,
+    offlineVerifyFormat,
   };
 }
 
@@ -372,6 +395,11 @@ Options:
                          real-repo-replay|runtime-fullstack|hard-engineering|
                          tier3-engineering|stress|all
                          (default: core — keeps CI fast)
+  --offline-verify       V27 zero-cost pre-flight (suites/schema, fixture git,
+                         linux-bwrap isolation when available). Exit 0 only if
+                         all checks pass. No LLM calls.
+  --offline-verify-format json|markdown
+                         Summary format for --offline-verify (default: json)
   --runner NAME          mock|tool-loop|claude-code|codex|acp|grok-build|
                          deepseek|deepseek-baseline|tiered-router
                          (also: mock-reference, path-a-tool-loop,
@@ -453,6 +481,7 @@ Examples:
   npx tsx evals/cli.ts --suite runtime-fullstack --runner mock
   npx tsx evals/cli.ts --suite hard-engineering --runner mock
   npx tsx evals/cli.ts --suite tier3-engineering --runner mock
+  npx tsx evals/cli.ts --offline-verify
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
@@ -644,6 +673,18 @@ async function main(): Promise<void> {
   // Honor DEEPSEEK_TIERED_MODELS after --env-file may have set it.
   if (!args.tieredModels && envEnablesTieredModels()) {
     args.tieredModels = true;
+  }
+
+  // V27: zero-cost offline pre-flight (no LLM, exit early).
+  if (args.offlineVerify) {
+    const report = runOfflineVerify();
+    const body =
+      args.offlineVerifyFormat === "markdown"
+        ? formatOfflineVerifyMarkdown(report)
+        : formatOfflineVerifyJson(report);
+    process.stdout.write(body.endsWith("\n") ? body : `${body}\n`);
+    if (!report.ok) process.exitCode = 1;
+    return;
   }
 
   mkdirSync(args.outDir, { recursive: true });
