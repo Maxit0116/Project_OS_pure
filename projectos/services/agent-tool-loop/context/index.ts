@@ -1,5 +1,6 @@
 /**
  * AG-10 semantic context injection + live planning/compaction hook helpers.
+ * V27 Track A: KV-cache-safe long-horizon stale tool-output compaction.
  */
 
 export {
@@ -45,3 +46,24 @@ export type {
   CodeGraphToolsHookConfig,
   ResolvedLoopHooks,
 } from "./loop-hooks.js";
+
+export {
+  ContextCompactor,
+  compactStaleToolOutputs,
+  maybeCompactLongHorizonContext,
+  resolveLongHorizonCompactionConfig,
+  estimateMessagesTokens as estimateLongHorizonMessagesTokens,
+  estimateTokensFromText as estimateLongHorizonTokensFromText,
+  buildStaleToolOutputStub,
+  shouldTriggerLongHorizonCompaction,
+  segmentTurnsAfterPrefix as segmentLongHorizonTurns,
+  COMPACTABLE_READ_TOOLS,
+  PRESERVE_EDIT_TOOLS,
+  LONG_HORIZON_IMMUTABLE_PREFIX,
+  DEFAULT_LONG_HORIZON_COMPACTION,
+} from "./compactor.js";
+export type {
+  LongHorizonCompactionConfig,
+  ResolvedLongHorizonCompactionConfig,
+  LongHorizonCompactionResult,
+} from "./compactor.js";

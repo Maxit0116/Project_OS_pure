@@ -1,10 +1,14 @@
 /**
- * Path C V18 — Lazy in-process TypeScript Language Service.
+ * Path C V18 / V27 Track A — Lazy in-process TypeScript Language Service.
  *
  * Initialized only on first `.ts`/`.tsx` edit or `code_intel` call per workspace
- * root. Discovers the nearest `tsconfig.json`, falls back to strict synthetic
- * compiler options when absent, tracks file versions for incremental checks,
- * and supports clean disposal. Never spawns `tsc`.
+ * root (zero startup cost when unused). Discovers the nearest `tsconfig.json`,
+ * falls back to strict synthetic compiler options when absent, tracks file
+ * versions / disk mtimes for incremental snapshot refresh without recreating
+ * the TS program, and supports clean disposal. Never spawns `tsc`.
+ *
+ * V27 adds true lazy cross-file queries: `goToDefinition`, `findReferences`,
+ * `hoverSignature`, and `workspaceSymbols`.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -15,6 +19,8 @@ import ts from "typescript";
 const DEFAULT_SCRIPT_TARGET = ts.ScriptTarget.ES2022;
 const MAX_DIAGNOSTICS = 10;
 const MAX_REFERENCES = 40;
+const MAX_WORKSPACE_SYMBOLS = 40;
+const SNIPPET_MAX_CHARS = 160;
 
 export const TS_DIAGNOSTICS_BLOCK_HEADER = "[TS Diagnostics]";
 
@@ -41,6 +47,43 @@ export interface TsSymbolHit {
   isDefinition?: boolean;
 }
 
+/** V27: hover / QuickInfo result (type signature + JSDoc). */
+export interface TsHoverInfo {
+  file: string;
+  line: number;
+  column: number;
+  /** Display string(s) from TS QuickInfo (signature / type). */
+  signature: string;
+  /** Documentation / JSDoc text when present. */
+  documentation?: string;
+  /** Kind string from the language service (e.g. `function`, `const`). */
+  kind?: string;
+  /** Raw displayParts joined (alias of signature when available). */
+  displayText?: string;
+}
+
+/** V27: workspace / NavigateTo symbol hit. */
+export interface TsWorkspaceSymbolHit {
+  file: string;
+  line: number;
+  column: number;
+  endLine?: number;
+  endColumn?: number;
+  name: string;
+  kind: string;
+  containerName?: string;
+  matchKind?: string;
+  snippet?: string;
+}
+
+export interface TsFindReferencesOptions {
+  maxResults?: number;
+}
+
+export interface TsWorkspaceSymbolsOptions {
+  maxResults?: number;
+}
+
 export interface TsLanguageServiceOptions {
   workspaceRoot: string;
   /** Preferred tsconfig (absolute or workspace-relative). */
@@ -55,6 +98,22 @@ export interface TsLanguageServiceOptions {
 interface Snapshot {
   version: number;
   text: string;
+  /** Disk mtime (ms) when the snapshot was last synced from disk, if known. */
+  mtimeMs?: number;
+}
+
+function clipSnippet(text: string, max = SNIPPET_MAX_CHARS): string {
+  const trimmed = text.trimEnd();
+  if (trimmed.length <= max) return trimmed;
+  return `${trimmed.slice(0, Math.max(0, max - 1))}…`;
+}
+
+function lineSnippetFromSource(
+  sourceFile: ts.SourceFile,
+  line: number,
+): string {
+  const lines = sourceFile.getFullText().split(/\r?\n/u);
+  return clipSnippet(lines[line - 1] ?? "");
 }
 
 function scriptKindForPath(fileName: string): ts.ScriptKind {
@@ -308,6 +367,8 @@ export class TsLanguageService {
   private host: ts.LanguageServiceHost | undefined;
   private _disposed = false;
   private _initialized = false;
+  /** Document registry kept across snapshot bumps (never recreate the program). */
+  private documentRegistry: ts.DocumentRegistry | undefined;
 
   get disposed(): boolean {
     return this._disposed;
@@ -447,7 +508,8 @@ export class TsLanguageService {
     } as ts.LanguageServiceHost;
 
     this.host = host;
-    this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
+    this.documentRegistry ??= ts.createDocumentRegistry();
+    this.service = ts.createLanguageService(host, this.documentRegistry);
     this._initialized = true;
     return this.service;
   }
@@ -462,11 +524,16 @@ export class TsLanguageService {
     return rel ?? normalizeRel(relative(this.workspaceRoot, absolutePath));
   }
 
-  /** Push an in-memory edit (bumps version for incremental re-check). */
+  /**
+   * Push an in-memory edit (bumps version for incremental re-check).
+   * Does **not** recreate the LanguageService / TS program — versioned
+   * snapshots alone drive incremental semantic refresh.
+   */
   updateFile(filePath: string, content: string): void {
     if (!this.available || this._disposed) return;
     const absolute = this.resolveAbsolute(filePath);
     const existing = this.snapshots.get(absolute);
+    // In-memory edit omits mtimeMs so it supersedes disk until the next invalidate.
     this.snapshots.set(absolute, {
       version: (existing?.version ?? 0) + 1,
       text: content,
@@ -476,7 +543,11 @@ export class TsLanguageService {
     }
   }
 
-  /** Re-read from disk into the snapshot map (version bump). */
+  /**
+   * Re-read from disk into the snapshot map (version bump).
+   * When the on-disk mtime is unchanged and a snapshot already exists, this is
+   * a no-op so callers can cheaply poll for external writes.
+   */
   invalidateFile(filePath: string): void {
     if (!this.available || this._disposed) return;
     const absolute = this.resolveAbsolute(filePath);
@@ -484,25 +555,76 @@ export class TsLanguageService {
       this.snapshots.delete(absolute);
       return;
     }
+    let mtimeMs: number | undefined;
+    try {
+      mtimeMs = statSync(absolute).mtimeMs;
+    } catch {
+      mtimeMs = undefined;
+    }
     const existing = this.snapshots.get(absolute);
+    if (
+      existing &&
+      mtimeMs !== undefined &&
+      existing.mtimeMs === mtimeMs &&
+      existing.mtimeMs !== undefined
+    ) {
+      return;
+    }
     this.snapshots.set(absolute, {
       version: (existing?.version ?? 0) + 1,
       text: readFileSync(absolute, "utf8"),
+      ...(mtimeMs !== undefined ? { mtimeMs } : {}),
     });
   }
 
   openFile(filePath: string): void {
     if (!this.available || this._disposed) return;
     const absolute = this.resolveAbsolute(filePath);
-    if (this.snapshots.has(absolute)) return;
+    if (this.snapshots.has(absolute)) {
+      // Refresh if disk mtime advanced since the last sync.
+      this.refreshSnapshotIfStale(absolute);
+      return;
+    }
     if (!existsSync(absolute)) return;
+    let mtimeMs: number | undefined;
+    try {
+      mtimeMs = statSync(absolute).mtimeMs;
+    } catch {
+      mtimeMs = undefined;
+    }
     this.snapshots.set(absolute, {
       version: 1,
       text: readFileSync(absolute, "utf8"),
+      ...(mtimeMs !== undefined ? { mtimeMs } : {}),
     });
     if (!this.fileNames.includes(absolute) && isTypeScriptLike(absolute)) {
       this.fileNames.push(absolute);
     }
+  }
+
+  /**
+   * If a snapshot was synced from disk and the file mtime advanced, bump the
+   * version and reload text — without disposing the LanguageService.
+   */
+  private refreshSnapshotIfStale(absolute: string): void {
+    const existing = this.snapshots.get(absolute);
+    if (!existing || existing.mtimeMs === undefined) return;
+    if (!existsSync(absolute)) {
+      this.snapshots.delete(absolute);
+      return;
+    }
+    let mtimeMs: number;
+    try {
+      mtimeMs = statSync(absolute).mtimeMs;
+    } catch {
+      return;
+    }
+    if (mtimeMs === existing.mtimeMs) return;
+    this.snapshots.set(absolute, {
+      version: existing.version + 1,
+      text: readFileSync(absolute, "utf8"),
+      mtimeMs,
+    });
   }
 
   /**
@@ -704,8 +826,7 @@ export class TsLanguageService {
         if (seen.has(key)) continue;
         seen.add(key);
 
-        const lines = refFile.getFullText().split(/\r?\n/u);
-        const snippet = (lines[loc.line - 1] ?? "").trimEnd();
+        const snippet = lineSnippetFromSource(refFile, loc.line);
         results.push({
           file: rel,
           line: loc.line,
@@ -721,12 +842,227 @@ export class TsLanguageService {
     return results;
   }
 
+  /**
+   * V27: Go-to-definition at an exact 1-based (line, column).
+   * Returns the primary target with file/line/column + source snippet.
+   * Lazy-inits the LanguageService on first call.
+   */
+  goToDefinition(
+    filePath: string,
+    line: number,
+    column: number,
+  ): TsSymbolHit | null {
+    if (!this.available || this._disposed) return null;
+    if (
+      !Number.isFinite(line) ||
+      !Number.isFinite(column) ||
+      line < 1 ||
+      column < 1
+    ) {
+      return null;
+    }
+    const hit = this.definition(filePath, Math.floor(line), Math.floor(column));
+    if (!hit) return null;
+    if (hit.snippet) return hit;
+
+    // Attach a snippet from the definition target when the legacy path
+    // omitted one (definition sites historically returned name/kind only).
+    const service = this.ensureService();
+    if (!service) return hit;
+    const absolute = this.resolveAbsolute(hit.file);
+    this.openFile(hit.file);
+    const sourceFile =
+      service.getProgram()?.getSourceFile(absolute) ??
+      (existsSync(absolute)
+        ? ts.createSourceFile(
+            absolute,
+            this.readSnapshotOrDisk(absolute),
+            DEFAULT_SCRIPT_TARGET,
+            true,
+            scriptKindForPath(absolute),
+          )
+        : undefined);
+    if (!sourceFile) return hit;
+    return {
+      ...hit,
+      snippet: lineSnippetFromSource(sourceFile, hit.line),
+    };
+  }
+
+  /**
+   * V27: Find all cross-file references at an exact 1-based (line, column).
+   * Bounded / deduplicated; excludes node_modules/dist.
+   */
+  findReferences(
+    filePath: string,
+    line: number,
+    column: number,
+    options?: TsFindReferencesOptions,
+  ): TsSymbolHit[] {
+    if (!this.available || this._disposed) return [];
+    if (
+      !Number.isFinite(line) ||
+      !Number.isFinite(column) ||
+      line < 1 ||
+      column < 1
+    ) {
+      return [];
+    }
+    const maxResults = Math.max(
+      1,
+      Math.floor(options?.maxResults ?? MAX_REFERENCES),
+    );
+    const hits = this.references(
+      filePath,
+      Math.floor(line),
+      Math.floor(column),
+    );
+    return hits.slice(0, maxResults);
+  }
+
+  /**
+   * V27: Hover / QuickInfo — inferred type signature + JSDoc at position.
+   */
+  hoverSignature(
+    filePath: string,
+    line: number,
+    column: number,
+  ): TsHoverInfo | null {
+    if (!this.available || this._disposed) return null;
+    if (
+      !Number.isFinite(line) ||
+      !Number.isFinite(column) ||
+      line < 1 ||
+      column < 1
+    ) {
+      return null;
+    }
+    const service = this.ensureService();
+    if (!service) return null;
+
+    const absolute = this.resolveAbsolute(filePath);
+    this.openFile(filePath);
+    const sourceFile = service.getProgram()?.getSourceFile(absolute);
+    if (!sourceFile) return null;
+
+    let offset: number;
+    try {
+      offset = positionToOffset(sourceFile, Math.floor(line), Math.floor(column));
+    } catch {
+      return null;
+    }
+
+    const info = service.getQuickInfoAtPosition(absolute, offset);
+    if (!info) return null;
+
+    const signature = ts.displayPartsToString(info.displayParts ?? []);
+    const documentation = ts.displayPartsToString(info.documentation ?? []);
+    const rel = this.toRelative(absolute);
+    const loc = offsetToLocation(sourceFile, info.textSpan.start, info.textSpan.length);
+
+    return {
+      file: rel,
+      line: loc.line,
+      column: loc.column,
+      signature,
+      ...(documentation ? { documentation } : {}),
+      ...(info.kind ? { kind: info.kind } : {}),
+      displayText: signature,
+    };
+  }
+
+  /**
+   * V27: Fuzzy workspace symbol search (classes, functions, interfaces, types…).
+   * Uses LanguageService NavigateTo — no upfront index build.
+   */
+  workspaceSymbols(
+    query: string,
+    options?: TsWorkspaceSymbolsOptions,
+  ): TsWorkspaceSymbolHit[] {
+    if (!this.available || this._disposed) return [];
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+    const service = this.ensureService();
+    if (!service) return [];
+
+    const maxResults = Math.max(
+      1,
+      Math.floor(options?.maxResults ?? MAX_WORKSPACE_SYMBOLS),
+    );
+    // Request a wider NavigateTo window, then prefer exact / prefix workspace hits.
+    const items = service.getNavigateToItems(trimmed, Math.max(64, maxResults * 4));
+    const scored: Array<{ score: number; hit: TsWorkspaceSymbolHit }> = [];
+    const seen = new Set<string>();
+
+    for (const item of items) {
+      const rel = this.safeRelative(item.fileName);
+      if (!rel || shouldExcludePath(rel)) continue;
+
+      this.openFile(rel);
+      const sourceFile =
+        service.getProgram()?.getSourceFile(item.fileName) ??
+        (existsSync(item.fileName)
+          ? ts.createSourceFile(
+              item.fileName,
+              this.readSnapshotOrDisk(item.fileName),
+              DEFAULT_SCRIPT_TARGET,
+              true,
+              scriptKindForPath(item.fileName),
+            )
+          : undefined);
+      if (!sourceFile) continue;
+
+      const loc = offsetToLocation(
+        sourceFile,
+        item.textSpan.start,
+        item.textSpan.length,
+      );
+      const key = `${rel}:${loc.line}:${loc.column}:${item.name}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const nameLower = item.name.toLowerCase();
+      const queryLower = trimmed.toLowerCase();
+      let score = 0;
+      if (nameLower === queryLower) score += 100;
+      else if (nameLower.startsWith(queryLower)) score += 60;
+      else if (nameLower.includes(queryLower)) score += 30;
+      if (item.matchKind === "exact") score += 20;
+      else if (item.matchKind === "prefix") score += 10;
+
+      scored.push({
+        score,
+        hit: {
+          file: rel,
+          line: loc.line,
+          column: loc.column,
+          endLine: loc.endLine,
+          endColumn: loc.endColumn,
+          name: item.name,
+          kind: item.kind,
+          ...(item.containerName ? { containerName: item.containerName } : {}),
+          ...(item.matchKind ? { matchKind: item.matchKind } : {}),
+          snippet: lineSnippetFromSource(sourceFile, loc.line),
+        },
+      });
+    }
+
+    scored.sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.hit.name.localeCompare(b.hit.name) ||
+        a.hit.file.localeCompare(b.hit.file),
+    );
+    return scored.slice(0, maxResults).map((entry) => entry.hit);
+  }
+
   dispose(): void {
     if (this._disposed) return;
     this._disposed = true;
     this.service?.dispose();
     this.service = undefined;
     this.host = undefined;
+    this.documentRegistry = undefined;
     this.snapshots.clear();
   }
 

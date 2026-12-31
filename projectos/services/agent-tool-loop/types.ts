@@ -463,6 +463,25 @@ export interface AgentToolLoopContextCompactorOptions {
   maxToolResultChars?: number;
 }
 
+/**
+ * V27 Track A — KV-cache-safe long-horizon stale tool-output compaction.
+ * Distinct from {@link AgentToolLoopContextCompactorOptions} (watermark
+ * micro-compactor) and AG-05 structured session compaction.
+ * Enabled by default; opt out via `contextCompaction: false`.
+ */
+export interface AgentToolLoopContextCompactionOptions {
+  /** Defaults to true (V27). Set false to disable. */
+  enabled?: boolean;
+  /** Estimated-token trigger (default 24_000). */
+  tokenThreshold?: number;
+  /** Turn-count trigger after the immutable prefix (default 12). */
+  turnThreshold?: number;
+  /** Keep this many most-recent turns verbatim (default 6). */
+  keepRecentTurns?: number;
+  /** Only stub read-only tool results ≥ this many chars (default 400). */
+  minCharsToCompact?: number;
+}
+
 export interface AgentToolLoopRepoMapOptions {
   /** Defaults to true when the repoMap object is provided. */
   enabled?: boolean;
@@ -643,6 +662,12 @@ export interface AgentToolLoopOptions {
    * maxToolResultChars=1600). Pass `false` to disable.
    */
   contextCompactor?: boolean | AgentToolLoopContextCompactorOptions;
+  /**
+   * V27 Track A — long-horizon stale read-only tool-output compaction
+   * (KV-cache prefix preserved). **On by default** (tokenThreshold=24k,
+   * turnThreshold=12, keepRecentTurns=6). Pass `false` to disable.
+   */
+  contextCompaction?: boolean | AgentToolLoopContextCompactionOptions;
   /**
    * Opt-in AG-10 compact Repo Map injection into first-turn context.
    * Off by default so existing tests stay unchanged.
@@ -869,6 +894,15 @@ export interface AgentToolLoopResult {
     catches: number;
     repairs: number;
   };
+  /**
+   * V27 Track A: how many stale read-only tool outputs were compacted this run
+   * (additive / optional so existing callers never break).
+   */
+  compactedToolOutputs?: number;
+  /**
+   * V27 Track A: total characters removed by long-horizon tool-output stubs.
+   */
+  compactedCharsSaved?: number;
 }
 
 export type {
