@@ -89,6 +89,7 @@ export {
   GOLDEN_TOOL_NAMES,
   FULL_BUILTIN_TOOL_NAMES,
   OPTIONAL_DELEGATION_TOOL_NAME,
+  OPTIONAL_EXPLORE_TOOL_NAME,
   isAgentToolProfile,
   resolveAgentToolProfile,
 } from "./tool-profile.js";
@@ -97,6 +98,21 @@ export type {
   GoldenToolName,
   FullBuiltinToolName,
 } from "./tool-profile.js";
+export {
+  EXPLORE_CODEBASE_TOOL_NAME,
+  EXPLORE_READONLY_TOOL_NAMES,
+  EXPLORE_REPORT_MAX_CHARS,
+  EXPLORE_CODEBASE_PROMPT_HINT,
+  createExploreCodebaseTool,
+  createExploreReadOnlyTools,
+  runExploreSubagent,
+  resolveEnableExploreSubagent,
+} from "../harness/explore-subagent.js";
+export type {
+  ExploreReport,
+  ExploreSubagentResult,
+  ExploreSubagentUsage,
+} from "../harness/explore-subagent.js";
 export {
   evaluateCodingToolCall,
   policyErrorContent,
