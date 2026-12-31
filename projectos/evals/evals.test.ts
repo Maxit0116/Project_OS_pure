@@ -192,15 +192,17 @@ describe("eval catalog", () => {
     expect(listEvalTaskIds()).toContain("real-repo-replay-sandbox-bind");
   });
 
-  it("adds V14-3 runtime-fullstack live HTTP suite (3 tasks)", () => {
-    expect(RUNTIME_FULLSTACK_EVAL_TASKS).toHaveLength(3);
-    expect(filterCodingTasksBySuite("runtime-fullstack")).toHaveLength(3);
+  it("adds V14-3/V16 runtime-fullstack live HTTP suite (6 tasks)", () => {
+    expect(RUNTIME_FULLSTACK_EVAL_TASKS).toHaveLength(6);
+    expect(filterCodingTasksBySuite("runtime-fullstack")).toHaveLength(6);
     expect(normalizeSuiteId("RUNTIME-FULLSTACK")).toBe("runtime-fullstack");
     for (const task of RUNTIME_FULLSTACK_EVAL_TASKS) {
       expect(task.suites).toEqual(["runtime-fullstack"]);
       expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
       expect(task.grading.mustTouchPaths).toEqual(["server.mjs"]);
-      expect(task.prompt.toLowerCase()).toMatch(/live http|http contract|boots the/);
+      expect(task.prompt.toLowerCase()).toMatch(
+        /live http|http contract|boots the|sse|concurrent|x-request-id/,
+      );
     }
     expect(listEvalTaskIds()).toContain(
       "runtime-fullstack-auth-middleware-order",
@@ -210,6 +212,13 @@ describe("eval catalog", () => {
     );
     expect(listEvalTaskIds()).toContain(
       "runtime-fullstack-graceful-error-json",
+    );
+    expect(listEvalTaskIds()).toContain("runtime-fullstack-sse-events");
+    expect(listEvalTaskIds()).toContain(
+      "runtime-fullstack-json-store-race",
+    );
+    expect(listEvalTaskIds()).toContain(
+      "runtime-fullstack-request-id-isolation",
     );
   });
 

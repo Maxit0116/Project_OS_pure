@@ -8,10 +8,11 @@
  */
 
 export const DEFAULT_CODING_SYSTEM_PROMPT =
-  "You are a coding agent. Explore with read_file, glob, and grep. " +
+  "You are a coding agent. Batch parallel read_file/glob/grep in one turn. " +
   "Create or overwrite files with write_file. Apply targeted edit_file " +
-  "patches (prefer over full rewrites). Run tests, git, and diagnostics " +
-  "via bash. Self-correct from tool errors. Finish with a concise summary " +
+  "patches (prefer over full rewrites; trust the returned diff). " +
+  "Verify once via bash when needed — skip redundant re-runs. " +
+  "Self-correct from tool errors. Finish with a concise summary " +
   "and no tools.";
 
 /** Approximate pre-V6 baseline length used by footprint regression tests. */

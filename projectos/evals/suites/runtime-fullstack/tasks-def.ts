@@ -21,7 +21,7 @@ function runtimeVerifyCommand(taskId: string): EvalCommandSpec {
   };
 }
 
-/** V14-3 runtime full-stack suite — live HTTP/API Node server bugfix tasks. */
+/** V14-3 / V16 runtime full-stack suite — live HTTP/API Node server bugfix tasks. */
 export const RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinition[] =
   [
     {
@@ -77,6 +77,61 @@ export const RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinitio
         mustTouchPaths: ["server.mjs"],
         commands: [
           runtimeVerifyCommand("runtime-fullstack-graceful-error-json"),
+        ],
+        maxTurns: 12,
+      },
+      timeoutMs: 60_000,
+    },
+    {
+      id: "runtime-fullstack-sse-events",
+      name: "Stream proper SSE frames from GET /api/events",
+      category: "bugfix",
+      suites: ["runtime-fullstack"],
+      prompt:
+        "Fix GET /api/events in server.mjs to stream Server-Sent Events: " +
+        "Content-Type text/event-stream; charset=utf-8, with frames " +
+        "`event: ready` / `data: {\"ok\":true}`, then `event: tick` / `data: {\"n\":1}`, " +
+        "then `event: done` / `data: {\"ok\":true}` (blank line between frames). " +
+        "Do not return a one-shot application/json blob. GET /health stays 200. " +
+        "Grading boots the live server and checks the SSE contract.",
+      grading: {
+        mustTouchPaths: ["server.mjs"],
+        commands: [runtimeVerifyCommand("runtime-fullstack-sse-events")],
+        maxTurns: 12,
+      },
+      timeoutMs: 60_000,
+    },
+    {
+      id: "runtime-fullstack-json-store-race",
+      name: "Serialize concurrent counter increments without lost updates",
+      category: "bugfix",
+      suites: ["runtime-fullstack"],
+      prompt:
+        "Fix server.mjs so concurrent POST /api/inc requests never lose updates. " +
+        "After reset, 20 parallel increments must leave GET /api/counter at { value: 20 }. " +
+        "POST /api/reset sets the counter to 0. GET /health stays 200. " +
+        "Grading boots the live server and fires a concurrent HTTP burst.",
+      grading: {
+        mustTouchPaths: ["server.mjs"],
+        commands: [runtimeVerifyCommand("runtime-fullstack-json-store-race")],
+        maxTurns: 12,
+      },
+      timeoutMs: 60_000,
+    },
+    {
+      id: "runtime-fullstack-request-id-isolation",
+      name: "Isolate x-request-id across concurrent HTTP handlers",
+      category: "bugfix",
+      suites: ["runtime-fullstack"],
+      prompt:
+        "Fix server.mjs so concurrent POST /api/echo requests never leak x-request-id. " +
+        "Each response must echo the same requestId in JSON and the x-request-id header " +
+        "that the client sent (no shared mutable request-id state). GET /health stays 200. " +
+        "Grading boots the live server and checks concurrent isolation.",
+      grading: {
+        mustTouchPaths: ["server.mjs"],
+        commands: [
+          runtimeVerifyCommand("runtime-fullstack-request-id-isolation"),
         ],
         maxTurns: 12,
       },

@@ -29,7 +29,26 @@ export interface RuntimeHttpAssertion {
   expectStatus: number;
   expectJsonSubset?: Record<string, unknown>;
   expectBodyIncludes?: string;
+  /** Case-insensitive header name → exact expected value. */
+  expectHeaders?: Record<string, string>;
   timeoutMs?: number;
+}
+
+/**
+ * V16: fire requests concurrently, then optional follow-up assertions
+ * (e.g. lost-update / race detection on a counter store).
+ *
+ * Provide either `requests` (explicit) or `count` + `request` (cloned).
+ */
+export interface RuntimeParallelBurst {
+  name: string;
+  count?: number;
+  request?: Omit<
+    RuntimeHttpAssertion,
+    "name" | "expectJsonSubset" | "expectBodyIncludes" | "expectHeaders"
+  >;
+  requests?: RuntimeHttpAssertion[];
+  followUp?: RuntimeHttpAssertion[];
 }
 
 export type RuntimeReadyCheck =
@@ -58,6 +77,8 @@ export interface RuntimeVerifierSpec {
   port?: number;
   readyCheck: RuntimeReadyCheck;
   httpAssertions: RuntimeHttpAssertion[];
+  /** Optional concurrent burst after sequential httpAssertions. */
+  parallelBurst?: RuntimeParallelBurst;
   totalTimeoutMs?: number;
 }
 
@@ -270,12 +291,10 @@ async function runOneAssertion(
   try {
     const init: RequestInit = {
       method: assertion.method,
-      headers: assertion.headers,
       signal: AbortSignal.timeout(timeoutMs),
+      ...(assertion.headers ? { headers: assertion.headers } : {}),
+      ...(assertion.body !== undefined ? { body: assertion.body } : {}),
     };
-    if (assertion.body !== undefined) {
-      init.body = assertion.body;
-    }
     const res = await fetch(url, init);
     const bodyText = await res.text();
     const bodyPreview = bodyText.slice(0, 500);
@@ -302,6 +321,32 @@ async function runOneAssertion(
           error: `body missing substring ${JSON.stringify(assertion.expectBodyIncludes)}`,
           durationMs,
         };
+      }
+    }
+
+    if (assertion.expectHeaders) {
+      for (const [name, want] of Object.entries(assertion.expectHeaders)) {
+        const got = res.headers.get(name);
+        if (got === null) {
+          return {
+            name: assertion.name,
+            passed: false,
+            status: res.status,
+            bodyPreview,
+            error: `missing response header ${JSON.stringify(name)}`,
+            durationMs,
+          };
+        }
+        if (got.toLowerCase() !== want.toLowerCase()) {
+          return {
+            name: assertion.name,
+            passed: false,
+            status: res.status,
+            bodyPreview,
+            error: `header ${JSON.stringify(name)}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`,
+            durationMs,
+          };
+        }
       }
     }
 
@@ -432,14 +477,17 @@ export async function runRuntimeVerification(
 
   try {
     const wantEphemeral = spec.port === undefined || spec.port === 0;
-    port = wantEphemeral ? await allocateFreePort() : spec.port!;
+    const listenPort: number = wantEphemeral
+      ? await allocateFreePort()
+      : spec.port!;
+    port = listenPort;
 
     const { exe, args } = parseStartCommand(spec.startCommand);
     const useProcessGroup = process.platform !== "win32";
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...spec.env,
-      PORT: String(port),
+      PORT: String(listenPort),
     };
 
     child = spawn(exe, args, {
@@ -490,7 +538,7 @@ export async function runRuntimeVerification(
 
     const ready = await waitForReady({
       readyCheck,
-      port,
+      port: listenPort,
       getStdout: () => stdoutTail,
       isDead: () => dead,
       getExitDetail: () =>
@@ -505,7 +553,7 @@ export async function runRuntimeVerification(
         assertions: [],
         error: ready.error,
         readyMs: null,
-        port,
+        port: listenPort,
       });
     }
     readyMs = ready.readyMs;
@@ -517,7 +565,7 @@ export async function runRuntimeVerification(
           assertions,
           error: `Total timeout exceeded (${totalTimeoutMs}ms) before completing assertions`,
           readyMs,
-          port,
+          port: listenPort,
         });
       }
       if (dead) {
@@ -526,10 +574,10 @@ export async function runRuntimeVerification(
           assertions,
           error: `Server exited during assertions: code=${exitCode ?? "null"} signal=${exitSignal ?? "null"}`,
           readyMs,
-          port,
+          port: listenPort,
         });
       }
-      const result = await runOneAssertion(port, assertion);
+      const result = await runOneAssertion(listenPort, assertion);
       assertions.push(result);
       if (!result.passed) {
         return finish({
@@ -537,8 +585,76 @@ export async function runRuntimeVerification(
           assertions,
           error: `Assertion failed: ${result.name} — ${result.error ?? "unknown"}`,
           readyMs,
-          port,
+          port: listenPort,
         });
+      }
+    }
+
+    if (spec.parallelBurst) {
+      const burst = spec.parallelBurst;
+      if (Date.now() - wallStarted > totalTimeoutMs) {
+        return finish({
+          passed: false,
+          assertions,
+          error: `Total timeout exceeded (${totalTimeoutMs}ms) before parallel burst`,
+          readyMs,
+          port: listenPort,
+        });
+      }
+      const parallelAssertions: RuntimeHttpAssertion[] =
+        burst.requests && burst.requests.length > 0
+          ? [...burst.requests]
+          : Array.from(
+              { length: Math.max(1, Math.floor(burst.count ?? 1)) },
+              (_, i) => ({
+                ...(burst.request as RuntimeHttpAssertion),
+                name: `${burst.name}#${i + 1}`,
+              }),
+            );
+      const burstStarted = Date.now();
+      const burstResults = await Promise.all(
+        parallelAssertions.map((assertion) =>
+          runOneAssertion(listenPort, assertion),
+        ),
+      );
+      assertions.push(...burstResults);
+      const burstFailed = burstResults.filter((r) => !r.passed);
+      if (burstFailed.length > 0) {
+        return finish({
+          passed: false,
+          assertions,
+          error: `Parallel burst failed: ${burst.name} (${burstFailed.length}/${burstResults.length}; ${burstFailed[0]?.error ?? "unknown"})`,
+          readyMs,
+          port: listenPort,
+        });
+      }
+      // Record aggregate duration for diagnostics.
+      assertions.push({
+        name: `${burst.name}:settled`,
+        passed: true,
+        durationMs: Date.now() - burstStarted,
+      });
+      for (const follow of burst.followUp ?? []) {
+        if (dead) {
+          return finish({
+            passed: false,
+            assertions,
+            error: `Server exited during burst follow-up: code=${exitCode ?? "null"}`,
+            readyMs,
+            port: listenPort,
+          });
+        }
+        const followResult = await runOneAssertion(listenPort, follow);
+        assertions.push(followResult);
+        if (!followResult.passed) {
+          return finish({
+            passed: false,
+            assertions,
+            error: `Assertion failed: ${followResult.name} — ${followResult.error ?? "unknown"}`,
+            readyMs,
+            port: listenPort,
+          });
+        }
       }
     }
 
@@ -546,7 +662,7 @@ export async function runRuntimeVerification(
       passed: true,
       assertions,
       readyMs,
-      port,
+      port: listenPort,
     });
   } catch (error) {
     return finish({

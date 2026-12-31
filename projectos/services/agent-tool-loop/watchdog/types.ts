@@ -108,6 +108,12 @@ export interface ProcessWatchdogOptions {
   signal?: AbortSignal;
   /** Grace period between SIGTERM and SIGKILL of the process group. */
   gracePeriodMs?: number;
+  /**
+   * V16: after the shell/process `'exit'` event, wait this many ms for
+   * buffered stdout/stderr to drain before force-reaping the process group
+   * and destroying pipes. Defaults to 150ms. Set `0` to skip the drain.
+   */
+  exitDrainMs?: number;
   maxOutputBytes?: number;
   /** Optional stdin payload (written then stdin closed). */
   stdin?: string | Buffer;

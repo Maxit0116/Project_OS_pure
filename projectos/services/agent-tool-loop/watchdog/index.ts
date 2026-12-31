@@ -25,6 +25,7 @@ export {
   fingerprintCommand,
   listProcessGroupPids,
   pidAlive,
+  DEFAULT_EXIT_DRAIN_MS,
 } from "./process-watchdog.js";
 
 export type {

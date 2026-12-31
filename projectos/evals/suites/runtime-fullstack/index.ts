@@ -1,8 +1,9 @@
 /**
- * V14-3 Path C — `--suite runtime-fullstack`
+ * V14-3 / V16 Path C — `--suite runtime-fullstack`
  *
- * Three live HTTP/API Node server bugfix tasks graded by booting the
- * workspace `server.mjs` and running `runRuntimeVerification` assertions.
+ * Six live HTTP/API Node server bugfix tasks graded by booting the
+ * workspace `server.mjs` and running `runRuntimeVerification` assertions
+ * (including SSE streaming + concurrent race bursts).
  *
  * Fixtures: `tasks/fixtures/<task-id>/`
  * Oracles:  `tasks/expected/<task-id>/`

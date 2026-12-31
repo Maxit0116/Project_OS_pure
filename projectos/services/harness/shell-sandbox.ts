@@ -37,6 +37,8 @@ import {
 
 const SANDBOX_FILE = ".projectos/sandbox.json";
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
+/** V16: drain buffered stdout/stderr after shell exit before process-group reap. */
+const EXIT_DRAIN_MS = 150;
 
 /**
  * Soft-runs allowed at once for one workspace. Extra commands are rejected
@@ -914,6 +916,7 @@ function spawnCaptured(
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       env: wrapped.env,
+      // Detached process group on POSIX so background children share -pid.
       detached: useProcessGroup,
     });
 
@@ -993,8 +996,12 @@ function spawnCaptured(
       clearTimeout(timeout);
       if (forceKillTimer) clearTimeout(forceKillTimer);
       signal?.removeEventListener("abort", onAbort);
-      child.stdout?.destroy();
-      child.stderr?.destroy();
+      try {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      } catch {
+        // ignore
+      }
       resolvePromise({
         command,
         status: !timedOut && !cancelled && exitCode === 0 ? "passed" : "failed",
@@ -1010,7 +1017,28 @@ function spawnCaptured(
       });
     };
 
-    child.once("error", () => finish(null));
-    child.once("close", (code) => finish(code));
+    /**
+     * V16: settle on `'exit'` (not pipe `'close'`). Drain briefly, then
+     * SIGKILL the process group so background servers that inherited
+     * stdout/stderr cannot hold bash open past shell exit.
+     */
+    const settleAfterExit = (exitCode: number | null, drainMs: number): void => {
+      if (settled) return;
+      const drain = Math.max(0, drainMs);
+      const complete = (): void => {
+        if (settled) return;
+        // Force-reap orphans holding inherited pipes (ESRCH is fine).
+        stopChild("SIGKILL");
+        finish(exitCode);
+      };
+      if (drain === 0) {
+        complete();
+        return;
+      }
+      setTimeout(complete, drain);
+    };
+
+    child.once("error", () => settleAfterExit(null, 0));
+    child.once("exit", (code) => settleAfterExit(code, EXIT_DRAIN_MS));
   });
 }

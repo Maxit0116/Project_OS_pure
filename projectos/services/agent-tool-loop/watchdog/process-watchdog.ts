@@ -6,6 +6,11 @@
  * idle-output timeout (foreground), plus AbortSignal support. On POSIX,
  * spawns in a detached process group so timeout/abort performs clean
  * SIGTERM → grace → SIGKILL of the entire process tree (zero orphans).
+ *
+ * V16: settle on child `'exit'` (not pipe `'close'`). After a short output
+ * drain, force-reap the process group and destroy/unref pipes so a
+ * background `node server.mjs &` that inherited stdout/stderr cannot hold
+ * the bash tool open past shell exit.
  */
 
 import {
@@ -28,8 +33,14 @@ const DEFAULT_GRACE_PERIOD_MS = 1_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 512 * 1024;
 const DEFAULT_FOREGROUND_WALL_MS = 60_000;
 const DEFAULT_FOREGROUND_IDLE_MS = 30_000;
+/** V16 default drain after shell exit before process-group SIGKILL. */
+export const DEFAULT_EXIT_DRAIN_MS = 150;
 const LINGER_POLL_MS = 25;
 const LINGER_WAIT_MS = 500;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function useProcessGroup(): boolean {
   return process.platform !== "win32";
@@ -223,6 +234,55 @@ function stopRun(
   }, state.gracePeriodMs);
 }
 
+/**
+ * V16: after the child exits, drain briefly, SIGKILL any process-group
+ * orphans (background servers holding inherited pipes), destroy streams,
+ * then settle. Never waits on pipe `'close'` / EOF from orphan FDs.
+ */
+async function settleAfterExit(
+  state: InternalRunState,
+  exitCode: number | null,
+  exitSignal: NodeJS.Signals | null,
+  exitDrainMs: number,
+  spawnError?: string,
+): Promise<void> {
+  if (state.settled) return;
+
+  if (exitDrainMs > 0) {
+    await sleep(exitDrainMs);
+  }
+  if (state.settled) return;
+
+  const leaderPid = state.child.pid;
+  const groupBefore =
+    leaderPid !== undefined ? listProcessGroupPids(leaderPid) : [];
+  const orphansBefore = groupBefore.filter(
+    (pid) => pid !== leaderPid && pidAlive(pid),
+  );
+
+  // Always reap the group so pipe-holding daemons cannot outlive the shell.
+  const cleanup = signalProcessTree(
+    state.child,
+    "SIGKILL",
+    state.preferGroup,
+  );
+  if (orphansBefore.length > 0) {
+    state.processCleanup = cleanup;
+  } else if (
+    !state.timedOut &&
+    !state.aborted &&
+    !state.idleTimedOut &&
+    !spawnError
+  ) {
+    // Clean exit with an empty group — no reaping was required.
+    state.processCleanup = "not_needed";
+  } else if (state.processCleanup === "failed") {
+    state.processCleanup = cleanup;
+  }
+
+  await finishRun(state, exitCode, exitSignal, spawnError);
+}
+
 async function finishRun(
   state: InternalRunState,
   exitCode: number | null,
@@ -254,6 +314,25 @@ async function finishRun(
     state.reason = "exit";
   }
 
+  let processCleanup: ProcessCleanupMode =
+    lingeringPids.length === 0 && state.processCleanup === "failed"
+      ? "not_needed"
+      : state.processCleanup === "failed" && exitCode !== null
+        ? "not_needed"
+        : state.processCleanup;
+
+  // Clean exit with no orphans after reap → not_needed. If we reaped
+  // orphans after exit, keep process-group / direct-child-only.
+  if (
+    state.reason === "exit" &&
+    !state.timedOut &&
+    !state.aborted &&
+    processCleanup !== "process-group" &&
+    processCleanup !== "direct-child-only"
+  ) {
+    processCleanup = "not_needed";
+  }
+
   const result: ProcessWatchdogResult = {
     exitCode,
     signal: exitSignal,
@@ -264,23 +343,12 @@ async function finishRun(
     idleTimedOut: state.idleTimedOut,
     aborted: state.aborted,
     reason: state.reason,
-    processCleanup:
-      lingeringPids.length === 0 && state.processCleanup === "failed"
-        ? "not_needed"
-        : state.processCleanup === "failed" && exitCode !== null
-          ? "not_needed"
-          : state.processCleanup,
+    processCleanup,
     mode: state.mode,
     lingeringPids,
     ...(leaderPid !== undefined ? { pid: leaderPid } : {}),
     ...(spawnError ? { spawnError } : {}),
   };
-
-  // If the process exited cleanly without a forced stop, cleanup is not needed.
-  if (result.reason === "exit" && !result.timedOut && !result.aborted) {
-    result.processCleanup = "not_needed";
-    result.lingeringPids = [];
-  }
 
   state.resolveResult(result);
 }
@@ -338,6 +406,10 @@ export function startWatchedProcess(
 
   const preferGroup = useProcessGroup();
   const gracePeriodMs = options.gracePeriodMs ?? DEFAULT_GRACE_PERIOD_MS;
+  const exitDrainMs =
+    options.exitDrainMs !== undefined
+      ? Math.max(0, Math.floor(options.exitDrainMs))
+      : DEFAULT_EXIT_DRAIN_MS;
   const maxOutputBytes = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const args = options.args ? [...options.args] : [];
 
@@ -347,6 +419,7 @@ export function startWatchedProcess(
     shell: false,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
+    // Detached process group on POSIX so background children share -pid.
     detached: preferGroup,
   }) as ChildProcessWithoutNullStreams;
 
@@ -421,16 +494,13 @@ export function startWatchedProcess(
   }
 
   child.once("error", (error) => {
-    void finishRun(state, null, null, error.message);
     options.signal?.removeEventListener("abort", onAbort);
+    void settleAfterExit(state, null, null, 0, error.message);
   });
-  child.once("close", (code, signal) => {
+  // V16: resolve on 'exit' — never wait for orphan pipe 'close'/EOF.
+  child.once("exit", (code, signal) => {
     options.signal?.removeEventListener("abort", onAbort);
-    void finishRun(
-      state,
-      code,
-      signal,
-    );
+    void settleAfterExit(state, code, signal, exitDrainMs);
   });
 
   return {
