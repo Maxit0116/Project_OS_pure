@@ -3,6 +3,7 @@ import { LARGE_REPO_EVAL_TASK_DEFINITIONS } from "../suites/large-repo/index.js"
 import { REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS } from "../suites/real-repo-replay/index.js";
 import { RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS } from "../suites/runtime-fullstack/index.js";
 import { HARD_ENGINEERING_EVAL_TASK_DEFINITIONS } from "../suites/hard-engineering/index.js";
+import { TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS } from "../suites/tier3-engineering/index.js";
 import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
 import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/materialize.js";
 
@@ -20,6 +21,7 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  * - **runtime-fullstack** (6): V14-3 / V16 Path C live HTTP/API Node server tasks graded by
  *   booting `server.mjs` + `runRuntimeVerification` (`--suite runtime-fullstack`)
  * - **hard-engineering** (6): V17 tier-2 multi-module tasks (`--suite hard-engineering`)
+ * - **tier3-engineering** (4): V24 tier-3 multi-module tasks (`--suite tier3-engineering`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -861,6 +863,9 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
 
   // ── V17 tier-2 hard-engineering suite ──
   ...HARD_ENGINEERING_EVAL_TASK_DEFINITIONS,
+
+  // ── V24 tier-3 engineering suite ──
+  ...TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS,
 ];
 
 /** Core CI suite — the original 22 coding tasks. */
@@ -895,6 +900,10 @@ export const RUNTIME_FULLSTACK_EVAL_TASKS: readonly EvalTaskDefinition[] =
 /** V17 hard-engineering tier-2 suite. */
 export const HARD_ENGINEERING_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("hard-engineering"));
+
+/** V24 tier-3 engineering suite. */
+export const TIER3_ENGINEERING_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) => task.suites?.includes("tier3-engineering"));
 
 export function getEvalTask(id: string): EvalTaskDefinition {
   const task = EVAL_TASKS.find((t) => t.id === id);

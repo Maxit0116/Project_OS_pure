@@ -44,6 +44,7 @@ export {
   REAL_REPO_REPLAY_EVAL_TASKS,
   RUNTIME_FULLSTACK_EVAL_TASKS,
   HARD_ENGINEERING_EVAL_TASKS,
+  TIER3_ENGINEERING_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
@@ -62,6 +63,8 @@ export {
   isHardEngFullstackTaskId,
   HARD_ENG_FULLSTACK_TASK_ID,
 } from "./suites/hard-engineering/index.js";
+
+export { TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS } from "./suites/tier3-engineering/index.js";
 
 export {
   REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS,

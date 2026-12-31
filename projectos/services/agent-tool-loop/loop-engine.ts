@@ -129,6 +129,10 @@ import {
   type DeadEndCircuitBreaker,
 } from "./watchdog/dead-end-circuit-breaker.js";
 import {
+  createDeadEndRollbackCheckpoint,
+  type DeadEndRollbackCheckpoint,
+} from "./watchdog/dead-end-rollback.js";
+import {
   armFinishRepairGrace,
   createFinishRepairGraceState,
   evaluateTokenBudgetExhaustion,
@@ -171,6 +175,43 @@ function resolveDeadEndCircuitBreaker(
       : {}),
     ...(raw.noEditBashHardBlockThreshold !== undefined
       ? { noEditBashHardBlockThreshold: raw.noEditBashHardBlockThreshold }
+      : {}),
+    ...(raw.zeroEditExit0SoftThreshold !== undefined
+      ? { zeroEditExit0SoftThreshold: raw.zeroEditExit0SoftThreshold }
+      : {}),
+    ...(raw.zeroEditExit0HardThreshold !== undefined
+      ? { zeroEditExit0HardThreshold: raw.zeroEditExit0HardThreshold }
+      : {}),
+  });
+}
+
+/**
+ * V24 Path #3: git-native dead-end rollback. Default-on whenever builtins /
+ * dead-end breaker are on (Path C); opt out via `deadEndRollback: false`.
+ */
+function resolveDeadEndRollbackCheckpoint(
+  options: Pick<
+    AgentToolLoopOptions,
+    "deadEndRollback" | "deadEndCircuitBreaker" | "includeBuiltins"
+  >,
+): DeadEndRollbackCheckpoint | null {
+  const raw = options.deadEndRollback;
+  const breakerOn =
+    options.deadEndCircuitBreaker !== false &&
+    options.includeBuiltins !== false;
+  if (raw === false) return null;
+  if (raw === undefined) {
+    return breakerOn ? createDeadEndRollbackCheckpoint() : null;
+  }
+  if (raw === true) return createDeadEndRollbackCheckpoint();
+  if (raw.enabled === false) return null;
+  return createDeadEndRollbackCheckpoint({
+    enabled: true,
+    ...(raw.breakerTriggerThreshold !== undefined
+      ? { breakerTriggerThreshold: raw.breakerTriggerThreshold }
+      : {}),
+    ...(raw.editFailCycleThreshold !== undefined
+      ? { editFailCycleThreshold: raw.editFailCycleThreshold }
       : {}),
   });
 }
@@ -459,6 +500,17 @@ export class AgentToolLoopEngine {
         ? { deadEndCircuitBreaker: options.deadEndCircuitBreaker }
         : {}),
     });
+    /** V24 Path #3: git-native clean/green checkpoint + single-shot rollback. */
+    const deadEndRollback = resolveDeadEndRollbackCheckpoint({
+      includeBuiltins,
+      ...(options.deadEndCircuitBreaker !== undefined
+        ? { deadEndCircuitBreaker: options.deadEndCircuitBreaker }
+        : {}),
+      ...(options.deadEndRollback !== undefined
+        ? { deadEndRollback: options.deadEndRollback }
+        : {}),
+    });
+    let deadEndRollbacks = 0;
     let pendingDeadEndHint: string | null = null;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
@@ -1217,6 +1269,7 @@ export class AgentToolLoopEngine {
               trajectory,
               emitRunEvent,
               deadEndBreaker,
+              deadEndRollback,
             );
             for (const result of executed) {
               turnToolResults.push(result);
@@ -1245,6 +1298,7 @@ export class AgentToolLoopEngine {
                   isWorkspaceEditToolName(result.toolName))
               ) {
                 lastSourceEditTurn = turn;
+                deadEndRollback?.observeSourceEdit();
                 const touchedPaths: string[] = [];
                 if (result.fileDiffs) {
                   for (const d of result.fileDiffs) touchedPaths.push(d.path);
@@ -1279,6 +1333,13 @@ export class AgentToolLoopEngine {
                 // a verification pass (DiffVerifier may still flag
                 // behavioralIncomplete separately for syntax-only JS gates).
                 lastVerificationPassTurn = turn;
+                deadEndRollback?.refreshGreenCheckpoint(options.workspaceRoot);
+                deadEndRollback?.observeVerificationOrBash({ ok: true });
+              } else if (result.verification && result.verification.ok === false) {
+                deadEndRollback?.observeVerificationOrBash({
+                  ok: false,
+                  content: result.verification.summary,
+                });
               }
 
               if (deadEndBreaker && call) {
@@ -1332,9 +1393,33 @@ export class AgentToolLoopEngine {
                       content: result.content,
                       turn,
                     });
+                    // V24: edit→fail cycles only for test/verify-like bash
+                    // (ignore incidental `ls` / `cat` that would clear the
+                    // pending-edit flag without a real verification signal).
+                    const bashCmd =
+                      typeof call.arguments?.command === "string"
+                        ? call.arguments.command
+                        : "";
+                    const testOrVerifyLike =
+                      /\b(npm|pnpm|yarn)\s+(test|run\s+test)\b/i.test(bashCmd) ||
+                      (/\bnode\b/i.test(bashCmd) && /--test\b/i.test(bashCmd)) ||
+                      /\b(vitest|jest|pytest|mocha|tap)\b/i.test(bashCmd) ||
+                      /\btsc\b/i.test(bashCmd);
+                    if (testOrVerifyLike) {
+                      deadEndRollback?.observeVerificationOrBash({
+                        ok: result.ok && !result.isError,
+                        content: result.content,
+                      });
+                      if (result.ok && !result.isError && lastSourceEditTurn > 0) {
+                        deadEndRollback?.refreshGreenCheckpoint(
+                          options.workspaceRoot,
+                        );
+                      }
+                    }
                     if (pivot) {
-                      // Pivot / hard-block both surface as trailing user nudges;
-                      // hard-block also fails the tool call itself (see executeOne).
+                      // Pivot / hard-block / soft_nudge surface as trailing
+                      // user nudges; hard-block also fails the tool call
+                      // itself (see executeOne).
                       pendingDeadEndHint = pivot.userMessage;
                       deadEndBreakerTriggers += 1;
                       // V23: escalate the NEXT LLM call to flagship immediately.
@@ -1358,10 +1443,42 @@ export class AgentToolLoopEngine {
                     }
                   } else if (
                     typeof result.content === "string" &&
-                    /hard-blocked|ZERO source edits/i.test(result.content)
+                    /hard-blocked|ZERO source edits|zero-edit exit-0/i.test(
+                      result.content,
+                    )
                   ) {
                     // Surface the hard-block as a trailing user pivot once.
                     pendingDeadEndHint = result.content;
+                    deadEndBreakerTriggers += 1;
+                    syncRouteSignals(routeSignals, {
+                      deadEndBreakerTriggers,
+                      errorsOrRetries: errorsOrRetries + 1,
+                    });
+                    errorsOrRetries += 1;
+                  }
+
+                  // V24 Path #3: at most one git-native rollback per run.
+                  if (deadEndRollback) {
+                    const action = deadEndRollback.maybeRollback({
+                      workspaceRoot: options.workspaceRoot,
+                      deadEndBreakerTriggers,
+                    });
+                    if (action) {
+                      deadEndRollbacks = deadEndRollback.getDeadEndRollbacks();
+                      pendingDeadEndHint = action.userMessage;
+                      trajectory.emit({
+                        kind: "stuck_loop",
+                        intervention: {
+                          kind: "reflect",
+                          reason: "repeated_failure",
+                          fingerprint: `dead_end_rollback:${action.result.treeSha.slice(0, 12)}`,
+                          consecutiveCount: deadEndRollbacks,
+                          systemMessage: action.userMessage,
+                        },
+                        turn,
+                        timestamp: nowIso(),
+                      });
+                    }
                   }
                 }
               }
@@ -2398,6 +2515,9 @@ export class AgentToolLoopEngine {
       ...(deadEndBreaker
         ? { deadEndBreakerTriggers }
         : {}),
+      ...(deadEndRollback
+        ? { deadEndRollbacks }
+        : {}),
       ...(behavioralNudges > 0 || postEditVerifier.enabled
         ? { behavioralNudges }
         : {}),
@@ -2420,6 +2540,7 @@ export class AgentToolLoopEngine {
       type: AgentRunEvent["type"];
     }) => void,
     deadEndBreaker: DeadEndCircuitBreaker | null = null,
+    deadEndRollback: DeadEndRollbackCheckpoint | null = null,
   ): Promise<AgentToolCallResult[]> {
     const readOnly = toolCalls.filter((call) => registry.isReadOnly(call.name));
     const mutating = toolCalls.filter((call) => !registry.isReadOnly(call.name));
@@ -2437,6 +2558,7 @@ export class AgentToolLoopEngine {
             trajectory,
             emitRunEvent,
             deadEndBreaker,
+            deadEndRollback,
           ),
         ),
       );
@@ -2452,6 +2574,7 @@ export class AgentToolLoopEngine {
           trajectory,
           emitRunEvent,
           deadEndBreaker,
+          deadEndRollback,
         ),
       );
     }
@@ -2482,6 +2605,7 @@ export class AgentToolLoopEngine {
       type: AgentRunEvent["type"];
     }) => void,
     deadEndBreaker: DeadEndCircuitBreaker | null = null,
+    deadEndRollback: DeadEndRollbackCheckpoint | null = null,
   ): Promise<AgentToolCallResult> {
     const started = Date.now();
     const timestamp = nowIso();
@@ -2498,6 +2622,14 @@ export class AgentToolLoopEngine {
     try {
       if (ctx.signal?.aborted) {
         throw new Error("Tool call aborted");
+      }
+      // V24 Path #3: capture clean checkpoint BEFORE the first source edit.
+      const toolLower = call.name.toLowerCase();
+      if (
+        deadEndRollback &&
+        (toolLower === "edit_file" || toolLower === "write_file")
+      ) {
+        deadEndRollback.ensureCleanCheckpoint(ctx.workspaceRoot);
       }
       // V19/V20: hard-block identical/no-op edit_file or repetitive no-edit bash.
       if (deadEndBreaker) {

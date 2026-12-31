@@ -1,5 +1,5 @@
 /**
- * Path C V19 / V20 — Dead-End Circuit Breaker.
+ * Path C V19 / V20 / V24 — Dead-End Circuit Breaker.
  *
  * Stops live DeepSeek failure modes:
  * 1. Identical / no-op `edit_file` death spirals (≥2 consecutive identical
@@ -14,6 +14,10 @@
  *    signals (`ECONNREFUSED`, `ok: false`, …) regardless of exit code.
  *    First trigger → trailing user pivot; second consecutive trigger
  *    (≥ hard-block threshold) → hard-block the duplicate bash call.
+ * 4. V24: Post-green / zero-edit exit-0 bash spin — after any source edit,
+ *    count ALL consecutive exit-0 bash commands (command string ignored).
+ *    Soft nudge at streak 3; hard-block further zero-edit bash at streak ≥5.
+ *    Resets on any source edit or non-zero bash exit.
  */
 
 import { createHash } from "node:crypto";
@@ -40,6 +44,10 @@ const DEFAULT_IDENTICAL_EDIT_THRESHOLD = 2;
 const DEFAULT_REPETITIVE_BASH_THRESHOLD = 3;
 /** V20: hard-block duplicate no-edit probe after a prior pivot (≈5–6 probes). */
 const DEFAULT_NO_EDIT_BASH_HARD_BLOCK_THRESHOLD = 5;
+/** V24: soft nudge after N consecutive zero-edit exit-0 bash (any command). */
+const DEFAULT_ZERO_EDIT_EXIT0_SOFT_THRESHOLD = 3;
+/** V24: hard-block further zero-edit exit-0 bash at this streak. */
+const DEFAULT_ZERO_EDIT_EXIT0_HARD_THRESHOLD = 5;
 const SNIPPET_RADIUS = 4;
 const MAX_SNIPPET_CHARS = 1_200;
 
@@ -63,6 +71,16 @@ export interface DeadEndCircuitBreakerOptions {
    * (default 5). Must be > repetitiveBashThreshold.
    */
   noEditBashHardBlockThreshold?: number;
+  /**
+   * V24: consecutive zero-edit exit-0 bash (any command string) before soft
+   * trailing nudge (default 3).
+   */
+  zeroEditExit0SoftThreshold?: number;
+  /**
+   * V24: consecutive zero-edit exit-0 bash before hard-block (default 5).
+   * Must be > zeroEditExit0SoftThreshold.
+   */
+  zeroEditExit0HardThreshold?: number;
 }
 
 export type DeadEndEditBlockReason =
@@ -80,7 +98,7 @@ export interface DeadEndEditBlock {
   path?: string;
 }
 
-export type DeadEndBashPivotKind = "pivot" | "hard_block";
+export type DeadEndBashPivotKind = "pivot" | "hard_block" | "soft_nudge";
 
 export interface DeadEndBashPivot {
   kind: DeadEndBashPivotKind;
@@ -92,9 +110,13 @@ export interface DeadEndBashPivot {
   content?: string;
 }
 
+export type DeadEndBashBlockReason =
+  | "repetitive_no_edit_probe"
+  | "zero_edit_exit0_spin";
+
 export interface DeadEndBashBlock {
   blocked: true;
-  reason: "repetitive_no_edit_probe";
+  reason: DeadEndBashBlockReason;
   fingerprint: string;
   streak: number;
   content: string;
@@ -306,6 +328,25 @@ function buildNoEditProbeBlockContent(streak: number): string {
   ].join("\n\n");
 }
 
+function buildZeroEditExit0SoftNudge(streak: number): string {
+  return [
+    `Post-green zero-edit bash guard: ${streak} consecutive exit-0 bash ` +
+      `commands ran with ZERO source edits since the last edit.`,
+    "Verification already appears to have passed — conclude now unless you " +
+      "have a concrete source edit to make. Do not keep re-probing with " +
+      "slightly varied bash commands.",
+  ].join(" ");
+}
+
+function buildZeroEditExit0BlockContent(streak: number): string {
+  return [
+    `Dead-end circuit breaker: hard-blocked zero-edit exit-0 bash spin ` +
+      `(streak=${streak}).`,
+    "Stop spinning and conclude immediately. No further zero-edit probe " +
+      "bash is allowed until you make a real source edit (or a command fails).",
+  ].join("\n\n");
+}
+
 /**
  * Stateful V19/V20 dead-end detector for coding agent loops.
  */
@@ -313,6 +354,8 @@ export class DeadEndCircuitBreaker {
   private readonly identicalEditThreshold: number;
   private readonly repetitiveBashThreshold: number;
   private readonly noEditBashHardBlockThreshold: number;
+  private readonly zeroEditExit0SoftThreshold: number;
+  private readonly zeroEditExit0HardThreshold: number;
 
   private lastEditSignature: string | null = null;
   private lastEditOutcomeKey: string | null = null;
@@ -334,6 +377,16 @@ export class DeadEndCircuitBreaker {
   private noEditProbePivotCount = 0;
   private lastNoEditPivotFingerprint: string | null = null;
 
+  /**
+   * V24: consecutive exit-0 bash with zero intervening source edits after at
+   * least one source edit has been observed. Command string is ignored —
+   * slight variations no longer bypass the breaker.
+   */
+  private hasSourceEditObserved = false;
+  private zeroEditExit0BashStreak = 0;
+  private zeroEditSoftNudgeFired = false;
+  private zeroEditHardBlockFired = false;
+
   constructor(options: DeadEndCircuitBreakerOptions = {}) {
     this.identicalEditThreshold =
       options.identicalEditThreshold ?? DEFAULT_IDENTICAL_EDIT_THRESHOLD;
@@ -343,6 +396,16 @@ export class DeadEndCircuitBreaker {
       this.repetitiveBashThreshold + 1,
       options.noEditBashHardBlockThreshold ??
         DEFAULT_NO_EDIT_BASH_HARD_BLOCK_THRESHOLD,
+    );
+    this.zeroEditExit0SoftThreshold = Math.max(
+      1,
+      options.zeroEditExit0SoftThreshold ??
+        DEFAULT_ZERO_EDIT_EXIT0_SOFT_THRESHOLD,
+    );
+    this.zeroEditExit0HardThreshold = Math.max(
+      this.zeroEditExit0SoftThreshold + 1,
+      options.zeroEditExit0HardThreshold ??
+        DEFAULT_ZERO_EDIT_EXIT0_HARD_THRESHOLD,
     );
   }
 
@@ -405,15 +468,48 @@ export class DeadEndCircuitBreaker {
   }
 
   /**
-   * V20: Pre-execution gate for bash / run_shell. Hard-blocks when the
-   * no-edit repetitive probe streak already hit the pivot once and the next
-   * call would continue the same spin (≥ hard-block threshold).
+   * V20/V24: Pre-execution gate for bash / run_shell.
+   * - V20: hard-blocks when the no-edit repetitive probe streak already hit
+   *   the pivot once and the next call would continue the same spin.
+   * - V24: hard-blocks when the zero-edit exit-0 streak already reached the
+   *   hard threshold (command-string-agnostic post-green spin).
    */
   maybeBlockBash(input: {
     toolName: string;
     arguments: Record<string, unknown>;
   }): DeadEndBashBlock | null {
     if (!isBashTool(input.toolName)) return null;
+
+    // V24: zero-edit exit-0 spin — block once streak already hit hard threshold
+    // (or the next call would push past it after a soft nudge).
+    if (
+      this.hasSourceEditObserved &&
+      this.zeroEditExit0BashStreak >= this.zeroEditExit0HardThreshold
+    ) {
+      const nextStreak = this.zeroEditExit0BashStreak + 1;
+      return {
+        blocked: true,
+        reason: "zero_edit_exit0_spin",
+        fingerprint: `zero_edit_exit0:${this.zeroEditExit0BashStreak}`,
+        streak: nextStreak,
+        content: buildZeroEditExit0BlockContent(nextStreak),
+      };
+    }
+    if (
+      this.hasSourceEditObserved &&
+      this.zeroEditSoftNudgeFired &&
+      this.zeroEditExit0BashStreak + 1 >= this.zeroEditExit0HardThreshold
+    ) {
+      const nextStreak = this.zeroEditExit0BashStreak + 1;
+      return {
+        blocked: true,
+        reason: "zero_edit_exit0_spin",
+        fingerprint: `zero_edit_exit0:${nextStreak}`,
+        streak: nextStreak,
+        content: buildZeroEditExit0BlockContent(nextStreak),
+      };
+    }
+
     if (this.noEditProbePivotCount < 1) return null;
     if (this.noEditProbeStreak + 1 < this.noEditBashHardBlockThreshold) {
       return null;
@@ -460,6 +556,11 @@ export class DeadEndCircuitBreaker {
     this.lastNoEditProbeFingerprint = null;
     this.noEditProbePivotCount = 0;
     this.lastNoEditPivotFingerprint = null;
+    // V24: any source edit resets the zero-edit exit-0 bash streak.
+    this.hasSourceEditObserved = true;
+    this.zeroEditExit0BashStreak = 0;
+    this.zeroEditSoftNudgeFired = false;
+    this.zeroEditHardBlockFired = false;
 
     const signature = normalizeEditSignature(input.toolName, input.arguments);
     const outcomeKey = !input.ok
@@ -499,6 +600,10 @@ export class DeadEndCircuitBreaker {
    * soft-failure signals (exit 0 included) → trailing user pivot; a second
    * consecutive trigger at the hard-block threshold returns kind "hard_block"
    * (callers should also use {@link maybeBlockBash} pre-exec).
+   *
+   * V24: after any source edit, ALL consecutive exit-0 bash (command string
+   * ignored) count toward `zeroEditExit0BashStreak`. Soft nudge at soft
+   * threshold; hard-block at hard threshold.
    */
   observeBashResult(input: {
     toolName: string;
@@ -515,6 +620,15 @@ export class DeadEndCircuitBreaker {
     const probeLike = looksLikeTestOrProbe(command);
     const softFail = hasSoftFailureSignal(input.content);
     const failed = input.isError === true || input.ok === false;
+
+    // V24 zero-edit exit-0 tracker — command-string agnostic.
+    const zeroEditPivot = this.observeZeroEditExit0Bash({
+      ok: input.ok,
+      failed,
+      blocked: input.blocked === true,
+      toolName: input.toolName,
+      arguments: input.arguments,
+    });
 
     // V20 no-edit probe tracker — applies to probe-like commands OR any bash
     // that emits soft-failure signals (covers ad-hoc debug scripts).
@@ -535,19 +649,31 @@ export class DeadEndCircuitBreaker {
       this.lastNoEditProbeFingerprint = null;
     }
 
+    // Prefer V24 hard-block / soft-nudge when it fires (command-agnostic).
+    if (zeroEditPivot) {
+      // V19 path still updates fail streaks below when relevant; return V24 first.
+      if (!probeLike || !failed) {
+        if (input.ok && !softFail) {
+          this.bashFailStreak = 0;
+          this.lastBashFingerprint = null;
+        }
+        return zeroEditPivot;
+      }
+    }
+
     // V19 path: explicit failing probes only.
     if (!probeLike) {
       if (input.ok && !softFail) {
         this.bashFailStreak = 0;
         this.lastBashFingerprint = null;
       }
-      return noEditPivot;
+      return zeroEditPivot ?? noEditPivot;
     }
 
     if (!failed) {
       this.bashFailStreak = 0;
       this.lastBashFingerprint = null;
-      return noEditPivot;
+      return zeroEditPivot ?? noEditPivot;
     }
 
     const observation: ToolCallObservation = {
@@ -572,10 +698,10 @@ export class DeadEndCircuitBreaker {
     }
 
     if (this.bashFailStreak < this.repetitiveBashThreshold) {
-      return noEditPivot;
+      return zeroEditPivot ?? noEditPivot;
     }
     if (this.lastBashPivotFingerprint === fingerprint) {
-      return noEditPivot;
+      return zeroEditPivot ?? noEditPivot;
     }
 
     this.lastBashPivotFingerprint = fingerprint;
@@ -590,8 +716,78 @@ export class DeadEndCircuitBreaker {
     };
     // Explicit non-zero failures keep the V19 pivot copy; V20 messaging is for
     // exit-0 / soft-fail no-edit spins (when noEditPivot fired without failed).
-    if (v19Pivot) return v19Pivot;
-    return noEditPivot;
+    return v19Pivot;
+  }
+
+  /**
+   * V24: track consecutive exit-0 bash with no intervening source edits.
+   * Ignores command-string variation so post-green verification loops cannot
+   * burn turns by slightly rewriting `bash` probes.
+   */
+  private observeZeroEditExit0Bash(input: {
+    ok: boolean;
+    failed: boolean;
+    blocked: boolean;
+    toolName: string;
+    arguments: Record<string, unknown>;
+  }): DeadEndBashPivot | null {
+    if (!this.hasSourceEditObserved) return null;
+
+    if (input.blocked) {
+      // Hard-blocked call: keep streak at/above hard threshold; surface once.
+      if (this.zeroEditHardBlockFired) return null;
+      this.zeroEditHardBlockFired = true;
+      const streak = Math.max(
+        this.zeroEditExit0BashStreak,
+        this.zeroEditExit0HardThreshold,
+      );
+      this.zeroEditExit0BashStreak = streak;
+      return {
+        kind: "hard_block",
+        fingerprint: `zero_edit_exit0:${streak}`,
+        streak,
+        userMessage: buildZeroEditExit0SoftNudge(streak),
+        content: buildZeroEditExit0BlockContent(streak),
+      };
+    }
+
+    if (input.failed || !input.ok) {
+      this.zeroEditExit0BashStreak = 0;
+      this.zeroEditSoftNudgeFired = false;
+      this.zeroEditHardBlockFired = false;
+      return null;
+    }
+
+    // Exit-0 success — command string ignored.
+    this.zeroEditExit0BashStreak += 1;
+    const streak = this.zeroEditExit0BashStreak;
+
+    if (streak >= this.zeroEditExit0HardThreshold) {
+      if (this.zeroEditHardBlockFired) return null;
+      this.zeroEditHardBlockFired = true;
+      return {
+        kind: "hard_block",
+        fingerprint: `zero_edit_exit0:${streak}`,
+        streak,
+        userMessage: buildZeroEditExit0SoftNudge(streak),
+        content: buildZeroEditExit0BlockContent(streak),
+      };
+    }
+
+    if (
+      streak === this.zeroEditExit0SoftThreshold &&
+      !this.zeroEditSoftNudgeFired
+    ) {
+      this.zeroEditSoftNudgeFired = true;
+      return {
+        kind: "soft_nudge",
+        fingerprint: `zero_edit_exit0:${streak}`,
+        streak,
+        userMessage: buildZeroEditExit0SoftNudge(streak),
+      };
+    }
+
+    return null;
   }
 
   private observeNoEditProbe(input: {
@@ -699,6 +895,16 @@ export class DeadEndCircuitBreaker {
 
   getNoEditProbePivotCount(): number {
     return this.noEditProbePivotCount;
+  }
+
+  /** V24: consecutive zero-edit exit-0 bash streak. */
+  getZeroEditExit0BashStreak(): number {
+    return this.zeroEditExit0BashStreak;
+  }
+
+  /** V24: whether any source edit has been observed this run. */
+  hasObservedSourceEdit(): boolean {
+    return this.hasSourceEditObserved;
   }
 }
 

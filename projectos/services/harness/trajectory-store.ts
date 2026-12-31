@@ -68,6 +68,8 @@ export interface CodingTrajectoryRecord {
   verifierSummary?: string;
   /** V21: dead-end circuit-breaker pivots / hard-blocks. */
   deadEndBreakerTriggers?: number;
+  /** V24 Path #3: git-native dead-end rollbacks (0 or 1). */
+  deadEndRollbacks?: number;
   /** V21: behavioral-verification nudges injected. */
   behavioralNudges?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
@@ -296,6 +298,14 @@ function sanitizeRecord(
           deadEndBreakerTriggers: Math.max(
             0,
             Number(record.deadEndBreakerTriggers) || 0,
+          ),
+        }
+      : {}),
+    ...(record.deadEndRollbacks !== undefined
+      ? {
+          deadEndRollbacks: Math.max(
+            0,
+            Number(record.deadEndRollbacks) || 0,
           ),
         }
       : {}),

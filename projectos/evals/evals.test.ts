@@ -32,6 +32,7 @@ import {
   REALWORLD_EVAL_TASKS,
   RUNTIME_FULLSTACK_EVAL_TASKS,
   HARD_ENGINEERING_EVAL_TASKS,
+  TIER3_ENGINEERING_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   renderMarkdownReport,
   runEvalSuite,
@@ -110,7 +111,8 @@ describe("eval catalog", () => {
         LARGE_REPO_EVAL_TASKS.length +
         REAL_REPO_REPLAY_EVAL_TASKS.length +
         RUNTIME_FULLSTACK_EVAL_TASKS.length +
-        HARD_ENGINEERING_EVAL_TASKS.length,
+        HARD_ENGINEERING_EVAL_TASKS.length +
+        TIER3_ENGINEERING_EVAL_TASKS.length,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -222,6 +224,21 @@ describe("eval catalog", () => {
     expect(listEvalTaskIds()).toContain(
       "runtime-fullstack-request-id-isolation",
     );
+  });
+
+  it("adds V24 tier3-engineering suite (4 tasks)", () => {
+    expect(TIER3_ENGINEERING_EVAL_TASKS).toHaveLength(4);
+    expect(filterCodingTasksBySuite("tier3-engineering")).toHaveLength(4);
+    expect(normalizeSuiteId("TIER3-ENGINEERING")).toBe("tier3-engineering");
+    for (const task of TIER3_ENGINEERING_EVAL_TASKS) {
+      expect(task.suites).toEqual(["tier3-engineering"]);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+      expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(
+        true,
+      );
+    }
+    expect(listEvalTaskIds()).toContain("tier3-ts-multimodule-di-refactor");
+    expect(listEvalTaskIds()).toContain("tier3-protocol-framing-backpressure");
   });
 
   it("adds V17 hard-engineering tier-2 suite (6 tasks)", () => {
