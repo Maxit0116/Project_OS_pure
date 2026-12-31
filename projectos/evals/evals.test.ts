@@ -28,6 +28,7 @@ import {
   normalizeRunnerAlias,
   normalizeSuiteId,
   LARGE_REPO_EVAL_TASKS,
+  REAL_REPO_REPLAY_EVAL_TASKS,
   REALWORLD_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   renderMarkdownReport,
@@ -104,7 +105,8 @@ describe("eval catalog", () => {
         ENDURANCE_EVAL_TASKS.length +
         REALWORLD_EVAL_TASKS.length +
         SELF_REPO_EVAL_TASKS.length +
-        LARGE_REPO_EVAL_TASKS.length,
+        LARGE_REPO_EVAL_TASKS.length +
+        REAL_REPO_REPLAY_EVAL_TASKS.length,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -165,6 +167,27 @@ describe("eval catalog", () => {
     }
     expect(listEvalTaskIds()).toContain("large-repo-tenant-isolation-leak");
     expect(listEvalTaskIds()).toContain("large-repo-structured-audit-redaction");
+  });
+
+  it("adds V13-1 real-repo-replay full-repo suite (6 tasks, zero path hints)", () => {
+    expect(REAL_REPO_REPLAY_EVAL_TASKS).toHaveLength(6);
+    expect(filterCodingTasksBySuite("real-repo-replay")).toHaveLength(6);
+    expect(normalizeSuiteId("REAL-REPO-REPLAY")).toBe("real-repo-replay");
+    for (const task of REAL_REPO_REPLAY_EVAL_TASKS) {
+      expect(task.suites).toEqual(["real-repo-replay"]);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+      expect(task.grading.commands?.some((c) => c.kind === "typecheck")).toBe(true);
+      expect(task.grading.fileAssertions ?? []).toEqual([]);
+      expect(task.grading.mustTouchPaths ?? []).toEqual([]);
+      expect(task.grading.mustNotTouchPaths ?? []).toEqual([]);
+      expect(task.grading.minChangedPaths ?? 0).toBeGreaterThanOrEqual(1);
+      expect(task.prompt).not.toMatch(/\bservices\/[A-Za-z0-9_./-]+\.ts\b/);
+      expect(task.prompt).not.toMatch(/\bsrc\/[A-Za-z0-9_./-]+\.ts\b/);
+      expect(task.prompt).not.toMatch(/\b[\w-]+\.(ts|js|mjs)\b/);
+      expect(task.prompt.toLowerCase()).toMatch(/behavioral/);
+    }
+    expect(listEvalTaskIds()).toContain("real-repo-replay-hang-heredoc");
+    expect(listEvalTaskIds()).toContain("real-repo-replay-sandbox-bind");
   });
 
   it("has fixtures and expected overlays for every coding task", () => {

@@ -48,6 +48,8 @@
     "eval:self-repo": "npx --yes tsx@4.19.2 evals/cli.ts --suite self-repo --out ./eval-output-self-repo",
     "eval:large-repo": "npx --yes tsx@4.19.2 evals/cli.ts --suite large-repo --out ./eval-output-large-repo",
     "evals:materialize-large-repo": "npx --yes tsx@4.19.2 evals/suites/large-repo/materialize.ts",
+    "eval:real-repo-replay": "npx --yes tsx@4.19.2 evals/cli.ts --suite real-repo-replay --out ./eval-output-real-repo-replay",
+    "evals:materialize-real-repo-replay": "npx --yes tsx@4.19.2 evals/suites/real-repo-replay/materialize.ts",
     "eval:stress": "npx --yes tsx@4.19.2 evals/cli.ts --suite stress --out ./eval-output-stress",
     "eval:all": "npx --yes tsx@4.19.2 evals/cli.ts --suite all --out ./eval-output-all",
     "eval:deepseek": "npx --yes tsx@4.19.2 evals/cli.ts --runner deepseek --suite core --concurrency 2 --out ./eval-output-deepseek",
