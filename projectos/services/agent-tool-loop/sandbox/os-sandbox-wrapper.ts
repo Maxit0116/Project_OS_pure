@@ -21,7 +21,9 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ShellSandboxIsolationMode } from "../../../contracts/shell-sandbox.js";
 import {
   buildBwrapArgv,
+  bwrapHideOverlayPaths,
   canonicalizeIsolationMode,
+  classifyBwrapHideOverlay,
   computeBwrapSiblingHideOverlays,
   ensureSeatbeltProfileFile,
   generateSeatbeltProfile,
@@ -31,6 +33,8 @@ import {
   resolveSandboxCapability,
   wrapSpawnForOsSandbox,
   wrapSpawnForSeatbelt,
+  type BwrapHideOverlay,
+  type BwrapHideOverlayKind,
   type SandboxCapability,
   type SandboxNetworkPolicy,
   type SeatbeltProfileInput,
@@ -523,6 +527,8 @@ export function resolveHostProjectOsBinDir(
 export {
   buildBwrapArgv,
   computeBwrapSiblingHideOverlays,
+  classifyBwrapHideOverlay,
+  bwrapHideOverlayPaths,
   generateSeatbeltProfile,
   wrapSpawnForSeatbelt,
   wrapSpawnForOsSandbox,
@@ -532,4 +538,10 @@ export {
   resolveProjectOsPackageRoot,
 };
 
-export type { SandboxCapability, SandboxNetworkPolicy, ShellSandboxIsolationMode };
+export type {
+  SandboxCapability,
+  SandboxNetworkPolicy,
+  ShellSandboxIsolationMode,
+  BwrapHideOverlay,
+  BwrapHideOverlayKind,
+};

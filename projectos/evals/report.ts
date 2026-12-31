@@ -68,6 +68,7 @@ export function buildReport(input: {
   let zeroDiffNudgesTriggered = 0;
   let deadEndBreakerTriggers = 0;
   let deadEndRollbacks = 0;
+  let rollbackBackend: "git" | "snapshot" | "disabled" | undefined;
   let behavioralNudges = 0;
   let specVerifierTotals = { checks: 0, catches: 0, repairs: 0 };
   let hasExploreTelemetry = false;
@@ -98,12 +99,16 @@ export function buildReport(input: {
     if (
       t.telemetry.deadEndBreakerTriggers !== undefined ||
       t.telemetry.deadEndRollbacks !== undefined ||
+      t.telemetry.rollbackBackend !== undefined ||
       t.telemetry.behavioralNudges !== undefined ||
       t.telemetry.specVerifier !== undefined
     ) {
       hasV21Telemetry = true;
       deadEndBreakerTriggers += t.telemetry.deadEndBreakerTriggers ?? 0;
       deadEndRollbacks += t.telemetry.deadEndRollbacks ?? 0;
+      if (t.telemetry.rollbackBackend !== undefined) {
+        rollbackBackend = t.telemetry.rollbackBackend;
+      }
       behavioralNudges += t.telemetry.behavioralNudges ?? 0;
       if (t.telemetry.specVerifier) {
         specVerifierTotals.checks += t.telemetry.specVerifier.checks;
@@ -159,6 +164,7 @@ export function buildReport(input: {
               ? {
                   deadEndBreakerTriggers,
                   deadEndRollbacks,
+                  ...(rollbackBackend !== undefined ? { rollbackBackend } : {}),
                   behavioralNudges,
                   specVerifier: { ...specVerifierTotals },
                 }
@@ -218,13 +224,16 @@ export function renderMarkdownReport(report: EvalReport): string {
     }
     if (
       tel.deadEndBreakerTriggers !== undefined ||
+      tel.deadEndRollbacks !== undefined ||
+      tel.rollbackBackend !== undefined ||
       tel.behavioralNudges !== undefined ||
       tel.specVerifier !== undefined
     ) {
       const sv = tel.specVerifier;
       lines.push(
-        `- **Path C V21/V24**: deadEndBreakerTriggers=${tel.deadEndBreakerTriggers ?? 0},` +
+        `- **Path C V21/V24/V26**: deadEndBreakerTriggers=${tel.deadEndBreakerTriggers ?? 0},` +
           ` deadEndRollbacks=${tel.deadEndRollbacks ?? 0},` +
+          ` rollbackBackend=${tel.rollbackBackend ?? "n/a"},` +
           ` behavioralNudges=${tel.behavioralNudges ?? 0},` +
           ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
       );
@@ -310,13 +319,16 @@ export function renderMarkdownReport(report: EvalReport): string {
       }
       if (
         tel.deadEndBreakerTriggers !== undefined ||
+        tel.deadEndRollbacks !== undefined ||
+        tel.rollbackBackend !== undefined ||
         tel.behavioralNudges !== undefined ||
         tel.specVerifier !== undefined
       ) {
         const sv = tel.specVerifier;
         lines.push(
-          `- V21/V24: deadEndBreakerTriggers=${tel.deadEndBreakerTriggers ?? 0},` +
+          `- V21/V24/V26: deadEndBreakerTriggers=${tel.deadEndBreakerTriggers ?? 0},` +
             ` deadEndRollbacks=${tel.deadEndRollbacks ?? 0},` +
+            ` rollbackBackend=${tel.rollbackBackend ?? "n/a"},` +
             ` behavioralNudges=${tel.behavioralNudges ?? 0},` +
             ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
         );

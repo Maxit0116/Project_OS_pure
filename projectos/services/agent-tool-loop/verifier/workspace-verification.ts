@@ -635,7 +635,7 @@ export function autoDetectTestCommand(
       if (testScript) {
         // Prefer direct node --test / vitest forms; avoid npm (network hooks).
         if (/\bnode\b/.test(testScript) && /--test\b/.test(testScript)) {
-          return ["bash", "-lc", testScript];
+          return ["bash", "-c", testScript];
         }
         if (/\bvitest\b/.test(testScript)) {
           const localVitest = join(
@@ -650,7 +650,7 @@ export function autoDetectTestCommand(
         }
         // Last resort: run package.json test via bash (offline fixtures).
         if (!/\bnpx\b/.test(testScript) && !/\bnpm\s+install\b/.test(testScript)) {
-          return ["bash", "-lc", testScript];
+          return ["bash", "-c", testScript];
         }
       }
     } catch {

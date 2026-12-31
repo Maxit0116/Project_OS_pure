@@ -194,6 +194,10 @@ describe("looksLikeEsmSource / resolveNodeCheckTarget", () => {
     });
     expect(resolved.checkPath.endsWith(".mjs")).toBe(true);
     expect(resolved.cleanup).toBeTypeOf("function");
+    // V26: copies live under the workspace so private /tmp tmpfs cannot hide them.
+    expect(resolved.checkPath.startsWith(join(root, ".projectos", "tmp"))).toBe(
+      true,
+    );
     resolved.cleanup?.();
   });
 });

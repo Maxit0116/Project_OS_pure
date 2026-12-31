@@ -206,6 +206,11 @@ export interface EvalRunTelemetry {
   deadEndBreakerTriggers?: number;
   /** V24 Path #3: git-native dead-end rollbacks this run (0 or 1). */
   deadEndRollbacks?: number;
+  /**
+   * V26: dead-end rollback backend armed for this run
+   * (`git` | `snapshot` | `disabled`).
+   */
+  rollbackBackend?: "git" | "snapshot" | "disabled";
   /** V21: behavioral-verification nudges injected this run (0 or 1). */
   behavioralNudges?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
@@ -365,6 +370,11 @@ export interface EvalReportTelemetryTotals {
   deadEndBreakerTriggers?: number;
   /** Suite-level V24 Path #3 dead-end rollbacks. */
   deadEndRollbacks?: number;
+  /**
+   * V26: representative rollback backend across tasks that reported one
+   * (last non-undefined wins when aggregating).
+   */
+  rollbackBackend?: "git" | "snapshot" | "disabled";
   /** Suite-level V21 behavioral nudges. */
   behavioralNudges?: number;
   /** Suite-level V21 SPEC/contract verifier counters. */

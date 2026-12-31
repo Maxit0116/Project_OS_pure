@@ -2524,7 +2524,10 @@ export class AgentToolLoopEngine {
         ? { deadEndBreakerTriggers }
         : {}),
       ...(deadEndRollback
-        ? { deadEndRollbacks }
+        ? {
+            deadEndRollbacks,
+            rollbackBackend: deadEndRollback.getRollbackBackend(),
+          }
         : {}),
       ...(behavioralNudges > 0 || postEditVerifier.enabled
         ? { behavioralNudges }

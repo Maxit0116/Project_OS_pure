@@ -851,6 +851,12 @@ export interface AgentToolLoopResult {
    */
   deadEndRollbacks?: number;
   /**
+   * V26: which dead-end rollback backend was armed for this run
+   * (`git` | `snapshot` | `disabled`). Present whenever dead-end rollback
+   * is configured, even if `deadEndRollbacks` stayed 0.
+   */
+  rollbackBackend?: "git" | "snapshot" | "disabled";
+  /**
    * V21: how many behavioral-verification nudges were injected this run
    * (syntax-only DiffVerifier → runtime probe; capped at 1).
    */

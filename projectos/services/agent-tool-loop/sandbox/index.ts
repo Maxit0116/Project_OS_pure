@@ -82,6 +82,8 @@ export {
   evaluateSoftPolicy,
   buildBwrapArgv,
   computeBwrapSiblingHideOverlays,
+  classifyBwrapHideOverlay,
+  bwrapHideOverlayPaths,
   generateSeatbeltProfile,
   wrapSpawnForSeatbelt,
   wrapSpawnForOsSandbox,
@@ -97,4 +99,6 @@ export type {
   OsSandboxWrapperOptions,
   OsSandboxWrapInput,
   OsSandboxWrapResult,
+  BwrapHideOverlay,
+  BwrapHideOverlayKind,
 } from "./os-sandbox-wrapper.js";

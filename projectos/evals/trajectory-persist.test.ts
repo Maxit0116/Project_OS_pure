@@ -12,11 +12,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { buildReport, renderMarkdownReport } from "./report.js";
 import {
   evalTaskToCodingTrajectory,
   saveEvalReportTrajectories,
 } from "./trajectory-persist.js";
 import type { EvalReport, EvalRunTrace, EvalTaskReport } from "./types.js";
+import { telemetryFromToolLoopResult } from "./telemetry.js";
+import type { AgentToolLoopResult } from "../services/agent-tool-loop/types.js";
 
 const disposers: Array<() => void> = [];
 
@@ -192,5 +195,73 @@ describe("trajectory-persist (V15/V17 --save-trajectories)", () => {
     const jsonl = readFileSync(join(dir, "trajectories.jsonl"), "utf8");
     expect(jsonl).not.toContain("sk-test-fake-0000");
     expect(jsonl).toContain("[REDACTED]");
+  });
+
+  it("V26: persists rollbackBackend into trajectory records + verifier summary", () => {
+    const dir = tempDir("traj-persist-v26-");
+    const task = taskReport({
+      telemetry: {
+        inputTokens: 500,
+        outputTokens: 40,
+        toolCalls: 3,
+        deadEndRollbacks: 1,
+        rollbackBackend: "snapshot",
+      },
+    });
+    const record = evalTaskToCodingTrajectory({
+      report: reportOf([task]),
+      task,
+      suite: "core",
+      model: "deepseek-chat",
+      index: 0,
+    });
+    expect(record.deadEndRollbacks).toBe(1);
+    expect(record.rollbackBackend).toBe("snapshot");
+    expect(record.verifierSummary).toContain("rollbackBackend=snapshot");
+    expect(record.verifierSummary).toContain("deadEndRollbacks=1");
+
+    const saved = saveEvalReportTrajectories({
+      dir,
+      report: reportOf([task]),
+      suite: "core",
+      model: "deepseek-chat",
+    });
+    expect(saved.saved).toBe(1);
+    const jsonl = readFileSync(join(dir, "trajectories.jsonl"), "utf8");
+    expect(jsonl).toContain('"rollbackBackend":"snapshot"');
+    expect(jsonl).toContain('"deadEndRollbacks":1');
+  });
+
+  it("V26: wires rollbackBackend into telemetry + eval JSON/MD reports", () => {
+    const tel = telemetryFromToolLoopResult({
+      usage: { inputTokens: 10, outputTokens: 2, toolCalls: 1 },
+      deadEndRollbacks: 1,
+      rollbackBackend: "git",
+    } as AgentToolLoopResult);
+    expect(tel.deadEndRollbacks).toBe(1);
+    expect(tel.rollbackBackend).toBe("git");
+
+    const task = taskReport({
+      passed: true,
+      failureTaxonomy: null,
+      reasons: [],
+      telemetry: tel,
+    });
+    const report = buildReport({
+      runnerId: "deepseek",
+      tasks: [
+        {
+          id: task.taskId,
+          name: task.name,
+          prompt: task.prompt,
+          category: task.category,
+        } as never,
+      ],
+      grades: [task],
+    });
+    expect(report.telemetryTotals?.deadEndRollbacks).toBe(1);
+    expect(report.telemetryTotals?.rollbackBackend).toBe("git");
+    const md = renderMarkdownReport(report);
+    expect(md).toContain("rollbackBackend=git");
   });
 });

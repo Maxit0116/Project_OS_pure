@@ -110,6 +110,7 @@ export function telemetryFromToolLoopResult(
   const zeroDiffNudgesTriggered = result.zeroDiffNudgesTriggered ?? 0;
   const deadEndBreakerTriggers = result.deadEndBreakerTriggers ?? 0;
   const deadEndRollbacks = result.deadEndRollbacks ?? 0;
+  const rollbackBackend = result.rollbackBackend;
   const behavioralNudges = result.behavioralNudges ?? 0;
   const specVerifier = result.specVerifier;
   const hasExplore =
@@ -124,7 +125,9 @@ export function telemetryFromToolLoopResult(
   const hasV21Breaker =
     result.deadEndBreakerTriggers !== undefined || deadEndBreakerTriggers > 0;
   const hasV24Rollback =
-    result.deadEndRollbacks !== undefined || deadEndRollbacks > 0;
+    result.deadEndRollbacks !== undefined ||
+    deadEndRollbacks > 0 ||
+    rollbackBackend !== undefined;
   const hasBehavioralNudges =
     result.behavioralNudges !== undefined || behavioralNudges > 0;
   const hasSpecVerifier =
@@ -152,7 +155,12 @@ export function telemetryFromToolLoopResult(
       : {}),
     ...(hasZeroDiff ? { zeroDiffNudgesTriggered } : {}),
     ...(hasV21Breaker ? { deadEndBreakerTriggers } : {}),
-    ...(hasV24Rollback ? { deadEndRollbacks } : {}),
+    ...(hasV24Rollback
+      ? {
+          deadEndRollbacks,
+          ...(rollbackBackend !== undefined ? { rollbackBackend } : {}),
+        }
+      : {}),
     ...(hasBehavioralNudges ? { behavioralNudges } : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
   };
@@ -176,6 +184,7 @@ export function mergeRunTelemetry(
     (a.deadEndBreakerTriggers ?? 0) + (b.deadEndBreakerTriggers ?? 0);
   const deadEndRollbacks =
     (a.deadEndRollbacks ?? 0) + (b.deadEndRollbacks ?? 0);
+  const rollbackBackend = b.rollbackBackend ?? a.rollbackBackend;
   const behavioralNudges =
     (a.behavioralNudges ?? 0) + (b.behavioralNudges ?? 0);
   const specVerifier =
@@ -256,8 +265,14 @@ export function mergeRunTelemetry(
     b.deadEndBreakerTriggers !== undefined
       ? { deadEndBreakerTriggers }
       : {}),
-    ...(a.deadEndRollbacks !== undefined || b.deadEndRollbacks !== undefined
-      ? { deadEndRollbacks }
+    ...(a.deadEndRollbacks !== undefined ||
+    b.deadEndRollbacks !== undefined ||
+    a.rollbackBackend !== undefined ||
+    b.rollbackBackend !== undefined
+      ? {
+          deadEndRollbacks,
+          ...(rollbackBackend !== undefined ? { rollbackBackend } : {}),
+        }
       : {}),
     ...(a.behavioralNudges !== undefined || b.behavioralNudges !== undefined
       ? { behavioralNudges }

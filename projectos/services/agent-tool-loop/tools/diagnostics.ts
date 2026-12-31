@@ -1,5 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { runShellWithDurability } from "../durability/shell-runner.js";
@@ -461,7 +467,12 @@ export function resolveNodeCheckTarget(input: {
     workspacePackageTypeModule(input.workspaceRoot) || looksLikeEsmSource(source);
   if (!asModule) return { checkPath: input.relativePath };
 
-  const dir = mkdtempSync(join(tmpdir(), "atl-nodecheck-"));
+  // V26: linux-bwrap overlays a private `--tmpfs /tmp`, so host copies under
+  // `/tmp/atl-nodecheck-*` are invisible inside the sandbox. Keep ESM `.js`
+  // rewrite copies inside the workspace (always bound RW).
+  const tmpRoot = join(input.workspaceRoot, ".projectos", "tmp");
+  mkdirSync(tmpRoot, { recursive: true });
+  const dir = mkdtempSync(join(tmpRoot, "atl-nodecheck-"));
   const tmp = join(dir, "check.mjs");
   writeFileSync(tmp, source, "utf8");
   return {

@@ -311,7 +311,8 @@ function shellArgv(command: string): { command: string; args: string[] } {
   if (process.platform === "win32") {
     return { command: resolveShellBinary(), args: ["/d", "/s", "/c", command] };
   }
-  return { command: resolveShellBinary(), args: ["-lc", command] };
+  // V26: non-login `-c` so `/etc/profile` cannot wipe sandbox PATH (`tsc`).
+  return { command: resolveShellBinary(), args: ["-c", command] };
 }
 
 /**
