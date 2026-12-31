@@ -70,6 +70,11 @@ export interface CodingTrajectoryRecord {
   deadEndBreakerTriggers?: number;
   /** V24 Path #3: git-native dead-end rollbacks (0 or 1). */
   deadEndRollbacks?: number;
+  /**
+   * V26: dead-end rollback backend armed for this run
+   * (`git` | `snapshot` | `disabled`).
+   */
+  rollbackBackend?: "git" | "snapshot" | "disabled";
   /** V21: behavioral-verification nudges injected. */
   behavioralNudges?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
@@ -308,6 +313,11 @@ function sanitizeRecord(
             Number(record.deadEndRollbacks) || 0,
           ),
         }
+      : {}),
+    ...(record.rollbackBackend === "git" ||
+    record.rollbackBackend === "snapshot" ||
+    record.rollbackBackend === "disabled"
+      ? { rollbackBackend: record.rollbackBackend }
       : {}),
     ...(record.behavioralNudges !== undefined
       ? {

@@ -535,13 +535,15 @@ function printScorecard(report: EvalReport): void {
     if (
       t.deadEndBreakerTriggers !== undefined ||
       t.deadEndRollbacks !== undefined ||
+      t.rollbackBackend !== undefined ||
       t.behavioralNudges !== undefined ||
       t.specVerifier !== undefined
     ) {
       const sv = t.specVerifier;
       console.log(
-        `Path C V21/V24: deadEndBreakerTriggers=${t.deadEndBreakerTriggers ?? 0}` +
+        `Path C V21/V24/V26: deadEndBreakerTriggers=${t.deadEndBreakerTriggers ?? 0}` +
           ` deadEndRollbacks=${t.deadEndRollbacks ?? 0}` +
+          ` rollbackBackend=${t.rollbackBackend ?? "n/a"}` +
           ` behavioralNudges=${t.behavioralNudges ?? 0}` +
           ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
       );

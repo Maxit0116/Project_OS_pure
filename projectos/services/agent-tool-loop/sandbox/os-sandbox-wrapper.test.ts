@@ -2,16 +2,24 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir, tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { expandToolchainReadOnlyRoots } from "../../harness/sandbox-toolchain.js";
-import { computeBwrapSiblingHideOverlays } from "../../harness/seatbelt-profile.js";
+import {
+  bwrapHideOverlayPaths,
+  classifyBwrapHideOverlay,
+  computeBwrapSiblingHideOverlays,
+} from "../../harness/seatbelt-profile.js";
+import { shellArgvForSandbox } from "../tools/bash.js";
 import { runWatchedProcess } from "../watchdog/process-watchdog.js";
 import {
   buildBwrapArgv,
@@ -142,7 +150,7 @@ describe("Seatbelt profile generation (V7-3)", () => {
 });
 
 describe("buildBwrapArgv", () => {
-  it("constructs RO root + RW workspace/tmp + unshare-net by default", () => {
+  it("constructs RO root + RW workspace + private /tmp tmpfs + unshare-net by default", () => {
     const result = buildBwrapArgv({
       command: "ls",
       args: ["-la"],
@@ -161,7 +169,10 @@ describe("buildBwrapArgv", () => {
     expect(result.args).toContain("--chdir");
     expect(result.args).toContain("/workspace/proj");
     expect(result.args).toContain("--bind");
-    expect(result.args).toContain("/tmp");
+    // V26: /tmp is a private tmpfs (not a host --bind).
+    const tmpIdx = result.args.indexOf("/tmp");
+    expect(tmpIdx).toBeGreaterThan(-1);
+    expect(result.args[tmpIdx - 1]).toBe("--tmpfs");
     expect(result.args).toContain("--setenv");
     expect(result.args).toContain("npm_config_offline");
     expect(result.env.npm_config_offline).toBe("true");
@@ -272,9 +283,11 @@ describe("buildBwrapArgv", () => {
       listDir: (p) =>
         p === "/workspace/eval-sandbox" ? ["v19", "v23", "active"] : [],
     });
+    const hidePaths = bwrapHideOverlayPaths(hides);
     // Entire /workspace host tree is hidden when workspace is under /tmp.
-    expect(hides).toContain("/workspace");
-    expect(hides).not.toContain("/workspace/eval-sandbox");
+    expect(hidePaths).toContain("/workspace");
+    expect(hidePaths).not.toContain("/workspace/eval-sandbox");
+    expect(hides.every((h) => h.kind === "tmpfs")).toBe(true);
 
     const result = buildBwrapArgv({
       command: "tsc",
@@ -294,11 +307,36 @@ describe("buildBwrapArgv", () => {
       if (result.args[i] === "--ro-bind") roBinds.push(result.args[i + 1]!);
     }
 
+    // V26: private /tmp overlay always present.
+    expect(tmpfsTargets).toContain("/tmp");
+    // Workspace under /tmp is re-bound after the tmpfs.
+    const bindPairs: Array<[string, string]> = [];
+    for (let i = 0; i < result.args.length - 2; i += 1) {
+      if (result.args[i] === "--bind") {
+        bindPairs.push([result.args[i + 1]!, result.args[i + 2]!]);
+      }
+    }
+    expect(bindPairs.some(([src, dst]) => src === evalWs && dst === evalWs)).toBe(
+      true,
+    );
+    // Host /tmp itself must not be bound (would leak siblings before tmpfs).
+    expect(bindPairs.some(([src]) => src === "/tmp")).toBe(false);
+
     // When /workspace exists on the host, buildBwrapArgv should tmpfs it for
-    // /tmp workspaces. In CI sandboxes without /workspace the probe is a no-op;
-    // the unit overlay helper above still covers the policy.
+    // /tmp workspaces (resolving a /workspace symlink to its realpath so
+    // bwrap can mount). In CI sandboxes without /workspace the probe is a
+    // no-op; the unit overlay helper above still covers the policy.
     if (existsSync("/workspace")) {
-      expect(tmpfsTargets).toContain("/workspace");
+      let expectedHide = "/workspace";
+      try {
+        expectedHide = realpathSync("/workspace");
+      } catch {
+        // keep logical path
+      }
+      expect(
+        tmpfsTargets.includes("/workspace") ||
+          tmpfsTargets.includes(expectedHide),
+      ).toBe(true);
     }
 
     // Toolchain still RO-bound AFTER any /workspace tmpfs, and on PATH.
@@ -321,12 +359,129 @@ describe("buildBwrapArgv", () => {
         p === "/workspace/local-secrets",
       listDir: (p) =>
         p === "/workspace/eval-sandbox" ? ["v19", "v23", "active"] : [],
+      lstat: (p) => {
+        if (
+          p === "/workspace/eval-sandbox/v19" ||
+          p === "/workspace/eval-sandbox/v23" ||
+          p === "/workspace/eval-sandbox/active" ||
+          p === "/workspace/local-secrets"
+        ) {
+          return {
+            isDirectory: () => true,
+            isSymbolicLink: () => false,
+            isFile: () => false,
+          };
+        }
+        return null;
+      },
     });
-    expect(siblingHides).toContain("/workspace/eval-sandbox/v19");
-    expect(siblingHides).toContain("/workspace/eval-sandbox/v23");
-    expect(siblingHides).toContain("/workspace/local-secrets");
-    expect(siblingHides).not.toContain("/workspace/eval-sandbox/active");
-    expect(siblingHides).not.toContain("/workspace");
+    const siblingPaths = bwrapHideOverlayPaths(siblingHides);
+    expect(siblingPaths).toContain("/workspace/eval-sandbox/v19");
+    expect(siblingPaths).toContain("/workspace/eval-sandbox/v23");
+    expect(siblingPaths).toContain("/workspace/local-secrets");
+    expect(siblingPaths).not.toContain("/workspace/eval-sandbox/active");
+    expect(siblingPaths).not.toContain("/workspace");
+    expect(
+      siblingHides.find((h) => h.path === "/workspace/eval-sandbox/v19")?.kind,
+    ).toBe("tmpfs");
+  });
+
+  it("V26: masks sibling regular files with --ro-bind /dev/null (not --tmpfs)", () => {
+    const overlays = computeBwrapSiblingHideOverlays({
+      workspaceRoot: "/workspace/eval-sandbox/active",
+      pathExists: (p) =>
+        p === "/workspace" ||
+        p === "/workspace/eval-sandbox" ||
+        p === "/workspace/eval-sandbox/active" ||
+        p === "/workspace/eval-sandbox/peer-dir" ||
+        p === "/workspace/eval-sandbox/fetch-log.cjs" ||
+        p === "/workspace/local-secrets",
+      listDir: (p) =>
+        p === "/workspace/eval-sandbox"
+          ? ["active", "peer-dir", "fetch-log.cjs"]
+          : [],
+      lstat: (p) => {
+        if (
+          p === "/workspace/eval-sandbox/active" ||
+          p === "/workspace/eval-sandbox/peer-dir" ||
+          p === "/workspace/local-secrets"
+        ) {
+          return {
+            isDirectory: () => true,
+            isSymbolicLink: () => false,
+            isFile: () => false,
+          };
+        }
+        if (p === "/workspace/eval-sandbox/fetch-log.cjs") {
+          return {
+            isDirectory: () => false,
+            isSymbolicLink: () => false,
+            isFile: () => true,
+          };
+        }
+        return null;
+      },
+    });
+
+    expect(overlays).toEqual(
+      expect.arrayContaining([
+        { path: "/workspace/eval-sandbox/peer-dir", kind: "tmpfs" },
+        {
+          path: "/workspace/eval-sandbox/fetch-log.cjs",
+          kind: "ro-bind-null",
+        },
+        { path: "/workspace/local-secrets", kind: "tmpfs" },
+      ]),
+    );
+    expect(bwrapHideOverlayPaths(overlays)).not.toContain(
+      "/workspace/eval-sandbox/active",
+    );
+
+    expect(
+      classifyBwrapHideOverlay("/workspace/eval-sandbox/fetch-log.cjs", () => ({
+        isDirectory: () => false,
+        isSymbolicLink: () => false,
+        isFile: () => true,
+      })),
+    ).toEqual({
+      path: "/workspace/eval-sandbox/fetch-log.cjs",
+      kind: "ro-bind-null",
+    });
+
+    const result = buildBwrapArgv({
+      command: "true",
+      args: [],
+      workspaceRoot: "/workspace/eval-sandbox/active",
+      bwrapPath: "/usr/bin/bwrap",
+      allowNetwork: false,
+      homeDir: "/home/agent",
+      siblingHideOverlays: overlays,
+    });
+
+    const tmpfsTargets: string[] = [];
+    const nullBinds: string[] = [];
+    for (let i = 0; i < result.args.length - 1; i += 1) {
+      if (result.args[i] === "--tmpfs") tmpfsTargets.push(result.args[i + 1]!);
+      if (
+        result.args[i] === "--ro-bind" &&
+        result.args[i + 1] === "/dev/null" &&
+        result.args[i + 2]
+      ) {
+        nullBinds.push(result.args[i + 2]!);
+      }
+    }
+    expect(tmpfsTargets).toContain("/tmp");
+    expect(tmpfsTargets).toContain("/workspace/eval-sandbox/peer-dir");
+    expect(tmpfsTargets).toContain("/workspace/local-secrets");
+    expect(tmpfsTargets).not.toContain("/workspace/eval-sandbox/fetch-log.cjs");
+    expect(nullBinds).toContain("/workspace/eval-sandbox/fetch-log.cjs");
+  });
+
+  it("V26: shellArgvForSandbox uses non-login bash -c (not -lc)", () => {
+    const argv = shellArgvForSandbox("which tsc && tsc --version");
+    expect(argv.args[0]).toBe("-c");
+    expect(argv.args).not.toContain("-lc");
+    expect(argv.args[1]).toContain("tsc");
   });
 });
 
@@ -876,5 +1031,283 @@ describe("V9-1 bwrap tsc + node_modules RO bind (host-dependent)", () => {
     expect(roDirs).toContain(bin);
     expect(roDirs).toContain(nodeModules);
     expect(roDirs).toContain(tsBin);
+  });
+});
+
+describe("V26 linux-bwrap PATH + /tmp + sibling-file isolation (host-dependent)", () => {
+  function skipIfNoBwrap(): string | null {
+    const cap = resolveOsSandboxCapability();
+    if (cap.mode !== "linux-bwrap" || !cap.bwrapPath) {
+      expect(["soft-policy", "macos-seatbelt"]).toContain(cap.mode);
+      return null;
+    }
+    return cap.bwrapPath;
+  }
+
+  function isUsableBwrapFailure(stdout: string, stderr: string, spawnError?: string): boolean {
+    const combined = `${stdout}\n${stderr}\n${spawnError ?? ""}`;
+    return /operation not permitted|user namespace|ENOSYS|No new privileges/iu.test(
+      combined,
+    );
+  }
+
+  it("resolves real host tsc via bash -c (not fake 0.0.0-test / not command-not-found)", async () => {
+    const bwrapPath = skipIfNoBwrap();
+    if (!bwrapPath) return;
+    expect(existsSync(join(HOST_BIN, "tsc"))).toBe(true);
+
+    const root = mkdtempSync(join(tmpdir(), "pos-v26-tsc-path-"));
+    // Plant a sibling /tmp fake tsc that would poison PATH if /tmp leaked.
+    const sibling = mkdtempSync(join(tmpdir(), "pos-v26-fake-tsc-"));
+    writeFileSync(
+      join(sibling, "tsc"),
+      "#!/bin/sh\necho 'Version 0.0.0-test'\n",
+      { mode: 0o755 },
+    );
+
+    try {
+      const argv = shellArgvForSandbox(
+        [
+          "command -v tsc",
+          "tsc --version",
+          // Sibling fake tsc dir must be invisible after --tmpfs /tmp.
+          `test ! -e '${sibling}/tsc'`,
+          "echo PATH_OK",
+        ].join(" && "),
+      );
+      const built = buildBwrapArgv({
+        command: argv.command,
+        args: argv.args,
+        workspaceRoot: root,
+        bwrapPath,
+        allowNetwork: false,
+        extraReadOnlyBinDirs: [HOST_BIN],
+        // Keep host PATH (node may live outside /usr/bin) but plant the fake
+        // sibling first so a leaked /tmp bind would prefer Version 0.0.0-test.
+        env: {
+          ...process.env,
+          PATH: `${sibling}${delimiter}${process.env.PATH ?? "/usr/bin:/bin"}`,
+        },
+        homeDir: root,
+      });
+
+      // Argv unit assertions: non-login -c + PATH setenv + private /tmp.
+      expect(built.args).toContain("-c");
+      expect(built.args).not.toContain("-lc");
+      expect(built.args).toContain("--tmpfs");
+      expect(built.args[built.args.indexOf("/tmp") - 1]).toBe("--tmpfs");
+      expect(built.env.PATH?.startsWith(HOST_BIN)).toBe(true);
+
+      const run = await runWatchedProcess({
+        command: built.command,
+        args: built.args,
+        cwd: root,
+        env: { ...process.env, ...built.env },
+        mode: "foreground",
+        wallClockTimeoutMs: 10_000,
+        idleTimeoutMs: 5_000,
+      });
+      if (
+        run.spawnError ||
+        (run.exitCode !== 0 && run.exitCode !== null)
+      ) {
+        if (isUsableBwrapFailure(run.stdout, run.stderr, run.spawnError)) {
+          return;
+        }
+      }
+
+      expect(run.exitCode).toBe(0);
+      const out = `${run.stdout}\n${run.stderr}`;
+      expect(out).toContain(HOST_BIN);
+      expect(out).toMatch(/Version\s+[1-9]/iu);
+      expect(out).not.toMatch(/0\.0\.0-test/u);
+      expect(out).not.toMatch(/command not found/iu);
+      expect(out).toContain("PATH_OK");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(sibling, { recursive: true, force: true });
+    }
+  });
+
+  it("hides sibling /tmp dirs while keeping the active /tmp workspace writable", async () => {
+    const bwrapPath = skipIfNoBwrap();
+    if (!bwrapPath) return;
+
+    const active = mkdtempSync(join(tmpdir(), "pos-v26-ws-"));
+    const sibling = mkdtempSync(join(tmpdir(), "pos-v26-sib-tmp-"));
+    writeFileSync(join(sibling, "secret.txt"), "LEAK\n", "utf8");
+    writeFileSync(join(active, "marker.txt"), "active\n", "utf8");
+
+    try {
+      const built = buildBwrapArgv({
+        command: "/bin/sh",
+        args: [
+          "-c",
+          [
+            `test -f '${active}/marker.txt'`,
+            `echo rewritten > '${active}/marker.txt'`,
+            `test ! -e '${sibling}/secret.txt'`,
+            `test ! -d '${sibling}'`,
+            "echo ok",
+          ].join(" && "),
+        ],
+        workspaceRoot: active,
+        bwrapPath,
+        allowNetwork: false,
+        homeDir: active,
+      });
+
+      // Workspace re-bound after --tmpfs /tmp.
+      const tmpfsIdx = built.args.indexOf("/tmp");
+      expect(built.args[tmpfsIdx - 1]).toBe("--tmpfs");
+      const bindAfterTmp = built.args
+        .slice(tmpfsIdx)
+        .some((tok, i, arr) => tok === "--bind" && arr[i + 1] === active);
+      expect(bindAfterTmp).toBe(true);
+
+      const run = await runWatchedProcess({
+        command: built.command,
+        args: built.args,
+        cwd: active,
+        env: built.env,
+        mode: "foreground",
+        wallClockTimeoutMs: 10_000,
+        idleTimeoutMs: 5_000,
+      });
+      if (
+        run.spawnError ||
+        (run.exitCode !== 0 && run.exitCode !== null)
+      ) {
+        if (isUsableBwrapFailure(run.stdout, run.stderr, run.spawnError)) {
+          return;
+        }
+      }
+
+      expect(run.exitCode).toBe(0);
+      expect(run.stdout.trim()).toContain("ok");
+      // Host still sees the sibling (isolation is inside sandbox only).
+      expect(existsSync(join(sibling, "secret.txt"))).toBe(true);
+      // Active workspace write persisted on host.
+      expect(readFileSync(join(active, "marker.txt"), "utf8")).toContain(
+        "rewritten",
+      );
+    } finally {
+      rmSync(active, { recursive: true, force: true });
+      rmSync(sibling, { recursive: true, force: true });
+    }
+  });
+
+  it("exits 0 with sibling directory + regular file overlays (no Destination is not a directory)", async () => {
+    const bwrapPath = skipIfNoBwrap();
+    if (!bwrapPath) return;
+
+    // Parent must live OUTSIDE /tmp: V26's private --tmpfs /tmp would otherwise
+    // erase sibling paths before the file/dir overlays are applied.
+    const parent = mkdtempSync(join("/var/tmp", "pos-v26-sib-mix-"));
+    const active = join(parent, "active");
+    const peerDir = join(parent, "peer-dir");
+    const peerFile = join(parent, "fetch-log.cjs");
+    mkdirSync(active, { recursive: true });
+    mkdirSync(peerDir, { recursive: true });
+    writeFileSync(peerFile, "module.exports = 1;\n", "utf8");
+    writeFileSync(join(peerDir, "x.txt"), "peer\n", "utf8");
+    writeFileSync(join(active, "ok.txt"), "ok\n", "utf8");
+
+    try {
+      // Prove the V25 failure mode: --tmpfs on a regular file crashes bwrap.
+      const broken = buildBwrapArgv({
+        command: "/bin/true",
+        args: [],
+        workspaceRoot: active,
+        bwrapPath,
+        allowNetwork: false,
+        homeDir: active,
+        siblingHideOverlays: [
+          { path: peerDir, kind: "tmpfs" },
+          { path: peerFile, kind: "tmpfs" },
+        ],
+      });
+      const brokenRun = await runWatchedProcess({
+        command: broken.command,
+        args: broken.args,
+        cwd: active,
+        env: broken.env,
+        mode: "foreground",
+        wallClockTimeoutMs: 5_000,
+        idleTimeoutMs: 3_000,
+      });
+      if (
+        !brokenRun.spawnError &&
+        !isUsableBwrapFailure(
+          brokenRun.stdout,
+          brokenRun.stderr,
+          brokenRun.spawnError,
+        )
+      ) {
+        expect(brokenRun.exitCode).not.toBe(0);
+        expect(`${brokenRun.stderr}\n${brokenRun.stdout}`).toMatch(
+          /Destination is not a directory|Not a directory/iu,
+        );
+      }
+
+      const fixed = buildBwrapArgv({
+        command: "/bin/sh",
+        args: [
+          "-c",
+          [
+            `test -f '${active}/ok.txt'`,
+            `test ! -f '${peerDir}/x.txt'`,
+            // Masked file is empty (ro-bind /dev/null) or unreadable as JS.
+            `! grep -q 'module.exports' '${peerFile}' 2>/dev/null`,
+            "echo ok",
+          ].join(" && "),
+        ],
+        workspaceRoot: active,
+        bwrapPath,
+        allowNetwork: false,
+        homeDir: active,
+        siblingHideOverlays: [
+          { path: peerDir, kind: "tmpfs" },
+          { path: peerFile, kind: "ro-bind-null" },
+        ],
+      });
+
+      expect(fixed.args).toContain("/dev/null");
+      const nullIdx = fixed.args.indexOf("/dev/null");
+      expect(fixed.args[nullIdx - 1]).toBe("--ro-bind");
+      expect(fixed.args[nullIdx + 1]).toBe(peerFile);
+      // Must not tmpfs the regular file.
+      for (let i = 0; i < fixed.args.length - 1; i += 1) {
+        if (fixed.args[i] === "--tmpfs") {
+          expect(fixed.args[i + 1]).not.toBe(peerFile);
+        }
+      }
+
+      const run = await runWatchedProcess({
+        command: fixed.command,
+        args: fixed.args,
+        cwd: active,
+        env: fixed.env,
+        mode: "foreground",
+        wallClockTimeoutMs: 10_000,
+        idleTimeoutMs: 5_000,
+      });
+      if (
+        run.spawnError ||
+        (run.exitCode !== 0 && run.exitCode !== null)
+      ) {
+        if (isUsableBwrapFailure(run.stdout, run.stderr, run.spawnError)) {
+          return;
+        }
+      }
+
+      expect(run.exitCode).toBe(0);
+      expect(`${run.stderr}\n${run.stdout}`).not.toMatch(
+        /Destination is not a directory/iu,
+      );
+      expect(run.stdout.trim()).toContain("ok");
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 });

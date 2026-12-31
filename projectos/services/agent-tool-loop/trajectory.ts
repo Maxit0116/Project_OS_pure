@@ -147,6 +147,7 @@ export class TrajectoryRecorder {
     zeroDiffNudgesTriggered?: number;
     deadEndBreakerTriggers?: number;
     deadEndRollbacks?: number;
+    rollbackBackend?: AgentToolLoopResult["rollbackBackend"];
     behavioralNudges?: number;
     specVerifier?: AgentToolLoopResult["specVerifier"];
   }): AgentToolLoopResult {
@@ -199,6 +200,9 @@ export class TrajectoryRecorder {
         : {}),
       ...(input.deadEndRollbacks !== undefined
         ? { deadEndRollbacks: input.deadEndRollbacks }
+        : {}),
+      ...(input.rollbackBackend !== undefined
+        ? { rollbackBackend: input.rollbackBackend }
         : {}),
       ...(input.behavioralNudges !== undefined
         ? { behavioralNudges: input.behavioralNudges }

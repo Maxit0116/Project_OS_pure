@@ -176,6 +176,23 @@ describe("TrajectoryStore save/load (V15-3)", () => {
     expect(loaded[0]?.toolCalls[0]?.name).toBe("bash");
     expect(JSON.stringify(loaded[0])).not.toContain("sk-test-fake-0000");
   });
+
+  it("V26: round-trips rollbackBackend with deadEndRollbacks", () => {
+    const dir = tempDir("traj-store-v26-");
+    const store = new TrajectoryStore({ dir });
+    store.save(
+      baseRecord({
+        trajectoryId: "traj-rollback-backend",
+        deadEndRollbacks: 1,
+        rollbackBackend: "git",
+      }),
+    );
+    const loaded = TrajectoryStore.loadAll(dir);
+    expect(loaded[0]?.deadEndRollbacks).toBe(1);
+    expect(loaded[0]?.rollbackBackend).toBe("git");
+    const jsonl = readFileSync(store.jsonlPath(), "utf8");
+    expect(jsonl).toContain('"rollbackBackend":"git"');
+  });
 });
 
 describe("TrajectoryStore.analyzeFailures (V15-3)", () => {

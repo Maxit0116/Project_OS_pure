@@ -101,6 +101,9 @@ export {
   wrapSpawnForOsSandbox,
   buildBwrapArgv,
   computeBwrapSiblingHideOverlays,
+  classifyBwrapHideOverlay,
+  bwrapHideOverlayPaths,
+  resolveBwrapTmpfsMountPath,
   SANDBOX_EXEC_PATH,
   BWRAP_CANDIDATE_PATHS,
   SYSTEM_READ_PREFIXES,
@@ -113,6 +116,8 @@ export type {
   SeatbeltProfileInput,
   BuildBwrapArgvInput,
   WrapSpawnForOsSandboxInput,
+  BwrapHideOverlay,
+  BwrapHideOverlayKind,
 } from "./seatbelt-profile.js";
 export {
   discoverToolchainBinDirs,

@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+  type Stats,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 
@@ -506,6 +514,20 @@ export function wrapSpawnForSeatbelt(input: WrapSpawnForSeatbeltInput): {
   };
 }
 
+/**
+ * V26: How to mask a host path inside linux-bwrap.
+ * - `tmpfs` for directories (empty overlay)
+ * - `ro-bind-null` for regular files (`--ro-bind /dev/null <path>`) —
+ *   `--tmpfs` on a file crashes bwrap with "Destination is not a directory"
+ * Symlinks are skipped (neither overlay is safe / portable).
+ */
+export type BwrapHideOverlayKind = "tmpfs" | "ro-bind-null";
+
+export interface BwrapHideOverlay {
+  path: string;
+  kind: BwrapHideOverlayKind;
+}
+
 export interface BuildBwrapArgvInput {
   command: string;
   args: readonly string[];
@@ -534,14 +556,65 @@ export interface BuildBwrapArgvInput {
    * When network is denied, also sets offline npm knobs.
    */
   env?: NodeJS.ProcessEnv;
+  /**
+   * Test / advanced override for sibling hide overlays. When set, skips the
+   * live `/workspace/eval-sandbox` probe and applies these overlays instead.
+   */
+  siblingHideOverlays?: readonly BwrapHideOverlay[];
+}
+
+function isPathUnder(root: string, path: string): boolean {
+  return path === root || path.startsWith(`${root}/`);
 }
 
 /**
- * V25: Compute `--tmpfs` overlays that hide sibling `/workspace` trees
+ * Classify a sibling path for bwrap masking. Directories → `--tmpfs`;
+ * regular files → `--ro-bind /dev/null`; symlinks / missing → skip.
+ */
+export function classifyBwrapHideOverlay(
+  entryPath: string,
+  lstat?: (path: string) => Pick<Stats, "isDirectory" | "isSymbolicLink" | "isFile"> | null,
+): BwrapHideOverlay | null {
+  const probe =
+    lstat ??
+    ((p: string) => {
+      try {
+        return lstatSync(p);
+      } catch {
+        return null;
+      }
+    });
+  const st = probe(entryPath);
+  if (!st) return null;
+  if (st.isSymbolicLink()) return null;
+  if (st.isDirectory()) return { path: entryPath, kind: "tmpfs" };
+  if (st.isFile()) return { path: entryPath, kind: "ro-bind-null" };
+  // Other node types (fifo/socket/device): skip rather than crash bwrap.
+  return null;
+}
+
+function pushHideOverlay(
+  overlays: BwrapHideOverlay[],
+  seen: Set<string>,
+  overlay: BwrapHideOverlay | null,
+): void {
+  if (!overlay) return;
+  const key = `${overlay.kind}:${overlay.path}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  overlays.push(overlay);
+}
+
+/**
+ * V25/V26: Compute overlays that hide sibling `/workspace` trees
  * (eval-sandbox peers + local-secrets) while keeping the active workspace
  * reachable. When the workspace lives outside `/workspace` (typical `/tmp`
  * eval materialization), the entire `/workspace` host tree is hidden so
  * agents cannot browse sibling eval sandboxes or secrets.
+ *
+ * V26: sibling entries under eval-sandbox are classified per-node — directories
+ * use `--tmpfs`, regular files use `--ro-bind /dev/null` (never `--tmpfs` on
+ * a file, which crashes bwrap).
  *
  * Toolchain dirs under a hidden prefix must be re-`--ro-bind`'d afterward
  * (see {@link buildBwrapArgv}).
@@ -552,7 +625,11 @@ export function computeBwrapSiblingHideOverlays(input: {
   pathExists?: (path: string) => boolean;
   /** Directory listing override for `/workspace/eval-sandbox` (tests). */
   listDir?: (path: string) => string[];
-}): string[] {
+  /** lstat override for sibling file-vs-dir classification (tests). */
+  lstat?: (
+    path: string,
+  ) => Pick<Stats, "isDirectory" | "isSymbolicLink" | "isFile"> | null;
+}): BwrapHideOverlay[] {
   const workspace = resolve(input.workspaceRoot);
   const exists = input.pathExists ?? ((p: string) => existsSync(p));
   const listDir =
@@ -565,55 +642,128 @@ export function computeBwrapSiblingHideOverlays(input: {
       }
     });
 
-  const overlays: string[] = [];
+  const overlays: BwrapHideOverlay[] = [];
+  const seen = new Set<string>();
   const workspaceHost = "/workspace";
   const evalSandbox = "/workspace/eval-sandbox";
   const localSecrets = "/workspace/local-secrets";
-
-  const isUnder = (root: string, path: string): boolean =>
-    path === root || path.startsWith(`${root}/`);
 
   // When the active workspace is NOT under /workspace at all (e.g. /tmp/...),
   // hide the entire /workspace host mount so agents cannot walk sibling trees.
   // Toolchain under /workspace is re-exposed via later --ro-bind. Nested
   // eval-sandbox / local-secrets overlays are unnecessary once /workspace
   // itself is tmpfs'd (and would fail because those paths vanish).
-  if (exists(workspaceHost) && !isUnder(workspaceHost, workspace)) {
-    overlays.push(workspaceHost);
-    return dedupeAbsolutePaths(overlays);
+  //
+  // Also treat the realpath of a /workspace symlink as the same host tree —
+  // string-prefix checks against /workspace miss workspaces that live on the
+  // realpath. `appendBwrapHideOverlay` resolves symlinks before `--tmpfs`.
+  const workspaceHostReal = (() => {
+    try {
+      return exists(workspaceHost) ? realpathSync(workspaceHost) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const workspaceUnderHost =
+    isPathUnder(workspaceHost, workspace) ||
+    (workspaceHostReal !== null && isPathUnder(workspaceHostReal, workspace));
+  if (exists(workspaceHost) && !workspaceUnderHost) {
+    pushHideOverlay(overlays, seen, {
+      path: workspaceHost,
+      kind: "tmpfs",
+    });
+    return overlays;
   }
 
-  if (exists(localSecrets) && !isUnder(localSecrets, workspace)) {
-    overlays.push(localSecrets);
+  if (exists(localSecrets) && !isPathUnder(localSecrets, workspace)) {
+    pushHideOverlay(overlays, seen, {
+      path: localSecrets,
+      kind: "tmpfs",
+    });
   }
 
   if (exists(evalSandbox)) {
-    if (!isUnder(evalSandbox, workspace)) {
+    if (!isPathUnder(evalSandbox, workspace)) {
       // Active workspace is under /workspace but outside eval-sandbox —
       // hide the whole eval-sandbox tree.
-      overlays.push(evalSandbox);
+      pushHideOverlay(overlays, seen, {
+        path: evalSandbox,
+        kind: "tmpfs",
+      });
     } else {
-      // Active workspace is inside eval-sandbox — hide sibling task dirs only.
+      // Active workspace is inside eval-sandbox — hide sibling entries only.
+      // V26: directories → tmpfs; regular files → ro-bind /dev/null.
       for (const name of listDir(evalSandbox)) {
         if (!name || name === "." || name === "..") continue;
         const sibling = join(evalSandbox, name);
-        if (isUnder(sibling, workspace)) continue;
-        if (exists(sibling)) overlays.push(sibling);
+        if (isPathUnder(sibling, workspace)) continue;
+        if (!exists(sibling)) continue;
+        pushHideOverlay(
+          overlays,
+          seen,
+          classifyBwrapHideOverlay(sibling, input.lstat),
+        );
       }
     }
   }
 
-  return dedupeAbsolutePaths(overlays);
+  return overlays;
+}
+
+/** Absolute paths from {@link computeBwrapSiblingHideOverlays} (test helper). */
+export function bwrapHideOverlayPaths(
+  overlays: readonly BwrapHideOverlay[],
+): string[] {
+  return overlays.map((o) => o.path);
+}
+
+/**
+ * Resolve a tmpfs mount target. bwrap cannot `--tmpfs` a symlink (fails with
+ * "No such file or directory" on `/newroot/<symlink>`); hide the real
+ * directory instead. Returns null when the path is missing / not a dir.
+ */
+export function resolveBwrapTmpfsMountPath(path: string): string | null {
+  try {
+    const st = lstatSync(path);
+    if (st.isSymbolicLink()) {
+      try {
+        const real = realpathSync(path);
+        return existsSync(real) ? real : null;
+      } catch {
+        return null;
+      }
+    }
+    if (st.isDirectory()) return path;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function appendBwrapHideOverlay(args: string[], overlay: BwrapHideOverlay): void {
+  if (overlay.kind === "tmpfs") {
+    const target = resolveBwrapTmpfsMountPath(overlay.path) ?? overlay.path;
+    // Skip tmpfs when the active workspace lives under the resolved hide
+    // root (e.g. /workspace → repo realpath and workspace is inside it).
+    args.push("--tmpfs", target);
+    return;
+  }
+  // Mask regular files without asking bwrap to mount a tmpfs on a non-dir.
+  args.push("--ro-bind", "/dev/null", overlay.path);
 }
 
 /**
  * Construct bubblewrap argv that:
  * - remounts the root filesystem read-only
- * - binds the workspace (and optional extras) + `/tmp` writable
+ * - binds the workspace (and optional extras) writable
+ * - V26: overlays `/tmp` with a private `--tmpfs` so sibling host `/tmp/*`
+ *   dirs are invisible; when the workspace itself lives under `/tmp`,
+ *   re-`--bind`s only the active workspace afterward
  * - provides a private `/dev` and `/proc`
  * - overlays sensitive credential dirs with empty tmpfs when present
- * - V25: overlays sibling `/workspace/eval-sandbox` + `/workspace/local-secrets`
- *   (or the whole `/workspace` host tree when the workspace is elsewhere)
+ * - V25/V26: overlays sibling `/workspace/eval-sandbox` + `/workspace/local-secrets`
+ *   (or the whole `/workspace` host tree when the workspace is elsewhere);
+ *   regular-file siblings use `--ro-bind /dev/null` (not `--tmpfs`)
  * - optionally unshares the network namespace
  * - injects read-only toolchain bin dirs onto PATH (offline-safe npm knobs)
  */
@@ -627,6 +777,7 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
   const chdir = resolve(input.chdir ?? workspace);
   const home = resolve(input.homeDir ?? homedir());
   const allowNetwork = input.allowNetwork === true;
+  const workspaceUnderTmp = isPathUnder("/tmp", workspace);
   const writable = dedupeAbsolutePaths([
     workspace,
     "/tmp",
@@ -655,17 +806,53 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
     "/proc",
   ];
 
+  // Bind writable roots outside /tmp first. Host `/tmp` itself is never
+  // bound — V26 replaces it with a private tmpfs so sibling `/tmp/*` leaks
+  // (stale fake `tsc`, peer eval dirs) stay invisible. Paths under /tmp
+  // (workspace + explicit extras) are re-bound after the tmpfs overlay.
+  const rebindUnderTmp: string[] = [];
   for (const root of writable) {
+    if (root === "/tmp") continue;
+    if (isPathUnder("/tmp", root)) {
+      rebindUnderTmp.push(root);
+      continue;
+    }
     args.push("--bind", root, root);
   }
 
-  // V25: hide sibling host trees BEFORE toolchain RO binds so a later
+  // V26: private /tmp — empty, writable, no host siblings.
+  args.push("--tmpfs", "/tmp");
+
+  // Re-expose the active workspace / explicit writable roots under /tmp.
+  for (const root of dedupeAbsolutePaths([
+    ...(workspaceUnderTmp ? [workspace] : []),
+    ...rebindUnderTmp,
+  ])) {
+    args.push("--bind", root, root);
+  }
+
+  // Soft-sandbox node preloads + seatbelt profile cache live under
+  // `/tmp/projectos-*`. Re-bind them read-only after the private tmpfs so
+  // linux-bwrap + soft-guard keep working without revealing sibling /tmp dirs.
+  for (const infra of [
+    join("/tmp", "projectos-soft-sandbox"),
+    join("/tmp", "projectos-seatbelt"),
+  ]) {
+    if (existsSync(infra)) {
+      args.push("--ro-bind", infra, infra);
+    }
+  }
+
+  // V25/V26: hide sibling host trees BEFORE toolchain RO binds so a later
   // `--ro-bind` of `projectos/node_modules/.bin` (often under /workspace)
   // still exposes `tsc` on PATH after `/workspace` itself is tmpfs'd.
-  for (const hide of computeBwrapSiblingHideOverlays({
-    workspaceRoot: workspace,
-  })) {
-    args.push("--tmpfs", hide);
+  const siblingHides =
+    input.siblingHideOverlays ??
+    computeBwrapSiblingHideOverlays({
+      workspaceRoot: workspace,
+    });
+  for (const hide of siblingHides) {
+    appendBwrapHideOverlay(args, hide);
   }
 
   for (const dir of toolchainDirsNeedingRoBind(binDirs)) {
@@ -686,6 +873,7 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
   }
 
   // PATH + offline npm knobs inside the sandbox (belt-and-suspenders with spawn env).
+  // Combined with non-login `bash -c` (V26), /etc/profile cannot wipe this PATH.
   if (toolchainEnv.PATH) {
     args.push("--setenv", "PATH", toolchainEnv.PATH);
   }

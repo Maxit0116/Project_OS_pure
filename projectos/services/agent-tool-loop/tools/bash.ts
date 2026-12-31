@@ -4,8 +4,11 @@
  * diagnostic / test / git tools: run `npm test`, `tsc`, `git status`, etc. here.
  *
  * Accepts a shell command string (Claude-Code / Codex style). Internally
- * invokes `/bin/bash -lc` (or `process.env.SHELL`) under the durability runner
+ * invokes `/bin/bash -c` (or `process.env.SHELL`) under the durability runner
  * when armed, otherwise the harness soft-sandbox shell.
+ *
+ * V26: use non-login `-c` (not `-lc`) so `/etc/profile` cannot wipe the
+ * sandbox-injected PATH that exposes host `projectos/node_modules/.bin/tsc`.
  */
 
 import { ProjectOSError } from "../../../errors.js";
@@ -84,11 +87,22 @@ function shouldUseDurabilityRunner(ctx: AgentToolExecutionContext): boolean {
   );
 }
 
-function shellArgv(command: string): { command: string; args: string[] } {
+/**
+ * V26: build argv for the bash tool. Non-login `-c` preserves sandbox PATH
+ * (`--setenv` / spawn env); login `-lc` sources `/etc/profile` and resets it.
+ */
+export function shellArgvForSandbox(command: string): {
+  command: string;
+  args: string[];
+} {
   if (process.platform === "win32") {
     return { command: resolveShellBinary(), args: ["/d", "/s", "/c", command] };
   }
-  return { command: resolveShellBinary(), args: ["-lc", command] };
+  return { command: resolveShellBinary(), args: ["-c", command] };
+}
+
+function shellArgv(command: string): { command: string; args: string[] } {
+  return shellArgvForSandbox(command);
 }
 
 /**
@@ -162,7 +176,7 @@ export const bashTool: AgentToolDefinition = {
     }
     // V15-1: cap foreground long-lived servers before they burn the 60s bash
     // wall-clock (runtime-fullstack-pagination-cursor hang). Idempotent when
-    // os-sandbox-runner also applies the same guard on the -lc script.
+    // os-sandbox-runner also applies the same guard on the -c script.
     // V19: `set -o pipefail` so `node --test … | tail` propagates real exits
     // (bash/zsh only; skipped on win32 / plain sh).
     const withServer = withForegroundServerTimeout(rawCommand);
