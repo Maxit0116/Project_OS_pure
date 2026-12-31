@@ -154,6 +154,9 @@ export class TrajectoryRecorder {
     specVerifier?: AgentToolLoopResult["specVerifier"];
     compactedToolOutputs?: number;
     compactedCharsSaved?: number;
+    bestCheckpointRestores?: number;
+    zeroEditGuardTriggers?: number;
+    preFinishGateTriggers?: number;
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -220,6 +223,15 @@ export class TrajectoryRecorder {
         : {}),
       ...(input.compactedCharsSaved !== undefined
         ? { compactedCharsSaved: input.compactedCharsSaved }
+        : {}),
+      ...(input.bestCheckpointRestores !== undefined
+        ? { bestCheckpointRestores: input.bestCheckpointRestores }
+        : {}),
+      ...(input.zeroEditGuardTriggers !== undefined
+        ? { zeroEditGuardTriggers: input.zeroEditGuardTriggers }
+        : {}),
+      ...(input.preFinishGateTriggers !== undefined
+        ? { preFinishGateTriggers: input.preFinishGateTriggers }
         : {}),
     };
   }

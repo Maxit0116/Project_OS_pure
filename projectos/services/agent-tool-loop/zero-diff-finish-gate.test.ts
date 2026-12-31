@@ -230,6 +230,7 @@ describe("zeroDiffFinishGate loop integration", () => {
       codingDiscipline: false,
       contextCompactor: false,
       postEditVerifier: false,
+      completionAndCheckpointGuard: false,
       zeroDiffFinishGate: true,
       budget: { maxTurns: 8 },
       onEvent: (event) => events.push(event),
@@ -280,6 +281,8 @@ describe("zeroDiffFinishGate loop integration", () => {
       codingDiscipline: false,
       contextCompactor: false,
       postEditVerifier: false,
+      // Isolate V14-1 gate from V30 pre-finish (tested separately).
+      completionAndCheckpointGuard: false,
       zeroDiffFinishGate: true,
       budget: { maxTurns: 6 },
       onEvent: (event) => events.push(event),
@@ -315,6 +318,7 @@ describe("zeroDiffFinishGate loop integration", () => {
       codingDiscipline: false,
       contextCompactor: false,
       postEditVerifier: false,
+      completionAndCheckpointGuard: false,
       // default: zeroDiffFinishGate undefined/false
       budget: { maxTurns: 4 },
       onEvent: (event) => events.push(event),
