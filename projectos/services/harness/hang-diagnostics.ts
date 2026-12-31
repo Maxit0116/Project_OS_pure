@@ -685,6 +685,27 @@ export function looksLikeForegroundLongLivedServer(command: string): boolean {
 }
 
 /**
+ * V19: Prepend `set -o pipefail;` to bash `-lc` / `-c` script bodies so
+ * pipelines like `node --test … | tail` propagate the real non-zero exit
+ * code. Idempotent. Safe no-op for non-bash shells (caller decides).
+ *
+ * String path preserves newlines / heredoc bodies (prefix only).
+ */
+export function withBashPipefail(script: string): string {
+  const trimmed = script.replace(/^\uFEFF?/, "");
+  if (!trimmed.trim()) return script;
+  // Already present (common forms).
+  if (/^\s*set\s+(?:-o\s+pipefail|-[a-z]*e[a-z]*\s+-o\s+pipefail)/m.test(trimmed)) {
+    return script;
+  }
+  if (/^\s*set\s+-[a-z]*o[a-z]*\s+pipefail/m.test(trimmed)) {
+    return script;
+  }
+  // Prefix only — never rewrite the body (heredoc-safe).
+  return `set -o pipefail; ${trimmed}`;
+}
+
+/**
  * Wrap a foreground long-lived server command with `timeout <sec>s …` so it
  * cannot burn the full bash wall-clock (V14 runtime-fullstack hang). Leaves
  * non-server, already-bounded, `node --test`, and `node -e` commands alone.

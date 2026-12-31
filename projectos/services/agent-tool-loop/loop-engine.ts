@@ -118,12 +118,42 @@ import {
   zeroDiffFinishGateEvent,
 } from "./zero-diff-finish-gate.js";
 import {
+  createDeadEndCircuitBreaker,
+  type DeadEndCircuitBreaker,
+} from "./watchdog/dead-end-circuit-breaker.js";
+import {
   armFinishRepairGrace,
   createFinishRepairGraceState,
   evaluateTokenBudgetExhaustion,
   normalizeAgentStopReason,
   shouldAutoArmFinishRepairGrace,
 } from "./effective-token-budget.js";
+
+const POST_FINAL_EDIT_VERIFY_NUDGE =
+  "V19: you edited runtime source after the last full verification pass. " +
+  "Before finishing, re-run end-to-end checks covering every endpoint " +
+  "(e.g. HTTP + SSE + shutdown) — do not stop after a partial probe.";
+
+function resolveDeadEndCircuitBreaker(
+  options: Pick<AgentToolLoopOptions, "deadEndCircuitBreaker" | "includeBuiltins">,
+): DeadEndCircuitBreaker | null {
+  const raw = options.deadEndCircuitBreaker;
+  const defaultOn = options.includeBuiltins !== false;
+  if (raw === false) return null;
+  if (raw === undefined) {
+    return defaultOn ? createDeadEndCircuitBreaker() : null;
+  }
+  if (raw === true) return createDeadEndCircuitBreaker();
+  if (raw.enabled === false) return null;
+  return createDeadEndCircuitBreaker({
+    ...(raw.identicalEditThreshold !== undefined
+      ? { identicalEditThreshold: raw.identicalEditThreshold }
+      : {}),
+    ...(raw.repetitiveBashThreshold !== undefined
+      ? { repetitiveBashThreshold: raw.repetitiveBashThreshold }
+      : {}),
+  });
+}
 
 const DEFAULT_MAX_TURNS = 24;
 const DEFAULT_MAX_WALL_MS = 180_000;
@@ -276,6 +306,8 @@ export class AgentToolLoopEngine {
       options.toolProfile ??
         (includeBuiltins ? DEFAULT_AGENT_TOOL_PROFILE : "full"),
     );
+    const enableCodeIntel = options.enableCodeIntel === true;
+    const goldenToolOptions = { enableCodeIntel };
     const codingDiscipline = resolveCodingDiscipline({
       includeBuiltins,
       ...(options.codingDiscipline !== undefined
@@ -301,10 +333,27 @@ export class AgentToolLoopEngine {
     const workspaceBaseline = snapshotWorkspaceFiles(options.workspaceRoot);
     /** True once a deterministic postEditVerifier check has been recorded. */
     let postEditVerifierRan = false;
+    /** V19: track source edits vs last full verification pass. */
+    let lastSourceEditTurn = 0;
+    let lastVerificationPassTurn = 0;
+    let pendingFinalEditVerifyHint: string | null = null;
+    let finalEditVerifyNudgeUsed = false;
+    /** V19: identical/no-op edit hard-block + repetitive bash pivot. */
+    const deadEndBreaker = resolveDeadEndCircuitBreaker({
+      includeBuiltins,
+      ...(options.deadEndCircuitBreaker !== undefined
+        ? { deadEndCircuitBreaker: options.deadEndCircuitBreaker }
+        : {}),
+    });
+    let pendingDeadEndHint: string | null = null;
     const builtinTools = includeBuiltins
       ? options.mcpBridge
-        ? await createBuiltinToolsWithMcp(options.mcpBridge, toolProfile)
-        : createToolsForProfile(toolProfile)
+        ? await createBuiltinToolsWithMcp(
+            options.mcpBridge,
+            toolProfile,
+            goldenToolOptions,
+          )
+        : createToolsForProfile(toolProfile, goldenToolOptions)
       : [];
 
     const hookTools: AgentToolDefinition[] = [];
@@ -733,6 +782,16 @@ export class AgentToolLoopEngine {
           pendingStuckHint = null;
         }
 
+        if (pendingDeadEndHint) {
+          messages.push({ role: "user", content: pendingDeadEndHint });
+          pendingDeadEndHint = null;
+        }
+
+        if (pendingFinalEditVerifyHint) {
+          messages.push({ role: "user", content: pendingFinalEditVerifyHint });
+          pendingFinalEditVerifyHint = null;
+        }
+
         // V6-3: explore-to-edit budget nudge (trailing message; not cache prefix).
         if (
           shouldInjectExploreToEditNudge({
@@ -1038,6 +1097,7 @@ export class AgentToolLoopEngine {
               turn,
               trajectory,
               emitRunEvent,
+              deadEndBreaker,
             );
             for (const result of executed) {
               turnToolResults.push(result);
@@ -1057,6 +1117,64 @@ export class AgentToolLoopEngine {
                 const sideId = sideEffectIdForToolCall(call);
                 stepSideEffectIds.push(sideId);
                 durability.completedSideEffectIds.add(sideId);
+              }
+
+              // V19: track source edits vs verification for post-final-edit gate.
+              if (
+                result.ok &&
+                ((result.fileDiffs && result.fileDiffs.length > 0) ||
+                  isWorkspaceEditToolName(result.toolName))
+              ) {
+                lastSourceEditTurn = turn;
+              }
+              if (result.verification?.ok === true) {
+                lastVerificationPassTurn = turn;
+              }
+
+              if (deadEndBreaker && call) {
+                const toolLower = result.toolName.toLowerCase();
+                if (toolLower === "edit_file" || toolLower === "write_file") {
+                  const noOp =
+                    result.ok &&
+                    (!result.fileDiffs || result.fileDiffs.length === 0) &&
+                    (result.data?.changed === false ||
+                      /no-op|No content change/i.test(result.content));
+                  // Blocked duplicates already recorded inside executeOne.
+                  if (result.data?.deadEndBlocked !== true) {
+                    deadEndBreaker.observeEditResult({
+                      toolName: result.toolName,
+                      arguments: call.arguments ?? {},
+                      ok: result.ok,
+                      ...(noOp ? { noOp: true } : {}),
+                      content: result.content,
+                    });
+                  }
+                }
+                if (toolLower === "bash" || toolLower === "run_shell") {
+                  const pivot = deadEndBreaker.observeBashResult({
+                    toolName: result.toolName,
+                    arguments: call.arguments ?? {},
+                    ok: result.ok,
+                    ...(result.isError ? { isError: true } : {}),
+                    content: result.content,
+                    turn,
+                  });
+                  if (pivot) {
+                    pendingDeadEndHint = pivot.userMessage;
+                    trajectory.emit({
+                      kind: "stuck_loop",
+                      intervention: {
+                        kind: "reflect",
+                        reason: "repeated_failure",
+                        fingerprint: pivot.fingerprint,
+                        consecutiveCount: pivot.streak,
+                        systemMessage: pivot.userMessage,
+                      },
+                      turn,
+                      timestamp: nowIso(),
+                    });
+                  }
+                }
               }
 
               if (durability.stuckLoop) {
@@ -1481,6 +1599,7 @@ export class AgentToolLoopEngine {
             }
 
             if (!repairPrompt) {
+              lastVerificationPassTurn = turn;
               trajectory.emit({
                 kind: "post_edit_verifier",
                 phase: "approved",
@@ -1515,6 +1634,23 @@ export class AgentToolLoopEngine {
               }),
             );
             // Continue the loop so the model can verify before finishing.
+            continue;
+          } else if (
+            // V19: with DiffVerifier armed, model stopped right after editing
+            // runtime source without a full verification pass since that edit —
+            // nudge once (trailing user). Gated on postEditVerifier so soft
+            // coding-discipline pre-finish nudges stay authoritative otherwise.
+            postEditVerifier.enabled &&
+            !finalEditVerifyNudgeUsed &&
+            lastSourceEditTurn > lastVerificationPassTurn &&
+            turn < maxTurns
+          ) {
+            finalEditVerifyNudgeUsed = true;
+            pendingFinalEditVerifyHint = POST_FINAL_EDIT_VERIFY_NUDGE;
+            armFinishRepairGrace(
+              finishRepairGrace,
+              "post_edit_verifier_repair",
+            );
             continue;
           } else if (
             // Path C V14-1: refuse premature zero-edit finish once (max 1 nudge).
@@ -1791,6 +1927,7 @@ export class AgentToolLoopEngine {
     emitRunEvent: (partial: Omit<AgentRunEvent, "eventId" | "runId" | "timestamp"> & {
       type: AgentRunEvent["type"];
     }) => void,
+    deadEndBreaker: DeadEndCircuitBreaker | null = null,
   ): Promise<AgentToolCallResult[]> {
     const readOnly = toolCalls.filter((call) => registry.isReadOnly(call.name));
     const mutating = toolCalls.filter((call) => !registry.isReadOnly(call.name));
@@ -1800,14 +1937,30 @@ export class AgentToolLoopEngine {
     if (readOnly.length > 0) {
       const parallel = await Promise.all(
         readOnly.map((call) =>
-          this.executeOne(call, registry, ctx, turn, trajectory, emitRunEvent),
+          this.executeOne(
+            call,
+            registry,
+            ctx,
+            turn,
+            trajectory,
+            emitRunEvent,
+            deadEndBreaker,
+          ),
         ),
       );
       results.push(...parallel);
     }
     for (const call of mutating) {
       results.push(
-        await this.executeOne(call, registry, ctx, turn, trajectory, emitRunEvent),
+        await this.executeOne(
+          call,
+          registry,
+          ctx,
+          turn,
+          trajectory,
+          emitRunEvent,
+          deadEndBreaker,
+        ),
       );
     }
 
@@ -1836,6 +1989,7 @@ export class AgentToolLoopEngine {
     emitRunEvent: (partial: Omit<AgentRunEvent, "eventId" | "runId" | "timestamp"> & {
       type: AgentRunEvent["type"];
     }) => void,
+    deadEndBreaker: DeadEndCircuitBreaker | null = null,
   ): Promise<AgentToolCallResult> {
     const started = Date.now();
     const timestamp = nowIso();
@@ -1853,12 +2007,42 @@ export class AgentToolLoopEngine {
       if (ctx.signal?.aborted) {
         throw new Error("Tool call aborted");
       }
-      // MCP qualified names may arrive without a pre-registered expansion.
-      if (!registry.has(call.name) && call.name.startsWith("mcp:")) {
-        const { executeMcpTool } = await import("./tools/mcp-tools.js");
-        output = await executeMcpTool(call.name, call.arguments, ctx);
-      } else {
-        output = await registry.execute(call.name, call.arguments, ctx);
+      // V19: hard-block identical/no-op edit_file before re-execution.
+      if (deadEndBreaker) {
+        const blocked = deadEndBreaker.maybeBlockEdit({
+          toolName: call.name,
+          arguments: call.arguments ?? {},
+          workspaceRoot: ctx.workspaceRoot,
+        });
+        if (blocked) {
+          deadEndBreaker.observeEditResult({
+            toolName: call.name,
+            arguments: call.arguments ?? {},
+            ok: false,
+            content: blocked.content,
+          });
+          output = {
+            ok: false,
+            isError: true,
+            content: blocked.content,
+            data: {
+              deadEndBlocked: true,
+              reason: blocked.reason,
+              fingerprint: blocked.fingerprint,
+              streak: blocked.streak,
+              ...(blocked.path ? { path: blocked.path } : {}),
+            },
+          };
+        }
+      }
+      if (!output) {
+        // MCP qualified names may arrive without a pre-registered expansion.
+        if (!registry.has(call.name) && call.name.startsWith("mcp:")) {
+          const { executeMcpTool } = await import("./tools/mcp-tools.js");
+          output = await executeMcpTool(call.name, call.arguments, ctx);
+        } else {
+          output = await registry.execute(call.name, call.arguments, ctx);
+        }
       }
     } catch (error) {
       output = {

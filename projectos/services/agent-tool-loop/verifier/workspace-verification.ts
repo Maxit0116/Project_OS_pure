@@ -27,9 +27,12 @@ import { fileURLToPath } from "node:url";
 
 import { analyzeCommandTimeout } from "../../harness/hang-diagnostics.js";
 import { resolveProjectOsPackageRoot } from "../../harness/sandbox-toolchain.js";
+import { checkSourceSyntax } from "../multi-file-transaction.js";
 import {
+  parseNodeCheckDiagnostics,
   parseTscDiagnostics,
   parseVitestDiagnostics,
+  resolveNodeCheckTarget,
 } from "../tools/diagnostics.js";
 import { listChangedFilesFromGit } from "../tools/select-impacted-tests.js";
 import type {
@@ -45,6 +48,17 @@ import {
   sharedWorkspaceVerificationCache,
   workspaceVerificationFingerprints,
 } from "./verification-cache.js";
+
+/** Runtime JS/TS source extensions that need post-edit verification. */
+const RUNTIME_SOURCE_RE = /\.(?:[cm]?js|[cm]?ts|tsx|jsx)$/iu;
+
+function isRuntimeSourcePath(path: string): boolean {
+  return RUNTIME_SOURCE_RE.test(path);
+}
+
+function isPlainJsPath(path: string): boolean {
+  return /\.(?:[cm]?js)$/iu.test(path);
+}
 
 export const DEFAULT_VERIFICATION_TIMEOUT_MS = 15_000;
 export const DEFAULT_MAX_DIFF_CHARS = 48_000;
@@ -390,10 +404,41 @@ function tscInvocationForPath(tscPath: string): {
 
 function collectTscCandidatesFromBinDir(binDir: string): string[] {
   const absolute = resolve(binDir);
+  // Prefer the real typescript package entry over `.bin/tsc` shims (V19).
   return [
-    join(absolute, "tsc"),
     join(absolute, "..", "typescript", "bin", "tsc"),
+    join(absolute, "tsc"),
   ];
+}
+
+/**
+ * V19: Reject obvious fake/stub `tsc` helpers that just print `"1"` / `"ok"`
+ * so agents never burn turns hunting a broken compiler shim.
+ */
+export function isFakeTscStub(tscPath: string): boolean {
+  try {
+    const body = readFileSync(tscPath, "utf8");
+    const compact = body
+      .replace(/^#!.*$/mu, "")
+      .replace(/\/\*[\s\S]*?\*\//gu, "")
+      .replace(/(^|[^:])\/\/.*$/gmu, "$1")
+      .trim();
+    if (!compact) return true;
+    if (/^(?:echo\s+(?:ok|1|true)|console\.log\(\s*(?:1|'ok'|"ok"|`ok`)\s*\))\s*;?\s*$/iu.test(compact)) {
+      return true;
+    }
+    // Extremely short shell stubs with no typescript reference.
+    if (
+      compact.length < 80 &&
+      /echo\s+(?:ok|1|true)/iu.test(compact) &&
+      !/typescript/iu.test(compact)
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -474,9 +519,9 @@ export function resolveVerificationTsc(
     const absolute = resolve(candidate);
     if (seen.has(absolute)) continue;
     seen.add(absolute);
-    if (isUsableTscPath(absolute)) {
-      return tscInvocationForPath(absolute);
-    }
+    if (!isUsableTscPath(absolute)) continue;
+    if (isFakeTscStub(absolute)) continue;
+    return tscInvocationForPath(absolute);
   }
   return null;
 }
@@ -818,10 +863,114 @@ export async function runWorkspaceVerification(
       }
     }
   } else if (wantTypecheck && !hasTsconfig) {
-    typecheckSkipped = true;
-    notes.push(
-      "typecheck skipped: no tsconfig.json in workspace root or packages/*",
-    );
+    // V19: JS/ESM runtime repos (no tsconfig) still need syntax verification
+    // via `node --check` on touched `.js`/`.mjs`/`.cjs` (+ in-process parse).
+    const jsTargets = [
+      ...new Set(
+        (diffSummary.changedFiles.length > 0
+          ? diffSummary.changedFiles
+          : listChangedFilesFromGit(options.workspaceRoot)
+        ).filter((path) => isPlainJsPath(path) && isRuntimeSourcePath(path)),
+      ),
+    ].slice(0, 20);
+
+    if (jsTargets.length === 0) {
+      typecheckSkipped = true;
+      notes.push(
+        "typecheck skipped: no tsconfig.json and no changed .js/.mjs/.cjs for node --check",
+      );
+    } else {
+      notes.push(
+        `js syntax check: node --check on ${jsTargets.length} changed runtime file(s)`,
+      );
+      for (const rel of jsTargets) {
+        const absolute = join(options.workspaceRoot, rel);
+        if (!existsSync(absolute)) continue;
+        let source = "";
+        try {
+          source = readFileSync(absolute, "utf8");
+        } catch (error) {
+          typecheckErrors.push({
+            path: rel,
+            line: 1,
+            column: 1,
+            code: "READ",
+            message: error instanceof Error ? error.message : String(error),
+            severity: "error",
+          });
+          continue;
+        }
+        const syntaxError = checkSourceSyntax(rel, source);
+        if (syntaxError) {
+          typecheckErrors.push({
+            path: rel,
+            line: 1,
+            column: 1,
+            code: "SYNTAX",
+            message: syntaxError,
+            severity: "error",
+          });
+          continue;
+        }
+        const target = resolveNodeCheckTarget({
+          workspaceRoot: options.workspaceRoot,
+          relativePath: rel,
+        });
+        try {
+          const result = await runner({
+            workspaceRoot: options.workspaceRoot,
+            command: process.execPath,
+            args: ["--check", target.checkPath],
+            timeoutMs: Math.min(timeoutMs, 8_000),
+            ...(options.signal ? { signal: options.signal } : {}),
+          });
+          const combined = [result.stdout, result.stderr]
+            .filter(Boolean)
+            .join("\n");
+          if (result.timedOut) {
+            typecheckErrors.push({
+              path: rel,
+              line: 1,
+              column: 1,
+              code: "TIMEOUT",
+              message: `node --check timed out`,
+              severity: "error",
+            });
+          } else if ((result.exitCode ?? 1) !== 0) {
+            const parsed = parseNodeCheckDiagnostics(
+              combined,
+              options.workspaceRoot,
+              rel,
+            );
+            if (parsed.length > 0) {
+              for (const d of parsed) {
+                typecheckErrors.push({
+                  path: rel,
+                  line: d.line,
+                  column: d.column,
+                  ...(d.code ? { code: d.code } : {}),
+                  message: d.message,
+                  severity: "error",
+                });
+              }
+            } else {
+              typecheckErrors.push({
+                path: rel,
+                line: 1,
+                column: 1,
+                code: "SYNTAX",
+                message:
+                  combined.trim().slice(0, 800) ||
+                  `node --check failed for ${rel}`,
+                severity: "error",
+              });
+            }
+          }
+        } finally {
+          target.cleanup?.();
+        }
+      }
+    }
   } else {
     typecheckSkipped = true;
   }
@@ -888,6 +1037,28 @@ export async function runWorkspaceVerification(
     notes.push("tests skipped: no testCommand configured and none auto-detected");
   } else {
     testsSkipped = true;
+  }
+
+  // V19: do not treat "everything skipped" as a green DiffVerifier pass when
+  // runtime source files changed — force a failure so the model must verify.
+  const runtimeSourcesChanged = diffSummary.changedFiles.some((path) =>
+    isRuntimeSourcePath(path),
+  );
+  if (
+    runtimeSourcesChanged &&
+    typecheckSkipped &&
+    testsSkipped &&
+    typecheckErrors.length === 0 &&
+    testFailures.length === 0
+  ) {
+    testFailures.push({
+      message:
+        "DiffVerifier: runtime source changed but no tsconfig/tests/node --check targets were available — re-run end-to-end verification (HTTP + SSE + shutdown) before finishing",
+      raw: diffSummary.changedFiles.filter((p) => isRuntimeSourcePath(p)).join(", "),
+    });
+    notes.push(
+      "verification incomplete: source edited without executable checks",
+    );
   }
 
   const passed = typecheckErrors.length === 0 && testFailures.length === 0;

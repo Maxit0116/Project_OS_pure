@@ -29,6 +29,7 @@ export {
   autoDetectTestCommand,
   ensureNodeTestTimeout,
   resolveVerificationTsc,
+  isFakeTscStub,
   defaultVerificationCommandRunner,
   runWorkspaceVerification,
   formatVerificationReportSummary,

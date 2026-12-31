@@ -79,6 +79,7 @@ export {
   DEFAULT_NODE_TEST_TIMEOUT_MS,
   prepareCommandWithNodeTestTimeout,
   prepareCommandWithForegroundServerTimeout,
+  prepareCommandWithPipefail,
   prepareCommandWithHangGuards,
   runOsSandboxedCommand,
 } from "./os-sandbox-runner.js";
@@ -325,6 +326,7 @@ export {
   formatTsDiagnosticLines,
   formatTsDiagnosticsBlock,
   appendTsDiagnosticsBlock,
+  prependTsDiagnosticsBlock,
   collectInlineTsDiagnostics,
   TS_DIAGNOSTICS_BLOCK_HEADER,
 } from "./ts-language-service.js";
@@ -336,6 +338,7 @@ export type {
 export {
   analyzeCommandTimeout,
   withNodeTestTimeout,
+  withBashPipefail,
   withForegroundServerTimeout,
   looksLikeForegroundLongLivedServer,
   commandAlreadyBoundedOrBackgrounded,

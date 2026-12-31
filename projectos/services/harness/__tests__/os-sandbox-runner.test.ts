@@ -147,7 +147,8 @@ describe("V12-2 heredoc end-to-end via withNodeTestTimeout + os-sandbox-runner",
 
     expect(result.blocked).toBeFalsy();
     expect(result.status).toBe("passed");
-    expect(result.command.args[1]).toBe(heredoc);
+    // V19: hang guards also inject `set -o pipefail` (prefix only — heredoc intact).
+    expect(result.command.args[1]).toBe(`set -o pipefail; ${heredoc}`);
     expect(readFileSync(join(root, "out.txt"), "utf8")).toBe("line1\nline2\n");
   });
 });

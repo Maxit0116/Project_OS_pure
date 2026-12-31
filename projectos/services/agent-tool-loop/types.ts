@@ -580,12 +580,29 @@ export interface AgentToolLoopOptions {
    */
   includeBuiltins?: boolean;
   /**
-   * V7-1 tool surface profile.
-   * - `golden` (default): ≤7 orthogonal primitives (read_file, edit_file,
-   *   write_file, glob, grep, bash, code_intel).
+   * V7-1 / V19 tool surface profile.
+   * - `golden` (default): 6 orthogonal primitives (read_file, edit_file,
+   *   write_file, glob, grep, bash). `code_intel` is opt-in via
+   *   {@link enableCodeIntel}.
    * - `full`: legacy ~17-tool advanced surface (LSP, diagnostics, MCP, …).
    */
   toolProfile?: AgentToolProfile;
+  /**
+   * V19: include `code_intel` on the golden tool surface. Default false —
+   * live DeepSeek runs never called it while still paying schema tokens every
+   * turn. Inline `[TS Diagnostics]` on edit_file/write_file stay always-on.
+   */
+  enableCodeIntel?: boolean;
+  /**
+   * V19: dead-end circuit breaker (identical/no-op edit hard-block +
+   * repetitive failing bash pivot nudge). Default-on when builtins are
+   * included; set false to disable.
+   */
+  deadEndCircuitBreaker?: boolean | {
+    enabled?: boolean;
+    identicalEditThreshold?: number;
+    repetitiveBashThreshold?: number;
+  };
   /**
    * Prior conversation messages to continue on this session (multi-turn
    * follow-ups). When set, the loop seeds from these messages and appends

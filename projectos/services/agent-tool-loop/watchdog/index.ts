@@ -20,6 +20,18 @@ export {
 } from "./stuck-loop-breaker.js";
 
 export {
+  DeadEndCircuitBreaker,
+  createDeadEndCircuitBreaker,
+  normalizeEditSignature,
+} from "./dead-end-circuit-breaker.js";
+export type {
+  DeadEndCircuitBreakerOptions,
+  DeadEndEditBlock,
+  DeadEndEditBlockReason,
+  DeadEndBashPivot,
+} from "./dead-end-circuit-breaker.js";
+
+export {
   startWatchedProcess,
   runWatchedProcess,
   fingerprintCommand,
