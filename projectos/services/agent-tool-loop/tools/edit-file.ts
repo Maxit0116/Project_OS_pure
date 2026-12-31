@@ -8,11 +8,15 @@
  * `[TS Diagnostics]` block at line 1 when the lazy Language Service reports
  * errors (omitted when clean). Output stays lean — short summary + truncated
  * hunk context, never a full-file echo.
+ *
+ * V28 Track A: the same line-1 block also includes up to 5 cross-file broken
+ * caller diagnostics plus any `[Import Cycle]` detected via a bounded DFS on
+ * the runtime import graph (type-only edges ignored) — zero extra tool calls.
  */
 
 import {
-  collectInlineTsDiagnostics,
-  prependTsDiagnosticsBlock,
+  collectPostEditTsImpact,
+  prependPostEditImpactBlocks,
 } from "../../harness/ts-language-service.js";
 import {
   applyWorkspacePatch,
@@ -220,7 +224,8 @@ export const editFileTool: AgentToolDefinition = {
     "Precision Search/Replace edit (exact→trimmed→indent unique match; " +
     "atomic multi-hunk edits[]; returns compact diff + nearby-line hints on mismatch). " +
     "Prefer over full rewrites. Trust the returned diff — do not re-read the " +
-    "whole file after a successful patch. TS errors surface as [TS Diagnostics] at line 1.",
+    "whole file after a successful patch. TS errors (including cross-file " +
+    "broken callers) and runtime [Import Cycle]s surface at line 1.",
   readOnly: false,
   parameters: {
     type: "object",
@@ -341,12 +346,12 @@ export const editFileTool: AgentToolDefinition = {
         : { message: "No content change" }),
     };
 
-    const diagEntries = collectInlineTsDiagnostics({
+    const impact = collectPostEditTsImpact({
       workspaceRoot: ctx.workspaceRoot,
       filePath: relativePath,
     });
-    // V19: diagnostics at line 1 (before any diff) so truncation cannot bury them.
-    const content = prependTsDiagnosticsBlock(
+    // V19/V28: diagnostics + import cycles at line 1 (before any diff).
+    const content = prependPostEditImpactBlocks(
       formatEditSummary({
         path: relativePath,
         hunksApplied: patchHunks.length,
@@ -354,7 +359,7 @@ export const editFileTool: AgentToolDefinition = {
         matchMode,
         ...(diffPreview ? { diffPreview } : {}),
       }),
-      diagEntries,
+      impact,
     );
 
     return {
@@ -362,8 +367,11 @@ export const editFileTool: AgentToolDefinition = {
       content,
       data: {
         ...summary,
-        ...(diagEntries.length > 0
-          ? { tsDiagnostics: diagEntries.map((d) => d.text) }
+        ...(impact.diagnostics.length > 0
+          ? { tsDiagnostics: impact.diagnostics.map((d) => d.text) }
+          : {}),
+        ...(impact.importCycles.length > 0
+          ? { importCycles: impact.importCycles.map((c) => c.text) }
           : {}),
       },
       ...(result.fileDiff ? { fileDiffs: [result.fileDiff] } : {}),
