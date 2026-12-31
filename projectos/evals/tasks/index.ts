@@ -7,7 +7,8 @@ import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
  *
  * - **core** (22): original V2/V3 Pass@1 suite — default CI / `npm run eval:mock`
  * - **endurance** (3): AG-13 long-horizon multi-file coding tasks (`--suite endurance`)
- * - **realworld** (16): V7-4 + V8-4 multi-file TypeScript commit-replay tasks (`--suite realworld`)
+ * - **realworld** (16): V7-4 + V8-4 multi-file TypeScript commit-replay tasks (`--suite realworld`);
+ *   V12-1 grades behavioral only (`node --test` + `tsc --noEmit` + `minChangedPaths: 1`)
  * - **self-repo** (6): V9-4 Path C multi-file tasks derived from Project OS patterns (`--suite self-repo`)
  * - **large-repo** (6): V10-1 Path C blind-discovery tasks on a ~40-file monorepo (`--suite large-repo`)
  *
@@ -547,7 +548,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
     timeoutMs: 90_000,
   },
 
-  // ── 10. V7-4 real-world multi-file TypeScript commit-replay (`--suite realworld`) ──
+  // ── 10. V7-4/V8-4/V12-1 realworld (`--suite realworld`) — behavioral grading only ──
   {
     id: "realworld-generic-narrowing",
     name: "Discriminated-union type predicates across modules",
@@ -560,7 +561,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "to use narrowed fields without casts. Keep public exports in src/index.ts. " +
       "Grading is behavioral: tsc --noEmit and node --test must pass (no required error-string literals).",
     grading: {
-      mustTouchPaths: ["src/types.ts", "src/parse.ts", "src/handlers.ts"],
+      minChangedPaths: 1,
       // V8-4: behavioral grading only — no brittle error-code / cast substrings.
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
@@ -579,7 +580,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "aborting a waiter aborts/cleans inflight without leaking. Keep exports stable. " +
       "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
-      mustTouchPaths: ["src/inflight.ts", "src/service.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -598,7 +599,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "Snapshot is defined/exported from src/store.ts (starter index.ts already re-exports it); " +
       "you should not need to edit src/index.ts or src/types.ts. Grading is behavioral only.",
     grading: {
-      mustTouchPaths: ["src/reduce.ts", "src/store.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 18,
     },
@@ -615,7 +616,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "reverse-transitive dependents; schedule() returns dirty nodes in topo order. " +
       "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
-      mustTouchPaths: ["src/topo.ts", "src/scheduler.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -632,7 +633,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "apply backpressure so push() waits for async handlers (serial chain). " +
       "Touch src/decoder.ts and src/parser.ts. Grading is behavioral only.",
     grading: {
-      mustTouchPaths: ["src/decoder.ts", "src/parser.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -649,7 +650,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "versions with ConfigValidationError. Fix src/validate.ts and src/migrate.ts. " +
       "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
-      mustTouchPaths: ["src/validate.ts", "src/migrate.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 14,
     },
@@ -665,7 +666,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "and dedupe in-flight loads for the same key (stampede protection). Keep src/lru.ts / clock APIs. " +
       "Grading is behavioral only — private variable names are not checked.",
     grading: {
-      mustTouchPaths: ["src/cache.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 14,
     },
@@ -682,8 +683,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "and boolean flags must not consume the next positional argument. Leave src/schema.ts unchanged. " +
       "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
-      mustTouchPaths: ["src/tokens.ts", "src/parse.ts"],
-      mustNotTouchPaths: ["src/schema.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 14,
     },
@@ -700,7 +700,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "and keep describeUser/invoice/formatMoney exports working from src/index.ts. " +
       "Grading is behavioral: tsc --noEmit and node --test only.",
     grading: {
-      mustTouchPaths: ["src/money.ts", "src/plan.ts", "src/user.ts", "src/billing.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 18,
     },
@@ -720,14 +720,14 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         "Grading is behavioral only.",
     ],
     grading: {
-      mustTouchPaths: ["src/paginate.ts", "src/cursor.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
     timeoutMs: 90_000,
   },
 
-  // ── V8-4: six additional hard multi-file TypeScript commit-replay tasks ──
+  // ── V8-4: six additional hard tasks (V12-1: minChangedPaths, no mustTouchPaths) ──
   {
     id: "realworld-patch-applier",
     name: "Unified diff hunk applier with drift + fuzzy context",
@@ -739,7 +739,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "drift across multi-hunk patches and use fuzzy context matching (±fuzz, default 2). " +
       "Fail with a clear context-mismatch error when no match exists. Grading is behavioral only.",
     grading: {
-      mustTouchPaths: ["src/parse.ts", "src/match.ts", "src/apply.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 18,
     },
@@ -756,7 +756,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "to the running worker signal, and make drain() wait until pending+running settle. " +
       "Grading is behavioral only.",
     grading: {
-      mustTouchPaths: ["src/queue.ts", "src/pool.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -772,7 +772,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "until deps change, diamond dependencies must be glitch-free (one D recompute per A set), " +
       "and cycles must throw an error mentioning 'cycle'. Grading is behavioral only.",
     grading: {
-      mustTouchPaths: ["src/graph.ts", "src/memo.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -789,7 +789,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "the stream starts with '{'. createRpcSession must correlate request ids and clean pending " +
       "entries on timeout. Grading is behavioral only.",
     grading: {
-      mustTouchPaths: ["src/framing.ts", "src/session.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 18,
     },
@@ -806,7 +806,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
       "must only apply on commit (rollback discards staged ops); compact() must rewrite the log " +
       "to the current snapshot without losing keys. Grading is behavioral only.",
     grading: {
-      mustTouchPaths: ["src/store.ts", "src/compact.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 18,
     },
@@ -828,7 +828,7 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
         "Grading is behavioral only.",
     ],
     grading: {
-      mustTouchPaths: ["src/retry.ts", "src/client.ts", "src/breaker.ts"],
+      minChangedPaths: 1,
       commands: [REALWORLD_TEST_CMD, REALWORLD_TSC_CMD],
       maxTurns: 16,
     },
@@ -851,7 +851,7 @@ export const CORE_EVAL_TASKS: readonly EvalTaskDefinition[] = EVAL_TASKS.filter(
 export const ENDURANCE_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("endurance"));
 
-/** V7-4 real-world multi-file TypeScript commit-replay tasks. */
+/** V7-4/V8-4 realworld suite — V12-1 behavioral grading (no mustTouchPaths). */
 export const REALWORLD_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("realworld"));
 
