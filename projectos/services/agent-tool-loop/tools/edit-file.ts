@@ -9,14 +9,19 @@
  * errors (omitted when clean). Output stays lean — short summary + truncated
  * hunk context, never a full-file echo.
  *
- * V28 Track A: the same line-1 block also includes up to 5 cross-file broken
- * caller diagnostics plus any `[Import Cycle]` detected via a bounded DFS on
- * the runtime import graph (type-only edges ignored) — zero extra tool calls.
+ * V28 Track A: the same line-1 block also includes cross-file broken caller
+ * diagnostics plus any `[Import Cycle]` detected via a bounded DFS on the
+ * runtime import graph (type-only edges ignored) — zero extra tool calls.
+ *
+ * V29 Track A: cross-file caller noise is capped to ≤2 concise lines
+ * (1 per file, ≤120 chars) + a compact `(+N more…)` summary, and identical
+ * consecutive cross-file signatures are debounced. Local errors + import
+ * cycles always surface immediately.
  */
 
 import {
   collectPostEditTsImpact,
-  prependPostEditImpactBlocks,
+  formatPostEditImpactBlocks,
 } from "../../harness/ts-language-service.js";
 import {
   applyWorkspacePatch,
@@ -224,8 +229,9 @@ export const editFileTool: AgentToolDefinition = {
     "Precision Search/Replace edit (exact→trimmed→indent unique match; " +
     "atomic multi-hunk edits[]; returns compact diff + nearby-line hints on mismatch). " +
     "Prefer over full rewrites. Trust the returned diff — do not re-read the " +
-    "whole file after a successful patch. TS errors (including cross-file " +
-    "broken callers) and runtime [Import Cycle]s surface at line 1.",
+    "whole file after a successful patch. TS errors (compact cross-file " +
+    "broken callers, debounced across identical edits) and runtime " +
+    "[Import Cycle]s surface at line 1.",
   readOnly: false,
   parameters: {
     type: "object",
@@ -350,28 +356,50 @@ export const editFileTool: AgentToolDefinition = {
       workspaceRoot: ctx.workspaceRoot,
       filePath: relativePath,
     });
-    // V19/V28: diagnostics + import cycles at line 1 (before any diff).
-    const content = prependPostEditImpactBlocks(
-      formatEditSummary({
-        path: relativePath,
-        hunksApplied: patchHunks.length,
-        changed,
-        matchMode,
-        ...(diffPreview ? { diffPreview } : {}),
-      }),
-      impact,
-    );
+    // V19/V28/V29: compact diagnostics + import cycles at line 1 (before any diff).
+    const formatted = formatPostEditImpactBlocks(impact, {
+      debounceKey: ctx.workspaceRoot,
+    });
+    const summaryText = formatEditSummary({
+      path: relativePath,
+      hunksApplied: patchHunks.length,
+      changed,
+      matchMode,
+      ...(diffPreview ? { diffPreview } : {}),
+    });
+    const content = formatted.block
+      ? `${formatted.block}\n\n${summaryText}`
+      : summaryText;
 
     return {
       ok: true,
       content,
       data: {
         ...summary,
-        ...(impact.diagnostics.length > 0
-          ? { tsDiagnostics: impact.diagnostics.map((d) => d.text) }
+        ...(formatted.surfacedDiagnostics.length > 0
+          ? {
+              tsDiagnostics: formatted.surfacedDiagnostics.map((d) => d.text),
+            }
           : {}),
-        ...(impact.importCycles.length > 0
-          ? { importCycles: impact.importCycles.map((c) => c.text) }
+        ...(formatted.surfacedImportCycles.length > 0
+          ? {
+              importCycles: formatted.surfacedImportCycles.map((c) => c.text),
+            }
+          : {}),
+        ...(formatted.crossFileDiagnosticsSurfaced > 0
+          ? {
+              crossFileDiagnosticsSurfaced:
+                formatted.crossFileDiagnosticsSurfaced,
+            }
+          : {}),
+        ...(formatted.importCycleDiagnosticsSurfaced > 0
+          ? {
+              importCycleDiagnosticsSurfaced:
+                formatted.importCycleDiagnosticsSurfaced,
+            }
+          : {}),
+        ...(formatted.crossFileDebounced
+          ? { crossFileDiagnosticsDebounced: true }
           : {}),
       },
       ...(result.fileDiff ? { fileDiffs: [result.fileDiff] } : {}),

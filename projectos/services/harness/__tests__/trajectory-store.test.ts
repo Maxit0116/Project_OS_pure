@@ -193,6 +193,27 @@ describe("TrajectoryStore save/load (V15-3)", () => {
     const jsonl = readFileSync(store.jsonlPath(), "utf8");
     expect(jsonl).toContain('"rollbackBackend":"git"');
   });
+
+  it("V29: round-trips rollbackDiagnosisUsed + diagnostic surface counts", () => {
+    const dir = tempDir("traj-store-v29-");
+    const store = new TrajectoryStore({ dir });
+    store.save(
+      baseRecord({
+        trajectoryId: "traj-v29-diagnostics",
+        rollbackDiagnosisUsed: true,
+        crossFileDiagnosticsSurfaced: 4,
+        importCycleDiagnosticsSurfaced: 2,
+      }),
+    );
+    const loaded = TrajectoryStore.loadAll(dir);
+    expect(loaded[0]?.rollbackDiagnosisUsed).toBe(true);
+    expect(loaded[0]?.crossFileDiagnosticsSurfaced).toBe(4);
+    expect(loaded[0]?.importCycleDiagnosticsSurfaced).toBe(2);
+    const jsonl = readFileSync(store.jsonlPath(), "utf8");
+    expect(jsonl).toContain('"rollbackDiagnosisUsed":true');
+    expect(jsonl).toContain('"crossFileDiagnosticsSurfaced":4');
+    expect(jsonl).toContain('"importCycleDiagnosticsSurfaced":2');
+  });
 });
 
 describe("TrajectoryStore.analyzeFailures (V15-3)", () => {

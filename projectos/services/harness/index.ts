@@ -376,6 +376,11 @@ export {
   formatTsDiagnosticLines,
   formatTsDiagnosticsBlock,
   formatImportCycleBlock,
+  formatCompactCrossFileDiagLines,
+  formatPostEditImpactBlocks,
+  truncateCrossFileDiagLine,
+  crossFileDiagnosticSignature,
+  clearCrossFileDiagnosticDebounce,
   appendTsDiagnosticsBlock,
   prependTsDiagnosticsBlock,
   prependPostEditImpactBlocks,
@@ -383,6 +388,8 @@ export {
   collectPostEditTsImpact,
   TS_DIAGNOSTICS_BLOCK_HEADER,
   IMPORT_CYCLE_BLOCK_HEADER,
+  MAX_CROSS_FILE_INLINE_LINES,
+  CROSS_FILE_LINE_MAX_CHARS,
 } from "./ts-language-service.js";
 export type {
   TsDiagEntry,
@@ -390,6 +397,8 @@ export type {
   TsLanguageServiceOptions,
   TsPostEditCrossFileImpact,
   TsPostEditCrossFileImpactOptions,
+  TsPostEditImpactFormatOptions,
+  TsPostEditImpactFormatResult,
   TsImportCycle,
 } from "./ts-language-service.js";
 export {
