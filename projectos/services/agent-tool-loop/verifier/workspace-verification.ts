@@ -553,6 +553,40 @@ export function ensureNodeTestTimeout(
   return out;
 }
 
+/** V20: discover root-level `*.test.{js,mjs,cjs}` / `test-*.{js,mjs,cjs}`. */
+function listRootJsTestFiles(workspaceRoot: string): string[] {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(workspaceRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out: string[] = [];
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const name = String(entry.name);
+    if (/\.test\.(?:[cm]?js)$/iu.test(name) || /^test-.*\.(?:[cm]?js)$/iu.test(name)) {
+      out.push(name);
+    }
+  }
+  return out.sort();
+}
+
+/**
+ * True when a changed JS runtime file looks like an HTTP/SSE server that
+ * needs behavioral verification beyond `node --check`.
+ */
+export function looksLikeHttpSseServerSource(source: string): boolean {
+  return (
+    /\btext\/event-stream\b/i.test(source) ||
+    /\bevent-stream\b/i.test(source) ||
+    /\bcreateServer\b/.test(source) ||
+    /\bhttp\.createServer\b/.test(source) ||
+    /\/api\/events\b/.test(source) ||
+    /pathname\s*===\s*["']\/events["']/.test(source)
+  );
+}
+
 export function autoDetectTestCommand(
   workspaceRoot: string,
   options: { testTimeoutMs?: number } = {},
@@ -582,6 +616,15 @@ export function autoDetectTestCommand(
     );
   }
 
+  // V20: `*.test.{js,mjs,cjs}` at workspace root.
+  const jsTests = listRootJsTestFiles(workspaceRoot);
+  if (jsTests.length > 0) {
+    return ensureNodeTestTimeout(
+      [process.execPath, "--test", ...jsTests],
+      testTimeoutMs,
+    );
+  }
+
   const pkgPath = join(workspaceRoot, "package.json");
   if (existsSync(pkgPath)) {
     try {
@@ -592,6 +635,21 @@ export function autoDetectTestCommand(
       if (testScript) {
         // Prefer direct node --test / vitest forms; avoid npm (network hooks).
         if (/\bnode\b/.test(testScript) && /--test\b/.test(testScript)) {
+          return ["bash", "-lc", testScript];
+        }
+        if (/\bvitest\b/.test(testScript)) {
+          const localVitest = join(
+            workspaceRoot,
+            "node_modules",
+            "vitest",
+            "vitest.mjs",
+          );
+          if (existsSync(localVitest)) {
+            return [process.execPath, localVitest, "run", "--reporter=verbose"];
+          }
+        }
+        // Last resort: run package.json test via bash (offline fixtures).
+        if (!/\bnpx\b/.test(testScript) && !/\bnpm\s+install\b/.test(testScript)) {
           return ["bash", "-lc", testScript];
         }
       }
@@ -863,8 +921,10 @@ export async function runWorkspaceVerification(
       }
     }
   } else if (wantTypecheck && !hasTsconfig) {
-    // V19: JS/ESM runtime repos (no tsconfig) still need syntax verification
+    // V19/V20: JS/ESM runtime repos (no tsconfig) still need syntax verification
     // via `node --check` on touched `.js`/`.mjs`/`.cjs` (+ in-process parse).
+    // Syntax-only success is NOT full behavioral verification — see
+    // `behavioralIncomplete` below when no workspace tests ran.
     const jsTargets = [
       ...new Set(
         (diffSummary.changedFiles.length > 0
@@ -899,6 +959,11 @@ export async function runWorkspaceVerification(
             severity: "error",
           });
           continue;
+        }
+        if (looksLikeHttpSseServerSource(source)) {
+          notes.push(
+            `http/sse server source detected: ${rel} — node --check alone is not behavioral verification`,
+          );
         }
         const syntaxError = checkSourceSyntax(rel, source);
         if (syntaxError) {
@@ -1061,6 +1126,25 @@ export async function runWorkspaceVerification(
     );
   }
 
+  const jsSyntaxOnly =
+    !hasTsconfig &&
+    !typecheckSkipped &&
+    testsSkipped &&
+    typecheckErrors.length === 0 &&
+    testFailures.length === 0 &&
+    runtimeSourcesChanged &&
+    notes.some((n) => /js syntax check|node --check/i.test(n));
+
+  // V20: `node --check` alone is not full behavioral verification for JS/ESM
+  // workspaces. Keep syntax pass green for repair gating, but flag incomplete
+  // so the loop injects a bounded runtime-probe nudge.
+  const behavioralIncomplete = jsSyntaxOnly;
+  if (behavioralIncomplete) {
+    notes.push(
+      "behavioral verification incomplete: node --check alone is not sufficient — run workspace tests or one consolidated HTTP+SSE+shutdown probe after the final edit",
+    );
+  }
+
   const passed = typecheckErrors.length === 0 && testFailures.length === 0;
 
   const report: VerificationReport = {
@@ -1071,6 +1155,7 @@ export async function runWorkspaceVerification(
     durationMs: Date.now() - started,
     ...(typecheckSkipped ? { typecheckSkipped: true } : {}),
     ...(testsSkipped ? { testsSkipped: true } : {}),
+    ...(behavioralIncomplete ? { behavioralIncomplete: true } : {}),
     ...(notes.length > 0 ? { notes } : {}),
   };
 

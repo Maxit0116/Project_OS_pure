@@ -1,7 +1,7 @@
 /**
- * Path C V19 — Dead-End Circuit Breaker.
+ * Path C V19 / V20 — Dead-End Circuit Breaker.
  *
- * Stops two live DeepSeek failure modes:
+ * Stops live DeepSeek failure modes:
  * 1. Identical / no-op `edit_file` death spirals (≥2 consecutive identical
  *    target+args or no-op/same-failure) — hard-blocks the duplicate call and
  *    returns a concise error with a file snippet + any active TS diagnostics.
@@ -9,6 +9,11 @@
  *    near-identical failures with no intervening file edits) — injects a
  *    trailing **user** pivot nudge (never mid-run `system`, so the KV-cache
  *    prefix stays byte-identical).
+ * 3. V20: Exit-0 repetitive probe / no-progress spins — ≥3 consecutive
+ *    no-edit `bash` calls with repeated normalized output OR soft-failure
+ *    signals (`ECONNREFUSED`, `ok: false`, …) regardless of exit code.
+ *    First trigger → trailing user pivot; second consecutive trigger
+ *    (≥ hard-block threshold) → hard-block the duplicate bash call.
  */
 
 import { createHash } from "node:crypto";
@@ -33,14 +38,31 @@ const BASH_TOOL_NAMES = new Set(["bash", "run_shell"]);
 
 const DEFAULT_IDENTICAL_EDIT_THRESHOLD = 2;
 const DEFAULT_REPETITIVE_BASH_THRESHOLD = 3;
+/** V20: hard-block duplicate no-edit probe after a prior pivot (≈5–6 probes). */
+const DEFAULT_NO_EDIT_BASH_HARD_BLOCK_THRESHOLD = 5;
 const SNIPPET_RADIUS = 4;
 const MAX_SNIPPET_CHARS = 1_200;
+
+/** Soft-failure signals that appear inside exit-0 probe stdout/stderr. */
+const SOFT_FAILURE_RE =
+  /\bECONNREFUSED\b|\bok:\s*false\b|\bFAIL\b|\bAssertionError\b|\bERR_[A-Z0-9_]+\b|\btimeout\b|\baborted\b/i;
+
+/** Ports / ephemeral listen addresses that thrash between probe runs. */
+const PORT_RE =
+  /\b(?:127\.0\.0\.1|0\.0\.0\.0|localhost|\[::1?\]):\d{2,5}\b/gi;
+const BARE_PORT_RE = /(?::)\d{4,5}\b/g;
+const PID_RE = /\b(?:pid|process)[=:\s]+\d+\b/gi;
 
 export interface DeadEndCircuitBreakerOptions {
   /** Consecutive identical edit signatures before hard-block (default 2). */
   identicalEditThreshold?: number;
-  /** Consecutive identical failing bash probes before pivot nudge (default 3). */
+  /** Consecutive identical failing / no-edit probes before pivot nudge (default 3). */
   repetitiveBashThreshold?: number;
+  /**
+   * V20: consecutive no-edit repetitive probes before hard-blocking bash
+   * (default 5). Must be > repetitiveBashThreshold.
+   */
+  noEditBashHardBlockThreshold?: number;
 }
 
 export type DeadEndEditBlockReason =
@@ -58,12 +80,24 @@ export interface DeadEndEditBlock {
   path?: string;
 }
 
+export type DeadEndBashPivotKind = "pivot" | "hard_block";
+
 export interface DeadEndBashPivot {
-  kind: "pivot";
+  kind: DeadEndBashPivotKind;
   fingerprint: string;
   streak: number;
   /** Trailing user-message text (KV-cache prefix untouched). */
   userMessage: string;
+  /** Present when kind === "hard_block" — tool result content. */
+  content?: string;
+}
+
+export interface DeadEndBashBlock {
+  blocked: true;
+  reason: "repetitive_no_edit_probe";
+  fingerprint: string;
+  streak: number;
+  content: string;
 }
 
 function stableStringify(value: unknown): string {
@@ -132,15 +166,52 @@ function looksLikeTestOrProbe(command: string): boolean {
   const c = command.toLowerCase();
   return (
     /\b(npm|pnpm|yarn)\s+(test|run\s+test)\b/.test(c) ||
-    /\bnode\b/.test(c) && /--test\b/.test(c) ||
+    (/\bnode\b/.test(c) && /--test\b/.test(c)) ||
     /\b(vitest|jest|pytest|mocha|tap)\b/.test(c) ||
     /\bcurl\b/.test(c) ||
     /\bwget\b/.test(c) ||
     /\bfetch\b/.test(c) ||
-    /\/(health|sse|drain|api)\b/.test(c) ||
+    /\b(keepalive|drain|sse|health)\b/.test(c) ||
+    /\/(health|sse|drain|api|events)\b/.test(c) ||
     /\btsc\b/.test(c) ||
-    /\bnode\s+--check\b/.test(c)
+    /\bnode\s+--check\b/.test(c) ||
+    // Ad-hoc debug / probe scripts (idempotency race exit-0 spin).
+    /\bnode\s+[^\n]*\.(mjs|cjs|js)\b/.test(c) ||
+    /\b(ok:\s*false|econnrefused)\b/.test(c)
   );
+}
+
+/**
+ * V20: normalize probe stdout/stderr so ports/PIDs/timestamps do not break
+ * exit-0 repetition fingerprints.
+ */
+export function normalizeProbeOutput(input: string): string {
+  return normalizeText(input)
+    .replace(PORT_RE, "<hostport>")
+    .replace(BARE_PORT_RE, ":<port>")
+    .replace(PID_RE, "pid=<pid>");
+}
+
+/** True when stdout/stderr carries soft-failure signals (even at exit 0). */
+export function hasSoftFailureSignal(content: string): boolean {
+  return SOFT_FAILURE_RE.test(content);
+}
+
+/**
+ * Fingerprint a bash probe by normalized command + output (exit-code agnostic
+ * for the V20 no-edit spin detector).
+ */
+export function fingerprintBashProbe(input: {
+  toolName: string;
+  arguments: Record<string, unknown>;
+  content: string;
+}): string {
+  return hashParts([
+    "probe",
+    normalizeText(input.toolName),
+    normalizeProbeOutput(stableStringify(input.arguments ?? {})),
+    normalizeProbeOutput(input.content),
+  ]);
 }
 
 function extractBashCommand(args: Record<string, unknown>): string {
@@ -217,27 +288,62 @@ function buildBlockContent(input: {
   return lines.join("\n\n");
 }
 
+function buildNoEditProbePivotMessage(streak: number): string {
+  return [
+    `Dead-end circuit breaker: ${streak} consecutive bash probes produced ` +
+      `repeated / soft-failing output with ZERO source edits.`,
+    "Stop re-running the same probe. Either inspect and edit the actual source " +
+      "(server listen / drain / SSE route / root cause), OR — if the official " +
+      "workspace tests already pass — run the final verification once and stop immediately.",
+  ].join(" ");
+}
+
+function buildNoEditProbeBlockContent(streak: number): string {
+  return [
+    `Dead-end circuit breaker: hard-blocked repetitive no-edit bash probe ` +
+      `(streak=${streak}).`,
+    buildNoEditProbePivotMessage(streak),
+  ].join("\n\n");
+}
+
 /**
- * Stateful V19 dead-end detector for coding agent loops.
+ * Stateful V19/V20 dead-end detector for coding agent loops.
  */
 export class DeadEndCircuitBreaker {
   private readonly identicalEditThreshold: number;
   private readonly repetitiveBashThreshold: number;
+  private readonly noEditBashHardBlockThreshold: number;
 
   private lastEditSignature: string | null = null;
   private lastEditOutcomeKey: string | null = null;
   private editStreak = 0;
 
+  /** V19: non-zero / isError failing bash streak. */
   private lastBashFingerprint: string | null = null;
   private bashFailStreak = 0;
   private editsSinceBashFailure = 0;
   private lastBashPivotFingerprint: string | null = null;
+
+  /**
+   * V20: consecutive no-edit bash probes (any exit code) with repeated /
+   * soft-failing output.
+   */
+  private lastNoEditProbeFingerprint: string | null = null;
+  private noEditProbeStreak = 0;
+  private softFailureStreak = 0;
+  private noEditProbePivotCount = 0;
+  private lastNoEditPivotFingerprint: string | null = null;
 
   constructor(options: DeadEndCircuitBreakerOptions = {}) {
     this.identicalEditThreshold =
       options.identicalEditThreshold ?? DEFAULT_IDENTICAL_EDIT_THRESHOLD;
     this.repetitiveBashThreshold =
       options.repetitiveBashThreshold ?? DEFAULT_REPETITIVE_BASH_THRESHOLD;
+    this.noEditBashHardBlockThreshold = Math.max(
+      this.repetitiveBashThreshold + 1,
+      options.noEditBashHardBlockThreshold ??
+        DEFAULT_NO_EDIT_BASH_HARD_BLOCK_THRESHOLD,
+    );
   }
 
   /**
@@ -299,6 +405,40 @@ export class DeadEndCircuitBreaker {
   }
 
   /**
+   * V20: Pre-execution gate for bash / run_shell. Hard-blocks when the
+   * no-edit repetitive probe streak already hit the pivot once and the next
+   * call would continue the same spin (≥ hard-block threshold).
+   */
+  maybeBlockBash(input: {
+    toolName: string;
+    arguments: Record<string, unknown>;
+  }): DeadEndBashBlock | null {
+    if (!isBashTool(input.toolName)) return null;
+    if (this.noEditProbePivotCount < 1) return null;
+    if (this.noEditProbeStreak + 1 < this.noEditBashHardBlockThreshold) {
+      return null;
+    }
+    // Only block when we have an active repetitive/soft-fail streak.
+    if (this.noEditProbeStreak < this.repetitiveBashThreshold) return null;
+
+    const fingerprint =
+      this.lastNoEditProbeFingerprint ??
+      fingerprintBashProbe({
+        toolName: input.toolName,
+        arguments: input.arguments,
+        content: "",
+      });
+    const nextStreak = this.noEditProbeStreak + 1;
+    return {
+      blocked: true,
+      reason: "repetitive_no_edit_probe",
+      fingerprint,
+      streak: nextStreak,
+      content: buildNoEditProbeBlockContent(nextStreak),
+    };
+  }
+
+  /**
    * Record an edit_file / write_file outcome (or a blocked duplicate).
    * Call after execution (or immediately after a hard-block).
    */
@@ -314,6 +454,12 @@ export class DeadEndCircuitBreaker {
     this.editsSinceBashFailure += 1;
     this.bashFailStreak = 0;
     this.lastBashFingerprint = null;
+    // V20: intervening source mutation resets the no-edit probe spin.
+    this.noEditProbeStreak = 0;
+    this.softFailureStreak = 0;
+    this.lastNoEditProbeFingerprint = null;
+    this.noEditProbePivotCount = 0;
+    this.lastNoEditPivotFingerprint = null;
 
     const signature = normalizeEditSignature(input.toolName, input.arguments);
     const outcomeKey = !input.ok
@@ -344,8 +490,15 @@ export class DeadEndCircuitBreaker {
   }
 
   /**
-   * Observe a bash / run_shell result. When ≥3 consecutive identical failing
-   * probes occur with no intervening edits, returns a trailing user pivot.
+   * Observe a bash / run_shell result.
+   *
+   * V19: ≥3 consecutive identical *failing* probes with no intervening edits
+   * → trailing user pivot.
+   *
+   * V20: ≥3 consecutive no-edit probes with repeated normalized output OR
+   * soft-failure signals (exit 0 included) → trailing user pivot; a second
+   * consecutive trigger at the hard-block threshold returns kind "hard_block"
+   * (callers should also use {@link maybeBlockBash} pre-exec).
    */
   observeBashResult(input: {
     toolName: string;
@@ -354,23 +507,47 @@ export class DeadEndCircuitBreaker {
     isError?: boolean;
     content: string;
     turn: number;
+    /** When true, this observation came from a hard-blocked bash call. */
+    blocked?: boolean;
   }): DeadEndBashPivot | null {
     if (!isBashTool(input.toolName)) return null;
     const command = extractBashCommand(input.arguments);
-    if (!looksLikeTestOrProbe(command)) {
-      // Non-probe bash still breaks the edit streak linkage for bash fails.
-      if (input.ok) {
+    const probeLike = looksLikeTestOrProbe(command);
+    const softFail = hasSoftFailureSignal(input.content);
+    const failed = input.isError === true || input.ok === false;
+
+    // V20 no-edit probe tracker — applies to probe-like commands OR any bash
+    // that emits soft-failure signals (covers ad-hoc debug scripts).
+    let noEditPivot: DeadEndBashPivot | null = null;
+    if (probeLike || softFail || input.blocked) {
+      noEditPivot = this.observeNoEditProbe({
+        toolName: input.toolName,
+        arguments: input.arguments,
+        content: input.content,
+        softFail,
+        blocked: input.blocked === true,
+      });
+    } else if (input.ok) {
+      // Non-probe success breaks soft-fail linkage without wiping V19 fail streak
+      // handling below.
+      this.noEditProbeStreak = 0;
+      this.softFailureStreak = 0;
+      this.lastNoEditProbeFingerprint = null;
+    }
+
+    // V19 path: explicit failing probes only.
+    if (!probeLike) {
+      if (input.ok && !softFail) {
         this.bashFailStreak = 0;
         this.lastBashFingerprint = null;
       }
-      return null;
+      return noEditPivot;
     }
 
-    const failed = input.isError === true || input.ok === false;
     if (!failed) {
       this.bashFailStreak = 0;
       this.lastBashFingerprint = null;
-      return null;
+      return noEditPivot;
     }
 
     const observation: ToolCallObservation = {
@@ -394,11 +571,15 @@ export class DeadEndCircuitBreaker {
       this.editsSinceBashFailure = 0;
     }
 
-    if (this.bashFailStreak < this.repetitiveBashThreshold) return null;
-    if (this.lastBashPivotFingerprint === fingerprint) return null;
+    if (this.bashFailStreak < this.repetitiveBashThreshold) {
+      return noEditPivot;
+    }
+    if (this.lastBashPivotFingerprint === fingerprint) {
+      return noEditPivot;
+    }
 
     this.lastBashPivotFingerprint = fingerprint;
-    return {
+    const v19Pivot: DeadEndBashPivot = {
       kind: "pivot",
       fingerprint,
       streak: this.bashFailStreak,
@@ -406,6 +587,100 @@ export class DeadEndCircuitBreaker {
         `Dead-end circuit breaker: ${this.bashFailStreak} consecutive identical failing bash probes with no file edits.`,
         "Stop re-running the same failing command. Rethink the hypothesis, inspect the failing output, or roll back to the last clean git state (`git checkout -- .` / `git status`) and try a different fix before probing again.",
       ].join(" "),
+    };
+    // Explicit non-zero failures keep the V19 pivot copy; V20 messaging is for
+    // exit-0 / soft-fail no-edit spins (when noEditPivot fired without failed).
+    if (v19Pivot) return v19Pivot;
+    return noEditPivot;
+  }
+
+  private observeNoEditProbe(input: {
+    toolName: string;
+    arguments: Record<string, unknown>;
+    content: string;
+    softFail: boolean;
+    blocked: boolean;
+  }): DeadEndBashPivot | null {
+    const fingerprint = fingerprintBashProbe({
+      toolName: input.toolName,
+      arguments: input.arguments,
+      content: input.content,
+    });
+
+    const sameFingerprint =
+      this.lastNoEditProbeFingerprint !== null &&
+      this.lastNoEditProbeFingerprint === fingerprint;
+
+    // Consecutive no-edit probe counter:
+    // - identical/near-identical output continues the repetition streak
+    // - soft-failure signals continue a soft-fail streak (even if output differs)
+    // - otherwise reset
+    if (sameFingerprint) {
+      this.noEditProbeStreak += 1;
+    } else if (input.softFail || input.blocked) {
+      // Soft-fail chain: count consecutive soft failures across probes.
+      this.noEditProbeStreak =
+        this.softFailureStreak > 0 || this.noEditProbeStreak > 0
+          ? this.noEditProbeStreak + 1
+          : 1;
+    } else {
+      this.noEditProbeStreak = 1;
+    }
+
+    if (input.softFail || input.blocked) {
+      this.softFailureStreak += 1;
+    } else if (!sameFingerprint) {
+      this.softFailureStreak = 0;
+    } else {
+      // Identical output without soft-fail keywords still counts as spin.
+      this.softFailureStreak = 0;
+    }
+
+    this.lastNoEditProbeFingerprint = fingerprint;
+
+    const triggerStreak = Math.max(
+      sameFingerprint || input.blocked ? this.noEditProbeStreak : 0,
+      this.softFailureStreak,
+    );
+    const shouldTrigger =
+      input.blocked || triggerStreak >= this.repetitiveBashThreshold;
+    if (!shouldTrigger) return null;
+
+    const streak = Math.max(this.noEditProbeStreak, this.softFailureStreak, 1);
+
+    // Hard-block after a prior pivot once the hard threshold is reached.
+    if (
+      input.blocked ||
+      (this.noEditProbePivotCount >= 1 &&
+        streak >= this.noEditBashHardBlockThreshold)
+    ) {
+      this.noEditProbePivotCount += 1;
+      return {
+        kind: "hard_block",
+        fingerprint,
+        streak,
+        userMessage: buildNoEditProbePivotMessage(streak),
+        content: buildNoEditProbeBlockContent(streak),
+      };
+    }
+
+    // Already pivoted once for this no-edit spin — wait for hard-block gate.
+    if (this.noEditProbePivotCount >= 1) {
+      return null;
+    }
+
+    // Deduplicate pivot for the same fingerprint.
+    if (this.lastNoEditPivotFingerprint === fingerprint) {
+      return null;
+    }
+
+    this.lastNoEditPivotFingerprint = fingerprint;
+    this.noEditProbePivotCount += 1;
+    return {
+      kind: "pivot",
+      fingerprint,
+      streak,
+      userMessage: buildNoEditProbePivotMessage(streak),
     };
   }
 
@@ -416,6 +691,14 @@ export class DeadEndCircuitBreaker {
 
   getBashFailStreak(): number {
     return this.bashFailStreak;
+  }
+
+  getNoEditProbeStreak(): number {
+    return this.noEditProbeStreak;
+  }
+
+  getNoEditProbePivotCount(): number {
+    return this.noEditProbePivotCount;
   }
 }
 

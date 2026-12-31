@@ -51,6 +51,13 @@ export interface VerificationReport {
   typecheckSkipped?: boolean;
   /** True when tests were skipped (not configured / unavailable). */
   testsSkipped?: boolean;
+  /**
+   * V20: True when only syntax-level checks ran (e.g. `node --check`) in a
+   * JS/ESM workspace without executable tests — not full behavioral
+   * verification. Completion gating must still require a runtime probe or
+   * workspace tests after the final edit.
+   */
+  behavioralIncomplete?: boolean;
   /** Optional human-readable notes (timeouts, skipped steps). */
   notes?: string[];
 }

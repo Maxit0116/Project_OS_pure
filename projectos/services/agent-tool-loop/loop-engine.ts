@@ -130,9 +130,19 @@ import {
 } from "./effective-token-budget.js";
 
 const POST_FINAL_EDIT_VERIFY_NUDGE =
-  "V19: you edited runtime source after the last full verification pass. " +
-  "Before finishing, re-run end-to-end checks covering every endpoint " +
-  "(e.g. HTTP + SSE + shutdown) — do not stop after a partial probe.";
+  "V20: you edited runtime source after the last full verification pass. " +
+  "Before finishing, run ONE consolidated end-to-end check covering every " +
+  "endpoint (HTTP + SSE stream delivery/closure with AbortController/" +
+  "timeout so res.text() never hangs + graceful SIGTERM drain) — do not " +
+  "stop after a partial probe or spin on ad-hoc retries.";
+
+const BEHAVIORAL_RUNTIME_VERIFY_NUDGE =
+  "V20 behavioral verification: DiffVerifier only ran syntax checks " +
+  "(node --check) — that is not enough after editing an HTTP/SSE server. " +
+  "Run ONE consolidated runtime probe after your final edit: hit HTTP " +
+  "routes, read/close the SSE stream with AbortController/timeout, and " +
+  "verify graceful SIGTERM drain. If official workspace tests already " +
+  "pass, run them once and stop immediately.";
 
 function resolveDeadEndCircuitBreaker(
   options: Pick<AgentToolLoopOptions, "deadEndCircuitBreaker" | "includeBuiltins">,
@@ -152,7 +162,27 @@ function resolveDeadEndCircuitBreaker(
     ...(raw.repetitiveBashThreshold !== undefined
       ? { repetitiveBashThreshold: raw.repetitiveBashThreshold }
       : {}),
+    ...(raw.noEditBashHardBlockThreshold !== undefined
+      ? { noEditBashHardBlockThreshold: raw.noEditBashHardBlockThreshold }
+      : {}),
   });
+}
+
+/** V20: bash that exercises HTTP/SSE/shutdown after a source edit. */
+function looksLikeBehavioralRuntimeProbe(command: string): boolean {
+  const c = command.toLowerCase();
+  if (/\bnode\s+--check\b/.test(c)) return false;
+  return (
+    /\b(curl|wget)\b/.test(c) ||
+    /\bfetch\s*\(/.test(c) ||
+    /\babortcontroller\b/.test(c) ||
+    /\b(text\/event-stream|event-stream|\/api\/events|\/events)\b/.test(c) ||
+    /\b(sigterm|graceful|drain|keepalive)\b/.test(c) ||
+    /\b(http:\/\/|127\.0\.0\.1|localhost)\b/.test(c) ||
+    (/\bnode\b/.test(c) &&
+      /\.(mjs|cjs|js)\b/.test(c) &&
+      /\b(health|sse|drain|events|shutdown|sigterm)\b/.test(c))
+  );
 }
 
 const DEFAULT_MAX_TURNS = 24;
@@ -333,9 +363,15 @@ export class AgentToolLoopEngine {
     const workspaceBaseline = snapshotWorkspaceFiles(options.workspaceRoot);
     /** True once a deterministic postEditVerifier check has been recorded. */
     let postEditVerifierRan = false;
-    /** V19: track source edits vs last full verification pass. */
+    /** V19/V20: track source edits vs last full verification pass. */
     let lastSourceEditTurn = 0;
     let lastVerificationPassTurn = 0;
+    /** V20: last turn the agent ran an HTTP/SSE/shutdown behavioral probe. */
+    let lastBehavioralProbeTurn = 0;
+    /** V20: last DiffVerifier report flagged syntax-only (no behavioral tests). */
+    let lastVerifierBehavioralIncomplete = false;
+    /** V20: edited an HTTP/SSE server source since last behavioral probe. */
+    let pendingHttpSseBehavioralCheck = false;
     let pendingFinalEditVerifyHint: string | null = null;
     let finalEditVerifyNudgeUsed = false;
     /** V19: identical/no-op edit hard-block + repetitive bash pivot. */
@@ -1119,15 +1155,34 @@ export class AgentToolLoopEngine {
                 durability.completedSideEffectIds.add(sideId);
               }
 
-              // V19: track source edits vs verification for post-final-edit gate.
+              // V19/V20: track source edits vs verification for post-final-edit gate.
               if (
                 result.ok &&
                 ((result.fileDiffs && result.fileDiffs.length > 0) ||
                   isWorkspaceEditToolName(result.toolName))
               ) {
                 lastSourceEditTurn = turn;
+                if (
+                  result.fileDiffs?.some((d) =>
+                    /\.(?:[cm]?js)$/iu.test(d.path),
+                  )
+                ) {
+                  // Heuristic: any JS server edit may need HTTP/SSE behavioral check.
+                  pendingHttpSseBehavioralCheck = true;
+                }
+                const editedContents = String(result.content ?? "");
+                if (
+                  /text\/event-stream|createServer|\/api\/events|event-stream/i.test(
+                    editedContents,
+                  )
+                ) {
+                  pendingHttpSseBehavioralCheck = true;
+                }
               }
               if (result.verification?.ok === true) {
+                // Official workspace tests / diagnostics that passed count as
+                // a verification pass (DiffVerifier may still flag
+                // behavioralIncomplete separately for syntax-only JS gates).
                 lastVerificationPassTurn = turn;
               }
 
@@ -1151,28 +1206,60 @@ export class AgentToolLoopEngine {
                   }
                 }
                 if (toolLower === "bash" || toolLower === "run_shell") {
-                  const pivot = deadEndBreaker.observeBashResult({
-                    toolName: result.toolName,
-                    arguments: call.arguments ?? {},
-                    ok: result.ok,
-                    ...(result.isError ? { isError: true } : {}),
-                    content: result.content,
-                    turn,
-                  });
-                  if (pivot) {
-                    pendingDeadEndHint = pivot.userMessage;
-                    trajectory.emit({
-                      kind: "stuck_loop",
-                      intervention: {
-                        kind: "reflect",
-                        reason: "repeated_failure",
-                        fingerprint: pivot.fingerprint,
-                        consecutiveCount: pivot.streak,
-                        systemMessage: pivot.userMessage,
-                      },
+                  const command =
+                    typeof call.arguments?.command === "string"
+                      ? call.arguments.command
+                      : "";
+                  if (
+                    result.ok &&
+                    !result.isError &&
+                    looksLikeBehavioralRuntimeProbe(command)
+                  ) {
+                    lastBehavioralProbeTurn = turn;
+                    pendingHttpSseBehavioralCheck = false;
+                    // A real runtime probe after the final edit counts as
+                    // behavioral verification for the completion gate.
+                    if (lastSourceEditTurn > 0) {
+                      lastVerificationPassTurn = Math.max(
+                        lastVerificationPassTurn,
+                        turn,
+                      );
+                      lastVerifierBehavioralIncomplete = false;
+                    }
+                  }
+                  // Hard-blocked bash already observed inside executeOne.
+                  if (result.data?.deadEndBlocked !== true) {
+                    const pivot = deadEndBreaker.observeBashResult({
+                      toolName: result.toolName,
+                      arguments: call.arguments ?? {},
+                      ok: result.ok,
+                      ...(result.isError ? { isError: true } : {}),
+                      content: result.content,
                       turn,
-                      timestamp: nowIso(),
                     });
+                    if (pivot) {
+                      // Pivot / hard-block both surface as trailing user nudges;
+                      // hard-block also fails the tool call itself (see executeOne).
+                      pendingDeadEndHint = pivot.userMessage;
+                      trajectory.emit({
+                        kind: "stuck_loop",
+                        intervention: {
+                          kind: "reflect",
+                          reason: "repeated_failure",
+                          fingerprint: pivot.fingerprint,
+                          consecutiveCount: pivot.streak,
+                          systemMessage: pivot.userMessage,
+                        },
+                        turn,
+                        timestamp: nowIso(),
+                      });
+                    }
+                  } else if (
+                    typeof result.content === "string" &&
+                    /hard-blocked|ZERO source edits/i.test(result.content)
+                  ) {
+                    // Surface the hard-block as a trailing user pivot once.
+                    pendingDeadEndHint = result.content;
                   }
                 }
               }
@@ -1599,7 +1686,12 @@ export class AgentToolLoopEngine {
             }
 
             if (!repairPrompt) {
-              lastVerificationPassTurn = turn;
+              const behavioralIncomplete =
+                report.behavioralIncomplete === true;
+              lastVerifierBehavioralIncomplete = behavioralIncomplete;
+              if (!behavioralIncomplete) {
+                lastVerificationPassTurn = turn;
+              }
               trajectory.emit({
                 kind: "post_edit_verifier",
                 phase: "approved",
@@ -1610,6 +1702,21 @@ export class AgentToolLoopEngine {
                 passed: true,
                 summary: formatVerificationReportSummary(report),
               });
+              // V20: syntax-only DiffVerifier pass is not full behavioral
+              // verification — fall through to the bounded nudge below.
+              if (
+                behavioralIncomplete &&
+                !finalEditVerifyNudgeUsed &&
+                turn < maxTurns
+              ) {
+                finalEditVerifyNudgeUsed = true;
+                pendingFinalEditVerifyHint = BEHAVIORAL_RUNTIME_VERIFY_NUDGE;
+                armFinishRepairGrace(
+                  finishRepairGrace,
+                  "post_edit_verifier_repair",
+                );
+                continue;
+              }
             }
             // Repair budget exhausted or no turns left: fall through and stop.
           } else if (
@@ -1636,17 +1743,23 @@ export class AgentToolLoopEngine {
             // Continue the loop so the model can verify before finishing.
             continue;
           } else if (
-            // V19: with DiffVerifier armed, model stopped right after editing
+            // V19/V20: with DiffVerifier armed, model stopped right after editing
             // runtime source without a full verification pass since that edit —
-            // nudge once (trailing user). Gated on postEditVerifier so soft
-            // coding-discipline pre-finish nudges stay authoritative otherwise.
+            // nudge once (trailing user). Also covers HTTP/SSE server edits
+            // that only got node --check (behavioralIncomplete).
             postEditVerifier.enabled &&
             !finalEditVerifyNudgeUsed &&
-            lastSourceEditTurn > lastVerificationPassTurn &&
-            turn < maxTurns
+            turn < maxTurns &&
+            (lastSourceEditTurn > lastVerificationPassTurn ||
+              lastVerifierBehavioralIncomplete ||
+              (pendingHttpSseBehavioralCheck &&
+                lastBehavioralProbeTurn < lastSourceEditTurn))
           ) {
             finalEditVerifyNudgeUsed = true;
-            pendingFinalEditVerifyHint = POST_FINAL_EDIT_VERIFY_NUDGE;
+            pendingFinalEditVerifyHint =
+              lastVerifierBehavioralIncomplete || pendingHttpSseBehavioralCheck
+                ? BEHAVIORAL_RUNTIME_VERIFY_NUDGE
+                : POST_FINAL_EDIT_VERIFY_NUDGE;
             armFinishRepairGrace(
               finishRepairGrace,
               "post_edit_verifier_repair",
@@ -2007,32 +2120,59 @@ export class AgentToolLoopEngine {
       if (ctx.signal?.aborted) {
         throw new Error("Tool call aborted");
       }
-      // V19: hard-block identical/no-op edit_file before re-execution.
+      // V19/V20: hard-block identical/no-op edit_file or repetitive no-edit bash.
       if (deadEndBreaker) {
-        const blocked = deadEndBreaker.maybeBlockEdit({
+        const blockedEdit = deadEndBreaker.maybeBlockEdit({
           toolName: call.name,
           arguments: call.arguments ?? {},
           workspaceRoot: ctx.workspaceRoot,
         });
-        if (blocked) {
+        if (blockedEdit) {
           deadEndBreaker.observeEditResult({
             toolName: call.name,
             arguments: call.arguments ?? {},
             ok: false,
-            content: blocked.content,
+            content: blockedEdit.content,
           });
           output = {
             ok: false,
             isError: true,
-            content: blocked.content,
+            content: blockedEdit.content,
             data: {
               deadEndBlocked: true,
-              reason: blocked.reason,
-              fingerprint: blocked.fingerprint,
-              streak: blocked.streak,
-              ...(blocked.path ? { path: blocked.path } : {}),
+              reason: blockedEdit.reason,
+              fingerprint: blockedEdit.fingerprint,
+              streak: blockedEdit.streak,
+              ...(blockedEdit.path ? { path: blockedEdit.path } : {}),
             },
           };
+        } else {
+          const blockedBash = deadEndBreaker.maybeBlockBash({
+            toolName: call.name,
+            arguments: call.arguments ?? {},
+          });
+          if (blockedBash) {
+            deadEndBreaker.observeBashResult({
+              toolName: call.name,
+              arguments: call.arguments ?? {},
+              ok: false,
+              isError: true,
+              content: blockedBash.content,
+              turn,
+              blocked: true,
+            });
+            output = {
+              ok: false,
+              isError: true,
+              content: blockedBash.content,
+              data: {
+                deadEndBlocked: true,
+                reason: blockedBash.reason,
+                fingerprint: blockedBash.fingerprint,
+                streak: blockedBash.streak,
+              },
+            };
+          }
         }
       }
       if (!output) {
