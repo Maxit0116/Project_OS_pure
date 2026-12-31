@@ -342,3 +342,28 @@ export type {
   ExploreSubagentResult,
   ExploreSubagentUsage,
 } from "./explore-subagent.js";
+export {
+  DEFAULT_ESCALATE_ON_BEST_OF_N_ATTEMPT,
+  DEFAULT_FAST_MODEL,
+  DEFAULT_MAX_REASONING_TURNS_PER_TASK,
+  DEFAULT_MODEL_TIER_CONFIG,
+  DEFAULT_REASONING_MODEL,
+  ModelTierRouter,
+  createModelTierRouter,
+  createTieredModelProvider,
+  isReasoningModelId,
+  isUnsupportedModelError,
+  normalizeMessagesForModelTier,
+  resolveModelTierConfig,
+} from "./model-tier-router.js";
+export type {
+  ModelTier,
+  ModelTierConfig,
+  ModelTierDecision,
+  ModelTierEscalationReason,
+  ModelTierRouteContext,
+  ModelTierUsageStats,
+  OpenAiCompatibleChatMessage,
+  TieredModelProvider,
+  TieredModelProviderOptions,
+} from "./model-tier-router.js";
