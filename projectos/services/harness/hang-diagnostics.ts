@@ -541,8 +541,33 @@ function injectTimeoutIntoTokens(
 }
 
 /**
+ * V12-2: surgically splice `--test-timeout=<ms>` into the original shell
+ * string immediately after the first standalone `--test` token.
+ *
+ * Critical: never tokenize + `.join(" ")` — that flattens multiline bash
+ * heredocs (`cat <<'EOF'\n…\nEOF`) into a single line and breaks bash.
+ */
+function injectTimeoutPreservingWhitespace(
+  command: string,
+  timeoutMs: number,
+): string {
+  const flag = `--test-timeout=${Math.max(1, Math.floor(timeoutMs))}`;
+  // Standalone `--test` token (not `--test-timeout` / `--testTimeout`).
+  const re = /(^|[\s])(--test)(?=[\s]|$)/g;
+  const match = re.exec(command);
+  if (!match || match.index < 0) {
+    return command;
+  }
+  const insertAt = match.index + match[0].length;
+  return `${command.slice(0, insertAt)} ${flag}${command.slice(insertAt)}`;
+}
+
+/**
  * Inject `--test-timeout=<ms>` into `node --test` invocations when absent.
  * Leaves other commands unchanged. Accepts a shell string or argv array.
+ *
+ * String path preserves newlines / heredoc bodies byte-for-byte aside from
+ * the inserted timeout flag (Path C V12-2).
  */
 export function withNodeTestTimeout(command: string, timeoutMs: number): string;
 export function withNodeTestTimeout(
@@ -560,5 +585,5 @@ export function withNodeTestTimeout(
   if (!isNodeTestInvocation(tokens) || commandHasTestTimeout(tokens)) {
     return command;
   }
-  return injectTimeoutIntoTokens(tokens, timeoutMs).join(" ");
+  return injectTimeoutPreservingWhitespace(command, timeoutMs);
 }
