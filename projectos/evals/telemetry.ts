@@ -102,6 +102,21 @@ export function telemetryFromToolLoopResult(
     verifierMetrics.checksRun > 0 ||
     verifierMetrics.repaired > 0 ||
     verifierMetrics.tscSkippedCount > 0;
+  const exploreCalls = result.subagentUsage?.exploreCalls ?? 0;
+  const subagentTokens = result.subagentUsage
+    ? (result.subagentUsage.inputTokens ?? 0) +
+      (result.subagentUsage.outputTokens ?? 0)
+    : 0;
+  const zeroDiffNudgesTriggered = result.zeroDiffNudgesTriggered ?? 0;
+  const hasExplore =
+    exploreCalls > 0 ||
+    subagentTokens > 0 ||
+    result.subagentUsage !== undefined;
+  const hasZeroDiff =
+    result.zeroDiffNudgesTriggered !== undefined ||
+    (events ?? result.events ?? []).some(
+      (e) => e.kind === "zero_diff_finish_gate",
+    );
   return {
     inputTokens,
     outputTokens: result.usage.outputTokens,
@@ -113,6 +128,13 @@ export function telemetryFromToolLoopResult(
         }
       : {}),
     ...(hasVerifier ? { verifierMetrics } : {}),
+    ...(hasExplore
+      ? {
+          exploreCalls,
+          subagentTokens,
+        }
+      : {}),
+    ...(hasZeroDiff ? { zeroDiffNudgesTriggered } : {}),
   };
 }
 
@@ -126,6 +148,10 @@ export function mergeRunTelemetry(
   const totalCostUsd = (a.totalCostUsd ?? 0) + (b.totalCostUsd ?? 0);
   const promptCacheHitTokens =
     (a.promptCacheHitTokens ?? 0) + (b.promptCacheHitTokens ?? 0);
+  const exploreCalls = (a.exploreCalls ?? 0) + (b.exploreCalls ?? 0);
+  const subagentTokens = (a.subagentTokens ?? 0) + (b.subagentTokens ?? 0);
+  const zeroDiffNudgesTriggered =
+    (a.zeroDiffNudgesTriggered ?? 0) + (b.zeroDiffNudgesTriggered ?? 0);
   const verifierMetrics =
     a.verifierMetrics || b.verifierMetrics
       ? mergeVerifierMetrics(
@@ -147,5 +173,15 @@ export function mergeRunTelemetry(
         }
       : {}),
     ...(verifierMetrics ? { verifierMetrics } : {}),
+    ...(a.exploreCalls !== undefined ||
+    b.exploreCalls !== undefined ||
+    a.subagentTokens !== undefined ||
+    b.subagentTokens !== undefined
+      ? { exploreCalls, subagentTokens }
+      : {}),
+    ...(a.zeroDiffNudgesTriggered !== undefined ||
+    b.zeroDiffNudgesTriggered !== undefined
+      ? { zeroDiffNudgesTriggered }
+      : {}),
   };
 }

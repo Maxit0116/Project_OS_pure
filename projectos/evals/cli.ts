@@ -102,6 +102,15 @@ function parseArgs(argv: string[]): {
   abCandidatePath: string | null;
   abOutMd: string | null;
   abOutJson: string | null;
+  /** Path C V14-1: force-enable explore_codebase on deepseek (default on). */
+  explore: boolean | null;
+  /** Path C V14-1: force-disable zero-diff finish gate on deepseek. */
+  noZeroDiffGate: boolean;
+  /**
+   * Path C V14-2: wrap deepseek with createTieredModelProvider.
+   * Default false; also enabled by DEEPSEEK_TIERED_MODELS=1.
+   */
+  tieredModels: boolean;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -124,6 +133,9 @@ function parseArgs(argv: string[]): {
   let abCandidatePath: string | null = null;
   let abOutMd: string | null = null;
   let abOutJson: string | null = null;
+  let explore: boolean | null = null;
+  let noZeroDiffGate = false;
+  let tieredModels = false;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -267,6 +279,14 @@ function parseArgs(argv: string[]): {
       } else {
         reportJson = true;
       }
+    } else if (arg === "--explore") {
+      explore = true;
+    } else if (arg === "--no-explore") {
+      explore = false;
+    } else if (arg === "--no-zero-diff-gate") {
+      noZeroDiffGate = true;
+    } else if (arg === "--tiered-models") {
+      tieredModels = true;
     } else if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
@@ -312,6 +332,9 @@ function parseArgs(argv: string[]): {
     abCandidatePath,
     abOutMd,
     abOutJson,
+    explore,
+    noZeroDiffGate,
+    tieredModels,
   };
 }
 
@@ -334,7 +357,7 @@ Options:
   --out DIR              Output directory (default: ./eval-output)
   --task ID              Run a single coding task (repeatable)
   --suite NAME           core|endurance|realworld|self-repo|large-repo|
-                         real-repo-replay|stress|all
+                         real-repo-replay|runtime-fullstack|stress|all
                          (default: core — keeps CI fast)
   --runner NAME          mock|tool-loop|claude-code|codex|acp|grok-build|
                          deepseek|deepseek-baseline
@@ -359,6 +382,18 @@ Options:
                          only on DiffVerifier failure does Attempt 2+ spawn
                          in a fresh clean-slate worktree with a priorFailureBrief.
                          Ignored for --runner deepseek-baseline (always 1).
+  --explore              V14-1: force-enable explore_codebase on --runner
+                         deepseek (already default-on for Path C).
+  --no-explore           V14-1: disable explore_codebase on --runner deepseek.
+                         Ignored for deepseek-baseline (always off).
+  --no-zero-diff-gate    V14-1: disable the zero-diff finish gate on --runner
+                         deepseek (default-on for Path C). Ignored for
+                         deepseek-baseline (always off).
+  --tiered-models        V14-2: wrap --runner deepseek with ModelTierRouter
+                         (fast: DEEPSEEK_MODEL||deepseek-chat, reasoning:
+                         DEEPSEEK_REASONER_MODEL||deepseek-reasoner). Also
+                         enabled by DEEPSEEK_TIERED_MODELS=1. Default off.
+                         Ignored for deepseek-baseline (always off).
   --ab-compare           V13-2 honest A/B scorecard. Without JSON paths, runs
                          deepseek-baseline then deepseek on --suite and diffs.
   --ab-baseline PATH     Baseline eval-report.json for offline A/B compare.
@@ -392,6 +427,7 @@ Examples:
   npx tsx evals/cli.ts --suite self-repo --runner mock
   npx tsx evals/cli.ts --suite large-repo --runner mock
   npx tsx evals/cli.ts --suite real-repo-replay --runner mock
+  npx tsx evals/cli.ts --suite runtime-fullstack --runner mock
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
@@ -458,6 +494,17 @@ function printScorecard(report: EvalReport): void {
       console.log(
         `Verifier: checks=${vm.checksRun} failures=${vm.failuresCaught}` +
           ` repairsOk=${vm.repairsSucceeded} tscSkipped=${vm.tscSkippedCount}`,
+      );
+    }
+    if (
+      t.exploreCalls !== undefined ||
+      t.subagentTokens !== undefined ||
+      t.zeroDiffNudgesTriggered !== undefined
+    ) {
+      console.log(
+        `Path C V14-1: exploreCalls=${t.exploreCalls ?? 0}` +
+          ` subagentTokens=${t.subagentTokens ?? 0}` +
+          ` zeroDiffNudges=${t.zeroDiffNudgesTriggered ?? 0}`,
       );
     }
   }
@@ -534,6 +581,13 @@ function resolveCodingTasks(args: {
   return filterCodingTasksBySuite(args.suite, EVAL_TASKS);
 }
 
+function envEnablesTieredModels(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.DEEPSEEK_TIERED_MODELS?.trim();
+  return raw === "1" || raw?.toLowerCase() === "true";
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.envFile) {
@@ -544,6 +598,10 @@ async function main(): Promise<void> {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`Failed to load --env-file ${args.envFile}: ${message}`);
     }
+  }
+  // Honor DEEPSEEK_TIERED_MODELS after --env-file may have set it.
+  if (!args.tieredModels && envEnablesTieredModels()) {
+    args.tieredModels = true;
   }
 
   mkdirSync(args.outDir, { recursive: true });
@@ -614,6 +672,16 @@ async function main(): Promise<void> {
         ...(args.maxRunTokens ? { maxRunTokens: args.maxRunTokens } : {}),
         ...(alias !== "deepseek-baseline" && args.bestOfN > 1
           ? { bestOfN: args.bestOfN }
+          : {}),
+        // V14-1 / V14-2 Path C toggles — never applied to deepseek-baseline.
+        ...(alias !== "deepseek-baseline" && args.explore !== null
+          ? { enableExploreSubagent: args.explore }
+          : {}),
+        ...(alias !== "deepseek-baseline" && args.noZeroDiffGate
+          ? { zeroDiffFinishGate: false }
+          : {}),
+        ...(alias !== "deepseek-baseline" && args.tieredModels
+          ? { tieredModels: true }
           : {}),
       };
       const runner = createEvalRunnerByAlias(alias, {

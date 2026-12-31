@@ -10,6 +10,7 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - **6 self-repo** Path C multi-file TypeScript tasks (V9-4) via `--suite self-repo`.
 - **6 large-repo** Path C blind-discovery tasks on a ~40-file TypeScript monorepo (V10-1) via `--suite large-repo`.
 - **6 real-repo-replay** Path C full-repo commit-replay tasks (V13-1) via `--suite real-repo-replay` — isolated snapshot of the live `projectos/` tree (hundreds of real TS sources; behavioral vitest + focused `tsc --noEmit`).
+- **3 runtime-fullstack** Path C live HTTP/API Node server tasks (V14-3) via `--suite runtime-fullstack` — graded by booting `server.mjs` + `runRuntimeVerification` (ephemeral PORT, process-group cleanup).
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
 - Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `acp` (Path C ACP), `grok-build` (V13-4 Grok Build Cloud Agents), `deepseek` (live OpenAI-compatible / DeepSeek), `deepseek-baseline` (V13-2 raw DeepSeek harness with Path C upgrades off).
@@ -52,10 +53,14 @@ npx tsx evals/cli.ts --suite large-repo --runner tool-loop
 npm run eval:real-repo-replay
 npx tsx evals/cli.ts --suite real-repo-replay --runner tool-loop
 
+# V14-3 live HTTP/API runtime full-stack verifier suite
+npm run eval:runtime-fullstack
+npx tsx evals/cli.ts --suite runtime-fullstack --runner mock
+
 # AG-13 stress harness (checkpoint / watchdog / worktree)
 npm run eval:stress
 
-# Everything (core + endurance + realworld + self-repo + large-repo + real-repo-replay + stress)
+# Everything (core + endurance + realworld + self-repo + large-repo + real-repo-replay + runtime-fullstack + stress)
 npm run eval:all
 
 # Path B (requires `claude` / `codex` on PATH)

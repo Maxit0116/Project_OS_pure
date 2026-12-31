@@ -138,6 +138,9 @@ describe("deepseek-baseline Path C config", () => {
     expect(config.bashAutoTestTimeout).toBe(false);
     expect(config.bashHangDiagnostics).toBe(false);
     expect(config.exploreSubagentDelegation).toBe(false);
+    expect(config.enableExploreSubagent).toBe(false);
+    expect(config.zeroDiffFinishGate).toBe(false);
+    expect(config.tieredModels).toBe(false);
     expect(config.tools).toEqual([
       "read_file",
       "edit_file",
@@ -153,6 +156,9 @@ describe("deepseek-baseline Path C config", () => {
       contextCompactor: false,
       codingDiscipline: false,
       delegation: false,
+      enableExploreSubagent: false,
+      zeroDiffFinishGate: false,
+      tieredModels: false,
       exactMatchEditFile: true,
       bashHangDiagnostics: false,
       bashAutoTestTimeout: false,
@@ -165,12 +171,36 @@ describe("deepseek-baseline Path C config", () => {
       postEditVerifier: true,
       contextCompactor: true,
       codingDiscipline: true,
+      enableExploreSubagent: true,
+      zeroDiffFinishGate: true,
+      tieredModels: false,
       exactMatchEditFile: false,
       bashHangDiagnostics: true,
       bashAutoTestTimeout: true,
     });
     expect(resolveDeepSeekPathCOptions({ bestOfN: 3 }).bestOfN).toBe(3);
     expect(resolveDeepSeekPathCOptions({ rawBaseline: true }).bestOfN).toBe(1);
+    expect(
+      resolveDeepSeekPathCOptions({ enableExploreSubagent: false })
+        .enableExploreSubagent,
+    ).toBe(false);
+    expect(
+      resolveDeepSeekPathCOptions({ zeroDiffFinishGate: false })
+        .zeroDiffFinishGate,
+    ).toBe(false);
+    expect(resolveDeepSeekPathCOptions({ tieredModels: true }).tieredModels).toBe(
+      true,
+    );
+    expect(
+      resolveDeepSeekPathCOptions({ rawBaseline: true }).enableExploreSubagent,
+    ).toBe(false);
+    expect(
+      resolveDeepSeekPathCOptions({ rawBaseline: true }).zeroDiffFinishGate,
+    ).toBe(false);
+    expect(
+      resolveDeepSeekPathCOptions({ rawBaseline: true, tieredModels: true })
+        .tieredModels,
+    ).toBe(false);
   });
 
   it("wires runAgentToolLoop with Path C upgrades disabled for baseline", async () => {
@@ -222,6 +252,8 @@ describe("deepseek-baseline Path C config", () => {
       expect(opts.contextCompactor).toBe(false);
       expect(opts.codingDiscipline).toBe(false);
       expect(opts.delegation).toBe(false);
+      expect(opts.enableExploreSubagent).toBe(false);
+      expect(opts.zeroDiffFinishGate).toBe(false);
       expect(opts.toolProfile).toBe("golden");
       expect(opts.tools?.map((t) => t.name).sort()).toEqual([
         "bash",
@@ -274,6 +306,8 @@ describe("deepseek-baseline Path C config", () => {
       dispose();
       expect(seen[0]?.postEditVerifier).toMatchObject({ enabled: true });
       expect(seen[0]?.contextCompactor).toBe(true);
+      expect(seen[0]?.enableExploreSubagent).toBe(true);
+      expect(seen[0]?.zeroDiffFinishGate).toBe(true);
     } finally {
       spy.mockRestore();
     }

@@ -70,6 +70,10 @@ import {
   telemetryFromToolLoopResult,
 } from "../telemetry.js";
 import {
+  createTieredModelProvider,
+  DEFAULT_REASONING_MODEL,
+} from "../../services/harness/model-tier-router.js";
+import {
   createOpenAiCompatibleToolLoopModel,
   MissingApiKeyError,
   redactSecrets,
@@ -80,6 +84,9 @@ import {
 
 /** Generous default cumulative input+output budget for multi-turn coding runs. */
 export const DEFAULT_DEEPSEEK_MAX_RUN_TOKENS = 150_000;
+
+/** Default reasoning-tier model for `--tiered-models` / `DEEPSEEK_TIERED_MODELS=1`. */
+export const DEFAULT_DEEPSEEK_REASONER_MODEL = DEFAULT_REASONING_MODEL;
 
 export interface DeepSeekEvalRunnerOptions {
   id?: string;
@@ -131,6 +138,29 @@ export interface DeepSeekEvalRunnerOptions {
   codingDiscipline?: boolean;
   /** Override Explore / subagent delegation (default off). */
   delegation?: boolean;
+  /**
+   * Path C V14-1: register isolated `explore_codebase` subagent.
+   * Default **true** for upgraded deepseek (force false for baseline /
+   * `--no-explore`). Ignored when `rawBaseline` is true.
+   */
+  enableExploreSubagent?: boolean;
+  /**
+   * Path C V14-1: refuse premature zero-edit finish once.
+   * Default **true** for upgraded deepseek (force false for baseline /
+   * `--no-zero-diff-gate`). Ignored when `rawBaseline` is true.
+   */
+  zeroDiffFinishGate?: boolean;
+  /**
+   * Path C V14-2: wrap the DeepSeek provider with {@link createTieredModelProvider}
+   * (fast `deepseek-chat` + reasoning `deepseek-reasoner`). Opt-in only —
+   * default **false**. Ignored when `rawBaseline` is true (baseline stays pure).
+   */
+  tieredModels?: boolean;
+  /**
+   * Reasoning-tier model id when {@link tieredModels} is enabled.
+   * Default: `DEEPSEEK_REASONER_MODEL` or {@link DEFAULT_DEEPSEEK_REASONER_MODEL}.
+   */
+  reasonerModel?: string;
 }
 
 function fixtureIdOf(ctx: EvalTaskContext): string {
@@ -252,8 +282,17 @@ function collectFilesWritten(
   return [...new Set([...fromDiffs, ...fromEvents, ...changed])].sort();
 }
 
+function resolveReasonerModelId(options: DeepSeekEvalRunnerOptions): string {
+  return (
+    options.reasonerModel?.trim() ||
+    process.env.DEEPSEEK_REASONER_MODEL?.trim() ||
+    DEFAULT_DEEPSEEK_REASONER_MODEL
+  );
+}
+
 function resolveModel(
   options: DeepSeekEvalRunnerOptions,
+  tieredModels = false,
 ): { model: AgentToolLoopModel } | { missingKey: string } {
   if (options.modelOverride) {
     return { model: options.modelOverride };
@@ -266,15 +305,39 @@ function resolveModel(
         "DEEPSEEK_API_KEY is unset; skipping live DeepSeek / OpenAI-compatible eval",
     };
   }
-  const model = createOpenAiCompatibleToolLoopModel({
+  const baseUrl =
+    options.baseUrl?.trim() || envConfig.baseUrl || DEFAULT_DEEPSEEK_BASE_URL;
+  const fastModelId =
+    options.model?.trim() || envConfig.model || DEFAULT_DEEPSEEK_MODEL;
+  const shared = {
     apiKey,
-    baseUrl: options.baseUrl?.trim() || envConfig.baseUrl || DEFAULT_DEEPSEEK_BASE_URL,
-    model: options.model?.trim() || envConfig.model || DEFAULT_DEEPSEEK_MODEL,
+    baseUrl,
     maxOutputTokens: options.maxOutputTokens ?? 4096,
     timeoutMs: options.requestTimeoutMs ?? 90_000,
     ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+  };
+  const fast = createOpenAiCompatibleToolLoopModel({
+    ...shared,
+    model: fastModelId,
   });
-  return { model };
+  if (!tieredModels) {
+    return { model: fast };
+  }
+  const reasonerModelId = resolveReasonerModelId(options);
+  const reasoning = createOpenAiCompatibleToolLoopModel({
+    ...shared,
+    model: reasonerModelId,
+  });
+  return {
+    model: createTieredModelProvider({
+      fast,
+      reasoning,
+      router: {
+        fastModel: fastModelId,
+        reasoningModel: reasonerModelId,
+      },
+    }),
+  };
 }
 
 function isWallClockStop(stopReason: string): boolean {
@@ -301,6 +364,10 @@ export function resolveDeepSeekPathCOptions(
   contextCompactor: boolean;
   codingDiscipline: boolean;
   delegation: boolean;
+  enableExploreSubagent: boolean;
+  zeroDiffFinishGate: boolean;
+  /** V14-2 opt-in model tiering (never on for baseline). */
+  tieredModels: boolean;
   exactMatchEditFile: boolean;
   bashHangDiagnostics: boolean;
   bashAutoTestTimeout: boolean;
@@ -314,6 +381,10 @@ export function resolveDeepSeekPathCOptions(
       contextCompactor: false,
       codingDiscipline: false,
       delegation: false,
+      // CRITICAL: baseline stays pure for honest A/B.
+      enableExploreSubagent: false,
+      zeroDiffFinishGate: false,
+      tieredModels: false,
       exactMatchEditFile: true,
       bashHangDiagnostics: false,
       bashAutoTestTimeout: false,
@@ -326,6 +397,11 @@ export function resolveDeepSeekPathCOptions(
     contextCompactor: options.contextCompactor !== false,
     codingDiscipline: options.codingDiscipline !== false,
     delegation: options.delegation === true,
+    // V14-1: explore_codebase + zero-diff finish gate default ON for Path C.
+    enableExploreSubagent: options.enableExploreSubagent !== false,
+    zeroDiffFinishGate: options.zeroDiffFinishGate !== false,
+    // V14-2: heterogeneous model tiering is opt-in only.
+    tieredModels: options.tieredModels === true,
     exactMatchEditFile: false,
     bashHangDiagnostics: true,
     bashAutoTestTimeout: true,
@@ -337,7 +413,7 @@ export function createDeepSeekEvalRunner(
 ): EvalAgentRunner {
   const pathC = resolveDeepSeekPathCOptions(options);
   const id = options.id ?? (pathC.rawBaseline ? "deepseek-baseline" : "deepseek");
-  const resolved = resolveModel(options);
+  const resolved = resolveModel(options, pathC.tieredModels);
   const maxRunTokens =
     options.maxRunTokens ?? DEFAULT_DEEPSEEK_MAX_RUN_TOKENS;
   const bestOfN = pathC.bestOfN;
@@ -451,6 +527,10 @@ export function createDeepSeekEvalRunner(
               codingDiscipline: pathC.codingDiscipline,
               // Explore / subagent delegation stays off unless explicitly enabled.
               delegation: pathC.delegation,
+              // V14-1: Path C wires explore_codebase; baseline keeps it off.
+              enableExploreSubagent: pathC.enableExploreSubagent,
+              // V14-1: refuse zero-edit premature finish once; baseline off.
+              zeroDiffFinishGate: pathC.zeroDiffFinishGate,
               ...(options.tools && options.tools.length > 0
                 ? { tools: [...options.tools] }
                 : {}),
@@ -586,7 +666,9 @@ export function createDeepSeekEvalRunner(
           },
           notes: pathC.rawBaseline
             ? `live DeepSeek raw baseline AgentToolLoop (${modelLabel}; Path C upgrades off)`
-            : `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
+            : pathC.tieredModels
+              ? `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel} + tiered ${resolveReasonerModelId(options)})`
+              : `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
         };
       }
 

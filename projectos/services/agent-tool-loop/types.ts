@@ -237,6 +237,14 @@ export type AgentToolLoopEvent =
       repairInstructions?: string[];
       report?: VerificationReport;
       critic?: CleanContextDiffVerifierResult;
+    }
+  | {
+      /** Path C V14-1: model tried to finish with zero file edits. */
+      kind: "zero_diff_finish_gate";
+      turn: number;
+      timestamp: string;
+      /** 1-based nudge index (capped at zeroDiffNudgeLimit). */
+      nudgeIndex: number;
     };
 
 export interface AgentToolCallRequest {
@@ -678,6 +686,13 @@ export interface AgentToolLoopOptions {
    * Off by default; coding eval runners enable it explicitly.
    */
   postEditVerifier?: boolean | AgentToolLoopPostEditVerifierOptions;
+  /**
+   * Path C V14-1 zero-diff finish gate. When true, a premature final answer
+   * with zero modified files (and turns remaining) injects one nudge
+   * (`zeroDiffNudgeLimit = 1`) instead of accepting the incomplete plan.
+   * Opt-in (default false) so unit tests and `deepseek-baseline` stay pure.
+   */
+  zeroDiffFinishGate?: boolean;
 }
 
 export interface AgentToolLoopTurnRecord {
@@ -761,6 +776,11 @@ export interface AgentToolLoopResult {
     durationMs: number;
     exploreCalls: number;
   };
+  /**
+   * Path C V14-1: how many zero-diff finish nudges were injected this run
+   * (0 when the gate is off or never triggered; capped at 1).
+   */
+  zeroDiffNudgesTriggered?: number;
 }
 
 export type {

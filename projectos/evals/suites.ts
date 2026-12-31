@@ -4,18 +4,10 @@
  */
 
 import { EVAL_TASKS } from "./tasks/index.js";
-import type { EvalTaskDefinition } from "./types.js";
+import type { EvalTaskDefinition, EvalTaskSuite } from "./types.js";
 
 /** Named suites selectable from the CLI. */
-export type EvalSuiteId =
-  | "core"
-  | "endurance"
-  | "realworld"
-  | "self-repo"
-  | "large-repo"
-  | "real-repo-replay"
-  | "stress"
-  | "all";
+export type EvalSuiteId = EvalTaskSuite | "stress" | "all";
 
 export const EVAL_SUITE_IDS: readonly EvalSuiteId[] = [
   "core",
@@ -24,6 +16,7 @@ export const EVAL_SUITE_IDS: readonly EvalSuiteId[] = [
   "self-repo",
   "large-repo",
   "real-repo-replay",
+  "runtime-fullstack",
   "stress",
   "all",
 ] as const;
@@ -47,14 +40,7 @@ export function normalizeSuiteId(raw: string): EvalSuiteId {
  */
 export function taskSuitesOf(
   task: EvalTaskDefinition,
-): readonly (
-  | "core"
-  | "endurance"
-  | "realworld"
-  | "self-repo"
-  | "large-repo"
-  | "real-repo-replay"
-)[] {
+): readonly EvalTaskSuite[] {
   if (task.suites && task.suites.length > 0) return task.suites;
   return ["core"];
 }
@@ -66,7 +52,9 @@ export function filterCodingTasksBySuite(
 ): EvalTaskDefinition[] {
   if (suite === "all") return [...tasks];
   if (suite === "stress") return [];
-  return tasks.filter((task) => taskSuitesOf(task).includes(suite));
+  return tasks.filter((task) =>
+    taskSuitesOf(task).includes(suite as EvalTaskSuite),
+  );
 }
 
 /** Whether the stress scenario harness should run for this suite. */
