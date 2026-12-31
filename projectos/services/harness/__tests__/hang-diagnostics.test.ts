@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -282,6 +283,26 @@ test_pool.py::test_drain
       ).toBe(false);
     });
 
+    it("V21: does NOT flag node --check / probe scripts mentioning server.mjs", () => {
+      expect(
+        looksLikeForegroundLongLivedServer("node --check server.mjs"),
+      ).toBe(false);
+      expect(
+        looksLikeForegroundLongLivedServer("cd /tmp && node --check server.mjs"),
+      ).toBe(false);
+      expect(
+        looksLikeForegroundLongLivedServer(
+          "node --check ./src/server.mjs && echo ok",
+        ),
+      ).toBe(false);
+      // Bounded probe: background + kill/trap must never get a bare timeout wrap.
+      expect(
+        looksLikeForegroundLongLivedServer(
+          "node server.mjs & PID=$!; trap 'kill $PID' EXIT; curl -sf http://127.0.0.1:3000/; kill $PID",
+        ),
+      ).toBe(false);
+    });
+
     it("does NOT flag already-backgrounded or timeout-wrapped commands", () => {
       expect(
         looksLikeForegroundLongLivedServer(
@@ -296,25 +317,61 @@ test_pool.py::test_drain
       );
     });
 
-    it("wraps foreground servers with timeout 8s without breaking other cmds", () => {
+    it("V21: wraps foreground servers via timeout Ns bash -c (cd-safe)", () => {
       expect(withForegroundServerTimeout("node server.mjs")).toBe(
-        "timeout 8s node server.mjs",
+        "timeout 8s bash -c 'node server.mjs'",
       );
       expect(withForegroundServerTimeout("npm run dev", 10)).toBe(
-        "timeout 10s npm run dev",
+        "timeout 10s bash -c 'npm run dev'",
       );
+      expect(
+        withForegroundServerTimeout("cd /tmp && node server.mjs", 8),
+      ).toBe("timeout 8s bash -c 'cd /tmp && node server.mjs'");
+      // Must NOT wrap syntax checks even when they mention server.mjs.
+      expect(
+        withForegroundServerTimeout("cd /tmp && node --check server.mjs"),
+      ).toBe("cd /tmp && node --check server.mjs");
       expect(withForegroundServerTimeout("node --test test.ts")).toBe(
         "node --test test.ts",
       );
       expect(withForegroundServerTimeout(`node -e "console.log(1)"`)).toBe(
         `node -e "console.log(1)"`,
       );
-      expect(
-        withForegroundServerTimeout(["node", "server.mjs"]),
-      ).toEqual(["timeout", "8s", "node", "server.mjs"]);
+      expect(withForegroundServerTimeout(["node", "server.mjs"])).toEqual([
+        "timeout",
+        "8s",
+        "bash",
+        "-c",
+        "node server.mjs",
+      ]);
       expect(
         withForegroundServerTimeout(["node", "--test", "t.ts"]),
       ).toEqual(["node", "--test", "t.ts"]);
+    });
+
+    it("V21: timeout bash -c wrapper actually executes cd (no exit-127)", () => {
+      const trueWrap = withForegroundServerTimeout(
+        "cd /tmp && node server.mjs",
+        5,
+      );
+      expect(trueWrap).toBe("timeout 5s bash -c 'cd /tmp && node server.mjs'");
+      // Prove `timeout … bash -c 'cd …'` does not exit 127 on builtin cd
+      // (the exact failure mode from bare `timeout 5s cd /tmp && …`).
+      const bareBroken = spawnSync("bash", ["-lc", "timeout 5s cd /tmp && pwd"], {
+        encoding: "utf8",
+      });
+      expect(bareBroken.status).not.toBe(0);
+      expect(
+        `${bareBroken.stderr}\n${bareBroken.stdout}`,
+      ).toMatch(/failed to run command 'cd'|No such file or directory/i);
+
+      const fixed = spawnSync("bash", ["-lc", trueWrap.replace(
+        "node server.mjs",
+        "pwd",
+      )], { encoding: "utf8" });
+      expect(fixed.status).toBe(0);
+      expect(fixed.stdout.trim()).toMatch(/\/tmp$/);
+      expect(fixed.stderr).not.toMatch(/failed to run command 'cd'/i);
     });
 
     it("analyzeCommandTimeout surfaces server-hang action for node server.mjs", () => {

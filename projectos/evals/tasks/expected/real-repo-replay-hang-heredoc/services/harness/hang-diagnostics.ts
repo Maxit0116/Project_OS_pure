@@ -625,8 +625,22 @@ const SERVER_SCRIPT_RE =
 const NPM_DEV_SCRIPT_RE =
   /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|develop)\b/i;
 
+/**
+ * Matches `node [runtime flags…] server.mjs` style starts.
+ * Intentionally excludes check/test/eval/print one-shots — those flags are
+ * filtered before this regex runs (V21: `node --check server.mjs` must NOT
+ * look like an unbounded foreground server).
+ */
 const NODE_SERVER_RE =
-  /\bnode(?:\.exe)?\b(?:\s+--[^\s]+)*\s+(?:\.\/)?(?:src\/|dist\/|server\/|backend\/)?(?:server|app|index|main)(?:\.(?:mjs|cjs|js|ts))?\b/i;
+  /\bnode(?:\.exe)?\b(?:\s+(?:--(?:experimental-[^\s]+|import=[^\s]+|loader=[^\s]+|require=[^\s]+)|-[rReu]))*\s+(?:\.\/)?(?:src\/|dist\/|server\/|backend\/)?(?:server|app|index|main)(?:\.(?:mjs|cjs|js|ts))?\b/i;
+
+/**
+ * POSIX-safe single-quote wrapping for `bash -c <quoted>`.
+ * Turns `abc'def` into `'abc'\''def'`.
+ */
+export function shellSingleQuote(command: string): string {
+  return `'${command.replace(/'/g, `'\\''`)}'`;
+}
 
 /**
  * True when the shell string already backgrounds the server (`&`) or wraps
@@ -646,13 +660,60 @@ export function commandAlreadyBoundedOrBackgrounded(command: string): boolean {
   if (/&\s*$/.test(trimmed) || /&\s*(?:PID=|curl|sleep|kill)/.test(trimmed)) {
     return true;
   }
+  // Bounded probe scripts that start a server then kill/trap it.
+  if (/&/.test(trimmed) && /\b(?:kill|trap)\b/.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * True when a `node …` invocation is a one-shot check/test/eval, not a server.
+ * Scopes flags to the node argv window so `bash -c 'node server.mjs'` is not
+ * mistaken for a node `-c/--check` one-shot.
+ */
+function isNodeOneShotInvocation(
+  trimmed: string,
+  tokens: readonly string[],
+): boolean {
+  if (isNodeTestInvocation(tokens)) return true;
+
+  const nodeIdx = tokens.findIndex((t) => isNodeBinary(t));
+  if (nodeIdx >= 0) {
+    const nodeArgs = tokens.slice(nodeIdx + 1);
+    if (
+      nodeArgs.some(
+        (t) =>
+          t === "-e" ||
+          t === "--eval" ||
+          t === "-p" ||
+          t === "--print" ||
+          t === "--check" ||
+          t === "-c" ||
+          t === "--test" ||
+          t.startsWith("--test-") ||
+          t.startsWith("--test="),
+      )
+    ) {
+      return true;
+    }
+  }
+
+  // Shell-string fallback when tokenization strips quotes oddly.
+  if (/\bnode(?:\.exe)?\b(?:\s+--[^\s]+)*\s+--(?:check|test|eval|print)\b/.test(trimmed)) {
+    return true;
+  }
+  if (/\bnode(?:\.exe)?\b(?:\s+--[^\s]+)*\s+-[epc]\b/.test(trimmed)) {
+    return true;
+  }
   return false;
 }
 
 /**
  * Detect foreground long-lived server starts that never exit on their own
- * (`node server.mjs`, `npm run dev`, …). Excludes `node --test`, `node -e`,
- * and already-backgrounded / `timeout`-wrapped commands.
+ * (`node server.mjs`, `npm run dev`, …). Excludes `node --check`, `node --test`,
+ * `node -e`, bounded probe scripts (`&` + `kill`/`trap`), and already
+ * backgrounded / `timeout`-wrapped commands.
  */
 export function looksLikeForegroundLongLivedServer(command: string): boolean {
   const trimmed = command.trim();
@@ -661,20 +722,26 @@ export function looksLikeForegroundLongLivedServer(command: string): boolean {
 
   const tokens = tokenizeCommand(trimmed);
 
-  // Never treat test / eval / one-shot node invocations as servers.
-  if (isNodeTestInvocation(tokens)) return false;
-  if (tokens.some((t) => t === "-e" || t === "--eval" || t === "-p" || t === "--print")) {
-    return false;
-  }
-  if (/\bnode\b.*\b--test\b/.test(trimmed)) return false;
+  // Never treat test / eval / syntax-check / one-shot node invocations as servers.
+  if (isNodeOneShotInvocation(trimmed, tokens)) return false;
 
   if (NPM_DEV_SCRIPT_RE.test(trimmed)) return true;
   if (NODE_SERVER_RE.test(trimmed)) return true;
 
-  // argv-style: node … server.mjs / src/server.js
+  // argv-style: node … server.mjs / src/server.js (skip leading one-shot flags)
   const nodeIdx = tokens.findIndex((t) => isNodeBinary(t));
   if (nodeIdx >= 0) {
-    const after = tokens.slice(nodeIdx + 1).filter((t) => !t.startsWith("-"));
+    const after = tokens.slice(nodeIdx + 1).filter((t) => {
+      if (t === "--check" || t === "-c" || t === "--test" || t === "-e") {
+        return false;
+      }
+      if (t === "--eval" || t === "-p" || t === "--print") return false;
+      if (t.startsWith("--test")) return false;
+      if (t.startsWith("-") && !t.startsWith("--")) return false;
+      // Keep non-flag args; drop long runtime flags (`--experimental-*`).
+      if (t.startsWith("--")) return false;
+      return true;
+    });
     const script = after[0];
     if (script && SERVER_SCRIPT_RE.test(script.replace(/^\.\//, ""))) {
       return true;
@@ -685,11 +752,36 @@ export function looksLikeForegroundLongLivedServer(command: string): boolean {
 }
 
 /**
- * Wrap a foreground long-lived server command with `timeout <sec>s …` so it
- * cannot burn the full bash wall-clock (V14 runtime-fullstack hang). Leaves
- * non-server, already-bounded, `node --test`, and `node -e` commands alone.
+ * V19: Prepend `set -o pipefail;` to bash `-lc` / `-c` script bodies so
+ * pipelines like `node --test … | tail` propagate the real non-zero exit
+ * code. Idempotent. Safe no-op for non-bash shells (caller decides).
  *
  * String path preserves newlines / heredoc bodies (prefix only).
+ */
+export function withBashPipefail(script: string): string {
+  const trimmed = script.replace(/^\uFEFF?/, "");
+  if (!trimmed.trim()) return script;
+  // Already present (common forms).
+  if (/^\s*set\s+(?:-o\s+pipefail|-[a-z]*e[a-z]*\s+-o\s+pipefail)/m.test(trimmed)) {
+    return script;
+  }
+  if (/^\s*set\s+-[a-z]*o[a-z]*\s+pipefail/m.test(trimmed)) {
+    return script;
+  }
+  // Prefix only — never rewrite the body (heredoc-safe).
+  return `set -o pipefail; ${trimmed}`;
+}
+
+/**
+ * Wrap a foreground long-lived server command with
+ * `timeout <sec>s bash -c <quoted>` so shell builtins (`cd`, `export`, `set`)
+ * and `&&` chains actually execute (V21). Bare `timeout Ns <command>` makes
+ * `timeout` exec the first token directly — `timeout 8s cd /tmp && …` →
+ * exit 127 (`failed to run command 'cd'`).
+ *
+ * Leaves non-server, already-bounded, `node --check` / `node --test` /
+ * `node -e` commands alone. String path preserves newlines / heredoc bodies
+ * inside the quoted `bash -c` payload.
  */
 export function withForegroundServerTimeout(
   command: string,
@@ -712,13 +804,14 @@ export function withForegroundServerTimeout(
     if (command[0]?.toLowerCase() === "timeout") {
       return [...command];
     }
-    return ["timeout", `${sec}s`, ...command];
+    // Always go through bash -c so argv forms with shell metacharacters are safe
+    // when later joined, and builtins like `cd` work under GNU timeout.
+    return ["timeout", `${sec}s`, "bash", "-c", joined];
   }
   if (!looksLikeForegroundLongLivedServer(command)) {
     return command;
   }
-  // Prefix only — never rewrite the body (heredoc-safe).
-  return `timeout ${sec}s ${command}`;
+  return `timeout ${sec}s bash -c ${shellSingleQuote(command)}`;
 }
 
 /**

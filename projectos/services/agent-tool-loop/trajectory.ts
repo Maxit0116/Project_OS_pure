@@ -145,6 +145,9 @@ export class TrajectoryRecorder {
     toolProfile?: AgentToolLoopResult["toolProfile"];
     subagentUsage?: AgentToolLoopResult["subagentUsage"];
     zeroDiffNudgesTriggered?: number;
+    deadEndBreakerTriggers?: number;
+    behavioralNudges?: number;
+    specVerifier?: AgentToolLoopResult["specVerifier"];
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -190,6 +193,13 @@ export class TrajectoryRecorder {
       ...(input.zeroDiffNudgesTriggered !== undefined
         ? { zeroDiffNudgesTriggered: input.zeroDiffNudgesTriggered }
         : {}),
+      ...(input.deadEndBreakerTriggers !== undefined
+        ? { deadEndBreakerTriggers: input.deadEndBreakerTriggers }
+        : {}),
+      ...(input.behavioralNudges !== undefined
+        ? { behavioralNudges: input.behavioralNudges }
+        : {}),
+      ...(input.specVerifier ? { specVerifier: input.specVerifier } : {}),
     };
   }
 }

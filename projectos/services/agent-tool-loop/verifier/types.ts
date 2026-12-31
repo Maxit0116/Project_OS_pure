@@ -7,6 +7,7 @@
 
 import type { AgentToolLoopModel } from "../types.js";
 import type { ModelTierRouter } from "../model-tiering/router.js";
+import type { SpecReviewer } from "./spec-verifier.js";
 
 /** Structured typecheck / compiler diagnostic captured by the gate. */
 export interface VerificationTypecheckError {
@@ -210,6 +211,19 @@ export interface AgentToolLoopPostEditVerifierOptions {
   reviewDiff?: (
     input: CleanContextDiffVerifierInput,
   ) => Promise<CleanContextDiffVerifierResult>;
+  /**
+   * V21 Path #4: Independent Clean-Context SPEC/Contract Verifier.
+   * Default **true** when postEditVerifier is armed — runs at most once on
+   * completion when DiffVerifier had no automated test suite (`testsSkipped`).
+   * Set false to disable. Zero cost when unit tests already ran.
+   */
+  specVerifier?: boolean;
+  /**
+   * Injectable SPEC reviewer (deterministic unit tests / offline mocks).
+   * When omitted, uses the coding/critic model and gracefully no-ops if the
+   * response is unparseable (mock ScriptedModel safe).
+   */
+  specReviewer?: SpecReviewer;
 }
 
 export interface ResolvedPostEditVerifier {
@@ -221,11 +235,14 @@ export interface ResolvedPostEditVerifier {
   tscBinPath?: string;
   extraReadOnlyBinDirs?: readonly string[];
   cleanContextCritic: boolean;
+  /** V21: SPEC/contract verifier (default on when postEditVerifier armed). */
+  specVerifier: boolean;
   timeoutMs: number;
   criticModel?: AgentToolLoopModel;
   resolveCriticModel?: AgentToolLoopPostEditVerifierOptions["resolveCriticModel"];
   runVerification?: AgentToolLoopPostEditVerifierOptions["runVerification"];
   reviewDiff?: AgentToolLoopPostEditVerifierOptions["reviewDiff"];
+  specReviewer?: AgentToolLoopPostEditVerifierOptions["specReviewer"];
 }
 
 export interface PostEditVerifierState {
@@ -247,6 +264,7 @@ export interface AgentToolLoopVerifierMetrics {
 export type PostEditVerifierEventPhase =
   | "deterministic"
   | "clean_context"
+  | "spec_contract"
   | "repair_injected"
   | "approved";
 

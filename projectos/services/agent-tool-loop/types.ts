@@ -806,6 +806,23 @@ export interface AgentToolLoopResult {
    * (0 when the gate is off or never triggered; capped at 1).
    */
   zeroDiffNudgesTriggered?: number;
+  /**
+   * V21: how many dead-end circuit-breaker pivots / hard-blocks fired this run.
+   */
+  deadEndBreakerTriggers?: number;
+  /**
+   * V21: how many behavioral-verification nudges were injected this run
+   * (syntax-only DiffVerifier → runtime probe; capped at 1).
+   */
+  behavioralNudges?: number;
+  /**
+   * V21 Path #4: Independent Clean-Context SPEC/Contract Verifier counters.
+   */
+  specVerifier?: {
+    checks: number;
+    catches: number;
+    repairs: number;
+  };
 }
 
 export type {

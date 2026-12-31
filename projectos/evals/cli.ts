@@ -526,6 +526,18 @@ function printScorecard(report: EvalReport): void {
           ` zeroDiffNudges=${t.zeroDiffNudgesTriggered ?? 0}`,
       );
     }
+    if (
+      t.deadEndBreakerTriggers !== undefined ||
+      t.behavioralNudges !== undefined ||
+      t.specVerifier !== undefined
+    ) {
+      const sv = t.specVerifier;
+      console.log(
+        `Path C V21: deadEndBreakerTriggers=${t.deadEndBreakerTriggers ?? 0}` +
+          ` behavioralNudges=${t.behavioralNudges ?? 0}` +
+          ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
+      );
+    }
   }
   const taxonomy = Object.entries(report.failureTaxonomyCounts)
     .filter(([, n]) => n > 0)
