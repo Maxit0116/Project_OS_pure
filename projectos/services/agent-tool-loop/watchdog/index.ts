@@ -41,6 +41,8 @@ export type {
 export {
   DeadEndRollbackCheckpoint,
   createDeadEndRollbackCheckpoint,
+  pruneRevertedTurnsOnRollback,
+  assertOpenAiCompatibleMessagePairing,
 } from "./dead-end-rollback.js";
 export type {
   DeadEndRollbackCheckpointOptions,

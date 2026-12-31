@@ -1,5 +1,6 @@
 /**
  * Path C V24 / V25 — Dead-End Rollback Checkpoint (Path #3).
+ * V29 Track B — True post-rollback history pruning (`pruneRevertedTurnsOnRollback`).
  *
  * Records a non-invasive clean/green checkpoint and restores source files when
  * the agent layers broken micro-edits without recovering.
@@ -30,6 +31,8 @@ import {
   type Dirent,
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
+
+import type { AgentLoopMessage } from "../types.js";
 
 export type DeadEndRollbackBackend = "git" | "snapshot" | "disabled";
 
@@ -705,4 +708,107 @@ export function createDeadEndRollbackCheckpoint(
   options?: DeadEndRollbackCheckpointOptions,
 ): DeadEndRollbackCheckpoint {
   return new DeadEndRollbackCheckpoint(options);
+}
+
+/**
+ * V29 Track B — True post-rollback history pruning.
+ *
+ * After a dead-end rollback restores the clean checkpoint (max 1×/run), drop
+ * every reverted coding turn from `messages[]` while keeping the KV-cache
+ * prefix byte-identical:
+ *   messages[0] = system prompt
+ *   messages[1] = original user task
+ * followed by exactly ONE compact pivot `user` brief.
+ *
+ * This breaks attention-anchoring on failed lock.ts micro-edits / test spam
+ * and drastically cuts tokens (e.g. 26 → 3). Default-on whenever dead-end
+ * rollback fires — call from the loop immediately after restore + diagnosis.
+ */
+export function pruneRevertedTurnsOnRollback(
+  messages: readonly AgentLoopMessage[],
+  pivotBrief: string,
+): AgentLoopMessage[] {
+  const pivot: AgentLoopMessage = {
+    role: "user",
+    content: pivotBrief,
+  };
+
+  if (messages.length === 0) {
+    return [pivot];
+  }
+
+  // Prefer the canonical cold-start layout: [system, originalUserTask, …].
+  const first = messages[0]!;
+  if (first.role === "system") {
+    const second = messages[1];
+    if (second && second.role === "user") {
+      // Re-emit with identical content strings so KV-cache prefix stays
+      // byte-identical to the first model turn.
+      return [
+        { role: "system", content: first.content },
+        { role: "user", content: second.content },
+        pivot,
+      ];
+    }
+    // System present but no original user yet — keep system + pivot only.
+    return [{ role: "system", content: first.content }, pivot];
+  }
+
+  // Degenerate transcripts without a leading system: keep first message if it
+  // is the original user task, otherwise just the pivot.
+  if (first.role === "user") {
+    return [{ role: "user", content: first.content }, pivot];
+  }
+
+  return [pivot];
+}
+
+/**
+ * Strict OpenAI/DeepSeek chat validity: every `tool` result must reference an
+ * assistant `toolCalls` id, and every tool call id must have a matching tool
+ * result. Used by V29 tests after history pruning (pruned transcripts have
+ * zero tool messages — still must pass).
+ */
+export function assertOpenAiCompatibleMessagePairing(
+  messages: readonly AgentLoopMessage[],
+): { ok: true } | { ok: false; reason: string } {
+  const pending = new Map<string, number>(); // toolCallId → assistant index
+  for (let i = 0; i < messages.length; i += 1) {
+    const m = messages[i]!;
+    if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+      for (const call of m.toolCalls) {
+        if (!call.id) {
+          return { ok: false, reason: `assistant@${i} tool call missing id` };
+        }
+        if (pending.has(call.id)) {
+          return {
+            ok: false,
+            reason: `duplicate tool call id ${call.id} at assistant@${i}`,
+          };
+        }
+        pending.set(call.id, i);
+      }
+      continue;
+    }
+    if (m.role === "tool") {
+      if (!m.toolCallId) {
+        return { ok: false, reason: `tool@${i} missing toolCallId` };
+      }
+      if (!pending.has(m.toolCallId)) {
+        return {
+          ok: false,
+          reason: `tool@${i} orphan toolCallId=${m.toolCallId} (no prior assistant tool call)`,
+        };
+      }
+      pending.delete(m.toolCallId);
+    }
+  }
+  if (pending.size > 0) {
+    const ids = [...pending.keys()].join(", ");
+    return {
+      ok: false,
+      reason: `unpaired assistant tool_calls without tool results: ${ids}`,
+    };
+  }
+  return { ok: true };
 }
