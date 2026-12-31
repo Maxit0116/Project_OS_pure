@@ -287,10 +287,10 @@ Options:
   --task ID              Run a single coding task (repeatable)
   --suite NAME           core|endurance|realworld|self-repo|large-repo|stress|all
                          (default: core — keeps CI fast)
-  --runner NAME          mock|tool-loop|claude-code|codex|acp|deepseek
+  --runner NAME          mock|tool-loop|claude-code|codex|acp|grok-build|deepseek
                          (also: mock-reference, path-a-tool-loop,
                           path-b-claude-code, path-b-codex, path-c-acp,
-                          openai-compatible)
+                          path-c-grok-build, openai-compatible)
   --model NAME           Override model id for --runner deepseek
                          (default: DEEPSEEK_MODEL or deepseek-chat)
   --env-file PATH        Load KEY=VALUE env (e.g. DEEPSEEK_API_KEY) from a

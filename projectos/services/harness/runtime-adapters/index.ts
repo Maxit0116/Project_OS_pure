@@ -3,6 +3,7 @@ export {
   BUILTIN_TOOL_LOOP_RUNTIME_ID,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
+  GROK_BUILD_RUNTIME_ID,
   toCodingRunInput,
   toRuntimeRunInput,
   type ApprovalDecision,
@@ -94,6 +95,25 @@ export {
   acpAsLegacyRuntimeFacade,
   type AcpJsonRpcAdapterOptions,
 } from "./acp-jsonrpc-adapter.js";
+export {
+  GrokBuildAdapter,
+  GROK_BUILD_COMMAND,
+  GROK_BUILD_DEFAULT_BASE_URL,
+  GROK_BUILD_DEFAULT_POLL_INTERVAL_MS,
+  GROK_BUILD_DEFAULT_TIMEOUT_MS,
+  GROK_BUILD_PREFLIGHT_TIMEOUT_MS,
+  grokBuildAsLegacyRuntimeFacade,
+  redactGrokBuildSecrets,
+  type GrokBuildAdapterOptions,
+  type GrokBuildAgentSnapshot,
+  type GrokBuildFetchImpl,
+  type GrokBuildLaunchRequest,
+  type GrokBuildLaunchResult,
+  type GrokBuildModelInfo,
+  type GrokBuildModelParam,
+  type GrokBuildRunSnapshot,
+  type GrokBuildSleepImpl,
+} from "./grok-build-adapter.js";
 export {
   AgentToolLoopAdapter,
   type AgentToolLoopAdapterOptions,

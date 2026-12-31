@@ -15,6 +15,11 @@ import {
   type CodexCliAdapterOptions,
 } from "./codex-cli-adapter.js";
 import {
+  GrokBuildAdapter,
+  GROK_BUILD_COMMAND,
+  type GrokBuildAdapterOptions,
+} from "./grok-build-adapter.js";
+import {
   ACP_DEFAULT_COMMAND,
   CLAUDE_CODE_COMMAND,
   CODEX_COMMAND,
@@ -27,6 +32,7 @@ import {
   BUILTIN_TOOL_LOOP_RUNTIME_ID,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
+  GROK_BUILD_RUNTIME_ID,
   type CodingEngineId,
   type CodingEnginePreference,
   type CodingRuntimeSession,
@@ -52,6 +58,7 @@ export interface CodingEngineSelectorOptions {
   claude?: ClaudeCodeAdapterOptions;
   codex?: CodexCliAdapterOptions;
   acp?: AcpJsonRpcAdapterOptions;
+  grokBuild?: GrokBuildAdapterOptions;
   builtin?: AgentToolLoopAdapterOptions;
   /**
    * When false, omit the always-available builtin fallback from auto
@@ -81,6 +88,7 @@ export function probeAvailableRuntimes(
   } = {},
 ): Record<CodingEngineId, RuntimeProbeResult> {
   const acpCommand = options.acpCommand ?? ACP_DEFAULT_COMMAND;
+  const grokKeyPresent = Boolean(process.env.GROK_BUILD_API_KEY?.trim());
   return {
     [CLAUDE_CODE_RUNTIME_ID]: probeCommand(
       CLAUDE_CODE_RUNTIME_ID,
@@ -89,6 +97,14 @@ export function probeAvailableRuntimes(
     ),
     [CODEX_RUNTIME_ID]: probeCommand(CODEX_RUNTIME_ID, CODEX_COMMAND, which),
     [ACP_RUNTIME_ID]: probeCommand(ACP_RUNTIME_ID, acpCommand, which),
+    [GROK_BUILD_RUNTIME_ID]: {
+      id: GROK_BUILD_RUNTIME_ID,
+      available: grokKeyPresent,
+      command: GROK_BUILD_COMMAND,
+      detail: grokKeyPresent
+        ? "GROK_BUILD_API_KEY present (Cloud Agents API)"
+        : "GROK_BUILD_API_KEY is unset. Set it in the environment (or pass apiKey in config) — never commit the key.",
+    },
     [BUILTIN_TOOL_LOOP_RUNTIME_ID]: {
       id: BUILTIN_TOOL_LOOP_RUNTIME_ID,
       available: true,
@@ -161,6 +177,15 @@ export class CodingEngineSelector {
           ...(this.options.acp ?? {}),
           which: this.which,
         }),
+      );
+    }
+
+    if (
+      probes[GROK_BUILD_RUNTIME_ID].available ||
+      shouldForce(this.options.forceRegister, GROK_BUILD_RUNTIME_ID)
+    ) {
+      sessions.push(
+        new GrokBuildAdapter(this.options.grokBuild ?? {}).asCodingSession(),
       );
     }
 

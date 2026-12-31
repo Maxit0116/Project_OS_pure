@@ -238,14 +238,18 @@ describe("runtime-adapter-runner", () => {
     fixture.dispose();
   });
 
-  it("registers --runner aliases for claude-code, codex, and acp", async () => {
+  it("registers --runner aliases for claude-code, codex, acp, and grok-build", async () => {
     const { EVAL_RUNNER_ALIASES, canonicalRunnerId, normalizeRunnerAlias } =
       await import("./resolve-runner.js");
     expect(EVAL_RUNNER_ALIASES).toContain("claude-code");
     expect(EVAL_RUNNER_ALIASES).toContain("codex");
     expect(EVAL_RUNNER_ALIASES).toContain("acp");
+    expect(EVAL_RUNNER_ALIASES).toContain("grok-build");
     expect(canonicalRunnerId(normalizeRunnerAlias("path-c-acp"))).toBe("acp");
     expect(canonicalRunnerId(normalizeRunnerAlias("path-b-codex"))).toBe("codex");
+    expect(canonicalRunnerId(normalizeRunnerAlias("path-c-grok-build"))).toBe(
+      "grok-build",
+    );
   });
 });
 

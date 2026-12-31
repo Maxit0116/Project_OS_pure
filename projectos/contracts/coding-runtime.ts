@@ -4,6 +4,7 @@ export const CodingEngineIdSchema = z.enum([
   "claude-code",
   "codex",
   "acp",
+  "grok-build",
   "builtin-tool-loop",
 ]);
 
