@@ -20,7 +20,10 @@ function withLineNumbers(text: string, startLine: number): string {
 
 export const readFileTool: AgentToolDefinition = {
   name: "read_file",
-  description: "Read a workspace file (1-based lines; optional offset/limit).",
+  description:
+    "Read a workspace file (1-based lines; optional offset/limit). " +
+    "Batch with other read-only tools (glob/grep) in one turn. " +
+    "After a successful edit_file, skip full-file re-reads — use the returned diff.",
   readOnly: true,
   parameters: {
     type: "object",

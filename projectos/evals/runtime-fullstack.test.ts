@@ -1,8 +1,8 @@
 /**
- * V14-3 Path C — runtime full-stack verifier suite regression.
+ * V14-3 / V16 Path C — runtime full-stack verifier suite regression.
  *
- * Unpatched fixtures must fail live runRuntimeVerification 3/3;
- * gold/mock overlays must pass 3/3 with zero leaked server processes.
+ * Unpatched fixtures must fail live runRuntimeVerification 6/6;
+ * gold/mock overlays must pass 6/6 with zero leaked server processes.
  */
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
@@ -54,12 +54,12 @@ const TRACE = {
   filesWritten: ["server.mjs"] as string[],
 };
 
-describe("V14-3 runtime-fullstack live HTTP suite", () => {
-  it("catalog has exactly 3 runtime-fullstack tasks", () => {
-    expect(RUNTIME_FULLSTACK_EVAL_TASKS).toHaveLength(3);
+describe("V14-3/V16 runtime-fullstack live HTTP suite", () => {
+  it("catalog has exactly 6 runtime-fullstack tasks", () => {
+    expect(RUNTIME_FULLSTACK_EVAL_TASKS).toHaveLength(6);
   });
 
-  it("unpatched fixtures fail live runRuntimeVerification 3/3", async () => {
+  it("unpatched fixtures fail live runRuntimeVerification 6/6", async () => {
     const ports: number[] = [];
     for (const task of RUNTIME_FULLSTACK_EVAL_TASKS) {
       const workspaceDir = trackMaterialize(task.fixtureId ?? task.id);
@@ -80,7 +80,7 @@ describe("V14-3 runtime-fullstack live HTTP suite", () => {
     }
   }, 90_000);
 
-  it("gold overlays pass live runRuntimeVerification 3/3 with cleanup", async () => {
+  it("gold overlays pass live runRuntimeVerification 6/6 with cleanup", async () => {
     const ports: number[] = [];
     for (const task of RUNTIME_FULLSTACK_EVAL_TASKS) {
       const workspaceDir = trackMaterialize(task.fixtureId ?? task.id);
@@ -125,13 +125,13 @@ describe("V14-3 runtime-fullstack live HTTP suite", () => {
     }
   }, 120_000);
 
-  it("passes all 3 tasks with mock-reference runner", async () => {
+  it("passes all 6 tasks with mock-reference runner", async () => {
     const { report } = await runEvalSuite({
       runner: createMockReferenceRunner(),
       tasks: RUNTIME_FULLSTACK_EVAL_TASKS,
     });
-    expect(report.passed).toBe(3);
+    expect(report.passed).toBe(6);
     expect(report.failed).toBe(0);
     expect(report.passAt1).toBe(1);
-  }, 120_000);
+  }, 180_000);
 });

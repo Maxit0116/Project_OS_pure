@@ -89,7 +89,11 @@ export const bashTool: AgentToolDefinition = {
   description:
     "Run a shell command in the workspace (tests, git, tsc, npm, …). " +
     "Sandboxed + process-group watched when durability is armed. " +
-    "Prefer for verification instead of specialized diagnostic tools.",
+    "Prefer for verification instead of specialized diagnostic tools. " +
+    "For HTTP probes: `node server.mjs >/dev/null 2>&1 & PID=$!; " +
+    "trap 'kill $PID 2>/dev/null' EXIT; sleep 0.3; curl -sf …` " +
+    "(never `kill %1`; never leave servers in foreground). " +
+    "Skip redundant re-runs when DiffVerifier/tsc already confirmed the edit.",
   readOnly: false,
   parameters: {
     type: "object",

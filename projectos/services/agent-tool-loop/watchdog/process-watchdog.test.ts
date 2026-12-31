@@ -96,6 +96,68 @@ describe("runWatchedProcess foreground", () => {
   });
 });
 
+describe("V16 exit-reap: background daemon cannot hold bash open", () => {
+  it.skipIf(!isPosix)(
+    "returns cleanly in <2s for `node -e setInterval & echo done` with zero linger",
+    async () => {
+      const started = Date.now();
+      const result = await runWatchedProcess({
+        command: "bash",
+        args: [
+          "-lc",
+          // Classic V15 Path C hang: background Node inherits bash pipes;
+          // kill %1 is a no-op in non-interactive bash. V16 must settle on
+          // shell exit + process-group SIGKILL, not wait for pipe EOF.
+          `${JSON.stringify(process.execPath)} -e "setInterval(()=>{},1000)" & echo done`,
+        ],
+        mode: "foreground",
+        wallClockTimeoutMs: 10_000,
+        idleTimeoutMs: 10_000,
+        gracePeriodMs: 150,
+        exitDrainMs: 100,
+      });
+      const elapsed = Date.now() - started;
+
+      expect(result.reason).toBe("exit");
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout).toContain("done");
+      expect(result.timedOut).toBe(false);
+      expect(elapsed).toBeLessThan(2_000);
+      expect(result.lingeringPids).toEqual([]);
+      expect(result.processCleanup).toBe("process-group");
+      if (result.pid !== undefined) {
+        expect(pidAlive(result.pid)).toBe(false);
+        await new Promise((r) => setTimeout(r, 100));
+        expect(listProcessGroupPids(result.pid)).toEqual([]);
+      }
+    },
+  );
+
+  it.skipIf(!isPosix)(
+    "reaps leftover server after trap-less background + echo",
+    async () => {
+      const result = await runWatchedProcess({
+        command: "bash",
+        args: [
+          "-lc",
+          `${JSON.stringify(process.execPath)} -e "require('node:http').createServer(()=>{}).listen(0); setInterval(()=>{},1000)" >/dev/null 2>&1 & echo ready`,
+        ],
+        mode: "foreground",
+        wallClockTimeoutMs: 10_000,
+        idleTimeoutMs: 10_000,
+        gracePeriodMs: 150,
+        exitDrainMs: 120,
+      });
+      expect(result.stdout).toContain("ready");
+      expect(result.durationMs).toBeLessThan(2_000);
+      expect(result.lingeringPids).toEqual([]);
+      if (result.pid !== undefined) {
+        expect(listProcessGroupPids(result.pid)).toEqual([]);
+      }
+    },
+  );
+});
+
 describe("runWatchedProcess adversarial hung tree", () => {
   it.skipIf(!isPosix)(
     "terminates sleep + child process group with zero lingering PIDs",

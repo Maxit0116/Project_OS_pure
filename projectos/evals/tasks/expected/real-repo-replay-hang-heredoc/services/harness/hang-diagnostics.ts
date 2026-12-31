@@ -369,8 +369,10 @@ function rootCauseFor(
 }
 
 const FOREGROUND_SERVER_VERIFY_HINT =
-  "action: verify HTTP in one subshell — " +
-  "`node server.mjs & PID=$!; sleep 0.3; curl -sf http://127.0.0.1:PORT/path; kill $PID`";
+  "action: verify HTTP in one self-contained probe — " +
+  "`node server.mjs >/dev/null 2>&1 & PID=$!; trap 'kill $PID 2>/dev/null' EXIT; " +
+  "sleep 0.3; curl -sf http://127.0.0.1:PORT/path` " +
+  "(redirect stdio; never use `kill %1` — job control fails in non-interactive bash)";
 
 function buildBlock(input: {
   runner: TestRunnerKind;
@@ -396,7 +398,8 @@ function buildBlock(input: {
   if (looksLikeForegroundLongLivedServer(input.command)) {
     lines.push(FOREGROUND_SERVER_VERIFY_HINT);
     lines.push(
-      "action: do NOT run long-lived servers in foreground bash (use & + curl + kill)",
+      "action: do NOT run long-lived servers in foreground bash " +
+        "(use redirected & + trap EXIT + curl; avoid kill %1)",
     );
   } else if (input.runner === "node-test") {
     lines.push(
@@ -728,6 +731,7 @@ export function foregroundServerHangHint(command: string): string {
     `detected: ${truncateCmd(command)}`,
     "hint: long-lived servers never exit in foreground bash",
     FOREGROUND_SERVER_VERIFY_HINT,
+    "action: prefer a self-contained probe script; OS reaps leftover process groups on bash exit",
     "=== end diagnostic ===",
   ].join("\n");
 }

@@ -228,6 +228,7 @@ export {
 export type {
   RuntimeAssertionResult,
   RuntimeHttpAssertion,
+  RuntimeParallelBurst,
   RuntimeReadyCheck,
   RuntimeVerificationResult,
   RuntimeVerifierSpec,

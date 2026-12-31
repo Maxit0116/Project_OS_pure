@@ -327,6 +327,8 @@ test_pool.py::test_drain
       expect(report.rootCauseHint).toMatch(/long-lived server/i);
       expect(report.diagnosticBlock).toMatch(/curl/);
       expect(report.diagnosticBlock).toMatch(/PID/);
+      expect(report.diagnosticBlock).toMatch(/trap/);
+      expect(report.diagnosticBlock).toMatch(/kill %1/);
       expect(report.diagnosticBlock.split("\n").length).toBeLessThan(15);
     });
   });

@@ -132,7 +132,8 @@ export const editFileTool: AgentToolDefinition = {
   description:
     "Precision Search/Replace edit (exact→trimmed→indent unique match; " +
     "atomic; returns unified diff + nearby-line hints on mismatch). " +
-    "Supports single or multi-hunk edits. Prefer over full rewrites.",
+    "Supports single or multi-hunk edits. Prefer over full rewrites. " +
+    "Trust the returned diff — do not re-read the whole file after a successful patch.",
   readOnly: false,
   parameters: {
     type: "object",

@@ -16,7 +16,7 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  * - **large-repo** (6): V10-1 Path C blind-discovery tasks on a ~40-file monorepo (`--suite large-repo`)
  * - **real-repo-replay** (6): V13-1 Path C full-repo commit-replay against a live
  *   `projectos/` snapshot (hundreds of real TS sources; behavioral vitest + tsc)
- * - **runtime-fullstack** (3): V14-3 Path C live HTTP/API Node server tasks graded by
+ * - **runtime-fullstack** (6): V14-3 / V16 Path C live HTTP/API Node server tasks graded by
  *   booting `server.mjs` + `runRuntimeVerification` (`--suite runtime-fullstack`)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live

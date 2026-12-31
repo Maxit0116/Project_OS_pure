@@ -5,6 +5,7 @@
 
 import type {
   RuntimeHttpAssertion,
+  RuntimeParallelBurst,
   RuntimeVerifierSpec,
 } from "../../../services/harness/runtime-verifier.js";
 
@@ -12,6 +13,9 @@ export const RUNTIME_FULLSTACK_TASK_IDS = [
   "runtime-fullstack-auth-middleware-order",
   "runtime-fullstack-pagination-cursor",
   "runtime-fullstack-graceful-error-json",
+  "runtime-fullstack-sse-events",
+  "runtime-fullstack-json-store-race",
+  "runtime-fullstack-request-id-isolation",
 ] as const;
 
 export type RuntimeFullstackTaskId = (typeof RUNTIME_FULLSTACK_TASK_IDS)[number];
@@ -154,17 +158,159 @@ function gracefulErrorAssertions(): RuntimeHttpAssertion[] {
   ];
 }
 
+function sseAssertions(): RuntimeHttpAssertion[] {
+  return [
+    {
+      name: "health",
+      method: "GET",
+      path: "/health",
+      expectStatus: 200,
+      expectJsonSubset: { ok: true },
+    },
+    {
+      name: "sse-stream",
+      method: "GET",
+      path: "/api/events",
+      expectStatus: 200,
+      expectHeaders: {
+        "content-type": "text/event-stream; charset=utf-8",
+      },
+      expectBodyIncludes: "event: ready\ndata: {\"ok\":true}",
+    },
+    {
+      name: "sse-tick-frame",
+      method: "GET",
+      path: "/api/events",
+      expectStatus: 200,
+      expectBodyIncludes: "event: tick\ndata: {\"n\":1}",
+    },
+    {
+      name: "sse-done-frame",
+      method: "GET",
+      path: "/api/events",
+      expectStatus: 200,
+      expectBodyIncludes: "event: done\ndata: {\"ok\":true}",
+    },
+  ];
+}
+
+function jsonStoreSequentialAssertions(): RuntimeHttpAssertion[] {
+  return [
+    {
+      name: "health",
+      method: "GET",
+      path: "/health",
+      expectStatus: 200,
+      expectJsonSubset: { ok: true },
+    },
+    {
+      name: "reset",
+      method: "POST",
+      path: "/api/reset",
+      expectStatus: 200,
+      expectJsonSubset: { value: 0 },
+    },
+  ];
+}
+
+function jsonStoreBurst(): RuntimeParallelBurst {
+  return {
+    name: "concurrent-inc",
+    count: 20,
+    request: {
+      method: "POST",
+      path: "/api/inc",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+      expectStatus: 200,
+    },
+    followUp: [
+      {
+        name: "counter-after-burst",
+        method: "GET",
+        path: "/api/counter",
+        expectStatus: 200,
+        expectJsonSubset: { value: 20 },
+      },
+    ],
+  };
+}
+
+function requestIdSequentialAssertions(): RuntimeHttpAssertion[] {
+  return [
+    {
+      name: "health",
+      method: "GET",
+      path: "/health",
+      expectStatus: 200,
+      expectJsonSubset: { ok: true },
+    },
+  ];
+}
+
+function requestIdBurst(): RuntimeParallelBurst {
+  const ids = [
+    "req-alpha",
+    "req-bravo",
+    "req-charlie",
+    "req-delta",
+    "req-echo",
+    "req-foxtrot",
+    "req-golf",
+    "req-hotel",
+  ];
+  return {
+    name: "concurrent-echo",
+    requests: ids.map((id) => ({
+      name: `echo-${id}`,
+      method: "POST",
+      path: "/api/echo",
+      headers: {
+        "content-type": "application/json",
+        "x-request-id": id,
+      },
+      body: JSON.stringify({ message: id }),
+      expectStatus: 200,
+      expectJsonSubset: { message: id, requestId: id },
+      expectHeaders: { "x-request-id": id },
+    })),
+  };
+}
+
 /** Build a live-server verification spec for a workspace + task id. */
 export function buildRuntimeFullstackSpec(
   taskId: RuntimeFullstackTaskId,
   workspaceDir: string,
 ): RuntimeVerifierSpec {
-  const assertions =
-    taskId === "runtime-fullstack-auth-middleware-order"
-      ? authAssertions()
-      : taskId === "runtime-fullstack-pagination-cursor"
-        ? paginationAssertions()
-        : gracefulErrorAssertions();
+  let assertions: RuntimeHttpAssertion[];
+  let parallelBurst: RuntimeParallelBurst | undefined;
+
+  switch (taskId) {
+    case "runtime-fullstack-auth-middleware-order":
+      assertions = authAssertions();
+      break;
+    case "runtime-fullstack-pagination-cursor":
+      assertions = paginationAssertions();
+      break;
+    case "runtime-fullstack-graceful-error-json":
+      assertions = gracefulErrorAssertions();
+      break;
+    case "runtime-fullstack-sse-events":
+      assertions = sseAssertions();
+      break;
+    case "runtime-fullstack-json-store-race":
+      assertions = jsonStoreSequentialAssertions();
+      parallelBurst = jsonStoreBurst();
+      break;
+    case "runtime-fullstack-request-id-isolation":
+      assertions = requestIdSequentialAssertions();
+      parallelBurst = requestIdBurst();
+      break;
+    default: {
+      const _exhaustive: never = taskId;
+      throw new Error(`Unknown runtime-fullstack task: ${_exhaustive}`);
+    }
+  }
 
   return {
     startCommand: "node server.mjs",
@@ -177,6 +323,7 @@ export function buildRuntimeFullstackSpec(
       readyTimeoutMs: 8_000,
     },
     httpAssertions: assertions,
+    ...(parallelBurst ? { parallelBurst } : {}),
     totalTimeoutMs: 20_000,
   };
 }

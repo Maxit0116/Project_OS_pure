@@ -10,7 +10,7 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - **6 self-repo** Path C multi-file TypeScript tasks (V9-4) via `--suite self-repo`.
 - **6 large-repo** Path C blind-discovery tasks on a ~40-file TypeScript monorepo (V10-1) via `--suite large-repo`.
 - **6 real-repo-replay** Path C full-repo commit-replay tasks (V13-1) via `--suite real-repo-replay` — isolated snapshot of the live `projectos/` tree (hundreds of real TS sources; behavioral vitest + focused `tsc --noEmit`).
-- **3 runtime-fullstack** Path C live HTTP/API Node server tasks (V14-3) via `--suite runtime-fullstack` — graded by booting `server.mjs` + `runRuntimeVerification` (ephemeral PORT, process-group cleanup).
+- **6 runtime-fullstack** Path C live HTTP/API Node server tasks (V14-3 / V16) via `--suite runtime-fullstack` — graded by booting `server.mjs` + `runRuntimeVerification` (ephemeral PORT, process-group cleanup; includes SSE + concurrent race bursts).
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
 - Built-in runners: `mock` (oracle overlay), `tool-loop` (live Path A), `claude-code` / `codex` (live Path B), `acp` (Path C ACP), `grok-build` (V13-4 Grok Build Cloud Agents), `deepseek` (live OpenAI-compatible / DeepSeek), `deepseek-baseline` (V13-2 raw DeepSeek harness with Path C upgrades off).

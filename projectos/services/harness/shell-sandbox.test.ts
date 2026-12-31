@@ -457,6 +457,35 @@ describe("shell sandbox (H3.B)", () => {
     expect(after.status).toBe("passed");
   }, 20_000);
 
+  it.skipIf(process.platform === "win32")(
+    "V16: background node & echo done returns in <2s with no lingering children",
+    async () => {
+      const root = mkdtempSync(join(tmpdir(), "pos-sbx-exit-reap-"));
+      const started = Date.now();
+      const result = await runHarnessShell({
+        workspaceRoot: root,
+        command: {
+          command: "/bin/bash",
+          args: [
+            "-lc",
+            `${JSON.stringify(process.execPath)} -e "setInterval(()=>{},1000)" & echo done`,
+          ],
+          timeoutMs: 10_000,
+        },
+        policy: writeCapabilityContext({ allowedWritePaths: ["src/a.ts"] }),
+        permissionRules: [{ effect: "allow", tool: "shell" }],
+      });
+      const elapsed = Date.now() - started;
+      expect(result.status).toBe("passed");
+      expect(result.exitCode).toBe(0);
+      expect(result.stdout ?? result.output ?? "").toContain("done");
+      expect(result.timedOut).toBe(false);
+      expect(elapsed).toBeLessThan(2_000);
+      expect(result.processCleanup).toBe("process-group");
+    },
+    15_000,
+  );
+
   it("kills the spawned process group when the run is cancelled", async () => {
     const root = mkdtempSync(join(tmpdir(), "pos-sbx-kill-"));
     const grandPidFile = join(root, "grand.pid");
