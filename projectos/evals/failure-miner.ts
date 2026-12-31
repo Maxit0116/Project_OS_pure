@@ -1,5 +1,6 @@
 /**
  * V28 Track D — Eval Trajectory Failure-Pattern Miner.
+ * V30 Track C — surfaces testHangKills, bashMutationEdits, and zeroEditRuns.
  *
  * Reads a directory of `trajectories.jsonl` files and deterministically
  * clusters failures by failureClass, stopReason, deadEndBreakerTriggers,
@@ -20,6 +21,10 @@ import {
   TRAJECTORY_JSONL_NAME,
   type CodingTrajectoryRecord,
 } from "../services/harness/trajectory-store.js";
+import {
+  V30_TOOL_OUTPUT_MARKERS,
+  type V30CeilingTelemetry,
+} from "./telemetry.js";
 
 export type FailureMinerToolPattern = {
   /** Ordered failing tool names, e.g. `edit_file>run_shell`. */
@@ -39,6 +44,21 @@ export type FailureMinerCluster = {
   topFailingToolPatterns: FailureMinerToolPattern[];
 };
 
+export type FailureMinerV30Signals = {
+  /** Sum of test-hang kills across mined records (structured + markers). */
+  testHangKills: number;
+  /** Sum of bash-mutation edit counts across mined records. */
+  bashMutationEdits: number;
+  /** Records that ended with zero modified source files. */
+  zeroEditRuns: number;
+  /** Task ids for zero-edit runs (sorted, unique). */
+  zeroEditTaskIds: string[];
+  /** Failed records with at least one test-hang kill. */
+  failedWithTestHangKills: number;
+  /** Failed records with at least one bash-mutation edit. */
+  failedWithBashMutationEdits: number;
+};
+
 export type FailureMinerReport = {
   schemaVersion: 1;
   sourceDir: string;
@@ -52,6 +72,8 @@ export type FailureMinerReport = {
   /** Aggregate dead-end signal rates among failures (0–1). */
   deadEndBreakerRate: number;
   deadEndRollbackRate: number;
+  /** V30 ceiling signals (always present; 0 when absent). */
+  v30: FailureMinerV30Signals;
   markdown: string;
 };
 
@@ -230,6 +252,77 @@ function clusterKey(
   ].join("×");
 }
 
+function countMarkerInText(text: string, marker: string): number {
+  if (!text || !marker) return 0;
+  let count = 0;
+  let from = 0;
+  while (from < text.length) {
+    const idx = text.indexOf(marker, from);
+    if (idx < 0) break;
+    count += 1;
+    from = idx + marker.length;
+  }
+  return count;
+}
+
+function readOptionalCount(
+  record: CodingTrajectoryRecord,
+  key: keyof V30CeilingTelemetry,
+): number | undefined {
+  const value = (record as unknown as Record<string, unknown>)[key];
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.floor(value));
+}
+
+/**
+ * Extract V30 hang / bash-mutation counters from a trajectory record.
+ * Prefers structured fields when present; otherwise scans tool output previews
+ * (+ verifierSummary / errorSummary) for Track A/B markers.
+ */
+export function extractV30SignalsFromTrajectory(
+  record: CodingTrajectoryRecord,
+): Pick<V30CeilingTelemetry, "testHangKills" | "bashMutationEdits"> & {
+  zeroEdit: boolean;
+} {
+  const structuredHang = readOptionalCount(record, "testHangKills");
+  const structuredBash = readOptionalCount(record, "bashMutationEdits");
+
+  let markerHang = 0;
+  let markerBash = 0;
+  for (const call of record.toolCalls) {
+    const preview = call.outputPreview ?? "";
+    markerHang += countMarkerInText(
+      preview,
+      V30_TOOL_OUTPUT_MARKERS.testHang,
+    );
+    markerBash += countMarkerInText(
+      preview,
+      V30_TOOL_OUTPUT_MARKERS.bashMutation,
+    );
+  }
+  const summaryBlob = [
+    record.verifierSummary ?? "",
+    record.errorSummary ?? "",
+  ].join("\n");
+  markerHang += countMarkerInText(
+    summaryBlob,
+    V30_TOOL_OUTPUT_MARKERS.testHang,
+  );
+  markerBash += countMarkerInText(
+    summaryBlob,
+    V30_TOOL_OUTPUT_MARKERS.bashMutation,
+  );
+
+  // Zero-edit analysis paralysis: trajectory ended with no modified paths.
+  const zeroEdit = (record.changedPaths?.length ?? 0) === 0;
+
+  return {
+    testHangKills: structuredHang ?? markerHang,
+    bashMutationEdits: structuredBash ?? markerBash,
+    zeroEdit,
+  };
+}
+
 function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
   const lines: string[] = [];
   lines.push(`# Trajectory failure-pattern report`);
@@ -249,6 +342,29 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
   );
   lines.push(
     `| Dead-end rollback rate (failed) | ${(report.deadEndRollbackRate * 100).toFixed(1)}% |`,
+  );
+  lines.push(`| V30 testHangKills (sum) | ${report.v30.testHangKills} |`);
+  lines.push(
+    `| V30 bashMutationEdits (sum) | ${report.v30.bashMutationEdits} |`,
+  );
+  lines.push(`| V30 zeroEditRuns | ${report.v30.zeroEditRuns} |`);
+  lines.push("");
+  lines.push(`## V30 ceiling signals`);
+  lines.push("");
+  lines.push(
+    `- testHangKills=${report.v30.testHangKills} (failed-with-hang=${report.v30.failedWithTestHangKills})`,
+  );
+  lines.push(
+    `- bashMutationEdits=${report.v30.bashMutationEdits} (failed-with-bash-mutation=${report.v30.failedWithBashMutationEdits})`,
+  );
+  lines.push(
+    `- zeroEditRuns=${report.v30.zeroEditRuns}` +
+      (report.v30.zeroEditTaskIds.length > 0
+        ? ` (tasks: ${report.v30.zeroEditTaskIds
+            .slice(0, 8)
+            .map((id) => `\`${id}\``)
+            .join(", ")}${report.v30.zeroEditTaskIds.length > 8 ? ", …" : ""})`
+        : ""),
   );
   lines.push("");
   lines.push(
@@ -303,6 +419,21 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
         `- Dead-end rollback used on ${(report.deadEndRollbackRate * 100).toFixed(1)}% of failures — confirm rollback backend + resume quality.`,
       );
     }
+    if (report.v30.testHangKills > 0) {
+      lines.push(
+        `- V30 test-hang kills observed (sum=${report.v30.testHangKills}) — confirm Smart Test-Hang Watchdog coverage.`,
+      );
+    }
+    if (report.v30.bashMutationEdits > 0) {
+      lines.push(
+        `- V30 bash mutation edits observed (sum=${report.v30.bashMutationEdits}) — confirm Bash Mutation Accounting.`,
+      );
+    }
+    if (report.v30.zeroEditRuns > 0) {
+      lines.push(
+        `- V30 zero-edit runs=${report.v30.zeroEditRuns} — prioritize Zero-Edit Guard / Pre-Finish Gate coverage.`,
+      );
+    }
     for (const cluster of report.clusters.slice(0, 5)) {
       lines.push(
         `- Cluster \`${cluster.failureClass}×${cluster.stopReason}\` (breaker=${cluster.deadEndBreakerTriggers}, rollback=${cluster.deadEndRollbacks}, n=${cluster.count}): prioritize regression coverage for taskIds ${cluster.taskIds
@@ -337,6 +468,22 @@ export function mineFailurePatterns(
 
   let breakerHits = 0;
   let rollbackHits = 0;
+  let testHangKills = 0;
+  let bashMutationEdits = 0;
+  let zeroEditRuns = 0;
+  let failedWithTestHangKills = 0;
+  let failedWithBashMutationEdits = 0;
+  const zeroEditTaskIds = new Set<string>();
+
+  for (const record of records) {
+    const v30 = extractV30SignalsFromTrajectory(record);
+    testHangKills += v30.testHangKills;
+    bashMutationEdits += v30.bashMutationEdits;
+    if (v30.zeroEdit) {
+      zeroEditRuns += 1;
+      zeroEditTaskIds.add(record.taskId);
+    }
+  }
 
   for (const record of failed) {
     const failureClass = record.failureClass ?? "unknown";
@@ -351,6 +498,10 @@ export function mineFailurePatterns(
     );
     if (deadEndBreakerTriggers > 0) breakerHits += 1;
     if (deadEndRollbacks > 0) rollbackHits += 1;
+
+    const v30 = extractV30SignalsFromTrajectory(record);
+    if (v30.testHangKills > 0) failedWithTestHangKills += 1;
+    if (v30.bashMutationEdits > 0) failedWithBashMutationEdits += 1;
 
     const key = clusterKey(
       failureClass,
@@ -417,6 +568,14 @@ export function mineFailurePatterns(
     topFailingToolPatterns,
     deadEndBreakerRate,
     deadEndRollbackRate,
+    v30: {
+      testHangKills,
+      bashMutationEdits,
+      zeroEditRuns,
+      zeroEditTaskIds: [...zeroEditTaskIds].sort((a, b) => a.localeCompare(b)),
+      failedWithTestHangKills,
+      failedWithBashMutationEdits,
+    },
   };
 
   return {

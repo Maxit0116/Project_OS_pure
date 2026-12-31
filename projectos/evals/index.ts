@@ -256,8 +256,36 @@ export type {
 export {
   cacheHitRate,
   emptyVerifierMetrics,
+  emptyV30CeilingTelemetry,
+  formatV30CeilingTelemetryLine,
+  hasV30CeilingTelemetry,
   mergeRunTelemetry,
   mergeVerifierMetrics,
+  mergeV30CeilingTelemetry,
   telemetryFromToolLoopResult,
   verifierMetricsFromEvents,
+  v30CeilingTelemetryFromEvents,
+  v30CeilingTelemetryFromLoopStats,
+  V30_TOOL_OUTPUT_MARKERS,
 } from "./telemetry.js";
+export type { V30CeilingTelemetry } from "./telemetry.js";
+
+export {
+  extractV30SignalsFromTrajectory,
+  findTrajectoryJsonlFiles,
+  formatFailureMinerJson,
+  formatFailureMinerMarkdown,
+  loadTrajectoriesFromDirectory,
+  loadTrajectoriesFromJsonl,
+  mineFailurePatterns,
+} from "./failure-miner.js";
+export type {
+  FailureMinerCluster,
+  FailureMinerReport,
+  FailureMinerToolPattern,
+  FailureMinerV30Signals,
+  MineFailurePatternsOptions,
+} from "./failure-miner.js";
+
+export { v30CeilingTotalsOf } from "./ab-compare.js";
+export type { AbV30CeilingPair } from "./ab-compare.js";

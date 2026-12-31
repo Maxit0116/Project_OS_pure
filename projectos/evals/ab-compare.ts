@@ -3,6 +3,9 @@
  *
  * Compares two eval JSON reports (or live runner outputs) with McNemar-style
  * paired win/loss accounting on the exact same task set.
+ *
+ * V30: optional ceiling-telemetry summary (defaults to 0 when absent so
+ * Track C stays backward-compatible with V28/V29 artifacts).
  */
 import type {
   EvalReport,
@@ -10,6 +13,15 @@ import type {
   FailureTaxonomy,
 } from "./types.js";
 import { emptyTaxonomyCounts } from "./grader.js";
+import {
+  formatV30CeilingTelemetryLine,
+  type V30CeilingTelemetry,
+} from "./telemetry.js";
+
+export type AbV30CeilingPair = {
+  baseline: V30CeilingTelemetry;
+  candidate: V30CeilingTelemetry;
+};
 
 export type AbTaskOutcome =
   | "candidate_won"
@@ -75,6 +87,8 @@ export interface AbCompareReport {
       candidate: Readonly<Record<FailureTaxonomy, number>>;
       delta: Readonly<Record<FailureTaxonomy, number>>;
     };
+    /** V30 ceiling counters (always present; 0 when reports omit them). */
+    v30Ceiling: AbV30CeilingPair;
   };
   mcnemar: AbMcNemarSummary;
   tasks: readonly AbTaskRow[];
@@ -108,6 +122,18 @@ function totalTokensOf(report: EvalReport): number {
 
 function cacheHitRateOf(report: EvalReport): number {
   return report.telemetryTotals?.cacheHitRate ?? 0;
+}
+
+/** Extract V30 ceiling totals from a report, defaulting each counter to 0. */
+export function v30CeilingTotalsOf(report: EvalReport): V30CeilingTelemetry {
+  const t = report.telemetryTotals;
+  return {
+    bestCheckpointRestores: t?.bestCheckpointRestores ?? 0,
+    zeroEditGuardTriggers: t?.zeroEditGuardTriggers ?? 0,
+    preFinishGateTriggers: t?.preFinishGateTriggers ?? 0,
+    testHangKills: t?.testHangKills ?? 0,
+    bashMutationEdits: t?.bashMutationEdits ?? 0,
+  };
 }
 
 function failureCategoryOf(task: EvalTaskReport): FailureTaxonomy | null {
@@ -232,6 +258,10 @@ export function compareAbReports(
         candidate: { ...candidate.failureTaxonomyCounts },
         delta: failureDelta,
       },
+      v30Ceiling: {
+        baseline: v30CeilingTotalsOf(baseline),
+        candidate: v30CeilingTotalsOf(candidate),
+      },
     },
     mcnemar: computeMcNemarSummary(rows),
     tasks: rows,
@@ -301,6 +331,15 @@ export function renderAbCompareMarkdown(report: AbCompareReport): string {
   lines.push(
     `| Cache hit rate | ${(h.cacheHitRate.baseline * 100).toFixed(1)}% | ${(h.cacheHitRate.candidate * 100).toFixed(1)}% | ${fmtPp(h.cacheHitRate.deltaPp)} |`,
   );
+  lines.push("");
+  lines.push(`## V30 ceiling telemetry`);
+  lines.push("");
+  lines.push(formatV30CeilingTelemetryLine(h.v30Ceiling.baseline, {
+    label: "Baseline V30 ceiling",
+  }));
+  lines.push(formatV30CeilingTelemetryLine(h.v30Ceiling.candidate, {
+    label: "Candidate V30 ceiling",
+  }));
   lines.push("");
   lines.push(`## AG-14 failure breakdown`);
   lines.push("");
