@@ -34,9 +34,14 @@ export {
   formatVerificationReportSummary,
   buildDeterministicRepairPrompt,
   workspaceHasUncommittedChanges,
+  snapshotWorkspaceFiles,
+  workspaceFingerprintChanged,
+  workspaceHasChangesSince,
   discoverWorkspaceTsconfigProjects,
   hasWorkspaceTsconfigProjects,
 } from "./workspace-verification.js";
+
+export type { WorkspaceFileFingerprint } from "./workspace-verification.js";
 
 export {
   emptyVerifierMetrics,

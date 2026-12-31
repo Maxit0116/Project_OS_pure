@@ -13,14 +13,16 @@
  * `--test-timeout` for `node --test` so unsettled promises fail fast.
  */
 
+import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import {
   existsSync,
   readdirSync,
   readFileSync,
   statSync,
+  type Dirent,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { analyzeCommandTimeout } from "../../harness/hang-diagnostics.js";
@@ -89,6 +91,121 @@ export function workspaceHasUncommittedChanges(
   } catch {
     return false;
   }
+}
+
+/** Lightweight path → `mtimeMs:size` fingerprint for non-git temp workspaces. */
+export type WorkspaceFileFingerprint = ReadonlyMap<string, string>;
+
+const SNAPSHOT_SKIP_DIRS = new Set([
+  ".git",
+  "node_modules",
+  ".projectos",
+  "dist",
+  "build",
+  "coverage",
+  ".turbo",
+  ".next",
+  ".cache",
+]);
+
+const DEFAULT_SNAPSHOT_MAX_FILES = 4_000;
+/** Content-hash files at or under this size so same-size edits still flip. */
+const SNAPSHOT_CONTENT_HASH_MAX_BYTES = 256_000;
+
+function fingerprintFile(absolutePath: string, mtimeMs: number, size: number): string {
+  const base = `${mtimeMs}:${size}`;
+  if (size > SNAPSHOT_CONTENT_HASH_MAX_BYTES) return base;
+  try {
+    const body = readFileSync(absolutePath);
+    const digest = createHash("sha1").update(body).digest("hex").slice(0, 16);
+    return `${base}:${digest}`;
+  } catch {
+    return base;
+  }
+}
+
+/**
+ * V12-2: shallow-walk workspace files into a mtime/size fingerprint map.
+ * Skips heavy/ignored dirs. Used when git porcelain is unavailable (pure
+ * temp dirs used by large-repo fixtures such as schema-migration-v2).
+ */
+export function snapshotWorkspaceFiles(
+  workspaceRoot: string,
+  options: { maxFiles?: number } = {},
+): WorkspaceFileFingerprint {
+  const maxFiles = options.maxFiles ?? DEFAULT_SNAPSHOT_MAX_FILES;
+  const out = new Map<string, string>();
+  const root = resolve(workspaceRoot);
+
+  const walk = (dir: string): void => {
+    if (out.size >= maxFiles) return;
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (out.size >= maxFiles) return;
+      const name = String(entry.name);
+      if (name === "." || name === "..") continue;
+      if (SNAPSHOT_SKIP_DIRS.has(name)) continue;
+      const absolute = join(dir, name);
+      if (entry.isDirectory()) {
+        walk(absolute);
+        continue;
+      }
+      if (!entry.isFile() && !entry.isSymbolicLink()) continue;
+      try {
+        const st = statSync(absolute);
+        if (!st.isFile()) continue;
+        const rel = relative(root, absolute).replace(/\\/g, "/");
+        if (!rel || rel.startsWith("..")) continue;
+        out.set(
+          rel,
+          fingerprintFile(absolute, Number(st.mtimeMs), Number(st.size)),
+        );
+      } catch {
+        // ignore unreadable / raced paths
+      }
+    }
+  };
+
+  walk(root);
+  return out;
+}
+
+export function workspaceFingerprintChanged(
+  baseline: WorkspaceFileFingerprint,
+  current: WorkspaceFileFingerprint,
+): boolean {
+  if (baseline.size !== current.size) return true;
+  for (const [path, fp] of current) {
+    if (baseline.get(path) !== fp) return true;
+  }
+  for (const path of baseline.keys()) {
+    if (!current.has(path)) return true;
+  }
+  return false;
+}
+
+/**
+ * V12-2: detect workspace mutations from git porcelain when available,
+ * otherwise compare against a pre-run mtime/size fingerprint so pure-bash
+ * edits in non-git temp workspaces still arm postEditVerifier.
+ */
+export function workspaceHasChangesSince(
+  workspaceRoot: string,
+  baseline: WorkspaceFileFingerprint | null | undefined,
+): boolean {
+  if (isGitRepo(workspaceRoot)) {
+    return workspaceHasUncommittedChanges(workspaceRoot);
+  }
+  if (!baseline) return false;
+  return workspaceFingerprintChanged(
+    baseline,
+    snapshotWorkspaceFiles(workspaceRoot),
+  );
 }
 
 const NESTED_PACKAGE_DIRS = ["packages", "apps", "services", "libs"] as const;
