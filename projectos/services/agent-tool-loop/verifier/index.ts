@@ -62,6 +62,7 @@ export {
 
 export {
   DEFAULT_SPEC_DIFF_CHAR_BUDGET,
+  SPEC_VERIFIER_PRE_EXHAUSTION_REMAINING_TURNS,
   SPEC_VERIFIER_SYSTEM_PROMPT,
   emptySpecVerifierMetrics,
   shouldRunSpecVerifier,

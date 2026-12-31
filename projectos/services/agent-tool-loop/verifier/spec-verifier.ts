@@ -106,9 +106,19 @@ export const SPEC_VERIFIER_SYSTEM_PROMPT = [
   "No markdown fences. No preamble.",
 ].join("\n");
 
+/** Remaining turns at/below which V23 pre-exhaustion SPEC rescue may fire. */
+export const SPEC_VERIFIER_PRE_EXHAUSTION_REMAINING_TURNS = 4;
+
 /**
- * Whether the SPEC verifier should run on this completion attempt.
- * Opt-in only when DiffVerifier had no automated test suite.
+ * Whether the SPEC verifier should run.
+ *
+ * Classic path (V21): model declared completed (`toolCallCount === 0`) after
+ * a testless DiffVerifier pass.
+ *
+ * V23 rescue path: still at most 1×/task, but may fire early when the agent
+ * is stuck (dead-end breaker) or near max_turns (remaining ≤ 4) — even if the
+ * model keeps emitting tools. Zero overhead when unit tests already ran
+ * (`testsSkipped === false`, e.g. large-repo).
  */
 export function shouldRunSpecVerifier(input: {
   enabled: boolean;
@@ -121,15 +131,29 @@ export function shouldRunSpecVerifier(input: {
   turn: number;
   maxTurns: number;
   toolCallCount: number;
+  /** V23: dead-end breaker trips so far this run. */
+  deadEndBreakerTriggers?: number;
 }): boolean {
   if (!input.enabled) return false;
   if (input.alreadyUsed) return false;
-  if (input.toolCallCount > 0) return false;
   if (!input.sourceEdited) return false;
   if (!input.testsSkipped) return false;
   // Need at least one turn of headroom to act on a FAIL repair.
   if (input.turn >= input.maxTurns) return false;
-  return true;
+
+  // Classic completion path: model stopped with no tools this turn.
+  if (input.toolCallCount === 0) return true;
+
+  // V23: pre-exhaustion / post-breaker rescue while the model is still looping.
+  const remaining = input.maxTurns - input.turn;
+  const breakerTripped =
+    typeof input.deadEndBreakerTriggers === "number" &&
+    Number.isFinite(input.deadEndBreakerTriggers) &&
+    input.deadEndBreakerTriggers >= 1;
+  if (breakerTripped || remaining <= SPEC_VERIFIER_PRE_EXHAUSTION_REMAINING_TURNS) {
+    return true;
+  }
+  return false;
 }
 
 function truncateDiff(diff: string, maxChars: number): {
