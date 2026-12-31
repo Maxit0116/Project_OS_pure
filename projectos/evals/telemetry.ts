@@ -5,6 +5,12 @@
  */
 import type { AgentToolLoopEvent, AgentToolLoopResult } from "../services/agent-tool-loop/index.js";
 import type { EvalRunTelemetry, EvalVerifierMetrics } from "./types.js";
+import {
+  mergeX2AdoptionTelemetry,
+  mergeX3AdoptionTelemetry,
+  normalizeX3AdoptionTelemetry,
+  x2AdoptionFromLoopMetrics,
+} from "./x2-adoption-telemetry.js";
 
 /** V30 ceiling telemetry counters (always non-negative integers). */
 export type V30CeilingTelemetry = {
@@ -401,6 +407,10 @@ export function telemetryFromToolLoopResult(
     v30.preFinishGateTriggers > 0 ||
     v30.testHangKills > 0 ||
     v30.bashMutationEdits > 0;
+  const x2Adoption = x2AdoptionFromLoopMetrics(result.x2Adoption);
+  const x3Adoption = normalizeX3AdoptionTelemetry(
+    (result as { x3Adoption?: unknown }).x3Adoption,
+  );
   return {
     inputTokens,
     outputTokens: result.usage.outputTokens,
@@ -453,6 +463,8 @@ export function telemetryFromToolLoopResult(
         }
       : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
+    ...(x2Adoption ? { x2Adoption } : {}),
+    ...(x3Adoption ? { x3Adoption } : {}),
   };
 }
 
@@ -548,6 +560,8 @@ export function mergeRunTelemetry(
           b.verifierMetrics ?? emptyVerifierMetrics(),
         )
       : undefined;
+  const x2Adoption = mergeX2AdoptionTelemetry(a.x2Adoption, b.x2Adoption);
+  const x3Adoption = mergeX3AdoptionTelemetry(a.x3Adoption, b.x3Adoption);
   return {
     inputTokens,
     outputTokens,
@@ -626,5 +640,7 @@ export function mergeRunTelemetry(
       : {}),
     ...(specVerifier ? { specVerifier } : {}),
     ...(tierUsage ? { tierUsage } : {}),
+    ...(x2Adoption ? { x2Adoption } : {}),
+    ...(x3Adoption ? { x3Adoption } : {}),
   };
 }

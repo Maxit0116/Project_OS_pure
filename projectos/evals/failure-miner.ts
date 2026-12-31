@@ -25,6 +25,20 @@ import {
   V30_TOOL_OUTPUT_MARKERS,
   type V30CeilingTelemetry,
 } from "./telemetry.js";
+import {
+  accumulateX2AdoptionTotals,
+  emptyX2AdoptionTotals,
+  extractX2AdoptionFromTrajectory,
+  extractX3AdoptionFromTrajectory,
+  formatX2AdoptionTelemetryLine,
+  hasX2AdoptionTotals,
+  mergeX3AdoptionTelemetry,
+  type EvalX2AdoptionTotals,
+  type EvalX3AdoptionTelemetry,
+  x2CachePrefixStableRate,
+  x2RepoBootstrapInjectedRate,
+  x2RepoBootstrapTokensAvg,
+} from "./x2-adoption-telemetry.js";
 
 export type FailureMinerToolPattern = {
   /** Ordered failing tool names, e.g. `edit_file>run_shell`. */
@@ -59,6 +73,12 @@ export type FailureMinerV30Signals = {
   failedWithBashMutationEdits: number;
 };
 
+export type FailureMinerX2AdoptionSignals = EvalX2AdoptionTotals & {
+  cachePrefixStableRate: number;
+  repoBootstrapInjectedRate: number;
+  repoBootstrapTokensAvg: number;
+};
+
 export type FailureMinerReport = {
   schemaVersion: 1;
   sourceDir: string;
@@ -74,6 +94,13 @@ export type FailureMinerReport = {
   deadEndRollbackRate: number;
   /** V30 ceiling signals (always present; 0 when absent). */
   v30: FailureMinerV30Signals;
+  /**
+   * X3-B X2 adoption aggregates across mined trajectories (zeros when older
+   * JSONL lacks x2Adoption).
+   */
+  x2Adoption: FailureMinerX2AdoptionSignals;
+  /** Optional merged X3 counter bag when present on any record. */
+  x3Adoption?: EvalX3AdoptionTelemetry;
   markdown: string;
 };
 
@@ -348,6 +375,30 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
     `| V30 bashMutationEdits (sum) | ${report.v30.bashMutationEdits} |`,
   );
   lines.push(`| V30 zeroEditRuns | ${report.v30.zeroEditRuns} |`);
+  lines.push(
+    `| X2 surgicalExactEdits | ${report.x2Adoption.surgicalExactEdits} |`,
+  );
+  lines.push(
+    `| X2 surgicalFuzzyEdits | ${report.x2Adoption.surgicalFuzzyEdits} |`,
+  );
+  lines.push(
+    `| X2 surgicalAnchorEdits | ${report.x2Adoption.surgicalAnchorEdits} |`,
+  );
+  lines.push(
+    `| X2 syntaxCheckRejections | ${report.x2Adoption.syntaxCheckRejections} |`,
+  );
+  lines.push(
+    `| X2 outputCompressions | ${report.x2Adoption.outputCompressions} |`,
+  );
+  lines.push(
+    `| X2 cachePrefixStable rate | ${(report.x2Adoption.cachePrefixStableRate * 100).toFixed(1)}% |`,
+  );
+  lines.push(
+    `| X2 repoBootstrapInjected rate | ${(report.x2Adoption.repoBootstrapInjectedRate * 100).toFixed(1)}% |`,
+  );
+  lines.push(
+    `| X2 repoBootstrapTokens avg | ${Number.isInteger(report.x2Adoption.repoBootstrapTokensAvg) ? report.x2Adoption.repoBootstrapTokensAvg : report.x2Adoption.repoBootstrapTokensAvg.toFixed(1)} |`,
+  );
   lines.push("");
   lines.push(`## V30 ceiling signals`);
   lines.push("");
@@ -366,6 +417,14 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
             .join(", ")}${report.v30.zeroEditTaskIds.length > 8 ? ", …" : ""})`
         : ""),
   );
+  lines.push("");
+  lines.push(`## X2 adoption signals`);
+  lines.push("");
+  if (!hasX2AdoptionTotals(report.x2Adoption)) {
+    lines.push(`_No x2Adoption fields in mined trajectories (pre-X3-B)._`);
+  } else {
+    lines.push(formatX2AdoptionTelemetryLine(report.x2Adoption));
+  }
   lines.push("");
   lines.push(
     `## Clusters (\`failureClass\` × \`stopReason\` × dead-end signals)`,
@@ -474,6 +533,8 @@ export function mineFailurePatterns(
   let failedWithTestHangKills = 0;
   let failedWithBashMutationEdits = 0;
   const zeroEditTaskIds = new Set<string>();
+  const x2Totals = emptyX2AdoptionTotals();
+  let x3Adoption: EvalX3AdoptionTelemetry | undefined;
 
   for (const record of records) {
     const v30 = extractV30SignalsFromTrajectory(record);
@@ -483,6 +544,14 @@ export function mineFailurePatterns(
       zeroEditRuns += 1;
       zeroEditTaskIds.add(record.taskId);
     }
+    accumulateX2AdoptionTotals(
+      x2Totals,
+      extractX2AdoptionFromTrajectory(record),
+    );
+    x3Adoption = mergeX3AdoptionTelemetry(
+      x3Adoption,
+      extractX3AdoptionFromTrajectory(record),
+    );
   }
 
   for (const record of failed) {
@@ -576,6 +645,13 @@ export function mineFailurePatterns(
       failedWithTestHangKills,
       failedWithBashMutationEdits,
     },
+    x2Adoption: {
+      ...x2Totals,
+      cachePrefixStableRate: x2CachePrefixStableRate(x2Totals),
+      repoBootstrapInjectedRate: x2RepoBootstrapInjectedRate(x2Totals),
+      repoBootstrapTokensAvg: x2RepoBootstrapTokensAvg(x2Totals),
+    },
+    ...(x3Adoption ? { x3Adoption } : {}),
   };
 
   return {

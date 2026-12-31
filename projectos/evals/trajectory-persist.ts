@@ -28,6 +28,22 @@ import type {
   EvalToolCallTrace,
   FailureTaxonomy,
 } from "./types.js";
+import {
+  normalizeX2AdoptionTelemetry,
+  normalizeX3AdoptionTelemetry,
+  type EvalX2AdoptionTelemetry,
+  type EvalX3AdoptionTelemetry,
+} from "./x2-adoption-telemetry.js";
+
+/**
+ * Eval-side trajectory record: CodingTrajectoryRecord plus optional X2/X3
+ * adoption fields. TrajectoryStore.sanitizeRecord strips unknown keys, so
+ * {@link saveEvalReportTrajectories} re-writes JSONL/run JSON after save.
+ */
+export type EvalCodingTrajectoryRecord = CodingTrajectoryRecord & {
+  x2Adoption?: EvalX2AdoptionTelemetry;
+  x3Adoption?: EvalX3AdoptionTelemetry;
+};
 
 const FAILURE_CLASSES = new Set<string>([
   "context_overflow",
@@ -174,6 +190,19 @@ function verifierSummaryOf(task: EvalTaskReport): string | undefined {
       `importCycleDiagnosticsSurfaced=${task.telemetry.importCycleDiagnosticsSurfaced}`,
     );
   }
+  const x2 = task.telemetry?.x2Adoption;
+  if (x2) {
+    parts.push(
+      `x2Adoption surgicalExact=${x2.surgicalExactEdits}` +
+        ` surgicalFuzzy=${x2.surgicalFuzzyEdits}` +
+        ` surgicalAnchor=${x2.surgicalAnchorEdits}` +
+        ` syntaxRej=${x2.syntaxCheckRejections}` +
+        ` compress=${x2.outputCompressions}` +
+        ` cacheStable=${x2.cachePrefixStable ? 1 : 0}` +
+        ` bootstrap=${x2.repoBootstrapInjected ? 1 : 0}` +
+        ` bootstrapTok=${x2.repoBootstrapTokens}`,
+    );
+  }
   if (parts.length === 0) return undefined;
   return parts.join(" | ");
 }
@@ -217,7 +246,7 @@ export function evalTaskToCodingTrajectory(input: {
   suite: string;
   model?: string | null;
   index: number;
-}): CodingTrajectoryRecord {
+}): EvalCodingTrajectoryRecord {
   const { report, task, trace, suite, model, index } = input;
   const failureClass = asFailureClass(
     task.trajectoryClassification?.primary ?? task.failureTaxonomy,
@@ -228,6 +257,8 @@ export function evalTaskToCodingTrajectory(input: {
       : undefined;
 
   const verifierSummary = verifierSummaryOf(task);
+  const x2Adoption = normalizeX2AdoptionTelemetry(task.telemetry?.x2Adoption);
+  const x3Adoption = normalizeX3AdoptionTelemetry(task.telemetry?.x3Adoption);
   return {
     trajectoryId: trajectoryIdFor(report, task, index),
     timestamp: report.generatedAt,
@@ -282,8 +313,25 @@ export function evalTaskToCodingTrajectory(input: {
     ...(task.telemetry?.specVerifier
       ? { specVerifier: { ...task.telemetry.specVerifier } }
       : {}),
+    ...(x2Adoption ? { x2Adoption } : {}),
+    ...(x3Adoption ? { x3Adoption } : {}),
     ...(failureClass && !task.passed ? { failureClass } : {}),
     ...(errorSummary ? { errorSummary } : {}),
+  };
+}
+
+/**
+ * Re-attach adoption fields after TrajectoryStore sanitization (which only
+ * keeps the typed CodingTrajectoryRecord keys).
+ */
+function rehydrateAdoptionFields(
+  sanitized: CodingTrajectoryRecord,
+  original: EvalCodingTrajectoryRecord,
+): EvalCodingTrajectoryRecord {
+  return {
+    ...sanitized,
+    ...(original.x2Adoption ? { x2Adoption: original.x2Adoption } : {}),
+    ...(original.x3Adoption ? { x3Adoption: original.x3Adoption } : {}),
   };
 }
 
@@ -303,22 +351,35 @@ export function saveEvalReportTrajectories(input: {
   const byTaskId = new Map(
     (input.traces ?? []).map((trace) => [trace.taskId, trace] as const),
   );
-  let saved = 0;
+  const enriched: EvalCodingTrajectoryRecord[] = [];
   for (let i = 0; i < input.report.tasks.length; i += 1) {
     const task = input.report.tasks[i]!;
     const trace = byTaskId.get(task.taskId);
-    store.save(
-      evalTaskToCodingTrajectory({
-        report: input.report,
-        task,
-        ...(trace ? { trace } : {}),
-        suite: input.suite,
-        model: input.model ?? null,
-        index: i,
-      }),
+    const original = evalTaskToCodingTrajectory({
+      report: input.report,
+      task,
+      ...(trace ? { trace } : {}),
+      suite: input.suite,
+      model: input.model ?? null,
+      index: i,
+    });
+    // TrajectoryStore strips unknown keys (x2Adoption/x3Adoption); rehydrate.
+    const sanitized = store.save(original);
+    const withAdoption = rehydrateAdoptionFields(sanitized, original);
+    enriched.push(withAdoption);
+    writeFileSync(
+      store.runJsonPath(withAdoption.trajectoryId),
+      `${JSON.stringify(withAdoption)}\n`,
+      "utf8",
     );
-    saved += 1;
   }
+
+  // Rewrite JSONL so failure-miner / offline consumers see structured adoption.
+  writeFileSync(
+    store.jsonlPath(),
+    `${enriched.map((row) => JSON.stringify(row)).join("\n")}\n`,
+    "utf8",
+  );
 
   const records = store.loadAll();
   const analysis = store.analyzeFailures(records);
@@ -329,7 +390,7 @@ export function saveEvalReportTrajectories(input: {
   const exported = store.exportRegressionFixtures(records, fixturesDir);
 
   return {
-    saved,
+    saved: enriched.length,
     dir: store.dir,
     analysisPath,
     fixturesExported: exported.length,

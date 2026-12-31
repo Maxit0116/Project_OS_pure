@@ -4,14 +4,15 @@
  * Deterministic, 0-LLM-call checks:
  * 1. All registered suites/tasks load with valid schemas
  * 2. materializeFixture yields clean git workspaces (porcelain empty)
- * 3. On Linux with bwrap: sibling hide overlays cover /workspace/local-secrets
+ * 3. X3-B: multi-lang-commit-replay catalog + TypeScript gold replay
+ * 4. On Linux with bwrap: sibling hide overlays cover /workspace/local-secrets
  *    and /tmp, and tsc --version resolves inside the sandbox PATH
  */
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import {
   buildBwrapArgv,
@@ -20,6 +21,14 @@ import {
   resolveOsSandboxCapability,
 } from "../services/agent-tool-loop/sandbox/index.js";
 import { materializeFixture } from "./fixtures.js";
+import {
+  getCommitReplayFixture,
+  isTestPath,
+  listMultiLangCommitReplayFixtureIds,
+  materializeCommitReplayFixture,
+  MULTI_LANG_COMMIT_REPLAY_FIXTURES,
+  runFixtureVerify,
+} from "./multi-lang-commit-replay/index.js";
 import { resolveTscBinaryForOfflineVerify } from "./offline-verify-tsc.js";
 import {
   EVAL_SUITE_IDS,
@@ -65,6 +74,7 @@ const TASK_SUITES = new Set([
   "runtime-fullstack",
   "hard-engineering",
   "tier3-engineering",
+  "multi-lang-commit-replay",
 ]);
 
 const CATEGORIES = new Set([
@@ -121,6 +131,16 @@ function checkSuitesLoad(): OfflineVerifyCheck {
       if (ids.length === 0) problems.push("stress suite has zero scenarios");
       if (STRESS_SCENARIOS.length !== ids.length) {
         problems.push("stress scenario catalog mismatch");
+      }
+      continue;
+    }
+    if (suite === "multi-lang-commit-replay") {
+      const ids = listMultiLangCommitReplayFixtureIds();
+      if (ids.length === 0) {
+        problems.push("multi-lang-commit-replay suite has zero fixtures");
+      }
+      if (MULTI_LANG_COMMIT_REPLAY_FIXTURES.length !== ids.length) {
+        problems.push("multi-lang-commit-replay fixture catalog mismatch");
       }
       continue;
     }
@@ -209,6 +229,79 @@ function checkMaterializeGit(
     detail:
       problems.length === 0
         ? `porcelain empty for ${fixtureSampleIds.join(", ")}`
+        : problems.join("; "),
+  };
+}
+
+/**
+ * X3-B: deterministic offline check for multi-lang commit-replay fixtures.
+ * Materializes the TypeScript fixture (always available with node), asserts
+ * buggy baseline fails verify, applies gold overlay, asserts verify passes.
+ */
+function checkMultiLangCommitReplay(): OfflineVerifyCheck {
+  const problems: string[] = [];
+  const ids = listMultiLangCommitReplayFixtureIds();
+  if (ids.length !== 4) {
+    problems.push(`expected 4 fixtures, found ${ids.length}`);
+  }
+  if (MULTI_LANG_COMMIT_REPLAY_FIXTURES.length !== ids.length) {
+    problems.push("fixture catalog length mismatch");
+  }
+
+  const fixture = getCommitReplayFixture("typescript-invoice-total");
+  if (!fixture) {
+    problems.push("missing typescript-invoice-total fixture");
+    return {
+      id: "multi-lang-commit-replay",
+      name: "multi-lang-commit-replay fixtures offline-verify",
+      passed: false,
+      detail: problems.join("; "),
+    };
+  }
+
+  let dispose: (() => void) | undefined;
+  try {
+    const materialize = materializeCommitReplayFixture(fixture);
+    dispose = materialize.dispose;
+    const baseline = runFixtureVerify(fixture, materialize.workspaceDir);
+    if (baseline.skipped) {
+      problems.push(`baseline skipped: ${baseline.stderr}`);
+    } else if (baseline.ok) {
+      problems.push("baseline unexpectedly passed on buggy replay tree");
+    }
+
+    // Apply gold non-test overlay (sync equivalent of createGoldPatchRunner).
+    for (const [relPath, contents] of Object.entries(fixture.fixFiles)) {
+      if (isTestPath(relPath, fixture.testPathGlobs)) continue;
+      const absolute = join(materialize.workspaceDir, relPath);
+      mkdirSync(dirname(absolute), { recursive: true });
+      writeFileSync(absolute, contents, "utf8");
+    }
+    const afterGold = runFixtureVerify(fixture, materialize.workspaceDir);
+    if (afterGold.skipped) {
+      problems.push(`post-gold verify skipped: ${afterGold.stderr}`);
+    } else if (!afterGold.ok) {
+      problems.push(
+        `post-gold verify failed (exit ${afterGold.exitCode}): ${(afterGold.stderr || afterGold.stdout).slice(0, 200)}`,
+      );
+    }
+  } catch (err) {
+    problems.push(err instanceof Error ? err.message : String(err));
+  } finally {
+    try {
+      dispose?.();
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    id: "multi-lang-commit-replay",
+    name: "multi-lang-commit-replay fixtures offline-verify",
+    passed: problems.length === 0,
+    detail:
+      problems.length === 0
+        ? `catalog=${ids.length}; typescript gold replay green`
         : problems.join("; "),
   };
 }
@@ -371,6 +464,7 @@ export function runOfflineVerify(
   const checks: OfflineVerifyCheck[] = [
     checkSuitesLoad(),
     checkMaterializeGit(sample),
+    checkMultiLangCommitReplay(),
     checkBwrapIsolation(options),
   ];
   const failed = checks.filter((c) => !c.passed && !c.skipped);
