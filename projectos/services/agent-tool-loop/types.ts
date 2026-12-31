@@ -47,6 +47,11 @@ import {
   FULL_BUILTIN_TOOL_NAMES,
   GOLDEN_TOOL_NAMES,
 } from "./tool-profile.js";
+import type {
+  X2AdoptionCounters,
+  X2AdoptionMetrics,
+} from "./x2-adoption.js";
+import type { LiveSteeringQueue } from "../harness/turn-checkpoint-steering.js";
 
 /** Built-in coding / general-task tool names (legacy full surface). */
 export const AGENT_TOOL_LOOP_BUILTIN_NAMES = FULL_BUILTIN_TOOL_NAMES;
@@ -346,6 +351,12 @@ export interface AgentToolExecutionContext {
    * injected into OsSandboxWrapper PATH for sandboxed bash / shell tools.
    */
   extraReadOnlyBinDirs?: readonly string[];
+  /**
+   * X2-A: shared adoption telemetry counters (surgical edit / syntax /
+   * output compression / steering). Attached by AgentToolLoopEngine when
+   * builtins are armed so tools can record without importing the loop.
+   */
+  x2Adoption?: X2AdoptionCounters;
 }
 
 export interface LspDiagnostic {
@@ -792,6 +803,40 @@ export interface AgentToolLoopOptions {
         preFinishMaxRejections?: number;
       };
   /**
+   * X2-A: Turn-1 repo rules/test-command bootstrap (≤600 tokens) folded into
+   * the frozen system prefix once. Default-on when builtins are included;
+   * set false to disable. Does not mutate the prefix between turns.
+   */
+  repoBootstrap?:
+    | boolean
+    | {
+        enabled?: boolean;
+        maxTokens?: number;
+      };
+  /**
+   * X2-A: X1-C TaskBudgetController soft/hard circuit (alongside existing
+   * modelTiering.runBudget). Opt-in. Soft → compact_and_downgrade;
+   * hard → pause_for_approval (budget_exhausted).
+   */
+  x2TaskBudget?:
+    | boolean
+    | {
+        softTokenLimit: number;
+        hardTokenLimit: number;
+        softCostUsd: number;
+        hardCostUsd: number;
+      };
+  /**
+   * X2-A: opt-in TurnCheckpointManager (git stash-create time-machine).
+   * Off by default — does not replace V30 CompletionAndCheckpointGuard.
+   */
+  turnCheckpoints?: boolean;
+  /**
+   * X2-A: opt-in LiveSteeringQueue (or a caller-owned queue instance).
+   * Drained as trailing user messages after tool calls. Off by default.
+   */
+  liveSteering?: boolean | LiveSteeringQueue;
+  /**
    * Path C V23: mutable per-run routing signal bag updated live by the loop
    * (dead-end breaker, DiffVerifier / specVerifier catches, touched source
    * files). Owned by the caller — never shared across concurrent tasks.
@@ -959,6 +1004,11 @@ export interface AgentToolLoopResult {
    * V30 Track A: pre-finish completion gate rejections (capped at 2 / run).
    */
   preFinishGateTriggers?: number;
+  /**
+   * X2-A: adoption metrics for X1 harness wiring (surgical edit, syntax
+   * guard, output compression, prompt-cache stability, steering).
+   */
+  x2Adoption?: X2AdoptionMetrics;
 }
 
 export type {

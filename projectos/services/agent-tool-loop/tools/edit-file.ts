@@ -17,19 +17,41 @@
  * (1 per file, ≤120 chars) + a compact `(+N more…)` summary, and identical
  * consecutive cross-file signatures are debounced. Local errors + import
  * cycles always surface immediately.
+ *
+ * X2-A: wires harness `surgical-edit` (exact → whitespace/indent fuzzy →
+ * optional anchor) plus pre-write TS/JSON syntax validation so corrupt
+ * patches never silently land on disk. Return shapes stay backward compatible.
  */
+
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createTwoFilesPatch } from "diff";
 
 import {
   collectPostEditTsImpact,
   formatPostEditImpactBlocks,
 } from "../../harness/ts-language-service.js";
 import {
+  applySurgicalEdit,
+  validateSyntaxBeforeWrite,
+  type SurgicalEditAnchor,
+  type SurgicalEditTier,
+} from "../../harness/surgical-edit.js";
+import {
+  applyHunksToText,
   applyWorkspacePatch,
   type PatchHunk,
+  type PatchMatchMode,
+  type PatchMatchTier,
 } from "../patch-editor.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
 import type { AgentToolDefinition } from "../types.js";
+import {
+  mapSurgicalTierToPatch,
+  matchModeFromSurgicalTiers,
+  recordSurgicalTier,
+} from "../x2-adoption.js";
 import {
   resolveEditFilePatchHunks,
   type SearchReplaceHunk,
@@ -77,11 +99,36 @@ function toPatchHunk(hunk: SearchReplaceHunk): PatchHunk {
   };
 }
 
+function parseAnchor(value: unknown): SurgicalEditAnchor | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const anchor: SurgicalEditAnchor = {};
+  if (typeof record.symbolName === "string" && record.symbolName.trim()) {
+    anchor.symbolName = record.symbolName.trim();
+  }
+  if (typeof record.aroundLine === "number" && Number.isFinite(record.aroundLine)) {
+    anchor.aroundLine = Math.max(1, Math.floor(record.aroundLine));
+  }
+  if (typeof record.windowLines === "number" && Number.isFinite(record.windowLines)) {
+    anchor.windowLines = Math.max(1, Math.floor(record.windowLines));
+  }
+  if (
+    anchor.symbolName === undefined &&
+    anchor.aroundLine === undefined &&
+    anchor.windowLines === undefined
+  ) {
+    return undefined;
+  }
+  return anchor;
+}
+
 function parseEditEntries(
   value: unknown,
   label: "edits" | "hunks",
 ):
-  | { ok: true; hunks: SearchReplaceHunk[] }
+  | { ok: true; hunks: SearchReplaceHunk[]; anchors: Array<SurgicalEditAnchor | undefined> }
   | { ok: false; error: string } {
   if (!Array.isArray(value)) {
     return {
@@ -90,6 +137,7 @@ function parseEditEntries(
     };
   }
   const hunks: SearchReplaceHunk[] = [];
+  const anchors: Array<SurgicalEditAnchor | undefined> = [];
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       return {
@@ -110,6 +158,7 @@ function parseEditEntries(
           ? { replace_all: true }
           : {}),
       });
+      anchors.push(parseAnchor(record.anchor));
       continue;
     }
     if (
@@ -123,6 +172,7 @@ function parseEditEntries(
           ? { replace_all: true }
           : {}),
       });
+      anchors.push(parseAnchor(record.anchor));
       continue;
     }
     return {
@@ -134,7 +184,7 @@ function parseEditEntries(
   if (hunks.length === 0) {
     return { ok: false, error: `${label} must contain at least one entry` };
   }
-  return { ok: true, hunks };
+  return { ok: true, hunks, anchors };
 }
 
 /**
@@ -147,7 +197,11 @@ function parseEditEntries(
 export function resolveEditFileHunks(
   args: Record<string, unknown>,
 ):
-  | { ok: true; hunks: SearchReplaceHunk[] }
+  | {
+      ok: true;
+      hunks: SearchReplaceHunk[];
+      anchors: Array<SurgicalEditAnchor | undefined>;
+    }
   | { ok: false; error: string } {
   const hasSnakeSingle =
     typeof args.old_string === "string" || typeof args.new_string === "string";
@@ -155,6 +209,7 @@ export function resolveEditFileHunks(
     typeof args.oldText === "string" || typeof args.newText === "string";
   const hasEdits = args.edits !== undefined;
   const hasHunks = args.hunks !== undefined;
+  const topAnchor = parseAnchor(args.anchor);
 
   if (hasEdits && hasHunks) {
     return {
@@ -178,7 +233,13 @@ export function resolveEditFileHunks(
   if (hasSnakeSingle || (hasHunks && !hasCamelSingle)) {
     // Prefer snake_case (Claude-Code / edit_file_patch style) when present.
     const snake = resolveEditFilePatchHunks(args);
-    if (snake.ok) return snake;
+    if (snake.ok) {
+      return {
+        ok: true,
+        hunks: snake.hunks,
+        anchors: snake.hunks.map(() => topAnchor),
+      };
+    }
     // If snake-style hunks failed but camelCase hunks may work, fall through.
     if (!hasHunks || hasSnakeSingle) return snake;
   }
@@ -199,6 +260,7 @@ export function resolveEditFileHunks(
             : {}),
         },
       ],
+      anchors: [topAnchor],
     };
   }
 
@@ -210,6 +272,16 @@ export function resolveEditFileHunks(
   };
 }
 
+const ANCHOR_SCHEMA = {
+  type: "object",
+  properties: {
+    symbolName: { type: "string" },
+    aroundLine: { type: "integer", minimum: 1 },
+    windowLines: { type: "integer", minimum: 1 },
+  },
+  additionalProperties: false,
+} as const;
+
 const EDIT_ENTRY_SCHEMA = {
   type: "object",
   properties: {
@@ -219,9 +291,119 @@ const EDIT_ENTRY_SCHEMA = {
     oldText: { type: "string" },
     newText: { type: "string" },
     replaceAll: { type: "boolean" },
+    anchor: ANCHOR_SCHEMA,
   },
   additionalProperties: false,
 } as const;
+
+function formatSyntaxRejection(
+  relativePath: string,
+  errors: readonly { line: number; col: number; message: string }[],
+): string {
+  const lines = errors
+    .slice(0, 8)
+    .map((error) => `  L${error.line}:${error.col}: ${error.message}`);
+  const extra =
+    errors.length > 8 ? `\n  (+${errors.length - 8} more…)` : "";
+  return (
+    `[Syntax Check] Refused to write ${relativePath} — would introduce ` +
+    `syntax errors:\n${lines.join("\n")}${extra}\n` +
+    `Fix the edit and retry; file left unchanged.`
+  );
+}
+
+/**
+ * Apply hunks via X1 surgical edit (exact → fuzzy → optional anchor). Falls
+ * back to the legacy multi-tier patch locator when surgical matching fails
+ * (preserves V18/V19 fuzzy behavior) or when any hunk requests replace_all.
+ */
+export function applyEditHunksWithSurgicalFallback(
+  beforeText: string,
+  hunks: readonly SearchReplaceHunk[],
+  anchors: readonly (SurgicalEditAnchor | undefined)[],
+):
+  | {
+      ok: true;
+      next: string;
+      matchMode: PatchMatchMode;
+      matchTiers: PatchMatchTier[];
+      surgicalTiers: SurgicalEditTier[];
+      usedSurgical: boolean;
+      diffPreview: string;
+    }
+  | { ok: false; error: string; mismatch?: unknown } {
+  const patchHunks = hunks.map(toPatchHunk);
+  const needsReplaceAll = hunks.some((hunk) => hunk.replace_all === true);
+
+  if (!needsReplaceAll) {
+    let next = beforeText;
+    const surgicalTiers: SurgicalEditTier[] = [];
+    let surgicalOk = true;
+    let surgicalError = "";
+    for (let i = 0; i < hunks.length; i += 1) {
+      const hunk = hunks[i]!;
+      const anchor = anchors[i];
+      const applied = applySurgicalEdit(next, {
+        oldText: hunk.old_string,
+        newText: hunk.new_string,
+        ...(anchor ? { anchor } : {}),
+      });
+      if (!applied.ok || applied.content === undefined || !applied.tier) {
+        surgicalOk = false;
+        surgicalError = applied.error ?? `hunk[${i}] surgical edit failed`;
+        break;
+      }
+      next = applied.content;
+      surgicalTiers.push(applied.tier);
+    }
+    if (surgicalOk) {
+      const matchTiers = surgicalTiers.map(
+        (tier) => mapSurgicalTierToPatch(tier).matchTier,
+      );
+      const matchMode = matchModeFromSurgicalTiers(surgicalTiers);
+      const diffPreview = createTwoFilesPatch(
+        "before",
+        "after",
+        beforeText,
+        next,
+        "",
+        "",
+        { context: 2 },
+      );
+      return {
+        ok: true,
+        next,
+        matchMode,
+        matchTiers,
+        surgicalTiers,
+        usedSurgical: true,
+        diffPreview,
+      };
+    }
+    // Fall through to legacy locator (unless an explicit anchor was required).
+    if (anchors.some((anchor) => anchor !== undefined)) {
+      return { ok: false, error: surgicalError };
+    }
+  }
+
+  const legacy = applyHunksToText(beforeText, patchHunks);
+  if (!legacy.ok) {
+    return {
+      ok: false,
+      error: legacy.error,
+      ...(legacy.mismatch ? { mismatch: legacy.mismatch } : {}),
+    };
+  }
+  return {
+    ok: true,
+    next: legacy.next,
+    matchMode: legacy.matchMode,
+    matchTiers: [...legacy.matchTiers],
+    surgicalTiers: [],
+    usedSurgical: false,
+    diffPreview: legacy.diffPreview,
+  };
+}
 
 export const editFileTool: AgentToolDefinition = {
   name: "edit_file",
@@ -231,7 +413,8 @@ export const editFileTool: AgentToolDefinition = {
     "Prefer over full rewrites. Trust the returned diff — do not re-read the " +
     "whole file after a successful patch. TS errors (compact cross-file " +
     "broken callers, debounced across identical edits) and runtime " +
-    "[Import Cycle]s surface at line 1.",
+    "[Import Cycle]s surface at line 1. Pre-write TS/JSON syntax check " +
+    "rejects corrupt patches without writing.",
   readOnly: false,
   parameters: {
     type: "object",
@@ -264,6 +447,7 @@ export const editFileTool: AgentToolDefinition = {
           "Legacy alias for edits[] (exclusive with top-level old/new_string)",
         items: EDIT_ENTRY_SCHEMA,
       },
+      anchor: ANCHOR_SCHEMA,
     },
     required: ["path"],
     additionalProperties: false,
@@ -300,7 +484,76 @@ export const editFileTool: AgentToolDefinition = {
       return { ok: false, isError: true, content: resolved.error };
     }
 
-    const patchHunks = resolved.hunks.map(toPatchHunk);
+    const absolutePath = join(ctx.workspaceRoot, relativePath);
+    if (!existsSync(absolutePath)) {
+      return {
+        ok: false,
+        isError: true,
+        content: `Cannot apply hunks to missing file '${relativePath}' (create with contents instead)`,
+      };
+    }
+
+    let beforeText: string;
+    try {
+      beforeText = readFileSync(absolutePath, "utf8");
+    } catch (error) {
+      return {
+        ok: false,
+        isError: true,
+        content: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    const applied = applyEditHunksWithSurgicalFallback(
+      beforeText,
+      resolved.hunks,
+      resolved.anchors,
+    );
+    if (!applied.ok) {
+      return {
+        ok: false,
+        isError: true,
+        content: applied.error,
+        data: {
+          ok: false,
+          path: relativePath,
+          ...(applied.mismatch
+            ? {
+                mismatch: applied.mismatch,
+                closestWindows:
+                  typeof applied.mismatch === "object" &&
+                  applied.mismatch &&
+                  "closestWindows" in (applied.mismatch as object)
+                    ? (applied.mismatch as { closestWindows?: unknown })
+                        .closestWindows
+                    : undefined,
+              }
+            : {}),
+        },
+      };
+    }
+
+    recordSurgicalTier(ctx.x2Adoption, applied.surgicalTiers);
+
+    // X2-A: never write a syntax-broken TS/JS/JSON file.
+    const syntax = validateSyntaxBeforeWrite(relativePath, applied.next);
+    if (!syntax.valid) {
+      if (ctx.x2Adoption) {
+        ctx.x2Adoption.syntaxCheckRejections += 1;
+      }
+      return {
+        ok: false,
+        isError: true,
+        content: formatSyntaxRejection(relativePath, syntax.errors),
+        data: {
+          ok: false,
+          path: relativePath,
+          syntaxCheckRejected: true,
+          syntaxErrors: syntax.errors,
+        },
+      };
+    }
+
     const result = await applyWorkspacePatch({
       workspaceRoot: ctx.workspaceRoot,
       projectId: ctx.projectId,
@@ -308,7 +561,8 @@ export const editFileTool: AgentToolDefinition = {
       nodeId: ctx.nodeId,
       projectOSRoot: ctx.projectOSRoot,
       path: relativePath,
-      hunks: patchHunks,
+      contents: applied.next,
+      allowFullWrite: true,
     });
 
     if (!result.ok) {
@@ -330,18 +584,21 @@ export const editFileTool: AgentToolDefinition = {
       };
     }
 
-    const matchMode = result.matchMode ?? "exact";
+    const matchMode = applied.matchMode;
     const rawDiff =
-      result.diffPreview ?? result.fileDiff?.diff ?? undefined;
+      applied.diffPreview ?? result.diffPreview ?? result.fileDiff?.diff ?? undefined;
     const diffPreview = compactDiffPreview(rawDiff);
     const changed = Boolean(result.fileDiff);
     const summary = {
       ok: true as const,
       path: relativePath,
-      hunksApplied: patchHunks.length,
+      hunksApplied: resolved.hunks.length,
       changed,
       matchMode,
-      ...(result.matchTiers ? { matchTiers: result.matchTiers } : {}),
+      matchTiers: applied.matchTiers,
+      ...(applied.usedSurgical
+        ? { surgicalTiers: applied.surgicalTiers }
+        : {}),
       ...(diffPreview ? { diffPreview } : {}),
       ...(result.fileDiff
         ? {
@@ -362,7 +619,7 @@ export const editFileTool: AgentToolDefinition = {
     });
     const summaryText = formatEditSummary({
       path: relativePath,
-      hunksApplied: patchHunks.length,
+      hunksApplied: resolved.hunks.length,
       changed,
       matchMode,
       ...(diffPreview ? { diffPreview } : {}),

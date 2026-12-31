@@ -4,7 +4,11 @@ export { globFilesTool, globTool } from "./glob-files.js";
 export { grepSearchTool, grepTool } from "./grep-search.js";
 export { editPatchTool } from "./edit-patch.js";
 export { editFilePatchTool, resolveEditFilePatchHunks } from "./patch-edit.js";
-export { editFileTool, resolveEditFileHunks } from "./edit-file.js";
+export {
+  editFileTool,
+  resolveEditFileHunks,
+  applyEditHunksWithSurgicalFallback,
+} from "./edit-file.js";
 export { writeFileTool } from "./write-file.js";
 export { codeIntelTool } from "./code-intel.js";
 export type { CodeIntelAction } from "./code-intel.js";

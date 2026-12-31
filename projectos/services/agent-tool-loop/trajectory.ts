@@ -157,6 +157,7 @@ export class TrajectoryRecorder {
     bestCheckpointRestores?: number;
     zeroEditGuardTriggers?: number;
     preFinishGateTriggers?: number;
+    x2Adoption?: AgentToolLoopResult["x2Adoption"];
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -233,6 +234,7 @@ export class TrajectoryRecorder {
       ...(input.preFinishGateTriggers !== undefined
         ? { preFinishGateTriggers: input.preFinishGateTriggers }
         : {}),
+      ...(input.x2Adoption ? { x2Adoption: input.x2Adoption } : {}),
     };
   }
 }
