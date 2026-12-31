@@ -180,18 +180,14 @@ export function applyBugInjection(
   return touched;
 }
 
-function writeGradeTsconfig(
-  workspaceRoot: string,
-  taskId: RealRepoReplayTaskId,
-): string {
+function focusedTsconfig(taskId: RealRepoReplayTaskId): Record<string, unknown> {
   const bug = REAL_REPO_REPLAY_BUGS[taskId];
-  const rel = "tsconfig.real-repo-replay.json";
   // Relax exactOptionalPropertyTypes for the grade project only: the live
-  // projectos tree currently has unrelated EO PT errors on import edges
+  // projectos tree currently has unrelated EOPT errors on import edges
   // (e.g. os-sandbox-wrapper) that would false-fail every module that pulls
   // them in. Behavioral vitest remains the correctness bar.
-  const config = {
-    extends: "./tsconfig.json",
+  return {
+    extends: "./tsconfig.projectos.json",
     compilerOptions: {
       exactOptionalPropertyTypes: false,
       noUnusedLocals: false,
@@ -210,8 +206,53 @@ function writeGradeTsconfig(
       "**/*.test.ts",
     ],
   };
-  writeFileSync(join(workspaceRoot, rel), `${JSON.stringify(config, null, 2)}\n`, "utf8");
-  return rel;
+}
+
+/**
+ * Keep hundreds of real sources for blind discovery, but make the snapshot's
+ * default `tsconfig.json` / verifier test entry focused so post-edit
+ * DiffVerifier does not run the entire projectos suite (CI timeout).
+ */
+function writeGradeTsconfig(
+  workspaceRoot: string,
+  taskId: RealRepoReplayTaskId,
+): string {
+  const original = join(workspaceRoot, "tsconfig.json");
+  const preserved = join(workspaceRoot, "tsconfig.projectos.json");
+  if (existsSync(original) && !existsSync(preserved)) {
+    writeFileSync(preserved, readFileSync(original, "utf8"), "utf8");
+  }
+  const config = focusedTsconfig(taskId);
+  const body = `${JSON.stringify(config, null, 2)}\n`;
+  writeFileSync(join(workspaceRoot, "tsconfig.real-repo-replay.json"), body, "utf8");
+  // Post-edit verifier always typechecks `tsconfig.json` when present.
+  writeFileSync(original, body, "utf8");
+  return "tsconfig.real-repo-replay.json";
+}
+
+/**
+ * DiffVerifier auto-detects `test.mjs` before falling through to a full
+ * `vitest run`. Point that entry at the task's real module suite.
+ */
+function writeVerifierTestShim(
+  workspaceRoot: string,
+  taskId: RealRepoReplayTaskId,
+): void {
+  const bug = REAL_REPO_REPLAY_BUGS[taskId];
+  const filesLiteral = JSON.stringify([...bug.testFiles]);
+  const source = `import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const vitest = require.resolve("vitest/vitest.mjs");
+const result = spawnSync(
+  process.execPath,
+  [vitest, "run", ...${filesLiteral}, "--maxWorkers=1", "--minWorkers=1"],
+  { stdio: "inherit", env: process.env },
+);
+process.exit(result.status ?? 1);
+`;
+  writeFileSync(join(workspaceRoot, "test.mjs"), source, "utf8");
 }
 
 /**
@@ -234,6 +275,7 @@ export function ensureRealRepoReplayBaseline(
   hardlinkNodeModules(baselineDir);
   applyBugInjection(baselineDir, taskId);
   writeGradeTsconfig(baselineDir, taskId);
+  writeVerifierTestShim(baselineDir, taskId);
 
   const elapsed = Date.now() - started;
   if (elapsed > 2_500) {
