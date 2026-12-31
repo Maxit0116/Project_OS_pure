@@ -62,19 +62,29 @@ async function probeGracefulShutdown(cwd: string): Promise<string | null> {
     await sleep(40);
   }
 
+  // Give the slow handler time to enter in-flight before SIGTERM. Under CI
+  // CPU contention (e.g. parallel real-repo-replay), a short sleep can race
+  // and make drain probes flaky.
   const slow = fetch(`http://127.0.0.1:${port}/api/slow?ms=1200`, {
     signal: AbortSignal.timeout(5_000),
   });
-
-  await sleep(150);
+  await sleep(300);
   child.kill("SIGTERM");
 
-  const rejected = await fetch(`http://127.0.0.1:${port}/api/items`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ name: "after-term" }),
-    signal: AbortSignal.timeout(2_000),
-  }).catch(() => null);
+  // SIGTERM delivery is async — poll until drain mode is observable (503)
+  // or the listener is already gone (connection error → null).
+  let rejected: Response | null = null;
+  const drainDeadline = Date.now() + 2_500;
+  while (Date.now() < drainDeadline) {
+    rejected = await fetch(`http://127.0.0.1:${port}/api/items`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "after-term" }),
+      signal: AbortSignal.timeout(2_000),
+    }).catch(() => null);
+    if (!rejected || rejected.status === 503) break;
+    await sleep(40);
+  }
 
   if (rejected && rejected.status !== 503) {
     try {

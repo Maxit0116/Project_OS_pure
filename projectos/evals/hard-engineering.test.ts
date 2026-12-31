@@ -109,10 +109,14 @@ describe("V17 hard-engineering suite", () => {
   }, 60_000);
 
   it("passes all 6 tasks with mock-reference runner", async () => {
-    const { report } = await runEvalSuite({
+    const { report, grades } = await runEvalSuite({
       runner: createMockReferenceRunner(),
       tasks: HARD_ENGINEERING_EVAL_TASKS,
     });
+    const failures = grades
+      .filter((g) => !g.passed)
+      .map((g) => `${g.taskId}: ${g.reasons.join("; ")}`);
+    expect(failures, failures.join(" | ") || "all passed").toEqual([]);
     expect(report.passed).toBe(6);
     expect(report.failed).toBe(0);
     expect(report.passAt1).toBe(1);
