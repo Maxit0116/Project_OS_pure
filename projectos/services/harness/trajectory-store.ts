@@ -77,6 +77,16 @@ export interface CodingTrajectoryRecord {
   rollbackBackend?: "git" | "snapshot" | "disabled";
   /** V21: behavioral-verification nudges injected. */
   behavioralNudges?: number;
+  /**
+   * V27/V27.1: count of tool-output stubs created by long-horizon
+   * KV-safe context compaction.
+   */
+  compactedToolOutputs?: number;
+  /**
+   * V27/V27.1: approximate characters saved by long-horizon context
+   * compaction.
+   */
+  compactedCharsSaved?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;
@@ -324,6 +334,22 @@ function sanitizeRecord(
           behavioralNudges: Math.max(
             0,
             Number(record.behavioralNudges) || 0,
+          ),
+        }
+      : {}),
+    ...(record.compactedToolOutputs !== undefined
+      ? {
+          compactedToolOutputs: Math.max(
+            0,
+            Number(record.compactedToolOutputs) || 0,
+          ),
+        }
+      : {}),
+    ...(record.compactedCharsSaved !== undefined
+      ? {
+          compactedCharsSaved: Math.max(
+            0,
+            Number(record.compactedCharsSaved) || 0,
           ),
         }
       : {}),

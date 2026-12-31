@@ -213,6 +213,16 @@ export interface EvalRunTelemetry {
   rollbackBackend?: "git" | "snapshot" | "disabled";
   /** V21: behavioral-verification nudges injected this run (0 or 1). */
   behavioralNudges?: number;
+  /**
+   * V27/V27.1: count of tool-output stubs created by long-horizon
+   * KV-safe context compaction this run.
+   */
+  compactedToolOutputs?: number;
+  /**
+   * V27/V27.1: approximate characters saved by long-horizon context
+   * compaction this run.
+   */
+  compactedCharsSaved?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;
@@ -377,6 +387,10 @@ export interface EvalReportTelemetryTotals {
   rollbackBackend?: "git" | "snapshot" | "disabled";
   /** Suite-level V21 behavioral nudges. */
   behavioralNudges?: number;
+  /** Suite-level V27 long-horizon compaction stub count. */
+  compactedToolOutputs?: number;
+  /** Suite-level V27 long-horizon compaction chars saved. */
+  compactedCharsSaved?: number;
   /** Suite-level V21 SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;

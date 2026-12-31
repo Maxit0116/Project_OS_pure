@@ -151,6 +151,16 @@ function verifierSummaryOf(task: EvalTaskReport): string | undefined {
   if (task.telemetry?.behavioralNudges) {
     parts.push(`behavioralNudges=${task.telemetry.behavioralNudges}`);
   }
+  if (task.telemetry?.compactedToolOutputs) {
+    parts.push(
+      `compactedToolOutputs=${task.telemetry.compactedToolOutputs}`,
+    );
+  }
+  if (task.telemetry?.compactedCharsSaved) {
+    parts.push(
+      `compactedCharsSaved=${task.telemetry.compactedCharsSaved}`,
+    );
+  }
   if (parts.length === 0) return undefined;
   return parts.join(" | ");
 }
@@ -234,6 +244,12 @@ export function evalTaskToCodingTrajectory(input: {
       : {}),
     ...(task.telemetry?.behavioralNudges !== undefined
       ? { behavioralNudges: task.telemetry.behavioralNudges }
+      : {}),
+    ...(task.telemetry?.compactedToolOutputs !== undefined
+      ? { compactedToolOutputs: task.telemetry.compactedToolOutputs }
+      : {}),
+    ...(task.telemetry?.compactedCharsSaved !== undefined
+      ? { compactedCharsSaved: task.telemetry.compactedCharsSaved }
       : {}),
     ...(task.telemetry?.specVerifier
       ? { specVerifier: { ...task.telemetry.specVerifier } }

@@ -70,10 +70,13 @@ export function buildReport(input: {
   let deadEndRollbacks = 0;
   let rollbackBackend: "git" | "snapshot" | "disabled" | undefined;
   let behavioralNudges = 0;
+  let compactedToolOutputs = 0;
+  let compactedCharsSaved = 0;
   let specVerifierTotals = { checks: 0, catches: 0, repairs: 0 };
   let hasExploreTelemetry = false;
   let hasZeroDiffTelemetry = false;
   let hasV21Telemetry = false;
+  let hasCompactionTelemetry = false;
   let tasksWithTelemetry = 0;
   let verifierTotals = emptyVerifierMetrics();
   let hasVerifierMetrics = false;
@@ -95,6 +98,14 @@ export function buildReport(input: {
     if (t.telemetry.zeroDiffNudgesTriggered !== undefined) {
       hasZeroDiffTelemetry = true;
       zeroDiffNudgesTriggered += t.telemetry.zeroDiffNudgesTriggered;
+    }
+    if (
+      t.telemetry.compactedToolOutputs !== undefined ||
+      t.telemetry.compactedCharsSaved !== undefined
+    ) {
+      hasCompactionTelemetry = true;
+      compactedToolOutputs += t.telemetry.compactedToolOutputs ?? 0;
+      compactedCharsSaved += t.telemetry.compactedCharsSaved ?? 0;
     }
     if (
       t.telemetry.deadEndBreakerTriggers !== undefined ||
@@ -169,6 +180,9 @@ export function buildReport(input: {
                   specVerifier: { ...specVerifierTotals },
                 }
               : {}),
+            ...(hasCompactionTelemetry
+              ? { compactedToolOutputs, compactedCharsSaved }
+              : {}),
           },
         }
       : {}),
@@ -236,6 +250,15 @@ export function renderMarkdownReport(report: EvalReport): string {
           ` rollbackBackend=${tel.rollbackBackend ?? "n/a"},` +
           ` behavioralNudges=${tel.behavioralNudges ?? 0},` +
           ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
+      );
+    }
+    if (
+      tel.compactedToolOutputs !== undefined ||
+      tel.compactedCharsSaved !== undefined
+    ) {
+      lines.push(
+        `- **Path C V27 compaction**: compactedToolOutputs=${tel.compactedToolOutputs ?? 0},` +
+          ` compactedCharsSaved=${tel.compactedCharsSaved ?? 0}`,
       );
     }
   }
@@ -331,6 +354,15 @@ export function renderMarkdownReport(report: EvalReport): string {
             ` rollbackBackend=${tel.rollbackBackend ?? "n/a"},` +
             ` behavioralNudges=${tel.behavioralNudges ?? 0},` +
             ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
+        );
+      }
+      if (
+        tel.compactedToolOutputs !== undefined ||
+        tel.compactedCharsSaved !== undefined
+      ) {
+        lines.push(
+          `- V27 compaction: compactedToolOutputs=${tel.compactedToolOutputs ?? 0},` +
+            ` compactedCharsSaved=${tel.compactedCharsSaved ?? 0}`,
         );
       }
     }
