@@ -1,5 +1,6 @@
 /**
  * V28 Track B — Clean-Context Architectural Diagnostician on Dead-End Rollback.
+ * V29 Track B — `buildPostRollbackPivotBrief` for true history pruning.
  *
  * When a dead-end rollback restores the clean/green checkpoint (max 1×/run),
  * invoke a **1-shot** clean-context LLM call with ZERO prior coding-turn
@@ -10,10 +11,11 @@
  *   4. workspace file list (bounded)
  *
  * and returns a crisp 3-bullet alternative root-cause diagnosis + pivot plan,
- * injected into the KV-cache-safe trailing `user` rollback message.
+ * injected into the V29 pruned post-rollback transcript as the sole trailing
+ * `user` pivot brief (`pruneRevertedTurnsOnRollback` → length 3).
  *
- * Failures / timeouts NEVER crash the main loop — rollback still succeeds
- * with the default fresh-start message.
+ * Failures / timeouts NEVER crash the main loop — rollback + history prune
+ * still succeed with the default fresh-start pivot (no diagnosis bullets).
  */
 
 import {
@@ -292,6 +294,75 @@ export function appendDiagnosisToFreshStartMessage(
   const d = diagnosisText.trim();
   if (!d) return base;
   return `${base.trim()}\n\n${d}`;
+}
+
+/**
+ * V29 Track B — compact post-rollback pivot brief (the sole trailing user
+ * message after `pruneRevertedTurnsOnRollback`).
+ *
+ * Contains: what was tried & reverted, optional clean-context 3-bullet
+ * diagnosis, and a clear "inspect caller/coordinator files fresh" instruction.
+ */
+export function buildPostRollbackPivotBrief(input: {
+  restoredPaths: readonly string[];
+  failureSignature?: string;
+  /** Pre-formatted diagnosis block from `formatDiagnosisForRollbackMessage`. */
+  diagnosisText?: string;
+  backend?: "git" | "snapshot";
+  editFailCycles?: number;
+  deadEndBreakerTriggers?: number;
+  /**
+   * Optional prebuilt base (e.g. `DeadEndRollbackAction.userMessage`).
+   * When omitted, a fresh base line is synthesized from the fields above.
+   */
+  baseFreshStartMessage?: string;
+}): string {
+  const paths =
+    input.restoredPaths.length > 0
+      ? input.restoredPaths.slice(0, 12).join(", ")
+      : "(no diffs vs checkpoint)";
+  const backend = input.backend ?? "git";
+  const backendLabel =
+    backend === "git" ? "git checkpoint" : "file-snapshot checkpoint";
+
+  const metaParts: string[] = [];
+  if (input.editFailCycles !== undefined) {
+    metaParts.push(`editFailCycles=${input.editFailCycles}`);
+  }
+  if (input.deadEndBreakerTriggers !== undefined) {
+    metaParts.push(`deadEndBreakerTriggers=${input.deadEndBreakerTriggers}`);
+  }
+  metaParts.push(`backend=${backend}`);
+
+  const base =
+    input.baseFreshStartMessage?.trim() ||
+    [
+      `Dead-end rollback: restored ${input.restoredPaths.length} file(s) ` +
+        `to the last clean/green ${backendLabel} (${metaParts.join(", ")}).`,
+      `Reverted paths: ${paths}.`,
+    ].join(" ");
+
+  const sections: string[] = [base];
+
+  sections.push(`What was tried & reverted: ${paths}.`);
+  if (input.failureSignature?.trim()) {
+    sections.push(
+      `Failure signature: ${input.failureSignature.trim().slice(0, 240)}`,
+    );
+  }
+
+  const diagnosis = input.diagnosisText?.trim() ?? "";
+  if (diagnosis) {
+    sections.push(diagnosis);
+  }
+
+  sections.push(
+    "Inspect the relevant caller/coordinator files FRESH (read before " +
+      "editing) — do not re-apply the reverted micro-edits. Start a " +
+      "DIFFERENT approach from this clean checkpoint.",
+  );
+
+  return sections.join("\n\n");
 }
 
 function withTimeout<T>(

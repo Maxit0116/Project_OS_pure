@@ -17,10 +17,15 @@ import { writeCapabilityContext } from "../../harness/tool-policy.js";
 import { runAgentToolLoop } from "../loop-engine.js";
 import { assertPrefixCacheSafe } from "../model-tiering/prefix-stability.js";
 import type {
+  AgentLoopMessage,
   AgentModelTurnRequest,
   AgentModelTurnResponse,
   AgentToolLoopModel,
 } from "../types.js";
+import {
+  assertOpenAiCompatibleMessagePairing,
+  pruneRevertedTurnsOnRollback,
+} from "../watchdog/dead-end-rollback.js";
 import {
   CLEAN_CONTEXT_DIAGNOSIS_SYSTEM_PROMPT,
   DIAGNOSIS_MAX_DIFF_CHARS,
@@ -29,6 +34,7 @@ import {
   DIAGNOSIS_MAX_WORKSPACE_FILES,
   appendDiagnosisToFreshStartMessage,
   buildCleanContextDiagnosisMessages,
+  buildPostRollbackPivotBrief,
   formatDiagnosisForRollbackMessage,
   listWorkspaceFilesForDiagnosis,
   parseDiagnosisBullets,
@@ -205,6 +211,139 @@ describe("V28 clean-context diagnostician — parse + format", () => {
     expect(
       appendDiagnosisToFreshStartMessage("Dead-end rollback: restored.", text),
     ).toContain("Pivot plan");
+  });
+
+  it("buildPostRollbackPivotBrief includes reverted files, diagnosis, and inspect-fresh instruction", () => {
+    const diagnosis = formatDiagnosisForRollbackMessage([
+      "Root cause: wrong layer",
+      "Wrong layer/file: lock.ts",
+      "Pivot plan: fix pool.ts",
+    ]);
+    const brief = buildPostRollbackPivotBrief({
+      restoredPaths: ["src/lock.ts"],
+      failureSignature: "AssertionError: deadlock timeout in pool.acquire()",
+      diagnosisText: diagnosis,
+      backend: "git",
+      editFailCycles: 3,
+      deadEndBreakerTriggers: 0,
+    });
+    expect(brief).toMatch(/Dead-end rollback/i);
+    expect(brief).toContain("src/lock.ts");
+    expect(brief).toContain("What was tried & reverted");
+    expect(brief).toContain("deadlock timeout");
+    expect(brief).toContain("Clean-context architectural diagnosis");
+    expect(brief).toMatch(/Pivot plan: fix pool\.ts/);
+    expect(brief).toMatch(/Inspect the relevant caller\/coordinator files FRESH/i);
+    expect(brief).toMatch(/DIFFERENT approach/i);
+  });
+});
+
+describe("V29 pruneRevertedTurnsOnRollback — unit", () => {
+  function longDeadEndTranscript(): AgentLoopMessage[] {
+    const system = { role: "system" as const, content: "SYSTEM_PROMPT_V29" };
+    const task = {
+      role: "user" as const,
+      content: "Fix async lock deadlock in pool.ts",
+    };
+    const mid: AgentLoopMessage[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      mid.push({
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          {
+            id: `call_${i}`,
+            name: i % 2 === 0 ? "edit_file" : "bash",
+            arguments: { path: "src/lock.ts" },
+          },
+        ],
+      });
+      mid.push({
+        role: "tool",
+        toolCallId: `call_${i}`,
+        content:
+          i % 2 === 0
+            ? "edited lock.ts"
+            : "AssertionError: deadlock timeout",
+        isError: i % 2 === 1,
+      });
+    }
+    return [system, task, ...mid];
+  }
+
+  it("prunes to [system, originalUserTask, pivotBrief] with byte-identical prefix", () => {
+    const before = longDeadEndTranscript();
+    expect(before.length).toBeGreaterThan(10);
+    const pairingBefore = assertOpenAiCompatibleMessagePairing(before);
+    expect(pairingBefore.ok).toBe(true);
+
+    const systemContent = before[0]!.content;
+    const userContent = before[1]!.content;
+    const pivot = buildPostRollbackPivotBrief({
+      restoredPaths: ["src/lock.ts"],
+      failureSignature: "deadlock timeout",
+      diagnosisText: formatDiagnosisForRollbackMessage([
+        "Root cause: symptom in lock.ts",
+        "Wrong layer/file: src/lock.ts",
+        "Pivot plan: inspect pool.ts acquire ordering",
+      ]),
+      backend: "git",
+    });
+
+    const after = pruneRevertedTurnsOnRollback(before, pivot);
+    expect(after).toHaveLength(3);
+    expect(after[0]?.role).toBe("system");
+    expect(after[1]?.role).toBe("user");
+    expect(after[2]?.role).toBe("user");
+    expect(after[0]?.content).toBe(systemContent);
+    expect(after[1]?.content).toBe(userContent);
+    expect(after[2]?.content).toBe(pivot);
+    // Byte-identical KV-cache prefix (same string values as pre-prune).
+    expect(after[0]?.content === before[0]?.content).toBe(true);
+    expect(after[1]?.content === before[1]?.content).toBe(true);
+
+    const pairingAfter = assertOpenAiCompatibleMessagePairing(after);
+    expect(pairingAfter.ok).toBe(true);
+    expect(after.some((m) => m.role === "tool")).toBe(false);
+    expect(after.some((m) => m.role === "assistant")).toBe(false);
+  });
+
+  it("still prunes cleanly when diagnosis is empty (graceful fallback)", () => {
+    const before = longDeadEndTranscript();
+    const pivot = buildPostRollbackPivotBrief({
+      restoredPaths: ["src/lock.ts"],
+      failureSignature: "fail",
+      backend: "snapshot",
+    });
+    expect(pivot).not.toMatch(/Clean-context architectural diagnosis/i);
+    const after = pruneRevertedTurnsOnRollback(before, pivot);
+    expect(after).toHaveLength(3);
+    expect(after[2]?.content).toBe(pivot);
+    expect(assertOpenAiCompatibleMessagePairing(after).ok).toBe(true);
+  });
+
+  it("detects broken tool_call/tool_result pairing", () => {
+    const broken: AgentLoopMessage[] = [
+      { role: "system", content: "s" },
+      { role: "user", content: "u" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "x1", name: "bash", arguments: {} }],
+      },
+      // missing tool result for x1 — orphan call
+    ];
+    const result = assertOpenAiCompatibleMessagePairing(broken);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.reason).toMatch(/unpaired|x1/);
+
+    const orphanTool: AgentLoopMessage[] = [
+      { role: "system", content: "s" },
+      { role: "user", content: "u" },
+      { role: "tool", toolCallId: "ghost", content: "orphan" },
+    ];
+    const orphan = assertOpenAiCompatibleMessagePairing(orphanTool);
+    expect(orphan.ok).toBe(false);
   });
 });
 
@@ -392,11 +531,36 @@ describe("V28 loop integration — diagnosis on dead-end rollback", () => {
       expect(users[0]?.content).toBe(firstUser);
     }
 
-    const trailing = model.requests
-      .flatMap((r) => r.messages)
-      .filter((m) => m.role === "user")
-      .map((m) => m.content)
-      .find((c) => /Dead-end rollback/i.test(c) && /Clean-context architectural diagnosis/i.test(c));
+    // V29: after rollback the next model turn must see a pruned transcript:
+    // [system, originalUserTask, pivotBrief] — drastically shorter, no tool spam.
+    const postRollbackReq = model.requests.find((r) =>
+      r.messages.some(
+        (m) =>
+          m.role === "user" &&
+          /Dead-end rollback/i.test(m.content) &&
+          /Clean-context architectural diagnosis/i.test(m.content),
+      ),
+    );
+    expect(postRollbackReq).toBeTruthy();
+    const pruned = postRollbackReq!.messages;
+    expect(pruned).toHaveLength(3);
+    expect(pruned[0]?.role).toBe("system");
+    expect(pruned[1]?.role).toBe("user");
+    expect(pruned[2]?.role).toBe("user");
+    expect(pruned[0]?.content).toBe(firstSystem);
+    expect(pruned[1]?.content).toBe(firstUser);
+    expect(pruned[2]?.content).toMatch(/pool\.ts/i);
+    expect(pruned[2]?.content).toMatch(/Inspect the relevant caller\/coordinator files FRESH/i);
+    expect(pruned.some((m) => m.role === "tool")).toBe(false);
+    expect(assertOpenAiCompatibleMessagePairing(pruned).ok).toBe(true);
+
+    // Pre-rollback turns grew well past 3 messages (edit/fail history).
+    const preRollbackLens = model.requests
+      .slice(0, model.requests.indexOf(postRollbackReq!))
+      .map((r) => r.messages.length);
+    expect(Math.max(0, ...preRollbackLens)).toBeGreaterThan(3);
+
+    const trailing = pruned[2]?.content;
     expect(trailing).toBeTruthy();
     expect(trailing).toMatch(/pool\.ts/i);
     expect(trailing).toMatch(/DIFFERENT approach/i);
@@ -485,17 +649,27 @@ describe("V28 loop integration — diagnosis on dead-end rollback", () => {
       budget: { maxTurns: 20, maxWallClockMs: 60_000 },
     });
 
-    // Rollback still succeeds; diagnosis not used.
+    // Rollback still succeeds; diagnosis not used — but V29 still prunes.
     expect(result.deadEndRollbacks ?? 0).toBe(1);
     expect(result.rollbackDiagnosisUsed).toBeUndefined();
 
-    const trailing = model.requests
-      .flatMap((r) => r.messages)
-      .filter((m) => m.role === "user")
-      .map((m) => m.content)
-      .find((c) => /Dead-end rollback/i.test(c));
+    const postRollbackReq = model.requests.find((r) =>
+      r.messages.some(
+        (m) => m.role === "user" && /Dead-end rollback/i.test(m.content),
+      ),
+    );
+    expect(postRollbackReq).toBeTruthy();
+    const pruned = postRollbackReq!.messages;
+    expect(pruned).toHaveLength(3);
+    expect(pruned[0]?.role).toBe("system");
+    expect(pruned[1]?.role).toBe("user");
+    expect(pruned[2]?.role).toBe("user");
+    expect(assertOpenAiCompatibleMessagePairing(pruned).ok).toBe(true);
+
+    const trailing = pruned[2]?.content;
     expect(trailing).toBeTruthy();
     expect(trailing).toMatch(/DIFFERENT approach/i);
+    expect(trailing).toMatch(/Inspect the relevant caller\/coordinator files FRESH/i);
     expect(trailing).not.toMatch(/Clean-context architectural diagnosis/i);
   }, 90_000);
 

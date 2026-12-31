@@ -100,9 +100,9 @@ import type {
 } from "./types.js";
 import type { VerificationReport } from "./verifier/types.js";
 import {
-  appendDiagnosisToFreshStartMessage,
   buildCleanContextRepairPrompt,
   buildDeterministicRepairPrompt,
+  buildPostRollbackPivotBrief,
   buildSpecVerifierRepairPrompt,
   canInjectPostEditRepair,
   cleanContextDiffVerifierFromRouter,
@@ -141,6 +141,7 @@ import {
 } from "./watchdog/dead-end-circuit-breaker.js";
 import {
   createDeadEndRollbackCheckpoint,
+  pruneRevertedTurnsOnRollback,
   type DeadEndRollbackCheckpoint,
 } from "./watchdog/dead-end-rollback.js";
 import {
@@ -1606,6 +1607,7 @@ export class AgentToolLoopEngine {
                       // V28 Track B: 1-shot clean-context architectural
                       // diagnosis (zero prior tunnel-vision turns). Errors /
                       // timeouts never crash the loop — keep default message.
+                      let diagnosisText = "";
                       if (rollbackDiagnosis.enabled) {
                         try {
                           const diagnosis = await runCleanContextDiagnosis(
@@ -1633,11 +1635,7 @@ export class AgentToolLoopEngine {
                             },
                           );
                           if (diagnosis.used && diagnosis.diagnosisText) {
-                            rollbackUserMessage =
-                              appendDiagnosisToFreshStartMessage(
-                                action.userMessage,
-                                diagnosis.diagnosisText,
-                              );
+                            diagnosisText = diagnosis.diagnosisText;
                             rollbackDiagnosisUsed = true;
                           }
                         } catch {
@@ -1645,7 +1643,33 @@ export class AgentToolLoopEngine {
                         }
                       }
 
-                      pendingDeadEndHint = rollbackUserMessage;
+                      // V29 Track B: true post-rollback history pruning —
+                      // drop reverted dead-end turns so the model is not
+                      // attention-anchored to failed lock.ts edits / test
+                      // spam. Keep messages[0]/messages[1] byte-identical
+                      // for KV-cache; replace the rest with ONE pivot brief.
+                      rollbackUserMessage = buildPostRollbackPivotBrief({
+                        restoredPaths: action.result.restoredPaths,
+                        backend: action.rollbackBackend,
+                        editFailCycles: action.editFailCycles,
+                        deadEndBreakerTriggers: action.deadEndBreakerTriggers,
+                        baseFreshStartMessage: action.userMessage,
+                        ...(action.failureSignature
+                          ? { failureSignature: action.failureSignature }
+                          : {}),
+                        ...(diagnosisText
+                          ? { diagnosisText }
+                          : {}),
+                      });
+
+                      messages = pruneRevertedTurnsOnRollback(
+                        messages,
+                        rollbackUserMessage,
+                      );
+                      // Pivot is already messages[2] — do not also append via
+                      // pendingDeadEndHint on the next turn.
+                      pendingDeadEndHint = null;
+
                       trajectory.emit({
                         kind: "stuck_loop",
                         intervention: {

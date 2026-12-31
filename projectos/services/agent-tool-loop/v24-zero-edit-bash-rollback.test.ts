@@ -19,15 +19,19 @@ import { writeCapabilityContext } from "../harness/tool-policy.js";
 import { runAgentToolLoop } from "./loop-engine.js";
 import { assertPrefixCacheSafe } from "./model-tiering/prefix-stability.js";
 import type {
+  AgentLoopMessage,
   AgentModelTurnRequest,
   AgentModelTurnResponse,
   AgentToolLoopModel,
 } from "./types.js";
+import { buildPostRollbackPivotBrief } from "./verifier/clean-context-diagnostician.js";
 import {
   createDeadEndCircuitBreaker,
 } from "./watchdog/dead-end-circuit-breaker.js";
 import {
+  assertOpenAiCompatibleMessagePairing,
   createDeadEndRollbackCheckpoint,
+  pruneRevertedTurnsOnRollback,
 } from "./watchdog/dead-end-rollback.js";
 
 class ScriptedModel implements AgentToolLoopModel {
@@ -669,6 +673,173 @@ describe("V25 file-snapshot dead-end rollback (non-git)", () => {
     expect(action?.rollbackBackend).toBe("snapshot");
     expect(readFileSync(join(root, "a.ts"), "utf8")).toBe("const x = 1;\n");
   });
+});
+
+describe("V29 true post-rollback history pruning", () => {
+  it("pruneRevertedTurnsOnRollback keeps byte-identical prefix and valid pairing", () => {
+    const messages: AgentLoopMessage[] = [
+      { role: "system", content: "sys-v29" },
+      { role: "user", content: "original task" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "a1", name: "edit_file", arguments: { path: "src/lock.ts" } },
+        ],
+      },
+      { role: "tool", toolCallId: "a1", content: "edited" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: "b1", name: "bash", arguments: { command: "test" } }],
+      },
+      {
+        role: "tool",
+        toolCallId: "b1",
+        content: "FAIL deadlock",
+        isError: true,
+      },
+    ];
+    expect(assertOpenAiCompatibleMessagePairing(messages).ok).toBe(true);
+
+    const pivot = buildPostRollbackPivotBrief({
+      restoredPaths: ["src/lock.ts"],
+      failureSignature: "FAIL deadlock",
+      backend: "git",
+    });
+    const pruned = pruneRevertedTurnsOnRollback(messages, pivot);
+    expect(pruned).toHaveLength(3);
+    expect(pruned[0]?.content).toBe("sys-v29");
+    expect(pruned[1]?.content).toBe("original task");
+    expect(pruned[2]?.content).toBe(pivot);
+    expect(assertOpenAiCompatibleMessagePairing(pruned).ok).toBe(true);
+  });
+
+  it("loop integration: after dead-end rollback messages prune to length 3", async () => {
+    const root = tempWorkspace("pos-v29-prune-");
+    initGitRepo(root);
+    // Failing official test so edit→fail cycles latch.
+    writeFileSync(
+      join(root, "test.mjs"),
+      "import assert from 'node:assert';\nassert.equal(1, 2, 'deadlock');\n",
+      "utf8",
+    );
+    execSync('git add -A && git commit -m "add failing test"', {
+      cwd: root,
+      stdio: "ignore",
+    });
+
+    const responses: AgentModelTurnResponse[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      responses.push({
+        output: "",
+        finishReason: "tool_calls",
+        toolCalls: [
+          {
+            id: `e${i}`,
+            name: "edit_file",
+            arguments: {
+              path: "src.js",
+              old_string:
+                i === 0 ? "export const n = 1;" : `export const n = ${i + 1};`,
+              new_string: `export const n = ${i + 2};`,
+            },
+          },
+        ],
+      });
+      responses.push({
+        output: "",
+        finishReason: "tool_calls",
+        toolCalls: [
+          {
+            id: `b${i}`,
+            name: "bash",
+            arguments: { command: "node --test test.mjs" },
+          },
+        ],
+      });
+    }
+    responses.push({ output: "pivoted", finishReason: "stop" });
+    const model = new ScriptedModel(responses);
+
+    const firstSystemRef = { content: "" as string };
+    const firstUserRef = { content: "" as string };
+
+    const result = await runAgentToolLoop({
+      workspaceRoot: root,
+      projectId: "v29",
+      runId: "v29_prune",
+      userPrompt: "Fix the deadlock — inspect callers before editing",
+      model,
+      policy: {
+        ...writeCapabilityContext({
+          mode: "change",
+          allowedWritePaths: ["src.js", ".", "test.mjs"],
+        }),
+        allowedReadPaths: ["src.js", ".", "test.mjs"],
+      },
+      permissionRules: [{ effect: "allow", tool: "shell" }],
+      toolProfile: "golden",
+      codingDiscipline: false,
+      sandboxApprovalResolved: true,
+      policyAskResolved: true,
+      deadEndCircuitBreaker: {
+        enabled: true,
+        identicalEditThreshold: 99,
+        repetitiveBashThreshold: 99,
+        zeroEditExit0SoftThreshold: 99,
+        zeroEditExit0HardThreshold: 99,
+      },
+      deadEndRollback: {
+        enabled: true,
+        editFailCycleThreshold: 3,
+        breakerTriggerThreshold: 99,
+      },
+      // Diagnosis optional — pruning must work with graceful empty diagnosis.
+      cleanContextRollbackDiagnosis: {
+        enabled: true,
+        diagnose: () => ({
+          diagnosisText: "",
+          used: false,
+          skipped: true,
+          skipReason: "test_skip",
+          durationMs: 0,
+        }),
+      },
+      postEditVerifier: false,
+      zeroDiffFinishGate: false,
+      contextCompactor: false,
+      contextCompaction: false,
+      budget: { maxTurns: 20, maxWallClockMs: 60_000 },
+    });
+
+    expect(result.deadEndRollbacks ?? 0).toBe(1);
+    expect(result.rollbackDiagnosisUsed).toBeUndefined();
+
+    expect(model.requests.length).toBeGreaterThan(1);
+    firstSystemRef.content = String(
+      model.requests[0]?.messages.find((m) => m.role === "system")?.content,
+    );
+    firstUserRef.content = String(
+      model.requests[0]?.messages.find((m) => m.role === "user")?.content,
+    );
+
+    const post = model.requests.find((r) =>
+      r.messages.some(
+        (m) => m.role === "user" && /Dead-end rollback/i.test(m.content),
+      ),
+    );
+    expect(post).toBeTruthy();
+    expect(post!.messages).toHaveLength(3);
+    expect(post!.messages[0]?.content).toBe(firstSystemRef.content);
+    expect(post!.messages[1]?.content).toBe(firstUserRef.content);
+    expect(post!.messages[2]?.content).toMatch(/DIFFERENT approach/i);
+    expect(post!.messages[2]?.content).toMatch(
+      /Inspect the relevant caller\/coordinator files FRESH/i,
+    );
+    expect(assertOpenAiCompatibleMessagePairing(post!.messages).ok).toBe(true);
+    expect(post!.messages.some((m) => m.role === "tool")).toBe(false);
+  }, 90_000);
 });
 
 describe("V24 loop integration — zero-edit bash hard-block preserves KV prefix", () => {

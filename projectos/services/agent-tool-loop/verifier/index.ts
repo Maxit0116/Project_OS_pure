@@ -119,6 +119,7 @@ export {
   parseDiagnosisBullets,
   formatDiagnosisForRollbackMessage,
   appendDiagnosisToFreshStartMessage,
+  buildPostRollbackPivotBrief,
   runCleanContextDiagnosis,
 } from "./clean-context-diagnostician.js";
 export type {
