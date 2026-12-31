@@ -1,21 +1,37 @@
 /**
- * Path C V24 — Git-Native Dead-End Rollback Checkpoint (Path #3).
+ * Path C V24 / V25 — Dead-End Rollback Checkpoint (Path #3).
  *
- * Records a non-invasive clean/green checkpoint (via `git write-tree` into a
- * temporary index — NEVER mutating branches, commits, or the real index) and
- * restores tracked modified files when the agent layers broken micro-edits
- * without recovering.
+ * Records a non-invasive clean/green checkpoint and restores source files when
+ * the agent layers broken micro-edits without recovering.
+ *
+ * Backends:
+ * - `git` — `git write-tree` / `git restore --worktree` (preferred when the
+ *   workspace is a git repo). Never mutates branches, commits, or the real
+ *   index for the capture path (temp `GIT_INDEX_FILE`).
+ * - `snapshot` — lightweight file-content fallback for non-git workspaces
+ *   (skipping `node_modules`, `.git`, `dist`, and binaries >1MB).
+ * - `disabled` — explicit opt-out or capture failure (surfaced via
+ *   `rollbackBackend` / `rollbackDisabledReason` so silent disables are
+ *   impossible).
  *
  * Trigger (at most once per run, default-on for Path C):
  * - `deadEndBreakerTriggers >= 2` OR `editFailCycles >= 3`
- *
- * Restore uses `git checkout <tree> -- <paths>` (or checkout-index) for
- * tracked paths only; untracked files and `.git` metadata are preserved.
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, unlinkSync } from "node:fs";
-import { resolve } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  type Dirent,
+} from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
+
+export type DeadEndRollbackBackend = "git" | "snapshot" | "disabled";
 
 export interface DeadEndRollbackCheckpointOptions {
   /** Opt out of mid-run rollback (default enabled). */
@@ -24,12 +40,19 @@ export interface DeadEndRollbackCheckpointOptions {
   breakerTriggerThreshold?: number;
   /** Distinct edit→fail cycles before rollback (default 3). */
   editFailCycleThreshold?: number;
+  /**
+   * Force a specific backend (tests). Default: auto-detect git, else snapshot.
+   */
+  forceBackend?: Exclude<DeadEndRollbackBackend, "disabled">;
 }
 
 export interface DeadEndRollbackResult {
   restoredPaths: string[];
+  /** Git tree SHA when backend is git; synthetic id for snapshot. */
   treeSha: string;
   headUnchanged: boolean;
+  /** Which restore backend performed the rollback. */
+  rollbackBackend: Exclude<DeadEndRollbackBackend, "disabled">;
 }
 
 export interface DeadEndRollbackAction {
@@ -39,7 +62,21 @@ export interface DeadEndRollbackAction {
   userMessage: string;
   editFailCycles: number;
   deadEndBreakerTriggers: number;
+  rollbackBackend: Exclude<DeadEndRollbackBackend, "disabled">;
 }
+
+/** Skip dirs when walking for the file-snapshot backend. */
+const SNAPSHOT_SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "coverage",
+  ".next",
+  ".turbo",
+  "eval-output",
+]);
+
+const MAX_SNAPSHOT_FILE_BYTES = 1 * 1024 * 1024;
 
 function runGit(
   cwd: string,
@@ -102,7 +139,7 @@ function writeTreeSnapshot(workspaceRoot: string): string | null {
   const tree = runGit(root, ["write-tree"], env);
   // Best-effort cleanup of temp index file (never under user's real index).
   try {
-    if (existsSync(indexFile)) unlinkSync(indexFile);
+    if (existsSync(indexFile)) rmSync(indexFile, { force: true });
   } catch {
     // ignore
   }
@@ -157,6 +194,134 @@ function restoreTrackedToTree(
     restoredPaths: changed,
     treeSha,
     headUnchanged: headBefore === headAfter,
+    rollbackBackend: "git",
+  };
+}
+
+function shouldSkipSnapshotDir(name: string): boolean {
+  if (SNAPSHOT_SKIP_DIRS.has(name)) return true;
+  if (name === ".projectos") return false;
+  return false;
+}
+
+function isProbablyBinary(buf: Buffer): boolean {
+  const sample = buf.subarray(0, Math.min(buf.length, 8_192));
+  return sample.includes(0);
+}
+
+/** Walk workspace source files suitable for the snapshot backend. */
+function listSnapshotSourceFiles(workspaceRoot: string): string[] {
+  const root = resolve(workspaceRoot);
+  const out: string[] = [];
+  const walk = (dir: string): void => {
+    let entries: Dirent[] = [];
+    try {
+      entries = readdirSync(dir, {
+        withFileTypes: true,
+        encoding: "utf8",
+      }) as Dirent[];
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const name = String(entry.name);
+      if (name === "." || name === "..") continue;
+      if (entry.isDirectory()) {
+        if (shouldSkipSnapshotDir(name)) continue;
+        walk(join(dir, name));
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const abs = join(dir, name);
+      try {
+        const st = statSync(abs);
+        if (st.size > MAX_SNAPSHOT_FILE_BYTES) continue;
+        const buf = readFileSync(abs);
+        if (isProbablyBinary(buf)) continue;
+        out.push(relative(root, abs).split(sep).join("/"));
+      } catch {
+        // skip unreadable
+      }
+    }
+  };
+  walk(root);
+  return out.sort();
+}
+
+interface FileSnapshot {
+  /** Relative path → UTF-8 content at capture time. */
+  files: Map<string, string>;
+  /** Synthetic id for diagnostics (not a git object). */
+  id: string;
+}
+
+function captureFileSnapshot(workspaceRoot: string): FileSnapshot | null {
+  const root = resolve(workspaceRoot);
+  if (!existsSync(root)) return null;
+  const files = new Map<string, string>();
+  for (const rel of listSnapshotSourceFiles(root)) {
+    try {
+      files.set(rel, readFileSync(join(root, rel), "utf8"));
+    } catch {
+      // skip
+    }
+  }
+  // Always allow empty snapshots (empty fixture) — still a valid baseline.
+  const id = `snapshot:${files.size}:${Date.now().toString(36)}`;
+  return { files, id };
+}
+
+function restoreFileSnapshot(
+  workspaceRoot: string,
+  snapshot: FileSnapshot,
+): DeadEndRollbackResult {
+  const root = resolve(workspaceRoot);
+  const restored: string[] = [];
+  const baseline = new Set(snapshot.files.keys());
+
+  // Restore / recreate snapshotted files.
+  for (const [rel, content] of snapshot.files) {
+    const abs = join(root, rel);
+    let current: string | null = null;
+    try {
+      if (existsSync(abs) && statSync(abs).isFile()) {
+        current = readFileSync(abs, "utf8");
+      }
+    } catch {
+      current = null;
+    }
+    if (current !== content) {
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, content, "utf8");
+      restored.push(rel);
+    }
+  }
+
+  // Delete newly-created source-like scratch files from the failed attempt
+  // (present now, absent in the snapshot). Keep skip-dirs / large binaries alone.
+  for (const rel of listSnapshotSourceFiles(root)) {
+    if (baseline.has(rel)) continue;
+    // Only remove likely scratch artifacts under common source/test roots.
+    if (
+      !/^(src|lib|app|test|tests|scripts)\b|\.(?:[cm]?[jt]sx?|mjs|cjs|json|md)$/i.test(
+        rel,
+      )
+    ) {
+      continue;
+    }
+    try {
+      rmSync(join(root, rel), { force: true });
+      restored.push(rel);
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    restoredPaths: [...new Set(restored)].sort(),
+    treeSha: snapshot.id,
+    headUnchanged: true,
+    rollbackBackend: "snapshot",
   };
 }
 
@@ -165,18 +330,21 @@ function buildFreshStartMessage(input: {
   editFailCycles: number;
   deadEndBreakerTriggers: number;
   failureSignature?: string;
+  backend: Exclude<DeadEndRollbackBackend, "disabled">;
 }): string {
   const paths =
     input.restoredPaths.length > 0
       ? input.restoredPaths.slice(0, 12).join(", ")
-      : "(no tracked diffs vs checkpoint)";
+      : "(no diffs vs checkpoint)";
   const failNote = input.failureSignature
     ? ` Recent failure signature: ${input.failureSignature.slice(0, 240)}`
     : "";
+  const backendLabel =
+    input.backend === "git" ? "git checkpoint" : "file-snapshot checkpoint";
   return [
-    `Dead-end rollback: restored ${input.restoredPaths.length} tracked file(s) ` +
-      `to the last clean/green git checkpoint (editFailCycles=${input.editFailCycles}, ` +
-      `deadEndBreakerTriggers=${input.deadEndBreakerTriggers}).`,
+    `Dead-end rollback: restored ${input.restoredPaths.length} file(s) ` +
+      `to the last clean/green ${backendLabel} (editFailCycles=${input.editFailCycles}, ` +
+      `deadEndBreakerTriggers=${input.deadEndBreakerTriggers}, backend=${input.backend}).`,
     `Reverted paths: ${paths}.`,
     "Start fresh from this clean checkpoint with a DIFFERENT approach — " +
       "do not re-apply the same broken micro-edits." +
@@ -191,8 +359,14 @@ export class DeadEndRollbackCheckpoint {
   private readonly enabled: boolean;
   private readonly breakerTriggerThreshold: number;
   private readonly editFailCycleThreshold: number;
+  private readonly forceBackend:
+    | Exclude<DeadEndRollbackBackend, "disabled">
+    | undefined;
 
   private treeSha: string | null = null;
+  private fileSnapshot: FileSnapshot | null = null;
+  private backend: DeadEndRollbackBackend = "disabled";
+  private disabledReason: string | undefined = "not_yet_captured";
   private captured = false;
   private editFailCycles = 0;
   private pendingEditSincePass = false;
@@ -209,6 +383,11 @@ export class DeadEndRollbackCheckpoint {
       1,
       options.editFailCycleThreshold ?? 3,
     );
+    this.forceBackend = options.forceBackend;
+    if (!this.enabled) {
+      this.backend = "disabled";
+      this.disabledReason = "opted_out";
+    }
   }
 
   isEnabled(): boolean {
@@ -227,31 +406,117 @@ export class DeadEndRollbackCheckpoint {
     return this.treeSha;
   }
 
+  /** Active rollback backend (`git` | `snapshot` | `disabled`). */
+  getRollbackBackend(): DeadEndRollbackBackend {
+    return this.backend;
+  }
+
+  /** Why rollback is disabled, when backend === "disabled". */
+  getRollbackDisabledReason(): string | undefined {
+    return this.backend === "disabled" ? this.disabledReason : undefined;
+  }
+
+  /** Diagnostics snapshot for telemetry / tests. */
+  getDiagnostics(): {
+    rollbackBackend: DeadEndRollbackBackend;
+    rollbackDisabledReason?: string;
+    treeSha: string | null;
+    captured: boolean;
+    rollbacks: number;
+    editFailCycles: number;
+  } {
+    return {
+      rollbackBackend: this.backend,
+      ...(this.backend === "disabled" && this.disabledReason
+        ? { rollbackDisabledReason: this.disabledReason }
+        : {}),
+      treeSha: this.treeSha,
+      captured: this.captured,
+      rollbacks: this.rollbacks,
+      editFailCycles: this.editFailCycles,
+    };
+  }
+
+  private captureCheckpoint(workspaceRoot: string): string | null {
+    const root = resolve(workspaceRoot);
+    const forced = this.forceBackend;
+    const tryGit =
+      forced === "git" || (forced !== "snapshot" && isGitRepo(root));
+
+    if (forced === "git") {
+      if (!isGitRepo(root)) {
+        this.backend = "disabled";
+        this.disabledReason = "forced_git_but_not_a_git_repo";
+        return null;
+      }
+      const tree = writeTreeSnapshot(root);
+      if (!tree) {
+        this.backend = "disabled";
+        this.disabledReason = "git_write_tree_failed";
+        return null;
+      }
+      this.treeSha = tree;
+      this.fileSnapshot = null;
+      this.backend = "git";
+      this.disabledReason = undefined;
+      this.captured = true;
+      return tree;
+    }
+
+    if (tryGit && isGitRepo(root)) {
+      const tree = writeTreeSnapshot(root);
+      if (tree) {
+        this.treeSha = tree;
+        this.fileSnapshot = null;
+        this.backend = "git";
+        this.disabledReason = undefined;
+        this.captured = true;
+        return tree;
+      }
+      // Fall through to snapshot when git capture fails unexpectedly.
+    }
+
+    const snap = captureFileSnapshot(root);
+    if (!snap) {
+      this.backend = "disabled";
+      this.disabledReason = "snapshot_capture_failed";
+      return null;
+    }
+    this.fileSnapshot = snap;
+    this.treeSha = snap.id;
+    this.backend = "snapshot";
+    this.disabledReason = undefined;
+    this.captured = true;
+    return snap.id;
+  }
+
   /**
    * Capture a clean checkpoint before the first source edit (or refresh when
-   * still clean). No-op outside git workspaces.
+   * still clean). Uses git when available, otherwise the file-snapshot fallback.
    */
   ensureCleanCheckpoint(workspaceRoot: string): string | null {
-    if (!this.enabled) return null;
+    if (!this.enabled) {
+      this.backend = "disabled";
+      this.disabledReason = "opted_out";
+      return null;
+    }
     if (this.captured && this.treeSha) return this.treeSha;
-    const tree = writeTreeSnapshot(workspaceRoot);
-    if (!tree) return null;
-    this.treeSha = tree;
-    this.captured = true;
-    return tree;
+    return this.captureCheckpoint(workspaceRoot);
   }
 
   /**
    * Refresh the green checkpoint after DiffVerifier / tests pass.
    */
   refreshGreenCheckpoint(workspaceRoot: string): string | null {
-    if (!this.enabled) return null;
-    const tree = writeTreeSnapshot(workspaceRoot);
-    if (!tree) return null;
-    this.treeSha = tree;
-    this.captured = true;
+    if (!this.enabled) {
+      this.backend = "disabled";
+      this.disabledReason = "opted_out";
+      return null;
+    }
+    const id = this.captureCheckpoint(workspaceRoot);
+    if (!id) return null;
     this.pendingEditSincePass = false;
-    return tree;
+    return id;
   }
 
   /** Call when a real source edit lands. */
@@ -289,16 +554,37 @@ export class DeadEndRollbackCheckpoint {
     workspaceRoot: string;
     deadEndBreakerTriggers: number;
   }): DeadEndRollbackAction | null {
-    if (!this.enabled) return null;
+    if (!this.enabled) {
+      this.backend = "disabled";
+      this.disabledReason = "opted_out";
+      return null;
+    }
     if (this.rollbacks >= 1) return null;
-    if (!this.treeSha) return null;
+    if (!this.captured || !this.treeSha) {
+      if (this.backend !== "git" && this.backend !== "snapshot") {
+        this.backend = "disabled";
+        this.disabledReason =
+          this.disabledReason ?? "no_checkpoint_captured";
+      }
+      return null;
+    }
 
     const should =
       input.deadEndBreakerTriggers >= this.breakerTriggerThreshold ||
       this.editFailCycles >= this.editFailCycleThreshold;
     if (!should) return null;
 
-    const result = restoreTrackedToTree(input.workspaceRoot, this.treeSha);
+    let result: DeadEndRollbackResult;
+    if (this.backend === "git" && this.treeSha) {
+      result = restoreTrackedToTree(input.workspaceRoot, this.treeSha);
+    } else if (this.backend === "snapshot" && this.fileSnapshot) {
+      result = restoreFileSnapshot(input.workspaceRoot, this.fileSnapshot);
+    } else {
+      this.backend = "disabled";
+      this.disabledReason = "checkpoint_backend_missing_state";
+      return null;
+    }
+
     this.rollbacks += 1;
     // After rollback, treat the restored tree as the new green baseline and
     // clear the pending-edit flag so we don't immediately re-count cycles.
@@ -310,10 +596,12 @@ export class DeadEndRollbackCheckpoint {
       result,
       editFailCycles: this.editFailCycles,
       deadEndBreakerTriggers: input.deadEndBreakerTriggers,
+      rollbackBackend: result.rollbackBackend,
       userMessage: buildFreshStartMessage({
         restoredPaths: result.restoredPaths,
         editFailCycles: this.editFailCycleThreshold,
         deadEndBreakerTriggers: input.deadEndBreakerTriggers,
+        backend: result.rollbackBackend,
         ...(this.lastFailureSignature
           ? { failureSignature: this.lastFailureSignature }
           : {}),

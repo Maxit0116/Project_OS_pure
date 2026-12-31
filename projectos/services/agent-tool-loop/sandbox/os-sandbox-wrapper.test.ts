@@ -11,6 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { expandToolchainReadOnlyRoots } from "../../harness/sandbox-toolchain.js";
+import { computeBwrapSiblingHideOverlays } from "../../harness/seatbelt-profile.js";
 import { runWatchedProcess } from "../watchdog/process-watchdog.js";
 import {
   buildBwrapArgv,
@@ -239,9 +240,93 @@ describe("buildBwrapArgv", () => {
       homeDir: home,
     });
 
-    const tmpfsIdx = result.args.indexOf("--tmpfs");
-    expect(tmpfsIdx).toBeGreaterThan(-1);
-    expect(result.args[tmpfsIdx + 1]).toBe(join(home, ".ssh"));
+    const tmpfsTargets: string[] = [];
+    for (let i = 0; i < result.args.length - 1; i += 1) {
+      if (result.args[i] === "--tmpfs") tmpfsTargets.push(result.args[i + 1]!);
+    }
+    expect(tmpfsTargets).toContain(join(home, ".ssh"));
+  });
+
+  it("V25: isolates sibling /workspace/eval-sandbox + local-secrets while keeping tsc on PATH", () => {
+    const host = mkdtempSync(join(tmpdir(), "pos-bwrap-v25-"));
+    const hostNodeModules = join(host, "node_modules");
+    const hostBin = join(hostNodeModules, ".bin");
+    mkdirSync(hostBin, { recursive: true });
+    writeFileSync(join(hostBin, "tsc"), "#!/bin/sh\necho tsc\n", {
+      mode: 0o755,
+    });
+
+    // Simulate a /tmp eval workspace (outside /workspace) with host toolchain
+    // under a path that would otherwise be reachable via --ro-bind / /.
+    const evalWs = mkdtempSync(join(tmpdir(), "pos-eval-ws-"));
+    writeFileSync(join(evalWs, "src.ts"), "export {}\n", "utf8");
+
+    const hides = computeBwrapSiblingHideOverlays({
+      workspaceRoot: evalWs,
+      pathExists: (p) =>
+        p === "/workspace" ||
+        p === "/workspace/eval-sandbox" ||
+        p === "/workspace/local-secrets" ||
+        p.startsWith(evalWs) ||
+        p.startsWith(host),
+      listDir: (p) =>
+        p === "/workspace/eval-sandbox" ? ["v19", "v23", "active"] : [],
+    });
+    // Entire /workspace host tree is hidden when workspace is under /tmp.
+    expect(hides).toContain("/workspace");
+    expect(hides).not.toContain("/workspace/eval-sandbox");
+
+    const result = buildBwrapArgv({
+      command: "tsc",
+      args: ["--version"],
+      workspaceRoot: evalWs,
+      bwrapPath: "/usr/bin/bwrap",
+      allowNetwork: false,
+      extraReadOnlyBinDirs: [hostBin],
+      env: { PATH: "/usr/bin:/bin" },
+      homeDir: host,
+    });
+
+    const tmpfsTargets: string[] = [];
+    const roBinds: string[] = [];
+    for (let i = 0; i < result.args.length - 1; i += 1) {
+      if (result.args[i] === "--tmpfs") tmpfsTargets.push(result.args[i + 1]!);
+      if (result.args[i] === "--ro-bind") roBinds.push(result.args[i + 1]!);
+    }
+
+    // When /workspace exists on the host, buildBwrapArgv should tmpfs it for
+    // /tmp workspaces. In CI sandboxes without /workspace the probe is a no-op;
+    // the unit overlay helper above still covers the policy.
+    if (existsSync("/workspace")) {
+      expect(tmpfsTargets).toContain("/workspace");
+    }
+
+    // Toolchain still RO-bound AFTER any /workspace tmpfs, and on PATH.
+    expect(roBinds).toContain(hostBin);
+    expect(roBinds).toContain(hostNodeModules);
+    expect(result.env.PATH?.startsWith(hostBin)).toBe(true);
+    const pathSetIdx = result.args.indexOf("PATH");
+    expect(pathSetIdx).toBeGreaterThan(-1);
+    expect(result.args[pathSetIdx + 1]).toContain(hostBin);
+
+    // Sibling-inside-eval-sandbox case: hide peers, keep active workspace.
+    const siblingHides = computeBwrapSiblingHideOverlays({
+      workspaceRoot: "/workspace/eval-sandbox/active",
+      pathExists: (p) =>
+        p === "/workspace" ||
+        p === "/workspace/eval-sandbox" ||
+        p === "/workspace/eval-sandbox/v19" ||
+        p === "/workspace/eval-sandbox/v23" ||
+        p === "/workspace/eval-sandbox/active" ||
+        p === "/workspace/local-secrets",
+      listDir: (p) =>
+        p === "/workspace/eval-sandbox" ? ["v19", "v23", "active"] : [],
+    });
+    expect(siblingHides).toContain("/workspace/eval-sandbox/v19");
+    expect(siblingHides).toContain("/workspace/eval-sandbox/v23");
+    expect(siblingHides).toContain("/workspace/local-secrets");
+    expect(siblingHides).not.toContain("/workspace/eval-sandbox/active");
+    expect(siblingHides).not.toContain("/workspace");
   });
 });
 

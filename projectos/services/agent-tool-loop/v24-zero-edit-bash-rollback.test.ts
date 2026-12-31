@@ -80,8 +80,8 @@ afterEach(() => {
   }
 });
 
-describe("V24 zero-edit exit-0 bash spin guard", () => {
-  it("soft-nudges at 3 varied exit-0 bash after a source edit (command-agnostic)", () => {
+describe("V24 / V25 zero-edit exit-0 bash spin guard", () => {
+  it("soft-nudges conclude at 3 varied exit-0 bash when verification is green", () => {
     const breaker = createDeadEndCircuitBreaker({
       zeroEditExit0SoftThreshold: 3,
       zeroEditExit0HardThreshold: 5,
@@ -93,12 +93,38 @@ describe("V24 zero-edit exit-0 bash spin guard", () => {
       content: "ok",
     });
     expect(breaker.hasObservedSourceEdit()).toBe(true);
+    // Green latch: official tests already passed.
+    breaker.observeBashResult({
+      toolName: "bash",
+      arguments: { command: "node --test test.mjs" },
+      ok: true,
+      content: "ok\n",
+      turn: 1,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(true);
+    // Reset streak for the post-green probe spin (edit already happened).
+    // Re-edit would clear green — instead keep green and spin on probes.
+    breaker.observeVerificationPassed();
 
     const commands = [
-      "node --test test.mjs",
-      "node --test ./test.mjs --test-name-pattern=ok",
-      "npm test --silent",
+      "node -e \"console.log(1)\"",
+      "ls -la",
+      "cat src/a.ts",
     ];
+    // Manually bump via observeBashResult — first observation above counted 1.
+    // Clear by observing a non-zero then three exit-0 probes after re-latching.
+    breaker.observeBashResult({
+      toolName: "bash",
+      arguments: { command: "false" },
+      ok: false,
+      isError: true,
+      content: "fail",
+      turn: 2,
+    });
+    // Non-zero resets streak but also isn't a verification command — green stays
+    // unless we clear it. Re-latch green explicitly for the post-green case.
+    breaker.observeVerificationPassed();
+
     const pivots = [];
     for (let i = 0; i < 3; i += 1) {
       pivots.push(
@@ -107,7 +133,7 @@ describe("V24 zero-edit exit-0 bash spin guard", () => {
           arguments: { command: commands[i]! },
           ok: true,
           content: `ok ${i}\n`,
-          turn: i + 2,
+          turn: i + 3,
         }),
       );
     }
@@ -116,7 +142,49 @@ describe("V24 zero-edit exit-0 bash spin guard", () => {
     expect(pivots[2]?.kind).toBe("soft_nudge");
     expect(pivots[2]?.userMessage).toMatch(/ZERO source edits/i);
     expect(pivots[2]?.userMessage).toMatch(/conclude/i);
+    expect(pivots[2]?.userMessage).not.toMatch(/pivot\/redesign/i);
     expect(breaker.getZeroEditExit0BashStreak()).toBe(3);
+  });
+
+  it("soft-nudges pivot/redesign (never conclude) when verification is still failing", () => {
+    const breaker = createDeadEndCircuitBreaker({
+      zeroEditExit0SoftThreshold: 3,
+      zeroEditExit0HardThreshold: 5,
+    });
+    breaker.observeEditResult({
+      toolName: "edit_file",
+      arguments: { path: "a.ts", old_string: "a", new_string: "b" },
+      ok: true,
+      content: "ok",
+    });
+    // Failing official test — green must stay false.
+    breaker.observeBashResult({
+      toolName: "bash",
+      arguments: { command: "npm test" },
+      ok: false,
+      isError: true,
+      content: "FAIL assertion",
+      turn: 1,
+    });
+    expect(breaker.getLastVerificationPassed()).toBe(false);
+
+    const pivots = [];
+    for (let i = 0; i < 3; i += 1) {
+      pivots.push(
+        breaker.observeBashResult({
+          toolName: "bash",
+          arguments: { command: `cat probe-${i}.txt` },
+          ok: true,
+          content: `probe ${i}`,
+          turn: i + 2,
+        }),
+      );
+    }
+    expect(pivots[2]?.kind).toBe("soft_nudge");
+    expect(pivots[2]?.userMessage).toMatch(/pivot\/redesign/i);
+    expect(pivots[2]?.userMessage).toMatch(/failing assertion/i);
+    expect(pivots[2]?.userMessage).not.toMatch(/conclude/i);
+    expect(breaker.getLastVerificationPassed()).toBe(false);
   });
 
   it("hard-blocks at streak ≥5 with varied exit-0 commands", () => {
@@ -129,6 +197,7 @@ describe("V24 zero-edit exit-0 bash spin guard", () => {
       arguments: { path: "a.ts", old_string: "a", new_string: "b" },
       ok: true,
     });
+    breaker.observeVerificationPassed();
 
     for (let i = 0; i < 4; i += 1) {
       breaker.observeBashResult({
@@ -149,6 +218,7 @@ describe("V24 zero-edit exit-0 bash spin guard", () => {
     expect(blocked).not.toBeNull();
     expect(blocked!.reason).toBe("zero_edit_exit0_spin");
     expect(blocked!.content).toMatch(/hard-blocked zero-edit exit-0/i);
+    expect(blocked!.content).toMatch(/conclude/i);
 
     const observed = breaker.observeBashResult({
       toolName: "bash",
@@ -160,6 +230,36 @@ describe("V24 zero-edit exit-0 bash spin guard", () => {
       blocked: true,
     });
     expect(observed?.kind).toBe("hard_block");
+  });
+
+  it("hard-block content pivots (never concludes) when verification failed", () => {
+    const breaker = createDeadEndCircuitBreaker({
+      zeroEditExit0SoftThreshold: 3,
+      zeroEditExit0HardThreshold: 5,
+    });
+    breaker.observeEditResult({
+      toolName: "edit_file",
+      arguments: { path: "a.ts", old_string: "a", new_string: "b" },
+      ok: true,
+    });
+    breaker.observeVerificationFailed();
+
+    for (let i = 0; i < 4; i += 1) {
+      breaker.observeBashResult({
+        toolName: "bash",
+        arguments: { command: `ls ${i}` },
+        ok: true,
+        content: "ok",
+        turn: i + 1,
+      });
+    }
+    const blocked = breaker.maybeBlockBash({
+      toolName: "bash",
+      arguments: { command: "cat still-spinning" },
+    });
+    expect(blocked).not.toBeNull();
+    expect(blocked!.content).toMatch(/pivot\/redesign/i);
+    expect(blocked!.content).not.toMatch(/conclude immediately/i);
   });
 
   it("resets zero-edit streak on real source edit or non-zero bash", () => {
@@ -328,6 +428,8 @@ describe("V24 git-native dead-end rollback checkpoint", () => {
     initGitRepo(root);
     const cp = createDeadEndRollbackCheckpoint({ enabled: false });
     expect(cp.ensureCleanCheckpoint(root)).toBeNull();
+    expect(cp.getRollbackBackend()).toBe("disabled");
+    expect(cp.getRollbackDisabledReason()).toBe("opted_out");
     writeFileSync(join(root, "src.js"), "broken\n", "utf8");
     for (let i = 0; i < 5; i += 1) {
       cp.observeSourceEdit();
@@ -337,6 +439,105 @@ describe("V24 git-native dead-end rollback checkpoint", () => {
       cp.maybeRollback({ workspaceRoot: root, deadEndBreakerTriggers: 9 }),
     ).toBeNull();
     expect(readFileSync(join(root, "src.js"), "utf8")).toBe("broken\n");
+  });
+
+  it("git backend reports rollbackBackend=git on restore", () => {
+    const root = tempWorkspace();
+    initGitRepo(root);
+    const cp = createDeadEndRollbackCheckpoint({
+      breakerTriggerThreshold: 2,
+      editFailCycleThreshold: 99,
+    });
+    cp.ensureCleanCheckpoint(root);
+    expect(cp.getRollbackBackend()).toBe("git");
+    writeFileSync(join(root, "src.js"), "export const n = 7;\n", "utf8");
+    const action = cp.maybeRollback({
+      workspaceRoot: root,
+      deadEndBreakerTriggers: 2,
+    });
+    expect(action?.rollbackBackend).toBe("git");
+    expect(action?.result.rollbackBackend).toBe("git");
+    expect(action?.userMessage).toMatch(/backend=git/);
+  });
+});
+
+describe("V25 file-snapshot dead-end rollback (non-git)", () => {
+  it("snapshot backend restores corrupted files on editFailCycles ≥ 3", () => {
+    const root = tempWorkspace("pos-v25-snap-");
+    // Intentionally NO git init — must use snapshot fallback.
+    writeFileSync(join(root, "src.js"), "export const n = 1;\n", "utf8");
+    writeFileSync(join(root, "lib.js"), "export const k = 2;\n", "utf8");
+
+    const cp = createDeadEndRollbackCheckpoint({
+      editFailCycleThreshold: 3,
+      breakerTriggerThreshold: 99,
+      forceBackend: "snapshot",
+    });
+    const id = cp.ensureCleanCheckpoint(root);
+    expect(id).toBeTruthy();
+    expect(cp.getRollbackBackend()).toBe("snapshot");
+    expect(cp.getRollbackDisabledReason()).toBeUndefined();
+
+    for (let i = 0; i < 3; i += 1) {
+      writeFileSync(
+        join(root, "src.js"),
+        `export const n = ${100 + i};\n`,
+        "utf8",
+      );
+      writeFileSync(join(root, "scratch-new.js"), `scratch ${i}\n`, "utf8");
+      cp.observeSourceEdit();
+      cp.observeVerificationOrBash({
+        ok: false,
+        content: `FAIL cycle ${i}`,
+      });
+    }
+    expect(cp.getEditFailCycles()).toBe(3);
+
+    const action = cp.maybeRollback({
+      workspaceRoot: root,
+      deadEndBreakerTriggers: 0,
+    });
+    expect(action).not.toBeNull();
+    expect(action!.rollbackBackend).toBe("snapshot");
+    expect(action!.result.rollbackBackend).toBe("snapshot");
+    expect(action!.userMessage).toMatch(/file-snapshot checkpoint|backend=snapshot/);
+    expect(readFileSync(join(root, "src.js"), "utf8")).toBe(
+      "export const n = 1;\n",
+    );
+    expect(readFileSync(join(root, "lib.js"), "utf8")).toBe(
+      "export const k = 2;\n",
+    );
+    // Newly created scratch source file removed on snapshot restore.
+    expect(() => readFileSync(join(root, "scratch-new.js"), "utf8")).toThrow();
+    expect(cp.getDeadEndRollbacks()).toBe(1);
+
+    // Max 1 rollback per run.
+    writeFileSync(join(root, "src.js"), "broken again\n", "utf8");
+    for (let i = 0; i < 3; i += 1) {
+      cp.observeSourceEdit();
+      cp.observeVerificationOrBash({ ok: false, content: "fail" });
+    }
+    expect(
+      cp.maybeRollback({ workspaceRoot: root, deadEndBreakerTriggers: 9 }),
+    ).toBeNull();
+    expect(cp.getDeadEndRollbacks()).toBe(1);
+  });
+
+  it("auto-selects snapshot when workspace is not a git repo", () => {
+    const root = tempWorkspace("pos-v25-auto-");
+    writeFileSync(join(root, "a.ts"), "const x = 1;\n", "utf8");
+    const cp = createDeadEndRollbackCheckpoint({
+      breakerTriggerThreshold: 2,
+    });
+    cp.ensureCleanCheckpoint(root);
+    expect(cp.getRollbackBackend()).toBe("snapshot");
+    writeFileSync(join(root, "a.ts"), "const x = 99;\n", "utf8");
+    const action = cp.maybeRollback({
+      workspaceRoot: root,
+      deadEndBreakerTriggers: 2,
+    });
+    expect(action?.rollbackBackend).toBe("snapshot");
+    expect(readFileSync(join(root, "a.ts"), "utf8")).toBe("const x = 1;\n");
   });
 });
 

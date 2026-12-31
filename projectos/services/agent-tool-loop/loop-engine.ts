@@ -1335,11 +1335,15 @@ export class AgentToolLoopEngine {
                 lastVerificationPassTurn = turn;
                 deadEndRollback?.refreshGreenCheckpoint(options.workspaceRoot);
                 deadEndRollback?.observeVerificationOrBash({ ok: true });
+                // V25: latch green so zero-edit bash guard may conclude.
+                deadEndBreaker?.observeVerificationPassed();
               } else if (result.verification && result.verification.ok === false) {
                 deadEndRollback?.observeVerificationOrBash({
                   ok: false,
                   content: result.verification.summary,
                 });
+                // V25: clear green — never tell the model to conclude.
+                deadEndBreaker?.observeVerificationFailed();
               }
 
               if (deadEndBreaker && call) {
@@ -1406,14 +1410,18 @@ export class AgentToolLoopEngine {
                       /\b(vitest|jest|pytest|mocha|tap)\b/i.test(bashCmd) ||
                       /\btsc\b/i.test(bashCmd);
                     if (testOrVerifyLike) {
+                      const verifyOk = result.ok && !result.isError;
                       deadEndRollback?.observeVerificationOrBash({
-                        ok: result.ok && !result.isError,
+                        ok: verifyOk,
                         content: result.content,
                       });
-                      if (result.ok && !result.isError && lastSourceEditTurn > 0) {
+                      if (verifyOk && lastSourceEditTurn > 0) {
                         deadEndRollback?.refreshGreenCheckpoint(
                           options.workspaceRoot,
                         );
+                        deadEndBreaker.observeVerificationPassed();
+                      } else if (!verifyOk) {
+                        deadEndBreaker.observeVerificationFailed();
                       }
                     }
                     if (pivot) {
@@ -1471,7 +1479,7 @@ export class AgentToolLoopEngine {
                         intervention: {
                           kind: "reflect",
                           reason: "repeated_failure",
-                          fingerprint: `dead_end_rollback:${action.result.treeSha.slice(0, 12)}`,
+                          fingerprint: `dead_end_rollback:${action.rollbackBackend}:${action.result.treeSha.slice(0, 12)}`,
                           consecutiveCount: deadEndRollbacks,
                           systemMessage: action.userMessage,
                         },

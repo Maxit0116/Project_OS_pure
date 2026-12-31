@@ -100,10 +100,12 @@ export {
   wrapSpawnForSeatbelt,
   wrapSpawnForOsSandbox,
   buildBwrapArgv,
+  computeBwrapSiblingHideOverlays,
   SANDBOX_EXEC_PATH,
   BWRAP_CANDIDATE_PATHS,
   SYSTEM_READ_PREFIXES,
   SENSITIVE_HOME_SUFFIXES,
+  WORKSPACE_SIBLING_HIDE_PATHS,
 } from "./seatbelt-profile.js";
 export type {
   SandboxCapability,
