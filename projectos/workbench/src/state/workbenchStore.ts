@@ -186,7 +186,6 @@ import {
 } from './chatSessionStore'
 import {
   chromePatchForCenterTab,
-  graphTabVisibility,
   noteLeftPanelChangeDuringOverlay,
 } from './overlaySidebarFocus'
 import {
@@ -295,14 +294,20 @@ import type {
   EditorPane,
   EditorSplitDirection,
 } from '../components/CodeEditor/editorTypes'
+import type { CenterTab } from './centerTabs'
+import {
+  cycleOpenTab,
+  ensureTabOpen,
+  initialOpenCenterTabs,
+  isPinnedCenterTab,
+  pushTabHistory,
+  removeOpenTab,
+  reorderTabs,
+  resolveFallbackTab,
+} from './centerTabs'
 
 export type AppPhase = 'idle' | 'loading' | 'ready' | 'error'
-export type CenterTab =
-  | 'function-map'
-  | 'spatial-captures'
-  | 'code'
-  | 'organization'
-  | 'sessions'
+export type { CenterTab } from './centerTabs'
 
 export type DesignSurfaceFocus =
   | { kind: 'epic'; epicId: string }
@@ -629,6 +634,10 @@ export interface WorkbenchState {
   fileScopeError: 'not_mapped' | null
   highlightedFilePaths: string[]
   centerTab: CenterTab
+  /** Currently open workspace tabs (pinned + dynamic). */
+  openCenterTabs: CenterTab[]
+  /** Most-recent-first activation history for close fallback. */
+  centerTabHistory: CenterTab[]
   codeSubTab: CodeSubTab
   rightPanelTab: RightPanelTab
   editorBuffers: Record<string, string>
@@ -979,6 +988,14 @@ export interface WorkbenchState {
   /** Debounced refine when workspace files change (C4 Pulse incremental). */
   queueStructureRefineForChangedFiles: (changedFiles: string[]) => void
   setCenterTab: (tab: CenterTab) => void
+  /** Open (or focus) a center tab — adds dynamic tabs to the open set. */
+  openCenterTab: (tab: CenterTab) => void
+  /** Close a dynamic tab; no-op for pinned tabs. */
+  closeCenterTab: (tab: CenterTab) => void
+  /** Reorder open tabs by index (drag-and-drop). */
+  reorderCenterTabs: (fromIndex: number, toIndex: number) => void
+  /** Cycle among open tabs. */
+  cycleCenterTab: (direction: 1 | -1) => void
   setMapLayer: (layer: MapLayerMode) => void
   setStoryView: (next: {
     level: StoryViewLevel
@@ -1949,6 +1966,8 @@ const initialTransientState = {
   fileScopeError: null as 'not_mapped' | null,
   highlightedFilePaths: [] as string[],
   centerTab: 'function-map' as CenterTab,
+  openCenterTabs: initialOpenCenterTabs(),
+  centerTabHistory: ['function-map'] as CenterTab[],
   codeSubTab: 'editor' as CodeSubTab,
   rightPanelTab: 'chat' as RightPanelTab,
   editorBuffers: clearEditorBuffers(),
@@ -3407,6 +3426,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setCenterTab: (tab) => {
+    get().openCenterTab(tab)
+  },
+
+  openCenterTab: (tab) => {
     const state = get()
     const onDiffView = tab === 'code' && state.codeSubTab === 'diff'
     if (onDiffView) {
@@ -3418,17 +3441,79 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       () => chat.setCanvasOverlay('none'),
       () => chat.canvasOverlay !== 'none',
     )
+    const openCenterTabs = ensureTabOpen(state.openCenterTabs, tab)
     set({
       centerTab: tab,
+      openCenterTabs,
+      centerTabHistory: pushTabHistory(state.centerTabHistory, tab),
       ...(onDiffView ? { diffReadyBanner: null } : {}),
       // Map / Code force-open the left rail. Other center tabs preserve it.
       ...chrome,
+      // Settings lives as a center tab; keep the legacy flag in sync.
+      settingsOpen: tab === 'settings',
     })
-    const overlay = useChatSessionStore.getState().canvasOverlay
-    useChatSessionStore.setState(graphTabVisibility(tab, overlay))
+    useChatSessionStore.getState().syncCenterTabBridges(tab)
     if (chrome.leftPanelOpen && typeof window !== 'undefined') {
       get().reclampPanelLayout()
     }
+  },
+
+  closeCenterTab: (tab) => {
+    if (isPinnedCenterTab(tab)) return
+    const state = get()
+    if (!state.openCenterTabs.includes(tab)) return
+    const openCenterTabs = removeOpenTab(state.openCenterTabs, tab)
+    const closingActive = state.centerTab === tab
+    const nextTab = closingActive
+      ? resolveFallbackTab(openCenterTabs, state.centerTabHistory, tab)
+      : state.centerTab
+    const chat = useChatSessionStore.getState()
+    if (tab === 'agent-flow') {
+      // Preserve dismiss-on-busy semantics (same as closeAgentFlow).
+      const busy = state.flowStatus === 'running' || state.refineLoading
+      const token = busy ? (state.activeRunId ?? '__agent_flow_idle__') : null
+      if (token) {
+        useChatSessionStore.setState({ agentFlowDismissedRunId: token })
+      }
+    }
+    if (closingActive) {
+      const chrome = chromePatchForCenterTab(
+        nextTab,
+        () => chat.setCanvasOverlay('none'),
+        () => chat.canvasOverlay !== 'none',
+      )
+      set({
+        centerTab: nextTab,
+        openCenterTabs,
+        centerTabHistory: pushTabHistory(state.centerTabHistory, nextTab),
+        settingsOpen: nextTab === 'settings',
+        ...(tab === 'settings' ? { settingsFocusView: null } : {}),
+        ...chrome,
+      })
+      useChatSessionStore.getState().syncCenterTabBridges(nextTab)
+      if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+        get().reclampPanelLayout()
+      }
+      return
+    }
+    set({
+      openCenterTabs,
+      ...(tab === 'settings' ? { settingsOpen: false, settingsFocusView: null } : {}),
+    })
+    if (tab === 'settings' || tab === 'agent-flow' || tab === 'browser') {
+      useChatSessionStore.getState().syncCenterTabBridges(state.centerTab)
+    }
+  },
+
+  reorderCenterTabs: (fromIndex, toIndex) => {
+    const state = get()
+    set({ openCenterTabs: reorderTabs(state.openCenterTabs, fromIndex, toIndex) })
+  },
+
+  cycleCenterTab: (direction) => {
+    const state = get()
+    const next = cycleOpenTab(state.openCenterTabs, state.centerTab, direction)
+    if (next !== state.centerTab) get().openCenterTab(next)
   },
   setMapLayer: (layer) => {
     set({
@@ -9003,16 +9088,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setSettingsOpen: (open, focusView) => {
-    set({
-      settingsOpen: open,
-      ...(focusView !== undefined ? { settingsFocusView: focusView } : open ? {} : { settingsFocusView: null }),
-    })
-    const chat = useChatSessionStore.getState()
     if (open) {
-      chat.setCanvasOverlay('settings')
-    } else if (chat.canvasOverlay === 'settings') {
-      chat.setCanvasOverlay('none')
+      if (focusView !== undefined) {
+        set({ settingsFocusView: focusView })
+      }
+      get().openCenterTab('settings')
+      return
     }
+    set({ settingsFocusView: null })
+    get().closeCenterTab('settings')
   },
   clearSettingsFocusView: () => set({ settingsFocusView: null }),
   setSelectedModelProfileId: (profileId) => set({ selectedModelProfileId: profileId }),
@@ -10225,15 +10309,23 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 })
 
 // Direct `set({ centerTab })` paths (file select, diff review, timeline) do not
-// go through setCenterTab. Keep the embedded graph flags aligned with the tab.
+// go through openCenterTab. Keep open-tab set + bridge flags aligned.
 useWorkbenchStore.subscribe((state, prev) => {
   if (state.centerTab === prev.centerTab) return
   const chat = useChatSessionStore as {
-    getState?: () => { canvasOverlay?: Parameters<typeof graphTabVisibility>[1] }
-    setState?: (partial: ReturnType<typeof graphTabVisibility>) => void
+    getState?: () => { syncCenterTabBridges?: (tab: CenterTab) => void }
   }
-  if (typeof chat.getState !== 'function' || typeof chat.setState !== 'function') return
-  const overlay = chat.getState()?.canvasOverlay
-  if (overlay === undefined) return
-  chat.setState(graphTabVisibility(state.centerTab, overlay))
+  const sync = chat.getState?.()?.syncCenterTabBridges
+  if (typeof sync !== 'function') return
+  // Ensure direct centerTab writes still appear in the open tab strip.
+  if (!state.openCenterTabs.includes(state.centerTab)) {
+    useWorkbenchStore.setState({
+      openCenterTabs: ensureTabOpen(state.openCenterTabs, state.centerTab),
+      centerTabHistory: pushTabHistory(state.centerTabHistory, state.centerTab),
+      settingsOpen: state.centerTab === 'settings',
+    })
+  } else if (state.settingsOpen !== (state.centerTab === 'settings')) {
+    useWorkbenchStore.setState({ settingsOpen: state.centerTab === 'settings' })
+  }
+  sync(useWorkbenchStore.getState().centerTab)
 })

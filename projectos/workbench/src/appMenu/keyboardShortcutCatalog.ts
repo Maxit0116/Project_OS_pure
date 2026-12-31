@@ -25,6 +25,16 @@ export const KEYBOARD_SHORTCUT_GROUPS: ShortcutCatalogGroup[] = [
       { id: 'close-editor', labelKey: 'keyboardShortcuts.closeEditor', keys: { mac: '⌘W', other: 'Ctrl+W' } },
       { id: 'close-window', labelKey: 'keyboardShortcuts.closeWindow', keys: { mac: '⇧⌘W', other: 'Ctrl+Shift+W' } },
       { id: 'settings', labelKey: 'keyboardShortcuts.openSettings', keys: { mac: '⌘,', other: 'Ctrl+,' } },
+      {
+        id: 'cycle-center-tab-prev',
+        labelKey: 'keyboardShortcuts.cycleCenterTabPrev',
+        keys: { mac: '⇧⌘[', other: 'Ctrl+Shift+[' },
+      },
+      {
+        id: 'cycle-center-tab-next',
+        labelKey: 'keyboardShortcuts.cycleCenterTabNext',
+        keys: { mac: '⇧⌘]', other: 'Ctrl+Shift+]' },
+      },
     ],
   },
   {

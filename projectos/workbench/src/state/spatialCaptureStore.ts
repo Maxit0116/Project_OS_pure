@@ -7,7 +7,6 @@ import type {
 } from '@contracts/spatial-capture-session'
 import { partitionSpatialCaptures } from '@contracts/spatial-capture-session'
 import type { CaptureActivity } from '../components/SpatialCaptures/captureSessionActivity'
-import { useChatSessionStore } from './chatSessionStore'
 import { useWorkbenchStore } from './workbenchStore'
 
 export type CaptureView =
@@ -157,7 +156,7 @@ export const useSpatialCaptureStore = create<SpatialCaptureStore>((set, get) => 
         activeSession: session,
         loading: false,
       })
-      useChatSessionStore.getState().setCanvasOverlay('spatial')
+      useWorkbenchStore.getState().openCenterTab('spatial-captures')
     } catch (error) {
       set({
         loading: false,
@@ -168,10 +167,7 @@ export const useSpatialCaptureStore = create<SpatialCaptureStore>((set, get) => 
 
   closeSession: () => {
     set({ activeSessionId: null, activeSession: null })
-    const overlay = useChatSessionStore.getState().canvasOverlay
-    if (overlay === 'spatial') {
-      useChatSessionStore.getState().setCanvasOverlay('none')
-    }
+    // Stay on the spatial-captures tab (library list); do not close the tab.
   },
 
   refreshActiveSession: async () => {

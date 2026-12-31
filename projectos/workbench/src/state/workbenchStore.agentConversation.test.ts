@@ -380,7 +380,7 @@ describe('agent conversation routing', () => {
 
     expect(useChatSessionStore.getState().agentFlowOpen).toBe(true)
     expect(useWorkbenchStore.getState()).toMatchObject({
-      centerTab: 'function-map',
+      centerTab: 'agent-flow',
       agentFlowSubject: 'ask',
       latestAskTrace: {
         status: 'running',

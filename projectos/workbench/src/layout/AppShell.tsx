@@ -12,22 +12,15 @@ import CommandPalette from '../components/CommandPalette/CommandPalette'
 import MainPromptHost from '../components/MainPrompt/MainPromptHost'
 import VoiceAssistantHost from '../components/VoiceAssistant/VoiceAssistantHost'
 import AppMenuBridge from '../appMenu/AppMenuBridge'
-import SettingsPanel from '../components/Settings/SettingsPanel'
 import BottomDockPanel from '../components/BottomDock/BottomDockPanel'
 import { useBottomDockStore } from '../state/bottomDockStore'
 import { useTerminalShortcuts } from '../components/Terminal/useTerminalShortcuts'
 import { useEditorShortcuts } from '../components/CodeEditor/useEditorShortcuts'
+import { useCenterTabShortcuts } from './useCenterTabShortcuts'
 import { useKeepAwakeSync } from '../hooks/useKeepAwakeSync'
 import { useChatBoardDigestScheduler } from '../hooks/useChatBoardDigestScheduler'
 import { useReminderDigestScheduler } from '../hooks/useReminderDigestScheduler'
 import WorkbenchSidePanels from './WorkbenchSidePanels'
-import BrowserOverlay from '../components/Browser/BrowserOverlay'
-import DiagramGraphOverlay from '../components/DiagramGraph/DiagramGraphOverlay'
-import ReminderGraphOverlay from '../components/ReminderGraph/ReminderGraphOverlay'
-import GithubGraphOverlay from '../components/GithubGraph/GithubGraphOverlay'
-import MarketplaceOverlay from '../components/Marketplace/MarketplaceOverlay'
-import AgentFlowOverlay from '../components/AgentFlow/AgentFlowOverlay'
-import SpatialCaptureOverlay from '../components/SpatialCaptures/SpatialCaptureOverlay'
 import { CaptureFolderDnDProvider } from '../components/SpatialCaptures/CaptureFolderDnDContext'
 import ChatHistoryDrawer from '../components/ChatHistory/ChatHistoryDrawer'
 import { useChatSessionStore } from '../state/chatSessionStore'
@@ -70,6 +63,7 @@ export default function AppShell() {
 
   useTerminalShortcuts()
   useEditorShortcuts()
+  useCenterTabShortcuts()
   useKeepAwakeSync()
   useReminderDigestScheduler()
   useChatBoardDigestScheduler()
@@ -113,12 +107,8 @@ export default function AppShell() {
   } as CSSProperties
 
   const mapBleedActive = centerTab === 'function-map' && !!graph && graph.nodes.length > 0
-  const centerSideInset =
-    centerTab === 'function-map' ||
-    centerTab === 'spatial-captures' ||
-    centerTab === 'code' ||
-    centerTab === 'organization' ||
-    centerTab === 'sessions'
+  // All center workspace tabs share the side-panel inset geometry.
+  const centerSideInset = true
 
   const workbenchBodyClassName = [
     styles.workbenchBody,
@@ -177,14 +167,6 @@ export default function AppShell() {
               />
             </main>
 
-            <BrowserOverlay />
-            <DiagramGraphOverlay />
-            <ReminderGraphOverlay />
-            <GithubGraphOverlay />
-            <MarketplaceOverlay />
-            <AgentFlowOverlay />
-            <SpatialCaptureOverlay />
-            <SettingsPanel />
             <ChatHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
             <EdgeRails
               leftMounted={leftPresence.mounted}

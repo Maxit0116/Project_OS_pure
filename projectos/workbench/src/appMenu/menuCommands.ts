@@ -49,6 +49,10 @@ export function commandFromKeyEvent(event: MenuKeyEvent): AppMenuCommand | null 
   if (event.altKey && !event.shiftKey && isKey(event, 'KeyF', 'f')) return { id: 'replace' }
   if (event.shiftKey && !event.altKey && isKey(event, 'KeyU', 'u')) return { id: 'show-activity' }
   if (event.shiftKey && !event.altKey && isKey(event, 'KeyM', 'm')) return { id: 'show-diagnostics' }
+  // Center-tab cycle — handled outside AppMenuCommand (see useCenterTabShortcuts).
+  if (event.shiftKey && !event.altKey && (isKey(event, 'BracketLeft', '[') || isKey(event, 'BracketRight', ']'))) {
+    return null
+  }
   if (event.shiftKey || event.altKey) return null
 
   if (isKey(event, 'Comma', ',') || event.key === ',') return { id: 'open-settings' }
@@ -98,7 +102,7 @@ export function executeAppMenuCommand(command: AppMenuCommand): void {
       saveActiveEditor()
       return
     case 'close-editor':
-      closeActiveEditor()
+      closeActiveCenterTabOrEditor()
       return
     case 'command-palette':
       dispatchCommandPalette('toggle')
@@ -218,6 +222,17 @@ function closeActiveEditor(): void {
   const filePath = activeEditorPath()
   if (!filePath) return
   useWorkbenchStore.getState().closeEditorFile(filePath)
+}
+
+/** Cmd/Ctrl+W: close the active closable center tab, else close the editor file. */
+function closeActiveCenterTabOrEditor(): void {
+  if (!workspaceReady()) return
+  const state = useWorkbenchStore.getState()
+  if (state.centerTab !== 'function-map' && state.centerTab !== 'code') {
+    state.closeCenterTab(state.centerTab)
+    return
+  }
+  closeActiveEditor()
 }
 
 function splitEditor(direction: 'horizontal' | 'vertical'): void {

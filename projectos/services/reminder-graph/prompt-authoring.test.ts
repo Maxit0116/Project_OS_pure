@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyReminderTimeline } from "../../contracts/reminder-graph.js";
 import {
   acceptReminderEditOffer,
@@ -416,26 +416,34 @@ describe("reminder prompt authoring", () => {
   });
 
   it("snoozes and drops the selected reminder after accept", async () => {
-    const root = tempRoot();
-    await sendReminderAuthoringTurn(root, {
-      mode: "edit",
-      prompt: "延后到明天",
-      selectedItemId: "reminder_review",
-      ...ctx,
-    });
-    let accepted = acceptReminderEditOffer(root);
-    expect(accepted.items.find((item) => item.id === "reminder_review")?.reminderStatus).toBe(
-      "snoozed",
-    );
+    // acceptReminderEditOffer normalizes against wall clock; freeze NOW so the
+    // snoozeUntil from the frozen authoring context has not expired.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(NOW));
+    try {
+      const root = tempRoot();
+      await sendReminderAuthoringTurn(root, {
+        mode: "edit",
+        prompt: "延后到明天",
+        selectedItemId: "reminder_review",
+        ...ctx,
+      });
+      let accepted = acceptReminderEditOffer(root);
+      expect(accepted.items.find((item) => item.id === "reminder_review")?.reminderStatus).toBe(
+        "snoozed",
+      );
 
-    await sendReminderAuthoringTurn(root, {
-      mode: "edit",
-      prompt: "删掉这个",
-      selectedItemId: "reminder_login",
-      ...ctx,
-    });
-    accepted = acceptReminderEditOffer(root);
-    expect(accepted.items.some((item) => item.id === "reminder_login")).toBe(false);
+      await sendReminderAuthoringTurn(root, {
+        mode: "edit",
+        prompt: "删掉这个",
+        selectedItemId: "reminder_login",
+        ...ctx,
+      });
+      accepted = acceptReminderEditOffer(root);
+      expect(accepted.items.some((item) => item.id === "reminder_login")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("creates a reminder from the English gold sentence", async () => {
