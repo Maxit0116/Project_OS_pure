@@ -224,6 +224,8 @@ export type {
   DagNodeResult,
   DagNodeSpec,
   DagNodeStatus,
+  DagOrchestratorLifecycleEvent,
+  DagOrchestratorLifecycleHandler,
   DagPostMergeDiffVerify,
   DagPostMergeDiffVerifyInput,
   DagPostMergeDiffVerifyResult,
@@ -235,6 +237,20 @@ export type {
   ValidateTaskDagOk,
   ValidateTaskDagResult,
 } from "./dag-worktree-orchestrator.js";
+export {
+  DagWorktreeRuntime,
+  createDagWorktreeRuntime,
+} from "./dag-worktree-runtime.js";
+export type {
+  DagRuntimeEvent,
+  DagRuntimeEventHandler,
+  DagRuntimeEventType,
+  DagRuntimeLoopEngineLike,
+  DagRuntimeLoopOptionsBase,
+  DagRuntimeResult,
+  DagRuntimeWorker,
+  DagWorktreeRuntimeOptions,
+} from "./dag-worktree-runtime.js";
 export {
   allocateFreePort,
   formatRuntimeVerificationDiagnostic,

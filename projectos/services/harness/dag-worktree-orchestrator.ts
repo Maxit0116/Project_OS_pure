@@ -213,6 +213,98 @@ export type DagPostMergeDiffVerify = (
   input: DagPostMergeDiffVerifyInput,
 ) => Promise<DagPostMergeDiffVerifyResult> | DagPostMergeDiffVerifyResult;
 
+/**
+ * V27 Track B — fine-grained lifecycle hooks emitted by the orchestrator so a
+ * production runtime can build a typed streaming event bus without forking the
+ * merge / worktree engine.
+ */
+export type DagOrchestratorLifecycleEvent =
+  | {
+      type: "node_queued";
+      nodeId: string;
+      timestamp: number;
+    }
+  | {
+      type: "node_started";
+      nodeId: string;
+      worktreePath: string;
+      branch: string;
+      timestamp: number;
+    }
+  | {
+      type: "node_executor_finished";
+      nodeId: string;
+      timestamp: number;
+      durationMs: number;
+    }
+  | {
+      type: "verification_passed";
+      nodeId: string;
+      timestamp: number;
+      phase: "pre_merge" | "post_merge";
+      durationMs?: number;
+    }
+  | {
+      type: "verification_failed";
+      nodeId: string;
+      timestamp: number;
+      phase: "pre_merge" | "post_merge";
+      error: string;
+      durationMs?: number;
+    }
+  | {
+      type: "merge_started";
+      nodeId: string;
+      timestamp: number;
+      branch: string;
+      worktreePath: string;
+    }
+  | {
+      type: "conflict_repair_started";
+      nodeId: string;
+      timestamp: number;
+      conflictedFiles: readonly string[];
+    }
+  | {
+      type: "conflict_repair_succeeded";
+      nodeId: string;
+      timestamp: number;
+      notes?: string;
+    }
+  | {
+      type: "node_merged";
+      nodeId: string;
+      timestamp: number;
+      mergeCommitSha: string;
+      conflictRepaired: boolean;
+      durationMs: number;
+      worktreePath: string;
+      branch: string;
+    }
+  | {
+      type: "node_completed";
+      nodeId: string;
+      timestamp: number;
+      status: DagNodeStatus;
+      durationMs: number;
+      worktreePath: string | null;
+      branch: string | null;
+    }
+  | {
+      type: "node_failed";
+      nodeId: string;
+      timestamp: number;
+      status: DagNodeStatus;
+      error: string | null;
+      durationMs: number;
+      worktreePath: string | null;
+      branch: string | null;
+    };
+
+export type DagOrchestratorLifecycleHandler = (
+  event: DagOrchestratorLifecycleEvent,
+) => void;
+
 export interface DagWorktreeOrchestratorOptions {
   /** Absolute path to the git repository root (integration workspace). */
   repoRoot: string;
@@ -221,10 +313,16 @@ export interface DagWorktreeOrchestratorOptions {
   /** Max nodes executing concurrently in a ready wave. Default 3. */
   maxConcurrency?: number;
   /**
-   * Integration branch that receives verified merges. Created from HEAD when
-   * missing. Defaults to `projectos/dag-integration/<runId>`.
+   * Integration branch that receives verified merges. Created from
+   * {@link baseRef} (or HEAD) when missing. Defaults to
+   * `projectos/dag-integration/<runId>`.
    */
   integrationBranch?: string;
+  /**
+   * Git ref / SHA the integration branch is created from. Defaults to HEAD.
+   * The caller's checked-out branch tip is not rewritten by the orchestrator.
+   */
+  baseRef?: string;
   /** Parent directory for temporary worktrees. Defaults to a system temp dir. */
   worktreeParentDir?: string;
   signal?: AbortSignal;
@@ -250,6 +348,8 @@ export interface DagWorktreeOrchestratorOptions {
    * successful (possibly repaired) merge.
    */
   postMergeDiffVerify?: DagPostMergeDiffVerify;
+  /** V27: Streaming lifecycle hooks for DagWorktreeRuntime. */
+  onLifecycle?: DagOrchestratorLifecycleHandler;
 }
 
 // ---------------------------------------------------------------------------
@@ -781,7 +881,41 @@ export class DagWorktreeOrchestrator {
       };
     }
 
-    const baseHeadSha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
+    const emit = (event: DagOrchestratorLifecycleEvent): void => {
+      try {
+        options.onLifecycle?.(event);
+      } catch {
+        // Lifecycle listeners must never break the orchestrator.
+      }
+    };
+
+    let baseHeadSha: string;
+    try {
+      baseHeadSha = requireGit(
+        repoRoot,
+        options.baseRef
+          ? ["rev-parse", options.baseRef]
+          : ["rev-parse", "HEAD"],
+      );
+    } catch (err) {
+      const error =
+        err instanceof Error
+          ? err.message
+          : `Failed to resolve baseRef '${options.baseRef ?? "HEAD"}'`;
+      return {
+        success: false,
+        integrationBranch,
+        baseHeadSha: "",
+        finalHeadSha: "",
+        nodes: options.nodes.map((n) =>
+          emptyNodeResult(n, { status: "failed", error }),
+        ),
+        durationMs: Math.max(1, Date.now() - started),
+        sharedContext: {},
+        error,
+      };
+    }
+
     const currentBranch = requireGit(repoRoot, [
       "rev-parse",
       "--abbrev-ref",
@@ -789,6 +923,7 @@ export class DagWorktreeOrchestrator {
     ]);
 
     // Ensure integration branch exists and is checked out in the main worktree.
+    // The caller's branch tip is never rewritten — we only switch checkout.
     const branchExists = runGit(repoRoot, [
       "rev-parse",
       "--verify",
@@ -796,6 +931,9 @@ export class DagWorktreeOrchestrator {
     ]).ok;
     if (!branchExists) {
       requireGit(repoRoot, ["branch", integrationBranch, baseHeadSha]);
+    } else {
+      // Reset a pre-existing integration branch to base so each run is atomic.
+      requireGit(repoRoot, ["branch", "-f", integrationBranch, baseHeadSha]);
     }
     if (currentBranch !== integrationBranch) {
       // Refuse to clobber a dirty main worktree.
@@ -817,6 +955,9 @@ export class DagWorktreeOrchestrator {
         };
       }
       requireGit(repoRoot, ["checkout", integrationBranch]);
+    } else {
+      // Already on integration — hard reset to the resolved base.
+      requireGit(repoRoot, ["reset", "--hard", baseHeadSha]);
     }
 
     const worktreeParent =
@@ -904,14 +1045,52 @@ export class DagWorktreeOrchestrator {
       }
     };
 
+    const recordFailure = (
+      node: DagNodeSpec,
+      partial: Partial<DagNodeResult> & { status: DagNodeStatus },
+      branch: string | null,
+    ): void => {
+      const result = emptyNodeResult(node, partial);
+      results.set(node.id, result);
+      emit({
+        type: "node_failed",
+        nodeId: node.id,
+        timestamp: Date.now(),
+        status: result.status,
+        error: result.error,
+        durationMs: result.durationMs,
+        worktreePath: result.worktreePath,
+        branch,
+      });
+    };
+
+    const recordSuccess = (
+      node: DagNodeSpec,
+      partial: Partial<DagNodeResult> & { status: DagNodeStatus },
+      branch: string | null,
+    ): void => {
+      const result = emptyNodeResult(node, partial);
+      results.set(node.id, result);
+      emit({
+        type: "node_completed",
+        nodeId: node.id,
+        timestamp: Date.now(),
+        status: result.status,
+        durationMs: result.durationMs,
+        worktreePath: result.worktreePath,
+        branch,
+      });
+    };
+
     const runNode = async (node: DagNodeSpec): Promise<void> => {
       if (options.signal?.aborted) {
-        results.set(
-          node.id,
-          emptyNodeResult(node, {
+        recordFailure(
+          node,
+          {
             status: "failed",
             error: "Aborted",
-          }),
+          },
+          null,
         );
         markSkippedDependents(node.id, "Aborted");
         return;
@@ -929,6 +1108,14 @@ export class DagWorktreeOrchestrator {
 
       let integrationHeadSha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
 
+      emit({
+        type: "node_started",
+        nodeId: node.id,
+        worktreePath,
+        branch,
+        timestamp: nodeStarted,
+      });
+
       try {
         // Always branch from the latest integration head.
         const add = runGit(repoRoot, [
@@ -940,14 +1127,15 @@ export class DagWorktreeOrchestrator {
           integrationHeadSha,
         ]);
         if (!add.ok) {
-          results.set(
-            node.id,
-            emptyNodeResult(node, {
+          recordFailure(
+            node,
+            {
               status: "failed",
               durationMs: Math.max(1, Date.now() - nodeStarted),
               error: `Failed to create worktree: ${add.stderr || add.stdout}`,
               worktreePath,
-            }),
+            },
+            branch,
           );
           markSkippedDependents(node.id, add.stderr || "worktree add failed");
           return;
@@ -966,19 +1154,27 @@ export class DagWorktreeOrchestrator {
           });
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
-          results.set(
-            node.id,
-            emptyNodeResult(node, {
+          recordFailure(
+            node,
+            {
               status: "failed",
               durationMs: Math.max(1, Date.now() - nodeStarted),
               error: message,
               worktreePath,
               engine,
-            }),
+            },
+            branch,
           );
           markSkippedDependents(node.id, message);
           return;
         }
+
+        emit({
+          type: "node_executor_finished",
+          nodeId: node.id,
+          timestamp: Date.now(),
+          durationMs: Math.max(1, Date.now() - nodeStarted),
+        });
 
         const notes =
           execResult && typeof execResult.notes === "string"
@@ -1003,9 +1199,9 @@ export class DagWorktreeOrchestrator {
               prompt: node.prompt,
             });
           }
-          results.set(
-            node.id,
-            emptyNodeResult(node, {
+          recordSuccess(
+            node,
+            {
               status: "completed",
               durationMs: Math.max(1, Date.now() - nodeStarted),
               changedFiles: [],
@@ -1013,7 +1209,8 @@ export class DagWorktreeOrchestrator {
               worktreePath,
               notes,
               engine,
-            }),
+            },
+            branch,
           );
           return;
         }
@@ -1024,18 +1221,20 @@ export class DagWorktreeOrchestrator {
           integrationHeadSha,
         );
         if (preCommitChanged.length === 0) {
-          results.set(
-            node.id,
-            emptyNodeResult(node, {
+          recordFailure(
+            node,
+            {
               status: "empty_diff",
               durationMs: Math.max(1, Date.now() - nodeStarted),
               changedFiles: [],
               verifierPassed: false,
               worktreePath,
-              error: "Node produced an empty diff (non-discovery nodes must edit files)",
+              error:
+                "Node produced an empty diff (non-discovery nodes must edit files)",
               notes,
               engine,
-            }),
+            },
+            branch,
           );
           markSkippedDependents(node.id, "empty diff");
           return;
@@ -1048,9 +1247,9 @@ export class DagWorktreeOrchestrator {
             node.ownedPaths,
           );
           if (violations.length > 0) {
-            results.set(
-              node.id,
-              emptyNodeResult(node, {
+            recordFailure(
+              node,
+              {
                 status: "ownership_violation",
                 durationMs: Math.max(1, Date.now() - nodeStarted),
                 changedFiles: preCommitChanged,
@@ -1060,7 +1259,8 @@ export class DagWorktreeOrchestrator {
                 conflictReason: `ownership: ${violations.join(", ")}`,
                 notes,
                 engine,
-              }),
+              },
+              branch,
             );
             markSkippedDependents(node.id, "ownership violation");
             return;
@@ -1079,9 +1279,9 @@ export class DagWorktreeOrchestrator {
         if (!commit.ok) {
           const message = commit.stderr || commit.stdout || "commit failed";
           const emptyLike = /nothing to commit|no changes added/i.test(message);
-          results.set(
-            node.id,
-            emptyNodeResult(node, {
+          recordFailure(
+            node,
+            {
               status: emptyLike ? "empty_diff" : "failed",
               durationMs: Math.max(1, Date.now() - nodeStarted),
               changedFiles: preCommitChanged,
@@ -1090,7 +1290,8 @@ export class DagWorktreeOrchestrator {
               error: `Commit failed: ${message}`,
               notes,
               engine,
-            }),
+            },
+            branch,
           );
           markSkippedDependents(node.id, "commit failed");
           return;
@@ -1110,9 +1311,9 @@ export class DagWorktreeOrchestrator {
             node.ownedPaths,
           );
           if (violations.length > 0) {
-            results.set(
-              node.id,
-              emptyNodeResult(node, {
+            recordFailure(
+              node,
+              {
                 status: "ownership_violation",
                 durationMs: Math.max(1, Date.now() - nodeStarted),
                 changedFiles,
@@ -1122,7 +1323,8 @@ export class DagWorktreeOrchestrator {
                 conflictReason: `ownership: ${violations.join(", ")}`,
                 notes,
                 engine,
-              }),
+              },
+              branch,
             );
             markSkippedDependents(node.id, "ownership violation");
             return;
@@ -1158,9 +1360,17 @@ export class DagWorktreeOrchestrator {
         // If neither verifyCommand nor runtimeSpec provided, the non-empty
         // diff + ownership checks alone constitute the gate.
         if (!verifierPassed) {
-          results.set(
-            node.id,
-            emptyNodeResult(node, {
+          emit({
+            type: "verification_failed",
+            nodeId: node.id,
+            timestamp: Date.now(),
+            phase: "pre_merge",
+            error: verifierError ?? "verifier rejected",
+            durationMs: Math.max(1, Date.now() - nodeStarted),
+          });
+          recordFailure(
+            node,
+            {
               status: "verifier_rejected",
               durationMs: Math.max(1, Date.now() - nodeStarted),
               changedFiles,
@@ -1169,13 +1379,32 @@ export class DagWorktreeOrchestrator {
               error: verifierError,
               notes,
               engine,
-            }),
+            },
+            branch,
           );
           markSkippedDependents(node.id, verifierError ?? "verifier rejected");
           return;
         }
 
+        if (node.verifyCommand || node.runtimeSpec) {
+          emit({
+            type: "verification_passed",
+            nodeId: node.id,
+            timestamp: Date.now(),
+            phase: "pre_merge",
+            durationMs: Math.max(1, Date.now() - nodeStarted),
+          });
+        }
+
         // ---- Conflict-safe sequential merge into integration ----
+        emit({
+          type: "merge_started",
+          nodeId: node.id,
+          timestamp: Date.now(),
+          branch,
+          worktreePath,
+        });
+
         const mergeOutcome = await enqueueMerge(async () => {
           // Refresh tip — earlier merges may have advanced HEAD.
           integrationHeadSha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
@@ -1202,6 +1431,12 @@ export class DagWorktreeOrchestrator {
 
           // V22: Automatic merge-conflict self-repair via injectable callback.
           if (options.conflictResolver && conflictedFiles.length > 0) {
+            emit({
+              type: "conflict_repair_started",
+              nodeId: node.id,
+              timestamp: Date.now(),
+              conflictedFiles,
+            });
             const baseNode = lastMergedNodeId
               ? (byId.get(lastMergedNodeId) ?? null)
               : null;
@@ -1285,6 +1520,12 @@ export class DagWorktreeOrchestrator {
                 };
               }
               const sha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
+              emit({
+                type: "conflict_repair_succeeded",
+                nodeId: node.id,
+                timestamp: Date.now(),
+                ...(repair.notes ? { notes: repair.notes } : {}),
+              });
               return {
                 ok: true as const,
                 reason: repair.notes ?? null,
@@ -1315,9 +1556,9 @@ export class DagWorktreeOrchestrator {
         });
 
         if (!mergeOutcome.ok) {
-          results.set(
-            node.id,
-            emptyNodeResult(node, {
+          recordFailure(
+            node,
+            {
               status: "conflict",
               durationMs: Math.max(1, Date.now() - nodeStarted),
               changedFiles,
@@ -1329,11 +1570,23 @@ export class DagWorktreeOrchestrator {
               engine,
               conflictRepaired: false,
               postMergeVerifierPassed: null,
-            }),
+            },
+            branch,
           );
           markSkippedDependents(node.id, mergeOutcome.reason ?? "conflict");
           return;
         }
+
+        emit({
+          type: "node_merged",
+          nodeId: node.id,
+          timestamp: Date.now(),
+          mergeCommitSha: mergeOutcome.sha!,
+          conflictRepaired: mergeOutcome.conflictRepaired,
+          durationMs: Math.max(1, Date.now() - nodeStarted),
+          worktreePath,
+          branch,
+        });
 
         // V22: Post-merge DiffVerifier (after clean or repaired merge).
         let postMergeVerifierPassed: boolean | null = null;
@@ -1370,10 +1623,18 @@ export class DagWorktreeOrchestrator {
           if (!post.ok) {
             // Soft-fail the node: merge already landed, but gate failed —
             // mark verifier_rejected so dependents skip; leave tree as-is
-            // (caller may reset). Prefer not to rewrite history here.
-            results.set(
-              node.id,
-              emptyNodeResult(node, {
+            // (DagWorktreeRuntime performs DAG-wide rollback).
+            emit({
+              type: "verification_failed",
+              nodeId: node.id,
+              timestamp: Date.now(),
+              phase: "post_merge",
+              error: post.error ?? "post-merge DiffVerifier failed",
+              durationMs: Math.max(1, Date.now() - nodeStarted),
+            });
+            recordFailure(
+              node,
+              {
                 status: "verifier_rejected",
                 durationMs: Math.max(1, Date.now() - nodeStarted),
                 changedFiles,
@@ -1385,7 +1646,8 @@ export class DagWorktreeOrchestrator {
                 engine,
                 conflictRepaired: mergeOutcome.conflictRepaired,
                 postMergeVerifierPassed: false,
-              }),
+              },
+              branch,
             );
             markSkippedDependents(
               node.id,
@@ -1393,6 +1655,13 @@ export class DagWorktreeOrchestrator {
             );
             return;
           }
+          emit({
+            type: "verification_passed",
+            nodeId: node.id,
+            timestamp: Date.now(),
+            phase: "post_merge",
+            durationMs: Math.max(1, Date.now() - nodeStarted),
+          });
         }
 
         // Publish optional post-merge context for dependents.
@@ -1402,9 +1671,9 @@ export class DagWorktreeOrchestrator {
 
         lastMergedNodeId = node.id;
 
-        results.set(
-          node.id,
-          emptyNodeResult(node, {
+        recordSuccess(
+          node,
+          {
             status: "merged",
             durationMs: Math.max(1, Date.now() - nodeStarted),
             changedFiles,
@@ -1415,7 +1684,8 @@ export class DagWorktreeOrchestrator {
             engine,
             conflictRepaired: mergeOutcome.conflictRepaired,
             postMergeVerifierPassed,
-          }),
+          },
+          branch,
         );
       } finally {
         const idx = activeWorktrees.findIndex((w) => w.nodeId === node.id);
@@ -1502,6 +1772,14 @@ export class DagWorktreeOrchestrator {
         // Bound concurrency within the ready wave.
         for (let i = 0; i < ready.length; i += maxConcurrency) {
           const wave = ready.slice(i, i + maxConcurrency);
+          const queuedAt = Date.now();
+          for (const node of wave) {
+            emit({
+              type: "node_queued",
+              nodeId: node.id,
+              timestamp: queuedAt,
+            });
+          }
           await Promise.all(wave.map((node) => runNode(node)));
           for (const node of wave) {
             pending.delete(node.id);
