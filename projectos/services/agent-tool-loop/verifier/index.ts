@@ -104,3 +104,26 @@ export type {
   VerificationCacheKeyInput,
   VerificationCacheEntry,
 } from "./verification-cache.js";
+
+/** V28 Track B — Clean-Context Architectural Diagnostician on Dead-End Rollback. */
+export {
+  DIAGNOSIS_MAX_DIFF_CHARS,
+  DIAGNOSIS_MAX_FAILING_OUTPUT_CHARS,
+  DIAGNOSIS_MAX_WORKSPACE_FILES,
+  DIAGNOSIS_MAX_OUTPUT_TOKENS,
+  DIAGNOSIS_TIMEOUT_MS,
+  CLEAN_CONTEXT_DIAGNOSIS_SYSTEM_PROMPT,
+  truncateBounded,
+  listWorkspaceFilesForDiagnosis,
+  buildCleanContextDiagnosisMessages,
+  parseDiagnosisBullets,
+  formatDiagnosisForRollbackMessage,
+  appendDiagnosisToFreshStartMessage,
+  runCleanContextDiagnosis,
+} from "./clean-context-diagnostician.js";
+export type {
+  CleanContextDiagnosisInput,
+  CleanContextDiagnosisResult,
+  CleanContextDiagnostician,
+  CleanContextDiagnosisDeps,
+} from "./clean-context-diagnostician.js";

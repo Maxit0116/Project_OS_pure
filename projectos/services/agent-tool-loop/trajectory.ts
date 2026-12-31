@@ -148,6 +148,8 @@ export class TrajectoryRecorder {
     deadEndBreakerTriggers?: number;
     deadEndRollbacks?: number;
     rollbackBackend?: AgentToolLoopResult["rollbackBackend"];
+    /** V28 Track B: clean-context diagnosis injected after dead-end rollback. */
+    rollbackDiagnosisUsed?: boolean;
     behavioralNudges?: number;
     specVerifier?: AgentToolLoopResult["specVerifier"];
     compactedToolOutputs?: number;
@@ -205,6 +207,9 @@ export class TrajectoryRecorder {
         : {}),
       ...(input.rollbackBackend !== undefined
         ? { rollbackBackend: input.rollbackBackend }
+        : {}),
+      ...(input.rollbackDiagnosisUsed
+        ? { rollbackDiagnosisUsed: true }
         : {}),
       ...(input.behavioralNudges !== undefined
         ? { behavioralNudges: input.behavioralNudges }
