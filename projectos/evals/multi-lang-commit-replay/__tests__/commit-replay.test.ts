@@ -35,12 +35,15 @@ const PATH_HINT_RE =
   /\b(?:src|tests?|rate_limiter|bucket|services)\/[A-Za-z0-9_./-]+\.[A-Za-z]+\b|\bline\s+\d+\b/i;
 
 describe("fixture catalog", () => {
-  it("ships exactly four language fixtures with blind prompts", () => {
-    expect(MULTI_LANG_COMMIT_REPLAY_FIXTURES).toHaveLength(4);
+  it("ships eight language fixtures (2 per language) with blind prompts", () => {
+    expect(MULTI_LANG_COMMIT_REPLAY_FIXTURES).toHaveLength(8);
     const languages = MULTI_LANG_COMMIT_REPLAY_FIXTURES.map(
       (fixture) => fixture.language,
-    ).sort();
-    expect(languages).toEqual(["go", "python", "rust", "typescript"]);
+    );
+    expect(languages.filter((l) => l === "typescript")).toHaveLength(2);
+    expect(languages.filter((l) => l === "python")).toHaveLength(2);
+    expect(languages.filter((l) => l === "go")).toHaveLength(2);
+    expect(languages.filter((l) => l === "rust")).toHaveLength(2);
 
     for (const fixture of MULTI_LANG_COMMIT_REPLAY_FIXTURES) {
       expect(fixture.prompt.trim().length).toBeGreaterThan(40);
@@ -181,12 +184,44 @@ describe("verification baselines and gold oracle", () => {
     });
     expect(runFixtureVerify(fixture, materialize.workspaceDir).ok).toBe(true);
   }, 180_000);
+
+  it.each([
+    "typescript-async-mutex-race",
+    "python-state-machine",
+    "go-json-escape-parser",
+    "rust-ttl-cache",
+  ] as const)(
+    "X4-B fixture %s: baseline fails, gold passes (or skip if binary missing)",
+    async (fixtureId) => {
+      const fixture = getCommitReplayFixture(fixtureId)!;
+      expect(fixture).toBeTruthy();
+      if (missingBinaries(fixture.requiredBinaries).length > 0) {
+        const suite = await runCommitReplaySuite({
+          runner: createNoopRunner(),
+          fixtures: [fixture],
+        });
+        expect(suite.grades[0]?.skipped).toBe(true);
+        expect(suite.grades[0]?.skipReason).toBe("missing-binary");
+        return;
+      }
+      const materialize = materializeCommitReplayFixture(fixture);
+      disposers.push(materialize.dispose);
+      expect(runFixtureVerify(fixture, materialize.workspaceDir).ok).toBe(false);
+      await createGoldPatchRunner().runTask({
+        fixture,
+        workspaceDir: materialize.workspaceDir,
+        prompt: fixture.prompt,
+      });
+      expect(runFixtureVerify(fixture, materialize.workspaceDir).ok).toBe(true);
+    },
+    180_000,
+  );
 });
 
 describe("runCommitReplaySuite", () => {
   it("noop fails available fixtures; gold passes available fixtures", async () => {
     const noop = await runCommitReplaySuite({ runner: createNoopRunner() });
-    expect(noop.grades).toHaveLength(4);
+    expect(noop.grades).toHaveLength(8);
     for (const grade of noop.grades) {
       if (grade.skipped) {
         expect(grade.skipReason).toBe("missing-binary");

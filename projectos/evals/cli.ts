@@ -129,6 +129,12 @@ function parseArgs(argv: string[]): {
   offlineVerify: boolean;
   /** offline-verify output format: json (default) or markdown. */
   offlineVerifyFormat: "json" | "markdown";
+  /**
+   * X4-B: opt-in failure escalation via worktree-orchestrator
+   * `runFailureEscalationPipeline` when a multi-lang (or coding) candidate
+   * fails primary verification. Default OFF so Pass@1 A/B stays comparable.
+   */
+  escalateOnFail: boolean;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -157,6 +163,7 @@ function parseArgs(argv: string[]): {
   let saveTrajectoriesDir: string | null = null;
   let offlineVerify = false;
   let offlineVerifyFormat: "json" | "markdown" = "json";
+  let escalateOnFail = false;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -321,6 +328,8 @@ function parseArgs(argv: string[]): {
       }
       offlineVerifyFormat = next === "md" ? "markdown" : next;
       offlineVerify = true;
+    } else if (arg === "--escalate-on-fail") {
+      escalateOnFail = true;
     } else if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
@@ -372,6 +381,7 @@ function parseArgs(argv: string[]): {
     saveTrajectoriesDir,
     offlineVerify,
     offlineVerifyFormat,
+    escalateOnFail,
   };
 }
 
@@ -447,6 +457,12 @@ Options:
                          per-run JSON + self-improvement report + failed
                          regression fixtures). Opt-in; omitted by default
                          so CI stays fast and clean.
+  --escalate-on-fail     X4-B: after a multi-lang commit-replay task fails
+                         primary verification, invoke
+                         worktree-orchestrator runFailureEscalationPipeline
+                         and record escalated / escalationRecovered
+                         telemetry. Default OFF (Pass@1 A/B stays
+                         apples-to-apples).
   --ab-compare           V13-2 honest A/B scorecard. Without JSON paths, runs
                          deepseek-baseline then deepseek on --suite and diffs.
   --ab-baseline PATH     Baseline eval-report.json for offline A/B compare.
@@ -485,6 +501,7 @@ Examples:
   npx tsx evals/cli.ts --suite tier3-engineering --runner mock
   npx tsx evals/cli.ts --suite multi-lang-commit-replay --runner mock
   npx tsx evals/cli.ts --suite multi-lang-commit-replay --runner deepseek
+  npx tsx evals/cli.ts --suite multi-lang-commit-replay --runner deepseek --escalate-on-fail
   npx tsx evals/cli.ts --ab-compare --suite multi-lang-commit-replay
   npx tsx evals/cli.ts --offline-verify
   npx tsx evals/cli.ts --suite stress
@@ -807,7 +824,10 @@ async function main(): Promise<void> {
           : ".",
       );
       mkdirSync(runnerOut, { recursive: true });
-      const { report, suite } = await runMultiLangCommitReplayEval({ runner });
+      const { report, suite } = await runMultiLangCommitReplayEval({
+        runner,
+        ...(args.escalateOnFail ? { escalateOnFail: true } : {}),
+      });
       reports.push(report);
       const { jsonPath, mdPath } = writeReports(runnerOut, report);
       console.log(

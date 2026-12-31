@@ -6,6 +6,11 @@
  * tests, then scores an agent on restoring green verification.
  */
 
+import type {
+  EvalBestOfNTelemetry,
+  EvalRunTelemetry,
+} from "../types.js";
+
 export type CommitReplayLanguage = "typescript" | "python" | "go" | "rust";
 
 export type CommitReplaySkipReason =
@@ -63,6 +68,16 @@ export interface CommitReplayMaterializeResult {
   dispose: () => void;
 }
 
+export interface CommitReplayEscalationTelemetry {
+  /** True when the failure-escalation pipeline was invoked. */
+  escalated: boolean;
+  /** True when escalation promoted a winner that then passed verify. */
+  escalationRecovered: boolean;
+  candidateCount?: number;
+  winnerStrategy?: string | null;
+  primaryKind?: string;
+}
+
 export interface CommitReplayAgentTrace {
   fixtureId: string;
   durationMs: number;
@@ -70,6 +85,20 @@ export interface CommitReplayAgentTrace {
   notes?: string;
   error?: string;
   timedOut?: boolean;
+  /**
+   * X4-B: agent turn count forwarded from EvalRunTrace / AgentToolLoopResult.
+   * When omitted, grade adapters default to 1.
+   */
+  turns?: number;
+  /** Structured stop reason forwarded from live eval runners. */
+  stopReason?: string;
+  /**
+   * X4-B: token/cost/x2Adoption telemetry forwarded from EvalRunTrace
+   * (populated by deepseek / tool-loop runners via telemetryFromToolLoopResult).
+   */
+  telemetry?: EvalRunTelemetry;
+  /** Optional Best-of-N accounting when the live runner used BoN. */
+  bestOfN?: EvalBestOfNTelemetry;
 }
 
 export interface CommitReplayAgentContext {
@@ -106,6 +135,8 @@ export interface CommitReplayGradeResult {
   verify: CommitReplayVerifyResult;
   baselineFailed: boolean;
   trace: CommitReplayAgentTrace;
+  /** X4-B: present when `--escalate-on-fail` was enabled for the suite. */
+  escalation?: CommitReplayEscalationTelemetry;
 }
 
 export interface CommitReplaySuiteResult {
@@ -114,4 +145,6 @@ export interface CommitReplaySuiteResult {
   passed: number;
   failed: number;
   skipped: number;
+  /** Echo of the suite escalate-on-fail flag (default false). */
+  escalateOnFail?: boolean;
 }

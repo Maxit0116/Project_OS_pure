@@ -4,7 +4,7 @@
  * Deterministic, 0-LLM-call checks:
  * 1. All registered suites/tasks load with valid schemas
  * 2. materializeFixture yields clean git workspaces (porcelain empty)
- * 3. X3-B: multi-lang-commit-replay catalog + TypeScript gold replay
+ * 3. X3-B/X4-B: multi-lang-commit-replay catalog (8 fixtures) + gold replay
  * 4. On Linux with bwrap: sibling hide overlays cover /workspace/local-secrets
  *    and /tmp, and tsc --version resolves inside the sandbox PATH
  */
@@ -26,6 +26,7 @@ import {
   isTestPath,
   listMultiLangCommitReplayFixtureIds,
   materializeCommitReplayFixture,
+  missingBinaries,
   MULTI_LANG_COMMIT_REPLAY_FIXTURES,
   runFixtureVerify,
 } from "./multi-lang-commit-replay/index.js";
@@ -234,65 +235,79 @@ function checkMaterializeGit(
 }
 
 /**
- * X3-B: deterministic offline check for multi-lang commit-replay fixtures.
- * Materializes the TypeScript fixture (always available with node), asserts
- * buggy baseline fails verify, applies gold overlay, asserts verify passes.
+ * X3-B / X4-B: deterministic offline check for multi-lang commit-replay.
+ * Catalog must be 8 fixtures (2 TS / 2 Py / 2 Go / 2 Rust). For each fixture
+ * with a present toolchain: buggy baseline fails, gold overlay passes.
+ * Missing language binaries skip gracefully (not a failure).
  */
 function checkMultiLangCommitReplay(): OfflineVerifyCheck {
   const problems: string[] = [];
   const ids = listMultiLangCommitReplayFixtureIds();
-  if (ids.length !== 4) {
-    problems.push(`expected 4 fixtures, found ${ids.length}`);
+  if (ids.length !== 8) {
+    problems.push(`expected 8 fixtures, found ${ids.length}`);
   }
   if (MULTI_LANG_COMMIT_REPLAY_FIXTURES.length !== ids.length) {
     problems.push("fixture catalog length mismatch");
   }
 
-  const fixture = getCommitReplayFixture("typescript-invoice-total");
-  if (!fixture) {
-    problems.push("missing typescript-invoice-total fixture");
-    return {
-      id: "multi-lang-commit-replay",
-      name: "multi-lang-commit-replay fixtures offline-verify",
-      passed: false,
-      detail: problems.join("; "),
-    };
+  let verified = 0;
+  let skipped = 0;
+
+  for (const fixture of MULTI_LANG_COMMIT_REPLAY_FIXTURES) {
+    const missing = missingBinaries(fixture.requiredBinaries);
+    if (missing.length > 0) {
+      skipped += 1;
+      continue;
+    }
+
+    let dispose: (() => void) | undefined;
+    try {
+      const materialize = materializeCommitReplayFixture(fixture);
+      dispose = materialize.dispose;
+      const baseline = runFixtureVerify(fixture, materialize.workspaceDir);
+      if (baseline.skipped) {
+        problems.push(`${fixture.id}: baseline skipped: ${baseline.stderr}`);
+      } else if (baseline.ok) {
+        problems.push(
+          `${fixture.id}: baseline unexpectedly passed on buggy replay tree`,
+        );
+      }
+
+      for (const [relPath, contents] of Object.entries(fixture.fixFiles)) {
+        if (isTestPath(relPath, fixture.testPathGlobs)) continue;
+        const absolute = join(materialize.workspaceDir, relPath);
+        mkdirSync(dirname(absolute), { recursive: true });
+        writeFileSync(absolute, contents, "utf8");
+      }
+      const afterGold = runFixtureVerify(fixture, materialize.workspaceDir);
+      if (afterGold.skipped) {
+        problems.push(
+          `${fixture.id}: post-gold verify skipped: ${afterGold.stderr}`,
+        );
+      } else if (!afterGold.ok) {
+        problems.push(
+          `${fixture.id}: post-gold verify failed (exit ${afterGold.exitCode}): ${(afterGold.stderr || afterGold.stdout).slice(0, 200)}`,
+        );
+      } else {
+        verified += 1;
+      }
+    } catch (err) {
+      problems.push(
+        `${fixture.id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      try {
+        dispose?.();
+      } catch {
+        // ignore
+      }
+    }
   }
 
-  let dispose: (() => void) | undefined;
-  try {
-    const materialize = materializeCommitReplayFixture(fixture);
-    dispose = materialize.dispose;
-    const baseline = runFixtureVerify(fixture, materialize.workspaceDir);
-    if (baseline.skipped) {
-      problems.push(`baseline skipped: ${baseline.stderr}`);
-    } else if (baseline.ok) {
-      problems.push("baseline unexpectedly passed on buggy replay tree");
-    }
-
-    // Apply gold non-test overlay (sync equivalent of createGoldPatchRunner).
-    for (const [relPath, contents] of Object.entries(fixture.fixFiles)) {
-      if (isTestPath(relPath, fixture.testPathGlobs)) continue;
-      const absolute = join(materialize.workspaceDir, relPath);
-      mkdirSync(dirname(absolute), { recursive: true });
-      writeFileSync(absolute, contents, "utf8");
-    }
-    const afterGold = runFixtureVerify(fixture, materialize.workspaceDir);
-    if (afterGold.skipped) {
-      problems.push(`post-gold verify skipped: ${afterGold.stderr}`);
-    } else if (!afterGold.ok) {
-      problems.push(
-        `post-gold verify failed (exit ${afterGold.exitCode}): ${(afterGold.stderr || afterGold.stdout).slice(0, 200)}`,
-      );
-    }
-  } catch (err) {
-    problems.push(err instanceof Error ? err.message : String(err));
-  } finally {
-    try {
-      dispose?.();
-    } catch {
-      // ignore
-    }
+  if (verified === 0 && problems.length === 0) {
+    problems.push(
+      `no fixtures available to verify (all ${skipped} skipped — missing toolchains?)`,
+    );
   }
 
   return {
@@ -301,7 +316,8 @@ function checkMultiLangCommitReplay(): OfflineVerifyCheck {
     passed: problems.length === 0,
     detail:
       problems.length === 0
-        ? `catalog=${ids.length}; typescript gold replay green`
+        ? `catalog=${ids.length}; gold replay green for ${verified}/${ids.length}` +
+          (skipped > 0 ? ` (${skipped} skipped)` : "")
         : problems.join("; "),
   };
 }

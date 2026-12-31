@@ -107,6 +107,7 @@ export {
   createGoldPatchRunner,
   createNoopRunner,
   listMultiLangCommitReplayFixtureIds,
+  normalizeCommitReplayTelemetry,
   runCommitReplaySuite,
   runMultiLangCommitReplayEval,
 } from "./multi-lang-commit-replay/index.js";

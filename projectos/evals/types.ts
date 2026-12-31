@@ -194,6 +194,12 @@ export interface EvalVerifierMetrics {
 export interface EvalRunTelemetry {
   inputTokens?: number;
   outputTokens?: number;
+  /**
+   * Convenience total = inputTokens + outputTokens when both are known.
+   * Populated by {@link telemetryFromToolLoopResult} / multi-lang adapters so
+   * A/B scorecards never see "0 total tokens" when usage was recorded.
+   */
+  totalTokens?: number;
   totalCostUsd?: number;
   toolCalls?: number;
   /**
@@ -202,6 +208,11 @@ export interface EvalRunTelemetry {
    * `usage.prompt_tokens_details.cached_tokens`).
    */
   promptCacheHitTokens?: number;
+  /**
+   * Alias of {@link promptCacheHitTokens} / AgentToolLoop
+   * `usage.cacheReadInputTokens` for multi-lang / scorecard consumers.
+   */
+  cacheReadTokens?: number;
   /** Hit rate = promptCacheHitTokens / inputTokens (0..1) when inputTokens > 0. */
   cacheHitRate?: number;
   /** Post-edit verifier counters for this task run. */
@@ -309,6 +320,16 @@ export interface EvalRunTelemetry {
    * X3-B: optional forward-compat X3 counter bag when present on loop results.
    */
   x3Adoption?: EvalX3AdoptionTelemetry;
+  /**
+   * X4-B: true when `--escalate-on-fail` invoked the failure-escalation
+   * pipeline after primary verification failed.
+   */
+  escalated?: boolean;
+  /**
+   * X4-B: true when escalation recovered a previously-failing primary
+   * (winner promoted and post-escalation verify passed).
+   */
+  escalationRecovered?: boolean;
 }
 
 /**
@@ -424,12 +445,20 @@ export interface EvalTaskReport extends EvalGradeResult {
 export interface EvalReportTelemetryTotals {
   inputTokens: number;
   outputTokens: number;
+  /** Suite-level input+output token sum (explicit for scorecards). */
+  totalTokens?: number;
   totalCostUsd: number;
   tasksWithTelemetry: number;
   /** Suite-level sum of prompt-cache hit tokens. */
   promptCacheHitTokens: number;
+  /** Suite-level alias of promptCacheHitTokens (X4-B). */
+  cacheReadTokens?: number;
   /** Suite-level cache hit rate (promptCacheHitTokens / inputTokens). */
   cacheHitRate: number;
+  /** X4-B: tasks that ran failure escalation. */
+  escalatedTasks?: number;
+  /** X4-B: tasks recovered by failure escalation. */
+  escalationRecoveredTasks?: number;
   /** Suite-level DiffVerifier counters. */
   verifierMetrics: EvalVerifierMetrics;
   /** Suite-level `explore_codebase` call count (Path C V14-1). */
