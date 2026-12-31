@@ -191,6 +191,7 @@ export {
   DEFAULT_DEEPSEEK_BASE_URL,
   DEFAULT_DEEPSEEK_MODEL,
   DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
+  DEFAULT_DEEPSEEK_REASONER_MODEL,
   MissingApiKeyError,
 } from "./runners/index.js";
 export type {

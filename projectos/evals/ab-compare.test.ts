@@ -140,6 +140,7 @@ describe("deepseek-baseline Path C config", () => {
     expect(config.exploreSubagentDelegation).toBe(false);
     expect(config.enableExploreSubagent).toBe(false);
     expect(config.zeroDiffFinishGate).toBe(false);
+    expect(config.tieredModels).toBe(false);
     expect(config.tools).toEqual([
       "read_file",
       "edit_file",
@@ -157,6 +158,7 @@ describe("deepseek-baseline Path C config", () => {
       delegation: false,
       enableExploreSubagent: false,
       zeroDiffFinishGate: false,
+      tieredModels: false,
       exactMatchEditFile: true,
       bashHangDiagnostics: false,
       bashAutoTestTimeout: false,
@@ -171,6 +173,7 @@ describe("deepseek-baseline Path C config", () => {
       codingDiscipline: true,
       enableExploreSubagent: true,
       zeroDiffFinishGate: true,
+      tieredModels: false,
       exactMatchEditFile: false,
       bashHangDiagnostics: true,
       bashAutoTestTimeout: true,
@@ -185,11 +188,18 @@ describe("deepseek-baseline Path C config", () => {
       resolveDeepSeekPathCOptions({ zeroDiffFinishGate: false })
         .zeroDiffFinishGate,
     ).toBe(false);
+    expect(resolveDeepSeekPathCOptions({ tieredModels: true }).tieredModels).toBe(
+      true,
+    );
     expect(
       resolveDeepSeekPathCOptions({ rawBaseline: true }).enableExploreSubagent,
     ).toBe(false);
     expect(
       resolveDeepSeekPathCOptions({ rawBaseline: true }).zeroDiffFinishGate,
+    ).toBe(false);
+    expect(
+      resolveDeepSeekPathCOptions({ rawBaseline: true, tieredModels: true })
+        .tieredModels,
     ).toBe(false);
   });
 

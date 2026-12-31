@@ -106,6 +106,11 @@ function parseArgs(argv: string[]): {
   explore: boolean | null;
   /** Path C V14-1: force-disable zero-diff finish gate on deepseek. */
   noZeroDiffGate: boolean;
+  /**
+   * Path C V14-2: wrap deepseek with createTieredModelProvider.
+   * Default false; also enabled by DEEPSEEK_TIERED_MODELS=1.
+   */
+  tieredModels: boolean;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -130,6 +135,7 @@ function parseArgs(argv: string[]): {
   let abOutJson: string | null = null;
   let explore: boolean | null = null;
   let noZeroDiffGate = false;
+  let tieredModels = false;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -279,6 +285,8 @@ function parseArgs(argv: string[]): {
       explore = false;
     } else if (arg === "--no-zero-diff-gate") {
       noZeroDiffGate = true;
+    } else if (arg === "--tiered-models") {
+      tieredModels = true;
     } else if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
@@ -326,6 +334,7 @@ function parseArgs(argv: string[]): {
     abOutJson,
     explore,
     noZeroDiffGate,
+    tieredModels,
   };
 }
 
@@ -380,6 +389,11 @@ Options:
   --no-zero-diff-gate    V14-1: disable the zero-diff finish gate on --runner
                          deepseek (default-on for Path C). Ignored for
                          deepseek-baseline (always off).
+  --tiered-models        V14-2: wrap --runner deepseek with ModelTierRouter
+                         (fast: DEEPSEEK_MODEL||deepseek-chat, reasoning:
+                         DEEPSEEK_REASONER_MODEL||deepseek-reasoner). Also
+                         enabled by DEEPSEEK_TIERED_MODELS=1. Default off.
+                         Ignored for deepseek-baseline (always off).
   --ab-compare           V13-2 honest A/B scorecard. Without JSON paths, runs
                          deepseek-baseline then deepseek on --suite and diffs.
   --ab-baseline PATH     Baseline eval-report.json for offline A/B compare.
@@ -567,6 +581,13 @@ function resolveCodingTasks(args: {
   return filterCodingTasksBySuite(args.suite, EVAL_TASKS);
 }
 
+function envEnablesTieredModels(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.DEEPSEEK_TIERED_MODELS?.trim();
+  return raw === "1" || raw?.toLowerCase() === "true";
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.envFile) {
@@ -577,6 +598,10 @@ async function main(): Promise<void> {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(`Failed to load --env-file ${args.envFile}: ${message}`);
     }
+  }
+  // Honor DEEPSEEK_TIERED_MODELS after --env-file may have set it.
+  if (!args.tieredModels && envEnablesTieredModels()) {
+    args.tieredModels = true;
   }
 
   mkdirSync(args.outDir, { recursive: true });
@@ -648,12 +673,15 @@ async function main(): Promise<void> {
         ...(alias !== "deepseek-baseline" && args.bestOfN > 1
           ? { bestOfN: args.bestOfN }
           : {}),
-        // V14-1 Path C toggles — never applied to deepseek-baseline.
+        // V14-1 / V14-2 Path C toggles — never applied to deepseek-baseline.
         ...(alias !== "deepseek-baseline" && args.explore !== null
           ? { enableExploreSubagent: args.explore }
           : {}),
         ...(alias !== "deepseek-baseline" && args.noZeroDiffGate
           ? { zeroDiffFinishGate: false }
+          : {}),
+        ...(alias !== "deepseek-baseline" && args.tieredModels
+          ? { tieredModels: true }
           : {}),
       };
       const runner = createEvalRunnerByAlias(alias, {

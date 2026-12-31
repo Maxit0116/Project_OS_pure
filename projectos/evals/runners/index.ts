@@ -29,6 +29,7 @@ export {
   createDeepSeekEvalRunner,
   resolveDeepSeekPathCOptions,
   DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
+  DEFAULT_DEEPSEEK_REASONER_MODEL,
   type DeepSeekEvalRunnerOptions,
 } from "./deepseek-runner.js";
 export {

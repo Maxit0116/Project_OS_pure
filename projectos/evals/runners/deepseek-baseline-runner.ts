@@ -14,6 +14,7 @@
  * - no explore-to-edit coding-discipline nudges
  * - no `explore_codebase` (enableExploreSubagent: false)
  * - no zero-diff finish gate (zeroDiffFinishGate: false)
+ * - no model tiering (tieredModels: false)
  */
 import { readFileSync } from "node:fs";
 
@@ -74,6 +75,7 @@ export const DEEPSEEK_BASELINE_PROFILE = {
   exploreSubagentDelegation: false,
   enableExploreSubagent: false,
   zeroDiffFinishGate: false,
+  tieredModels: false,
 } as const;
 
 export type DeepSeekBaselineEvalRunnerOptions = Omit<
@@ -445,9 +447,10 @@ export function createDeepSeekBaselineEvalRunner(
     contextCompactor: false,
     codingDiscipline: false,
     delegation: false,
-    // CRITICAL: keep A/B honest — never enable Path C V14-1 gates here.
+    // CRITICAL: keep A/B honest — never enable Path C V14-1/V14-2 gates here.
     enableExploreSubagent: false,
     zeroDiffFinishGate: false,
+    tieredModels: false,
     tools: createDeepSeekBaselineTools(),
   });
   return runner;
