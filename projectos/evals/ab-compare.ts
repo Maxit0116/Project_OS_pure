@@ -17,10 +17,24 @@ import {
   formatV30CeilingTelemetryLine,
   type V30CeilingTelemetry,
 } from "./telemetry.js";
+import {
+  emptyX2AdoptionTotals,
+  formatX2AdoptionTelemetryLine,
+  hasX2AdoptionTotals,
+  type EvalX2AdoptionTotals,
+  x2CachePrefixStableRate,
+  x2RepoBootstrapInjectedRate,
+  x2RepoBootstrapTokensAvg,
+} from "./x2-adoption-telemetry.js";
 
 export type AbV30CeilingPair = {
   baseline: V30CeilingTelemetry;
   candidate: V30CeilingTelemetry;
+};
+
+export type AbX2AdoptionPair = {
+  baseline: EvalX2AdoptionTotals;
+  candidate: EvalX2AdoptionTotals;
 };
 
 export type AbTaskOutcome =
@@ -89,6 +103,11 @@ export interface AbCompareReport {
     };
     /** V30 ceiling counters (always present; 0 when reports omit them). */
     v30Ceiling: AbV30CeilingPair;
+    /**
+     * X3-B X2 adoption totals (always present; empty/zero when reports omit
+     * x2Adoption so older artifacts stay readable).
+     */
+    x2Adoption: AbX2AdoptionPair;
   };
   mcnemar: AbMcNemarSummary;
   tasks: readonly AbTaskRow[];
@@ -134,6 +153,13 @@ export function v30CeilingTotalsOf(report: EvalReport): V30CeilingTelemetry {
     testHangKills: t?.testHangKills ?? 0,
     bashMutationEdits: t?.bashMutationEdits ?? 0,
   };
+}
+
+/** Extract X2 adoption totals from a report (zeros when absent). */
+export function x2AdoptionTotalsOf(report: EvalReport): EvalX2AdoptionTotals {
+  const raw = report.telemetryTotals?.x2Adoption;
+  if (!raw) return emptyX2AdoptionTotals();
+  return { ...raw };
 }
 
 function failureCategoryOf(task: EvalTaskReport): FailureTaxonomy | null {
@@ -262,6 +288,10 @@ export function compareAbReports(
         baseline: v30CeilingTotalsOf(baseline),
         candidate: v30CeilingTotalsOf(candidate),
       },
+      x2Adoption: {
+        baseline: x2AdoptionTotalsOf(baseline),
+        candidate: x2AdoptionTotalsOf(candidate),
+      },
     },
     mcnemar: computeMcNemarSummary(rows),
     tasks: rows,
@@ -340,6 +370,81 @@ export function renderAbCompareMarkdown(report: AbCompareReport): string {
   lines.push(formatV30CeilingTelemetryLine(h.v30Ceiling.candidate, {
     label: "Candidate V30 ceiling",
   }));
+  lines.push("");
+  lines.push(`## X2 adoption telemetry`);
+  lines.push("");
+  const x2 = h.x2Adoption;
+  if (
+    !hasX2AdoptionTotals(x2.baseline) &&
+    !hasX2AdoptionTotals(x2.candidate)
+  ) {
+    lines.push(`_No x2Adoption counters in either report (pre-X3-B artifacts)._`);
+  } else {
+    lines.push(`| Metric | Baseline | Candidate | Δ |`);
+    lines.push(`|---|---:|---:|---:|`);
+    const sumRows: Array<{
+      label: string;
+      baseline: number;
+      candidate: number;
+    }> = [
+      {
+        label: "surgicalExactEdits",
+        baseline: x2.baseline.surgicalExactEdits,
+        candidate: x2.candidate.surgicalExactEdits,
+      },
+      {
+        label: "surgicalFuzzyEdits",
+        baseline: x2.baseline.surgicalFuzzyEdits,
+        candidate: x2.candidate.surgicalFuzzyEdits,
+      },
+      {
+        label: "surgicalAnchorEdits",
+        baseline: x2.baseline.surgicalAnchorEdits,
+        candidate: x2.candidate.surgicalAnchorEdits,
+      },
+      {
+        label: "syntaxCheckRejections",
+        baseline: x2.baseline.syntaxCheckRejections,
+        candidate: x2.candidate.syntaxCheckRejections,
+      },
+      {
+        label: "outputCompressions",
+        baseline: x2.baseline.outputCompressions,
+        candidate: x2.candidate.outputCompressions,
+      },
+    ];
+    for (const row of sumRows) {
+      const delta = row.candidate - row.baseline;
+      const sign = delta > 0 ? "+" : "";
+      lines.push(
+        `| ${row.label} | ${row.baseline} | ${row.candidate} | ${sign}${delta} |`,
+      );
+    }
+    const cacheB = x2CachePrefixStableRate(x2.baseline);
+    const cacheC = x2CachePrefixStableRate(x2.candidate);
+    const bootB = x2RepoBootstrapInjectedRate(x2.baseline);
+    const bootC = x2RepoBootstrapInjectedRate(x2.candidate);
+    const tokB = x2RepoBootstrapTokensAvg(x2.baseline);
+    const tokC = x2RepoBootstrapTokensAvg(x2.candidate);
+    lines.push(
+      `| cachePrefixStable rate | ${(cacheB * 100).toFixed(1)}% | ${(cacheC * 100).toFixed(1)}% | ${fmtPp((cacheC - cacheB) * 100)} |`,
+    );
+    lines.push(
+      `| repoBootstrapInjected rate | ${(bootB * 100).toFixed(1)}% | ${(bootC * 100).toFixed(1)}% | ${fmtPp((bootC - bootB) * 100)} |`,
+    );
+    lines.push(
+      `| repoBootstrapTokens avg | ${fmtNum(tokB, 1)} | ${fmtNum(tokC, 1)} | ${fmtNum(tokC - tokB, 1)} |`,
+    );
+    lines.push("");
+    lines.push(
+      formatX2AdoptionTelemetryLine(x2.baseline, { label: "Baseline X2 adoption" }),
+    );
+    lines.push(
+      formatX2AdoptionTelemetryLine(x2.candidate, {
+        label: "Candidate X2 adoption",
+      }),
+    );
+  }
   lines.push("");
   lines.push(`## AG-14 failure breakdown`);
   lines.push("");

@@ -93,10 +93,23 @@ export {
   filterCodingTasksBySuite,
   normalizeSuiteId,
   suiteIncludesCodingTasks,
+  suiteIncludesMultiLangCommitReplay,
   suiteIncludesStress,
   taskSuitesOf,
 } from "./suites.js";
 export type { EvalSuiteId } from "./suites.js";
+
+export {
+  MULTI_LANG_COMMIT_REPLAY_FIXTURES,
+  MULTI_LANG_COMMIT_REPLAY_SUITE_ID,
+  adaptEvalRunnerToCommitReplay,
+  commitReplaySuiteToEvalReport,
+  createGoldPatchRunner,
+  createNoopRunner,
+  listMultiLangCommitReplayFixtureIds,
+  runCommitReplaySuite,
+  runMultiLangCommitReplayEval,
+} from "./multi-lang-commit-replay/index.js";
 
 export {
   STRESS_SCENARIOS,
@@ -287,5 +300,31 @@ export type {
   MineFailurePatternsOptions,
 } from "./failure-miner.js";
 
-export { v30CeilingTotalsOf } from "./ab-compare.js";
-export type { AbV30CeilingPair } from "./ab-compare.js";
+export { v30CeilingTotalsOf, x2AdoptionTotalsOf } from "./ab-compare.js";
+export type { AbV30CeilingPair, AbX2AdoptionPair } from "./ab-compare.js";
+
+export {
+  accumulateX2AdoptionTotals,
+  emptyX2AdoptionTelemetry,
+  emptyX2AdoptionTotals,
+  extractX2AdoptionFromTrajectory,
+  formatX2AdoptionTelemetryLine,
+  hasX2AdoptionTotals,
+  mergeX2AdoptionTelemetry,
+  normalizeX2AdoptionTelemetry,
+  x2AdoptionFromLoopMetrics,
+  x2CachePrefixStableRate,
+  x2RepoBootstrapInjectedRate,
+  x2RepoBootstrapTokensAvg,
+} from "./x2-adoption-telemetry.js";
+export type {
+  EvalX2AdoptionTelemetry,
+  EvalX2AdoptionTotals,
+  EvalX3AdoptionTelemetry,
+} from "./x2-adoption-telemetry.js";
+
+export {
+  evalTaskToCodingTrajectory,
+  saveEvalReportTrajectories,
+} from "./trajectory-persist.js";
+export type { EvalCodingTrajectoryRecord } from "./trajectory-persist.js";

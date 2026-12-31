@@ -19,6 +19,7 @@ export const EVAL_SUITE_IDS: readonly EvalSuiteId[] = [
   "runtime-fullstack",
   "hard-engineering",
   "tier3-engineering",
+  "multi-lang-commit-replay",
   "stress",
   "all",
 ] as const;
@@ -64,7 +65,17 @@ export function suiteIncludesStress(suite: EvalSuiteId): boolean {
   return suite === "stress" || suite === "all";
 }
 
+/**
+ * Whether the X2-D / X3-B multi-language commit-replay harness should run.
+ * Dedicated suite or included in `--suite all`.
+ */
+export function suiteIncludesMultiLangCommitReplay(
+  suite: EvalSuiteId,
+): boolean {
+  return suite === "multi-lang-commit-replay" || suite === "all";
+}
+
 /** Whether coding tasks should run for this suite. */
 export function suiteIncludesCodingTasks(suite: EvalSuiteId): boolean {
-  return suite !== "stress";
+  return suite !== "stress" && suite !== "multi-lang-commit-replay";
 }

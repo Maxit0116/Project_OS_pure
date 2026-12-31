@@ -3,6 +3,14 @@
  * Scores compare engines offline — they never become user-task acceptance.
  */
 
+import type {
+  EvalX2AdoptionTelemetry,
+  EvalX2AdoptionTotals,
+  EvalX3AdoptionTelemetry,
+} from "./x2-adoption-telemetry.js";
+
+export type { EvalX2AdoptionTelemetry, EvalX2AdoptionTotals, EvalX3AdoptionTelemetry };
+
 export type EvalCategory =
   | "bugfix"
   | "feature"
@@ -19,7 +27,11 @@ export type EvalCategory =
   /** Parallel worktree isolation + rollback stress (AG-13). */
   | "worktree_stress";
 
-/** Coding-task suite membership. Stress harness scenarios use `--suite stress`. */
+/**
+ * Coding-task suite membership.
+ * Stress harness uses `--suite stress`; multi-lang commit-replay uses
+ * `--suite multi-lang-commit-replay` (both are non-coding-task harnesses).
+ */
 export type EvalTaskSuite =
   | "core"
   | "endurance"
@@ -29,7 +41,8 @@ export type EvalTaskSuite =
   | "real-repo-replay"
   | "runtime-fullstack"
   | "hard-engineering"
-  | "tier3-engineering";
+  | "tier3-engineering"
+  | "multi-lang-commit-replay";
 
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
@@ -287,6 +300,15 @@ export interface EvalRunTelemetry {
       latencyMs: number;
     };
   };
+  /**
+   * X3-B / X2-A: adoption counters from AgentToolLoopResult.x2Adoption.
+   * Omitted on older runners / trajectories (backward compatible).
+   */
+  x2Adoption?: EvalX2AdoptionTelemetry;
+  /**
+   * X3-B: optional forward-compat X3 counter bag when present on loop results.
+   */
+  x3Adoption?: EvalX3AdoptionTelemetry;
 }
 
 /**
@@ -453,6 +475,15 @@ export interface EvalReportTelemetryTotals {
     catches: number;
     repairs: number;
   };
+  /**
+   * X3-B: suite-level X2 adoption aggregates (sums + rate denominators).
+   * Omitted when no task reported x2Adoption.
+   */
+  x2Adoption?: EvalX2AdoptionTotals;
+  /**
+   * X3-B: merged optional X3 counter bag across tasks (when present).
+   */
+  x3Adoption?: EvalX3AdoptionTelemetry;
 }
 
 export interface EvalReport {

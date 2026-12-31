@@ -53,10 +53,12 @@ import {
   filterCodingTasksBySuite,
   normalizeSuiteId,
   suiteIncludesCodingTasks,
+  suiteIncludesMultiLangCommitReplay,
   suiteIncludesStress,
   type EvalSuiteId,
 } from "./suites.js";
 import { runStressSuite } from "./stress/index.js";
+import { runMultiLangCommitReplayEval } from "./multi-lang-commit-replay/index.js";
 import { saveEvalReportTrajectories } from "./trajectory-persist.js";
 import type {
   EvalReport,
@@ -393,7 +395,7 @@ Options:
   --task ID              Run a single coding task (repeatable)
   --suite NAME           core|endurance|realworld|self-repo|large-repo|
                          real-repo-replay|runtime-fullstack|hard-engineering|
-                         tier3-engineering|stress|all
+                         tier3-engineering|multi-lang-commit-replay|stress|all
                          (default: core — keeps CI fast)
   --offline-verify       V27 zero-cost pre-flight (suites/schema, fixture git,
                          linux-bwrap isolation when available). Exit 0 only if
@@ -481,6 +483,9 @@ Examples:
   npx tsx evals/cli.ts --suite runtime-fullstack --runner mock
   npx tsx evals/cli.ts --suite hard-engineering --runner mock
   npx tsx evals/cli.ts --suite tier3-engineering --runner mock
+  npx tsx evals/cli.ts --suite multi-lang-commit-replay --runner mock
+  npx tsx evals/cli.ts --suite multi-lang-commit-replay --runner deepseek
+  npx tsx evals/cli.ts --ab-compare --suite multi-lang-commit-replay
   npx tsx evals/cli.ts --offline-verify
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
@@ -575,6 +580,20 @@ function printScorecard(report: EvalReport): void {
           ` rollbackBackend=${t.rollbackBackend ?? "n/a"}` +
           ` behavioralNudges=${t.behavioralNudges ?? 0}` +
           ` specVerifier checks=${sv?.checks ?? 0} catches=${sv?.catches ?? 0} repairs=${sv?.repairs ?? 0}`,
+      );
+    }
+    if (t.x2Adoption && t.x2Adoption.tasksWithX2Adoption > 0) {
+      const x2 = t.x2Adoption;
+      const n = x2.tasksWithX2Adoption;
+      console.log(
+        `X2 adoption: surgicalExact=${x2.surgicalExactEdits}` +
+          ` surgicalFuzzy=${x2.surgicalFuzzyEdits}` +
+          ` surgicalAnchor=${x2.surgicalAnchorEdits}` +
+          ` syntaxRej=${x2.syntaxCheckRejections}` +
+          ` compress=${x2.outputCompressions}` +
+          ` cacheStable=${((x2.cachePrefixStableCount / n) * 100).toFixed(1)}%` +
+          ` bootstrap=${((x2.repoBootstrapInjectedCount / n) * 100).toFixed(1)}%` +
+          ` bootstrapTokAvg=${(x2.repoBootstrapTokensSum / n).toFixed(1)}`,
       );
     }
   }
@@ -733,6 +752,93 @@ async function main(): Promise<void> {
     if (report.failed > 0 && !args.compare && !args.gate) process.exitCode = 1;
   }
 
+  // X3-B: multi-language commit-replay harness (TS/Python/Go/Rust fixtures).
+  if (suiteIncludesMultiLangCommitReplay(args.suite) && args.taskIds === null) {
+    for (const alias of args.runners) {
+      const isDeepSeek = isDeepSeekAlias(alias);
+      if (isDeepSeek && !process.env.DEEPSEEK_API_KEY?.trim()) {
+        console.warn(
+          `[${alias}] DEEPSEEK_API_KEY is unset — multi-lang tasks will error/skip (CI-safe).`,
+        );
+      }
+      if (isExternalRuntimeRunnerAlias(alias)) {
+        const preflight = await preflightEvalRunnerAlias(alias);
+        if (!preflight.ok) {
+          console.error(preflight.hint);
+          process.exitCode = 1;
+          return;
+        }
+      }
+      const deepseekOpts = {
+        ...(args.model ? { model: args.model } : {}),
+        ...(args.maxTokens ? { maxOutputTokens: args.maxTokens } : {}),
+        ...(args.maxRunTokens ? { maxRunTokens: args.maxRunTokens } : {}),
+        ...(alias !== "deepseek-baseline" && args.bestOfN > 1
+          ? { bestOfN: args.bestOfN }
+          : {}),
+        ...(alias !== "deepseek-baseline" && args.explore !== null
+          ? { enableExploreSubagent: args.explore }
+          : {}),
+        ...(alias !== "deepseek-baseline" && args.noZeroDiffGate
+          ? { zeroDiffFinishGate: false }
+          : {}),
+        ...(alias !== "deepseek-baseline" && args.tieredModels
+          ? { tieredModels: true }
+          : {}),
+      };
+      const runner = createEvalRunnerByAlias(alias, {
+        ...(alias === "deepseek" || alias === "openai-compatible"
+          ? { deepseek: deepseekOpts }
+          : {}),
+        ...(alias === "deepseek-baseline"
+          ? { deepseekBaseline: deepseekOpts }
+          : {}),
+        ...(alias === "tiered-router"
+          ? { tieredRouter: deepseekOpts }
+          : {}),
+      });
+      const runnerOut = join(
+        args.outDir,
+        args.runners.length > 1 ||
+          suiteIncludesStress(args.suite) ||
+          suiteIncludesCodingTasks(args.suite) ||
+          args.abCompare
+          ? join("multi-lang-commit-replay", runner.id)
+          : ".",
+      );
+      mkdirSync(runnerOut, { recursive: true });
+      const { report, suite } = await runMultiLangCommitReplayEval({ runner });
+      reports.push(report);
+      const { jsonPath, mdPath } = writeReports(runnerOut, report);
+      console.log(
+        `\n=== ${report.runnerId} (suite=multi-lang-commit-replay, fixtures=${suite.grades.length}, skipped=${suite.skipped}) ===`,
+      );
+      printScorecard(report);
+      console.log(`Wrote ${jsonPath}`);
+      console.log(`Wrote ${mdPath}`);
+      if (args.saveTrajectoriesDir) {
+        const trajOut =
+          args.runners.length > 1 || args.abCompare
+            ? join(args.saveTrajectoriesDir, "multi-lang-commit-replay", runner.id)
+            : args.saveTrajectoriesDir;
+        const saved = saveEvalReportTrajectories({
+          dir: trajOut,
+          report,
+          suite: "multi-lang-commit-replay",
+          model: args.model,
+        });
+        console.log(
+          `Trajectories: saved ${saved.saved} → ${saved.dir}` +
+            (saved.analysisPath ? ` | report ${saved.analysisPath}` : "") +
+            ` | fixtures ${saved.fixturesExported}`,
+        );
+      }
+      if (report.failed > 0 && !args.compare && !args.gate && !args.abCompare) {
+        process.exitCode = 1;
+      }
+    }
+  }
+
   if (codingTasks.length > 0) {
     for (const alias of args.runners) {
       const isDeepSeek = isDeepSeekAlias(alias);
@@ -825,10 +931,13 @@ async function main(): Promise<void> {
         process.exitCode = 1;
       }
     }
-  } else if (!suiteIncludesStress(args.suite)) {
+  } else if (
+    !suiteIncludesStress(args.suite) &&
+    !suiteIncludesMultiLangCommitReplay(args.suite)
+  ) {
     throw new Error(
       `No coding tasks selected for suite "${args.suite}". ` +
-        `Use --suite core|endurance|all or --task <id>.`,
+        `Use --suite core|endurance|multi-lang-commit-replay|all or --task <id>.`,
     );
   }
 

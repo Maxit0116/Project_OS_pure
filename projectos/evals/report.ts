@@ -24,6 +24,14 @@ import type {
   ReportComparison,
   TrajectoryFailureDistribution,
 } from "./types.js";
+import {
+  accumulateX2AdoptionTotals,
+  emptyX2AdoptionTotals,
+  formatX2AdoptionTelemetryLine,
+  hasX2AdoptionTotals,
+  mergeX3AdoptionTelemetry,
+  type EvalX3AdoptionTelemetry,
+} from "./x2-adoption-telemetry.js";
 
 export function buildReport(input: {
   runnerId: string;
@@ -89,6 +97,9 @@ export function buildReport(input: {
   let hasCompactionTelemetry = false;
   let hasV29Telemetry = false;
   let hasV30Telemetry = false;
+  let hasX2AdoptionTelemetry = false;
+  let x2AdoptionTotals = emptyX2AdoptionTotals();
+  let x3AdoptionTotals: EvalX3AdoptionTelemetry | undefined;
   let tasksWithTelemetry = 0;
   let verifierTotals = emptyVerifierMetrics();
   let hasVerifierMetrics = false;
@@ -140,6 +151,16 @@ export function buildReport(input: {
       preFinishGateTriggers += t.telemetry.preFinishGateTriggers ?? 0;
       testHangKills += t.telemetry.testHangKills ?? 0;
       bashMutationEdits += t.telemetry.bashMutationEdits ?? 0;
+    }
+    if (t.telemetry.x2Adoption) {
+      hasX2AdoptionTelemetry = true;
+      accumulateX2AdoptionTotals(x2AdoptionTotals, t.telemetry.x2Adoption);
+    }
+    if (t.telemetry.x3Adoption) {
+      x3AdoptionTotals = mergeX3AdoptionTelemetry(
+        x3AdoptionTotals,
+        t.telemetry.x3Adoption,
+      );
     }
     if (
       t.telemetry.deadEndBreakerTriggers !== undefined ||
@@ -233,6 +254,10 @@ export function buildReport(input: {
                   bashMutationEdits,
                 }
               : {}),
+            ...(hasX2AdoptionTelemetry && hasX2AdoptionTotals(x2AdoptionTotals)
+              ? { x2Adoption: { ...x2AdoptionTotals } }
+              : {}),
+            ...(x3AdoptionTotals ? { x3Adoption: { ...x3AdoptionTotals } } : {}),
           },
         }
       : {}),
@@ -324,6 +349,9 @@ export function renderMarkdownReport(report: EvalReport): string {
     }
     if (hasV30CeilingTelemetry(tel)) {
       lines.push(formatV30CeilingTelemetryLine(tel));
+    }
+    if (hasX2AdoptionTotals(tel.x2Adoption)) {
+      lines.push(formatX2AdoptionTelemetryLine(tel.x2Adoption));
     }
   }
   lines.push("");

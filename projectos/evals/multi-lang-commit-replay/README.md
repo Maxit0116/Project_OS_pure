@@ -47,6 +47,16 @@ await runCommitReplaySuite({ runner: createNoopRunner() });
 await runCommitReplaySuite({ runner: createGoldPatchRunner() });
 ```
 
+### Live eval CLI (X3-B)
+
+```bash
+npx tsx evals/cli.ts --suite multi-lang-commit-replay --runner mock
+npx tsx evals/cli.ts --suite multi-lang-commit-replay --runner deepseek
+npx tsx evals/cli.ts --suite multi-lang-commit-replay --runner deepseek-baseline
+npx tsx evals/cli.ts --ab-compare --suite multi-lang-commit-replay
+npx tsx evals/cli.ts --offline-verify
+```
+
 Prompts are intentionally blind (no file paths / line numbers).
 
 ## Layout

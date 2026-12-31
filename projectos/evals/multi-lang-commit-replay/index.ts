@@ -35,3 +35,15 @@ export {
   whichBinary,
   workspaceRelative,
 } from "./runner.js";
+
+export {
+  MULTI_LANG_COMMIT_REPLAY_SUITE_ID,
+  adaptEvalRunnerToCommitReplay,
+  commitReplayGradeToEvalGrade,
+  commitReplayGradeToTask,
+  commitReplaySuiteToEvalReport,
+  listMultiLangCommitReplayFixtureIds,
+  runMultiLangCommitReplayEval,
+  runMultiLangOfflineGoldVerify,
+  runMultiLangOfflineNoopVerify,
+} from "./cli-bridge.js";
