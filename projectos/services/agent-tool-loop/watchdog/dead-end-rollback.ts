@@ -49,6 +49,40 @@ export interface DeadEndRollbackCheckpointOptions {
   forceBackend?: Exclude<DeadEndRollbackBackend, "disabled">;
 }
 
+/**
+ * X3-A: True for canonical repo test runners that may lock an immutable
+ * Golden Checkpoint. Rejects ad-hoc `/tmp` probes, `node -e` one-liners,
+ * and generic filesystem probes (`cat`/`ls`/`curl`/…).
+ */
+export function isCanonicalRepoTestCommand(command: string): boolean {
+  const c = command.toLowerCase();
+  if (
+    /(?:^|[\s"'`=])\/tmp\//.test(c) ||
+    /(?:^|[\s])(?:-e|--eval)\b/.test(c) ||
+    /\b(?:node|tsx|npx|bunx)\s+[^\n]*\/tmp\//.test(c)
+  ) {
+    return false;
+  }
+  if (
+    /^\s*(?:cat|ls|grep|rg|find|echo|pwd|which|type|head|tail|wc|curl|wget)\b/.test(
+      c,
+    )
+  ) {
+    return false;
+  }
+  return (
+    /\b(?:npm|pnpm|yarn|bun)\s+(?:test|run\s+test)\b/.test(c) ||
+    (/\bnode\b/.test(c) && /--test\b/.test(c)) ||
+    /\b(?:npx\s+|bunx\s+)?vitest\b/.test(c) ||
+    /\b(?:npx\s+|bunx\s+)?jest\b/.test(c) ||
+    /\bpytest\b/.test(c) ||
+    /\bgo\s+test\b/.test(c) ||
+    /\bcargo\s+test\b/.test(c) ||
+    /\bmocha\b/.test(c) ||
+    /\btap\b/.test(c)
+  );
+}
+
 export interface DeadEndRollbackResult {
   restoredPaths: string[];
   /** Git tree SHA when backend is git; synthetic id for snapshot. */
@@ -456,6 +490,16 @@ export class DeadEndRollbackCheckpoint {
   private pendingEditSincePass = false;
   private rollbacks = 0;
   private lastFailureSignature = "";
+  /**
+   * X3-A Immutable Golden Checkpoint — locked when a canonical repo test
+   * exits 0. Automatic rollback may only restore *to* this tree; never to a
+   * pre-golden baseline that would wipe already-fixed files.
+   */
+  private goldenLocked = false;
+  private goldenTreeSha: string | null = null;
+  private goldenFileSnapshot: FileSnapshot | null = null;
+  /** Post-golden source edits (required before golden-gated rollback). */
+  private editsSinceGolden = 0;
 
   constructor(options: DeadEndRollbackCheckpointOptions = {}) {
     this.enabled = options.enabled !== false;
@@ -490,6 +534,16 @@ export class DeadEndRollbackCheckpoint {
     return this.treeSha;
   }
 
+  /** X3-A: whether an immutable Golden Checkpoint is locked. */
+  isGoldenLocked(): boolean {
+    return this.goldenLocked;
+  }
+
+  /** X3-A: golden tree SHA / snapshot id when locked. */
+  getGoldenTreeSha(): string | null {
+    return this.goldenTreeSha;
+  }
+
   /** Active rollback backend (`git` | `snapshot` | `disabled`). */
   getRollbackBackend(): DeadEndRollbackBackend {
     return this.backend;
@@ -508,6 +562,8 @@ export class DeadEndRollbackCheckpoint {
     captured: boolean;
     rollbacks: number;
     editFailCycles: number;
+    goldenLocked: boolean;
+    goldenTreeSha: string | null;
   } {
     return {
       rollbackBackend: this.backend,
@@ -518,6 +574,8 @@ export class DeadEndRollbackCheckpoint {
       captured: this.captured,
       rollbacks: this.rollbacks,
       editFailCycles: this.editFailCycles,
+      goldenLocked: this.goldenLocked,
+      goldenTreeSha: this.goldenTreeSha,
     };
   }
 
@@ -590,8 +648,13 @@ export class DeadEndRollbackCheckpoint {
 
   /**
    * Refresh the green checkpoint after DiffVerifier / tests pass.
+   * When `lockGolden` is true (canonical test exit 0), also locks the
+   * immutable Golden Checkpoint so rollback can never restore behind it.
    */
-  refreshGreenCheckpoint(workspaceRoot: string): string | null {
+  refreshGreenCheckpoint(
+    workspaceRoot: string,
+    options: { lockGolden?: boolean } = {},
+  ): string | null {
     if (!this.enabled) {
       this.backend = "disabled";
       this.disabledReason = "opted_out";
@@ -600,25 +663,71 @@ export class DeadEndRollbackCheckpoint {
     const id = this.captureCheckpoint(workspaceRoot);
     if (!id) return null;
     this.pendingEditSincePass = false;
+    if (options.lockGolden) {
+      this.lockGoldenFromCurrentCapture();
+    }
     return id;
+  }
+
+  /**
+   * X3-A: Lock the current worktree as an immutable Golden Checkpoint after a
+   * canonical repo test exits 0 cleanly.
+   */
+  lockGoldenCheckpoint(workspaceRoot: string): string | null {
+    if (!this.enabled) {
+      this.backend = "disabled";
+      this.disabledReason = "opted_out";
+      return null;
+    }
+    const id = this.captureCheckpoint(workspaceRoot);
+    if (!id) return null;
+    this.pendingEditSincePass = false;
+    this.lockGoldenFromCurrentCapture();
+    return id;
+  }
+
+  private lockGoldenFromCurrentCapture(): void {
+    if (!this.treeSha) return;
+    this.goldenLocked = true;
+    this.goldenTreeSha = this.treeSha;
+    this.goldenFileSnapshot = this.fileSnapshot
+      ? {
+          files: new Map(this.fileSnapshot.files),
+          id: this.fileSnapshot.id,
+        }
+      : null;
+    this.editsSinceGolden = 0;
   }
 
   /** Call when a real source edit lands. */
   observeSourceEdit(): void {
     if (!this.enabled) return;
     this.pendingEditSincePass = true;
+    if (this.goldenLocked) {
+      this.editsSinceGolden += 1;
+    }
   }
 
   /**
    * Call after bash / verification following a source edit.
    * A failing cycle (edit then fail) increments `editFailCycles`.
    * A pass clears the pending-edit flag (and callers should refresh green).
+   *
+   * X3-A: ad-hoc non-canonical probes (`isCanonicalTest: false`) NEVER
+   * increment editFailCycles and NEVER clear a pending-edit latch alone —
+   * they must not trigger rollback.
    */
   observeVerificationOrBash(input: {
     ok: boolean;
     content?: string;
+    /** When false, treat as an ad-hoc probe (ignored for fail-cycle accounting). */
+    isCanonicalTest?: boolean;
   }): void {
     if (!this.enabled) return;
+    if (input.isCanonicalTest === false) {
+      // Ad-hoc probes never drive rollback accounting.
+      return;
+    }
     if (!this.pendingEditSincePass) return;
     if (input.ok) {
       this.pendingEditSincePass = false;
@@ -632,7 +741,12 @@ export class DeadEndRollbackCheckpoint {
   }
 
   /**
-   * Possibly restore to the last clean/green checkpoint. At most once per run.
+   * Possibly restore to the last clean/green (or Golden) checkpoint.
+   * At most once per run.
+   *
+   * X3-A: when a Golden Checkpoint is locked, restore *to* it only — never to
+   * a pre-golden baseline. Ad-hoc breaker triggers alone cannot roll back
+   * behind / past a golden lock without post-golden edits + canonical fails.
    */
   maybeRollback(input: {
     workspaceRoot: string;
@@ -644,7 +758,16 @@ export class DeadEndRollbackCheckpoint {
       return null;
     }
     if (this.rollbacks >= 1) return null;
-    if (!this.captured || !this.treeSha) {
+
+    // Prefer the immutable golden tree when locked.
+    const restoreTreeSha = this.goldenLocked
+      ? this.goldenTreeSha
+      : this.treeSha;
+    const restoreSnapshot = this.goldenLocked
+      ? this.goldenFileSnapshot
+      : this.fileSnapshot;
+
+    if (!this.captured || !restoreTreeSha) {
       if (this.backend !== "git" && this.backend !== "snapshot") {
         this.backend = "disabled";
         this.disabledReason =
@@ -653,9 +776,18 @@ export class DeadEndRollbackCheckpoint {
       return null;
     }
 
-    const should =
-      input.deadEndBreakerTriggers >= this.breakerTriggerThreshold ||
-      this.editFailCycles >= this.editFailCycleThreshold;
+    let should: boolean;
+    if (this.goldenLocked) {
+      // Golden lock: only restore TO golden after post-golden edits failed
+      // canonical verification. Ad-hoc breaker pivots alone must not fire.
+      should =
+        this.editsSinceGolden > 0 &&
+        this.editFailCycles >= this.editFailCycleThreshold;
+    } else {
+      should =
+        input.deadEndBreakerTriggers >= this.breakerTriggerThreshold ||
+        this.editFailCycles >= this.editFailCycleThreshold;
+    }
     if (!should) return null;
 
     // V28: capture the broken approach BEFORE restore for clean-context
@@ -663,16 +795,16 @@ export class DeadEndRollbackCheckpoint {
     const revertedDiffSummary = captureRevertedDiffSummary({
       workspaceRoot: input.workspaceRoot,
       backend: this.backend as Exclude<DeadEndRollbackBackend, "disabled">,
-      treeSha: this.treeSha,
-      fileSnapshot: this.fileSnapshot,
+      treeSha: restoreTreeSha,
+      fileSnapshot: restoreSnapshot,
     });
     const failureSignature = this.lastFailureSignature || undefined;
 
     let result: DeadEndRollbackResult;
-    if (this.backend === "git" && this.treeSha) {
-      result = restoreTrackedToTree(input.workspaceRoot, this.treeSha);
-    } else if (this.backend === "snapshot" && this.fileSnapshot) {
-      result = restoreFileSnapshot(input.workspaceRoot, this.fileSnapshot);
+    if (this.backend === "git" && restoreTreeSha) {
+      result = restoreTrackedToTree(input.workspaceRoot, restoreTreeSha);
+    } else if (this.backend === "snapshot" && restoreSnapshot) {
+      result = restoreFileSnapshot(input.workspaceRoot, restoreSnapshot);
     } else {
       this.backend = "disabled";
       this.disabledReason = "checkpoint_backend_missing_state";
@@ -684,6 +816,12 @@ export class DeadEndRollbackCheckpoint {
     // clear the pending-edit flag so we don't immediately re-count cycles.
     this.pendingEditSincePass = false;
     this.editFailCycles = 0;
+    this.editsSinceGolden = 0;
+    // Keep golden lock — the restored tree IS the golden tree.
+    if (this.goldenLocked && restoreTreeSha) {
+      this.treeSha = restoreTreeSha;
+      this.fileSnapshot = restoreSnapshot;
+    }
 
     return {
       rolledBack: true,
