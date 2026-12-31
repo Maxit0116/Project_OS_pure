@@ -10,6 +10,8 @@ import {
 import {
   cacheHitRate,
   emptyVerifierMetrics,
+  formatV30CeilingTelemetryLine,
+  hasV30CeilingTelemetry,
   mergeVerifierMetrics,
 } from "./telemetry.js";
 import type {
@@ -75,12 +77,18 @@ export function buildReport(input: {
   let rollbackDiagnosisUsed = 0;
   let crossFileDiagnosticsSurfaced = 0;
   let importCycleDiagnosticsSurfaced = 0;
+  let bestCheckpointRestores = 0;
+  let zeroEditGuardTriggers = 0;
+  let preFinishGateTriggers = 0;
+  let testHangKills = 0;
+  let bashMutationEdits = 0;
   let specVerifierTotals = { checks: 0, catches: 0, repairs: 0 };
   let hasExploreTelemetry = false;
   let hasZeroDiffTelemetry = false;
   let hasV21Telemetry = false;
   let hasCompactionTelemetry = false;
   let hasV29Telemetry = false;
+  let hasV30Telemetry = false;
   let tasksWithTelemetry = 0;
   let verifierTotals = emptyVerifierMetrics();
   let hasVerifierMetrics = false;
@@ -124,6 +132,14 @@ export function buildReport(input: {
         t.telemetry.crossFileDiagnosticsSurfaced ?? 0;
       importCycleDiagnosticsSurfaced +=
         t.telemetry.importCycleDiagnosticsSurfaced ?? 0;
+    }
+    if (hasV30CeilingTelemetry(t.telemetry)) {
+      hasV30Telemetry = true;
+      bestCheckpointRestores += t.telemetry.bestCheckpointRestores ?? 0;
+      zeroEditGuardTriggers += t.telemetry.zeroEditGuardTriggers ?? 0;
+      preFinishGateTriggers += t.telemetry.preFinishGateTriggers ?? 0;
+      testHangKills += t.telemetry.testHangKills ?? 0;
+      bashMutationEdits += t.telemetry.bashMutationEdits ?? 0;
     }
     if (
       t.telemetry.deadEndBreakerTriggers !== undefined ||
@@ -206,6 +222,15 @@ export function buildReport(input: {
                   rollbackDiagnosisUsed,
                   crossFileDiagnosticsSurfaced,
                   importCycleDiagnosticsSurfaced,
+                }
+              : {}),
+            ...(hasV30Telemetry
+              ? {
+                  bestCheckpointRestores,
+                  zeroEditGuardTriggers,
+                  preFinishGateTriggers,
+                  testHangKills,
+                  bashMutationEdits,
                 }
               : {}),
           },
@@ -296,6 +321,9 @@ export function renderMarkdownReport(report: EvalReport): string {
           ` crossFileDiagnosticsSurfaced=${tel.crossFileDiagnosticsSurfaced ?? 0},` +
           ` importCycleDiagnosticsSurfaced=${tel.importCycleDiagnosticsSurfaced ?? 0}`,
       );
+    }
+    if (hasV30CeilingTelemetry(tel)) {
+      lines.push(formatV30CeilingTelemetryLine(tel));
     }
   }
   lines.push("");
@@ -410,6 +438,11 @@ export function renderMarkdownReport(report: EvalReport): string {
           `- V29 diagnostics: rollbackDiagnosisUsed=${tel.rollbackDiagnosisUsed === true ? "true" : "false"},` +
             ` crossFileDiagnosticsSurfaced=${tel.crossFileDiagnosticsSurfaced ?? 0},` +
             ` importCycleDiagnosticsSurfaced=${tel.importCycleDiagnosticsSurfaced ?? 0}`,
+        );
+      }
+      if (hasV30CeilingTelemetry(tel)) {
+        lines.push(
+          formatV30CeilingTelemetryLine(tel, { label: "V30 ceiling" }),
         );
       }
     }

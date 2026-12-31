@@ -237,6 +237,32 @@ export interface EvalRunTelemetry {
    * V29 Track A: `[Import Cycle]` lines surfaced this run.
    */
   importCycleDiagnosticsSurfaced?: number;
+  /**
+   * V30 Track A: best-checkpoint restores this run (destructive HEAD amnesia
+   * mitigation). Defaults to 0 when absent.
+   */
+  bestCheckpointRestores?: number;
+  /**
+   * V30 Track A: zero-edit guard interventions this run (analysis paralysis).
+   * Defaults to 0 when absent.
+   */
+  zeroEditGuardTriggers?: number;
+  /**
+   * V30 Track A: pre-finish gate interventions this run (premature finish
+   * missing prompt-named files / dirty-since-last-test). Defaults to 0 when
+   * absent.
+   */
+  preFinishGateTriggers?: number;
+  /**
+   * V30 Track B: smart test-hang watchdog kills this run. Defaults to 0 when
+   * absent.
+   */
+  testHangKills?: number;
+  /**
+   * V30 Track B: source-file mutations accounted via bash (bypass of edit
+   * tracking). Defaults to 0 when absent.
+   */
+  bashMutationEdits?: number;
   /** V21 Path #4: SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;
@@ -411,6 +437,16 @@ export interface EvalReportTelemetryTotals {
   crossFileDiagnosticsSurfaced?: number;
   /** Suite-level V29 Track A: import-cycle diagnostic lines surfaced. */
   importCycleDiagnosticsSurfaced?: number;
+  /** Suite-level V30 Track A: best-checkpoint restores. */
+  bestCheckpointRestores?: number;
+  /** Suite-level V30 Track A: zero-edit guard interventions. */
+  zeroEditGuardTriggers?: number;
+  /** Suite-level V30 Track A: pre-finish gate interventions. */
+  preFinishGateTriggers?: number;
+  /** Suite-level V30 Track B: test-hang watchdog kills. */
+  testHangKills?: number;
+  /** Suite-level V30 Track B: bash-accounted source mutations. */
+  bashMutationEdits?: number;
   /** Suite-level V21 SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;

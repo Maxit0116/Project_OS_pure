@@ -1,8 +1,222 @@
 /**
  * Eval telemetry helpers — prompt-cache hit aggregation + DiffVerifier counters.
+ * V30: ceiling-push counters extracted from structured loop stats and/or
+ * tool-output markers so Track C works before Track A/B merge.
  */
 import type { AgentToolLoopEvent, AgentToolLoopResult } from "../services/agent-tool-loop/index.js";
 import type { EvalRunTelemetry, EvalVerifierMetrics } from "./types.js";
+
+/** V30 ceiling telemetry counters (always non-negative integers). */
+export type V30CeilingTelemetry = {
+  bestCheckpointRestores: number;
+  zeroEditGuardTriggers: number;
+  preFinishGateTriggers: number;
+  testHangKills: number;
+  bashMutationEdits: number;
+};
+
+/** Tool-output marker prefixes emitted by Track A / Track B once merged. */
+export const V30_TOOL_OUTPUT_MARKERS = {
+  testHang: "[TEST_HANG_DETECTED",
+  bashMutation: "[NOTE: Source files mutated via bash",
+  /** Repeated-failure signature → zero-edit / stall guard. */
+  repeatedFailure: "[REPEATED_FAILURE_SIGNATURE",
+  /** Optional structured marker aliases (forward-compatible). */
+  bestCheckpoint: "[BEST_CHECKPOINT_RESTORE",
+  zeroEditGuard: "[ZERO_EDIT_GUARD",
+  preFinishGate: "[PRE_FINISH_GATE",
+} as const;
+
+export function emptyV30CeilingTelemetry(): V30CeilingTelemetry {
+  return {
+    bestCheckpointRestores: 0,
+    zeroEditGuardTriggers: 0,
+    preFinishGateTriggers: 0,
+    testHangKills: 0,
+    bashMutationEdits: 0,
+  };
+}
+
+function nonNegInt(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
+  return Math.max(0, Math.floor(value));
+}
+
+function countMarkerOccurrences(haystack: string, marker: string): number {
+  if (!haystack || !marker) return 0;
+  let count = 0;
+  let from = 0;
+  while (from < haystack.length) {
+    const idx = haystack.indexOf(marker, from);
+    if (idx < 0) break;
+    count += 1;
+    from = idx + marker.length;
+  }
+  return count;
+}
+
+function eventTextBlob(event: AgentToolLoopEvent): string {
+  if (event.kind === "tool_result") {
+    const parts: string[] = [event.content ?? ""];
+    if (event.data && typeof event.data === "object") {
+      const data = event.data;
+      for (const key of ["stdout", "stderr", "output", "message", "detail"] as const) {
+        const value = data[key];
+        if (typeof value === "string" && value) parts.push(value);
+      }
+    }
+    return parts.join("\n");
+  }
+  if (event.kind === "run_event") {
+    const detail =
+      typeof (event.event as { detail?: unknown })?.detail === "string"
+        ? String((event.event as { detail?: string }).detail)
+        : "";
+    const message =
+      typeof (event.event as { message?: unknown })?.message === "string"
+        ? String((event.event as { message?: string }).message)
+        : "";
+    return `${detail}\n${message}`;
+  }
+  if (event.kind === "stuck_loop") {
+    return JSON.stringify(event.intervention ?? {});
+  }
+  if (event.kind === "coding_discipline") {
+    return String(event.nudge ?? "");
+  }
+  return "";
+}
+
+/**
+ * Count V30 ceiling markers in trajectory / tool-loop events.
+ * Works before Track A/B land structured result fields.
+ */
+export function v30CeilingTelemetryFromEvents(
+  events: readonly AgentToolLoopEvent[],
+): V30CeilingTelemetry {
+  const out = emptyV30CeilingTelemetry();
+  for (const event of events) {
+    const text = eventTextBlob(event);
+    if (!text) continue;
+    out.testHangKills += countMarkerOccurrences(
+      text,
+      V30_TOOL_OUTPUT_MARKERS.testHang,
+    );
+    out.bashMutationEdits += countMarkerOccurrences(
+      text,
+      V30_TOOL_OUTPUT_MARKERS.bashMutation,
+    );
+    out.zeroEditGuardTriggers += countMarkerOccurrences(
+      text,
+      V30_TOOL_OUTPUT_MARKERS.repeatedFailure,
+    );
+    out.zeroEditGuardTriggers += countMarkerOccurrences(
+      text,
+      V30_TOOL_OUTPUT_MARKERS.zeroEditGuard,
+    );
+    out.bestCheckpointRestores += countMarkerOccurrences(
+      text,
+      V30_TOOL_OUTPUT_MARKERS.bestCheckpoint,
+    );
+    out.preFinishGateTriggers += countMarkerOccurrences(
+      text,
+      V30_TOOL_OUTPUT_MARKERS.preFinishGate,
+    );
+  }
+  return out;
+}
+
+/**
+ * Read optional V30 counters from a structured loop result (duck-typed so
+ * Track C compiles before Track A/B add the fields to AgentToolLoopResult).
+ */
+export function v30CeilingTelemetryFromLoopStats(
+  result: AgentToolLoopResult | Record<string, unknown> | null | undefined,
+): Partial<V30CeilingTelemetry> {
+  if (!result || typeof result !== "object") return {};
+  const row = result as Record<string, unknown>;
+  const out: Partial<V30CeilingTelemetry> = {};
+  const best = nonNegInt(row.bestCheckpointRestores);
+  const zero = nonNegInt(row.zeroEditGuardTriggers);
+  const pre = nonNegInt(row.preFinishGateTriggers);
+  const hang = nonNegInt(row.testHangKills);
+  const bash = nonNegInt(row.bashMutationEdits);
+  if (best !== undefined) out.bestCheckpointRestores = best;
+  if (zero !== undefined) out.zeroEditGuardTriggers = zero;
+  if (pre !== undefined) out.preFinishGateTriggers = pre;
+  if (hang !== undefined) out.testHangKills = hang;
+  if (bash !== undefined) out.bashMutationEdits = bash;
+  return out;
+}
+
+/**
+ * Merge structured loop stats with marker-derived counts.
+ * Structured values win when explicitly present (including 0); markers fill gaps.
+ */
+export function mergeV30CeilingTelemetry(
+  structured: Partial<V30CeilingTelemetry> | undefined,
+  fromMarkers: V30CeilingTelemetry,
+): V30CeilingTelemetry {
+  const empty = emptyV30CeilingTelemetry();
+  return {
+    bestCheckpointRestores:
+      structured?.bestCheckpointRestores ??
+      fromMarkers.bestCheckpointRestores ??
+      empty.bestCheckpointRestores,
+    zeroEditGuardTriggers:
+      structured?.zeroEditGuardTriggers ??
+      fromMarkers.zeroEditGuardTriggers ??
+      empty.zeroEditGuardTriggers,
+    preFinishGateTriggers:
+      structured?.preFinishGateTriggers ??
+      fromMarkers.preFinishGateTriggers ??
+      empty.preFinishGateTriggers,
+    testHangKills:
+      structured?.testHangKills ??
+      fromMarkers.testHangKills ??
+      empty.testHangKills,
+    bashMutationEdits:
+      structured?.bashMutationEdits ??
+      fromMarkers.bashMutationEdits ??
+      empty.bashMutationEdits,
+  };
+}
+
+/** True when any V30 counter is present or non-zero. */
+export function hasV30CeilingTelemetry(
+  tel: Partial<V30CeilingTelemetry> | undefined | null,
+): boolean {
+  if (!tel) return false;
+  return (
+    tel.bestCheckpointRestores !== undefined ||
+    tel.zeroEditGuardTriggers !== undefined ||
+    tel.preFinishGateTriggers !== undefined ||
+    tel.testHangKills !== undefined ||
+    tel.bashMutationEdits !== undefined
+  );
+}
+
+/** Concise Markdown summary line for V30 ceiling counters. */
+export function formatV30CeilingTelemetryLine(
+  tel: Partial<V30CeilingTelemetry> | undefined | null,
+  opts?: { label?: string },
+): string {
+  const label = opts?.label ?? "Path C V30 ceiling";
+  const v = {
+    bestCheckpointRestores: tel?.bestCheckpointRestores ?? 0,
+    zeroEditGuardTriggers: tel?.zeroEditGuardTriggers ?? 0,
+    preFinishGateTriggers: tel?.preFinishGateTriggers ?? 0,
+    testHangKills: tel?.testHangKills ?? 0,
+    bashMutationEdits: tel?.bashMutationEdits ?? 0,
+  };
+  return (
+    `- **${label}**: bestCheckpointRestores=${v.bestCheckpointRestores},` +
+    ` zeroEditGuardTriggers=${v.zeroEditGuardTriggers},` +
+    ` preFinishGateTriggers=${v.preFinishGateTriggers},` +
+    ` testHangKills=${v.testHangKills},` +
+    ` bashMutationEdits=${v.bashMutationEdits}`
+  );
+}
 
 export function emptyVerifierMetrics(): EvalVerifierMetrics {
   return {
@@ -177,6 +391,16 @@ export function telemetryFromToolLoopResult(
     crossFileDiagnosticsSurfaced > 0 ||
     importCycleDiagnosticsSurfaced > 0 ||
     result.rollbackDiagnosisUsed !== undefined;
+  const structuredV30 = v30CeilingTelemetryFromLoopStats(result);
+  const markerV30 = v30CeilingTelemetryFromEvents(allEvents);
+  const v30 = mergeV30CeilingTelemetry(structuredV30, markerV30);
+  const hasV30 =
+    hasV30CeilingTelemetry(structuredV30) ||
+    v30.bestCheckpointRestores > 0 ||
+    v30.zeroEditGuardTriggers > 0 ||
+    v30.preFinishGateTriggers > 0 ||
+    v30.testHangKills > 0 ||
+    v30.bashMutationEdits > 0;
   return {
     inputTokens,
     outputTokens: result.usage.outputTokens,
@@ -219,6 +443,15 @@ export function telemetryFromToolLoopResult(
             : {}),
         }
       : {}),
+    ...(hasV30
+      ? {
+          bestCheckpointRestores: v30.bestCheckpointRestores,
+          zeroEditGuardTriggers: v30.zeroEditGuardTriggers,
+          preFinishGateTriggers: v30.preFinishGateTriggers,
+          testHangKills: v30.testHangKills,
+          bashMutationEdits: v30.bashMutationEdits,
+        }
+      : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
   };
 }
@@ -256,6 +489,15 @@ export function mergeRunTelemetry(
   const importCycleDiagnosticsSurfaced =
     (a.importCycleDiagnosticsSurfaced ?? 0) +
     (b.importCycleDiagnosticsSurfaced ?? 0);
+  const bestCheckpointRestores =
+    (a.bestCheckpointRestores ?? 0) + (b.bestCheckpointRestores ?? 0);
+  const zeroEditGuardTriggers =
+    (a.zeroEditGuardTriggers ?? 0) + (b.zeroEditGuardTriggers ?? 0);
+  const preFinishGateTriggers =
+    (a.preFinishGateTriggers ?? 0) + (b.preFinishGateTriggers ?? 0);
+  const testHangKills = (a.testHangKills ?? 0) + (b.testHangKills ?? 0);
+  const bashMutationEdits =
+    (a.bashMutationEdits ?? 0) + (b.bashMutationEdits ?? 0);
   const specVerifier =
     a.specVerifier || b.specVerifier
       ? {
@@ -363,6 +605,24 @@ export function mergeRunTelemetry(
     ...(a.importCycleDiagnosticsSurfaced !== undefined ||
     b.importCycleDiagnosticsSurfaced !== undefined
       ? { importCycleDiagnosticsSurfaced }
+      : {}),
+    ...(a.bestCheckpointRestores !== undefined ||
+    b.bestCheckpointRestores !== undefined
+      ? { bestCheckpointRestores }
+      : {}),
+    ...(a.zeroEditGuardTriggers !== undefined ||
+    b.zeroEditGuardTriggers !== undefined
+      ? { zeroEditGuardTriggers }
+      : {}),
+    ...(a.preFinishGateTriggers !== undefined ||
+    b.preFinishGateTriggers !== undefined
+      ? { preFinishGateTriggers }
+      : {}),
+    ...(a.testHangKills !== undefined || b.testHangKills !== undefined
+      ? { testHangKills }
+      : {}),
+    ...(a.bashMutationEdits !== undefined || b.bashMutationEdits !== undefined
+      ? { bashMutationEdits }
       : {}),
     ...(specVerifier ? { specVerifier } : {}),
     ...(tierUsage ? { tierUsage } : {}),
