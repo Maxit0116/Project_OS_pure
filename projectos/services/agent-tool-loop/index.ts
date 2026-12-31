@@ -547,6 +547,20 @@ export type {
   ResolvedCodingDiscipline,
 } from "./coding-discipline/index.js";
 
+/** Path C V14-1 zero-diff finish gate (premature incomplete_plan exit). */
+export {
+  ZERO_DIFF_NUDGE_LIMIT,
+  ZERO_DIFF_FINISH_NUDGE,
+  createZeroDiffFinishGateState,
+  resolveZeroDiffFinishGate,
+  shouldInjectZeroDiffFinishNudge,
+  markZeroDiffFinishNudgeInjected,
+  observeEditPathsForZeroDiffGate,
+  observeBashMutationForZeroDiffGate,
+  zeroDiffFinishGateEvent,
+} from "./zero-diff-finish-gate.js";
+export type { ZeroDiffFinishGateState } from "./zero-diff-finish-gate.js";
+
 /** V8-2 / V11-1 Git-Native Independent Clean-Context Verifier (`DiffVerifier`). */
 export {
   DEFAULT_VERIFICATION_TIMEOUT_MS,

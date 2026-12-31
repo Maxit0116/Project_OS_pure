@@ -180,6 +180,15 @@ export interface EvalRunTelemetry {
   cacheHitRate?: number;
   /** Post-edit verifier counters for this task run. */
   verifierMetrics?: EvalVerifierMetrics;
+  /** Path C V13-3 / V14-1: `explore_codebase` invocations this run. */
+  exploreCalls?: number;
+  /**
+   * Path C V13-3 / V14-1: sum of explore-child input+output tokens
+   * (transparent subagent cost for A/B scorecards).
+   */
+  subagentTokens?: number;
+  /** Path C V14-1: zero-diff finish nudges injected (0 or 1). */
+  zeroDiffNudgesTriggered?: number;
 }
 
 /**
@@ -287,6 +296,12 @@ export interface EvalReportTelemetryTotals {
   cacheHitRate: number;
   /** Suite-level DiffVerifier counters. */
   verifierMetrics: EvalVerifierMetrics;
+  /** Suite-level `explore_codebase` call count (Path C V14-1). */
+  exploreCalls?: number;
+  /** Suite-level explore-child token sum (Path C V14-1). */
+  subagentTokens?: number;
+  /** Suite-level zero-diff finish nudges (Path C V14-1). */
+  zeroDiffNudgesTriggered?: number;
 }
 
 export interface EvalReport {

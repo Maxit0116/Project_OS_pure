@@ -131,6 +131,18 @@ export interface DeepSeekEvalRunnerOptions {
   codingDiscipline?: boolean;
   /** Override Explore / subagent delegation (default off). */
   delegation?: boolean;
+  /**
+   * Path C V14-1: register isolated `explore_codebase` subagent.
+   * Default **true** for upgraded deepseek (force false for baseline /
+   * `--no-explore`). Ignored when `rawBaseline` is true.
+   */
+  enableExploreSubagent?: boolean;
+  /**
+   * Path C V14-1: refuse premature zero-edit finish once.
+   * Default **true** for upgraded deepseek (force false for baseline /
+   * `--no-zero-diff-gate`). Ignored when `rawBaseline` is true.
+   */
+  zeroDiffFinishGate?: boolean;
 }
 
 function fixtureIdOf(ctx: EvalTaskContext): string {
@@ -301,6 +313,8 @@ export function resolveDeepSeekPathCOptions(
   contextCompactor: boolean;
   codingDiscipline: boolean;
   delegation: boolean;
+  enableExploreSubagent: boolean;
+  zeroDiffFinishGate: boolean;
   exactMatchEditFile: boolean;
   bashHangDiagnostics: boolean;
   bashAutoTestTimeout: boolean;
@@ -314,6 +328,9 @@ export function resolveDeepSeekPathCOptions(
       contextCompactor: false,
       codingDiscipline: false,
       delegation: false,
+      // CRITICAL: baseline stays pure for honest A/B.
+      enableExploreSubagent: false,
+      zeroDiffFinishGate: false,
       exactMatchEditFile: true,
       bashHangDiagnostics: false,
       bashAutoTestTimeout: false,
@@ -326,6 +343,9 @@ export function resolveDeepSeekPathCOptions(
     contextCompactor: options.contextCompactor !== false,
     codingDiscipline: options.codingDiscipline !== false,
     delegation: options.delegation === true,
+    // V14-1: explore_codebase + zero-diff finish gate default ON for Path C.
+    enableExploreSubagent: options.enableExploreSubagent !== false,
+    zeroDiffFinishGate: options.zeroDiffFinishGate !== false,
     exactMatchEditFile: false,
     bashHangDiagnostics: true,
     bashAutoTestTimeout: true,
@@ -451,6 +471,10 @@ export function createDeepSeekEvalRunner(
               codingDiscipline: pathC.codingDiscipline,
               // Explore / subagent delegation stays off unless explicitly enabled.
               delegation: pathC.delegation,
+              // V14-1: Path C wires explore_codebase; baseline keeps it off.
+              enableExploreSubagent: pathC.enableExploreSubagent,
+              // V14-1: refuse zero-edit premature finish once; baseline off.
+              zeroDiffFinishGate: pathC.zeroDiffFinishGate,
               ...(options.tools && options.tools.length > 0
                 ? { tools: [...options.tools] }
                 : {}),

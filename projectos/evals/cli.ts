@@ -102,6 +102,10 @@ function parseArgs(argv: string[]): {
   abCandidatePath: string | null;
   abOutMd: string | null;
   abOutJson: string | null;
+  /** Path C V14-1: force-enable explore_codebase on deepseek (default on). */
+  explore: boolean | null;
+  /** Path C V14-1: force-disable zero-diff finish gate on deepseek. */
+  noZeroDiffGate: boolean;
 } {
   let outDir = resolve("eval-output");
   const taskIds: string[] = [];
@@ -124,6 +128,8 @@ function parseArgs(argv: string[]): {
   let abCandidatePath: string | null = null;
   let abOutMd: string | null = null;
   let abOutJson: string | null = null;
+  let explore: boolean | null = null;
+  let noZeroDiffGate = false;
 
   const readFloat = (flag: string, raw: string | undefined): number => {
     if (raw === undefined) throw new Error(`${flag} requires a number`);
@@ -267,6 +273,12 @@ function parseArgs(argv: string[]): {
       } else {
         reportJson = true;
       }
+    } else if (arg === "--explore") {
+      explore = true;
+    } else if (arg === "--no-explore") {
+      explore = false;
+    } else if (arg === "--no-zero-diff-gate") {
+      noZeroDiffGate = true;
     } else if (arg === "--help" || arg === "-h") {
       printHelp();
       process.exit(0);
@@ -312,6 +324,8 @@ function parseArgs(argv: string[]): {
     abCandidatePath,
     abOutMd,
     abOutJson,
+    explore,
+    noZeroDiffGate,
   };
 }
 
@@ -359,6 +373,13 @@ Options:
                          only on DiffVerifier failure does Attempt 2+ spawn
                          in a fresh clean-slate worktree with a priorFailureBrief.
                          Ignored for --runner deepseek-baseline (always 1).
+  --explore              V14-1: force-enable explore_codebase on --runner
+                         deepseek (already default-on for Path C).
+  --no-explore           V14-1: disable explore_codebase on --runner deepseek.
+                         Ignored for deepseek-baseline (always off).
+  --no-zero-diff-gate    V14-1: disable the zero-diff finish gate on --runner
+                         deepseek (default-on for Path C). Ignored for
+                         deepseek-baseline (always off).
   --ab-compare           V13-2 honest A/B scorecard. Without JSON paths, runs
                          deepseek-baseline then deepseek on --suite and diffs.
   --ab-baseline PATH     Baseline eval-report.json for offline A/B compare.
@@ -458,6 +479,17 @@ function printScorecard(report: EvalReport): void {
       console.log(
         `Verifier: checks=${vm.checksRun} failures=${vm.failuresCaught}` +
           ` repairsOk=${vm.repairsSucceeded} tscSkipped=${vm.tscSkippedCount}`,
+      );
+    }
+    if (
+      t.exploreCalls !== undefined ||
+      t.subagentTokens !== undefined ||
+      t.zeroDiffNudgesTriggered !== undefined
+    ) {
+      console.log(
+        `Path C V14-1: exploreCalls=${t.exploreCalls ?? 0}` +
+          ` subagentTokens=${t.subagentTokens ?? 0}` +
+          ` zeroDiffNudges=${t.zeroDiffNudgesTriggered ?? 0}`,
       );
     }
   }
@@ -614,6 +646,13 @@ async function main(): Promise<void> {
         ...(args.maxRunTokens ? { maxRunTokens: args.maxRunTokens } : {}),
         ...(alias !== "deepseek-baseline" && args.bestOfN > 1
           ? { bestOfN: args.bestOfN }
+          : {}),
+        // V14-1 Path C toggles — never applied to deepseek-baseline.
+        ...(alias !== "deepseek-baseline" && args.explore !== null
+          ? { enableExploreSubagent: args.explore }
+          : {}),
+        ...(alias !== "deepseek-baseline" && args.noZeroDiffGate
+          ? { zeroDiffFinishGate: false }
           : {}),
       };
       const runner = createEvalRunnerByAlias(alias, {
