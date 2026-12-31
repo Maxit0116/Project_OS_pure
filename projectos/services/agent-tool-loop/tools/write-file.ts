@@ -3,13 +3,14 @@
  * boundary enforcement. Prefer `edit_file` for targeted patches on existing
  * source; use this for new files or intentional full rewrites.
  *
- * After successful `.ts`/`.tsx` writes, appends a compact `[TS Diagnostics]`
- * block when the lazy Language Service reports errors (omitted when clean).
+ * V19: After successful `.ts`/`.tsx` writes, **prepends** a compact
+ * `[TS Diagnostics]` block at line 1 when the lazy Language Service reports
+ * errors (omitted when clean).
  */
 
 import {
-  appendTsDiagnosticsBlock,
   collectInlineTsDiagnostics,
+  prependTsDiagnosticsBlock,
 } from "../../harness/ts-language-service.js";
 import { applyWorkspacePatch } from "../patch-editor.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
@@ -21,7 +22,7 @@ export const writeFileTool: AgentToolDefinition = {
   description:
     "Atomically create or overwrite a workspace file (full contents). " +
     "Prefer edit_file for targeted patches on existing source. " +
-    "TS writes may append [TS Diagnostics].",
+    "TS errors surface as [TS Diagnostics] at line 1.",
   readOnly: false,
   parameters: {
     type: "object",
@@ -87,17 +88,18 @@ export const writeFileTool: AgentToolDefinition = {
       };
     }
 
+    const bytesWritten = Buffer.byteLength(args.contents, "utf8");
+    const changed = Boolean(result.fileDiff);
     const summary = {
       ok: true,
       path: relativePath,
-      bytesWritten: Buffer.byteLength(args.contents, "utf8"),
-      changed: Boolean(result.fileDiff),
+      bytesWritten,
+      changed,
       ...(result.fileDiff
         ? {
             beforeSha256: result.fileDiff.beforeSha256,
             afterSha256: result.fileDiff.afterSha256,
             backupId: result.fileDiff.backupId,
-            unifiedDiff: result.fileDiff.diff,
           }
         : { message: "No content change" }),
     };
@@ -106,10 +108,11 @@ export const writeFileTool: AgentToolDefinition = {
       workspaceRoot: ctx.workspaceRoot,
       filePath: relativePath,
     });
-    const content = appendTsDiagnosticsBlock(
-      JSON.stringify(summary, null, 2),
-      diagEntries,
-    );
+    const lean =
+      `write_file ${changed ? "ok" : "no-op"}: ${relativePath} ` +
+      `(${bytesWritten} bytes)`;
+    // V19: diagnostics at line 1 (before confirmation).
+    const content = prependTsDiagnosticsBlock(lean, diagEntries);
 
     return {
       ok: true,

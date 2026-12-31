@@ -85,12 +85,15 @@ afterEach(() => {
   }
 });
 
-describe("V18 golden tool surface", () => {
-  it("keeps ≤7 default tools including code_intel with stable names", () => {
+describe("V18/V19 golden tool surface", () => {
+  it("keeps 6 default golden tools; code_intel is opt-in", () => {
     const names = createGoldenTools().map((t) => t.name);
     expect(names).toEqual([...GOLDEN_TOOL_NAMES]);
-    expect(names.length).toBeLessThanOrEqual(7);
-    expect(names).toContain("code_intel");
+    expect(names).toHaveLength(6);
+    expect(names).not.toContain("code_intel");
+    expect(
+      createGoldenTools({ enableCodeIntel: true }).map((t) => t.name),
+    ).toContain("code_intel");
   });
 });
 
@@ -128,7 +131,7 @@ describe("V18 resolveEditFileHunks — atomic edits[]", () => {
 });
 
 describe("V18 edit_file / write_file inline TS diagnostics", () => {
-  it("applies atomic multi-hunk edits[] and appends [TS Diagnostics] on errors", async () => {
+  it("applies atomic multi-hunk edits[] and prepends [TS Diagnostics] at line 1", async () => {
     const root = tempWorkspace();
     writeFileSync(
       join(root, "src/math.ts"),
@@ -161,7 +164,7 @@ describe("V18 edit_file / write_file inline TS diagnostics", () => {
     expect(readFileSync(join(root, "src/math.ts"), "utf8")).toContain(
       "return a + b;",
     );
-    expect(result.content).toContain(TS_DIAGNOSTICS_BLOCK_HEADER);
+    expect(result.content.startsWith(TS_DIAGNOSTICS_BLOCK_HEADER)).toBe(true);
     expect(result.content).toMatch(/TS2322/u);
     expect(result.data?.tsDiagnostics).toBeTruthy();
   });
@@ -232,7 +235,7 @@ describe("V18 edit_file / write_file inline TS diagnostics", () => {
     expect(result.content).not.toContain(TS_DIAGNOSTICS_BLOCK_HEADER);
   });
 
-  it("write_file appends [TS Diagnostics] for broken .ts contents", async () => {
+  it("write_file prepends [TS Diagnostics] at line 1 for broken .ts contents", async () => {
     const root = tempWorkspace();
     const result = await writeFileTool.execute(
       {
@@ -242,7 +245,7 @@ describe("V18 edit_file / write_file inline TS diagnostics", () => {
       ctxFor(root),
     );
     expect(result.ok).toBe(true);
-    expect(result.content).toContain(TS_DIAGNOSTICS_BLOCK_HEADER);
+    expect(result.content.startsWith(TS_DIAGNOSTICS_BLOCK_HEADER)).toBe(true);
     expect(result.content).toMatch(/TS2322/u);
   });
 });

@@ -235,6 +235,20 @@ export function appendTsDiagnosticsBlock(
   return `${content.trimEnd()}\n\n${block}`;
 }
 
+/**
+ * V19: Prepend `[TS Diagnostics]` at line 1 of tool content so it is never
+ * buried past a truncated unified-diff window.
+ */
+export function prependTsDiagnosticsBlock(
+  content: string,
+  entries: readonly TsDiagEntry[],
+): string {
+  const block = formatTsDiagnosticsBlock(entries);
+  if (!block) return content;
+  const body = content.replace(/^\uFEFF?/, "").replace(/^\n+/, "");
+  return `${block}\n\n${body}`;
+}
+
 const serviceCache = new Map<string, TsLanguageService>();
 
 /** Lazily get (or create) the LanguageService for a workspace root. */

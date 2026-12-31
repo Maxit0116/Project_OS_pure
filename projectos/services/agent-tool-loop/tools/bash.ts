@@ -12,10 +12,17 @@ import { ProjectOSError } from "../../../errors.js";
 import { runHarnessShell } from "../../harness/run-shell.js";
 import {
   analyzeCommandTimeout,
+  withBashPipefail,
   withForegroundServerTimeout,
 } from "../../harness/hang-diagnostics.js";
+import {
+  collectInlineTsDiagnostics,
+  formatTsDiagnosticsBlock,
+  isTsEditPath,
+} from "../../harness/ts-language-service.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { resolveHostProjectOsBinDir } from "../sandbox/os-sandbox-wrapper.js";
+import { listChangedFilesFromGit } from "./select-impacted-tests.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
 
 const DEFAULT_SHELL = process.platform === "win32" ? "cmd.exe" : "/bin/bash";
@@ -84,6 +91,37 @@ function shellArgv(command: string): { command: string; args: string[] } {
   return { command: resolveShellBinary(), args: ["-lc", command] };
 }
 
+/**
+ * V19: when bash mutates `.ts`/`.tsx` (heredoc / sed / cp), optionally attach a
+ * compact top-of-output `[TS Diagnostics]` summary for newly dirty TS files.
+ */
+function prependBashTsDiagnostics(
+  workspaceRoot: string,
+  content: string,
+): string {
+  let changed: string[] = [];
+  try {
+    changed = listChangedFilesFromGit(workspaceRoot);
+  } catch {
+    return content;
+  }
+  const tsFiles = changed.filter((path) => isTsEditPath(path)).slice(0, 4);
+  if (tsFiles.length === 0) return content;
+  const entries = [];
+  for (const filePath of tsFiles) {
+    try {
+      entries.push(
+        ...collectInlineTsDiagnostics({ workspaceRoot, filePath }),
+      );
+    } catch {
+      // ignore per-file failures
+    }
+  }
+  const block = formatTsDiagnosticsBlock(entries);
+  if (!block) return content;
+  return `${block}\n\n${content}`;
+}
+
 export const bashTool: AgentToolDefinition = {
   name: "bash",
   description:
@@ -125,7 +163,13 @@ export const bashTool: AgentToolDefinition = {
     // V15-1: cap foreground long-lived servers before they burn the 60s bash
     // wall-clock (runtime-fullstack-pagination-cursor hang). Idempotent when
     // os-sandbox-runner also applies the same guard on the -lc script.
-    const command = withForegroundServerTimeout(rawCommand);
+    // V19: `set -o pipefail` so `node --test … | tail` propagates real exits
+    // (bash/zsh only; skipped on win32 / plain sh).
+    const withServer = withForegroundServerTimeout(rawCommand);
+    const command =
+      process.platform === "win32"
+        ? withServer
+        : withBashPipefail(withServer);
     const timeoutMs =
       typeof args.timeoutMs === "number" && args.timeoutMs >= 100
         ? Math.min(args.timeoutMs, 300_000)
@@ -244,7 +288,10 @@ export const bashTool: AgentToolDefinition = {
         return {
           ok,
           isError: !ok,
-          content: JSON.stringify(payload, null, 2),
+          content: prependBashTsDiagnostics(
+            ctx.workspaceRoot,
+            JSON.stringify(payload, null, 2),
+          ),
           data: payload,
           verification: {
             ok,
@@ -323,7 +370,10 @@ export const bashTool: AgentToolDefinition = {
       return {
         ok,
         isError: !ok,
-        content: JSON.stringify(payload, null, 2),
+        content: prependBashTsDiagnostics(
+          ctx.workspaceRoot,
+          JSON.stringify(payload, null, 2),
+        ),
         data: payload,
         verification: {
           ok,

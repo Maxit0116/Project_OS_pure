@@ -3,6 +3,7 @@ import {
   DEFAULT_AGENT_TOOL_PROFILE,
   resolveAgentToolProfile,
   type AgentToolProfile,
+  type CreateGoldenToolsOptions,
 } from "./tool-profile.js";
 import {
   lspDefinitionTool,
@@ -42,17 +43,25 @@ export function createBuiltinTools(): AgentToolDefinition[] {
   return createToolsForProfile("full");
 }
 
-/** The ≤7 orthogonal golden primitives (+ no advanced packs). */
-export function createGoldenTools(): AgentToolDefinition[] {
-  return [
+/**
+ * The 6 orthogonal golden primitives (+ optional `code_intel` when enabled).
+ * V19: `code_intel` is opt-in via `enableCodeIntel: true` (default false).
+ */
+export function createGoldenTools(
+  options: CreateGoldenToolsOptions = {},
+): AgentToolDefinition[] {
+  const tools: AgentToolDefinition[] = [
     readFileTool,
     editFileTool,
     writeFileTool,
     globTool,
     grepTool,
     bashTool,
-    codeIntelTool,
   ];
+  if (options.enableCodeIntel === true) {
+    tools.push(codeIntelTool);
+  }
+  return tools;
 }
 
 /** Full advanced / legacy surface used by `toolProfile: "full"`. */
@@ -80,16 +89,20 @@ export function createFullBuiltinTools(): AgentToolDefinition[] {
 
 export function createToolsForProfile(
   profile: AgentToolProfile = DEFAULT_AGENT_TOOL_PROFILE,
+  options: CreateGoldenToolsOptions = {},
 ): AgentToolDefinition[] {
   const resolved = resolveAgentToolProfile(profile);
-  return resolved === "golden" ? createGoldenTools() : createFullBuiltinTools();
+  return resolved === "golden"
+    ? createGoldenTools(options)
+    : createFullBuiltinTools();
 }
 
 export async function createBuiltinToolsWithMcp(
   bridge?: McpToolBridge,
   profile: AgentToolProfile = "full",
+  options: CreateGoldenToolsOptions = {},
 ): Promise<AgentToolDefinition[]> {
-  const builtins = createToolsForProfile(profile);
+  const builtins = createToolsForProfile(profile, options);
   if (!bridge) return builtins;
   // MCP expansions only attach to the full profile so golden stays lean.
   if (resolveAgentToolProfile(profile) !== "full") return builtins;

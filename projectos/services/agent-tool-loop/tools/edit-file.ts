@@ -4,13 +4,15 @@
  * multi-hunk `edits[]` (V18). Absorbs the legacy `edit_file_patch` /
  * `edit_patch` / `hunks[]` surfaces for the default golden profile.
  *
- * After successful `.ts`/`.tsx` edits, appends a compact `[TS Diagnostics]`
- * block when the lazy Language Service reports errors (omitted when clean).
+ * V19: After successful `.ts`/`.tsx` edits, **prepends** a compact
+ * `[TS Diagnostics]` block at line 1 when the lazy Language Service reports
+ * errors (omitted when clean). Output stays lean — short summary + truncated
+ * hunk context, never a full-file echo.
  */
 
 import {
-  appendTsDiagnosticsBlock,
   collectInlineTsDiagnostics,
+  prependTsDiagnosticsBlock,
 } from "../../harness/ts-language-service.js";
 import {
   applyWorkspacePatch,
@@ -23,6 +25,40 @@ import {
   resolveEditFilePatchHunks,
   type SearchReplaceHunk,
 } from "./patch-edit.js";
+
+/** Cap unified-diff chars shown to the model (keeps Path C tokens lean). */
+const MAX_DIFF_PREVIEW_CHARS = 2_000;
+const MAX_DIFF_PREVIEW_LINES = 40;
+
+function compactDiffPreview(diff: string | undefined): string | undefined {
+  if (!diff) return undefined;
+  const lines = diff.split(/\r?\n/u);
+  const clippedLines =
+    lines.length > MAX_DIFF_PREVIEW_LINES
+      ? [...lines.slice(0, MAX_DIFF_PREVIEW_LINES), "…[diff truncated]"]
+      : lines;
+  let text = clippedLines.join("\n");
+  if (text.length > MAX_DIFF_PREVIEW_CHARS) {
+    text = `${text.slice(0, MAX_DIFF_PREVIEW_CHARS)}\n…[diff truncated]`;
+  }
+  return text;
+}
+
+function formatEditSummary(input: {
+  path: string;
+  hunksApplied: number;
+  changed: boolean;
+  matchMode: string;
+  diffPreview?: string;
+}): string {
+  const status = input.changed ? "ok" : "no-op";
+  const head =
+    `edit_file ${status}: ${input.path} ` +
+    `(${input.hunksApplied} hunk${input.hunksApplied === 1 ? "" : "s"}, ` +
+    `match=${input.matchMode})`;
+  if (!input.diffPreview) return head;
+  return `${head}\n${input.diffPreview}`;
+}
 
 function toPatchHunk(hunk: SearchReplaceHunk): PatchHunk {
   return {
@@ -182,9 +218,9 @@ export const editFileTool: AgentToolDefinition = {
   name: "edit_file",
   description:
     "Precision Search/Replace edit (exact→trimmed→indent unique match; " +
-    "atomic multi-hunk edits[]; returns unified diff + nearby-line hints on mismatch). " +
+    "atomic multi-hunk edits[]; returns compact diff + nearby-line hints on mismatch). " +
     "Prefer over full rewrites. Trust the returned diff — do not re-read the " +
-    "whole file after a successful patch. TS edits may append [TS Diagnostics].",
+    "whole file after a successful patch. TS errors surface as [TS Diagnostics] at line 1.",
   readOnly: false,
   parameters: {
     type: "object",
@@ -284,13 +320,15 @@ export const editFileTool: AgentToolDefinition = {
     }
 
     const matchMode = result.matchMode ?? "exact";
-    const diffPreview =
+    const rawDiff =
       result.diffPreview ?? result.fileDiff?.diff ?? undefined;
+    const diffPreview = compactDiffPreview(rawDiff);
+    const changed = Boolean(result.fileDiff);
     const summary = {
       ok: true as const,
       path: relativePath,
       hunksApplied: patchHunks.length,
-      changed: Boolean(result.fileDiff),
+      changed,
       matchMode,
       ...(result.matchTiers ? { matchTiers: result.matchTiers } : {}),
       ...(diffPreview ? { diffPreview } : {}),
@@ -299,7 +337,6 @@ export const editFileTool: AgentToolDefinition = {
             beforeSha256: result.fileDiff.beforeSha256,
             afterSha256: result.fileDiff.afterSha256,
             backupId: result.fileDiff.backupId,
-            unifiedDiff: result.fileDiff.diff,
           }
         : { message: "No content change" }),
     };
@@ -308,8 +345,15 @@ export const editFileTool: AgentToolDefinition = {
       workspaceRoot: ctx.workspaceRoot,
       filePath: relativePath,
     });
-    const content = appendTsDiagnosticsBlock(
-      JSON.stringify(summary, null, 2),
+    // V19: diagnostics at line 1 (before any diff) so truncation cannot bury them.
+    const content = prependTsDiagnosticsBlock(
+      formatEditSummary({
+        path: relativePath,
+        hunksApplied: patchHunks.length,
+        changed,
+        matchMode,
+        ...(diffPreview ? { diffPreview } : {}),
+      }),
       diagEntries,
     );
 

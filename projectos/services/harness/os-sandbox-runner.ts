@@ -15,6 +15,7 @@ import type { ExecCommand } from "../../contracts/exec-command.js";
 import {
   analyzeCommandTimeout,
   DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
+  withBashPipefail,
   withForegroundServerTimeout,
   withNodeTestTimeout,
 } from "./hang-diagnostics.js";
@@ -38,6 +39,12 @@ function isShellBinary(token: string): boolean {
     base === "cmd.exe" ||
     base === "cmd"
   );
+}
+
+/** True for shells that support `set -o pipefail` (bash/zsh/ksh; not plain sh/dash). */
+function supportsPipefail(token: string): boolean {
+  const base = token.split(/[/\\]/u).pop()?.toLowerCase() ?? "";
+  return base === "bash" || base === "zsh" || base === "ksh";
 }
 
 function scriptArgIndex(args: readonly string[]): number {
@@ -137,23 +144,47 @@ export function prepareCommandWithForegroundServerTimeout(
 }
 
 /**
- * Apply all hang guards (node --test timeout + foreground server cap).
+ * V19: Inject `set -o pipefail` into bash/zsh/ksh `-lc` / `-c` script strings
+ * so pipelines propagate real non-zero exit codes. Leaves `sh`/`dash` and
+ * non-shell argv alone.
+ */
+export function prepareCommandWithPipefail(command: ExecCommand): ExecCommand {
+  const bin = command.command;
+  if (!supportsPipefail(bin)) return command;
+  const args = [...command.args];
+  const idx = scriptArgIndex(args);
+  if (idx < 0) return command;
+  const script = args[idx]!;
+  const next = withBashPipefail(script);
+  if (next === script) return command;
+  const newArgs = [...args];
+  newArgs[idx] = next;
+  return { ...command, args: newArgs };
+}
+
+/**
+ * Apply all hang guards (node --test timeout + foreground server cap +
+ * V19 bash pipefail).
  */
 export function prepareCommandWithHangGuards(
   command: ExecCommand,
   options?: {
     nodeTestTimeoutMs?: number;
     foregroundServerTimeoutSec?: number;
+    /** When false, skip pipefail injection. Default true. */
+    pipefail?: boolean;
   },
 ): ExecCommand {
   const withNode = prepareCommandWithNodeTestTimeout(
     command,
     options?.nodeTestTimeoutMs ?? DEFAULT_NODE_TEST_TIMEOUT_MS,
   );
-  return prepareCommandWithForegroundServerTimeout(
+  const withServer = prepareCommandWithForegroundServerTimeout(
     withNode,
     options?.foregroundServerTimeoutSec ?? DEFAULT_FOREGROUND_SERVER_TIMEOUT_SEC,
   );
+  if (options?.pipefail === false) return withServer;
+  return prepareCommandWithPipefail(withServer);
 }
 
 export interface RunOsSandboxedCommandInput extends RunSandboxedCommandInput {
