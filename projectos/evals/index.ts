@@ -161,6 +161,11 @@ export {
   runRuntimeAdapterEvalTask,
   runtimeAdapterInstallHint,
   createDeepSeekEvalRunner,
+  createDeepSeekBaselineEvalRunner,
+  createDeepSeekBaselineTools,
+  describeDeepSeekBaselineConfig,
+  resolveDeepSeekPathCOptions,
+  DEEPSEEK_BASELINE_PROFILE,
   createOpenAiCompatibleToolLoopModel,
   createOracleToolLoopModel,
   extractPromptCacheHitTokens,
@@ -184,6 +189,7 @@ export type {
   CliRuntimeEvalRunnerOptions,
   CliRuntimeProfile,
   DeepSeekEvalRunnerOptions,
+  DeepSeekBaselineEvalRunnerOptions,
   EvalRunnerAlias,
   EvalTaskResult,
   OpenAiCompatibleModelOptions,
@@ -192,6 +198,21 @@ export type {
   ToolLoopEvalModelMode,
   CreateEvalRunnerByAliasOptions,
 } from "./runners/index.js";
+
+export {
+  compareAbReports,
+  computeMcNemarSummary,
+  classifyAbTaskOutcome,
+  renderAbCompareMarkdown,
+  abOutcomeDisplayLabel,
+} from "./ab-compare.js";
+export type {
+  AbCompareReport,
+  AbHeadlineMetricPair,
+  AbMcNemarSummary,
+  AbTaskOutcome,
+  AbTaskRow,
+} from "./ab-compare.js";
 
 export type {
   EvalRunTelemetry,

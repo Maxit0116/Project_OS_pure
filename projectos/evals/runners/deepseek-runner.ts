@@ -22,6 +22,7 @@ import {
   resolveHostProjectOsBinDir,
   resolveVerificationTsc,
   type AgentLoopMessage,
+  type AgentToolDefinition,
   type AgentToolLoopEvent,
   type AgentToolLoopModel,
   type AgentToolLoopResult,
@@ -110,6 +111,26 @@ export interface DeepSeekEvalRunnerOptions {
   bestOfN?: 1 | 2 | 3;
   /** Default `"conditional"` (escalate only on verifier failure). */
   bestOfNMode?: BestOfNMode;
+  /**
+   * V13-2 raw DeepSeek harness profile: disables Path C upgrades while
+   * keeping the same `deepseek-chat` model + golden 6 tools + grader.
+   * Prefer {@link createDeepSeekBaselineEvalRunner}.
+   */
+  rawBaseline?: boolean;
+  /**
+   * Tool overrides merged onto builtins (same name replaces). Used by the
+   * raw baseline to enforce exact-match `edit_file` and hang-diagnostic-free
+   * `bash`.
+   */
+  tools?: readonly AgentToolDefinition[];
+  /** Override post-edit DiffVerifier (default: enabled for upgraded deepseek). */
+  postEditVerifier?: boolean;
+  /** Override KV-cache micro-compactor (default: engine default-on). */
+  contextCompactor?: boolean;
+  /** Override explore-to-edit / pre-finish coding discipline. */
+  codingDiscipline?: boolean;
+  /** Override Explore / subagent delegation (default off). */
+  delegation?: boolean;
 }
 
 function fixtureIdOf(ctx: EvalTaskContext): string {
@@ -267,14 +288,59 @@ function isWallClockStop(stopReason: string): boolean {
  * {@link BestOfNWorktreeRunner} so failed DiffVerifier attempts escalate into
  * a fresh clean-slate worktree with only a structured priorFailureBrief.
  */
+/**
+ * Resolve Path C upgrade toggles for a DeepSeek eval run.
+ * When `rawBaseline` is true, every Path C upgrade is forced off.
+ */
+export function resolveDeepSeekPathCOptions(
+  options: DeepSeekEvalRunnerOptions = {},
+): {
+  rawBaseline: boolean;
+  bestOfN: 1 | 2 | 3;
+  postEditVerifier: boolean;
+  contextCompactor: boolean;
+  codingDiscipline: boolean;
+  delegation: boolean;
+  exactMatchEditFile: boolean;
+  bashHangDiagnostics: boolean;
+  bashAutoTestTimeout: boolean;
+} {
+  const rawBaseline = options.rawBaseline === true;
+  if (rawBaseline) {
+    return {
+      rawBaseline: true,
+      bestOfN: 1,
+      postEditVerifier: false,
+      contextCompactor: false,
+      codingDiscipline: false,
+      delegation: false,
+      exactMatchEditFile: true,
+      bashHangDiagnostics: false,
+      bashAutoTestTimeout: false,
+    };
+  }
+  return {
+    rawBaseline: false,
+    bestOfN: Math.min(3, Math.max(1, options.bestOfN ?? 1)) as 1 | 2 | 3,
+    postEditVerifier: options.postEditVerifier !== false,
+    contextCompactor: options.contextCompactor !== false,
+    codingDiscipline: options.codingDiscipline !== false,
+    delegation: options.delegation === true,
+    exactMatchEditFile: false,
+    bashHangDiagnostics: true,
+    bashAutoTestTimeout: true,
+  };
+}
+
 export function createDeepSeekEvalRunner(
   options: DeepSeekEvalRunnerOptions = {},
 ): EvalAgentRunner {
-  const id = options.id ?? "deepseek";
+  const pathC = resolveDeepSeekPathCOptions(options);
+  const id = options.id ?? (pathC.rawBaseline ? "deepseek-baseline" : "deepseek");
   const resolved = resolveModel(options);
   const maxRunTokens =
     options.maxRunTokens ?? DEFAULT_DEEPSEEK_MAX_RUN_TOKENS;
-  const bestOfN = Math.min(3, Math.max(1, options.bestOfN ?? 1)) as 1 | 2 | 3;
+  const bestOfN = pathC.bestOfN;
   const bestOfNMode: BestOfNMode = options.bestOfNMode ?? "conditional";
 
   return {
@@ -289,7 +355,9 @@ export function createDeepSeekEvalRunner(
           toolCalls: [],
           filesWritten: [],
           error: resolved.missingKey,
-          notes: "deepseek runner skipped (missing API key)",
+          notes: pathC.rawBaseline
+            ? "deepseek-baseline runner skipped (missing API key)"
+            : "deepseek runner skipped (missing API key)",
         };
       }
 
@@ -351,7 +419,7 @@ export function createDeepSeekEvalRunner(
             const result = await runAgentToolLoop({
               workspaceRoot: input.workspaceDir,
               projectId: `eval_${ctx.task.id}`,
-              runId: `eval_${ctx.task.id}_deepseek_a${input.attempt}_${i + 1}`,
+              runId: `eval_${ctx.task.id}_${pathC.rawBaseline ? "baseline" : "deepseek"}_a${input.attempt}_${i + 1}`,
               nodeId: `eval_node_${ctx.task.id}`,
               userPrompt: prompt,
               model: resolved.model,
@@ -366,17 +434,26 @@ export function createDeepSeekEvalRunner(
               ],
               sandboxApprovalResolved: true,
               policyAskResolved: true,
-              // V8-2: independent post-edit DiffVerifier (tsc + tests, 1–2 repairs).
-              // V9-1 glue: pass both extraReadOnlyBinDirs AND resolved tscBinPath
-              // so DiffVerifier runs offline tsc --noEmit inside linux-bwrap.
-              postEditVerifier: {
-                enabled: true,
-                maxRepairRounds: 2,
-                typecheck: true,
-                runTests: true,
-                extraReadOnlyBinDirs: hostBins,
-                ...(tscBinPath ? { tscBinPath } : {}),
-              },
+              // V13-2 raw baseline: DiffVerifier off. Upgraded deepseek: on.
+              postEditVerifier: pathC.postEditVerifier
+                ? {
+                    enabled: true,
+                    maxRepairRounds: 2,
+                    typecheck: true,
+                    runTests: true,
+                    extraReadOnlyBinDirs: hostBins,
+                    ...(tscBinPath ? { tscBinPath } : {}),
+                  }
+                : false,
+              // V11-1 default-on micro-compactor; raw baseline forces off.
+              contextCompactor: pathC.contextCompactor,
+              // V6-3 explore-to-edit nudges; raw baseline forces off.
+              codingDiscipline: pathC.codingDiscipline,
+              // Explore / subagent delegation stays off unless explicitly enabled.
+              delegation: pathC.delegation,
+              ...(options.tools && options.tools.length > 0
+                ? { tools: [...options.tools] }
+                : {}),
               budget: {
                 maxTurns:
                   options.maxTurns ?? ctx.task.grading.maxTurns ?? 12,
@@ -507,7 +584,9 @@ export function createDeepSeekEvalRunner(
             winnerPassed: !once.error && !timedOut,
             rescued: false,
           },
-          notes: `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
+          notes: pathC.rawBaseline
+            ? `live DeepSeek raw baseline AgentToolLoop (${modelLabel}; Path C upgrades off)`
+            : `live DeepSeek / OpenAI-compatible AgentToolLoop (${modelLabel})`,
         };
       }
 

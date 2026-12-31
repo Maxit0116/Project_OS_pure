@@ -12,6 +12,10 @@ import { createMockReferenceRunner } from "../runner.js";
 import type { EvalAgentRunner } from "../types.js";
 import { createAgentToolLoopEvalRunner } from "./agent-tool-loop-runner.js";
 import {
+  createDeepSeekBaselineEvalRunner,
+  type DeepSeekBaselineEvalRunnerOptions,
+} from "./deepseek-baseline-runner.js";
+import {
   createDeepSeekEvalRunner,
   type DeepSeekEvalRunnerOptions,
 } from "./deepseek-runner.js";
@@ -35,7 +39,8 @@ export type EvalRunnerAlias =
   | "acp"
   | "path-c-acp"
   | "deepseek"
-  | "openai-compatible";
+  | "openai-compatible"
+  | "deepseek-baseline";
 
 export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "mock",
@@ -50,6 +55,7 @@ export const EVAL_RUNNER_ALIASES: readonly EvalRunnerAlias[] = [
   "path-c-acp",
   "deepseek",
   "openai-compatible",
+  "deepseek-baseline",
 ] as const;
 
 export const EXTERNAL_RUNTIME_EVAL_PROFILES: readonly RuntimeAdapterEvalProfile[] =
@@ -85,6 +91,8 @@ export function canonicalRunnerId(alias: EvalRunnerAlias): string {
     case "deepseek":
     case "openai-compatible":
       return "deepseek";
+    case "deepseek-baseline":
+      return "deepseek-baseline";
   }
 }
 
@@ -109,6 +117,7 @@ export function externalRuntimeProfileForAlias(
 
 export interface CreateEvalRunnerByAliasOptions {
   deepseek?: DeepSeekEvalRunnerOptions;
+  deepseekBaseline?: DeepSeekBaselineEvalRunnerOptions;
 }
 
 export function createEvalRunnerByAlias(
@@ -139,6 +148,11 @@ export function createEvalRunnerByAlias(
       return createDeepSeekEvalRunner({
         id: "deepseek",
         ...(options.deepseek ?? {}),
+      });
+    case "deepseek-baseline":
+      return createDeepSeekBaselineEvalRunner({
+        id: "deepseek-baseline",
+        ...(options.deepseekBaseline ?? options.deepseek ?? {}),
       });
     default: {
       const _exhaustive: never = canonicalRunnerId(alias) as never;
