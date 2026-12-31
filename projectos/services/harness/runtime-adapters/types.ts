@@ -141,6 +141,32 @@ export interface ApprovalRequest {
 }
 
 /**
+ * Structured permission-approval result for headless / CI hooks.
+ * Prefer this over stringly {@link ApprovalDecision} for new callers.
+ */
+export interface PermissionDecision {
+  approved: boolean;
+  /** Optional deny / allow rationale surfaced in logs / events. */
+  reason?: string;
+  /**
+   * When `approved` is true, remember the decision for the rest of the run
+   * (maps to legacy `"allow-session"`).
+   */
+  rememberForSession?: boolean;
+}
+
+/** Default wall-clock budget for a permission hook before safe-deny. */
+export const DEFAULT_PERMISSION_TIMEOUT_MS = 15_000;
+
+export type PermissionRequestHandler = (
+  request: ApprovalRequest,
+) => PermissionDecision | Promise<PermissionDecision>;
+
+export type ApprovalRequestHandler = (
+  request: ApprovalRequest,
+) => ApprovalDecision | Promise<ApprovalDecision>;
+
+/**
  * Worktree / cwd binding for an isolated coding run. `cwd` is required and
  * becomes the child process working directory. Optional metadata describes a
  * git worktree created by Path A delegation / sandbox.
@@ -169,23 +195,46 @@ export interface RuntimeRunInput {
   signal?: AbortSignal;
   /** Wall-clock limit; defaults are adapter-specific. */
   timeoutMs?: number;
-  /** Extra environment variables merged over a scrubbed process env. */
+  /**
+   * Extra environment variables merged over a scrubbed process env
+   * (`buildSanitizedCliEnv`). Never pass the full parent env.
+   */
   env?: NodeJS.ProcessEnv;
   onEvent?: (event: RuntimeStreamEvent) => void;
   /**
    * Optional richer worktree metadata. When omitted, adapters synthesize
-   * `{ cwd }` from `cwd`.
+   * `{ cwd }` from `cwd`. Prefer `worktree.cwd` / `worktree.worktreePath`
+   * for isolated Path A / DAG runs.
    */
   worktree?: WorktreeBinding;
+  /**
+   * Optional top-level worktree path alias. When `worktree` is omitted,
+   * adapters bind `{ cwd: worktreePath ?? cwd, worktreePath }`.
+   */
+  worktreePath?: string;
   /** Resume an existing native session when the engine supports it. */
   sessionId?: string;
   /**
-   * Structured permission/approval hook. Adapters that surface mid-run
-   * permission requests await this callback before continuing.
+   * Alias of {@link sessionId} for follow-up turns (`--resume <id>` /
+   * Codex `exec resume` / ACP `session/load`).
    */
-  onApprovalRequest?: (
-    request: ApprovalRequest,
-  ) => ApprovalDecision | Promise<ApprovalDecision>;
+  resumeSessionId?: string;
+  /**
+   * Structured permission/approval hook (legacy string decisions).
+   * Prefer {@link onPermissionRequest} for new code.
+   */
+  onApprovalRequest?: ApprovalRequestHandler;
+  /**
+   * Structured permission-approval hook. When both hooks are set,
+   * `onPermissionRequest` wins. Timed out / missing decisions deny safely
+   * so headless CI never hangs on interactive stdin.
+   */
+  onPermissionRequest?: PermissionRequestHandler;
+  /**
+   * Wall-clock budget for a single permission hook invocation.
+   * Defaults to {@link DEFAULT_PERMISSION_TIMEOUT_MS}; timeout → deny.
+   */
+  permissionTimeoutMs?: number;
 }
 
 /** Path C run input (worktree-first; `cwd` derived when absent). */
@@ -196,10 +245,11 @@ export interface CodingRuntimeRunInput {
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   sessionId?: string;
+  resumeSessionId?: string;
   onEvent?: (event: CodingRuntimeStreamEvent) => void;
-  onApprovalRequest?: (
-    request: ApprovalRequest,
-  ) => ApprovalDecision | Promise<ApprovalDecision>;
+  onApprovalRequest?: ApprovalRequestHandler;
+  onPermissionRequest?: PermissionRequestHandler;
+  permissionTimeoutMs?: number;
 }
 
 export interface RuntimeHangDiagnostics {
@@ -267,18 +317,67 @@ export interface CodingRuntimeSession {
   ): Promise<RuntimeRunResult>;
 }
 
+/**
+ * Resolve the effective native session id for a run
+ * (`resumeSessionId` wins over `sessionId` when both are set).
+ */
+export function resolveResumeSessionId(input: {
+  sessionId?: string;
+  resumeSessionId?: string;
+}): string | undefined {
+  const resume = input.resumeSessionId?.trim();
+  if (resume) return resume;
+  const session = input.sessionId?.trim();
+  return session || undefined;
+}
+
+/**
+ * Resolve the worktree / cwd binding for a legacy {@link RuntimeRunInput}.
+ */
+export function resolveWorktreeBinding(input: RuntimeRunInput): WorktreeBinding {
+  if (input.worktree) {
+    const cwd = input.worktree.cwd?.trim() || input.cwd;
+    return {
+      ...input.worktree,
+      cwd,
+      ...(input.worktreePath && !input.worktree.worktreePath
+        ? { worktreePath: input.worktreePath }
+        : {}),
+    };
+  }
+  const worktreePath = input.worktreePath?.trim();
+  if (worktreePath) {
+    return {
+      cwd: worktreePath,
+      worktreePath,
+      isolated: true,
+    };
+  }
+  return { cwd: input.cwd };
+}
+
 /** Convert a legacy RuntimeRunInput into the Path C worktree-first shape. */
 export function toCodingRunInput(input: RuntimeRunInput): CodingRuntimeRunInput {
+  const sessionId = resolveResumeSessionId(input);
   return {
     prompt: input.prompt,
-    worktree: input.worktree ?? { cwd: input.cwd },
+    worktree: resolveWorktreeBinding(input),
     ...(input.signal ? { signal: input.signal } : {}),
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     ...(input.env ? { env: input.env } : {}),
-    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(input.resumeSessionId
+      ? { resumeSessionId: input.resumeSessionId }
+      : {}),
     ...(input.onEvent ? { onEvent: input.onEvent } : {}),
     ...(input.onApprovalRequest
       ? { onApprovalRequest: input.onApprovalRequest }
+      : {}),
+    ...(input.onPermissionRequest
+      ? { onPermissionRequest: input.onPermissionRequest }
+      : {}),
+    ...(input.permissionTimeoutMs !== undefined
+      ? { permissionTimeoutMs: input.permissionTimeoutMs }
       : {}),
   };
 }
@@ -287,17 +386,30 @@ export function toCodingRunInput(input: RuntimeRunInput): CodingRuntimeRunInput 
 export function toRuntimeRunInput(
   input: CodingRuntimeRunInput,
 ): RuntimeRunInput {
+  const sessionId = resolveResumeSessionId(input);
   return {
     cwd: input.worktree.cwd,
     prompt: input.prompt,
     worktree: input.worktree,
+    ...(input.worktree.worktreePath
+      ? { worktreePath: input.worktree.worktreePath }
+      : {}),
     ...(input.signal ? { signal: input.signal } : {}),
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     ...(input.env ? { env: input.env } : {}),
-    ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(input.resumeSessionId
+      ? { resumeSessionId: input.resumeSessionId }
+      : {}),
     ...(input.onEvent ? { onEvent: input.onEvent } : {}),
     ...(input.onApprovalRequest
       ? { onApprovalRequest: input.onApprovalRequest }
+      : {}),
+    ...(input.onPermissionRequest
+      ? { onPermissionRequest: input.onPermissionRequest }
+      : {}),
+    ...(input.permissionTimeoutMs !== undefined
+      ? { permissionTimeoutMs: input.permissionTimeoutMs }
       : {}),
   };
 }

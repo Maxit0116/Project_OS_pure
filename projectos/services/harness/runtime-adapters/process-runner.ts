@@ -16,6 +16,12 @@ export interface RunCliProcessInput {
   cwd: string;
   signal?: AbortSignal;
   timeoutMs: number;
+  /**
+   * Child process env. Callers SHOULD pass a scrubbed env from
+   * `buildSanitizedCliEnv` — never the raw parent `process.env` wholesale.
+   * When omitted, the runner still falls back to `process.env` for backward
+   * compatibility with unit mocks; production adapters always supply a scrubbed env.
+   */
   env?: NodeJS.ProcessEnv;
   spawnImpl?: SpawnImpl;
   onStdout?: (chunk: string) => void;
@@ -35,7 +41,7 @@ export interface RunCliProcessInput {
     closeStdin: () => void;
     pid: number | undefined;
   }) => void;
-  /** Grace period between SIGTERM and SIGKILL. */
+  /** Grace period between SIGTERM and SIGKILL (default 1000ms). */
   killGraceMs?: number;
 }
 
@@ -83,10 +89,20 @@ export function runCliProcess(
       detached: useProcessGroup,
     });
 
+    // Swallow async stdin errors (e.g. write-after-end) so ACP permission
+    // replies after closeStdin never become unhandled exceptions.
+    if (input.pipeStdin) {
+      child.stdin?.on("error", () => {
+        // Ignore.
+      });
+    }
+
     const writeStdin = (chunk: string): void => {
       if (!input.pipeStdin) return;
+      const stdin = child.stdin;
+      if (!stdin || stdin.destroyed || stdin.writableEnded) return;
       try {
-        child.stdin?.write(chunk);
+        stdin.write(chunk);
       } catch {
         // Ignore write-after-close; finish still settles on close/error.
       }

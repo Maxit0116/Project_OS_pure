@@ -3,16 +3,22 @@ export {
   BUILTIN_TOOL_LOOP_RUNTIME_ID,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
+  DEFAULT_PERMISSION_TIMEOUT_MS,
   GROK_BUILD_RUNTIME_ID,
+  resolveResumeSessionId,
+  resolveWorktreeBinding,
   toCodingRunInput,
   toRuntimeRunInput,
   type ApprovalDecision,
   type ApprovalRequest,
+  type ApprovalRequestHandler,
   type CodingEngineId,
   type CodingEnginePreference,
   type CodingRuntimeRunInput,
   type CodingRuntimeSession,
   type CodingRuntimeStreamEvent,
+  type PermissionDecision,
+  type PermissionRequestHandler,
   type RuntimeAdapter,
   type RuntimePreference,
   type RuntimeProbeResult,
@@ -25,7 +31,20 @@ export {
   type RuntimeUsage,
   type WorktreeBinding,
 } from "./types.js";
+export {
+  buildSanitizedCliEnv,
+  CLI_ENV_AUTH_ALLOWLIST,
+  CLI_ENV_SYSTEM_ALLOWLIST,
+  type BuildSanitizedCliEnvOptions,
+} from "./cli-env.js";
 export { NdjsonStreamParser, type NdjsonParseIssue } from "./ndjson.js";
+export {
+  StreamEventParser,
+  extractFinalResultText,
+  extractLatestUsage,
+  type StreamEventParserOptions,
+  type StreamNormalizer,
+} from "./stream-event-parser.js";
 export {
   normalizeAcpEvent,
   normalizeClaudeCodeEvent,
@@ -75,6 +94,7 @@ export {
   collectSessionMeta,
   ensureDoneEvent,
   resolveApproval,
+  type ResolveApprovalOptions,
 } from "./session-helpers.js";
 export {
   ClaudeCodeAdapter,
