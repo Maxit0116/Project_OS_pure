@@ -449,7 +449,7 @@ export function createDeepSeekBaselineEvalRunner(
 /** Config snapshot for unit tests / scorecard headers. */
 export function describeDeepSeekBaselineConfig(
   options: DeepSeekBaselineEvalRunnerOptions = {},
-): typeof DEEPSEEK_BASELINE_PROFILE & {
+): Omit<typeof DEEPSEEK_BASELINE_PROFILE, "model"> & {
   resolvedPathC: ReturnType<typeof resolveDeepSeekPathCOptions>;
   model: string;
 } {
