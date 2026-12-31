@@ -336,11 +336,11 @@ Options:
   --suite NAME           core|endurance|realworld|self-repo|large-repo|
                          real-repo-replay|stress|all
                          (default: core — keeps CI fast)
-  --runner NAME          mock|tool-loop|claude-code|codex|acp|deepseek|
-                         deepseek-baseline
+  --runner NAME          mock|tool-loop|claude-code|codex|acp|grok-build|
+                         deepseek|deepseek-baseline
                          (also: mock-reference, path-a-tool-loop,
                           path-b-claude-code, path-b-codex, path-c-acp,
-                          openai-compatible)
+                          path-c-grok-build, openai-compatible)
   --model NAME           Override model id for --runner deepseek /
                          deepseek-baseline (default: DEEPSEEK_MODEL or
                          deepseek-chat)
@@ -391,6 +391,7 @@ Examples:
   npx tsx evals/cli.ts --suite realworld --runner mock
   npx tsx evals/cli.ts --suite self-repo --runner mock
   npx tsx evals/cli.ts --suite large-repo --runner mock
+  npx tsx evals/cli.ts --suite real-repo-replay --runner mock
   npx tsx evals/cli.ts --suite stress
   npx tsx evals/cli.ts --suite all --out /tmp/eval-all
   npx tsx evals/cli.ts --compare mock,tool-loop --out /tmp/eval-cmp
@@ -399,8 +400,9 @@ Examples:
   npx tsx evals/cli.ts --runner deepseek --suite core --concurrency 2 --max-tokens 2048
   npx tsx evals/cli.ts --runner deepseek --max-tokens 4096 --max-run-tokens 200000
   npx tsx evals/cli.ts --runner deepseek-baseline --suite core
+  npx tsx evals/cli.ts --runner grok-build --suite core
   npx tsx evals/cli.ts --ab-compare --suite core --ab-out-md /tmp/ab.md --ab-out-json /tmp/ab.json
-  npx tsx evals/cli.ts --ab-compare --ab-baseline base.json --ab-candidate cand.json
+  npx tsx evals/cli.ts --ab-compare --suite real-repo-replay --ab-baseline base.json --ab-candidate cand.json
   DEEPSEEK_API_KEY=… npx tsx evals/cli.ts --runner deepseek --task bugfix-typo-constant
 
 Available suites: ${EVAL_SUITE_IDS.join(", ")}

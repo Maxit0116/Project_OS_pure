@@ -16,6 +16,7 @@ export {
   createClaudeCodeRuntimeEvalRunner,
   createCodexRuntimeEvalRunner,
   createAcpRuntimeEvalRunner,
+  createGrokBuildRuntimeEvalRunner,
   preflightRuntimeAdapter,
   runRuntimeAdapterEvalTask,
   runtimeAdapterInstallHint,

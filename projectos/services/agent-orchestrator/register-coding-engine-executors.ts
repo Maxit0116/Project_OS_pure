@@ -60,6 +60,7 @@ const ENGINE_LABELS: Record<CodingEngineId, string> = {
   "claude-code": "Claude Code CLI",
   codex: "Codex CLI",
   acp: "ACP Agent",
+  "grok-build": "Grok Build Cloud Agents",
   "builtin-tool-loop": "Built-in AgentToolLoop (golden)",
 };
 
