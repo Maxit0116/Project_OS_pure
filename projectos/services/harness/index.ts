@@ -410,3 +410,24 @@ export type {
   TieredModelProvider,
   TieredModelProviderOptions,
 } from "./model-tier-router.js";
+export {
+  DEFAULT_MAX_TOOL_CALLS,
+  DEFAULT_PREVIEW_MAX_CHARS,
+  DEFAULT_TRAJECTORY_STORE_DIR,
+  REDACTED_SECRET_PLACEHOLDER,
+  TRAJECTORY_JSONL_NAME,
+  TRAJECTORY_RUNS_DIR_NAME,
+  TrajectoryStore,
+  redactTrajectorySecrets,
+} from "./trajectory-store.js";
+export type {
+  CodingTrajectoryRecord,
+  CodingTrajectoryTokens,
+  CodingTrajectoryToolCall,
+  RegressionCaseManifest,
+  TrajectoryFailureAnalysis,
+  TrajectoryFailureClass,
+  TrajectoryFailureCluster,
+  TrajectoryFailureHotspot,
+  TrajectoryStoreOptions,
+} from "./trajectory-store.js";
