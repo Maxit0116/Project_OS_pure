@@ -1,7 +1,8 @@
 /**
- * Milestone X1-A / X10-B public entry: multi-language symbol graph, hybrid RAG
- * index, lazy LSP pool, impact-cone test selection, dependency signature
- * lookup, and persistent incremental symbol cache.
+ * Milestone X1-A / X10-B / X11-C public entry: multi-language symbol graph,
+ * hybrid RAG index, lazy LSP pool, impact-cone test selection, dependency
+ * signature lookup, persistent incremental symbol cache, and monorepo path
+ * alias resolution.
  */
 
 export type {
@@ -38,12 +39,23 @@ export type {
 
 export {
   SymbolGraph,
+  clearMonorepoAliasCache,
   fingerprintFile,
   languageForPath,
   normalizeRel,
   type SymbolGraphOptions,
   type SymbolGraphSnapshot,
 } from "./symbol-graph.js";
+
+export {
+  loadMonorepoAliasIndex,
+  matchTsPathPattern,
+  resolveMonorepoAlias,
+  type CargoPackageRoot,
+  type GoModuleRoot,
+  type MonorepoAliasIndex,
+  type TsPathMapping,
+} from "./monorepo-path-aliases.js";
 
 export {
   HybridRagIndex,
@@ -110,6 +122,7 @@ export {
 export {
   IncrementalSymbolCache,
   buildStatFingerprints,
+  warmReloadSymbolGraph,
   type FileStatFingerprint,
   type IncrementalSymbolCacheOptions,
   type IncrementalSyncStats,

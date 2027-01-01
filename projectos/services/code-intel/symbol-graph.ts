@@ -21,6 +21,11 @@ import {
   ALL_SOURCE_EXTENSIONS,
   languageForSourcePath,
 } from "./language-registry.js";
+import {
+  loadMonorepoAliasIndex,
+  resolveMonorepoAlias,
+  type MonorepoAliasIndex,
+} from "./monorepo-path-aliases.js";
 import type {
   CodeSymbol,
   FileFingerprint,
@@ -73,6 +78,23 @@ const TS_LIKE = new Set([
   ".cjs",
 ]);
 
+/** Process-wide alias cache keyed by absolute workspace root. */
+const ALIAS_INDEX_CACHE = new Map<string, MonorepoAliasIndex>();
+
+function aliasIndexForRoot(root: string): MonorepoAliasIndex {
+  const key = resolve(root);
+  const cached = ALIAS_INDEX_CACHE.get(key);
+  if (cached) return cached;
+  const loaded = loadMonorepoAliasIndex(key);
+  ALIAS_INDEX_CACHE.set(key, loaded);
+  return loaded;
+}
+
+/** Test helper: drop cached alias indexes (forces reload on next resolve). */
+export function clearMonorepoAliasCache(): void {
+  ALIAS_INDEX_CACHE.clear();
+}
+
 export interface SymbolGraphOptions {
   root: string;
   treeSitterAdapter?: TreeSitterAdapter;
@@ -102,11 +124,28 @@ export class SymbolGraph {
   private readonly reexportedBy = new Map<string, Set<string>>();
   private treeSitterAdapter: TreeSitterAdapter | undefined;
   private readonly skipPrefixes: string[];
+  /** Lazily loaded tsconfig / go.mod / Cargo.toml alias index. */
+  private aliasIndex: MonorepoAliasIndex | null = null;
 
   constructor(options: SymbolGraphOptions) {
     this.root = resolve(options.root);
     this.treeSitterAdapter = options.treeSitterAdapter;
     this.skipPrefixes = (options.skipPrefixes ?? []).map(normalizeRel);
+  }
+
+  /** Force-refresh monorepo alias maps (tsconfig paths, go.mod, Cargo.toml). */
+  refreshAliasIndex(): MonorepoAliasIndex {
+    ALIAS_INDEX_CACHE.delete(this.root);
+    this.aliasIndex = loadMonorepoAliasIndex(this.root);
+    ALIAS_INDEX_CACHE.set(this.root, this.aliasIndex);
+    return this.aliasIndex;
+  }
+
+  getAliasIndex(): MonorepoAliasIndex {
+    if (!this.aliasIndex) {
+      this.aliasIndex = aliasIndexForRoot(this.root);
+    }
+    return this.aliasIndex;
   }
 
   setTreeSitterAdapter(adapter: TreeSitterAdapter | undefined): void {
@@ -910,8 +949,9 @@ function resolveImportRecord(
   root: string,
   fromRel: string,
   item: ImportRecord,
+  aliasIndex?: MonorepoAliasIndex | null,
 ): ImportRecord {
-  const resolved = resolveSpecifier(root, fromRel, item.specifier);
+  const resolved = resolveSpecifier(root, fromRel, item.specifier, aliasIndex);
   const out: ImportRecord = { specifier: item.specifier };
   if (resolved) out.resolvedPath = resolved;
   if (item.isReexport) out.isReexport = true;
@@ -922,12 +962,46 @@ function resolveImportRecord(
   return out;
 }
 
+function resolveGoImport(
+  root: string,
+  fromRel: string,
+  specifier: string,
+): ImportRecord {
+  const record: ImportRecord = { specifier };
+  // Prefer go.mod module-root resolution for in-repo packages.
+  const aliased = resolveSpecifier(root, fromRel, specifier);
+  if (aliased) {
+    record.resolvedPath = aliased;
+    return record;
+  }
+  // Local module path heuristic: last path segment as sibling folder.
+  const localName = specifier.split("/").pop();
+  if (localName) {
+    const candidate = resolveSpecifier(root, fromRel, `./${localName}`);
+    if (candidate) record.resolvedPath = candidate;
+    else if (existsSync(join(root, `${localName}.go`))) {
+      record.resolvedPath = `${localName}.go`;
+    } else if (existsSync(join(dirname(join(root, fromRel)), `${localName}.go`))) {
+      record.resolvedPath = normalizeRel(join(dirname(fromRel), `${localName}.go`));
+    }
+  }
+  return record;
+}
+
 function resolveSpecifier(
   root: string,
   fromRel: string,
   specifier: string,
+  aliasIndex?: MonorepoAliasIndex | null,
 ): string | undefined {
-  if (!specifier.startsWith(".") && !specifier.startsWith("/")) return undefined;
+  if (!specifier.startsWith(".") && !specifier.startsWith("/")) {
+    // Monorepo aliases: tsconfig paths, go.mod module path, Cargo package name.
+    return resolveMonorepoAlias(
+      aliasIndex ?? aliasIndexForRoot(root),
+      specifier,
+      fromRel,
+    );
+  }
   const fromAbs = join(root, dirname(fromRel));
   const candidate = resolve(fromAbs, specifier);
   const relRoot = resolve(root);
@@ -1456,29 +1530,14 @@ function extractGoFile(
       }
       const m = /"([^"]+)"/u.exec(text);
       if (m && m[1]) {
-        const specifier = m[1];
-        const record: ImportRecord = { specifier };
-        // Local module path heuristic: last path segment as sibling folder.
-        const localName = specifier.split("/").pop();
-        if (localName) {
-          const candidate = resolveSpecifier(root, rel, `./${localName}`);
-          if (candidate) record.resolvedPath = candidate;
-          else if (existsSync(join(root, `${localName}.go`))) {
-            record.resolvedPath = `${localName}.go`;
-          } else if (existsSync(join(dirname(join(root, rel)), `${localName}.go`))) {
-            record.resolvedPath = normalizeRel(
-              join(dirname(rel), `${localName}.go`),
-            );
-          }
-        }
-        imports.push(record);
+        imports.push(resolveGoImport(root, rel, m[1]));
       }
       return;
     }
 
     const singleImport = /^import\s+(?:\w+\s+)?"([^"]+)"/u.exec(text);
     if (singleImport && singleImport[1]) {
-      imports.push({ specifier: singleImport[1] });
+      imports.push(resolveGoImport(root, rel, singleImport[1]));
       return;
     }
 
@@ -1583,22 +1642,27 @@ function extractRustFile(
     if (useMatch && useMatch[1]) {
       const specifier = useMatch[1].trim();
       const record: ImportRecord = { specifier };
-      // crate::mod / super::mod / self::mod → try local file
-      const localMod =
-        /^(?:crate|super|self)::([A-Za-z_][\w:]*)/u.exec(specifier)?.[1] ??
-        (/^([A-Za-z_]\w*)::/u.exec(specifier)?.[1] ?? undefined);
-      if (localMod) {
-        const modName = localMod.split("::")[0];
-        if (modName) {
-          const candidates = [
-            join(dirname(rel), `${modName}.rs`),
-            join(dirname(rel), modName, "mod.rs"),
-            `${modName}.rs`,
-          ];
-          for (const candidate of candidates) {
-            if (existsSync(join(root, candidate))) {
-              record.resolvedPath = normalizeRel(candidate);
-              break;
+      // Prefer Cargo.toml package-root resolution, then local crate/super/self.
+      const aliased = resolveSpecifier(root, rel, specifier);
+      if (aliased) {
+        record.resolvedPath = aliased;
+      } else {
+        const localMod =
+          /^(?:crate|super|self)::([A-Za-z_][\w:]*)/u.exec(specifier)?.[1] ??
+          (/^([A-Za-z_]\w*)::/u.exec(specifier)?.[1] ?? undefined);
+        if (localMod) {
+          const modName = localMod.split("::")[0];
+          if (modName) {
+            const candidates = [
+              join(dirname(rel), `${modName}.rs`),
+              join(dirname(rel), modName, "mod.rs"),
+              `${modName}.rs`,
+            ];
+            for (const candidate of candidates) {
+              if (existsSync(join(root, candidate))) {
+                record.resolvedPath = normalizeRel(candidate);
+                break;
+              }
             }
           }
         }
