@@ -19,7 +19,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { writeCapabilityContext } from "../../tool-policy.js";
-import { CommandSandbox } from "../../../agent-tool-loop/durability/command-sandbox.js";
+import {
+  CommandSandbox as DurabilityCommandSandbox,
+  createCommandSandbox as createDurabilityCommandSandbox,
+} from "../../../agent-tool-loop/durability/command-sandbox.js";
+import {
+  CommandSandbox as SandboxCommandSandbox,
+  createCommandSandbox as createSandboxCommandSandbox,
+} from "../../../agent-tool-loop/sandbox/command-sandbox.js";
 import {
   summarizeToolResultForModel,
   TrajectoryRecorder,
@@ -222,38 +229,30 @@ describe("X13-B live bash / run_shell enforcement", () => {
   });
 });
 
-describe("X13-B durability CommandSandbox wrapper", () => {
-  it("blocks destructive patterns even when AG-11 would allow bash -c", () => {
-    const root = tempWorkspace();
-    const sandbox = new CommandSandbox({
-      workspaceRoot: root,
-      strictness: "soft",
-      runApprovalsResolved: true,
-    });
-    const verdict = sandbox.evaluate({
-      command: "/bin/bash",
-      args: ["-c", "git push --force origin main"],
-    });
-    // Approvals resolved → confirm is allowed through destructive glue.
-    expect(verdict.blocked).toBe(false);
+describe("X13-B durability CommandSandbox identity", () => {
+  it("keeps V7-1 durability↔sandbox CommandSandbox identity re-export", () => {
+    expect(DurabilityCommandSandbox).toBe(SandboxCommandSandbox);
+    expect(createDurabilityCommandSandbox).toBe(createSandboxCommandSandbox);
+  });
 
-    const hard = sandbox.evaluate({
+  it("still hard-blocks catastrophic bash -c via live-path helper", () => {
+    const root = tempWorkspace();
+    const hard = enforceLiveDestructiveCommand({
       command: "/bin/bash",
       args: ["-c", "rm -rf /"],
+      workspaceRoot: root,
+      approvalsResolved: true,
     });
     expect(hard.blocked).toBe(true);
-    expect(hard.blockReason).toMatch(/destructive/);
+    expect(hard.verdict.decision).toBe("block");
 
-    const noApproval = new CommandSandbox({
-      workspaceRoot: root,
-      strictness: "soft",
-    });
-    const force = noApproval.evaluate({
+    const force = enforceLiveDestructiveCommand({
       command: "git",
       args: ["push", "-f", "origin", "HEAD"],
+      workspaceRoot: root,
     });
     expect(force.blocked).toBe(true);
-    expect(force.blockReason).toMatch(/destructive_command_|destructive_guard/);
+    expect(force.verdict.category).toBe("git_force_push");
   });
 });
 
