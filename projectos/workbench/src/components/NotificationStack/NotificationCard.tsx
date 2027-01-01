@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { Bell, ChevronRight, FileDiff, Lightbulb, MessageSquareWarning, X } from 'lucide-react'
 import { useNotificationSwipe } from '../../hooks/useNotificationSwipe'
 import { useI18n } from '../../i18n'
-import { canGestureDismiss } from '../../notifications/notificationGestures'
 import type { AppNotification } from '../../notifications/notificationCenterTypes'
+import { NOTIFICATION_SWIPE_RIGHT_TRAVEL_MAX_PX } from '../../notifications/notificationCenterTypes'
 import { useNotificationCenterStore } from '../../state/notificationCenterStore'
 import styles from './NotificationStack.module.css'
 
@@ -61,8 +61,6 @@ export default function NotificationCard({
   const Icon = iconFor(notification)
   const interactive = !stacked || stackIndex === 0
   const isFpSuggest = notification.kind === 'first_principles_suggest'
-  const canSwipeShelve =
-    !muted && (notification.ephemeral || canGestureDismiss(notification.createdAt))
 
   const finishArchive = useCallback(() => {
     window.setTimeout(() => onArchive(notification.id), 220)
@@ -84,7 +82,10 @@ export default function NotificationCard({
   } = useNotificationSwipe({
     mode: 'stack',
     enabled: interactive && !stackAnimating,
-    canDismissRight: muted ? true : canSwipeShelve,
+    // Live Date.now() eligibility is evaluated at settle via createdAt — never a
+    // stale render-time boolean frozen when setEntered(true) fires at 240ms.
+    canDismissRight: true,
+    createdAt: muted || notification.ephemeral ? undefined : notification.createdAt,
     followTransform: (next) =>
       stacked
         ? `translateY(${stackIndex * 10}px) scale(${1 - stackIndex * 0.04}) translateX(${next}px)`
@@ -163,13 +164,15 @@ export default function NotificationCard({
         ? styles.deleting
         : ''
 
-  // Progressive opacity: fades 1→0.65 as right-swipe approaches dismiss threshold.
-  // Subtle scale: 1→0.97 gives the card a "compressing toward the wall" feel.
+  // Progressive opacity: fade toward 0 as the card slides off-screen (full travel).
   const swipeOpacity =
     stacked || muted
       ? undefined
       : dragOffset > 0
-        ? Math.max(0.65, 1 - pressureRatio * 0.35)
+        ? Math.max(
+            0.08,
+            1 - Math.min(1, dragOffset / NOTIFICATION_SWIPE_RIGHT_TRAVEL_MAX_PX) * 0.92,
+          )
         : 1
 
   // The pressure hint is always in the DOM (position: absolute — no layout impact).

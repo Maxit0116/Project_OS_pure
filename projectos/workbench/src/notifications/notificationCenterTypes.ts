@@ -88,6 +88,11 @@ export type PushAppNotificationInput = {
   starred?: boolean
   /** Store as unread in the mailbox without showing an instant banner. */
   silent?: boolean
+  /**
+   * Bypass the repo-open silent window and show an instant banner.
+   * Reserved for direct immediate user-action feedback only.
+   */
+  urgent?: boolean
   sessionReview?: 'tidy' | 'sweep'
 }
 
@@ -105,8 +110,17 @@ export const FIRST_PRINCIPLES_SUGGEST_AUTO_DISMISS_MS = 10_000
  * instantly dismiss. Mac banners are dismissible almost immediately — keep this short.
  */
 export const NOTIFICATION_MIN_LINGER_MS = 300
-/** Right-swipe dismiss threshold — requires a deliberate drag (~40% card width). */
-export const NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX = 130
+/**
+ * Right-swipe dismiss threshold — deliberate but natural on a Mac trackpad
+ * (~¼–⅓ of a typical 340px notification card).
+ */
+export const NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX = 96
+/**
+ * Smooth 1:1 rightward travel cap (full card width+). Past the dismiss
+ * threshold the card keeps sliding off-screen with progressive opacity fade —
+ * no hard wall at 160/180px.
+ */
+export const NOTIFICATION_SWIPE_RIGHT_TRAVEL_MAX_PX = 360
 /**
  * Left swipe elastic soft-limit. The card uses a tanh rubber-band so it never
  * truly hard-stops, but asymptotically resists travel past this point.

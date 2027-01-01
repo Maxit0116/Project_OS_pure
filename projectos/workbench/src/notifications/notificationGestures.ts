@@ -9,13 +9,14 @@ import {
   NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX,
   NOTIFICATION_SWIPE_LEFT_MAX_PX,
   NOTIFICATION_SWIPE_LEFT_TRAVEL_CAP_PX,
+  NOTIFICATION_SWIPE_RIGHT_TRAVEL_MAX_PX,
 } from './notificationCenterTypes'
 
 /**
- * Fallback settle delay when native trackpad contact is unavailable.
- * Long enough to survive a brief mid-swipe pause without snapping back prematurely.
+ * Idle debounce settle when native trackpad contact IPC is unavailable.
+ * Brief mid-swipe pauses must not snap back; silence after lift must settle.
  */
-export const NOTIFICATION_GESTURE_SETTLE_MS = 480
+export const NOTIFICATION_GESTURE_SETTLE_MS = 180
 /** Vertical scroll wins unless horizontal delta clearly dominates. */
 export const NOTIFICATION_WHEEL_HORIZONTAL_RATIO = 0.6
 /** Ignore sub-pixel trackpad noise so the card does not shimmer in place. */
@@ -45,10 +46,17 @@ export const NOTIFICATION_SWIPE_MAX_STEP_PX = 28
 /** Above this speed (~1800 px/s) a short flick is damped instead of overshooting. */
 export const NOTIFICATION_SWIPE_FLICK_VELOCITY = 1.8
 /**
- * After this quiet window without meaningful horizontal motion, freeze the card.
- * Trackpad coast / deceleration deltas must not "complete" a short swipe.
+ * Fast rightward flick (px/ms) commits dismiss even slightly below the distance
+ * threshold — Mac Notification Center style.
  */
-export const NOTIFICATION_SWIPE_MOTION_IDLE_MS = 48
+export const NOTIFICATION_SWIPE_FLICK_COMMIT_VELOCITY = 0.55
+/** Minimum travel fraction of threshold required for a velocity flick commit. */
+export const NOTIFICATION_SWIPE_FLICK_COMMIT_MIN_RATIO = 0.55
+/**
+ * @deprecated Brittle 48ms coast-freeze removed. Kept so older tests can import
+ * the name; prefer native NSEventPhase or NOTIFICATION_GESTURE_SETTLE_MS.
+ */
+export const NOTIFICATION_SWIPE_MOTION_IDLE_MS = 180
 /** Delta that counts as real motion (resume after a coast freeze). */
 export const NOTIFICATION_SWIPE_MOTION_RESUME_PX = 2.25
 /**
@@ -108,8 +116,9 @@ export function clampSwipeOffset(
   mode: NotificationSwipeMode,
   options?: { maxRight?: number; maxLeft?: number },
 ): number {
+  void mode
   const elasticLimit = options?.maxLeft != null ? -options.maxLeft : NOTIFICATION_SWIPE_LEFT_MAX_PX
-  const maxRight = options?.maxRight ?? (mode === 'toast' ? 160 : 180)
+  const maxRight = options?.maxRight ?? NOTIFICATION_SWIPE_RIGHT_TRAVEL_MAX_PX
   // Left side: elastic rubber-band (never truly hard-stops)
   const clamped = offset < 0 ? elasticLeft(offset, elasticLimit) : Math.min(offset, maxRight)
   return clamped
@@ -150,10 +159,13 @@ export function applySwipeDelta(
   currentVisualOffset: number,
   mode: NotificationSwipeMode,
 ): number {
+  void mode
   if (rawDelta >= 0) {
-    // Right swipe: no resistance; cap at the dismiss-travel maximum.
-    const maxRight = mode === 'toast' ? 160 : 180
-    return Math.min(maxRight, currentVisualOffset + rawDelta)
+    // Right swipe: smooth 1:1 travel up to full card width (no early hard wall).
+    return Math.min(
+      NOTIFICATION_SWIPE_RIGHT_TRAVEL_MAX_PX,
+      currentVisualOffset + rawDelta,
+    )
   }
   // Left swipe: elastic resistance based on current visual depth.
   const depth = Math.max(0, -currentVisualOffset)
@@ -220,15 +232,29 @@ export type SwipeSettleResult = 'dismiss' | 'snap'
 
 /**
  * Commit only on release/settle: right past threshold dismisses;
+ * a fast rightward flick can commit slightly below the distance threshold;
  * otherwise (including any left travel) snap back to rest.
  */
 export function settleSwipeOffset(
   offset: number,
-  options?: { canDismissRight?: boolean; threshold?: number },
+  options?: {
+    canDismissRight?: boolean
+    threshold?: number
+    /** Instantaneous rightward velocity in px/ms at release. */
+    velocityPxPerMs?: number
+  },
 ): SwipeSettleResult {
   const canDismissRight = options?.canDismissRight ?? true
+  if (!canDismissRight) return 'snap'
   const threshold = options?.threshold ?? NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX
-  if (canDismissRight && offset >= threshold) return 'dismiss'
+  if (offset >= threshold) return 'dismiss'
+  const velocity = options?.velocityPxPerMs ?? 0
+  if (
+    velocity >= NOTIFICATION_SWIPE_FLICK_COMMIT_VELOCITY &&
+    offset >= threshold * NOTIFICATION_SWIPE_FLICK_COMMIT_MIN_RATIO
+  ) {
+    return 'dismiss'
+  }
   return 'snap'
 }
 

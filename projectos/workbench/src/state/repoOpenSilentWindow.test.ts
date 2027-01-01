@@ -7,6 +7,10 @@ import {
 } from './repoOpenSilentWindow'
 
 describe('repoOpenSilentWindow', () => {
+  it('uses a 7s ready window', () => {
+    expect(REPO_OPEN_SILENT_WINDOW_MS).toBe(7_000)
+  })
+
   it('is active until the ready deadline and inactive afterward', () => {
     const now = 1_000_000
     const until = readyRepoOpenSilentUntil(now)

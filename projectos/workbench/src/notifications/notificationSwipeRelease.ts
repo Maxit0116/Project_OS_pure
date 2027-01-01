@@ -4,10 +4,12 @@ import {
 } from './notificationGestures'
 
 /**
- * Fallback settle while a trackpad gesture is mid-follow with no further events.
- * Covers missed native touch-end / contact IPC so a card cannot freeze mid-swipe.
+ * Watchdog settle while a trackpad gesture is mid-follow with no further
+ * wheel/contact activity. Re-armed on every active contact or wheel event —
+ * never cleared by live contact — so a missed NSEventPhaseEnded cannot leave
+ * the card permanently stuck mid-swipe.
  */
-export const NOTIFICATION_SWIPE_FOLLOWING_FALLBACK_SETTLE_MS = 600
+export const NOTIFICATION_SWIPE_FOLLOWING_FALLBACK_SETTLE_MS = 550
 
 /**
  * Prefer the explicit release offset (pointer drag) when the follow accumulator

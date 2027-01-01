@@ -371,7 +371,8 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
       const before = get().document
       const document = await ctx.client.getReminderTimeline(ctx.projectId)
       set({ document, busy: false })
-      emitReminderEvents(before, document, get().selectedId)
+      // Workspace load baseline must never flood popups (diff vs previous repo).
+      emitReminderEvents(before, document, get().selectedId, true)
     } catch (error) {
       set({
         busy: false,
