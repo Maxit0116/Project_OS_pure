@@ -583,3 +583,43 @@ export type {
   TestScore,
   TimeToFirstEditNudge,
 } from "./completion-and-checkpoint-guard.js";
+export {
+  INCREMENTAL_CHECKPOINT_REF_PREFIX,
+  IncrementalPatchCheckpointError,
+  IncrementalPatchCheckpointManager,
+  createIncrementalPatchCheckpointManager,
+} from "./incremental-patch-checkpoint.js";
+export type {
+  DiffSinceCheckpointResult,
+  IncrementalPatchCheckpointManagerOptions,
+  PatchCheckpointMetadata,
+  PatchCheckpointRecord,
+  RestorePatchCheckpointResult,
+} from "./incremental-patch-checkpoint.js";
+export {
+  CLEAN_CONTEXT_VERIFIER_PACKET_VERSION,
+  DEFAULT_VERIFIER_DIFF_BYTE_BUDGET,
+  DEFAULT_VERIFIER_DIFF_LINE_BUDGET,
+  DEFAULT_VERIFIER_OUTPUT_BYTE_BUDGET,
+  buildCompactCleanContextVerifierPacket,
+  buildVerificationCommandSummary,
+  compactUnifiedDiffHunks,
+  diffFilePriority,
+  estimateVerifierPacketTokens,
+  extractAcceptanceCriteria,
+  extractTargetFilesFromPrompt,
+  formatCompactVerifierPacketText,
+  isLockfileOrGeneratedPath,
+  listChangedFilesFromUnifiedDiff,
+  runVerifierPreflight,
+} from "./clean-context-verifier-packet.js";
+export type {
+  BuildCompactVerifierPacketInput,
+  CompactDiffHunkFile,
+  CompactVerifierPacket,
+  VerificationCommandSummary,
+  VerifierPreflightCode,
+  VerifierPreflightFinding,
+  VerifierPreflightReport,
+  VerifierPreflightSeverity,
+} from "./clean-context-verifier-packet.js";
