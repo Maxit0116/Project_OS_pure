@@ -161,6 +161,14 @@ export class TrajectoryRecorder {
     requirementCoverageNudges?: number;
     /** X9-A: assertion-diff Hypothesis Pivot injections. */
     hypothesisPivots?: number;
+    /** X10-A: post-green stop-guard warnings. */
+    postGreenStopWarnings?: number;
+    /** X10-A: post-green last-green restores. */
+    postGreenRestores?: number;
+    /** X10-A: parallel read-only batches. */
+    parallelReadBatches?: number;
+    /** X10-A: parallel read-only calls. */
+    parallelReadCalls?: number;
     x2Adoption?: AgentToolLoopResult["x2Adoption"];
     adaptiveComped?: number;
     adaptiveCharsSaved?: number;
@@ -251,6 +259,18 @@ export class TrajectoryRecorder {
         : {}),
       ...(input.hypothesisPivots !== undefined
         ? { hypothesisPivots: input.hypothesisPivots }
+        : {}),
+      ...(input.postGreenStopWarnings !== undefined
+        ? { postGreenStopWarnings: input.postGreenStopWarnings }
+        : {}),
+      ...(input.postGreenRestores !== undefined
+        ? { postGreenRestores: input.postGreenRestores }
+        : {}),
+      ...(input.parallelReadBatches !== undefined
+        ? { parallelReadBatches: input.parallelReadBatches }
+        : {}),
+      ...(input.parallelReadCalls !== undefined
+        ? { parallelReadCalls: input.parallelReadCalls }
         : {}),
       ...(input.x2Adoption ? { x2Adoption: input.x2Adoption } : {}),
       ...(input.adaptiveComped !== undefined

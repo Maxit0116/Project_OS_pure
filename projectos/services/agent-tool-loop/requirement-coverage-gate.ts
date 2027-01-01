@@ -16,6 +16,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -395,6 +396,128 @@ export function formatRequirementCoverageGapMessage(
   );
 }
 
+function runGitQuiet(
+  cwd: string,
+  args: string[],
+): { ok: boolean; stdout: string } {
+  try {
+    const result = spawnSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      timeout: 5_000,
+      windowsHide: true,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    return {
+      ok: result.status === 0 && !result.error,
+      stdout: String(result.stdout ?? "").replace(/\n$/, ""),
+    };
+  } catch {
+    return { ok: false, stdout: "" };
+  }
+}
+
+function isInsideGitWorkTree(workspaceRoot: string): boolean {
+  const result = runGitQuiet(resolve(workspaceRoot), [
+    "rev-parse",
+    "--is-inside-work-tree",
+  ]);
+  return result.ok && result.stdout.trim() === "true";
+}
+
+/**
+ * X10-A — Git-diff / porcelain reconciliation for bash-written files.
+ *
+ * Returns workspace-relative paths that currently differ from HEAD (or are
+ * newly untracked), so requirement-coverage tracking stays accurate when the
+ * agent mutates files via `bash` instead of `edit_file`. Safe fallback: empty
+ * list when the workspace is not a git repo (callers still keep in-memory
+ * editedFiles / mutatedFiles from bash tool data).
+ */
+export function listBashWriteReconciledPaths(workspaceRoot: string): string[] {
+  const root = resolve(workspaceRoot);
+  if (!isInsideGitWorkTree(root)) {
+    // Non-git fallback: reuse the shared actual-diff helper which itself
+    // degrades gracefully (returns []).
+    try {
+      return listActualWorkspaceDiffPaths(root);
+    } catch {
+      return [];
+    }
+  }
+
+  const names = new Set<string>();
+  const add = (rel: string): void => {
+    const p = normalizeRel(rel);
+    if (!p || isNoisePath(p)) return;
+    names.add(p);
+  };
+
+  // Prefer the shared helper (diff + cached + porcelain untracked).
+  try {
+    for (const p of listActualWorkspaceDiffPaths(root)) add(p);
+  } catch {
+    // fall through to direct porcelain
+  }
+
+  // Extra safety net: porcelain status letters for tracked dirty files.
+  const porcelain = runGitQuiet(root, [
+    "status",
+    "--porcelain",
+    "--untracked-files=normal",
+  ]);
+  if (porcelain.ok && porcelain.stdout) {
+    for (const line of porcelain.stdout.split("\n")) {
+      if (!line.trim()) continue;
+      let pathPart = line.slice(3);
+      const rename = pathPart.indexOf(" -> ");
+      if (rename >= 0) pathPart = pathPart.slice(rename + 4);
+      const rel = pathPart.replace(/^"|"$/g, "").trim();
+      if (rel.endsWith("/")) continue;
+      add(rel);
+    }
+  }
+
+  // Also fold `git diff --name-only` (unstaged) explicitly.
+  const diff = runGitQuiet(root, ["diff", "--name-only", "HEAD"]);
+  if (diff.ok && diff.stdout) {
+    for (const line of diff.stdout.split("\n")) {
+      if (line.trim()) add(line.trim());
+    }
+  }
+
+  return [...names].sort();
+}
+
+/**
+ * X10-A — Merge bash/git-diff reconciled paths into an in-memory editedFiles
+ * set. Returns the newly discovered paths that were not already tracked.
+ */
+export function reconcileEditedFilesFromGit(input: {
+  workspaceRoot: string;
+  editedFiles: Set<string>;
+  /** Optional extra paths (e.g. bash `mutatedFiles` payload). */
+  extraPaths?: readonly string[];
+}): string[] {
+  const discovered: string[] = [];
+  const add = (rel: string): void => {
+    const p = normalizeRel(rel);
+    if (!p || isNoisePath(p)) return;
+    if (!input.editedFiles.has(p)) {
+      input.editedFiles.add(p);
+      discovered.push(p);
+    }
+  };
+
+  if (input.extraPaths) {
+    for (const p of input.extraPaths) add(p);
+  }
+  for (const p of listBashWriteReconciledPaths(input.workspaceRoot)) {
+    add(p);
+  }
+  return discovered;
+}
+
 export function requirementCoverageGateEvent(input: {
   turn: number;
   timestamp: string;
@@ -450,9 +573,12 @@ export function evaluateRequirementCoverageGate(input: {
     for (const p of input.editedFiles) addModified(p);
   }
 
+  // X10-A: prefer explicit actualDiffPaths; otherwise reconcile via git
+  // porcelain / diff --name-only so bash-written files are visible even when
+  // in-memory editedFiles missed them. Safe empty fallback outside git.
   const diffPaths =
     input.actualDiffPaths ??
-    listActualWorkspaceDiffPaths(input.workspaceRoot);
+    listBashWriteReconciledPaths(input.workspaceRoot);
   for (const p of diffPaths) addModified(p);
 
   const missing = required.filter((p) => !modified.has(p));

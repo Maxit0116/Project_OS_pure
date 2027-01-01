@@ -122,6 +122,7 @@ import {
 import {
   createRequirementCoverageGateState,
   evaluateRequirementCoverageGate,
+  reconcileEditedFilesFromGit,
   requirementCoverageGateEvent,
 } from "./requirement-coverage-gate.js";
 import {
@@ -133,6 +134,26 @@ import {
   observeHypothesisPivotFailingOutput,
   shouldInjectHypothesisPivot,
 } from "./assertion-diff-hypothesis-pivot.js";
+import {
+  createPostGreenStopGuardState,
+  evaluatePostGreenStopGuard,
+  isRequirementCoverageSatisfied,
+  maybeRestoreLastGreenSnapshot,
+  observeOfficialVerificationGreen,
+  observePostGreenEdit,
+  observePostGreenRegression,
+  postGreenStopGuardEvent,
+  type PostGreenCaptureSnapshotFn,
+  type PostGreenRestoreSnapshotFn,
+} from "./post-green-stop-guard.js";
+import {
+  createParallelReadTelemetry,
+  executeToolCallsWithParallelReads,
+} from "./parallel-readonly-batch.js";
+import {
+  captureGitSnapshot,
+  rollbackToSnapshot,
+} from "./sandbox/git-snapshot.js";
 import { fingerprintTestFailureOutput } from "../harness/bash-test-watchdog.js";
 import { isSchemaValidationToolFailure } from "./tool-schema-validate.js";
 import {
@@ -830,6 +851,53 @@ export class AgentToolLoopEngine {
     /** X9-A: pre-completion requirement coverage gate (paths + action-verb symbols). */
     const requirementCoverageGate = createRequirementCoverageGateState();
     let pendingRequirementCoverageHint: string | null = null;
+    /** X10-A: post-green stop guard (official verify + coverage latch). */
+    const postGreenOpt = options.postGreenStopGuard;
+    const postGreenEnabled =
+      includeBuiltins &&
+      postGreenOpt !== false &&
+      !(
+        typeof postGreenOpt === "object" &&
+        postGreenOpt.enabled === false
+      );
+    const postGreenAutoRestore =
+      typeof postGreenOpt === "object" && postGreenOpt.autoRestore === true;
+    const postGreenMaxWarnings =
+      typeof postGreenOpt === "object" &&
+      typeof postGreenOpt.maxWarnings === "number"
+        ? postGreenOpt.maxWarnings
+        : undefined;
+    const postGreenGuard = createPostGreenStopGuardState({
+      autoRestore: postGreenAutoRestore,
+    });
+    let pendingPostGreenHint: string | null = null;
+    const defaultCaptureLastGreen: PostGreenCaptureSnapshotFn = ({
+      workspaceRoot,
+      label,
+    }) => {
+      try {
+        const snap = captureGitSnapshot(workspaceRoot, {
+          id: `pg-${label.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 40)}-${Date.now().toString(36)}`,
+          message: `post-green ${label}`,
+        });
+        return { id: snap.id, backend: "git-snapshot" };
+      } catch {
+        return null;
+      }
+    };
+    const defaultRestoreLastGreen: PostGreenRestoreSnapshotFn = ({
+      workspaceRoot,
+      snapshot,
+    }) => {
+      try {
+        rollbackToSnapshot(workspaceRoot, snapshot.id);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    /** X10-A: parallel read-only batch telemetry (no prompt-prefix bloat). */
+    const parallelReadTelemetry = createParallelReadTelemetry();
     /** X9-A: dead-end assertion-diff Hypothesis Pivot (max 2×/run). */
     const hypothesisPivotState = createHypothesisPivotState();
     let pendingHypothesisPivotHint: string | null = null;
@@ -1425,6 +1493,15 @@ export class AgentToolLoopEngine {
           pendingRequirementCoverageHint = null;
         }
 
+        // X10-A: post-green stop-guard steering (trailing user; KV prefix untouched).
+        if (pendingPostGreenHint) {
+          messages.push({
+            role: "user",
+            content: pendingPostGreenHint,
+          });
+          pendingPostGreenHint = null;
+        }
+
         // X9-A: assertion-diff Hypothesis Pivot (trailing user; KV prefix untouched).
         if (pendingHypothesisPivotHint) {
           messages.push({
@@ -1900,6 +1977,7 @@ export class AgentToolLoopEngine {
               emitRunEvent,
               deadEndBreaker,
               deadEndRollback,
+              parallelReadTelemetry,
             );
             for (const result of executed) {
               turnToolResults.push(result);
@@ -2009,6 +2087,28 @@ export class AgentToolLoopEngine {
                     isVerificationCommand: true,
                   });
                   completionGuardObservedThisResult = true;
+                  // X10-A: latch last-green only when coverage is also satisfied.
+                  if (postGreenEnabled) {
+                    // Ensure bash-written paths are visible before the coverage check.
+                    reconcileEditedFilesFromGit({
+                      workspaceRoot: options.workspaceRoot,
+                      editedFiles: zeroDiffState.filesEdited,
+                    });
+                    const coverageOk = isRequirementCoverageSatisfied({
+                      userPrompt: options.userPrompt,
+                      workspaceRoot: options.workspaceRoot,
+                      editedFiles: zeroDiffState.filesEdited,
+                    });
+                    await observeOfficialVerificationGreen({
+                      state: postGreenGuard,
+                      command: verifyCmd,
+                      exitCode: result.verification.exitCode ?? 0,
+                      turn,
+                      coverageSatisfied: coverageOk,
+                      workspaceRoot: options.workspaceRoot,
+                      captureSnapshot: defaultCaptureLastGreen,
+                    });
+                  }
                 }
               } else if (result.verification && result.verification.ok === false) {
                 const verifyCmd =
@@ -2027,6 +2127,9 @@ export class AgentToolLoopEngine {
                 // real green latch when an incidental `false`/`cat` fails.
                 if (looksLikeVerificationCommand(verifyCmd)) {
                   deadEndBreaker?.observeVerificationFailed();
+                  if (postGreenEnabled) {
+                    observePostGreenRegression({ state: postGreenGuard });
+                  }
                   completionGuard?.observeTestOutput({
                     output: String(
                       result.content ?? result.verification.summary ?? "",
@@ -2082,6 +2185,12 @@ export class AgentToolLoopEngine {
                       ),
                       kills: hangKills > 0 ? hangKills : 1,
                     });
+                    if (postGreenEnabled) {
+                      observePostGreenRegression({
+                        state: postGreenGuard,
+                        hang: true,
+                      });
+                    }
                   } else {
                     const mutatedFiles = Array.isArray(
                       result.data?.mutatedFiles,
@@ -2656,6 +2765,77 @@ export class AgentToolLoopEngine {
                 observeBashMutationForZeroDiffGate(zeroDiffState);
                 completionGuard?.observeSourceEdit([]);
               }
+              // X10-A: reconcile bash-written paths into editedFiles so
+              // requirement coverage / post-green coverage checks see them.
+              const mutatedFiles = Array.isArray(result.data?.mutatedFiles)
+                ? (result.data.mutatedFiles as string[])
+                : [];
+              reconcileEditedFilesFromGit({
+                workspaceRoot: options.workspaceRoot,
+                editedFiles: zeroDiffState.filesEdited,
+                extraPaths: mutatedFiles,
+              });
+              if (mutatedFiles.length > 0 || result.data?.bashEditDetected) {
+                // Only count mutations on turns AFTER the green latch so a
+                // same-turn edit→verify sequence cannot false-positive.
+                if (
+                  postGreenEnabled &&
+                  postGreenGuard.latchedAtTurn !== null &&
+                  turn > postGreenGuard.latchedAtTurn
+                ) {
+                  observePostGreenEdit(postGreenGuard);
+                }
+              }
+            }
+          }
+
+          // X10-A: after any source edit tool on a later turn, mark post-green.
+          if (
+            postGreenEnabled &&
+            postGreenGuard.latchedAtTurn !== null &&
+            turn > postGreenGuard.latchedAtTurn
+          ) {
+            for (const result of turnToolResults) {
+              if (!result.ok) continue;
+              if (
+                (result.fileDiffs && result.fileDiffs.length > 0) ||
+                isWorkspaceEditToolName(result.toolName)
+              ) {
+                observePostGreenEdit(postGreenGuard);
+              }
+            }
+          }
+
+          // Emit post-green steering when a latched-green run regresses /
+          // hangs after further tinkering; optionally restore last green.
+          // Regressions/hangs may land on the same turn as the latch (e.g.
+          // green then a hung re-run), so this stays outside the turn>latch
+          // edit gate above.
+          if (postGreenEnabled && !pendingPostGreenHint) {
+            const verdict = evaluatePostGreenStopGuard({
+              state: postGreenGuard,
+              ...(postGreenMaxWarnings !== undefined
+                ? { maxWarnings: postGreenMaxWarnings }
+                : {}),
+            });
+            if (verdict) {
+              let restored = false;
+              if (verdict.shouldRestore) {
+                restored = await maybeRestoreLastGreenSnapshot({
+                  state: postGreenGuard,
+                  workspaceRoot: options.workspaceRoot,
+                  restoreSnapshot: defaultRestoreLastGreen,
+                });
+              }
+              pendingPostGreenHint = verdict.message;
+              trajectory.emit(
+                postGreenStopGuardEvent({
+                  turn,
+                  timestamp: nowIso(),
+                  warningIndex: postGreenGuard.warningsTriggered,
+                  restored,
+                }),
+              );
             }
           }
 
@@ -3463,12 +3643,18 @@ export class AgentToolLoopEngine {
           // files that were never modified — even when tests look green.
           // Capped 1–2 nudges for the same missing set; zero overhead when
           // every required existing file was already touched.
+          // X10-A: reconcile bash/git-diff paths into editedFiles first so
+          // bash-written required files are tracked accurately.
           if (
             includeBuiltins &&
             toolCalls.length === 0 &&
             turn < maxTurns &&
             !pendingRequirementCoverageHint
           ) {
+            reconcileEditedFilesFromGit({
+              workspaceRoot: options.workspaceRoot,
+              editedFiles: zeroDiffState.filesEdited,
+            });
             const coverageGap = evaluateRequirementCoverageGate({
               userPrompt: options.userPrompt,
               workspaceRoot: options.workspaceRoot,
@@ -3998,6 +4184,18 @@ export class AgentToolLoopEngine {
       ...(hypothesisPivotState.pivotsInjected > 0
         ? { hypothesisPivots: hypothesisPivotState.pivotsInjected }
         : {}),
+      ...(postGreenEnabled && postGreenGuard.warningsTriggered > 0
+        ? { postGreenStopWarnings: postGreenGuard.warningsTriggered }
+        : {}),
+      ...(postGreenEnabled && postGreenGuard.restoresTriggered > 0
+        ? { postGreenRestores: postGreenGuard.restoresTriggered }
+        : {}),
+      ...(parallelReadTelemetry.parallelReadBatches > 0
+        ? {
+            parallelReadBatches: parallelReadTelemetry.parallelReadBatches,
+            parallelReadCalls: parallelReadTelemetry.parallelReadCalls,
+          }
+        : {}),
       // X2-A adoption metrics (always present when builtins run so callers can
       // assert surgicalFuzzyEdits / syntaxCheckRejections / etc.).
       ...(includeBuiltins ||
@@ -4067,32 +4265,15 @@ export class AgentToolLoopEngine {
     }) => void,
     deadEndBreaker: DeadEndCircuitBreaker | null = null,
     deadEndRollback: DeadEndRollbackCheckpoint | null = null,
+    parallelTelemetry?: ReturnType<typeof createParallelReadTelemetry>,
   ): Promise<AgentToolCallResult[]> {
-    const readOnly = toolCalls.filter((call) => registry.isReadOnly(call.name));
-    const mutating = toolCalls.filter((call) => !registry.isReadOnly(call.name));
-    const results: AgentToolCallResult[] = [];
-
-    // Parallelize read-only tools; keep mutating tools sequential for safety.
-    if (readOnly.length > 0) {
-      const parallel = await Promise.all(
-        readOnly.map((call) =>
-          this.executeOne(
-            call,
-            registry,
-            ctx,
-            turn,
-            trajectory,
-            emitRunEvent,
-            deadEndBreaker,
-            deadEndRollback,
-          ),
-        ),
-      );
-      results.push(...parallel);
-    }
-    for (const call of mutating) {
-      results.push(
-        await this.executeOne(
+    // X10-A: bounded parallel read-only batching with dedupe + order preserve;
+    // mutating tools stay strictly sequential.
+    return executeToolCallsWithParallelReads({
+      toolCalls,
+      isReadOnly: (name) => registry.isReadOnly(name),
+      executeOne: (call) =>
+        this.executeOne(
           call,
           registry,
           ctx,
@@ -4102,22 +4283,7 @@ export class AgentToolLoopEngine {
           deadEndBreaker,
           deadEndRollback,
         ),
-      );
-    }
-
-    // Preserve original call order for the model transcript.
-    const byId = new Map(results.map((result) => [result.callId, result]));
-    return toolCalls.map((call) => {
-      const found = byId.get(call.id);
-      if (found) return found;
-      return {
-        callId: call.id,
-        toolName: call.name,
-        ok: false,
-        isError: true,
-        content: "Tool call was not executed",
-        durationMs: 0,
-      };
+      ...(parallelTelemetry ? { telemetry: parallelTelemetry } : {}),
     });
   }
 
