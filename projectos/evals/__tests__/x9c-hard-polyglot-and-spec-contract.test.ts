@@ -1,6 +1,9 @@
 /**
  * X9-C — hard-polyglot-and-spec-contract 8-task suite (48 → 56 live benchmark).
  */
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -15,6 +18,20 @@ import {
   normalizeSuiteId,
   runEvalSuite,
 } from "../index.js";
+
+/**
+ * Native Make fixtures can keep stale `.o` / binaries from the unpatched grade
+ * when gold overlay sources carry older mtimes. Force a clean rebuild before
+ * the gold grade so offline CI stays deterministic.
+ */
+function cleanNativeBuildArtifacts(workspaceDir: string): void {
+  if (!existsSync(join(workspaceDir, "Makefile"))) return;
+  spawnSync("make", ["clean"], {
+    cwd: workspaceDir,
+    encoding: "utf8",
+    env: process.env,
+  });
+}
 
 describe("X9-C hard-polyglot-and-spec-contract suite", () => {
   it("registers exactly 8 tasks under hard-polyglot-and-spec-contract", () => {
@@ -60,6 +77,7 @@ describe("X9-C hard-polyglot-and-spec-contract suite", () => {
         ).toBe(false);
 
         applyExpectedOverlay(workspaceDir, task.expectedId ?? task.id);
+        cleanNativeBuildArtifacts(workspaceDir);
         const gold = gradeTask({
           task,
           workspaceDir,

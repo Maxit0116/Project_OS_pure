@@ -45,8 +45,14 @@ import {
   isExternalRuntimeRunnerAlias,
   normalizeRunnerAlias,
   preflightEvalRunnerAlias,
+  type CreateEvalRunnerByAliasOptions,
   type EvalRunnerAlias,
 } from "./runners/index.js";
+import {
+  formatLiveProviderSummary,
+  liveProviderKindForAlias,
+  resolveLiveProviderConfig,
+} from "./runners/live-provider-config.js";
 import {
   DEFAULT_EVAL_SUITE,
   EVAL_SUITE_IDS,
@@ -104,6 +110,13 @@ function parseArgs(argv: string[]): {
   reportMd: string | null | true;
   reportJson: string | null | true;
   model: string | null;
+  /** X11-D: `--base-url` override for live OpenAI-compatible / Grok providers. */
+  baseUrl: string | null;
+  /**
+   * X11-D: `--api-key-env NAME` — read the bearer token from this env var
+   * (name only; never pass a raw secret on the CLI).
+   */
+  apiKeyEnv: string | null;
   envFile: string | null;
   concurrency: number | null;
   maxTokens: number | null;
@@ -150,6 +163,8 @@ function parseArgs(argv: string[]): {
   let reportMd: string | null | true = null;
   let reportJson: string | null | true = null;
   let model: string | null = null;
+  let baseUrl: string | null = null;
+  let apiKeyEnv: string | null = null;
   let envFile: string | null = null;
   let concurrency: number | null = null;
   let maxTokens: number | null = null;
@@ -205,6 +220,19 @@ function parseArgs(argv: string[]): {
       const next = argv[++i];
       if (!next) throw new Error("--model requires a model id");
       model = next;
+    } else if (arg === "--base-url") {
+      const next = argv[++i];
+      if (!next) throw new Error("--base-url requires a URL");
+      baseUrl = next;
+    } else if (arg === "--api-key-env") {
+      const next = argv[++i];
+      if (!next) throw new Error("--api-key-env requires an environment variable name");
+      if (/=/.test(next) || next.length > 128) {
+        throw new Error(
+          "--api-key-env expects an env var NAME (e.g. DEEPSEEK_API_KEY), not a secret value",
+        );
+      }
+      apiKeyEnv = next;
     } else if (arg === "--env-file") {
       const next = argv[++i];
       if (!next) throw new Error("--env-file requires a path");
@@ -368,6 +396,8 @@ function parseArgs(argv: string[]): {
     reportMd,
     reportJson,
     model,
+    baseUrl,
+    apiKeyEnv,
     envFile,
     concurrency,
     maxTokens,
@@ -423,10 +453,18 @@ Options:
                          (also: mock-reference, path-a-tool-loop,
                           path-b-claude-code, path-b-codex, path-c-acp,
                           path-c-grok-build, openai-compatible)
-  --model NAME           Override model id for --runner deepseek /
-                         deepseek-baseline / tiered-router (default:
-                         DEEPSEEK_MODEL or deepseek-chat). For tiered-router,
-                         flagship uses FLAGSHIP_MODEL when set.
+  --model NAME           Override model id for live providers (deepseek /
+                         deepseek-baseline / openai-compatible / tiered-router /
+                         grok-build). Defaults: DEEPSEEK_MODEL|OPENAI_COMPAT_MODEL
+                         / grok-build. For tiered-router flagship uses
+                         FLAGSHIP_MODEL|GROK_BUILD_MODEL when set.
+  --base-url URL         X11-D: override OpenAI-compatible / Grok API base URL
+                         (DEEPSEEK_BASE_URL / OPENAI_COMPAT_BASE_URL /
+                         GROK_BUILD_API_URL).
+  --api-key-env NAME     X11-D: read the bearer token from env var NAME
+                         (e.g. DEEPSEEK_API_KEY, OPENAI_COMPAT_API_KEY,
+                         GROK_BUILD_API_KEY). Pass the variable name only —
+                         never a raw secret on the CLI.
   --env-file PATH        Load KEY=VALUE env (e.g. DEEPSEEK_API_KEY) from a
                          local file not checked into git; does not overwrite
                          existing process.env entries
@@ -649,6 +687,88 @@ function isDeepSeekAlias(alias: EvalRunnerAlias): boolean {
   );
 }
 
+function isOpenAiCompatibleFamily(alias: EvalRunnerAlias): boolean {
+  return isDeepSeekAlias(alias);
+}
+
+/**
+ * X11-D: build uniform live-provider options for DeepSeek-family and Grok
+ * runners. Never embeds or logs raw API key values.
+ */
+function buildLiveRunnerFactoryOptions(args: {
+  alias: EvalRunnerAlias;
+  model: string | null;
+  baseUrl: string | null;
+  apiKeyEnv: string | null;
+  maxTokens: number | null;
+  maxRunTokens: number | null;
+  bestOfN: 1 | 2 | 3;
+  explore: boolean | null;
+  noZeroDiffGate: boolean;
+  tieredModels: boolean;
+}): {
+  deepseek?: CreateEvalRunnerByAliasOptions["deepseek"];
+  deepseekBaseline?: CreateEvalRunnerByAliasOptions["deepseekBaseline"];
+  tieredRouter?: CreateEvalRunnerByAliasOptions["tieredRouter"];
+  grokBuild?: CreateEvalRunnerByAliasOptions["grokBuild"];
+  providerSummary: string | null;
+} {
+  const kind = liveProviderKindForAlias(args.alias);
+  if (!kind) {
+    return { providerSummary: null };
+  }
+  const live = resolveLiveProviderConfig({
+    kind,
+    ...(args.baseUrl ? { baseUrl: args.baseUrl } : {}),
+    ...(args.model ? { model: args.model } : {}),
+    ...(args.apiKeyEnv ? { apiKeyEnv: args.apiKeyEnv } : {}),
+  });
+  const providerSummary = formatLiveProviderSummary(live);
+
+  if (kind === "grok-build") {
+    return {
+      providerSummary,
+      grokBuild: {
+        grokBuild: {
+          ...(live.apiKey ? { apiKey: live.apiKey } : {}),
+          baseUrl: live.baseUrl,
+          model: { id: live.model },
+        },
+      },
+    };
+  }
+
+  const deepseekOpts = {
+    providerKind: kind === "openai-compatible" ? ("openai-compatible" as const) : ("deepseek" as const),
+    ...(live.apiKey ? { apiKey: live.apiKey } : {}),
+    baseUrl: live.baseUrl,
+    model: live.model,
+    ...(args.apiKeyEnv ? { apiKeyEnv: args.apiKeyEnv } : {}),
+    ...(args.maxTokens ? { maxOutputTokens: args.maxTokens } : {}),
+    ...(args.maxRunTokens ? { maxRunTokens: args.maxRunTokens } : {}),
+    ...(args.alias !== "deepseek-baseline" && args.bestOfN > 1
+      ? { bestOfN: args.bestOfN }
+      : {}),
+    ...(args.alias !== "deepseek-baseline" && args.explore !== null
+      ? { enableExploreSubagent: args.explore }
+      : {}),
+    ...(args.alias !== "deepseek-baseline" && args.noZeroDiffGate
+      ? { zeroDiffFinishGate: false }
+      : {}),
+    ...(args.alias !== "deepseek-baseline" && args.tieredModels
+      ? { tieredModels: true }
+      : {}),
+  };
+
+  if (args.alias === "deepseek-baseline") {
+    return { providerSummary, deepseekBaseline: deepseekOpts };
+  }
+  if (args.alias === "tiered-router") {
+    return { providerSummary, tieredRouter: deepseekOpts };
+  }
+  return { providerSummary, deepseek: deepseekOpts };
+}
+
 function writeAbCompareArtifacts(input: {
   outDir: string;
   baseline: EvalReport;
@@ -780,10 +900,27 @@ async function main(): Promise<void> {
   // X3-B: multi-language commit-replay harness (TS/Python/Go/Rust fixtures).
   if (suiteIncludesMultiLangCommitReplay(args.suite) && args.taskIds === null) {
     for (const alias of args.runners) {
-      const isDeepSeek = isDeepSeekAlias(alias);
-      if (isDeepSeek && !process.env.DEEPSEEK_API_KEY?.trim()) {
+      const liveOpts = buildLiveRunnerFactoryOptions({
+        alias,
+        model: args.model,
+        baseUrl: args.baseUrl,
+        apiKeyEnv: args.apiKeyEnv,
+        maxTokens: args.maxTokens,
+        maxRunTokens: args.maxRunTokens,
+        bestOfN: args.bestOfN,
+        explore: args.explore,
+        noZeroDiffGate: args.noZeroDiffGate,
+        tieredModels: args.tieredModels,
+      });
+      if (liveOpts.providerSummary) {
+        console.log(`[${alias}] ${liveOpts.providerSummary}`);
+      }
+      if (
+        isOpenAiCompatibleFamily(alias) &&
+        liveOpts.providerSummary?.includes("apiKeySet=no")
+      ) {
         console.warn(
-          `[${alias}] DEEPSEEK_API_KEY is unset — multi-lang tasks will error/skip (CI-safe).`,
+          `[${alias}] live API key unset — multi-lang tasks will error/skip (CI-safe).`,
         );
       }
       if (isExternalRuntimeRunnerAlias(alias)) {
@@ -794,33 +931,13 @@ async function main(): Promise<void> {
           return;
         }
       }
-      const deepseekOpts = {
-        ...(args.model ? { model: args.model } : {}),
-        ...(args.maxTokens ? { maxOutputTokens: args.maxTokens } : {}),
-        ...(args.maxRunTokens ? { maxRunTokens: args.maxRunTokens } : {}),
-        ...(alias !== "deepseek-baseline" && args.bestOfN > 1
-          ? { bestOfN: args.bestOfN }
-          : {}),
-        ...(alias !== "deepseek-baseline" && args.explore !== null
-          ? { enableExploreSubagent: args.explore }
-          : {}),
-        ...(alias !== "deepseek-baseline" && args.noZeroDiffGate
-          ? { zeroDiffFinishGate: false }
-          : {}),
-        ...(alias !== "deepseek-baseline" && args.tieredModels
-          ? { tieredModels: true }
-          : {}),
-      };
       const runner = createEvalRunnerByAlias(alias, {
-        ...(alias === "deepseek" || alias === "openai-compatible"
-          ? { deepseek: deepseekOpts }
+        ...(liveOpts.deepseek ? { deepseek: liveOpts.deepseek } : {}),
+        ...(liveOpts.deepseekBaseline
+          ? { deepseekBaseline: liveOpts.deepseekBaseline }
           : {}),
-        ...(alias === "deepseek-baseline"
-          ? { deepseekBaseline: deepseekOpts }
-          : {}),
-        ...(alias === "tiered-router"
-          ? { tieredRouter: deepseekOpts }
-          : {}),
+        ...(liveOpts.tieredRouter ? { tieredRouter: liveOpts.tieredRouter } : {}),
+        ...(liveOpts.grokBuild ? { grokBuild: liveOpts.grokBuild } : {}),
       });
       const runnerOut = join(
         args.outDir,
@@ -872,9 +989,27 @@ async function main(): Promise<void> {
   if (codingTasks.length > 0) {
     for (const alias of args.runners) {
       const isDeepSeek = isDeepSeekAlias(alias);
-      if (isDeepSeek && !process.env.DEEPSEEK_API_KEY?.trim()) {
+      const liveOpts = buildLiveRunnerFactoryOptions({
+        alias,
+        model: args.model,
+        baseUrl: args.baseUrl,
+        apiKeyEnv: args.apiKeyEnv,
+        maxTokens: args.maxTokens,
+        maxRunTokens: args.maxRunTokens,
+        bestOfN: args.bestOfN,
+        explore: args.explore,
+        noZeroDiffGate: args.noZeroDiffGate,
+        tieredModels: args.tieredModels,
+      });
+      if (liveOpts.providerSummary) {
+        console.log(`[${alias}] ${liveOpts.providerSummary}`);
+      }
+      if (
+        isOpenAiCompatibleFamily(alias) &&
+        liveOpts.providerSummary?.includes("apiKeySet=no")
+      ) {
         console.warn(
-          `[${alias}] DEEPSEEK_API_KEY is unset — tasks will be reported as skipped/errors (CI-safe).`,
+          `[${alias}] live API key unset — tasks will be reported as skipped/errors (CI-safe).`,
         );
       }
       if (isExternalRuntimeRunnerAlias(alias)) {
@@ -885,34 +1020,13 @@ async function main(): Promise<void> {
           return;
         }
       }
-      const deepseekOpts = {
-        ...(args.model ? { model: args.model } : {}),
-        ...(args.maxTokens ? { maxOutputTokens: args.maxTokens } : {}),
-        ...(args.maxRunTokens ? { maxRunTokens: args.maxRunTokens } : {}),
-        ...(alias !== "deepseek-baseline" && args.bestOfN > 1
-          ? { bestOfN: args.bestOfN }
-          : {}),
-        // V14-1 / V14-2 Path C toggles — never applied to deepseek-baseline.
-        ...(alias !== "deepseek-baseline" && args.explore !== null
-          ? { enableExploreSubagent: args.explore }
-          : {}),
-        ...(alias !== "deepseek-baseline" && args.noZeroDiffGate
-          ? { zeroDiffFinishGate: false }
-          : {}),
-        ...(alias !== "deepseek-baseline" && args.tieredModels
-          ? { tieredModels: true }
-          : {}),
-      };
       const runner = createEvalRunnerByAlias(alias, {
-        ...(alias === "deepseek" || alias === "openai-compatible"
-          ? { deepseek: deepseekOpts }
+        ...(liveOpts.deepseek ? { deepseek: liveOpts.deepseek } : {}),
+        ...(liveOpts.deepseekBaseline
+          ? { deepseekBaseline: liveOpts.deepseekBaseline }
           : {}),
-        ...(alias === "deepseek-baseline"
-          ? { deepseekBaseline: deepseekOpts }
-          : {}),
-        ...(alias === "tiered-router"
-          ? { tieredRouter: deepseekOpts }
-          : {}),
+        ...(liveOpts.tieredRouter ? { tieredRouter: liveOpts.tieredRouter } : {}),
+        ...(liveOpts.grokBuild ? { grokBuild: liveOpts.grokBuild } : {}),
       });
       const runnerOut = join(
         args.outDir,

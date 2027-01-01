@@ -46,6 +46,7 @@ export {
   createOpenAiCompatibleToolLoopModel,
   extractPromptCacheHitTokens,
   resolveDeepSeekConfig,
+  resolveOpenAiCompatibleConfig,
   redactSecrets,
   openAiChatCompletionsUrl,
   toOpenAiMessages,
@@ -55,6 +56,20 @@ export {
   DEFAULT_DEEPSEEK_MODEL,
   type OpenAiCompatibleModelOptions,
 } from "./openai-compatible-model.js";
+export {
+  DEFAULT_GROK_BUILD_BASE_URL,
+  DEFAULT_GROK_BUILD_MODEL,
+  LIVE_DEEPSEEK_DEFAULT_BASE_URL,
+  LIVE_DEEPSEEK_DEFAULT_MODEL,
+  LIVE_PROVIDER_DEFAULT_API_KEY_ENV,
+  formatLiveProviderSummary,
+  liveProviderKindForAlias,
+  missingLiveApiKeyMessage,
+  resolveLiveProviderConfig,
+  type LiveProviderConfig,
+  type LiveProviderKind,
+  type ResolveLiveProviderConfigInput,
+} from "./live-provider-config.js";
 export { createOracleToolLoopModel } from "./oracle-model.js";
 export {
   EVAL_RUNNER_ALIASES,

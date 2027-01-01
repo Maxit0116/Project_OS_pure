@@ -307,6 +307,7 @@ export {
   createOracleToolLoopModel,
   extractPromptCacheHitTokens,
   resolveDeepSeekConfig,
+  resolveOpenAiCompatibleConfig,
   redactSecrets,
   toOpenAiMessages,
   countSystemMessages,
@@ -321,6 +322,12 @@ export {
   DEFAULT_DEEPSEEK_MAX_RUN_TOKENS,
   DEFAULT_DEEPSEEK_REASONER_MODEL,
   MissingApiKeyError,
+  resolveLiveProviderConfig,
+  formatLiveProviderSummary,
+  liveProviderKindForAlias,
+  missingLiveApiKeyMessage,
+  DEFAULT_GROK_BUILD_BASE_URL,
+  DEFAULT_GROK_BUILD_MODEL,
 } from "./runners/index.js";
 export type {
   AgentToolLoopEvalRunnerOptions,
@@ -335,7 +342,41 @@ export type {
   RuntimeAdapterEvalRunnerOptions,
   ToolLoopEvalModelMode,
   CreateEvalRunnerByAliasOptions,
+  LiveProviderConfig,
+  LiveProviderKind,
 } from "./runners/index.js";
+
+export {
+  PATH_C_LIVE_56_SUITE_IDS,
+  PATH_C_LIVE_56_TASK_COUNT,
+  PATH_C_LIVE_56_SUPPLEMENTAL_LARGE_REPO_TASK_IDS,
+  listPathCLive56PrimaryTasks,
+  listPathCLive56TaskIds,
+  listPathCLive56Tasks,
+  validatePathCLive56Manifest,
+} from "./path-c-live-56-manifest.js";
+export type {
+  PathCLive56FixtureIssue,
+  PathCLive56ManifestReport,
+  PathCLive56SuiteId,
+} from "./path-c-live-56-manifest.js";
+
+export {
+  X9_FAILURE_MODE_FIXTURES,
+  runOfflinePipelineRegression,
+  runOfflineProviderReportSchemaParity,
+  runOfflineQuotaFailFastPipeline,
+  runOfflineSweBenchRoundTripPipeline,
+  runOfflineX9FailureToRegressionPipeline,
+} from "./offline-pipeline-regression.js";
+export type {
+  OfflineFailureToRegressionResult,
+  OfflinePipelineRegressionReport,
+  OfflineProviderSchemaParityResult,
+  OfflineQuotaFailFastResult,
+  OfflineSweBenchRoundTripResult,
+  X9FailureMode,
+} from "./offline-pipeline-regression.js";
 
 export {
   compareAbReports,

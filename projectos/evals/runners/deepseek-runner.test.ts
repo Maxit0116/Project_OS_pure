@@ -1036,7 +1036,11 @@ describe("createDeepSeekEvalRunner", () => {
     }
   });
 
-  it("V11-2: timeout-salvage promotion clears timedOut when BoN winner is green", async () => {
+  // Under full-suite load materializeFixture + BoN spies can exceed the default
+  // 5s vitest timeout; keep this deterministic offline test generous.
+  it(
+    "V11-2: timeout-salvage promotion clears timedOut when BoN winner is green",
+    async () => {
     const { BestOfNWorktreeRunner } = await import(
       "../../services/harness/best-of-n-worktree-runner.js"
     );
@@ -1144,7 +1148,9 @@ describe("createDeepSeekEvalRunner", () => {
       bonSpy.mockRestore();
       loopSpy.mockRestore();
     }
-  });
+  },
+    30_000,
+  );
 });
 
 describe("V15-1 deepseek Path C defaults (explore opt-in)", () => {

@@ -131,16 +131,22 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 | `codex` / `path-b-codex` | `codex` | Path C Codex CLI runtime adapter |
 | `acp` / `path-c-acp` | `acp` | Path C ACP JSON-RPC runtime adapter |
 | `grok-build` / `path-c-grok-build` | `grok-build` | V13-4 Grok Build Cloud Agents REST adapter |
-| `deepseek` / `openai-compatible` | `deepseek` | Live DeepSeek / OpenAI-compatible chat-completions tool loop (Path C upgrades on) |
+| `deepseek` | `deepseek` | Live DeepSeek chat-completions tool loop (Path C upgrades on) |
+| `openai-compatible` | `openai-compatible` | X11-D: any OpenAI-compatible baseUrl+model (same loop/report schema; distinct runner id) |
 | `deepseek-baseline` | `deepseek-baseline` | V13-2 raw DeepSeek harness — same model/tools/grader, Path C upgrades off |
 
-Live DeepSeek env (never commit keys):
+Live DeepSeek / OpenAI-compatible env (never commit keys):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DEEPSEEK_API_KEY` | _(required)_ | Bearer token; runner skips tasks if unset |
+| `DEEPSEEK_API_KEY` | _(required for `--runner deepseek`)_ | Bearer token; runner skips tasks if unset |
 | `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible base URL |
 | `DEEPSEEK_MODEL` | `deepseek-chat` | Model id (override with `--model`) |
+| `OPENAI_COMPAT_API_KEY` / `OPENAI_API_KEY` | _(fallback for `--runner openai-compatible`)_ | Prefer these over `DEEPSEEK_API_KEY` for custom endpoints |
+| `OPENAI_COMPAT_BASE_URL` / `OPENAI_BASE_URL` | _(falls back to DeepSeek URL)_ | Custom OpenAI-compatible base URL |
+| `OPENAI_COMPAT_MODEL` / `OPENAI_MODEL` | _(falls back to DeepSeek model)_ | Custom model id |
+
+CLI provider overrides (X11-D): `--base-url URL`, `--api-key-env NAME` (env var **name** only — never a raw secret), `--model NAME`. A/B JSON/MD schemas and real token accounting stay identical across DeepSeek vs openai-compatible; X10-D `provider_quota_error` HTTP 402/401 fail-fast is preserved.
 
 Grok Build env (never commit keys):
 
@@ -149,6 +155,7 @@ Grok Build env (never commit keys):
 | `GROK_BUILD_API_KEY` | _(preferred)_ | Bearer token for Cloud Agents API |
 | `CURSOR_API_KEY` | _(fallback)_ | Used only when `GROK_BUILD_API_KEY` is unset |
 | `GROK_BUILD_API_URL` | `https://api.cursor.com` | Cloud Agents API base URL |
+| `GROK_BUILD_MODEL` | `grok-build` | Optional model id (`--model` override) |
 
 ## Plug in an engine
 
