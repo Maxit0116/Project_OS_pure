@@ -8,10 +8,18 @@
  */
 
 import {
+  capMarkdownToTokens,
+  DEFAULT_MULTI_RULES_MAX_TOKENS,
+  loadMultiRulesCompatibilityMarkdown,
+  type LoadMultiRulesCompatibilityOptions,
+} from "../harness/instructions.js";
+import {
   discoverRepoBootstrap,
   formatRepoBootstrapBlock,
   type RepoBootstrapResult,
 } from "../harness/repo-context-bootstrap.js";
+
+export { DEFAULT_MULTI_RULES_MAX_TOKENS };
 
 /**
  * X3-A: Turn-1 repoBootstrap stays ultra-lean so the static prefix remains
@@ -173,22 +181,92 @@ export interface RepoBootstrapInjection {
   estimatedTokens: number;
 }
 
+export interface RepoBootstrapInjectionOptions {
+  globalDir?: string;
+  homeDir?: string;
+  /** Selected file, so subdirectory PROJECTOS/AGENTS/CLAUDE/.cursorrules load. */
+  selectedFilePath?: string;
+  /**
+   * Compatibility-block token cap (chars/4). Default
+   * {@link DEFAULT_MULTI_RULES_MAX_TOKENS}. `0` disables the addendum.
+   * This budget is separate from the X3-A lean cap so cursor-rules / CI
+   * noise stays out of the 180-token command block.
+   */
+  multiRulesMaxTokens?: number;
+  readFile?: LoadMultiRulesCompatibilityOptions["readFile"];
+  exists?: LoadMultiRulesCompatibilityOptions["exists"];
+}
+
+/**
+ * Layered compatibility files that the lean Turn-1 block does not already
+ * preview. AGENTS.md / CLAUDE.md paths kept by {@link leanRepoBootstrapResult}
+ * are suppressed; `.cursor/rules` is never part of this filename set.
+ * No timestamps — the frozen prefix stays byte-stable across turns.
+ */
+export function buildMultiRulesBootstrapAddendum(
+  workspaceRoot: string,
+  lean: RepoBootstrapResult,
+  options: RepoBootstrapInjectionOptions = {},
+): string {
+  const maxTokens = options.multiRulesMaxTokens ?? DEFAULT_MULTI_RULES_MAX_TOKENS;
+  if (maxTokens <= 0) return "";
+  const previews = lean.instructions
+    .map((file) => file.preview)
+    .filter((preview) => preview.trim().length > 0)
+    .join("\n\n");
+  let markdown = "";
+  try {
+    markdown = loadMultiRulesCompatibilityMarkdown({
+      workspaceRoot,
+      suppressRelativePaths: lean.instructions.map((file) => file.path),
+      ...(previews ? { alreadyInjectedMarkdown: previews } : {}),
+      ...(options.globalDir ? { globalDir: options.globalDir } : {}),
+      ...(options.homeDir ? { homeDir: options.homeDir } : {}),
+      ...(options.selectedFilePath
+        ? { selectedFilePath: options.selectedFilePath }
+        : {}),
+      ...(options.readFile ? { readFile: options.readFile } : {}),
+      ...(options.exists ? { exists: options.exists } : {}),
+    });
+  } catch {
+    return "";
+  }
+  const capped = capMarkdownToTokens(markdown, maxTokens);
+  if (!capped) return "";
+  // The injector appends one trailing newline. Keep that inside the token cap.
+  if (Math.ceil((capped.length + 1) / 4) <= maxTokens) return capped;
+  return capMarkdownToTokens(markdown, Math.max(0, maxTokens - 1));
+}
+
 /**
  * Discover + format a compact bootstrap block. Safe to call on non-repos
  * (returns a tiny header-only block). Never includes wall-clock timestamps
  * so the frozen system prefix stays byte-stable across turns.
  *
  * X3-A default cap is 180 tokens (canonical commands + AGENTS/CLAUDE only).
+ * X13-D appends a separately capped multi-rules addendum (PROJECTOS.md,
+ * .cursorrules, global rules, and not-yet-injected subdirectory files).
+ * Files the lean block already injects are omitted. `.cursor/rules` and CI
+ * workflows stay out.
  */
 export function buildRepoBootstrapInjection(
   workspaceRoot: string,
   maxTokens: number = DEFAULT_REPO_BOOTSTRAP_MAX_TOKENS,
+  options: RepoBootstrapInjectionOptions = {},
 ): RepoBootstrapInjection {
   const discovered = discoverRepoBootstrap(workspaceRoot);
   // Keep discoveredAt literal so format stays cache-stable.
   discovered.discoveredAt = "turn-1";
   const result = leanRepoBootstrapResult(discovered);
-  const block = formatRepoBootstrapBlock(result, maxTokens);
+  const leanBlock = formatRepoBootstrapBlock(result, maxTokens);
+  const addendum = buildMultiRulesBootstrapAddendum(
+    workspaceRoot,
+    result,
+    options,
+  );
+  const block = addendum
+    ? `${leanBlock.trimEnd()}\n\n${addendum.trim()}\n`
+    : leanBlock;
   const estimatedTokens = Math.max(1, Math.ceil(block.length / 4));
   return { block, result, estimatedTokens };
 }

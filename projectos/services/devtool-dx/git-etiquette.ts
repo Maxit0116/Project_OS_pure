@@ -373,3 +373,43 @@ export class GitEtiquette {
     return parts.join("\n");
   }
 }
+
+/**
+ * X13-D — staged-area protection stays a callable guard.
+ *
+ * The backend does create commits (`commitGitWorkingTree`, worktree
+ * `commitOwnedChanges`, delegation patch snapshots). Those call sites are
+ * outside this milestone's edit boundary, so this module does not wrap them
+ * and never runs `git commit`. Call `snapshotStaged` + `guardMutations`, or
+ * `guardStagedPaths`, before a caller commits.
+ */
+export const GIT_ETIQUETTE_LIVE_COMMIT_BOUNDARY = {
+  appliedToLiveCommitPath: false as const,
+  callSites: [
+    "services/git-context-service.ts#commitGitWorkingTree",
+    "services/agent-tool-loop/sandbox/worktree-manager.ts#commitOwnedChanges",
+    "services/agent-tool-loop/delegation/patch-collector.ts",
+  ],
+  reason:
+    "Project OS creates local commits from git-context-service and worktree helpers. Those files are outside the X13-D backend wiring boundary, so GitEtiquette is not invoked on that path. Use snapshotStaged() and guardMutations() (or the devtool git-guard CLI / POST /api/devtool/git-etiquette/guard) before a commit. This guard never runs git commit.",
+} as const;
+
+/**
+ * Snapshot the index when needed, then warn or block paths that intersect it.
+ * Does not stage, unstage, or commit.
+ */
+export function guardStagedPaths(
+  etiquette: GitEtiquette,
+  cwd: string,
+  intendedPaths: readonly string[],
+  mode?: StagedGuardMode,
+): StagedGuardResult {
+  const existing = etiquette.getStagedSnapshot();
+  if (!existing || existing.cwd !== cwd) {
+    etiquette.snapshotStaged(cwd);
+  }
+  return etiquette.guardMutations(intendedPaths, {
+    ...(mode ? { mode } : {}),
+    cwd,
+  });
+}

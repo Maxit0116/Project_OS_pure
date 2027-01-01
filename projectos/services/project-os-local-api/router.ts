@@ -25,6 +25,10 @@ import {
   registerNextGenBotRoutes,
   type NextGenBotRouteDeps,
 } from "./next-gen-bot-routes.js";
+import {
+  registerDevtoolDxRoutes,
+  type DevtoolDxRouteDeps,
+} from "../devtool-dx/local-api-routes.js";
 
 export { registerNextGenBotRoutes } from "./next-gen-bot-routes.js";
 export type { NextGenBotRouteDeps, NextGenBotRouteState } from "./next-gen-bot-routes.js";
@@ -139,6 +143,13 @@ export type LocalApiHttpServerOptions = {
    * Set false to register manually via {@link registerNextGenBotRoutes}.
    */
   registerNextGenRoutes?: boolean;
+  /** X13-D Doctor / spend / git-etiquette JSON routes. */
+  devtoolDx?: DevtoolDxRouteDeps;
+  /**
+   * When true (default), register devtool DX routes on create.
+   * Set false to register manually via {@link registerDevtoolDxRoutes}.
+   */
+  registerDevtoolDxRoutes?: boolean;
 };
 
 export type LocalApiHttpServerHandle = {
@@ -169,6 +180,10 @@ export async function createLocalApiHttpServer(
 
   if (options.registerNextGenRoutes !== false) {
     registerNextGenBotRoutes(router, options.nextGenBot ?? {});
+  }
+
+  if (options.registerDevtoolDxRoutes !== false) {
+    registerDevtoolDxRoutes(router, options.devtoolDx ?? {});
   }
 
   const server = createServer((req, res) => {
