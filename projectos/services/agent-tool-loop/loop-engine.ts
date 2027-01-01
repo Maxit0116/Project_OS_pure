@@ -100,6 +100,7 @@ import {
   shouldInjectMidRunDiagnosticPivot,
 } from "./mid-run-diagnostic-pivot.js";
 import { resolveProtectedPaths } from "./protected-files.js";
+import { ensureExternalAgentScratch } from "./scratch-root.js";
 import {
   appendRepoBootstrapToSystemPrompt,
   buildRepoBootstrapInjection,
@@ -221,6 +222,21 @@ function resolveDeadEndCircuitBreaker(
       : {}),
     ...(raw.zeroEditExit0HardThreshold !== undefined
       ? { zeroEditExit0HardThreshold: raw.zeroEditExit0HardThreshold }
+      : {}),
+    ...(raw.failingCommandHardBlockThreshold !== undefined
+      ? {
+          failingCommandHardBlockThreshold:
+            raw.failingCommandHardBlockThreshold,
+        }
+      : {}),
+    ...(raw.failingSignatureHardBlockThreshold !== undefined
+      ? {
+          failingSignatureHardBlockThreshold:
+            raw.failingSignatureHardBlockThreshold,
+        }
+      : {}),
+    ...(raw.maxFailingTestEscalations !== undefined
+      ? { maxFailingTestEscalations: raw.maxFailingTestEscalations }
       : {}),
   });
 }
@@ -516,6 +532,17 @@ export class AgentToolLoopEngine {
     const maxWallClockMs = options.budget?.maxWallClockMs ?? DEFAULT_MAX_WALL_MS;
     const maxTokens = options.budget?.maxTokens;
     const maxToolCalls = options.budget?.maxToolCalls ?? DEFAULT_MAX_TOOL_CALLS;
+    // X5-A: move apply-backups out of the target git tree before any edits.
+    try {
+      ensureExternalAgentScratch({
+        workspaceRoot: options.workspaceRoot,
+        ...(options.applyBackupsRoot
+          ? { applyBackupsRoot: options.applyBackupsRoot }
+          : {}),
+      });
+    } catch {
+      // Best-effort — recoverable writes still require workspace/.projectos.
+    }
     const projectOSRoot =
       options.projectOSRoot ?? join(options.workspaceRoot, ".projectos");
     const nodeId = options.nodeId ?? "agent_tool_loop";
@@ -2727,6 +2754,9 @@ export class AgentToolLoopEngine {
               workspaceRoot: options.workspaceRoot,
               state: actualDiffPathGate,
               isCodingTask: includeBuiltins,
+              ...(protectedPaths.length > 0
+                ? { protectedPaths }
+                : {}),
             });
             if (actualDiffRejection) {
               pendingCompletionGuardHint = actualDiffRejection.message;
@@ -3161,13 +3191,17 @@ export class AgentToolLoopEngine {
             compactedCharsSaved: compactedCharsSavedTotal,
           }
         : {}),
-      ...(completionGuard
+      ...(completionGuard || actualDiffPathGate.rejections > 0
         ? (() => {
-            const t = completionGuard.getTelemetry();
+            const t = completionGuard?.getTelemetry();
+            // X5-A: count actual-diff required-path rejections in the same
+            // preFinishGateTriggers telemetry Baseline already reports.
+            const preFinishGateTriggers =
+              (t?.preFinishGateTriggers ?? 0) + actualDiffPathGate.rejections;
             return {
-              bestCheckpointRestores: t.bestCheckpointRestores,
-              zeroEditGuardTriggers: t.zeroEditGuardTriggers,
-              preFinishGateTriggers: t.preFinishGateTriggers,
+              bestCheckpointRestores: t?.bestCheckpointRestores ?? 0,
+              zeroEditGuardTriggers: t?.zeroEditGuardTriggers ?? 0,
+              preFinishGateTriggers,
             };
           })()
         : {}),

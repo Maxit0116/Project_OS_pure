@@ -361,6 +361,7 @@ export {
   DeadEndCircuitBreaker,
   createDeadEndCircuitBreaker,
   normalizeEditSignature,
+  normalizeBashCommand,
   normalizeProbeOutput,
   fingerprintBashProbe,
   hasSoftFailureSignal,
@@ -646,7 +647,7 @@ export type {
   ActualDiffRequiredPathGateState,
 } from "./completion-and-checkpoint-guard.js";
 
-/** X4-A protected-file guard for edit_file / write_file. */
+/** X4-A / X5-A protected-file guard for edit_file / write_file / bash. */
 export {
   PROTECTED_FILE_MARKER,
   normalizeProtectedPath,
@@ -654,7 +655,19 @@ export {
   resolveProtectedPaths,
   isProtectedPath,
   formatProtectedFileError,
+  formatProtectedFileBashRevertNotice,
+  restoreProtectedPath,
+  revertProtectedBashMutations,
 } from "./protected-files.js";
+
+/** X5-A external apply-backups scratch root (out of target git tree). */
+export {
+  DEFAULT_EXTERNAL_SCRATCH_DIRNAME,
+  hashWorkspaceRoot,
+  resolveExternalScratchRoot,
+  ensureExternalAgentScratch,
+} from "./scratch-root.js";
+export type { EnsureExternalScratchResult } from "./scratch-root.js";
 
 /** X4-A mid-run clean-context diagnostic pivot. */
 export {

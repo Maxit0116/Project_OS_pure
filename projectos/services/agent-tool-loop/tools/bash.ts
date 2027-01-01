@@ -39,6 +39,7 @@ import {
   isTsEditPath,
 } from "../../harness/ts-language-service.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
+import { revertProtectedBashMutations } from "../protected-files.js";
 import { resolveHostProjectOsBinDir } from "../sandbox/os-sandbox-wrapper.js";
 import { X2_BASH_COMPRESS_THRESHOLD_CHARS } from "../x2-adoption.js";
 import { listChangedFilesFromGit } from "./select-impacted-tests.js";
@@ -465,6 +466,31 @@ export const bashTool: AgentToolDefinition = {
         beforePorcelainPaths,
       );
 
+      // X5-A: restore any protected-path mutations from bash (sed/heredoc/cp)
+      // so mustNotTouchPaths / explicit protectedPaths stay clean.
+      let protectedNotices: string[] = [];
+      if (
+        mutation &&
+        mutation.mutatedFiles.length > 0 &&
+        ctx.protectedPaths &&
+        ctx.protectedPaths.length > 0
+      ) {
+        const reverted = revertProtectedBashMutations({
+          workspaceRoot: ctx.workspaceRoot,
+          mutatedFiles: mutation.mutatedFiles,
+          protectedPaths: ctx.protectedPaths,
+        });
+        protectedNotices = reverted.notices;
+        mutation = {
+          ...mutation,
+          mutatedFiles: reverted.remainingMutatedFiles,
+          bashEditDetected: reverted.remainingMutatedFiles.length > 0,
+          sourceEditDetected: reverted.remainingMutatedFiles.some((p) =>
+            /\.(?:[cm]?[jt]sx?|mjs|cjs|json|md|py|go|rs)$/i.test(p),
+          ),
+        };
+      }
+
       // X3-A: never report success when the real exit code is non-zero
       // (pipefail mid-pipe failures must surface as failed).
       const ok = alignOkWithExitCode(input.ok, input.exitCode);
@@ -504,6 +530,11 @@ export const bashTool: AgentToolDefinition = {
       if (!/\[EXIT_CODE=-?\d+\]/.test(outputText)) {
         outputText = outputText ? `${outputText}\n${exitMarker}` : exitMarker;
       }
+      if (protectedNotices.length > 0) {
+        outputText = outputText
+          ? `${outputText}\n\n${protectedNotices.join("\n")}`
+          : protectedNotices.join("\n");
+      }
 
       const payload: Record<string, unknown> = {
         ...input.payloadBase,
@@ -513,6 +544,9 @@ export const bashTool: AgentToolDefinition = {
         bashEditDetected: enriched.bashEditDetected,
         mutatedFiles: enriched.mutatedFiles,
       };
+      if (protectedNotices.length > 0) {
+        payload.protectedPathReverts = protectedNotices;
+      }
       if (compressed.compressed) {
         payload.outputCompressed = true;
         payload.outputOriginalChars = compressed.compression?.originalChars;

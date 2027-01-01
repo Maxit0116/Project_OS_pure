@@ -1,5 +1,5 @@
 /**
- * Path C V19 / V20 / V24 — Dead-End Circuit Breaker.
+ * Path C V19 / V20 / V24 / X5-A — Dead-End Circuit Breaker.
  *
  * Stops live DeepSeek failure modes:
  * 1. Identical / no-op `edit_file` death spirals — X3-A caps consecutive
@@ -27,12 +27,17 @@
  *    `testsSkipped === false` or an official repo test runner (never
  *    `/tmp` / `-e` scratch probes). Official tests are never hard-blocked
  *    by the zero-edit breaker while verification is still red.
+ * 5. X5-A anti-thrash: hard-block the next identical failing test command
+ *    after 2 consecutive no-edit retries, OR after the same failing-test
+ *    signature appears 3 times in a row — and cap total failing-test
+ *    escalations so a task cannot burn 10 breaker trips to `max_turns`.
  */
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { fingerprintTestFailureOutput } from "../../harness/bash-test-watchdog.js";
 import {
   collectInlineTsDiagnostics,
   formatTsDiagnosticsBlock,
@@ -60,6 +65,18 @@ const DEFAULT_NO_EDIT_BASH_HARD_BLOCK_THRESHOLD = 5;
 const DEFAULT_ZERO_EDIT_EXIT0_SOFT_THRESHOLD = 3;
 /** V24: hard-block further zero-edit exit-0 bash at this streak. */
 const DEFAULT_ZERO_EDIT_EXIT0_HARD_THRESHOLD = 5;
+/**
+ * X5-A: after this many consecutive identical failing commands with no
+ * intervening source edit, hard-block the next identical retry.
+ */
+const DEFAULT_FAILING_COMMAND_HARD_BLOCK_THRESHOLD = 2;
+/**
+ * X5-A: after this many consecutive identical failing-test signatures,
+ * hard-block the next identical retry (even across minor source tweaks).
+ */
+const DEFAULT_FAILING_SIGNATURE_HARD_BLOCK_THRESHOLD = 3;
+/** X5-A: cap failing-test thrash escalations per run (prevents breaker=10). */
+const DEFAULT_MAX_FAILING_TEST_ESCALATIONS = 3;
 /** X3-A: ~40-line window (20 above + target + 19 below). */
 const SNIPPET_RADIUS = 20;
 const MAX_SNIPPET_CHARS = 4_000;
@@ -100,6 +117,21 @@ export interface DeadEndCircuitBreakerOptions {
    * Must be > zeroEditExit0SoftThreshold.
    */
   zeroEditExit0HardThreshold?: number;
+  /**
+   * X5-A: consecutive identical failing test commands (no intervening source
+   * edit) before hard-blocking the next retry (default 2).
+   */
+  failingCommandHardBlockThreshold?: number;
+  /**
+   * X5-A: consecutive identical failing-test signatures before hard-blocking
+   * the next retry (default 3).
+   */
+  failingSignatureHardBlockThreshold?: number;
+  /**
+   * X5-A: max failing-test thrash escalations per run (default 3).
+   * Prevents looping breaker trips all the way to max_turns.
+   */
+  maxFailingTestEscalations?: number;
 }
 
 export type DeadEndEditBlockReason =
@@ -141,7 +173,10 @@ export interface DeadEndBashPivot {
 
 export type DeadEndBashBlockReason =
   | "repetitive_no_edit_probe"
-  | "zero_edit_exit0_spin";
+  | "zero_edit_exit0_spin"
+  | "repeated_failing_command"
+  | "repeated_failing_signature"
+  | "failing_test_escalation_cap";
 
 export interface DeadEndBashBlock {
   blocked: true;
@@ -271,6 +306,43 @@ function extractBashCommand(args: Record<string, unknown>): string {
     return [args.command, ...args.args].filter(Boolean).join(" ");
   }
   return stableStringify(args);
+}
+
+/** Canonicalize a bash command for thrash detection (whitespace / quotes). */
+export function normalizeBashCommand(command: string): string {
+  return normalizeText(command)
+    .replace(/['"`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function buildFailingTestBlockContent(input: {
+  reason: DeadEndBashBlockReason;
+  streak: number;
+  command?: string;
+}): string {
+  const cmd = input.command ? ` \`${input.command.slice(0, 120)}\`` : "";
+  if (input.reason === "failing_test_escalation_cap") {
+    return (
+      `Dead-end circuit breaker: failing-test thrash escalation cap reached ` +
+      `(${input.streak}). Stop re-running the same failing test${cmd}. ` +
+      `Inspect the failing assertion/symbol, change strategy (different root ` +
+      `cause or file), and only re-test after a meaningful source edit.`
+    );
+  }
+  if (input.reason === "repeated_failing_signature") {
+    return (
+      `Dead-end circuit breaker: identical failing test signature repeated ` +
+      `${input.streak}x in a row${cmd}. Do not re-run the same failing command. ` +
+      `Inspect the failing assertion/symbol and change approach before testing again.`
+    );
+  }
+  return (
+    `Dead-end circuit breaker: blocked duplicate failing test command${cmd} ` +
+    `(${input.streak} consecutive failures with no intervening source edit). ` +
+    `Inspect the failing assertion/symbol and edit source — do not re-run the ` +
+    `same failing command.`
+  );
 }
 
 function snippetAroundTarget(
@@ -482,6 +554,9 @@ export class DeadEndCircuitBreaker {
   private readonly noEditBashHardBlockThreshold: number;
   private readonly zeroEditExit0SoftThreshold: number;
   private readonly zeroEditExit0HardThreshold: number;
+  private readonly failingCommandHardBlockThreshold: number;
+  private readonly failingSignatureHardBlockThreshold: number;
+  private readonly maxFailingTestEscalations: number;
 
   private lastEditSignature: string | null = null;
   private lastEditOutcomeKey: string | null = null;
@@ -501,6 +576,18 @@ export class DeadEndCircuitBreaker {
   private bashFailStreak = 0;
   private editsSinceBashFailure = 0;
   private lastBashPivotFingerprint: string | null = null;
+
+  /**
+   * X5-A: canonical (normalizedCommand, failingTestSignature) thrash tracker.
+   */
+  private lastFailingCommand: string | null = null;
+  private consecutiveSameFailingCommand = 0;
+  private lastFailingSignature: string | null = null;
+  private consecutiveSameFailingSignature = 0;
+  private failingTestEscalations = 0;
+  private blockedFailingCommand: string | null = null;
+  private blockedFailingSignature: string | null = null;
+  private failingTestEscalationCapHit = false;
 
   /**
    * V20: consecutive no-edit bash probes (any exit code) with repeated /
@@ -557,6 +644,21 @@ export class DeadEndCircuitBreaker {
       this.zeroEditExit0SoftThreshold + 1,
       options.zeroEditExit0HardThreshold ??
         DEFAULT_ZERO_EDIT_EXIT0_HARD_THRESHOLD,
+    );
+    this.failingCommandHardBlockThreshold = Math.max(
+      2,
+      options.failingCommandHardBlockThreshold ??
+        DEFAULT_FAILING_COMMAND_HARD_BLOCK_THRESHOLD,
+    );
+    this.failingSignatureHardBlockThreshold = Math.max(
+      2,
+      options.failingSignatureHardBlockThreshold ??
+        DEFAULT_FAILING_SIGNATURE_HARD_BLOCK_THRESHOLD,
+    );
+    this.maxFailingTestEscalations = Math.max(
+      1,
+      options.maxFailingTestEscalations ??
+        DEFAULT_MAX_FAILING_TEST_ESCALATIONS,
     );
   }
 
@@ -667,7 +769,9 @@ export class DeadEndCircuitBreaker {
   }
 
   /**
-   * V20/V24: Pre-execution gate for bash / run_shell.
+   * V20/V24/X5-A: Pre-execution gate for bash / run_shell.
+   * - X5-A: hard-blocks repeated failing test commands / signatures and caps
+   *   total failing-test thrash escalations.
    * - V20: hard-blocks when the no-edit repetitive probe streak already hit
    *   the pivot once and the next call would continue the same spin.
    * - V24: hard-blocks when the zero-edit exit-0 streak already reached the
@@ -680,6 +784,109 @@ export class DeadEndCircuitBreaker {
     if (!isBashTool(input.toolName)) return null;
 
     const command = extractBashCommand(input.arguments);
+    const normalizedCommand = normalizeBashCommand(command);
+
+    // X5-A: failing-test anti-thrash (applies to official tests too — that is
+    // the thrash we saw on tier3 max_turns burns).
+    if (looksLikeTestOrProbe(command) || looksLikeVerificationCommand(command)) {
+      if (this.failingTestEscalationCapHit) {
+        return {
+          blocked: true,
+          reason: "failing_test_escalation_cap",
+          fingerprint: `fail_cap:${this.failingTestEscalations}`,
+          streak: this.failingTestEscalations,
+          content: buildFailingTestBlockContent({
+            reason: "failing_test_escalation_cap",
+            streak: this.failingTestEscalations,
+            command: normalizedCommand,
+          }),
+        };
+      }
+      if (
+        this.blockedFailingCommand &&
+        this.blockedFailingCommand === normalizedCommand
+      ) {
+        return {
+          blocked: true,
+          reason: "repeated_failing_command",
+          fingerprint: `fail_cmd:${normalizedCommand}`,
+          streak: Math.max(
+            this.consecutiveSameFailingCommand,
+            this.failingCommandHardBlockThreshold,
+          ),
+          content: buildFailingTestBlockContent({
+            reason: "repeated_failing_command",
+            streak: Math.max(
+              this.consecutiveSameFailingCommand,
+              this.failingCommandHardBlockThreshold,
+            ),
+            command: normalizedCommand,
+          }),
+        };
+      }
+      if (
+        this.consecutiveSameFailingCommand >=
+          this.failingCommandHardBlockThreshold &&
+        this.lastFailingCommand === normalizedCommand &&
+        this.editsSinceBashFailure === 0
+      ) {
+        this.blockedFailingCommand = normalizedCommand;
+        return {
+          blocked: true,
+          reason: "repeated_failing_command",
+          fingerprint: `fail_cmd:${normalizedCommand}`,
+          streak: this.consecutiveSameFailingCommand,
+          content: buildFailingTestBlockContent({
+            reason: "repeated_failing_command",
+            streak: this.consecutiveSameFailingCommand,
+            command: normalizedCommand,
+          }),
+        };
+      }
+      if (
+        this.blockedFailingSignature &&
+        this.lastFailingSignature === this.blockedFailingSignature
+      ) {
+        // Block retries that would continue the same signature thrash.
+        // Command may vary slightly; signature latch is the authority.
+        return {
+          blocked: true,
+          reason: "repeated_failing_signature",
+          fingerprint: `fail_sig:${this.blockedFailingSignature}`,
+          streak: Math.max(
+            this.consecutiveSameFailingSignature,
+            this.failingSignatureHardBlockThreshold,
+          ),
+          content: buildFailingTestBlockContent({
+            reason: "repeated_failing_signature",
+            streak: Math.max(
+              this.consecutiveSameFailingSignature,
+              this.failingSignatureHardBlockThreshold,
+            ),
+            command: normalizedCommand,
+          }),
+        };
+      }
+      if (
+        this.consecutiveSameFailingSignature >=
+          this.failingSignatureHardBlockThreshold &&
+        this.lastFailingSignature
+      ) {
+        this.blockedFailingSignature = this.lastFailingSignature;
+        return {
+          blocked: true,
+          reason: "repeated_failing_signature",
+          fingerprint: `fail_sig:${this.lastFailingSignature}`,
+          streak: this.consecutiveSameFailingSignature,
+          content: buildFailingTestBlockContent({
+            reason: "repeated_failing_signature",
+            streak: this.consecutiveSameFailingSignature,
+            command: normalizedCommand,
+          }),
+        };
+      }
+    }
+
     // V27.1: never hard-block an official repo test under the zero-edit
     // exit-0 breaker while verification is still FAILING / unverified —
     // the canary false-green path was blocking `node --test test.ts`.
@@ -782,6 +989,17 @@ export class DeadEndCircuitBreaker {
     this.zeroEditSoftNudgeFired = false;
     this.zeroEditHardBlockFired = false;
     this.lastVerificationPassed = false;
+    // X5-A: an intervening source edit clears command thrash + hard-block
+    // latches, and grants one more test attempt against a sticky signature.
+    this.consecutiveSameFailingCommand = 0;
+    this.blockedFailingCommand = null;
+    if (this.blockedFailingSignature) {
+      this.blockedFailingSignature = null;
+      this.consecutiveSameFailingSignature = Math.max(
+        0,
+        this.failingSignatureHardBlockThreshold - 1,
+      );
+    }
 
     const path = extractEditPath(input.arguments);
     const pKey = pathKey(input.toolName, path);
@@ -908,10 +1126,33 @@ export class DeadEndCircuitBreaker {
   }): DeadEndBashPivot | null {
     if (!isBashTool(input.toolName)) return null;
     const command = extractBashCommand(input.arguments);
+    const normalizedCommand = normalizeBashCommand(command);
     const probeLike = looksLikeTestOrProbe(command);
+    const verificationCmd = looksLikeVerificationCommand(command);
     const softFail = hasSoftFailureSignal(input.content);
     const failed = input.isError === true || input.ok === false;
-    const verificationCmd = looksLikeVerificationCommand(command);
+
+    // X5-A: count hard-block escalations for failing-test thrash.
+    if (
+      input.blocked &&
+      (probeLike || verificationCmd) &&
+      /failing test|failing-test|fail_cmd|fail_sig|fail_cap|Identical failing/i.test(
+        input.content,
+      )
+    ) {
+      this.noteFailingTestEscalation();
+      return {
+        kind: "hard_block",
+        fingerprint: `fail_block:${normalizedCommand}`,
+        streak: Math.max(
+          this.consecutiveSameFailingCommand,
+          this.consecutiveSameFailingSignature,
+          1,
+        ),
+        userMessage: input.content,
+        content: input.content,
+      };
+    }
 
     // V25: official test / typecheck commands latch green vs red.
     if (verificationCmd && !input.blocked) {
@@ -960,16 +1201,18 @@ export class DeadEndCircuitBreaker {
         if (input.ok && !softFail) {
           this.bashFailStreak = 0;
           this.lastBashFingerprint = null;
+          this.resetFailingTestThrashOnSuccess();
         }
         return zeroEditPivot;
       }
     }
 
     // V19 path: explicit failing probes only.
-    if (!probeLike) {
+    if (!probeLike && !verificationCmd) {
       if (input.ok && !softFail) {
         this.bashFailStreak = 0;
         this.lastBashFingerprint = null;
+        this.resetFailingTestThrashOnSuccess();
       }
       return zeroEditPivot ?? noEditPivot;
     }
@@ -977,7 +1220,30 @@ export class DeadEndCircuitBreaker {
     if (!failed) {
       this.bashFailStreak = 0;
       this.lastBashFingerprint = null;
+      this.resetFailingTestThrashOnSuccess();
       return zeroEditPivot ?? noEditPivot;
+    }
+
+    // X5-A: update (normalizedCommand, failingTestSignature) thrash state and
+    // latch hard-blocks for the *next* retry via maybeBlockBash (do not change
+    // this observation's return into a hard_block — that would steal the V19
+    // pivot cadence on the threshold strike itself).
+    this.observeFailingTestThrash({
+      normalizedCommand,
+      content: input.content,
+    });
+    if (
+      this.consecutiveSameFailingCommand >=
+        this.failingCommandHardBlockThreshold &&
+      this.editsSinceBashFailure === 0
+    ) {
+      this.blockedFailingCommand = normalizedCommand;
+    }
+    if (
+      this.consecutiveSameFailingSignature >=
+      this.failingSignatureHardBlockThreshold
+    ) {
+      this.blockedFailingSignature = this.lastFailingSignature;
     }
 
     const observation: ToolCallObservation = {
@@ -1009,6 +1275,7 @@ export class DeadEndCircuitBreaker {
     }
 
     this.lastBashPivotFingerprint = fingerprint;
+    this.noteFailingTestEscalation();
     const v19Pivot: DeadEndBashPivot = {
       kind: "pivot",
       fingerprint,
@@ -1021,6 +1288,48 @@ export class DeadEndCircuitBreaker {
     // Explicit non-zero failures keep the V19 pivot copy; V20 messaging is for
     // exit-0 / soft-fail no-edit spins (when noEditPivot fired without failed).
     return v19Pivot;
+  }
+
+  private observeFailingTestThrash(input: {
+    normalizedCommand: string;
+    content: string;
+  }): void {
+    const signature = fingerprintTestFailureOutput(input.content);
+
+    if (
+      this.lastFailingCommand === input.normalizedCommand &&
+      this.editsSinceBashFailure === 0
+    ) {
+      this.consecutiveSameFailingCommand += 1;
+    } else {
+      this.lastFailingCommand = input.normalizedCommand;
+      this.consecutiveSameFailingCommand = 1;
+    }
+
+    if (this.lastFailingSignature === signature) {
+      this.consecutiveSameFailingSignature += 1;
+    } else {
+      this.lastFailingSignature = signature;
+      this.consecutiveSameFailingSignature = 1;
+      // New signature unlocks a previously blocked signature latch.
+      this.blockedFailingSignature = null;
+    }
+  }
+
+  private resetFailingTestThrashOnSuccess(): void {
+    this.lastFailingCommand = null;
+    this.consecutiveSameFailingCommand = 0;
+    this.lastFailingSignature = null;
+    this.consecutiveSameFailingSignature = 0;
+    this.blockedFailingCommand = null;
+    this.blockedFailingSignature = null;
+  }
+
+  private noteFailingTestEscalation(): void {
+    this.failingTestEscalations += 1;
+    if (this.failingTestEscalations >= this.maxFailingTestEscalations) {
+      this.failingTestEscalationCapHit = true;
+    }
   }
 
   /**
@@ -1242,6 +1551,26 @@ export class DeadEndCircuitBreaker {
   /** V25: whether the last verification/test signal is green. */
   getLastVerificationPassed(): boolean {
     return this.lastVerificationPassed;
+  }
+
+  /** X5-A: consecutive identical failing commands with no intervening edit. */
+  getConsecutiveSameFailingCommand(): number {
+    return this.consecutiveSameFailingCommand;
+  }
+
+  /** X5-A: consecutive identical failing-test signatures. */
+  getConsecutiveSameFailingSignature(): number {
+    return this.consecutiveSameFailingSignature;
+  }
+
+  /** X5-A: failing-test thrash escalations this run. */
+  getFailingTestEscalations(): number {
+    return this.failingTestEscalations;
+  }
+
+  /** X5-A: whether the per-run escalation cap latched. */
+  isFailingTestEscalationCapHit(): boolean {
+    return this.failingTestEscalationCapHit;
   }
 }
 

@@ -1,14 +1,22 @@
 /**
- * X4-A — Protected-file guard for edit_file / write_file.
+ * X4-A / X5-A — Protected-file guard for edit_file / write_file / bash.
  *
  * Extracts explicit "do not modify …" / "protected files: …" paths from the
  * task prompt (plus optional loop-option overrides) and refuses mutations so
  * a passing solution is never invalidated by an accidental package.json edit.
+ *
+ * X5-A: when `bash` mutates a protected path, automatically restore via
+ * `git checkout -- <path>` (or unlink if untracked) and append a clear
+ * `[PROTECTED_FILE] Reverted…` notice.
  */
+
+import { spawnSync } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import { normalizeWorkspaceRelative } from "./path-safety.js";
 
-/** Marker the model sees when a write is refused. */
+/** Marker the model sees when a write is refused / bash mutation reverted. */
 export const PROTECTED_FILE_MARKER = "[PROTECTED_FILE]";
 
 const PROTECTED_CUE_RE =
@@ -122,4 +130,124 @@ export function formatProtectedFileError(relativePath: string): string {
     `The task forbids changing this file — leave it untouched and edit only ` +
     `the intended source files.`
   );
+}
+
+/**
+ * X5-A notice appended to bash tool output after an unauthorized mutation is
+ * rolled back.
+ */
+export function formatProtectedFileBashRevertNotice(relativePath: string): string {
+  const path = normalizeProtectedPath(relativePath) || relativePath;
+  return (
+    `${PROTECTED_FILE_MARKER} Reverted unauthorized modification to ${path}; ` +
+    `do not modify protected config/test files.`
+  );
+}
+
+function runGit(
+  cwd: string,
+  args: string[],
+): { ok: boolean; stdout: string } {
+  try {
+    const result = spawnSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      timeout: 5_000,
+      windowsHide: true,
+      maxBuffer: 2 * 1024 * 1024,
+    });
+    return {
+      ok: result.status === 0 && !result.error,
+      stdout: String(result.stdout ?? "").replace(/\n$/, ""),
+    };
+  } catch {
+    return { ok: false, stdout: "" };
+  }
+}
+
+function isTrackedPath(workspaceRoot: string, relativePath: string): boolean {
+  const result = runGit(workspaceRoot, [
+    "ls-files",
+    "--error-unmatch",
+    "--",
+    relativePath,
+  ]);
+  return result.ok;
+}
+
+/**
+ * Restore a single protected path after an unauthorized bash mutation.
+ * Tracked → `git checkout -- <path>`; untracked → unlink.
+ */
+export function restoreProtectedPath(
+  workspaceRoot: string,
+  relativePath: string,
+): boolean {
+  const root = resolve(workspaceRoot);
+  const rel = normalizeProtectedPath(relativePath);
+  if (!rel) return false;
+  const abs = join(root, rel);
+  try {
+    if (isTrackedPath(root, rel)) {
+      const checked = runGit(root, ["checkout", "--", rel]);
+      return checked.ok;
+    }
+    if (existsSync(abs)) {
+      rmSync(abs, { recursive: true, force: true });
+      return true;
+    }
+    // Already absent — treat as restored.
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface RevertProtectedBashMutationsResult {
+  reverted: string[];
+  notices: string[];
+  /** Mutated files with protected paths removed. */
+  remainingMutatedFiles: string[];
+}
+
+/**
+ * X5-A: if bash dirtied any protected path, restore each and emit notices.
+ */
+export function revertProtectedBashMutations(input: {
+  workspaceRoot: string;
+  mutatedFiles: readonly string[];
+  protectedPaths: readonly string[];
+}): RevertProtectedBashMutationsResult {
+  if (
+    input.protectedPaths.length === 0 ||
+    input.mutatedFiles.length === 0
+  ) {
+    return {
+      reverted: [],
+      notices: [],
+      remainingMutatedFiles: [...input.mutatedFiles],
+    };
+  }
+
+  const reverted: string[] = [];
+  const notices: string[] = [];
+  const remaining: string[] = [];
+
+  for (const raw of input.mutatedFiles) {
+    if (isProtectedPath(raw, input.protectedPaths)) {
+      const rel = normalizeProtectedPath(raw) || raw;
+      if (restoreProtectedPath(input.workspaceRoot, rel)) {
+        reverted.push(rel);
+        notices.push(formatProtectedFileBashRevertNotice(rel));
+        continue;
+      }
+    }
+    remaining.push(raw);
+  }
+
+  return {
+    reverted,
+    notices,
+    remainingMutatedFiles: remaining,
+  };
 }
