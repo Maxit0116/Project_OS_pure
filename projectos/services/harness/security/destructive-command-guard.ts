@@ -245,7 +245,6 @@ function classifyChmod(args: readonly string[]): DestructiveCommandVerdict | nul
 
 function classifySensitivePathMutation(
   command: string,
-  args: readonly string[],
   haystack: string,
 ): DestructiveCommandVerdict | null {
   const writeLike = new Set([
@@ -371,7 +370,7 @@ export function classifyDestructiveCommand(
     const sql = classifySql(haystack);
     if (sql) return sql;
 
-    const sensitive = classifySensitivePathMutation(command, args, haystack);
+    const sensitive = classifySensitivePathMutation(command, haystack);
     if (sensitive) return sensitive;
 
     if (binary === "git") {
