@@ -72,10 +72,29 @@ export type ProductionRuntimeStreamEventType =
   | "error";
 
 /**
+ * X8-B extended stream vocabulary for native CLI adapters
+ * (stdout/stderr chunks + heartbeat/progress + idle-stall notices).
+ */
+export type X8bRuntimeStreamEventType =
+  | "stdout_chunk"
+  | "stderr_chunk"
+  | "heartbeat"
+  | "progress"
+  | "file_mutation_summary";
+
+/** Default idle-stall watchdog (no stdout/stderr) before SIGTERM. */
+export const DEFAULT_IDLE_STALL_TIMEOUT_MS = 120_000;
+
+/** Default bounded retries after a transient disconnect / broken pipe. */
+export const DEFAULT_MAX_DISCONNECT_RETRIES = 2;
+
+/**
  * Normalized streaming events shared by every coding runtime adapter.
  * `file_change` is retained for back-compat; prefer `diff_preview` / `file_diff`.
  * V10-3 also emits `assistant_delta` / `tool_end` / `file_diff` aliases.
  * X4-D adds `token` / `file_edit` / `diagnostic` / `completed` production aliases.
+ * X8-B adds `stdout_chunk` / `stderr_chunk` / `heartbeat` / `progress` /
+ * `file_mutation_summary` for production-hardened CLI observability.
  */
 export type RuntimeStreamEvent =
   | { type: "text_delta"; text: string }
@@ -130,6 +149,17 @@ export type RuntimeStreamEvent =
       path: string;
       kind: "add" | "update" | "delete";
     }
+  /**
+   * Aggregated file-mutation summary (X8-B). Emitted after one or more
+   * diff/file_change events so consumers can render a compact tally.
+   */
+  | {
+      type: "file_mutation_summary";
+      added: number;
+      updated: number;
+      deleted: number;
+      paths: string[];
+    }
   | {
       type: "approval_request";
       requestId: string;
@@ -139,6 +169,27 @@ export type RuntimeStreamEvent =
     }
   | { type: "session_id"; sessionId: string }
   | { type: "usage"; usage: RuntimeUsage }
+  /** Raw stdout chunk (opt-in via `emitIoChunks`). */
+  | { type: "stdout_chunk"; text: string }
+  /** Raw stderr chunk (opt-in via `emitIoChunks`). */
+  | { type: "stderr_chunk"; text: string }
+  /**
+   * Periodic liveness signal while the child process is still alive and the
+   * idle-stall watchdog has not fired.
+   */
+  | {
+      type: "heartbeat";
+      elapsedMs: number;
+      idleMs: number;
+      message?: string;
+    }
+  /** Engine / adapter progress notice (ACP `$/progress`, tool mid-status, …). */
+  | {
+      type: "progress";
+      message: string;
+      percent?: number;
+      code?: string;
+    }
   /**
    * Non-fatal stream / parse / hang notice. Prefer this over `error` with
    * `fatal: false` for new emitters (malformed NDJSON, stall hints, …).
@@ -255,6 +306,12 @@ export interface RuntimeRunInput {
    * adapters bind `{ cwd: worktreePath ?? cwd, worktreePath }`.
    */
   worktreePath?: string;
+  /**
+   * Absolute workspace / repo root used as the containment boundary.
+   * When set (or when `worktree.worktreePath` differs from `cwd`), adapters
+   * reject path escapes outside this root before spawning.
+   */
+  workspaceRoot?: string;
   /** Resume an existing native session when the engine supports it. */
   sessionId?: string;
   /**
@@ -278,6 +335,29 @@ export interface RuntimeRunInput {
    * Defaults to {@link DEFAULT_PERMISSION_TIMEOUT_MS}; timeout → deny.
    */
   permissionTimeoutMs?: number;
+  /**
+   * Idle-stall watchdog: kill the child when no stdout/stderr arrives for
+   * this many ms. `0` disables. Defaults to adapter
+   * {@link DEFAULT_IDLE_STALL_TIMEOUT_MS} when unset.
+   */
+  idleStallTimeoutMs?: number;
+  /**
+   * Emit periodic `heartbeat` events while the child is alive.
+   * `0` disables. Defaults to `Math.min(15_000, idleStallTimeoutMs / 2)`
+   * when an idle stall watchdog is active.
+   */
+  heartbeatIntervalMs?: number;
+  /**
+   * When true, also emit raw `stdout_chunk` / `stderr_chunk` events
+   * (capped). Default false to avoid flooding consumers.
+   */
+  emitIoChunks?: boolean;
+  /**
+   * Bounded retries after a transient disconnect / broken pipe when a
+   * native session id is known. `0` disables. Default
+   * {@link DEFAULT_MAX_DISCONNECT_RETRIES}.
+   */
+  maxDisconnectRetries?: number;
 }
 
 /** Path C run input (worktree-first; `cwd` derived when absent). */
@@ -289,10 +369,15 @@ export interface CodingRuntimeRunInput {
   env?: NodeJS.ProcessEnv;
   sessionId?: string;
   resumeSessionId?: string;
+  workspaceRoot?: string;
   onEvent?: (event: CodingRuntimeStreamEvent) => void;
   onApprovalRequest?: ApprovalRequestHandler;
   onPermissionRequest?: PermissionRequestHandler;
   permissionTimeoutMs?: number;
+  idleStallTimeoutMs?: number;
+  heartbeatIntervalMs?: number;
+  emitIoChunks?: boolean;
+  maxDisconnectRetries?: number;
 }
 
 export interface RuntimeHangDiagnostics {
@@ -311,6 +396,11 @@ export interface RuntimeRunResult {
   ok: boolean;
   cancelled: boolean;
   timedOut: boolean;
+  /**
+   * True when the idle-stall watchdog killed the child after no I/O
+   * (distinct from wall-clock `timedOut`).
+   */
+  stalled?: boolean;
   exitCode: number | null;
   resultText?: string;
   usage?: RuntimeUsage;
@@ -320,6 +410,8 @@ export interface RuntimeRunResult {
   sessionId?: string;
   /** Present when the CLI stalled and was killed after the wall-clock timeout. */
   hangDiagnostics?: RuntimeHangDiagnostics;
+  /** How many transient disconnect retries were attempted (0 = none). */
+  disconnectRetries?: number;
 }
 
 export interface RuntimeAdapter {
@@ -408,6 +500,7 @@ export function toCodingRunInput(input: RuntimeRunInput): CodingRuntimeRunInput 
     ...(input.signal ? { signal: input.signal } : {}),
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     ...(input.env ? { env: input.env } : {}),
+    ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
     ...(sessionId ? { sessionId } : {}),
     ...(input.resumeSessionId
       ? { resumeSessionId: input.resumeSessionId }
@@ -421,6 +514,18 @@ export function toCodingRunInput(input: RuntimeRunInput): CodingRuntimeRunInput 
       : {}),
     ...(input.permissionTimeoutMs !== undefined
       ? { permissionTimeoutMs: input.permissionTimeoutMs }
+      : {}),
+    ...(input.idleStallTimeoutMs !== undefined
+      ? { idleStallTimeoutMs: input.idleStallTimeoutMs }
+      : {}),
+    ...(input.heartbeatIntervalMs !== undefined
+      ? { heartbeatIntervalMs: input.heartbeatIntervalMs }
+      : {}),
+    ...(input.emitIoChunks !== undefined
+      ? { emitIoChunks: input.emitIoChunks }
+      : {}),
+    ...(input.maxDisconnectRetries !== undefined
+      ? { maxDisconnectRetries: input.maxDisconnectRetries }
       : {}),
   };
 }
@@ -437,6 +542,7 @@ export function toRuntimeRunInput(
     ...(input.worktree.worktreePath
       ? { worktreePath: input.worktree.worktreePath }
       : {}),
+    ...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     ...(input.env ? { env: input.env } : {}),
@@ -453,6 +559,18 @@ export function toRuntimeRunInput(
       : {}),
     ...(input.permissionTimeoutMs !== undefined
       ? { permissionTimeoutMs: input.permissionTimeoutMs }
+      : {}),
+    ...(input.idleStallTimeoutMs !== undefined
+      ? { idleStallTimeoutMs: input.idleStallTimeoutMs }
+      : {}),
+    ...(input.heartbeatIntervalMs !== undefined
+      ? { heartbeatIntervalMs: input.heartbeatIntervalMs }
+      : {}),
+    ...(input.emitIoChunks !== undefined
+      ? { emitIoChunks: input.emitIoChunks }
+      : {}),
+    ...(input.maxDisconnectRetries !== undefined
+      ? { maxDisconnectRetries: input.maxDisconnectRetries }
       : {}),
   };
 }

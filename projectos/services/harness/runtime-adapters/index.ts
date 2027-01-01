@@ -3,6 +3,8 @@ export {
   BUILTIN_TOOL_LOOP_RUNTIME_ID,
   CLAUDE_CODE_RUNTIME_ID,
   CODEX_RUNTIME_ID,
+  DEFAULT_IDLE_STALL_TIMEOUT_MS,
+  DEFAULT_MAX_DISCONNECT_RETRIES,
   DEFAULT_PERMISSION_TIMEOUT_MS,
   GROK_BUILD_RUNTIME_ID,
   resolveResumeSessionId,
@@ -31,7 +33,40 @@ export {
   type RuntimeStreamEvent,
   type RuntimeUsage,
   type WorktreeBinding,
+  type X8bRuntimeStreamEventType,
 } from "./types.js";
+export {
+  createStallWatchdog,
+  resolveStallTimeouts,
+  type StallWatchdog,
+  type StallWatchdogOptions,
+} from "./stall-watchdog.js";
+export {
+  WorktreeBoundaryError,
+  assertPathWithinWorktree,
+  assertWorktreeBoundary,
+  findEscapingPathInToolInput,
+  isPathInsideRoot,
+} from "./worktree-boundary.js";
+export {
+  checkpointFromEvents,
+  isTransientDisconnectMessage,
+  isTransientDisconnectResult,
+  resolveMaxDisconnectRetries,
+  runWithDisconnectResume,
+  type DisconnectResumeAttemptMeta,
+  type RunWithDisconnectResumeInput,
+} from "./disconnect-resume.js";
+export {
+  boundaryErrorResult,
+  createMutationSummaryTracker,
+  denyEscapingPermissionInput,
+  emitIoChunk,
+  prepareNativeCliRun,
+  runNativeCliWithRecovery,
+  stallErrorMessage,
+  type PreparedNativeCliRun,
+} from "./native-cli-helpers.js";
 export {
   PRODUCTION_STREAM_EVENT_TYPES,
   ProductionStreamParser,
@@ -123,6 +158,7 @@ export {
   isRuntimeSessionAdapterId,
   loadRuntimeSessionStore,
   lookupRuntimeSession,
+  persistCheckpointCursor,
   persistCompletedSession,
   resolvePersistedSessionId,
   runtimeSessionsPath,
@@ -130,6 +166,7 @@ export {
   statusFromRunFlags,
   upsertRuntimeSession,
   type RuntimeSessionAdapterId,
+  type RuntimeSessionCheckpoint,
   type RuntimeSessionRecord,
   type RuntimeSessionStatus,
   type RuntimeSessionStoreFile,

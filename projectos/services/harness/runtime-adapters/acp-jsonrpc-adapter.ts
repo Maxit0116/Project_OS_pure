@@ -1,4 +1,13 @@
 import { buildSanitizedCliEnv } from "./cli-env.js";
+import {
+  boundaryErrorResult,
+  createMutationSummaryTracker,
+  denyEscapingPermissionInput,
+  emitIoChunk,
+  prepareNativeCliRun,
+  runNativeCliWithRecovery,
+  stallErrorMessage,
+} from "./native-cli-helpers.js";
 import { NdjsonStreamParser } from "./ndjson.js";
 import { normalizeAcpEvent } from "./normalize.js";
 import {
@@ -16,16 +25,16 @@ import {
   ensureDoneEvent,
   resolveApproval,
 } from "./session-helpers.js";
-import {
-  persistCompletedSession,
-  resolvePersistedSessionId,
-} from "./session-store.js";
+import { resolvePersistedSessionId } from "./session-store.js";
 import { extractFinalResultText } from "./stream-event-parser.js";
 import { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
+import { WorktreeBoundaryError } from "./worktree-boundary.js";
 import {
   ACP_RUNTIME_ID,
+  DEFAULT_IDLE_STALL_TIMEOUT_MS,
   DEFAULT_PERMISSION_TIMEOUT_MS,
   resolveResumeSessionId,
+  toRuntimeRunInput,
   type ApprovalDecision,
   type ApprovalRequest,
   type CodingRuntimeRunInput,
@@ -57,6 +66,10 @@ export interface AcpJsonRpcAdapterOptions {
   killGraceMs?: number;
   /** Default permission-hook timeout (safe deny on expiry). */
   permissionTimeoutMs?: number;
+  /** Default idle-stall watchdog (0 disables). */
+  defaultIdleStallTimeoutMs?: number;
+  /** Default bounded disconnect retries. */
+  defaultMaxDisconnectRetries?: number;
 }
 
 type JsonRpcMessage = {
@@ -88,6 +101,7 @@ function asString(value: unknown): string | undefined {
  * 2. `session/prompt`
  * 3. Consume `session/update` / `session/request_permission` notifications
  * 4. Close stdin and wait for process exit (SIGTERM process-group on abort)
+ * X8-B adds idle-stall watchdog, worktree boundary checks, and disconnect resume.
  */
 export class AcpJsonRpcAdapter implements CodingRuntimeSession {
   readonly engineId = ACP_RUNTIME_ID;
@@ -102,6 +116,8 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
   private readonly persistSessions: boolean;
   private readonly killGraceMs: number | undefined;
   private readonly permissionTimeoutMs: number;
+  private readonly defaultIdleStallTimeoutMs: number;
+  private readonly defaultMaxDisconnectRetries: number | undefined;
   private nextId = 1;
 
   constructor(options: AcpJsonRpcAdapterOptions = {}) {
@@ -116,6 +132,9 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     this.killGraceMs = options.killGraceMs;
     this.permissionTimeoutMs =
       options.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
+    this.defaultIdleStallTimeoutMs =
+      options.defaultIdleStallTimeoutMs ?? DEFAULT_IDLE_STALL_TIMEOUT_MS;
+    this.defaultMaxDisconnectRetries = options.defaultMaxDisconnectRetries;
   }
 
   async probe(): Promise<RuntimeProbeResult> {
@@ -123,7 +142,75 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
   }
 
   async run(input: CodingRuntimeRunInput): Promise<RuntimeRunResult> {
-    return this.execute(input);
+    let prepared;
+    try {
+      prepared = prepareNativeCliRun(toRuntimeRunInput(input), {
+        defaultIdleStallTimeoutMs: this.defaultIdleStallTimeoutMs,
+        ...(this.defaultMaxDisconnectRetries !== undefined
+          ? { defaultMaxDisconnectRetries: this.defaultMaxDisconnectRetries }
+          : {}),
+      });
+    } catch (error) {
+      if (error instanceof WorktreeBoundaryError) {
+        return boundaryErrorResult(error, input.onEvent);
+      }
+      throw error;
+    }
+
+    return runNativeCliWithRecovery({
+      runInput: toRuntimeRunInput({
+        ...input,
+        worktree: prepared.worktree,
+        workspaceRoot: prepared.workspaceRoot,
+      }),
+      workspaceRoot: prepared.workspaceRoot,
+      adapter: ACP_RUNTIME_ID,
+      persistSessions: this.persistSessions,
+      maxDisconnectRetries: prepared.maxDisconnectRetries,
+      ...(input.onEvent ? { onEvent: input.onEvent } : {}),
+      runOnce: (attemptInput) =>
+        this.executeOnce(
+          {
+            prompt: attemptInput.prompt,
+            worktree: prepared.worktree,
+            workspaceRoot: prepared.workspaceRoot,
+            ...(attemptInput.signal ? { signal: attemptInput.signal } : {}),
+            ...(attemptInput.timeoutMs !== undefined
+              ? { timeoutMs: attemptInput.timeoutMs }
+              : {}),
+            ...(attemptInput.env ? { env: attemptInput.env } : {}),
+            ...(attemptInput.sessionId
+              ? { sessionId: attemptInput.sessionId }
+              : {}),
+            ...(attemptInput.resumeSessionId
+              ? { resumeSessionId: attemptInput.resumeSessionId }
+              : {}),
+            ...(attemptInput.onEvent ? { onEvent: attemptInput.onEvent } : {}),
+            ...(attemptInput.onApprovalRequest
+              ? { onApprovalRequest: attemptInput.onApprovalRequest }
+              : {}),
+            ...(attemptInput.onPermissionRequest
+              ? { onPermissionRequest: attemptInput.onPermissionRequest }
+              : {}),
+            ...(attemptInput.permissionTimeoutMs !== undefined
+              ? { permissionTimeoutMs: attemptInput.permissionTimeoutMs }
+              : {}),
+            ...(attemptInput.idleStallTimeoutMs !== undefined
+              ? { idleStallTimeoutMs: attemptInput.idleStallTimeoutMs }
+              : {}),
+            ...(attemptInput.heartbeatIntervalMs !== undefined
+              ? { heartbeatIntervalMs: attemptInput.heartbeatIntervalMs }
+              : {}),
+            ...(attemptInput.emitIoChunks !== undefined
+              ? { emitIoChunks: attemptInput.emitIoChunks }
+              : {}),
+            ...(attemptInput.maxDisconnectRetries !== undefined
+              ? { maxDisconnectRetries: attemptInput.maxDisconnectRetries }
+              : {}),
+          },
+          prepared,
+        ),
+    });
   }
 
   async resumeSession(
@@ -134,7 +221,7 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     const sid = sessionId.trim();
     if (!sid) throw new Error("ACP resume requires a non-empty sessionId");
     if (!input) throw new Error("ACP resume requires worktree binding");
-    return this.execute({
+    return this.run({
       ...input,
       prompt: followUpPrompt,
       sessionId: sid,
@@ -142,7 +229,10 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     });
   }
 
-  private async execute(input: CodingRuntimeRunInput): Promise<RuntimeRunResult> {
+  private async executeOnce(
+    input: CodingRuntimeRunInput,
+    prepared: ReturnType<typeof prepareNativeCliRun>,
+  ): Promise<RuntimeRunResult> {
     const probe = await this.probe();
     if (!probe.available) {
       const message = probe.detail ?? `ACP agent '${this.command}' is unavailable`;
@@ -159,8 +249,13 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     }
 
     const events: RuntimeStreamEvent[] = [];
+    const mutations = createMutationSummaryTracker((event) => {
+      events.push(event);
+      input.onEvent?.(event);
+    });
     const emit = (event: RuntimeStreamEvent): void => {
       events.push(event);
+      mutations.observe(event);
       input.onEvent?.(event);
     };
 
@@ -170,13 +265,7 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
     >();
     let writeStdin: ((chunk: string) => void) | undefined;
     let closeStdin: (() => void) | undefined;
-    const workspaceRoot =
-      input.worktree.cwd?.trim() ||
-      input.worktree.worktreePath?.trim() ||
-      "";
-    if (!workspaceRoot) {
-      throw new Error("ACP run requires worktree.cwd (or worktreePath)");
-    }
+    const workspaceRoot = prepared.worktree.cwd;
     const requestedSessionId = resolveResumeSessionId(input);
     let sessionId = resolvePersistedSessionId({
       workspaceRoot,
@@ -269,6 +358,26 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
         ...(request.reason ? { reason: request.reason } : {}),
       });
 
+      const escapeMessage = denyEscapingPermissionInput(
+        prepared.workspaceRoot,
+        request.input,
+      );
+      if (escapeMessage) {
+        respond(id, { outcome: { outcome: "cancelled" } });
+        emit({
+          type: "error",
+          message: `Approval denied for ${request.toolName}: ${escapeMessage}`,
+          fatal: true,
+        });
+        emit({
+          type: "diagnostic",
+          message: escapeMessage,
+          code: "path_escape",
+          severity: "error",
+        });
+        return;
+      }
+
       let decision: ApprovalDecision = "allow";
       if (sessionAllow.has(request.toolName)) {
         decision = "allow-session";
@@ -350,13 +459,29 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
         return;
       }
 
-      if (method === "window/showMessage" || method === " $/progress") {
-        // Ignore informational notifications.
+      if (method === "window/showMessage") {
+        const params = asRecord(message.params);
+        const text =
+          asString(params?.message) ??
+          asString(params?.text) ??
+          "message";
+        emit({ type: "progress", message: text, code: "window/showMessage" });
+        return;
+      }
+
+      if (method === "$/progress" || method === " $/progress") {
+        for (const event of normalizeAcpEvent({
+          ...(asRecord(message.params) ?? {}),
+          sessionUpdate: "progress",
+        })) {
+          emit(event);
+        }
         return;
       }
     };
 
     const ingest = (chunk: string): void => {
+      emitIoChunk(emit, "stdout", chunk, prepared.emitIoChunks);
       for (const raw of parser.push(chunk, (issue) =>
         emitParseWarning(issue.line, issue.error),
       )) {
@@ -370,6 +495,9 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       args: [...this.extraArgs],
       cwd: workspaceRoot,
       timeoutMs,
+      idleStallTimeoutMs: prepared.idleStallTimeoutMs,
+      heartbeatIntervalMs: prepared.heartbeatIntervalMs,
+      onHeartbeat: (event) => emit(event),
       pipeStdin: true,
       env: buildSanitizedCliEnv({
         ...(input.env ? { overrides: input.env } : {}),
@@ -380,6 +508,9 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
         ? { killGraceMs: this.killGraceMs }
         : {}),
       onStdout: ingest,
+      onStderr: (chunk) => {
+        emitIoChunk(emit, "stderr", chunk, prepared.emitIoChunks);
+      },
       onSpawned: (handles) => {
         writeStdin = handles.writeStdin;
         closeStdin = handles.closeStdin;
@@ -489,6 +620,24 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       if (!events.some((event) => event.type === "error")) {
         emit({ type: "error", message: processResult.spawnError, fatal: true });
       }
+    } else if (processResult.stalled) {
+      const idleMs = processResult.stallIdleMs ?? prepared.idleStallTimeoutMs;
+      const message = stallErrorMessage("ACP agent", idleMs);
+      hangDiagnostics = buildCliTimeoutDiagnostics({
+        label: "ACP agent",
+        command: probe.command,
+        args: this.extraArgs,
+        stdout: processResult.stdout,
+        stderr: processResult.stderr,
+        elapsedMs: idleMs,
+      }).hangDiagnostics;
+      emit({ type: "error", message, fatal: true });
+      emit({
+        type: "diagnostic",
+        message,
+        code: "idle_stall",
+        severity: "error",
+      });
     } else if (processResult.timedOut) {
       const timeout = buildCliTimeoutDiagnostics({
         label: "ACP agent",
@@ -519,6 +668,7 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
 
     const resultText = extractFinalResultText(events);
 
+    mutations.flush();
     ensureDoneEvent(events, emit, {
       exitCode: processResult.exitCode,
       ...(resultText !== undefined ? { resultText } : {}),
@@ -531,6 +681,7 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       events,
       cancelled: processResult.cancelled,
       timedOut: processResult.timedOut,
+      stalled: processResult.stalled,
       exitCode: processResult.exitCode,
       ...(resultText !== undefined ? { resultTextOverride: resultText } : {}),
       ...(processResult.spawnError
@@ -549,20 +700,10 @@ export class AcpJsonRpcAdapter implements CodingRuntimeSession {
       !handshakeError &&
       !processResult.cancelled &&
       !processResult.timedOut &&
+      !processResult.stalled &&
       processResult.exitCode === 0
         ? { ...result, ok: true }
         : result;
-    persistCompletedSession({
-      workspaceRoot,
-      adapter: ACP_RUNTIME_ID,
-      ...(finalized.sessionId !== undefined
-        ? { sessionId: finalized.sessionId }
-        : {}),
-      ok: finalized.ok,
-      cancelled: finalized.cancelled,
-      timedOut: finalized.timedOut,
-      persistSessions: this.persistSessions,
-    });
     return finalized;
   }
 }

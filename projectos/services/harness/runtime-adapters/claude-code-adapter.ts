@@ -1,4 +1,13 @@
 import { buildSanitizedCliEnv } from "./cli-env.js";
+import {
+  boundaryErrorResult,
+  createMutationSummaryTracker,
+  denyEscapingPermissionInput,
+  emitIoChunk,
+  prepareNativeCliRun,
+  runNativeCliWithRecovery,
+  stallErrorMessage,
+} from "./native-cli-helpers.js";
 import { normalizeClaudeCodeEvent } from "./normalize.js";
 import {
   CLAUDE_CODE_COMMAND,
@@ -15,17 +24,15 @@ import {
   ensureDoneEvent,
   resolveApproval,
 } from "./session-helpers.js";
-import {
-  persistCompletedSession,
-  resolvePersistedSessionId,
-} from "./session-store.js";
+import { resolvePersistedSessionId } from "./session-store.js";
 import { StreamEventParser } from "./stream-event-parser.js";
 import { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
+import { WorktreeBoundaryError } from "./worktree-boundary.js";
 import {
   CLAUDE_CODE_RUNTIME_ID,
+  DEFAULT_IDLE_STALL_TIMEOUT_MS,
   DEFAULT_PERMISSION_TIMEOUT_MS,
   resolveResumeSessionId,
-  resolveWorktreeBinding,
   toCodingRunInput,
   toRuntimeRunInput,
   type ApprovalRequest,
@@ -60,6 +67,10 @@ export interface ClaudeCodeAdapterOptions {
   killGraceMs?: number;
   /** Default permission-hook timeout (safe deny on expiry). */
   permissionTimeoutMs?: number;
+  /** Default idle-stall watchdog (0 disables). */
+  defaultIdleStallTimeoutMs?: number;
+  /** Default bounded disconnect retries. */
+  defaultMaxDisconnectRetries?: number;
 }
 
 /**
@@ -68,6 +79,7 @@ export interface ClaudeCodeAdapterOptions {
  * Spawns `claude -p … --output-format stream-json --verbose` with an argv
  * array (no shell), parses NDJSON incrementally, extracts real `session_id`
  * for `--resume`, and tears down the POSIX process group on abort.
+ * X8-B adds idle-stall watchdog, worktree boundary checks, and disconnect resume.
  */
 export class ClaudeCodeAdapter implements RuntimeAdapter {
   readonly id = CLAUDE_CODE_RUNTIME_ID;
@@ -82,6 +94,8 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   private readonly persistSessions: boolean;
   private readonly killGraceMs: number | undefined;
   private readonly permissionTimeoutMs: number;
+  private readonly defaultIdleStallTimeoutMs: number;
+  private readonly defaultMaxDisconnectRetries: number | undefined;
 
   constructor(options: ClaudeCodeAdapterOptions = {}) {
     this.command = options.command ?? CLAUDE_CODE_COMMAND;
@@ -94,6 +108,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     this.killGraceMs = options.killGraceMs;
     this.permissionTimeoutMs =
       options.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
+    this.defaultIdleStallTimeoutMs =
+      options.defaultIdleStallTimeoutMs ?? DEFAULT_IDLE_STALL_TIMEOUT_MS;
+    this.defaultMaxDisconnectRetries = options.defaultMaxDisconnectRetries;
   }
 
   /** Path C engine id (same as {@link id}). */
@@ -128,6 +145,42 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
   }
 
   async run(input: RuntimeRunInput): Promise<RuntimeRunResult> {
+    let prepared;
+    try {
+      prepared = prepareNativeCliRun(input, {
+        defaultIdleStallTimeoutMs: this.defaultIdleStallTimeoutMs,
+        ...(this.defaultMaxDisconnectRetries !== undefined
+          ? { defaultMaxDisconnectRetries: this.defaultMaxDisconnectRetries }
+          : {}),
+      });
+    } catch (error) {
+      if (error instanceof WorktreeBoundaryError) {
+        return boundaryErrorResult(error, input.onEvent);
+      }
+      throw error;
+    }
+
+    return runNativeCliWithRecovery({
+      runInput: {
+        ...input,
+        cwd: prepared.worktree.cwd,
+        worktree: prepared.worktree,
+        workspaceRoot: prepared.workspaceRoot,
+      },
+      workspaceRoot: prepared.workspaceRoot,
+      adapter: CLAUDE_CODE_RUNTIME_ID,
+      persistSessions: this.persistSessions,
+      maxDisconnectRetries: prepared.maxDisconnectRetries,
+      ...(input.onEvent ? { onEvent: input.onEvent } : {}),
+      runOnce: (attemptInput) =>
+        this.runOnce(attemptInput, prepared),
+    });
+  }
+
+  private async runOnce(
+    input: RuntimeRunInput,
+    prepared: ReturnType<typeof prepareNativeCliRun>,
+  ): Promise<RuntimeRunResult> {
     const probe = await this.probe();
     if (!probe.available) {
       const message =
@@ -150,8 +203,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
 
     // When resuming, keep the caller-provided (or durable-store) session id as
     // canonical — Claude may emit a fresh system.init tag that must not overwrite it.
-    const worktree = resolveWorktreeBinding(input);
-    const workspaceRoot = worktree.cwd;
+    const workspaceRoot = prepared.worktree.cwd;
     const requestedSessionId = resolveResumeSessionId(input);
     const canonicalSessionId = resolvePersistedSessionId({
       workspaceRoot,
@@ -167,8 +219,13 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       ...(canonicalSessionId ? { sessionId: canonicalSessionId } : {}),
     });
     const events: RuntimeStreamEvent[] = [];
+    const mutations = createMutationSummaryTracker((event) => {
+      events.push(event);
+      input.onEvent?.(event);
+    });
     const emit = (event: RuntimeStreamEvent): void => {
       events.push(event);
+      mutations.observe(event);
       input.onEvent?.(event);
     };
     if (canonicalSessionId) {
@@ -186,6 +243,10 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     const sessionAllow = new Set<string>();
 
     const handleApproval = (request: ApprovalRequest): void => {
+      const escapeMessage = denyEscapingPermissionInput(
+        prepared.workspaceRoot,
+        request.input,
+      );
       emit({
         type: "approval_request",
         requestId: request.requestId,
@@ -193,6 +254,20 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ...(request.input !== undefined ? { input: request.input } : {}),
         ...(request.reason ? { reason: request.reason } : {}),
       });
+      if (escapeMessage) {
+        emit({
+          type: "error",
+          message: `Approval denied for ${request.toolName}: ${escapeMessage}`,
+          fatal: true,
+        });
+        emit({
+          type: "diagnostic",
+          message: escapeMessage,
+          code: "path_escape",
+          severity: "error",
+        });
+        return;
+      }
       pendingApprovals.push(
         (async () => {
           if (sessionAllow.has(request.toolName)) return;
@@ -237,6 +312,7 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
     };
 
     const ingest = (chunk: string): void => {
+      emitIoChunk(emit, "stdout", chunk, prepared.emitIoChunks);
       for (const event of parser.push(chunk)) ingestNormalized(event);
     };
 
@@ -245,6 +321,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       args,
       cwd: workspaceRoot,
       timeoutMs,
+      idleStallTimeoutMs: prepared.idleStallTimeoutMs,
+      heartbeatIntervalMs: prepared.heartbeatIntervalMs,
+      onHeartbeat: (event) => emit(event),
       env: buildSanitizedCliEnv({
         ...(input.env ? { overrides: input.env } : {}),
       }),
@@ -254,6 +333,9 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
         ? { killGraceMs: this.killGraceMs }
         : {}),
       onStdout: ingest,
+      onStderr: (chunk) => {
+        emitIoChunk(emit, "stderr", chunk, prepared.emitIoChunks);
+      },
     });
 
     for (const event of parser.flush()) ingestNormalized(event);
@@ -265,6 +347,24 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       if (!events.some((event) => event.type === "error")) {
         emit({ type: "error", message, fatal: true });
       }
+    } else if (processResult.stalled) {
+      const idleMs = processResult.stallIdleMs ?? prepared.idleStallTimeoutMs;
+      const message = stallErrorMessage("Claude Code CLI", idleMs);
+      hangDiagnostics = buildCliTimeoutDiagnostics({
+        label: "Claude Code CLI",
+        command: probe.command,
+        args,
+        stdout: processResult.stdout,
+        stderr: processResult.stderr,
+        elapsedMs: idleMs,
+      }).hangDiagnostics;
+      emit({ type: "error", message, fatal: true });
+      emit({
+        type: "diagnostic",
+        message,
+        code: "idle_stall",
+        severity: "error",
+      });
     } else if (processResult.timedOut) {
       const timeout = buildCliTimeoutDiagnostics({
         label: "Claude Code CLI",
@@ -305,33 +405,23 @@ export class ClaudeCodeAdapter implements RuntimeAdapter {
       canonicalSessionId ??
       events.find((e) => e.type === "session_id")?.sessionId;
 
+    mutations.flush();
     ensureDoneEvent(events, emit, {
       exitCode: processResult.exitCode,
       ...(metaSession ? { sessionId: metaSession } : {}),
     });
 
-    const result = buildRunResult({
+    return buildRunResult({
       events,
       cancelled: processResult.cancelled,
       timedOut: processResult.timedOut,
+      stalled: processResult.stalled,
       exitCode: processResult.exitCode,
       ...(processResult.spawnError
         ? { spawnError: processResult.spawnError }
         : {}),
       ...(hangDiagnostics ? { hangDiagnostics } : {}),
     });
-    persistCompletedSession({
-      workspaceRoot,
-      adapter: CLAUDE_CODE_RUNTIME_ID,
-      ...(result.sessionId !== undefined
-        ? { sessionId: result.sessionId }
-        : {}),
-      ok: result.ok,
-      cancelled: result.cancelled,
-      timedOut: result.timedOut,
-      persistSessions: this.persistSessions,
-    });
-    return result;
   }
 
   async resumeSession(

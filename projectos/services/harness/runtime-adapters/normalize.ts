@@ -598,5 +598,30 @@ export function normalizeAcpEvent(params: unknown): RuntimeStreamEvent[] {
     return out;
   }
 
+  if (
+    kind === "progress" ||
+    kind === "status" ||
+    kind === "agent_progress" ||
+    kind === "$/progress"
+  ) {
+    const message =
+      asString(update.message) ??
+      asString(update.text) ??
+      asString(record.message) ??
+      asString(record.text) ??
+      "progress";
+    const percent =
+      asNumber(update.percent) ??
+      asNumber(update.percentage) ??
+      asNumber(record.percent);
+    out.push({
+      type: "progress",
+      message,
+      ...(percent !== undefined ? { percent } : {}),
+      code: kind,
+    });
+    return out;
+  }
+
   return out;
 }

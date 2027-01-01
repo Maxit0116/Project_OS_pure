@@ -202,6 +202,53 @@ export function toProductionStreamEvent(
           severity: "info",
         },
       ];
+    case "stdout_chunk":
+      return [
+        {
+          type: "diagnostic",
+          message: event.text,
+          code: "stdout_chunk",
+          severity: "info",
+        },
+      ];
+    case "stderr_chunk":
+      return [
+        {
+          type: "diagnostic",
+          message: event.text,
+          code: "stderr_chunk",
+          severity: "warning",
+        },
+      ];
+    case "heartbeat":
+      return [
+        {
+          type: "diagnostic",
+          message:
+            event.message ??
+            `heartbeat elapsed=${event.elapsedMs}ms idle=${event.idleMs}ms`,
+          code: "heartbeat",
+          severity: "info",
+        },
+      ];
+    case "progress":
+      return [
+        {
+          type: "diagnostic",
+          message: event.message,
+          code: event.code ?? "progress",
+          severity: "info",
+        },
+      ];
+    case "file_mutation_summary":
+      return [
+        {
+          type: "diagnostic",
+          message: `files +${event.added} ~${event.updated} -${event.deleted} (${event.paths.length} paths)`,
+          code: "file_mutation_summary",
+          severity: "info",
+        },
+      ];
     default:
       return [];
   }

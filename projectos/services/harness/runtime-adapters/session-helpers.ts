@@ -49,24 +49,29 @@ export function buildRunResult(input: {
   events: RuntimeStreamEvent[];
   cancelled: boolean;
   timedOut: boolean;
+  stalled?: boolean;
   exitCode: number | null;
   spawnError?: string;
   resultTextOverride?: string;
   hangDiagnostics?: RuntimeHangDiagnostics;
+  disconnectRetries?: number;
 }): RuntimeRunResult {
   const meta = collectSessionMeta(input.events);
   const fatal = input.events.find(
     (event) => event.type === "error" && event.fatal,
   );
   const resultText = input.resultTextOverride ?? meta.resultText;
+  const stalled = input.stalled === true;
   return {
     ok:
       !input.cancelled &&
       !input.timedOut &&
+      !stalled &&
       !fatal &&
       input.exitCode === 0,
     cancelled: input.cancelled,
     timedOut: input.timedOut,
+    ...(stalled ? { stalled: true } : {}),
     exitCode: input.exitCode,
     events: input.events,
     ...(resultText !== undefined ? { resultText } : {}),
@@ -74,6 +79,9 @@ export function buildRunResult(input: {
     ...(meta.sessionId !== undefined ? { sessionId: meta.sessionId } : {}),
     ...(input.hangDiagnostics
       ? { hangDiagnostics: input.hangDiagnostics }
+      : {}),
+    ...(input.disconnectRetries !== undefined && input.disconnectRetries > 0
+      ? { disconnectRetries: input.disconnectRetries }
       : {}),
     ...(fatal && fatal.type === "error"
       ? { errorMessage: fatal.message }

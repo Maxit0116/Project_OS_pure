@@ -41,12 +41,27 @@ export type RuntimeSessionStatus =
   | "timed_out"
   | "running";
 
+/**
+ * X8-B durable checkpoint cursor for disconnect-resume. Tracks how far the
+ * normalized stream progressed so a retry can report diagnostics and keep
+ * the same external session id.
+ */
+export interface RuntimeSessionCheckpoint {
+  eventCount: number;
+  sessionId?: string;
+  lastToolCallId?: string;
+  lastProgressMessage?: string;
+  updatedAt: string;
+}
+
 export interface RuntimeSessionRecord {
   adapter: RuntimeSessionAdapterId;
   workspaceRoot: string;
   externalSessionId: string;
   lastRunAt: string;
   lastStatus: RuntimeSessionStatus;
+  /** Optional X8-B stream checkpoint cursor. */
+  checkpoint?: RuntimeSessionCheckpoint;
 }
 
 export interface RuntimeSessionStoreFile {
@@ -112,13 +127,46 @@ function parseRecord(raw: unknown): RuntimeSessionRecord | undefined {
   ) {
     return undefined;
   }
+  const checkpointRaw = asRecord(row.checkpoint);
+  let checkpoint: RuntimeSessionCheckpoint | undefined;
+  if (checkpointRaw) {
+    const eventCount = asNumber(checkpointRaw.eventCount) ?? 0;
+    const updatedAt =
+      typeof checkpointRaw.updatedAt === "string"
+        ? checkpointRaw.updatedAt
+        : new Date(0).toISOString();
+    const sessionId =
+      typeof checkpointRaw.sessionId === "string"
+        ? checkpointRaw.sessionId.trim()
+        : undefined;
+    const lastToolCallId =
+      typeof checkpointRaw.lastToolCallId === "string"
+        ? checkpointRaw.lastToolCallId.trim()
+        : undefined;
+    const lastProgressMessage =
+      typeof checkpointRaw.lastProgressMessage === "string"
+        ? checkpointRaw.lastProgressMessage
+        : undefined;
+    checkpoint = {
+      eventCount,
+      updatedAt,
+      ...(sessionId ? { sessionId } : {}),
+      ...(lastToolCallId ? { lastToolCallId } : {}),
+      ...(lastProgressMessage ? { lastProgressMessage } : {}),
+    };
+  }
   return {
     adapter,
     workspaceRoot: normalizeWorkspaceRoot(workspaceRoot),
     externalSessionId,
     lastRunAt,
     lastStatus,
+    ...(checkpoint ? { checkpoint } : {}),
   };
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 export function loadRuntimeSessionStore(
@@ -258,15 +306,52 @@ export function persistCompletedSession(input: {
   cancelled: boolean;
   timedOut: boolean;
   persistSessions?: boolean;
+  checkpoint?: RuntimeSessionCheckpoint;
 }): RuntimeSessionRecord | undefined {
   if (input.persistSessions === false) return undefined;
   const externalSessionId = input.sessionId?.trim();
   if (!externalSessionId) return undefined;
+  const existing = lookupRuntimeSession(input.workspaceRoot, input.adapter);
   return upsertRuntimeSession(input.workspaceRoot, {
     adapter: input.adapter,
     workspaceRoot: input.workspaceRoot,
     externalSessionId,
     lastRunAt: new Date().toISOString(),
     lastStatus: statusFromRunFlags(input),
+    ...(input.checkpoint
+      ? { checkpoint: input.checkpoint }
+      : existing?.checkpoint
+        ? { checkpoint: existing.checkpoint }
+        : {}),
+  });
+}
+
+/**
+ * Upsert only the checkpoint cursor (keeps externalSessionId / status).
+ * Creates a `running` row when none exists yet.
+ */
+export function persistCheckpointCursor(input: {
+  workspaceRoot: string;
+  adapter: RuntimeSessionAdapterId;
+  sessionId: string;
+  checkpoint: RuntimeSessionCheckpoint;
+  status?: RuntimeSessionStatus;
+  persistSessions?: boolean;
+}): RuntimeSessionRecord | undefined {
+  if (input.persistSessions === false) return undefined;
+  const externalSessionId = input.sessionId.trim();
+  if (!externalSessionId) return undefined;
+  const existing = lookupRuntimeSession(input.workspaceRoot, input.adapter);
+  return upsertRuntimeSession(input.workspaceRoot, {
+    adapter: input.adapter,
+    workspaceRoot: input.workspaceRoot,
+    externalSessionId,
+    lastRunAt: new Date().toISOString(),
+    lastStatus: input.status ?? existing?.lastStatus ?? "running",
+    checkpoint: {
+      ...input.checkpoint,
+      sessionId: input.checkpoint.sessionId ?? externalSessionId,
+      updatedAt: input.checkpoint.updatedAt || new Date().toISOString(),
+    },
   });
 }
