@@ -659,6 +659,7 @@ export {
   createSemanticWorktreeMerger,
   mergeWorktreeBranches,
   relativizeRepoPath,
+  resolveSemanticWorktreeMerge,
   tryAdditiveResolve,
 } from "./semantic-worktree-merge.js";
 export type {
@@ -670,3 +671,47 @@ export type {
   SemanticMergeStatus,
   SemanticWorktreeMergeInput,
 } from "./semantic-worktree-merge.js";
+export {
+  createCapabilityBridge,
+  createUnifiedHarnessCapabilityBridge,
+  CAPABILITY_BRIDGE_DIAGNOSTIC_MAX_CHARS,
+  IMPACTED_SYMBOLS_CONTEXT_MAX_TOKENS,
+  TURN_ONE_REPO_EXPERIENCE_MAX_TOKENS,
+  VERIFY_RUNTIME_DIAGNOSTIC_MAX_TOKENS,
+} from "./x3-capability-bridge.js";
+export type {
+  BridgeTelemetry,
+  CapabilityBridge,
+  CapabilityBridgeOptions,
+  LookupDependencySignatureBridgeOptions,
+  LookupDependencySignatureBridgeResult,
+  SelectImpactConeTestsBridgeResult,
+  SelectImpactConeTestsOptions,
+  SyncIncrementalSymbolCacheBridgeResult,
+  UnifiedHarnessCapabilityBridge,
+} from "./x3-capability-bridge.js";
+export {
+  PARETO_ROUTE_ROLES,
+  ROLE_ROUTING_PROFILE_IDS,
+  ROLE_ROUTING_PROFILES,
+  RoleRoutingProfileRouter,
+  createRoleRoutingProfileRouter,
+  getRoleRoutingProfile,
+  listRoleRoutingProfiles,
+  paretoRoleToCognitiveRole,
+  roleRoutingProfileToRouterConfig,
+} from "./role-routing-profiles.js";
+export type {
+  ParetoRouteRole,
+  RoleRoutingBudgetSnapshot,
+  RoleRoutingProfile,
+  RoleRoutingProfileDecision,
+  RoleRoutingProfileId,
+  RoleRoutingProfileRouterOptions,
+  RoleRoutingTierTargets,
+} from "./role-routing-profiles.js";
+export {
+  trySemanticAdditiveMergeResolve,
+  createWorktreeOrchestrator,
+  WorktreeOrchestrator,
+} from "./dag-worktree-orchestrator.js";

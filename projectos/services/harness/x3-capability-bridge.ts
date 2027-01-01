@@ -1,8 +1,10 @@
 /**
- * Milestone X3-C / X5-C — Unified Harness Capability Bridge.
+ * Milestone X3-C / X5-C / X11-B — Unified Harness Capability Bridge.
  *
  * Zero-overhead lazy facade that bridges:
  *   - services/code-intel (SymbolGraph + HybridRagIndex + LspPool)
+ *   - services/code-intel X10-B (impact-cone tests, dependency signatures,
+ *     IncrementalSymbolCache)
  *   - services/runtime-verifier (PTY + Playwright/HTTP/SSE smoke checks)
  *   - services/harness/mcp-hotplug (project `.mcp.json` hot-reload)
  *   - services/next-gen-bot/adr-memory-sync (preference card + ADR staleness)
@@ -14,11 +16,20 @@
 
 import {
   HybridRagIndex,
+  IncrementalSymbolCache,
   LspPool,
   SymbolGraph,
   estimateTokens,
+  lookupDependencySignature as lookupDependencySignatureImpl,
+  selectImpactedTests,
   type CodeSymbol,
+  type DependencySignatureLookupOptions,
+  type DependencySignatureLookupResult,
   type HybridRagIndexStats,
+  type ImpactConeOptions,
+  type ImpactConeResult,
+  type IncrementalSymbolCacheOptions,
+  type IncrementalSyncStats,
   type LspLocation,
   type LspPoolOptions,
   type LspQueryResult,
@@ -82,6 +93,21 @@ export interface CapabilityBridgeCodeIntelHooks {
     graph: SymbolGraph,
   ) => HybridRagIndex;
   createLspPool?: (workspaceRoot: string, graph: SymbolGraph) => LspPool;
+  /** X11-B: injectable IncrementalSymbolCache factory (tests). */
+  createIncrementalSymbolCache?: (
+    workspaceRoot: string,
+    graph: SymbolGraph,
+  ) => IncrementalSymbolCache;
+  /** X11-B: injectable impact-cone selector (tests). */
+  selectImpactConeTests?: (
+    changedFiles: readonly string[],
+    graph: SymbolGraph,
+    options?: ImpactConeOptions,
+  ) => ImpactConeResult;
+  /** X11-B: injectable dependency signature lookup (tests). */
+  lookupDependencySignature?: (
+    options: DependencySignatureLookupOptions,
+  ) => DependencySignatureLookupResult;
 }
 
 export interface CapabilityBridgeRuntimeHooks {
@@ -178,6 +204,41 @@ export interface CapabilityBridgeAdrHooks {
   }) => ReconcileMemoryStalenessResult;
 }
 
+export interface SelectImpactConeTestsOptions extends ImpactConeOptions {
+  /**
+   * When true (default), sync {@link IncrementalSymbolCache} before selecting
+   * so live coding runs reuse the persistent git diff-tree index.
+   */
+  useIncrementalCache?: boolean;
+}
+
+export interface SelectImpactConeTestsBridgeResult extends ImpactConeResult {
+  latencyMs: number;
+  usedIncrementalCache: boolean;
+  incrementalSync: IncrementalSyncStats | null;
+}
+
+export interface LookupDependencySignatureBridgeOptions {
+  query: string;
+  diagnosticMessage?: string;
+  maxChars?: number;
+  maxTokens?: number;
+  goDocTimeoutMs?: number;
+  workspaceRoot?: string;
+  runGoDoc?: DependencySignatureLookupOptions["runGoDoc"];
+}
+
+export interface LookupDependencySignatureBridgeResult
+  extends DependencySignatureLookupResult {
+  latencyMs: number;
+}
+
+export interface SyncIncrementalSymbolCacheBridgeResult {
+  latencyMs: number;
+  sync: IncrementalSyncStats;
+  cachePath: string;
+}
+
 export interface CapabilityBridgeOptions {
   workspaceRoot: string;
   /** Coding preferences / red-lines for the cache-friendly preference card. */
@@ -208,6 +269,10 @@ export interface CapabilityBridgeOptions {
   now?: () => string;
   /** Override repo-lesson JSONL relative path (default under .projectos/). */
   experienceStoreRelPath?: string;
+  /** Optional IncrementalSymbolCache path override (tests). */
+  incrementalSymbolCachePath?: string;
+  /** Optional IncrementalSymbolCache git runner override (tests). */
+  incrementalSymbolCacheRunGit?: IncrementalSymbolCacheOptions["runGit"];
 }
 
 export interface CodeIntelLspEnrichment {
@@ -253,6 +318,10 @@ export interface BridgeTelemetryCounters {
   syncProjectMcpConfig: number;
   getCompactPreferenceCard: number;
   reconcileStaleAdrs: number;
+  /** X11-B */
+  selectImpactConeTests: number;
+  lookupDependencySignature: number;
+  syncIncrementalSymbolCache: number;
 }
 
 export interface BridgeTelemetryFallbacks {
@@ -271,11 +340,17 @@ export interface BridgeTelemetryLatency {
   syncProjectMcpConfigTotalMs: number;
   getCompactPreferenceCardTotalMs: number;
   reconcileStaleAdrsTotalMs: number;
+  selectImpactConeTestsTotalMs: number;
+  lookupDependencySignatureTotalMs: number;
+  syncIncrementalSymbolCacheTotalMs: number;
   lastQueryCodeIntelMs: number | null;
   lastVerifyRuntimeMs: number | null;
   lastVerifyRuntimeIfApplicableMs: number | null;
   lastGetImpactedSymbolsContextMs: number | null;
   lastSyncProjectMcpConfigMs: number | null;
+  lastSelectImpactConeTestsMs: number | null;
+  lastLookupDependencySignatureMs: number | null;
+  lastSyncIncrementalSymbolCacheMs: number | null;
 }
 
 export interface BridgeTelemetryTokenBudgets {
@@ -297,6 +372,8 @@ export interface BridgeTelemetry {
     mcp: boolean;
     adr: boolean;
     experience: boolean;
+    /** X11-B: IncrementalSymbolCache constructed. */
+    incrementalSymbolCache: boolean;
   };
   invocations: BridgeTelemetryCounters;
   fallbacks: BridgeTelemetryFallbacks;
@@ -330,6 +407,25 @@ export interface CapabilityBridge {
     workspaceDir?: string,
     opts?: ImpactedSymbolsContextOptions,
   ): ImpactedSymbolsContextResult;
+  /**
+   * X11-B / X10-B #1 — Impact-cone minimal test selector for a fast pre-check
+   * before a full test suite. Uses IncrementalSymbolCache when available.
+   */
+  selectImpactConeTests(
+    changedFiles: readonly string[],
+    opts?: SelectImpactConeTestsOptions,
+  ): SelectImpactConeTestsBridgeResult;
+  /**
+   * X11-B / X10-B #2 — Bounded dependency signature hint for import/property
+   * diagnostics (`.d.ts` / `.pyi` / `go doc`).
+   */
+  lookupDependencySignature(
+    options: LookupDependencySignatureBridgeOptions,
+  ): LookupDependencySignatureBridgeResult;
+  /**
+   * X11-B / X10-B #7 — Explicit IncrementalSymbolCache sync (git diff-tree).
+   */
+  syncIncrementalSymbolCache(): SyncIncrementalSymbolCacheBridgeResult;
   /**
    * Read-only repo-scoped Turn-1 user-context injection (≤120 tokens).
    * NEVER for system-prompt injection.
@@ -508,6 +604,10 @@ class CapabilityBridgeImpl implements CapabilityBridge {
   private readonly hooks: NonNullable<CapabilityBridgeOptions["hooks"]>;
   private readonly nowFn: () => string;
   private readonly experienceStoreRelPath: string;
+  private readonly incrementalSymbolCachePath: string | undefined;
+  private readonly incrementalSymbolCacheRunGit:
+    | IncrementalSymbolCacheOptions["runGit"]
+    | undefined;
   private experienceTouched = false;
 
   private preferences: CodingPreference[];
@@ -517,6 +617,7 @@ class CapabilityBridgeImpl implements CapabilityBridge {
   private graph: SymbolGraph | null = null;
   private rag: HybridRagIndex | null = null;
   private lsp: LspPool | null = null;
+  private incrementalCache: IncrementalSymbolCache | null = null;
   private codeIntelReady = false;
   private lastGraphStats: SymbolGraphIndexStats = {
     scanned: 0,
@@ -537,6 +638,9 @@ class CapabilityBridgeImpl implements CapabilityBridge {
     syncProjectMcpConfig: 0,
     getCompactPreferenceCard: 0,
     reconcileStaleAdrs: 0,
+    selectImpactConeTests: 0,
+    lookupDependencySignature: 0,
+    syncIncrementalSymbolCache: 0,
   };
   private readonly fallbacks: BridgeTelemetryFallbacks = {
     codeIntelLsp: 0,
@@ -553,11 +657,17 @@ class CapabilityBridgeImpl implements CapabilityBridge {
     syncProjectMcpConfigTotalMs: 0,
     getCompactPreferenceCardTotalMs: 0,
     reconcileStaleAdrsTotalMs: 0,
+    selectImpactConeTestsTotalMs: 0,
+    lookupDependencySignatureTotalMs: 0,
+    syncIncrementalSymbolCacheTotalMs: 0,
     lastQueryCodeIntelMs: null,
     lastVerifyRuntimeMs: null,
     lastVerifyRuntimeIfApplicableMs: null,
     lastGetImpactedSymbolsContextMs: null,
     lastSyncProjectMcpConfigMs: null,
+    lastSelectImpactConeTestsMs: null,
+    lastLookupDependencySignatureMs: null,
+    lastSyncIncrementalSymbolCacheMs: null,
   };
   private readonly tokenBudgets: BridgeTelemetryTokenBudgets = {
     lastCodeIntelBudget: null,
@@ -593,6 +703,8 @@ class CapabilityBridgeImpl implements CapabilityBridge {
     this.experienceStoreRelPath =
       options.experienceStoreRelPath?.trim() ||
       DEFAULT_REPO_LESSON_STORE_RELPATH;
+    this.incrementalSymbolCachePath = options.incrementalSymbolCachePath;
+    this.incrementalSymbolCacheRunGit = options.incrementalSymbolCacheRunGit;
   }
 
   private assertActive(): void {
@@ -643,6 +755,36 @@ class CapabilityBridgeImpl implements CapabilityBridge {
       this.codeIntelReady = true;
     }
     return { graph: this.graph, rag: this.rag, lsp: this.lsp };
+  }
+
+  private ensureIncrementalSymbolCache(): IncrementalSymbolCache {
+    this.assertActive();
+    if (!this.graph) {
+      this.graph =
+        this.hooks.createSymbolGraph?.(this.workspaceRoot) ??
+        new SymbolGraph({ root: this.workspaceRoot });
+    }
+    if (!this.incrementalCache) {
+      if (this.hooks.createIncrementalSymbolCache) {
+        this.incrementalCache = this.hooks.createIncrementalSymbolCache(
+          this.workspaceRoot,
+          this.graph,
+        );
+      } else {
+        const cacheOptions: IncrementalSymbolCacheOptions = {
+          root: this.workspaceRoot,
+          symbolGraph: this.graph,
+        };
+        if (this.incrementalSymbolCachePath !== undefined) {
+          cacheOptions.cachePath = this.incrementalSymbolCachePath;
+        }
+        if (this.incrementalSymbolCacheRunGit !== undefined) {
+          cacheOptions.runGit = this.incrementalSymbolCacheRunGit;
+        }
+        this.incrementalCache = new IncrementalSymbolCache(cacheOptions);
+      }
+    }
+    return this.incrementalCache;
   }
 
   private ensureMcpRegistry(): McpHotplugRegistry {
@@ -1008,6 +1150,113 @@ class CapabilityBridgeImpl implements CapabilityBridge {
     };
   }
 
+  selectImpactConeTests(
+    changedFiles: readonly string[],
+    opts?: SelectImpactConeTestsOptions,
+  ): SelectImpactConeTestsBridgeResult {
+    this.assertActive();
+    const started = nowMs();
+    this.invocations.selectImpactConeTests += 1;
+
+    const useIncrementalCache = opts?.useIncrementalCache !== false;
+    let incrementalSync: IncrementalSyncStats | null = null;
+    let graph: SymbolGraph;
+
+    if (useIncrementalCache) {
+      const cache = this.ensureIncrementalSymbolCache();
+      incrementalSync = cache.sync();
+      graph = cache.getSymbolGraph();
+      this.lastGraphStats = incrementalSync.indexStats;
+      this.codeIntelReady = true;
+    } else {
+      graph = this.ensureCodeIntel().graph;
+    }
+
+    const selector = this.hooks.selectImpactConeTests ?? selectImpactedTests;
+    const coneOptions: ImpactConeOptions = {};
+    if (opts?.maxDepth !== undefined) coneOptions.maxDepth = opts.maxDepth;
+    if (opts?.maxTests !== undefined) coneOptions.maxTests = opts.maxTests;
+    if (opts?.reverseAdjacency !== undefined) {
+      coneOptions.reverseAdjacency = opts.reverseAdjacency;
+    }
+    if (opts?.includeChangedTests !== undefined) {
+      coneOptions.includeChangedTests = opts.includeChangedTests;
+    }
+
+    const result = selector(changedFiles, graph, coneOptions);
+    const latencyMs = Math.max(0, nowMs() - started);
+    this.latency.selectImpactConeTestsTotalMs += latencyMs;
+    this.latency.lastSelectImpactConeTestsMs = latencyMs;
+
+    return {
+      ...result,
+      latencyMs,
+      usedIncrementalCache: useIncrementalCache,
+      incrementalSync,
+    };
+  }
+
+  lookupDependencySignature(
+    options: LookupDependencySignatureBridgeOptions,
+  ): LookupDependencySignatureBridgeResult {
+    this.assertActive();
+    const started = nowMs();
+    this.invocations.lookupDependencySignature += 1;
+
+    const query = options.query?.trim() ?? "";
+    const workspaceRoot = normalizeWorkspaceDir(
+      options.workspaceRoot,
+      this.workspaceRoot,
+    );
+    const lookup =
+      this.hooks.lookupDependencySignature ?? lookupDependencySignatureImpl;
+    const lookupOptions: DependencySignatureLookupOptions = {
+      workspaceRoot,
+      query,
+    };
+    if (options.diagnosticMessage !== undefined) {
+      lookupOptions.diagnosticMessage = options.diagnosticMessage;
+    }
+    if (options.maxChars !== undefined) {
+      lookupOptions.maxChars = options.maxChars;
+    }
+    if (options.maxTokens !== undefined) {
+      lookupOptions.maxTokens = options.maxTokens;
+    }
+    if (options.goDocTimeoutMs !== undefined) {
+      lookupOptions.goDocTimeoutMs = options.goDocTimeoutMs;
+    }
+    if (options.runGoDoc !== undefined) {
+      lookupOptions.runGoDoc = options.runGoDoc;
+    }
+
+    const result = lookup(lookupOptions);
+    const latencyMs = Math.max(0, nowMs() - started);
+    this.latency.lookupDependencySignatureTotalMs += latencyMs;
+    this.latency.lastLookupDependencySignatureMs = latencyMs;
+    return { ...result, latencyMs };
+  }
+
+  syncIncrementalSymbolCache(): SyncIncrementalSymbolCacheBridgeResult {
+    this.assertActive();
+    const started = nowMs();
+    this.invocations.syncIncrementalSymbolCache += 1;
+
+    const cache = this.ensureIncrementalSymbolCache();
+    const sync = cache.sync();
+    this.lastGraphStats = sync.indexStats;
+    this.codeIntelReady = true;
+
+    const latencyMs = Math.max(0, nowMs() - started);
+    this.latency.syncIncrementalSymbolCacheTotalMs += latencyMs;
+    this.latency.lastSyncIncrementalSymbolCacheMs = latencyMs;
+    return {
+      latencyMs,
+      sync,
+      cachePath: cache.getCachePath(),
+    };
+  }
+
   getTurnOneRepoExperience(
     workspaceDir: string | undefined,
     taskPrompt: string,
@@ -1168,6 +1417,7 @@ class CapabilityBridgeImpl implements CapabilityBridge {
           this.invocations.getCompactPreferenceCard > 0 ||
           this.invocations.reconcileStaleAdrs > 0,
         experience: this.experienceTouched,
+        incrementalSymbolCache: this.incrementalCache !== null,
       },
       invocations: { ...this.invocations },
       fallbacks: { ...this.fallbacks },
@@ -1184,6 +1434,7 @@ class CapabilityBridgeImpl implements CapabilityBridge {
     this.lsp = null;
     this.graph = null;
     this.rag = null;
+    this.incrementalCache = null;
     this.codeIntelReady = false;
 
     if (this.mcpRegistry) {
@@ -1204,8 +1455,8 @@ class CapabilityBridgeImpl implements CapabilityBridge {
  * Create a zero-overhead lazy unified harness capability bridge.
  *
  * Construction allocates only lightweight telemetry counters — SymbolGraph,
- * HybridRagIndex, LspPool, and the MCP hot-plug registry initialize on first
- * method call that needs them.
+ * HybridRagIndex, LspPool, IncrementalSymbolCache, and the MCP hot-plug
+ * registry initialize on first method call that needs them.
  */
 export function createCapabilityBridge(
   options: CapabilityBridgeOptions,
@@ -1215,3 +1466,8 @@ export function createCapabilityBridge(
   }
   return new CapabilityBridgeImpl(options);
 }
+
+/** @deprecated Prefer {@link createCapabilityBridge}. */
+export const createUnifiedHarnessCapabilityBridge = createCapabilityBridge;
+/** Alias matching Milestone X11-B naming. */
+export type UnifiedHarnessCapabilityBridge = CapabilityBridge;
