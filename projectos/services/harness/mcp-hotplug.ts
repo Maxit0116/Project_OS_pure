@@ -1,10 +1,14 @@
 /**
- * X2-D — Project-level `.mcp.json` discovery & hot-plug registry.
+ * X2-D / X5-D — Project-level `.mcp.json` discovery & hot-plug registry.
  *
  * Discovers project MCP configs (`.mcp.json` and `.cursor/mcp.json`), validates
  * stdio / streamable-HTTP servers, interpolates env placeholders without ever
- * logging secret values, applies allow/deny security policy, and computes
- * zero-restart hot-reload diffs for lazy server activation.
+ * logging secret values, rejects unresolved secret placeholders, classifies
+ * tools as read/write/destructive, and exposes lazy tool-schema binding so
+ * idle MCP configs add 0 tokens to the system prompt prefix.
+ *
+ * Lifecycle: `discover` → `diffAndReload` → `classifyToolPermission` /
+ * `getActiveToolDescriptors` → `dispose`.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -75,6 +79,12 @@ export interface McpHotplugDiscoverOptions {
    * Default true.
    */
   preferProjectRoot?: boolean;
+  /**
+   * When true (default), unresolved `${env:SECRET*}` placeholders reject the
+   * server (error severity) instead of leaving literal placeholders in place.
+   * Non-secret missing env keys remain warnings.
+   */
+  rejectUnresolvedSecrets?: boolean;
 }
 
 export interface McpDiscoveredConfig {
@@ -137,6 +147,28 @@ export interface InterpolateResult {
   missingEnvKeys: string[];
 }
 
+/** Explicit MCP tool permission class (X5-D). */
+export type McpToolPermissionClass = "read" | "write" | "destructive";
+
+export interface McpToolSchemaInput {
+  name: string;
+  description?: string;
+  parameters?: unknown;
+  /** Optional explicit override; otherwise inferred from name/description. */
+  permission?: McpToolPermissionClass;
+}
+
+export interface McpToolDescriptor {
+  serverName: string;
+  name: string;
+  /** Fully-qualified name used in tool loops (`mcp__<server>__<tool>`). */
+  qualifiedName: string;
+  description?: string;
+  parameters?: unknown;
+  permission: McpToolPermissionClass;
+}
+
+
 // ---------------------------------------------------------------------------
 // Constants / helpers
 // ---------------------------------------------------------------------------
@@ -156,6 +188,10 @@ export function redactSecretsInText(text: string): string {
   return text
     .replace(
       /(Authorization["']?\s*[:=]\s*["']?Bearer\s+)(\S+)/giu,
+      "$1***REDACTED***",
+    )
+    .replace(
+      /\b(Bearer\s+)([A-Za-z0-9._\-+=/]{8,})/giu,
       "$1***REDACTED***",
     )
     .replace(
@@ -349,11 +385,19 @@ function applySecurityPolicy(
   return null;
 }
 
+function collectUnresolvedSecretKeys(keys: readonly string[]): string[] {
+  return keys.filter((key) => isSecretEnvKey(key));
+}
+
 function validateRawServer(
   name: string,
   raw: unknown,
   source: McpServerSource,
-  ctx: { workspaceRoot: string; env: NodeJS.ProcessEnv },
+  ctx: {
+    workspaceRoot: string;
+    env: NodeJS.ProcessEnv;
+    rejectUnresolvedSecrets: boolean;
+  },
   issues: McpSchemaIssue[],
 ): McpValidatedServer | null {
   if (!isRecord(raw)) {
@@ -412,16 +456,23 @@ function validateRawServer(
       return null;
     }
     const envInterpolated = interpolateRecord(envRaw, ctx);
-    for (const missing of [
+    const missingAll = [
       ...commandResult.missingEnvKeys,
       ...envInterpolated.missingEnvKeys,
-    ]) {
+    ];
+    const unresolvedSecrets = collectUnresolvedSecretKeys(missingAll);
+    for (const missing of missingAll) {
+      const isSecret = isSecretEnvKey(missing);
       issues.push({
         serverName: name,
         path: `${name}.env`,
         message: `unresolved env placeholder: ${missing}`,
-        severity: "warning",
+        severity:
+          isSecret && ctx.rejectUnresolvedSecrets ? "error" : "warning",
       });
+    }
+    if (ctx.rejectUnresolvedSecrets && unresolvedSecrets.length > 0) {
+      return null;
     }
 
     const server: McpStdioServerConfig = {
@@ -479,16 +530,23 @@ function validateRawServer(
     return null;
   }
   const headersInterpolated = interpolateRecord(headersRaw, ctx);
-  for (const missing of [
+  const missingAll = [
     ...urlResult.missingEnvKeys,
     ...headersInterpolated.missingEnvKeys,
-  ]) {
+  ];
+  const unresolvedSecrets = collectUnresolvedSecretKeys(missingAll);
+  for (const missing of missingAll) {
+    const isSecret = isSecretEnvKey(missing);
     issues.push({
       serverName: name,
       path: `${name}.headers`,
       message: `unresolved env placeholder: ${missing}`,
-      severity: "warning",
+      severity:
+        isSecret && ctx.rejectUnresolvedSecrets ? "error" : "warning",
     });
+  }
+  if (ctx.rejectUnresolvedSecrets && unresolvedSecrets.length > 0) {
+    return null;
   }
   const server: McpHttpServerConfig = {
     name,
@@ -504,7 +562,11 @@ function validateRawServer(
 function parseMcpDocument(
   value: unknown,
   source: McpServerSource,
-  ctx: { workspaceRoot: string; env: NodeJS.ProcessEnv },
+  ctx: {
+    workspaceRoot: string;
+    env: NodeJS.ProcessEnv;
+    rejectUnresolvedSecrets: boolean;
+  },
   issues: McpSchemaIssue[],
 ): Record<string, McpValidatedServer> {
   if (!isRecord(value)) {
@@ -555,9 +617,10 @@ export function discoverProjectMcpConfig(
   const workspaceRoot = resolve(options.workspaceRoot);
   const env = options.env ?? process.env;
   const preferProjectRoot = options.preferProjectRoot !== false;
+  const rejectUnresolvedSecrets = options.rejectUnresolvedSecrets !== false;
   const issues: McpSchemaIssue[] = [];
   const sources: McpDiscoveredConfig["sources"] = [];
-  const ctx = { workspaceRoot, env };
+  const ctx = { workspaceRoot, env, rejectUnresolvedSecrets };
 
   const candidates: Array<{ path: string; kind: "project-root" | "cursor-project" }> = [
     { path: join(workspaceRoot, ".mcp.json"), kind: "project-root" },
@@ -751,9 +814,35 @@ export function diffMcpConfigs(
   return { added, removed, updated, unchanged };
 }
 
+const DESTRUCTIVE_TOOL_RE =
+  /(?:^|[^a-z0-9])(delete|destroy|drop|remove|rm|unlink|truncate|kill|purge|wipe|force[_-]?push|shred)(?:[^a-z0-9]|$)/iu;
+const WRITE_TOOL_RE =
+  /(?:^|[^a-z0-9])(write|create|update|edit|put|patch|insert|set|mutate|send|post|upload|append|mkdir|move|rename|apply|commit|publish)(?:[^a-z0-9]|$)/iu;
+
+/**
+ * Classify an MCP tool as read / write / destructive from its name +
+ * description. Explicit `permission` overrides win when provided.
+ */
+export function classifyToolPermission(input: {
+  name: string;
+  description?: string;
+  permission?: McpToolPermissionClass;
+}): McpToolPermissionClass {
+  if (input.permission) return input.permission;
+  const haystack = `${input.name} ${input.description ?? ""}`;
+  if (DESTRUCTIVE_TOOL_RE.test(haystack)) return "destructive";
+  if (WRITE_TOOL_RE.test(haystack)) return "write";
+  return "read";
+}
+
+export function qualifyMcpToolName(serverName: string, toolName: string): string {
+  return `mcp__${serverName}__${toolName}`;
+}
+
 /**
  * Hot-plug registry: tracks lazy activation state and applies config diffs
- * without requiring a process restart.
+ * without requiring a process restart. Idle MCP configs contribute 0 tool
+ * schemas to the prompt prefix until activated / requested.
  */
 export class McpHotplugRegistry {
   private readonly entries = new Map<
@@ -765,9 +854,127 @@ export class McpHotplugRegistry {
       lastError?: string;
     }
   >();
+  private readonly toolSchemas = new Map<string, McpToolDescriptor[]>();
+  private readonly requestedServers = new Set<string>();
   private lastDiff: McpConfigDiff | undefined;
+  private lastDiscoverOptions: McpHotplugDiscoverOptions | undefined;
+  private disposed = false;
+
+  private assertActive(): void {
+    if (this.disposed) {
+      throw new Error("McpHotplugRegistry has been disposed");
+    }
+  }
+
+  /**
+   * Discover project `.mcp.json` / `.cursor/mcp.json` and apply the result to
+   * this registry.
+   */
+  discover(options: McpHotplugDiscoverOptions): McpDiscoveredConfig {
+    this.assertActive();
+    this.lastDiscoverOptions = { ...options };
+    const discovered = discoverProjectMcpConfig(options);
+    this.applyDiscovered(discovered);
+    return discovered;
+  }
+
+  /**
+   * Re-read MCP config files and hot-reload diffs without a process restart.
+   * Uses the last `discover()` options when `options` is omitted.
+   */
+  diffAndReload(
+    options?: Partial<McpHotplugDiscoverOptions> &
+      Pick<McpHotplugDiscoverOptions, "workspaceRoot">,
+  ): McpConfigDiff {
+    this.assertActive();
+    const base = this.lastDiscoverOptions;
+    const workspaceRoot =
+      options?.workspaceRoot ?? base?.workspaceRoot;
+    if (!workspaceRoot) {
+      throw new Error(
+        "diffAndReload requires workspaceRoot (call discover() first or pass options)",
+      );
+    }
+    const merged: McpHotplugDiscoverOptions = {
+      ...(base ?? { workspaceRoot }),
+      ...options,
+      workspaceRoot,
+    };
+    this.lastDiscoverOptions = merged;
+    const discovered = discoverProjectMcpConfig(merged);
+    return this.applyDiscovered(discovered);
+  }
+
+  /** Classify a tool permission (read / write / destructive). */
+  classifyToolPermission(input: {
+    name: string;
+    description?: string;
+    permission?: McpToolPermissionClass;
+  }): McpToolPermissionClass {
+    return classifyToolPermission(input);
+  }
+
+  /**
+   * Bind tool schemas for a server. Schemas stay latent until the server is
+   * activated or explicitly requested — idle configs add 0 prompt tokens.
+   */
+  bindToolSchemas(
+    serverName: string,
+    tools: readonly McpToolSchemaInput[],
+  ): McpToolDescriptor[] {
+    this.assertActive();
+    const descriptors = tools.map((tool) => {
+      const permission = classifyToolPermission(tool);
+      const descriptor: McpToolDescriptor = {
+        serverName,
+        name: tool.name,
+        qualifiedName: qualifyMcpToolName(serverName, tool.name),
+        permission,
+      };
+      if (tool.description !== undefined) {
+        descriptor.description = tool.description;
+      }
+      if (tool.parameters !== undefined) {
+        descriptor.parameters = tool.parameters;
+      }
+      return descriptor;
+    });
+    this.toolSchemas.set(serverName, descriptors);
+    return descriptors;
+  }
+
+  /**
+   * Explicitly request tool schemas for a server without fully activating it.
+   * Used when the model asks for a specific MCP tool while the server stays
+   * otherwise idle.
+   */
+  requestServerTools(serverName: string): boolean {
+    this.assertActive();
+    if (!this.entries.has(serverName) && !this.toolSchemas.has(serverName)) {
+      return false;
+    }
+    this.requestedServers.add(serverName);
+    return true;
+  }
+
+  /**
+   * Active + requested tool descriptors only. Idle MCP configs contribute [].
+   */
+  getActiveToolDescriptors(): McpToolDescriptor[] {
+    this.assertActive();
+    const out: McpToolDescriptor[] = [];
+    for (const [serverName, descriptors] of this.toolSchemas) {
+      const entry = this.entries.get(serverName);
+      const active = entry?.state === "active";
+      const requested = this.requestedServers.has(serverName);
+      if (!active && !requested) continue;
+      out.push(...descriptors);
+    }
+    return out.sort((a, b) => a.qualifiedName.localeCompare(b.qualifiedName));
+  }
 
   getSnapshot(): McpHotplugRegistrySnapshot {
+    this.assertActive();
     const servers: McpHotplugRegistrySnapshot["servers"] = {};
     for (const [name, entry] of this.entries) {
       const item: McpHotplugRegistrySnapshot["servers"][string] = {
@@ -784,6 +991,7 @@ export class McpHotplugRegistry {
   }
 
   listPendingActivation(): string[] {
+    this.assertActive();
     return [...this.entries.entries()]
       .filter(([, entry]) => entry.state === "pending" || entry.state === "idle")
       .map(([name]) => name)
@@ -796,6 +1004,7 @@ export class McpHotplugRegistry {
    * stay active).
    */
   applyDiscovered(discovered: McpDiscoveredConfig): McpConfigDiff {
+    this.assertActive();
     const previous: Record<string, McpValidatedServer> = {};
     for (const [name, entry] of this.entries) {
       previous[name] = entry.config;
@@ -805,6 +1014,8 @@ export class McpHotplugRegistry {
 
     for (const item of diff.removed) {
       this.entries.delete(item.name);
+      this.toolSchemas.delete(item.name);
+      this.requestedServers.delete(item.name);
     }
     for (const item of diff.added) {
       if (!item.next) continue;
@@ -823,6 +1034,9 @@ export class McpHotplugRegistry {
           ? { activatedAt: existing.activatedAt }
           : {}),
       });
+      // Config changed — drop prior schema binding until rebound.
+      this.toolSchemas.delete(item.name);
+      this.requestedServers.delete(item.name);
     }
     for (const item of diff.unchanged) {
       if (!item.next) continue;
@@ -847,6 +1061,7 @@ export class McpHotplugRegistry {
 
   /** Lazily mark a pending/idle server active (caller owns the real connect). */
   activate(name: string): boolean {
+    this.assertActive();
     const entry = this.entries.get(name);
     if (!entry) return false;
     if (entry.state === "blocked") return false;
@@ -857,6 +1072,7 @@ export class McpHotplugRegistry {
   }
 
   markFailed(name: string, error: string): boolean {
+    this.assertActive();
     const entry = this.entries.get(name);
     if (!entry) return false;
     entry.state = "failed";
@@ -865,11 +1081,24 @@ export class McpHotplugRegistry {
   }
 
   deactivate(name: string): boolean {
+    this.assertActive();
     const entry = this.entries.get(name);
     if (!entry) return false;
     entry.state = "idle";
     delete entry.activatedAt;
+    this.requestedServers.delete(name);
     return true;
+  }
+
+  /** Tear down registry state. Safe to call multiple times. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.entries.clear();
+    this.toolSchemas.clear();
+    this.requestedServers.clear();
+    this.lastDiff = undefined;
+    this.lastDiscoverOptions = undefined;
   }
 }
 
