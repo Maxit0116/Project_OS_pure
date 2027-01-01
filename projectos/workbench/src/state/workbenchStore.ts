@@ -166,6 +166,7 @@ import {
   isWithinRepoOpenSilentWindow,
   provisionalRepoOpenSilentUntil,
   readyRepoOpenSilentUntil,
+  registerRepoOpenSilentCheck,
 } from './repoOpenSilentWindow'
 import {
   shouldApplyStructureScanSnapshot,
@@ -661,8 +662,14 @@ export interface WorkbenchState {
   structureScanProgress: StructureScanProgress | null
   structureScanDisposable: Disposable | null
   /**
+   * Who started the in-flight structure scan.
+   * `auto` = workspace open / snapshot hydration (always mailbox on settle).
+   * `manual` = explicit user rescan (may popup).
+   */
+  structureScanInitiator: 'auto' | 'manual'
+  /**
    * Epoch ms until which repo-open catch-up notices stay mailbox-only.
-   * Armed for the duration of loadWorkspaceIntoStore and ~4s after ready.
+   * Armed for the duration of loadWorkspaceIntoStore and ~7s after ready.
    */
   repoOpenSilentUntilMs: number
   /** True while background/catch-up notices should avoid popup banners. */
@@ -982,8 +989,13 @@ export interface WorkbenchState {
     /**
      * `popup` (default): corner toast for immediate user-initiated feedback.
      * `mailbox`: record into Notification Center (including success) with no banner.
+     * During the repo-open silent window, non-urgent popups are forced to mailbox.
      */
     delivery?: 'popup' | 'mailbox'
+    /**
+     * Bypass the repo-open silent window (direct immediate user-action feedback only).
+     */
+    urgent?: boolean
     action?: { label: string; onClick: () => void }
   }) => void
   dismissToast: (id: string) => void
@@ -1224,7 +1236,10 @@ export interface WorkbenchState {
     }>
   >
   restoreConversationCheckpoint: (checkpointId: string) => Promise<void>
-  loadRunDecisions: (rootRunId?: string) => Promise<void>
+  loadRunDecisions: (
+    rootRunId?: string,
+    options?: { silent?: boolean },
+  ) => Promise<void>
   /** Restart-recovery banner source; call on workspace/session run hydrate. */
   loadRestoredPendingDecisions: (rootRunId?: string) => Promise<void>
   focusRestoredPendingDecision: () => void
@@ -1751,6 +1766,12 @@ export function attachStructureScanSubscription(
     }
   }
 
+  const structureScanSettleDelivery = (): 'mailbox' | 'popup' => {
+    // Auto scans (repo open / hydration) always mailbox — never depend on the 7s window.
+    if (get().structureScanInitiator !== 'manual') return 'mailbox'
+    return get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup'
+  }
+
   const refreshGraphAfterSuccess = async (scanId: string) => {
     try {
       const [graph, tree] = await Promise.all([
@@ -1767,7 +1788,7 @@ export function attachStructureScanSubscription(
       get().pushToast({
         type: 'success',
         message: getStoreMessage(locale, 'map.structureScan.success'),
-        delivery: get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup',
+        delivery: structureScanSettleDelivery(),
       })
     } catch {
       /* graph refresh is best-effort — card must still clear */
@@ -1815,7 +1836,7 @@ export function attachStructureScanSubscription(
         message: getStoreMessage(locale, 'map.structureScan.failedDetail', {
           reason: event.message,
         }),
-        delivery: get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup',
+        delivery: structureScanSettleDelivery(),
       })
     }
     if (event.type === 'scan_cancelled') {
@@ -1826,7 +1847,7 @@ export function attachStructureScanSubscription(
         get().pushToast({
           type: 'info',
           message: getStoreMessage(locale, 'map.structureScan.cancelled'),
-          delivery: get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup',
+          delivery: structureScanSettleDelivery(),
         })
       }
     }
@@ -2151,9 +2172,14 @@ async function loadWorkspaceIntoStore(
   set({
     structureScanProgress: null,
     structureRescanLoading: false,
+    structureScanInitiator: 'auto',
     // Catch-up notices during open go to mailbox until ready + silent window elapses.
     repoOpenSilentUntilMs: provisionalRepoOpenSilentUntil(),
+    toasts: [],
   })
+  for (const id of [...toastDismissTimers.keys()]) clearToastDismiss(id)
+  // Silently archive previous repo's active banners into the mailbox.
+  useNotificationCenterStore.getState().archiveActive()
   await useTerminalStore.getState().disposeAllSessions()
   await useDiagnosticsStore.getState().dispose()
   useOutlineStore.getState().clear()
@@ -2161,6 +2187,10 @@ async function loadWorkspaceIntoStore(
   useChatSessionStore.getState().clear()
   const { useLoopGraphStore } = await import('./loopGraphStore')
   useLoopGraphStore.getState().clear()
+  const { useReminderGraphStore } = await import('./reminderGraphStore')
+  useReminderGraphStore.getState().clear()
+  const { useTeamBoardStore } = await import('./teamBoardStore')
+  useTeamBoardStore.getState().clear()
 
   if (openSeq !== workspaceOpenSeq) return
 
@@ -2603,7 +2633,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     pushCenter(false)
   }
 
-  const notifyPendingDecision = (decision: RunDecision) => {
+  const notifyPendingDecision = (
+    decision: RunDecision,
+    options?: { silent?: boolean },
+  ) => {
     const state = get()
     if (!state.notifyOnPendingDecision || decision.status !== 'pending' ||
       wasRunDecisionNotificationSeen(decision.id)) return
@@ -2612,6 +2645,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const body = getStoreMessage(state.locale, 'decisions.notificationBody', {
       question: truncateDiffReadySummary(decision.question, 160),
     })
+    const silent = options?.silent === true
     const pushDecision = (deliveredViaSystem: boolean) => {
       useNotificationCenterStore.getState().pushNotification({
         kind: 'decision',
@@ -2621,7 +2655,13 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         runIds: [decision.rootRunId],
         decisionId: decision.id,
         deliveredViaSystem,
+        ...(silent ? { silent: true } : {}),
       })
+    }
+    // Hydrated historical decisions: mailbox only — no banner, OS notify, or focus steal.
+    if (silent) {
+      pushDecision(false)
+      return
     }
     if (!state.windowFocused && isDesktopApp() && window.projectOS?.notify) {
       void window.projectOS.notify.showDiffReady({
@@ -2690,6 +2730,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   structureRescanLoading: false,
   structureScanProgress: null,
   structureScanDisposable: null,
+  structureScanInitiator: 'auto',
   repoOpenSilentUntilMs: 0,
   isRepoOpenSilentWindow: () =>
     isWithinRepoOpenSilentWindow(get().repoOpenSilentUntilMs),
@@ -3031,6 +3072,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     autoDismiss = 5000,
     skipNotificationCenter = false,
     delivery = 'popup',
+    urgent = false,
     action,
   }) => {
     const toastKind =
@@ -3038,7 +3080,13 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         ? 'toast_info'
         : 'toast_info'
 
-    if (delivery === 'mailbox') {
+    // Central repo-open gate: force mailbox for everything unless explicitly urgent.
+    const effectiveDelivery =
+      delivery === 'mailbox' || (!urgent && get().isRepoOpenSilentWindow())
+        ? 'mailbox'
+        : delivery
+
+    if (effectiveDelivery === 'mailbox') {
       if (!skipNotificationCenter) {
         useNotificationCenterStore.getState().pushNotification({
           kind: toastKind,
@@ -3046,6 +3094,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
           body: message,
           destination: 'none',
           silent: true,
+          ...(urgent ? { urgent: true } : {}),
         })
       }
       return
@@ -3064,6 +3113,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         body: message,
         destination: 'none',
         archiveImmediately: true,
+        ...(urgent ? { urgent: true } : {}),
       })
     }
     if (autoDismiss > 0) {
@@ -3672,6 +3722,16 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     disposeActiveRunSubscriptions(get, set)
     // Cancel restores from the previous project's session before the new one hydrates.
     invalidatePendingRunRestores()
+    // Drop previous-repo banners/toasts and graph stores before any cached paint.
+    for (const id of [...toastDismissTimers.keys()]) clearToastDismiss(id)
+    set({ toasts: [], structureScanInitiator: 'auto' })
+    useNotificationCenterStore.getState().archiveActive()
+    const [{ useReminderGraphStore }, { useTeamBoardStore }] = await Promise.all([
+      import('./reminderGraphStore'),
+      import('./teamBoardStore'),
+    ])
+    useReminderGraphStore.getState().clear()
+    useTeamBoardStore.getState().clear()
     // Drop sample-ui-workbench hydration immediately on project switch so normal
     // repos never briefly show leftover sample module state during open.
     void import('../sampleWorkspace').then(({ teardownSampleWorkspaceHydration }) => {
@@ -3745,7 +3805,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const { client, project, locale, structureRescanLoading, pushToast } = get()
     if (!project || structureRescanLoading) return
     const mode = options?.mode ?? 'regenerate'
-    set({ structureRescanLoading: true })
+    set({ structureRescanLoading: true, structureScanInitiator: 'manual' })
     attachStructureScanSubscription(project.projectId, client, locale, get, set)
     // The rewrite is written in the project's interface language: make sure it is the current one.
     if (mode === 'translate' || mode === 'connections') await syncInterfaceLanguage(get)
@@ -3832,7 +3892,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     get().pushToast({
       type: 'info',
       message: getStoreMessage(locale, 'map.structureScan.cancelled'),
-      delivery: get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup',
+      delivery:
+        get().structureScanInitiator !== 'manual' || get().isRepoOpenSilentWindow()
+          ? 'mailbox'
+          : 'popup',
     })
 
     try {
@@ -5811,7 +5874,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         const now = Date.now()
         if (now - lastDecisionRefreshAt < 1_500) return
         lastDecisionRefreshAt = now
-        void get().loadRunDecisions(rootRunId)
+        // Live run stream: brand-new pending decisions may popup.
+        void get().loadRunDecisions(rootRunId, { silent: false })
       }
       const applyRunEvent = (
         event: AgentRunEvent,
@@ -6643,10 +6707,12 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     }
   },
 
-  loadRunDecisions: async (requestedRootRunId) => {
+  loadRunDecisions: async (requestedRootRunId, options) => {
     const { client, project, activeRunId, decisionRootRunId } = get()
     const rootRunId = requestedRootRunId ?? decisionRootRunId ?? activeRunId
     if (!project || !rootRunId) return
+    // Default silent: hydration / catch-up. Live run streams pass { silent: false }.
+    const silent = options?.silent !== false
     const projectId = project.projectId
     const requestSequence = ++decisionRequestSequence
     set({ decisionRootRunId: rootRunId })
@@ -6678,7 +6744,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         .filter((item) =>
           (item.status === 'pending' || item.status === 'submitting') &&
           !previousPendingIds.has(item.id))
-        .forEach(notifyPendingDecision)
+        .forEach((decision) => notifyPendingDecision(decision, { silent }))
     } catch (error) {
       if (get().project?.projectId === projectId) {
         set({ error: errorMessage(error, 'Failed to load run decisions') })
@@ -10747,6 +10813,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 }
 })
+
+registerRepoOpenSilentCheck((nowMs = Date.now()) =>
+  isWithinRepoOpenSilentWindow(useWorkbenchStore.getState().repoOpenSilentUntilMs, nowMs),
+)
 
 // Direct `set({ centerTab })` paths (file select, diff review, timeline) do not
 // go through openCenterTab. Keep open-tab set + bridge flags aligned.

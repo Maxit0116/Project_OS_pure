@@ -14,6 +14,7 @@ import {
   type NotificationStackGroup,
   type PushAppNotificationInput,
 } from '../notifications/notificationCenterTypes'
+import { isRepoOpenSilentWindow } from './repoOpenSilentWindow'
 
 const STORAGE_KEY = 'projectos_notification_center_v1'
 
@@ -264,8 +265,11 @@ export const useNotificationCenterStore = create<NotificationCenterState>((set, 
     const now = Date.now()
     const ephemeral = Boolean(input.ephemeral)
     const deliveredViaSystem = Boolean(input.deliveredViaSystem)
+    // Central repo-open gate: non-urgent notices go straight to the mailbox.
+    const forceSilent =
+      !input.urgent && isRepoOpenSilentWindow(now)
     // Ephemeral banners never shelve into Notification Center.
-    const silent = Boolean(input.silent) && !ephemeral
+    const silent = (Boolean(input.silent) || forceSilent) && !ephemeral
     const archiveImmediately =
       !ephemeral && !silent && (Boolean(input.archiveImmediately) || deliveredViaSystem)
     const classified = classifyNotification(input, now)

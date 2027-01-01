@@ -1351,15 +1351,21 @@ describe('agent conversation routing', () => {
       createdAt: new Date().toISOString(),
     }
     const list = vi.spyOn(client, 'listRunDecisions').mockResolvedValue([decision])
-    useWorkbenchStore.setState({ notifyOnPendingDecision: true, windowFocused: true })
+    useWorkbenchStore.setState({
+      notifyOnPendingDecision: true,
+      windowFocused: true,
+      // Outside the repo-open silent window so realtime decisions may popup.
+      repoOpenSilentUntilMs: 0,
+    })
     // A pending decision is announced in the notification center (it used to be a toast).
     useNotificationCenterStore.setState({ items: [] })
     const announced = () => useNotificationCenterStore.getState().items
       .filter((item) => item.kind === 'decision' && item.decisionId === decision.id)
 
-    await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId)
+    // Live run-stream path: explicit silent:false allows popup + focus.
+    await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId, { silent: false })
     const firstCount = announced().length
-    await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId)
+    await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId, { silent: false })
 
     expect(useWorkbenchStore.getState()).toMatchObject({
       focusedDecisionId: decision.id,
@@ -1370,6 +1376,7 @@ describe('agent conversation routing', () => {
     })
     expect(firstCount).toBe(1)
     expect(announced()).toHaveLength(1)
+    expect(announced()[0]?.silent).toBeFalsy()
     expect(list).toHaveBeenCalledTimes(2)
   })
 

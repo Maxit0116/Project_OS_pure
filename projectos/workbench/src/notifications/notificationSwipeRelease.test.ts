@@ -7,12 +7,12 @@ import {
 } from './notificationSwipeRelease'
 
 describe('notificationSwipeRelease', () => {
-  it('dismisses mouse drag releases past 130px using the pointer offset', () => {
+  it('dismisses mouse drag releases past 96px using the pointer offset', () => {
     const release = resolveSwipeReleaseOffset({
-      releaseOffset: 140,
+      releaseOffset: 100,
       wheelAccum: 0,
     })
-    expect(release).toBe(140)
+    expect(release).toBe(100)
     expect(settleSwipeOffset(release)).toBe('dismiss')
   })
 
@@ -26,7 +26,7 @@ describe('notificationSwipeRelease', () => {
     expect(settleSwipeOffset(release)).toBe('snap')
   })
 
-  it('resumes smoothly after a >48ms pause when slow <2.25px deltas accumulate', () => {
+  it('resumes smoothly after a pause when slow <2.25px deltas accumulate', () => {
     let state = { frozen: true, accum: 0 }
     const first = accumulateCoastResumeDelta(state, 1.0, 1)
     expect(first.resumeDelta).toBeNull()
@@ -42,7 +42,7 @@ describe('notificationSwipeRelease', () => {
     expect(third.state.frozen).toBe(false)
   })
 
-  it('falls back and settles after 600ms with no further wheel/touch events', () => {
+  it('falls back and settles after the watchdog window with no further wheel/touch events', () => {
     vi.useFakeTimers()
     let settled = false
     const timer = setTimeout(() => {

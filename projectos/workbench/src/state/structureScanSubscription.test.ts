@@ -59,6 +59,7 @@ describe('structure scan subscription completion', () => {
       structureScanProgress: null,
       structureRescanLoading: false,
       structureScanDisposable: null,
+      structureScanInitiator: 'auto',
       toasts: [],
       repoOpenSilentUntilMs: 0,
       graph: null,

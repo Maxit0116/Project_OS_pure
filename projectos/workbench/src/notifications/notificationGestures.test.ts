@@ -44,39 +44,45 @@ describe('notificationGestures', () => {
     expect(far).toBeLessThan(-75)
   })
 
-  it('clamps right dismiss overshoot; left side uses elastic rubber-band', () => {
+  it('clamps right dismiss overshoot at full card width; left side uses elastic rubber-band', () => {
     expect(clampSwipeOffset(40, 'toast')).toBe(40)
-    expect(clampSwipeOffset(200, 'toast')).toBe(160)
+    expect(clampSwipeOffset(200, 'toast')).toBe(200)
+    expect(clampSwipeOffset(400, 'toast')).toBe(360)
     // Left side is elastic — no hard clamp; must stay between 0 and -80
     expect(clampSwipeOffset(-90, 'toast')).toBeGreaterThan(-80)
     expect(clampSwipeOffset(-90, 'toast')).toBeLessThan(0)
-    expect(clampSwipeOffset(220, 'stack')).toBe(180)
+    expect(clampSwipeOffset(220, 'stack')).toBe(220)
     expect(clampSwipeOffset(-120, 'stack')).toBeGreaterThan(-80)
     expect(clampSwipeOffset(-120, 'stack')).toBeLessThan(0)
   })
 
-  it('commits right dismiss only after crossing the 130px settle threshold', () => {
-    expect(settleSwipeOffset(129)).toBe('snap')
-    expect(settleSwipeOffset(130)).toBe('dismiss')
+  it('commits right dismiss after crossing the 96px settle threshold', () => {
+    expect(settleSwipeOffset(95)).toBe('snap')
+    expect(settleSwipeOffset(96)).toBe('dismiss')
     expect(settleSwipeOffset(-40)).toBe('snap')
     expect(settleSwipeOffset(160, { canDismissRight: false })).toBe('snap')
+  })
+
+  it('commits a fast rightward flick slightly below the distance threshold', () => {
+    expect(settleSwipeOffset(55, { velocityPxPerMs: 0.7 })).toBe('dismiss')
+    expect(settleSwipeOffset(40, { velocityPxPerMs: 0.7 })).toBe('snap')
+    expect(settleSwipeOffset(55, { velocityPxPerMs: 0.2 })).toBe('snap')
   })
 
   it('swipePressureRatio returns 0–1 as offset approaches dismiss threshold', () => {
     expect(swipePressureRatio(0)).toBe(0)
     expect(swipePressureRatio(-40)).toBe(0)
-    expect(swipePressureRatio(65)).toBeCloseTo(0.5, 1)
-    expect(swipePressureRatio(130)).toBe(1)
+    expect(swipePressureRatio(48)).toBeCloseTo(0.5, 1)
+    expect(swipePressureRatio(96)).toBe(1)
     expect(swipePressureRatio(200)).toBe(1) // clamped at 1
   })
 
   describe('applySwipeDelta — incremental sech² elastic model', () => {
-    it('right swipe: linear up to cap, no resistance', () => {
+    it('right swipe: linear up to full card width, no resistance', () => {
       expect(applySwipeDelta(50, 0, 'toast')).toBe(50)
-      // maxRight for toast = 160
-      expect(applySwipeDelta(200, 0, 'toast')).toBe(160)
-      // maxRight for stack = 180
-      expect(applySwipeDelta(200, 0, 'stack')).toBe(180)
+      expect(applySwipeDelta(200, 0, 'toast')).toBe(200)
+      expect(applySwipeDelta(200, 0, 'stack')).toBe(200)
+      expect(applySwipeDelta(400, 0, 'stack')).toBe(360)
       // Right from deep left position: full speed (the defining no-dead-zone property)
       expect(applySwipeDelta(10, -100, 'toast')).toBe(-90)
       expect(applySwipeDelta(10, -50, 'toast')).toBe(-40)
