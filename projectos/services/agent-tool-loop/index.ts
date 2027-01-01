@@ -669,6 +669,47 @@ export {
 } from "./scratch-root.js";
 export type { EnsureExternalScratchResult } from "./scratch-root.js";
 
+/** X9-A pre-completion requirement coverage gate. */
+export {
+  REQUIREMENT_COVERAGE_NUDGE_LIMIT,
+  REQUIREMENT_COVERAGE_MARKER,
+  createRequirementCoverageGateState,
+  extractExistingNamedPaths,
+  extractActionVerbTargetSymbols,
+  indexWorkspaceSourceStems,
+  resolveSymbolsToExistingFiles,
+  extractRequiredExistingFiles,
+  promptHasModificationIntent,
+  formatRequirementCoverageGapMessage,
+  evaluateRequirementCoverageGate,
+  requirementCoverageGateEvent,
+} from "./requirement-coverage-gate.js";
+export type {
+  RequirementCoverageGateState,
+  RequirementCoverageGap,
+  RequirementCoverageGateEvent,
+} from "./requirement-coverage-gate.js";
+
+/** X9-A dead-end assertion-diff Hypothesis Pivot. */
+export {
+  HYPOTHESIS_PIVOT_MARKER,
+  HYPOTHESIS_PIVOT_DEAD_END_THRESHOLD,
+  HYPOTHESIS_PIVOT_SIGNATURE_THRESHOLD,
+  HYPOTHESIS_PIVOT_MAX_PER_RUN,
+  HYPOTHESIS_PIVOT_MAX_CHARS,
+  createHypothesisPivotState,
+  extractAssertionDiff,
+  observeHypothesisPivotFailingOutput,
+  observeHypothesisPivotEdit,
+  shouldInjectHypothesisPivot,
+  buildHypothesisPivotMessage,
+  hypothesisPivotEvent,
+} from "./assertion-diff-hypothesis-pivot.js";
+export type {
+  AssertionDiff,
+  HypothesisPivotState,
+} from "./assertion-diff-hypothesis-pivot.js";
+
 /** X4-A mid-run clean-context diagnostic pivot. */
 export {
   MID_RUN_PIVOT_FAIL_STREAK,

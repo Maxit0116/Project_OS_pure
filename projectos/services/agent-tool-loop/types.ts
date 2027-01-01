@@ -260,6 +260,24 @@ export type AgentToolLoopEvent =
       timestamp: string;
       /** 1-based nudge index (capped at zeroDiffNudgeLimit). */
       nudgeIndex: number;
+    }
+  | {
+      /** X9-A: pre-completion requirement coverage gap-check. */
+      kind: "requirement_coverage_gate";
+      turn: number;
+      timestamp: string;
+      nudgeIndex: number;
+      missing: string[];
+    }
+  | {
+      /** X9-A: dead-end assertion-diff Hypothesis Pivot. */
+      kind: "hypothesis_pivot";
+      turn: number;
+      timestamp: string;
+      pivotIndex: number;
+      deadEndCount: number;
+      expected: string | null;
+      received: string | null;
     };
 
 export interface AgentToolCallRequest {
@@ -1102,6 +1120,14 @@ export interface AgentToolLoopResult {
    * V30 Track A: pre-finish completion gate rejections (capped at 2 / run).
    */
   preFinishGateTriggers?: number;
+  /**
+   * X9-A: pre-completion requirement coverage gap-check nudges (capped 1–2).
+   */
+  requirementCoverageNudges?: number;
+  /**
+   * X9-A: dead-end assertion-diff Hypothesis Pivot injections (capped 2).
+   */
+  hypothesisPivots?: number;
   /**
    * X2-A: adoption metrics for X1 harness wiring (surgical edit, syntax
    * guard, output compression, prompt-cache stability, steering).

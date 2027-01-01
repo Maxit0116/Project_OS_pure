@@ -119,6 +119,21 @@ import {
   noteSourceEditForHangEscalation,
   shouldEscalateHangToCleanContextCritic,
 } from "./hang-to-critic-escalation.js";
+import {
+  createRequirementCoverageGateState,
+  evaluateRequirementCoverageGate,
+  requirementCoverageGateEvent,
+} from "./requirement-coverage-gate.js";
+import {
+  buildHypothesisPivotMessage,
+  createHypothesisPivotState,
+  extractAssertionDiff,
+  hypothesisPivotEvent,
+  observeHypothesisPivotEdit,
+  observeHypothesisPivotFailingOutput,
+  shouldInjectHypothesisPivot,
+} from "./assertion-diff-hypothesis-pivot.js";
+import { fingerprintTestFailureOutput } from "../harness/bash-test-watchdog.js";
 import { isSchemaValidationToolFailure } from "./tool-schema-validate.js";
 import {
   createEditOscillationState,
@@ -812,6 +827,12 @@ export class AgentToolLoopEngine {
     let pendingCompletionGuardHint: string | null = null;
     /** X4-A: actual-diff required-path gate (independent of harness in-memory counters). */
     const actualDiffPathGate = createActualDiffRequiredPathGateState();
+    /** X9-A: pre-completion requirement coverage gate (paths + action-verb symbols). */
+    const requirementCoverageGate = createRequirementCoverageGateState();
+    let pendingRequirementCoverageHint: string | null = null;
+    /** X9-A: dead-end assertion-diff Hypothesis Pivot (max 2×/run). */
+    const hypothesisPivotState = createHypothesisPivotState();
+    let pendingHypothesisPivotHint: string | null = null;
     /** X4-A: mid-run clean-context diagnostic pivot (max 2×/run). */
     const midRunPivotState = createMidRunDiagnosticPivotState();
     let pendingMidRunPivotHint: string | null = null;
@@ -1393,6 +1414,24 @@ export class AgentToolLoopEngine {
         if (pendingCompletionGuardHint) {
           messages.push({ role: "user", content: pendingCompletionGuardHint });
           pendingCompletionGuardHint = null;
+        }
+
+        // X9-A: requirement-coverage gap-check (trailing user; KV prefix untouched).
+        if (pendingRequirementCoverageHint) {
+          messages.push({
+            role: "user",
+            content: pendingRequirementCoverageHint,
+          });
+          pendingRequirementCoverageHint = null;
+        }
+
+        // X9-A: assertion-diff Hypothesis Pivot (trailing user; KV prefix untouched).
+        if (pendingHypothesisPivotHint) {
+          messages.push({
+            role: "user",
+            content: pendingHypothesisPivotHint,
+          });
+          pendingHypothesisPivotHint = null;
         }
 
         // X4-A: mid-run diagnostic pivot (trailing user; KV prefix untouched).
@@ -2166,6 +2205,17 @@ export class AgentToolLoopEngine {
                       }
                     }
                   }
+                  // X9-A: track last edit path for Hypothesis Pivot ban.
+                  const editPath =
+                    typeof call.arguments?.path === "string"
+                      ? call.arguments.path
+                      : result.fileDiffs?.[0]?.path;
+                  observeHypothesisPivotEdit({
+                    state: hypothesisPivotState,
+                    path: editPath,
+                    ok: result.ok,
+                    noOp: noOp === true,
+                  });
                 }
                 if (toolLower === "bash" || toolLower === "run_shell") {
                   const command =
@@ -2273,6 +2323,55 @@ export class AgentToolLoopEngine {
                         timestamp: nowIso(),
                       });
                     }
+
+                    // X9-A: record failing assertion blobs for Hypothesis Pivot.
+                    if (
+                      testOrVerifyLike &&
+                      !(result.ok && !result.isError)
+                    ) {
+                      const sig = fingerprintTestFailureOutput(
+                        String(result.content ?? ""),
+                      );
+                      observeHypothesisPivotFailingOutput({
+                        state: hypothesisPivotState,
+                        output: String(result.content ?? ""),
+                        signature: sig,
+                      });
+                    }
+
+                    // X9-A: when dead-end pressure hits threshold, replace the
+                    // generic pivot with a structured assertion-diff Hypothesis
+                    // Pivot (still capped; never mutates the KV-cache prefix).
+                    if (
+                      !pendingHypothesisPivotHint &&
+                      shouldInjectHypothesisPivot({
+                        state: hypothesisPivotState,
+                        deadEndCount: deadEndBreakerTriggers,
+                        consecutiveSameFailingSignature:
+                          deadEndBreaker.getConsecutiveSameFailingSignature(),
+                      })
+                    ) {
+                      const pivotMsg = buildHypothesisPivotMessage({
+                        state: hypothesisPivotState,
+                        deadEndCount: deadEndBreakerTriggers,
+                      });
+                      pendingHypothesisPivotHint = pivotMsg;
+                      // Prefer the structured pivot over the generic dead-end copy.
+                      pendingDeadEndHint = null;
+                      const diff = extractAssertionDiff(
+                        hypothesisPivotState.lastFailingOutput,
+                      );
+                      trajectory.emit(
+                        hypothesisPivotEvent({
+                          turn,
+                          timestamp: nowIso(),
+                          pivotIndex: hypothesisPivotState.pivotsInjected,
+                          deadEndCount: deadEndBreakerTriggers,
+                          expected: diff.expected,
+                          received: diff.received,
+                        }),
+                      );
+                    }
                   } else if (
                     typeof result.content === "string" &&
                     /hard-blocked|ZERO source edits|zero-edit exit-0/i.test(
@@ -2287,6 +2386,37 @@ export class AgentToolLoopEngine {
                       errorsOrRetries: errorsOrRetries + 1,
                     });
                     errorsOrRetries += 1;
+
+                    // X9-A: hard-block also counts toward Hypothesis Pivot.
+                    if (
+                      !pendingHypothesisPivotHint &&
+                      shouldInjectHypothesisPivot({
+                        state: hypothesisPivotState,
+                        deadEndCount: deadEndBreakerTriggers,
+                        consecutiveSameFailingSignature:
+                          deadEndBreaker.getConsecutiveSameFailingSignature(),
+                      })
+                    ) {
+                      const pivotMsg = buildHypothesisPivotMessage({
+                        state: hypothesisPivotState,
+                        deadEndCount: deadEndBreakerTriggers,
+                      });
+                      pendingHypothesisPivotHint = pivotMsg;
+                      pendingDeadEndHint = null;
+                      const diff = extractAssertionDiff(
+                        hypothesisPivotState.lastFailingOutput,
+                      );
+                      trajectory.emit(
+                        hypothesisPivotEvent({
+                          turn,
+                          timestamp: nowIso(),
+                          pivotIndex: hypothesisPivotState.pivotsInjected,
+                          deadEndCount: deadEndBreakerTriggers,
+                          expected: diff.expected,
+                          received: diff.received,
+                        }),
+                      );
+                    }
                   }
 
                   // V24 Path #3 + V30 Track A: at most one rollback per run.
@@ -3327,6 +3457,43 @@ export class AgentToolLoopEngine {
             }
           }
 
+          // X9-A: Deterministic Pre-Completion Requirement Coverage Gate.
+          // Catches incomplete_plan when action-verb deliverables (e.g.
+          // "Fix hash/invalidate/cache (and builder wiring)") map to existing
+          // files that were never modified — even when tests look green.
+          // Capped 1–2 nudges for the same missing set; zero overhead when
+          // every required existing file was already touched.
+          if (
+            includeBuiltins &&
+            toolCalls.length === 0 &&
+            turn < maxTurns &&
+            !pendingRequirementCoverageHint
+          ) {
+            const coverageGap = evaluateRequirementCoverageGate({
+              userPrompt: options.userPrompt,
+              workspaceRoot: options.workspaceRoot,
+              state: requirementCoverageGate,
+              editedFiles: zeroDiffState.filesEdited,
+              isCodingTask: includeBuiltins,
+            });
+            if (coverageGap) {
+              pendingRequirementCoverageHint = coverageGap.message;
+              armFinishRepairGrace(
+                finishRepairGrace,
+                "zero_diff_finish_gate",
+              );
+              trajectory.emit(
+                requirementCoverageGateEvent({
+                  turn,
+                  timestamp: nowIso(),
+                  nudgeIndex: requirementCoverageGate.nudgesTriggered,
+                  missing: coverageGap.missing,
+                }),
+              );
+              continue;
+            }
+          }
+
           // X6-A / X5-C / X7-A: pre-finish RuntimeVerifier — whenever
           // server/SSE/HTTP/proxy entrypoints appear in trajectory OR actual
           // git diff. Always increments runtimeVerifyTriggers when applicable;
@@ -3803,19 +3970,33 @@ export class AgentToolLoopEngine {
             compactedCharsSaved: compactedCharsSavedTotal,
           }
         : {}),
-      ...(completionGuard || actualDiffPathGate.rejections > 0
+      ...(completionGuard ||
+      actualDiffPathGate.rejections > 0 ||
+      requirementCoverageGate.nudgesTriggered > 0
         ? (() => {
             const t = completionGuard?.getTelemetry();
             // X5-A: count actual-diff required-path rejections in the same
             // preFinishGateTriggers telemetry Baseline already reports.
+            // X9-A: also fold requirement-coverage nudges into the same counter.
             const preFinishGateTriggers =
-              (t?.preFinishGateTriggers ?? 0) + actualDiffPathGate.rejections;
+              (t?.preFinishGateTriggers ?? 0) +
+              actualDiffPathGate.rejections +
+              requirementCoverageGate.nudgesTriggered;
             return {
               bestCheckpointRestores: t?.bestCheckpointRestores ?? 0,
               zeroEditGuardTriggers: t?.zeroEditGuardTriggers ?? 0,
               preFinishGateTriggers,
             };
           })()
+        : {}),
+      ...(requirementCoverageGate.nudgesTriggered > 0
+        ? {
+            requirementCoverageNudges:
+              requirementCoverageGate.nudgesTriggered,
+          }
+        : {}),
+      ...(hypothesisPivotState.pivotsInjected > 0
+        ? { hypothesisPivots: hypothesisPivotState.pivotsInjected }
         : {}),
       // X2-A adoption metrics (always present when builtins run so callers can
       // assert surgicalFuzzyEdits / syntaxCheckRejections / etc.).
