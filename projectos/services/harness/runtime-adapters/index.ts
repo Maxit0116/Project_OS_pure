@@ -76,6 +76,27 @@ export {
   type FailoverTrigger,
 } from "./dual-engine-failover.js";
 export {
+  ENGINE_HANDOFF_DIGEST_MAX_TOKENS,
+  ENGINE_HANDOFF_PACKET_SCHEMA_VERSION,
+  ENGINE_HANDOFF_TARGETS,
+  buildEngineHandoffPacket,
+  capHandoffDigestToTokens,
+  codingEngineIdToHandoffTarget,
+  consumeEngineHandoffPacket,
+  estimateHandoffTokens,
+  findLeakedSecretsInHandoff,
+  formatEngineHandoffPrompt,
+  handoffTargetToCodingEngineId,
+  parseEngineHandoffPacket,
+  redactHandoffSecrets,
+  serializeEngineHandoffPacket,
+  type BuildEngineHandoffPacketInput,
+  type EngineHandoffConsumeOptions,
+  type EngineHandoffConsumeResult,
+  type EngineHandoffPacket,
+  type EngineHandoffTarget,
+} from "./engine-handoff-packet.js";
+export {
   buildSanitizedCliEnv,
   CLI_ENV_AUTH_ALLOWLIST,
   CLI_ENV_SYSTEM_ALLOWLIST,

@@ -1,5 +1,5 @@
 /**
- * Milestone X1-D — RoleModelRouter + DualEngineRoutingPolicy unit tests.
+ * Milestone X1-D / X6-D — RoleModelRouter + DualEngineRoutingPolicy unit tests.
  *
  * 100% offline / deterministic — no API keys, no network.
  */
@@ -7,8 +7,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   AGENT_COGNITIVE_ROLES,
+  BUDGET_PRESSURE_RATIO,
   DualEngineRoutingPolicy,
+  LIGHTWEIGHT_ROUTE_ROLES,
   NATIVE_LOOP_ENGINE,
+  REASONING_ROUTE_ROLES,
   RoleModelRouter,
   asDualEngineId,
   createDualEngineRoutingPolicy,
@@ -349,5 +352,214 @@ describe("asDualEngineId", () => {
     expect(asDualEngineId("codex-cli")).toBe("codex-cli");
     expect(asDualEngineId("auto")).toBeUndefined();
     expect(asDualEngineId("dag-worktree")).toBeUndefined();
+  });
+});
+
+describe("X6-D budget / latency-aware RoleModelRouter", () => {
+  const fullTiers = {
+    reasoning: "reasoner",
+    fast_coding: "coder",
+    lightweight: "lite",
+  } as const;
+
+  it("routes read/scout/classify to lightweight and architecture/repair/verifier to reasoning", () => {
+    const router = createRoleModelRouter({ tiers: fullTiers });
+    for (const role of LIGHTWEIGHT_ROUTE_ROLES) {
+      expect(router.route(role).selectedTier).toBe("lightweight");
+    }
+    for (const role of ["architecture", "repair", "verifier"] as const) {
+      expect(REASONING_ROUTE_ROLES.has(role)).toBe(true);
+      expect(router.route(role).selectedTier).toBe("reasoning");
+    }
+  });
+
+  it("downgrades non-critical roles under budget pressure", () => {
+    const router = createRoleModelRouter({ tiers: fullTiers });
+    const decision = router.route("classify", {
+      remainingBudgetRatio: BUDGET_PRESSURE_RATIO - 0.01,
+    });
+    expect(decision).toMatchObject({
+      selectedTier: "lightweight",
+      reason: "budget_downgrade",
+      fallbackUsed: false, // preferred is already lightweight
+    });
+
+    const executor = router.route("executor", {
+      remainingBudgetRatio: 0.1,
+    });
+    expect(executor).toMatchObject({
+      selectedTier: "lightweight",
+      reason: "budget_downgrade",
+      fallbackUsed: true,
+    });
+
+    // Verifier stays on reasoning under budget pressure (not in DOWNGRADE_ROLES).
+    expect(
+      router.route("verifier", { remainingBudgetRatio: 0.05 }).selectedTier,
+    ).toBe("reasoning");
+  });
+
+  it("latency-downgrades flexible roles when the wall-clock budget is tight", () => {
+    const router = createRoleModelRouter({ tiers: fullTiers });
+    const decision = router.route("planner", { latencyBudgetMs: 500 });
+    expect(decision).toMatchObject({
+      selectedTier: "fast_coding",
+      reason: "latency_downgrade",
+      fallbackUsed: true,
+    });
+  });
+
+  it("complexity-upgrades multi-file architecture/repair onto reasoning", () => {
+    const router = createRoleModelRouter({
+      tiers: fullTiers,
+      rolePreferredTier: { architecture: "fast_coding" },
+    });
+    const decision = router.route("architecture", {
+      estimatedFileCount: 8,
+      complexity: "high",
+    });
+    expect(decision).toMatchObject({
+      selectedTier: "reasoning",
+      reason: "complexity_upgrade",
+      fallbackUsed: true,
+    });
+  });
+
+  it("records routingDecisions for every model-tier route", () => {
+    const router = createRoleModelRouter({ tiers: fullTiers }, { now: () => 99 });
+    router.route("scout");
+    router.route("repair", { estimatedFileCount: 5 });
+    expect(router.routingDecisions).toHaveLength(2);
+    expect(router.routingDecisions[0]).toMatchObject({
+      kind: "model_tier",
+      role: "scout",
+      to: "lightweight",
+      atMs: 99,
+    });
+    expect(router.routingDecisions[1]?.role).toBe("repair");
+    // Snapshot is immutable.
+    const snap = router.routingDecisions as EngineRoutingDecisionMutable[];
+    snap.pop();
+    expect(router.routingDecisions).toHaveLength(2);
+  });
+});
+
+type EngineRoutingDecisionMutable = {
+  atMs: number;
+  kind: string;
+};
+
+describe("X6-D failure-aware engine failover + failoverCount", () => {
+  const healthy = (): EngineHealthSnapshot[] =>
+    allHealthy(["claude-code", "codex-cli", "native-loop", "acp"]);
+
+  it("fails over on rate-limit and increments failoverCount", () => {
+    const router = createRoleModelRouter(
+      {
+        tiers: {
+          reasoning: "r",
+          fast_coding: "c",
+          lightweight: "l",
+        },
+      },
+      { now: () => 1 },
+    );
+    expect(router.failoverCount).toBe(0);
+
+    const decision = router.failoverEngine({
+      currentEngine: "claude-code",
+      consecutiveDeadEnds: 0,
+      rollbackCount: 0,
+      availableEngines: healthy(),
+      rateLimited: true,
+    });
+    expect(decision.shouldFailover).toBe(true);
+    expect(decision.reason).toBe("rate_limit");
+    expect(decision.nextEngine).not.toBe("claude-code");
+    expect(decision.nextEngine).not.toBe("native-loop");
+    expect(decision.handoffBrief).toContain("rateLimited=1");
+    expect(router.failoverCount).toBe(1);
+    expect(router.routingDecisions.at(-1)).toMatchObject({
+      kind: "engine_failover",
+      from: "claude-code",
+      to: decision.nextEngine,
+      trigger: "rate_limit",
+    });
+  });
+
+  it("fails over on timeout", () => {
+    const router = createRoleModelRouter();
+    const decision = router.failoverEngine({
+      currentEngine: "codex-cli",
+      consecutiveDeadEnds: 0,
+      rollbackCount: 0,
+      availableEngines: healthy(),
+      timedOut: true,
+    });
+    expect(decision).toMatchObject({
+      shouldFailover: true,
+      reason: "timeout",
+    });
+    expect(decision.nextEngine).not.toBe("codex-cli");
+    expect(router.failoverCount).toBe(1);
+  });
+
+  it("fails over after repeated circuit-breaker trips", () => {
+    const router = createRoleModelRouter();
+    const healthyDecision = router.failoverEngine({
+      currentEngine: "claude-code",
+      consecutiveDeadEnds: 0,
+      rollbackCount: 0,
+      availableEngines: healthy(),
+      circuitBreakerTrips: 1,
+    });
+    expect(healthyDecision.shouldFailover).toBe(false);
+    expect(router.failoverCount).toBe(0);
+
+    const tripped = router.failoverEngine({
+      currentEngine: "claude-code",
+      consecutiveDeadEnds: 0,
+      rollbackCount: 0,
+      availableEngines: healthy(),
+      circuitBreakerTrips: 2,
+    });
+    expect(tripped.shouldFailover).toBe(true);
+    expect(tripped.reason).toBe("circuit_breaker");
+    expect(tripped.nextEngine).not.toBe("claude-code");
+    expect(router.failoverCount).toBe(1);
+  });
+
+  it("tracks selectEngine decisions without incrementing failoverCount", () => {
+    const router = createRoleModelRouter();
+    const selection = router.selectEngine(
+      { estimatedFileCount: 6, languageCount: 2 },
+      healthy(),
+    );
+    expect(selection.engine).toBe("claude-code");
+    expect(router.failoverCount).toBe(0);
+    expect(router.routingDecisions.at(-1)).toMatchObject({
+      kind: "engine_select",
+      to: "claude-code",
+      trigger: "initial",
+    });
+    router.resetRoutingTelemetry();
+    expect(router.routingDecisions).toEqual([]);
+    expect(router.failoverCount).toBe(0);
+  });
+
+  it("covers every cognitive role including X6-D additions", () => {
+    expect(AGENT_COGNITIVE_ROLES).toEqual(
+      expect.arrayContaining([
+        "read",
+        "classify",
+        "architecture",
+        "repair",
+      ]),
+    );
+    const cfg = resolveRoleModelRouterConfig();
+    expect(cfg.rolePreferredTier.read).toBe("lightweight");
+    expect(cfg.rolePreferredTier.classify).toBe("lightweight");
+    expect(cfg.rolePreferredTier.architecture).toBe("reasoning");
+    expect(cfg.rolePreferredTier.repair).toBe("reasoning");
   });
 });
