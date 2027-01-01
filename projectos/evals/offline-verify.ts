@@ -78,6 +78,7 @@ const TASK_SUITES = new Set([
   "x5b-hard-regressions",
   "hard-runtime-regressions",
   "hard-architecture-refactor",
+  "hard-polyglot-and-spec-contract",
   "multi-lang-commit-replay",
 ]);
 

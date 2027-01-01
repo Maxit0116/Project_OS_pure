@@ -13,6 +13,7 @@ Deterministic, offline Pass@1 benchmark for Project OS agent engines.
 - **6 runtime-fullstack** Path C live HTTP/API Node server tasks (V14-3 / V16) via `--suite runtime-fullstack` — graded by booting `server.mjs` + `runRuntimeVerification` (ephemeral PORT, process-group cleanup; includes SSE + concurrent race bursts).
 - **6 hard-engineering** V17 tier-2 multi-module TypeScript tasks plus one live HTTP drain task via `--suite hard-engineering` — contract migration, job dispatcher (SPEC-driven), txn rollback, indirect root-cause, event compaction, fullstack SSE + SIGTERM drain.
 - **12 tier3-engineering** V24/V27/V29 tier-3 multi-module TypeScript tasks via `--suite tier3-engineering` — async DI/AbortSignal refactor, keyed-lock deadlock/timeout, event-sourcing snapshot migration, framed protocol backpressure, circular barrel refactor, idempotent retry queue, WAL crash recovery, SSE proxy backpressure/resume, transactional outbox idempotency, incremental DAG cache invalidation, streaming JSON framer backpressure, hierarchical RBAC policy conflicts.
+- **8 hard-polyglot-and-spec-contract** X9-C tasks via `--suite hard-polyglot-and-spec-contract` — C/C++/Java polyglot + X8-D PHP/C#/Swift codegen contracts, plus hard SPEC deliverable / cursor-pagination / txn-idempotency / schema-compat tasks (live Path C benchmark 48→56).
 - **`--offline-verify`** V27 zero-cost pre-flight (suite schema + fixture git + linux-bwrap isolation when available; 0 LLM calls).
 - **5 stress** scenarios (AG-13) via `--suite stress`: 30+ step compaction endurance, checkpoint crash/resume, stuck-loop breaker, hung-subprocess watchdog, parallel worktree isolation + rollback.
 - Pluggable `EvalAgentRunner` so legacy/mock, Path A (`AgentToolLoop`), and Path B (Claude Code / Codex) share the same fixtures and grader.
@@ -114,6 +115,9 @@ npx tsx evals/cli.ts --compare mock,tool-loop --gate --report-md --report-json -
 | `runtime-fullstack` | 6 live HTTP/API Node server tasks (V14-3 / V16) | no |
 | `hard-engineering` | 6 tier-2 multi-module tasks (V17; unsaturated ceiling) | no |
 | `tier3-engineering` | 12 tier-3 multi-module tasks (V24/V27/V29) | no |
+| `hard-runtime-regressions` | 8 live runtime regressions (X7-B) | no |
+| `hard-architecture-refactor` | 8 multi-module architecture/refactor tasks (X8-C) | no |
+| `hard-polyglot-and-spec-contract` | 8 polyglot + spec-contract tasks (X9-C; 48→56) | no |
 | `stress` | 5 deterministic V3/V4 module stress scenarios | no |
 | `all` | core + endurance + realworld + self-repo + large-repo + real-repo-replay + runtime-fullstack + hard-engineering + tier3-engineering + stress | no |
 

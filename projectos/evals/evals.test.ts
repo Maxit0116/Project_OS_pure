@@ -118,6 +118,8 @@ describe("eval catalog", () => {
         // X7-B: 4 new hard-runtime fixtures (x5b four already counted above)
         4 +
         // X8-C: 8 hard-architecture-refactor fixtures
+        8 +
+        // X9-C: 8 hard-polyglot-and-spec-contract fixtures
         8,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
@@ -312,6 +314,23 @@ describe("eval catalog", () => {
     expect(listEvalTaskIds()).toContain("hard-arch-ts-union-refactor");
     expect(listEvalTaskIds()).toContain("hard-arch-ndjson-chunk-parser");
     expect(listEvalTaskIds()).toContain("hard-arch-config-secret-redact");
+  });
+
+  it("adds X9-C hard-polyglot-and-spec-contract suite (8 tasks)", () => {
+    expect(
+      filterCodingTasksBySuite("hard-polyglot-and-spec-contract"),
+    ).toHaveLength(8);
+    expect(normalizeSuiteId("HARD-POLYGLOT-AND-SPEC-CONTRACT")).toBe(
+      "hard-polyglot-and-spec-contract",
+    );
+    expect(listEvalTaskIds()).toContain("hard-poly-c-ringbuf-window");
+    expect(listEvalTaskIds()).toContain("hard-poly-cpp-ffi-abi");
+    expect(listEvalTaskIds()).toContain("hard-poly-java-bounded-buffer");
+    expect(listEvalTaskIds()).toContain("hard-poly-x8d-codegen-contract");
+    expect(listEvalTaskIds()).toContain("hard-spec-multifile-deliverable");
+    expect(listEvalTaskIds()).toContain("hard-spec-cursor-pagination-drain");
+    expect(listEvalTaskIds()).toContain("hard-spec-txn-idempotency-rollback");
+    expect(listEvalTaskIds()).toContain("hard-spec-schema-version-compat");
   });
 
   it("adds V17 hard-engineering tier-2 suite (6 tasks)", () => {
