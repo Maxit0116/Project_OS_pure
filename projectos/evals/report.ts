@@ -45,6 +45,8 @@ export function buildReport(input: {
   /** k for Pass@k (default 1; single-attempt suites → passAtK === passAt1). */
   passAtKValue?: number;
   failureDistribution?: TrajectoryFailureDistribution;
+  /** X10-D: suite abort after provider quota / auth error. */
+  abortedDueToQuota?: boolean;
 }): EvalReport {
   const byId = new Map(input.grades.map((g) => [g.taskId, g]));
   const taskReports: EvalTaskReport[] = input.tasks.map((task) => {
@@ -52,15 +54,23 @@ export function buildReport(input: {
     if (!grade) {
       throw new Error(`Missing grade for task ${task.id}`);
     }
+    const primary =
+      grade.trajectoryClassification?.primary ?? grade.failureTaxonomy;
+    const invalidDueToQuota =
+      grade.invalidDueToQuota === true || primary === "provider_quota_error";
     return {
       ...grade,
       name: task.name,
       prompt: task.prompt,
+      ...(invalidDueToQuota ? { invalidDueToQuota: true } : {}),
     };
   });
 
   const passed = taskReports.filter((t) => t.passed).length;
   const failed = taskReports.length - passed;
+  const invalidDueToQuotaCount = taskReports.filter(
+    (t) => t.invalidDueToQuota === true,
+  ).length;
   const totalTurns = taskReports.reduce((sum, t) => sum + t.turns, 0);
   const totalDurationMs = taskReports.reduce((sum, t) => sum + t.durationMs, 0);
   const taxonomy = emptyTaxonomyCounts();
@@ -233,7 +243,9 @@ export function buildReport(input: {
     }
   }
 
-  const passAt1 = total === 0 ? 0 : passed / total;
+  // X10-D: exclude invalid_due_to_quota from capability Pass@1 denominator.
+  const scoredTotal = total - invalidDueToQuotaCount;
+  const passAt1 = scoredTotal <= 0 ? 0 : passed / scoredTotal;
   const passAtKValue = input.passAtKValue ?? 1;
   // Single-attempt suite: Pass@k collapses to Pass@1 for k >= 1.
   const passAtK = passAt1;
@@ -254,6 +266,10 @@ export function buildReport(input: {
     avgDurationMs: total === 0 ? 0 : totalDurationMs / total,
     failureTaxonomyCounts: taxonomy,
     tasks: taskReports,
+    ...(invalidDueToQuotaCount > 0
+      ? { invalidDueToQuotaCount }
+      : {}),
+    ...(input.abortedDueToQuota ? { abortedDueToQuota: true } : {}),
     ...(tasksWithTelemetry > 0
       ? {
           telemetryTotals: {
@@ -344,12 +360,29 @@ export function renderMarkdownReport(report: EvalReport): string {
   lines.push("");
   lines.push(`- **Runner**: \`${report.runnerId}\``);
   lines.push(`- **Generated**: ${report.generatedAt}`);
+  const scoredDenom =
+    report.total - (report.invalidDueToQuotaCount ?? 0);
   lines.push(
-    `- **Pass@1**: ${(report.passAt1 * 100).toFixed(1)}% (${report.passed}/${report.total})`,
+    `- **Pass@1**: ${(report.passAt1 * 100).toFixed(1)}% (${report.passed}/${scoredDenom}` +
+      (report.invalidDueToQuotaCount
+        ? `; ${report.invalidDueToQuotaCount} invalid_due_to_quota excluded`
+        : "") +
+      `)`,
   );
   lines.push(
     `- **Pass@k** (k=${report.passAtKValue ?? 1}): ${((report.passAtK ?? report.passAt1) * 100).toFixed(1)}%`,
   );
+  if (report.invalidDueToQuotaCount && report.invalidDueToQuotaCount > 0) {
+    lines.push(
+      `- **invalid_due_to_quota**: ${report.invalidDueToQuotaCount}` +
+        (report.abortedDueToQuota ? " (suite fail-fast abort armed)" : ""),
+    );
+  }
+  if (report.abortedDueToQuota) {
+    lines.push(
+      `- **abortedDueToQuota**: true — remaining tasks skipped after provider_quota_error`,
+    );
+  }
   lines.push(`- **Avg turns**: ${report.avgTurns.toFixed(2)}`);
   lines.push(`- **Avg duration**: ${report.avgDurationMs.toFixed(0)} ms`);
   if (report.telemetryTotals) {
@@ -471,11 +504,19 @@ export function renderMarkdownReport(report: EvalReport): string {
   lines.push(`## Tasks`);
   lines.push("");
   for (const task of report.tasks) {
-    const mark = task.passed ? "PASS" : "FAIL";
+    const mark = task.passed
+      ? "PASS"
+      : task.invalidDueToQuota
+        ? "INVALID (quota)"
+        : "FAIL";
     lines.push(`### \`${task.taskId}\` — ${mark}`);
     lines.push("");
     lines.push(`- Category: \`${task.category}\``);
     lines.push(`- Turns: ${task.turns}`);
+    if (task.invalidDueToQuota) {
+      lines.push(`- **invalid_due_to_quota**: true`);
+      lines.push(`- Taxonomy: \`provider_quota_error\``);
+    }
     if (task.stopReason) {
       lines.push(`- Stop reason: \`${task.stopReason}\``);
     }
@@ -494,9 +535,11 @@ export function renderMarkdownReport(report: EvalReport): string {
     }
     lines.push(`- Duration: ${task.durationMs} ms`);
     if (!task.passed) {
-      const primary =
-        task.trajectoryClassification?.primary ?? task.failureTaxonomy;
-      lines.push(`- Taxonomy: \`${primary}\``);
+      if (!task.invalidDueToQuota) {
+        const primary =
+          task.trajectoryClassification?.primary ?? task.failureTaxonomy;
+        lines.push(`- Taxonomy: \`${primary}\``);
+      }
       if (task.trajectoryClassification) {
         const tc = task.trajectoryClassification;
         if (tc.allBuckets.length > 1) {

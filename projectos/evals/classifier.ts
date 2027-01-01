@@ -9,6 +9,10 @@ import {
   hasIdenticalFailingToolLoop,
   shouldFailStuckLoop,
 } from "./failure-classifier.js";
+import {
+  detectProviderQuotaError,
+  PROVIDER_QUOTA_TAXONOMY,
+} from "./provider-quota.js";
 import type {
   EvalGradeResult,
   EvalRunTrace,
@@ -21,11 +25,15 @@ import type {
 /**
  * Priority order for multi-failure primary selection (most actionable root cause first).
  *
- * `timeout_or_hang` stays highest **when it is a fatal abort** (wall-clock /
- * unrecovered hang). Non-fatal mid-run tool timeouts that the agent recovered
- * from must not enter the bucket set — see `isFatalTimeoutOrHang`.
+ * X10-D: `provider_quota_error` outranks every capability bucket so HTTP 402 /
+ * Insufficient Balance / HTTP 401 never look like incomplete_plan or
+ * test_regression. `timeout_or_hang` stays next **when it is a fatal abort**
+ * (wall-clock / unrecovered hang). Non-fatal mid-run tool timeouts that the
+ * agent recovered from must not enter the bucket set — see
+ * {@link isFatalTimeoutOrHang}.
  */
 export const TRAJECTORY_FAILURE_PRIORITY: readonly FailureTaxonomy[] = [
+  "provider_quota_error",
   "timeout_or_hang",
   "permission_denied",
   "stuck_loop",
@@ -37,6 +45,8 @@ export const TRAJECTORY_FAILURE_PRIORITY: readonly FailureTaxonomy[] = [
 ] as const;
 
 const FIX_HINTS: Readonly<Record<FailureTaxonomy, string>> = {
+  provider_quota_error:
+    "Top up / renew the provider API balance or fix auth credentials, then re-run the suite. Do not treat this as a capability regression — remaining tasks should abort fail-fast.",
   context_overflow:
     "Reduce prompt/tool payload size before compaction, preserve acceptance criteria in a sticky summary, and re-inject must-touch paths after context compression.",
   edit_mismatch:
@@ -135,6 +145,7 @@ const MUTATING_TOOLS_RE =
 
 export function emptyTrajectoryTaxonomyCounts(): Record<FailureTaxonomy, number> {
   return {
+    provider_quota_error: 0,
     context_overflow: 0,
     edit_mismatch: 0,
     stuck_loop: 0,
@@ -235,8 +246,35 @@ export function classifyTrajectory(input: {
   const buckets: FailureTaxonomy[] = [];
   const evidence: string[] = [];
 
+  // X10-D: provider quota / auth (HTTP 402 / Insufficient Balance / 401)
+  // outranks every capability bucket — never misclassify as incomplete_plan
+  // or test_regression, and flag as invalid_due_to_quota for Pass@1.
+  const quota = detectProviderQuotaError({
+    error: trace.error ?? null,
+    notes: trace.notes ?? null,
+    stopReason: trace.stopReason ?? null,
+    reasons,
+    toolErrors: trace.toolCalls
+      .map((c) => c.error)
+      .filter((e): e is string => typeof e === "string" && e.length > 0),
+  });
+  if (quota.matched || grade?.failureTaxonomy === PROVIDER_QUOTA_TAXONOMY) {
+    return {
+      primary: PROVIDER_QUOTA_TAXONOMY,
+      allBuckets: [PROVIDER_QUOTA_TAXONOMY],
+      confidence: "high",
+      evidence: [
+        quota.reason || "Provider quota / auth error (grader taxonomy)",
+        "invalid_due_to_quota — excluded from capability Pass@1",
+      ],
+      diagnosticExcerpt: diagnosticExcerpt(text),
+      fixHint: fixHintFor(PROVIDER_QUOTA_TAXONOMY),
+    };
+  }
+
   // Runner never executed (missing CLI / auth) — do not let downstream
   // file/test grade noise override the unavailable root cause.
+  // Note: HTTP 401 / invalid key already handled above as provider_quota_error.
   if (/unavailable on PATH|not on PATH|adapter unavailable|runner unavailable|DEEPSEEK_API_KEY is unset|MissingApiKey|API key.*(missing|unset)/i.test(text)) {
     return {
       primary: "unknown",

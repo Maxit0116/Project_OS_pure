@@ -51,8 +51,12 @@ export type EvalTaskSuite =
 /**
  * V4 / AG-14 trajectory failure taxonomy buckets.
  * Deterministic classifier + grader share this vocabulary.
+ *
+ * X10-D adds `provider_quota_error` for HTTP 402 / Insufficient Balance /
+ * HTTP 401 / fatal quota exhaustion — excluded from capability Pass@1.
  */
 export type FailureTaxonomy =
+  | "provider_quota_error"
   | "context_overflow"
   | "edit_mismatch"
   | "stuck_loop"
@@ -483,6 +487,12 @@ export interface EvalGradeResult {
   bestOfN?: EvalBestOfNTelemetry;
   /** Rich trajectory classification (null when passed). */
   trajectoryClassification?: TrajectoryClassification | null;
+  /**
+   * X10-D: true when the failure is a provider quota / auth exhaustion
+   * (`provider_quota_error`). Flagged as `invalid_due_to_quota` in reports
+   * and excluded from capability Pass@1 scoring.
+   */
+  invalidDueToQuota?: boolean;
 }
 
 export interface EvalTaskReport extends EvalGradeResult {
@@ -593,6 +603,11 @@ export interface EvalReport {
   total: number;
   passed: number;
   failed: number;
+  /**
+   * Capability Pass@1. X10-D: denominator excludes tasks flagged
+   * `invalid_due_to_quota` / `provider_quota_error` so quota outages do not
+   * pollute regression scoring.
+   */
   passAt1: number;
   /**
    * Pass@k for the configured k (defaults to k=1 → same as Pass@1 for
@@ -611,6 +626,16 @@ export interface EvalReport {
   telemetryTotals?: EvalReportTelemetryTotals;
   /** Suite-level trajectory failure distribution (AG-14). */
   failureDistribution?: TrajectoryFailureDistribution;
+  /**
+   * X10-D: count of tasks invalidated by provider quota / auth errors
+   * (excluded from Pass@1 denominator).
+   */
+  invalidDueToQuotaCount?: number;
+  /**
+   * X10-D: true when the suite aborted remaining tasks after a fatal
+   * provider quota / auth error (fail-fast).
+   */
+  abortedDueToQuota?: boolean;
 }
 
 /** Configurable thresholds for the AG-14 regression gate. */

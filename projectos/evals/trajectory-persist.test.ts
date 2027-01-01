@@ -83,6 +83,7 @@ function reportOf(tasks: EvalTaskReport[]): EvalReport {
     avgTurns: 0,
     avgDurationMs: 0,
     failureTaxonomyCounts: {
+      provider_quota_error: 0,
       context_overflow: 0,
       edit_mismatch: 0,
       stuck_loop: 0,

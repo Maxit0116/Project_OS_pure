@@ -40,6 +40,11 @@ import {
   x2RepoBootstrapTokensAvg,
 } from "./x2-adoption-telemetry.js";
 import {
+  detectProviderQuotaError,
+  INVALID_DUE_TO_QUOTA,
+  PROVIDER_QUOTA_TAXONOMY,
+} from "./provider-quota.js";
+import {
   emptyX6LiveTelemetry,
   extractX6LiveFromTrajectory,
   formatX6LiveTelemetryLine,
@@ -122,8 +127,40 @@ export type FailureMinerReport = {
   x3Adoption?: EvalX3AdoptionTelemetry;
   /** X6-B live-loop signals (always present; 0 when absent). */
   x6Live: FailureMinerX6LiveSignals;
+  /**
+   * X10-D: count of failures that are provider quota / auth (HTTP 402 /
+   * Insufficient Balance / 401) — flagged `invalid_due_to_quota` and excluded
+   * from capability-regression planning notes.
+   */
+  invalidDueToQuotaCount: number;
+  /** Task ids invalidated by provider quota / auth. */
+  invalidDueToQuotaTaskIds: string[];
   markdown: string;
 };
+
+/**
+ * X10-D: reclassify a trajectory's failureClass when error/verifier text
+ * clearly indicates HTTP 402 / Insufficient Balance / HTTP 401 / fatal quota,
+ * even if an older runner persisted `incomplete_plan` / `test_regression`.
+ */
+export function resolveMinedFailureClass(
+  record: Pick<
+    CodingTrajectoryRecord,
+    "failureClass" | "errorSummary" | "verifierSummary" | "stopReason"
+  >,
+): string {
+  const quota = detectProviderQuotaError({
+    error: record.errorSummary ?? null,
+    notes: record.verifierSummary ?? null,
+    stopReason: record.stopReason ?? null,
+  });
+  if (quota.matched) return PROVIDER_QUOTA_TAXONOMY;
+  // Harness TrajectoryFailureClass predates provider_quota_error — compare as string.
+  if ((record.failureClass as string | undefined) === PROVIDER_QUOTA_TAXONOMY) {
+    return PROVIDER_QUOTA_TAXONOMY;
+  }
+  return record.failureClass ?? "unknown";
+}
 
 export type MineFailurePatternsOptions = {
   /** Max clusters in the report (default 25). */
@@ -403,6 +440,9 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
   lines.push(`| Passed | ${report.passedCount} |`);
   lines.push(`| Failed | ${report.failedCount} |`);
   lines.push(
+    `| invalid_due_to_quota | ${report.invalidDueToQuotaCount} |`,
+  );
+  lines.push(
     `| Dead-end breaker rate (failed) | ${(report.deadEndBreakerRate * 100).toFixed(1)}% |`,
   );
   lines.push(
@@ -534,6 +574,14 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
   lines.push("");
   lines.push(`## Milestone planning notes`);
   lines.push("");
+  if (report.invalidDueToQuotaCount > 0) {
+    lines.push(
+      `- **${INVALID_DUE_TO_QUOTA}**: ${report.invalidDueToQuotaCount} failure(s) are \`provider_quota_error\` (HTTP 402 / Insufficient Balance / 401) — excluded from capability Pass@1 regression scoring. Task ids: ${report.invalidDueToQuotaTaskIds
+        .slice(0, 8)
+        .map((id) => `\`${id}\``)
+        .join(", ")}${report.invalidDueToQuotaTaskIds.length > 8 ? ", …" : ""}.`,
+    );
+  }
   if (report.failedCount === 0) {
     lines.push(`- No failures to mine — keep collecting trajectories.`);
   } else {
@@ -588,6 +636,15 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
       );
     }
     for (const cluster of report.clusters.slice(0, 5)) {
+      if (cluster.failureClass === PROVIDER_QUOTA_TAXONOMY) {
+        lines.push(
+          `- Cluster \`provider_quota_error×${cluster.stopReason}\` (n=${cluster.count}): **${INVALID_DUE_TO_QUOTA}** — top up provider balance / fix auth; do not open capability regressions for ${cluster.taskIds
+            .slice(0, 5)
+            .map((id) => `\`${id}\``)
+            .join(", ")}.`,
+        );
+        continue;
+      }
       lines.push(
         `- Cluster \`${cluster.failureClass}×${cluster.stopReason}\` (breaker=${cluster.deadEndBreakerTriggers}, rollback=${cluster.deadEndRollbacks}, n=${cluster.count}): prioritize regression coverage for taskIds ${cluster.taskIds
           .slice(0, 5)
@@ -659,8 +716,17 @@ export function mineFailurePatterns(
     );
   }
 
+  const invalidDueToQuotaTaskIds = new Set<string>();
+  let invalidDueToQuotaCount = 0;
+
   for (const record of failed) {
-    const failureClass = record.failureClass ?? "unknown";
+    // X10-D: reclassify HTTP 402 / Insufficient Balance / 401 even when an
+    // older run persisted incomplete_plan / test_regression.
+    const failureClass = resolveMinedFailureClass(record);
+    if (failureClass === PROVIDER_QUOTA_TAXONOMY) {
+      invalidDueToQuotaCount += 1;
+      invalidDueToQuotaTaskIds.add(record.taskId);
+    }
     const stopReason = record.stopReason || "unknown";
     const deadEndBreakerTriggers = Math.max(
       0,
@@ -747,6 +813,10 @@ export function mineFailurePatterns(
     topFailingToolPatterns,
     deadEndBreakerRate,
     deadEndRollbackRate,
+    invalidDueToQuotaCount,
+    invalidDueToQuotaTaskIds: [...invalidDueToQuotaTaskIds].sort((a, b) =>
+      a.localeCompare(b),
+    ),
     v30: {
       testHangKills,
       bashMutationEdits,
