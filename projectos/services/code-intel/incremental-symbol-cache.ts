@@ -424,19 +424,6 @@ function unique(values: string[]): string[] {
   return [...new Set(values.map(normalizeRel).filter(Boolean))];
 }
 
-function mergeStats(
-  a: SymbolGraphIndexStats,
-  b: SymbolGraphIndexStats,
-): SymbolGraphIndexStats {
-  return {
-    scanned: a.scanned + b.scanned,
-    indexed: a.indexed + b.indexed,
-    skippedUnchanged: a.skippedUnchanged + b.skippedUnchanged,
-    pruned: a.pruned + b.pruned,
-    errors: a.errors + b.errors,
-  };
-}
-
 /** Test helper: build a fingerprint map from records currently on disk. */
 export function buildStatFingerprints(
   root: string,
