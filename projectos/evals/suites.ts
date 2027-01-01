@@ -21,6 +21,7 @@ export const EVAL_SUITE_IDS: readonly EvalSuiteId[] = [
   "tier3-engineering",
   "x5b-hard-regressions",
   "hard-runtime-regressions",
+  "hard-architecture-refactor",
   "multi-lang-commit-replay",
   "stress",
   "all",

@@ -409,8 +409,8 @@ Options:
   --suite NAME           core|endurance|realworld|self-repo|large-repo|
                          real-repo-replay|runtime-fullstack|hard-engineering|
                          tier3-engineering|x5b-hard-regressions|
-                         hard-runtime-regressions|multi-lang-commit-replay|
-                         stress|all
+                         hard-runtime-regressions|hard-architecture-refactor|
+                         multi-lang-commit-replay|stress|all
                          (default: core — keeps CI fast)
   --offline-verify       V27 zero-cost pre-flight (suites/schema, fixture git,
                          linux-bwrap isolation when available). Exit 0 only if
