@@ -89,6 +89,7 @@ import {
   classifyTestCommand,
   createActualDiffRequiredPathGateState,
   evaluateActualDiffRequiredPathGate,
+  listActualWorkspaceDiffPaths,
   lockImmutableGoldenCheckpoint,
   shouldLockGoldenFromCommand,
 } from "./completion-and-checkpoint-guard.js";
@@ -99,6 +100,14 @@ import {
   resetMidRunPivotStreakOnSourceEdit,
   shouldInjectMidRunDiagnosticPivot,
 } from "./mid-run-diagnostic-pivot.js";
+import {
+  commitCleanContextCriticInjection,
+  createCleanContextMidRunCriticState,
+  readFailingSourceSlice,
+  runCleanContextMidRunCritic,
+  shouldRunCleanContextMidRunCritic,
+  type CleanContextMidRunCriticDeps,
+} from "./clean-context-mid-run-critic.js";
 import {
   createEditOscillationState,
   observeEditOscillationTests,
@@ -118,6 +127,7 @@ import {
   lazyGetTurnOneRepoExperience,
   lazyRecordRunExperience,
   lazyVerifyRuntimeIfApplicable,
+  normalizeChangedPaths,
   type LazyCapabilityBridgeRuntime,
 } from "./x6-capability-bridge.js";
 import { resolveProtectedPaths } from "./protected-files.js";
@@ -367,6 +377,43 @@ function resolveCleanContextRollbackDiagnosis(
     enabled: true,
     ...(raw.timeoutMs !== undefined ? { timeoutMs: raw.timeoutMs } : {}),
     ...(raw.diagnose ? { diagnose: raw.diagnose } : {}),
+  };
+}
+
+/**
+ * X7-A: Clean-Context Mid-Run Root-Cause Critic. Default-on for builtin
+ * coding runs; opt out via `cleanContextMidRunCritic: false`.
+ */
+function resolveCleanContextMidRunCriticOption(
+  options: Pick<
+    AgentToolLoopOptions,
+    "cleanContextMidRunCritic" | "includeBuiltins"
+  >,
+): {
+  enabled: boolean;
+  timeoutMs?: number;
+  turnFloor?: number;
+  oscillationThreshold?: number;
+  breakerThreshold?: number;
+  critic?: CleanContextMidRunCriticDeps["critic"];
+} {
+  const raw = options.cleanContextMidRunCritic;
+  const defaultOn = options.includeBuiltins !== false;
+  if (raw === false) return { enabled: false };
+  if (raw === undefined) return { enabled: defaultOn };
+  if (raw === true) return { enabled: true };
+  if (raw.enabled === false) return { enabled: false };
+  return {
+    enabled: true,
+    ...(raw.timeoutMs !== undefined ? { timeoutMs: raw.timeoutMs } : {}),
+    ...(raw.turnFloor !== undefined ? { turnFloor: raw.turnFloor } : {}),
+    ...(raw.oscillationThreshold !== undefined
+      ? { oscillationThreshold: raw.oscillationThreshold }
+      : {}),
+    ...(raw.breakerThreshold !== undefined
+      ? { breakerThreshold: raw.breakerThreshold }
+      : {}),
+    ...(raw.critic ? { critic: raw.critic } : {}),
   };
 }
 
@@ -793,6 +840,15 @@ export class AgentToolLoopEngine {
         : null;
     let runtimeVerifyRepairUsed = false;
     let pendingRuntimeVerifyHint: string | null = null;
+    /** X7-A: Clean-Context Mid-Run Root-Cause Critic (≤1×/run). */
+    const cleanContextCriticOpt = resolveCleanContextMidRunCriticOption({
+      includeBuiltins,
+      ...(options.cleanContextMidRunCritic !== undefined
+        ? { cleanContextMidRunCritic: options.cleanContextMidRunCritic }
+        : {}),
+    });
+    const cleanContextCriticState = createCleanContextMidRunCriticState();
+    let pendingCleanContextCriticHint: string | null = null;
     /** X2-A: drained live-steering directives for the next model turn. */
     let pendingSteeringHint: string | null = null;
     /** V28 Track B: clean-context diagnosis after dead-end rollback. */
@@ -1340,6 +1396,15 @@ export class AgentToolLoopEngine {
         if (pendingRuntimeVerifyHint) {
           messages.push({ role: "user", content: pendingRuntimeVerifyHint });
           pendingRuntimeVerifyHint = null;
+        }
+
+        // X7-A: clean-context mid-run critic (trailing user; KV prefix untouched).
+        if (pendingCleanContextCriticHint) {
+          messages.push({
+            role: "user",
+            content: pendingCleanContextCriticHint,
+          });
+          pendingCleanContextCriticHint = null;
         }
 
         // X2-A: mid-run steering drained after prior tool calls (trailing only).
@@ -2403,6 +2468,85 @@ export class AgentToolLoopEngine {
             }
             pendingMidRunPivotHint = pivot;
           }
+
+          // X7-A: Clean-Context Mid-Run Root-Cause Critic — at most once when
+          // oscillation/breaker pressure is high, turn ≥ 12, and tests still
+          // fail. Separate LLM call with ZERO bloated turn history.
+          if (
+            cleanContextCriticOpt.enabled &&
+            !pendingCleanContextCriticHint &&
+            shouldRunCleanContextMidRunCritic({
+              state: cleanContextCriticState,
+              turn,
+              oscillationBlocks: editOscillationState?.oscillationBlocks ?? 0,
+              deadEndBreakerTriggers,
+              testsFailing:
+                editOscillationState?.testsFailing === true ||
+                midRunPivotState.lastFailingOutput.length > 0,
+              ...(cleanContextCriticOpt.turnFloor !== undefined
+                ? { turnFloor: cleanContextCriticOpt.turnFloor }
+                : {}),
+              ...(cleanContextCriticOpt.oscillationThreshold !== undefined
+                ? {
+                    oscillationThreshold:
+                      cleanContextCriticOpt.oscillationThreshold,
+                  }
+                : {}),
+              ...(cleanContextCriticOpt.breakerThreshold !== undefined
+                ? {
+                    breakerThreshold: cleanContextCriticOpt.breakerThreshold,
+                  }
+                : {}),
+            })
+          ) {
+            const failingFile =
+              editOscillationState?.tunnelPath ??
+              [...(routeSignals?.touchedSourceFiles ?? [])].at(-1) ??
+              trajectory.fileDiffs.at(-1)?.path ??
+              "src/";
+            const source = readFailingSourceSlice({
+              workspaceRoot: options.workspaceRoot,
+              relativePath: failingFile,
+            });
+            const antiPatterns = [
+              editOscillationState && editOscillationState.oscillationBlocks > 0
+                ? `Oscillation breaker fired ${editOscillationState.oscillationBlocks}× on ${editOscillationState.tunnelPath ?? failingFile}.`
+                : "",
+              deadEndBreakerTriggers > 0
+                ? `Dead-end breaker triggered ${deadEndBreakerTriggers}× without a lasting green.`
+                : "",
+              midRunPivotState.lastFailingOutput
+                ? `Still failing: ${midRunPivotState.lastFailingOutput.slice(0, 160)}`
+                : `Repeated edits around ${failingFile} without resolving the invariant.`,
+            ].filter(Boolean);
+            const criticResult = await runCleanContextMidRunCritic(
+              {
+                failingAssertionOutput:
+                  midRunPivotState.lastFailingOutput ||
+                  "tests still failing after many turns",
+                sourceFilePath: source.path || failingFile,
+                sourceSlice: source.slice,
+                antiPatterns,
+                ...(options.signal ? { signal: options.signal } : {}),
+              },
+              {
+                model: options.model,
+                ...(cleanContextCriticOpt.critic
+                  ? { critic: cleanContextCriticOpt.critic }
+                  : {}),
+                ...(cleanContextCriticOpt.timeoutMs !== undefined
+                  ? { timeoutMs: cleanContextCriticOpt.timeoutMs }
+                  : {}),
+              },
+            );
+            const injection = commitCleanContextCriticInjection({
+              state: cleanContextCriticState,
+              result: criticResult,
+            });
+            if (injection) {
+              pendingCleanContextCriticHint = injection;
+            }
+          }
         }
 
         previousToolNames = toolCalls.map((call) => call.name);
@@ -3027,21 +3171,28 @@ export class AgentToolLoopEngine {
             }
           }
 
-          // X6-A / X5-C: pre-finish RuntimeVerifier — only when server/SSE/HTTP
-          // files changed. Failure injects ≤200-token diagnostic + one repair turn.
+          // X6-A / X5-C / X7-A: pre-finish RuntimeVerifier — whenever
+          // server/SSE/HTTP/proxy entrypoints appear in trajectory OR actual
+          // git diff. Always increments runtimeVerifyTriggers when applicable;
+          // failure injects ≤200-token diagnostic + one repair turn.
           if (
             capabilityRuntime &&
             !runtimeVerifyRepairUsed &&
             turn < maxTurns
           ) {
-            const changedPaths = [
-              ...new Set(trajectory.fileDiffs.map((d) => d.path)),
-            ];
-            if (routeSignals?.touchedSourceFiles) {
-              for (const p of routeSignals.touchedSourceFiles) {
-                if (!changedPaths.includes(p)) changedPaths.push(p);
-              }
-            }
+            const changedPaths = normalizeChangedPaths([
+              ...trajectory.fileDiffs.map((d) => d.path),
+              ...(routeSignals?.touchedSourceFiles
+                ? [...routeSignals.touchedSourceFiles]
+                : []),
+              ...(() => {
+                try {
+                  return listActualWorkspaceDiffPaths(options.workspaceRoot);
+                } catch {
+                  return [] as string[];
+                }
+              })(),
+            ]);
             const runtimeResult = await lazyVerifyRuntimeIfApplicable({
               runtime: capabilityRuntime,
               changedPaths,
@@ -3541,6 +3692,9 @@ export class AgentToolLoopEngine {
             oscillationBlocks: editOscillationState.oscillationBlocks,
             tunnelVisionNudges: editOscillationState.tunnelVisionNudges,
           }
+        : {}),
+      ...(cleanContextCriticState.triggers > 0 || cleanContextCriticState.used
+        ? { cleanContextCriticTriggers: cleanContextCriticState.triggers }
         : {}),
     });
 

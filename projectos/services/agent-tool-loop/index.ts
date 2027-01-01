@@ -719,7 +719,7 @@ export type {
   ApplyAdaptivePressureToLoopResult,
 } from "./x6-adaptive-turn-pressure.js";
 
-/** X6-A lazy capability-bridge wiring (X5-C). */
+/** X6-A lazy capability-bridge wiring (X5-C) + X7-A default runtime verify. */
 export {
   createLazyCapabilityBridgeRuntime,
   lazyGetTurnOneRepoExperience,
@@ -729,8 +729,39 @@ export {
   disposeLazyCapabilityBridge,
   collectSymbolGraphSiblingPaths,
   appendSymbolGraphToPivot,
+  normalizeChangedPath,
+  normalizeChangedPaths,
+  pickRuntimeEntrypoint,
+  isStrongRuntimeEntrypoint,
+  buildDefaultRuntimeVerifyCheck,
 } from "./x6-capability-bridge.js";
 export type { LazyCapabilityBridgeRuntime } from "./x6-capability-bridge.js";
+
+/** X7-A Clean-Context Mid-Run Root-Cause Critic. */
+export {
+  CLEAN_CONTEXT_CRITIC_MARKER,
+  CLEAN_CONTEXT_CRITIC_TURN_FLOOR,
+  CLEAN_CONTEXT_CRITIC_OSCILLATION_THRESHOLD,
+  CLEAN_CONTEXT_CRITIC_BREAKER_THRESHOLD,
+  CLEAN_CONTEXT_CRITIC_MAX_ASSERTION_CHARS,
+  CLEAN_CONTEXT_CRITIC_MAX_SOURCE_LINES,
+  CLEAN_CONTEXT_CRITIC_MAX_DIAGNOSIS_TOKENS,
+  CLEAN_CONTEXT_CRITIC_SYSTEM_PROMPT,
+  createCleanContextMidRunCriticState,
+  shouldRunCleanContextMidRunCritic,
+  buildAntiPatternNote,
+  readFailingSourceSlice,
+  buildCleanContextCriticMessages,
+  runCleanContextMidRunCritic,
+  commitCleanContextCriticInjection,
+} from "./clean-context-mid-run-critic.js";
+export type {
+  CleanContextMidRunCriticState,
+  CleanContextMidRunCriticInput,
+  CleanContextMidRunCriticResult,
+  CleanContextMidRunCriticFn,
+  CleanContextMidRunCriticDeps,
+} from "./clean-context-mid-run-critic.js";
 
 /** Path C V15-1 KV-cache-aware effective token budget + finish/repair grace. */
 export {

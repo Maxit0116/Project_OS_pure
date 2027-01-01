@@ -331,6 +331,9 @@ describe("postEditVerifier loop integration", () => {
       codingDiscipline: false,
       sandboxApprovalResolved: true,
       policyAskResolved: true,
+      // Isolate DiffVerifier clean-context critic from X6/X7 runtime/mid-run critics.
+      capabilityBridge: false,
+      cleanContextMidRunCritic: false,
       budget: { maxTurns: 8, maxWallClockMs: 30_000 },
       postEditVerifier: {
         enabled: true,
