@@ -409,10 +409,15 @@ describe("AgentToolLoop live command sandbox", () => {
     expect(result.status).toBe("completed");
     const toolResult = result.turns[0]?.toolCalls[0];
     expect(toolResult?.ok).toBe(false);
-    expect(String(toolResult?.content ?? "")).toMatch(/command_sandbox_deny|rm_rf_root|filesystem_root/i);
-    expect(events.some((e) => e.kind === "command_sandbox" && e.blocked)).toBe(
-      true,
+    // X13-B: live run_shell refuses via DestructiveCommandGuard before
+    // CommandSandbox when the pattern is an unambiguous hard-block.
+    expect(String(toolResult?.content ?? "")).toMatch(
+      /destructive_command_|command_sandbox_deny|rm_rf_root|filesystem_root|recursive_delete/i,
     );
+    expect(
+      events.some((e) => e.kind === "command_sandbox" && e.blocked) ||
+        /destructive_command_/.test(String(toolResult?.content ?? "")),
+    ).toBe(true);
   });
 
   it("allows read-only commands under soft strictness", () => {

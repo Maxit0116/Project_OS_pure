@@ -417,6 +417,23 @@ export function classifyDestructiveCommand(
         );
       }
       if (/\brm\s+-[A-Za-z]*r[A-Za-z]*f[A-Za-z]*\b|\brm\s+-[A-Za-z]*f[A-Za-z]*r[A-Za-z]*\b/iu.test(script)) {
+        // X13-B: catastrophic targets inside `bash -c` stay hard-blocked even
+        // when the outer binary is a shell wrapper (not argv `rm`).
+        if (
+          /(?:^|[\s;|&])rm\s+-[A-Za-z]*[rf][A-Za-z]*\s+(?:\/|\/\*|~|\$HOME|~\/)(?:\s|$|;|&|\|)/iu.test(
+            script,
+          ) ||
+          /(?:^|[\s;|&])rm\s+-[A-Za-z]*[rf][A-Za-z]*\s+(?:\/tmp\/|\/var\/|\/home\/|\/Users\/|~\/\.ssh|~\/\.aws|\$HOME\/\.ssh|\$HOME\/\.aws)/iu.test(
+            script,
+          )
+        ) {
+          return verdict(
+            "block",
+            "recursive_delete",
+            "rm_rf_outside_workspace_blocked",
+            "rm -rf <outside-workspace>",
+          );
+        }
         return verdict(
           "confirm",
           "recursive_delete",

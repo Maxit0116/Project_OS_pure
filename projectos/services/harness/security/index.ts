@@ -49,3 +49,15 @@ export type {
   PurgeLocalPrivacyDataOptions,
   PurgeLocalPrivacyDataResult,
 } from "./audit-trail.js";
+
+export {
+  enforceLiveDestructiveCommand,
+  formatLiveCommandSummary,
+  getLivePathSecretRedactor,
+  isLiveDestructiveCommandGuardEnabled,
+  redactLivePathText,
+  redactLivePathValue,
+  recordLivePathAuditEvent,
+  resolveLiveAuditDirectory,
+} from "./live-path.js";
+export type { LiveDestructiveEnforcement } from "./live-path.js";

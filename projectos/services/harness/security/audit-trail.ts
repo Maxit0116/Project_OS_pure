@@ -26,7 +26,9 @@ export type AuditTrailActionType =
   | "file_edit"
   | "command"
   | "approval"
-  | "error";
+  | "error"
+  /** X13-B: DestructiveCommandGuard / sandbox refusal decisions. */
+  | "guard";
 
 export interface AuditTrailRecord {
   timestamp: string;
@@ -194,7 +196,8 @@ function normalizeAuditRecord(value: unknown): AuditTrailRecord | null {
     action !== "file_edit" &&
     action !== "command" &&
     action !== "approval" &&
-    action !== "error"
+    action !== "error" &&
+    action !== "guard"
   ) {
     return null;
   }

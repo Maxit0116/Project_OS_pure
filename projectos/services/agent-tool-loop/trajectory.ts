@@ -1,4 +1,8 @@
 import {
+  redactLivePathText,
+  redactLivePathValue,
+} from "../harness/security/live-path.js";
+import {
   computeEffectiveTokens,
   type TokenUsageForBudget,
 } from "./effective-token-budget.js";
@@ -25,14 +29,21 @@ export class TrajectoryRecorder {
   private cacheCreationInputTokens = 0;
   private toolCalls = 0;
   private readonly onEvent: ((event: AgentToolLoopEvent) => void) | undefined;
+  private readonly workspaceRoot: string | undefined;
 
-  constructor(onEvent?: (event: AgentToolLoopEvent) => void) {
+  constructor(
+    onEvent?: (event: AgentToolLoopEvent) => void,
+    options?: { workspaceRoot?: string },
+  ) {
     this.onEvent = onEvent;
+    this.workspaceRoot = options?.workspaceRoot;
   }
 
   emit(event: AgentToolLoopEvent): void {
-    this.events.push(event);
-    this.onEvent?.(event);
+    // X13-B: scrub secrets from trajectory events before retention / callbacks.
+    const redacted = redactLivePathValue(event, this.workspaceRoot);
+    this.events.push(redacted);
+    this.onEvent?.(redacted);
   }
 
   addUsage(usage?: AgentModelTurnUsage): void {
@@ -71,10 +82,11 @@ export class TrajectoryRecorder {
   }
 
   recordTurn(turn: AgentToolLoopTurnRecord): void {
-    this.turns.push(turn);
-    this.toolCalls += turn.toolCalls.length;
-    for (const diff of turn.fileDiffs) this.fileDiffs.push(diff);
-    for (const verification of turn.verifications) {
+    const redacted = redactLivePathValue(turn, this.workspaceRoot);
+    this.turns.push(redacted);
+    this.toolCalls += redacted.toolCalls.length;
+    for (const diff of redacted.fileDiffs) this.fileDiffs.push(diff);
+    for (const verification of redacted.verifications) {
       this.verifications.push(verification);
     }
   }
@@ -350,7 +362,10 @@ export function truncateOversizedBashContent(
   );
 }
 
-export function summarizeToolResultForModel(result: AgentToolCallResult): string {
+export function summarizeToolResultForModel(
+  result: AgentToolCallResult,
+  options?: { workspaceRoot?: string },
+): string {
   let content: string;
   if (result.isError || !result.ok) {
     content = JSON.stringify({
@@ -361,6 +376,8 @@ export function summarizeToolResultForModel(result: AgentToolCallResult): string
   } else {
     content = result.content;
   }
+  // X13-B: stronger secret scrub before the model sees tool output.
+  content = redactLivePathText(content, options?.workspaceRoot);
   if (result.toolName === "bash") {
     return truncateOversizedBashContent(content);
   }
