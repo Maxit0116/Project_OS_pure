@@ -510,7 +510,9 @@ describe("X14 TS2307 / TS2552 missing-types pivot", () => {
     expect(first).not.toBeNull();
     expect(first?.message).toContain(MISSING_TYPES_PIVOT_MARKER);
     expect(first?.message).toMatch(/lacks type declarations/i);
+    expect(first?.message).toMatch(/Do NOT import unavailable Node built-ins/i);
     expect(first?.message).toMatch(/node:fs/);
+    expect(first?.message).toMatch(/pure language\/runtime-native/i);
 
     // Same module again → null (already hinted).
     expect(

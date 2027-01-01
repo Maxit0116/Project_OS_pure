@@ -160,10 +160,19 @@ import {
   midLoopCoverageNudgeEvent,
 } from "./mid-loop-coverage-nudge.js";
 import {
+  collectMissingTypesDiagnosticText,
   createMissingTypesPivotState,
   evaluateMissingTypesPivot,
   missingTypesPivotEvent,
 } from "./missing-types-pivot.js";
+import {
+  buildCrossFileCriticEnrichment,
+  createCrossFileTunnelPivotState,
+  crossFileTunnelPivotEvent,
+  evaluateCrossFileTunnelPivot,
+  observeCrossFileTunnelEdits,
+  observeCrossFileTunnelVerification,
+} from "./cross-file-tunnel-pivot.js";
 import {
   createParallelReadTelemetry,
   executeToolCallsWithParallelReads,
@@ -918,6 +927,9 @@ export class AgentToolLoopEngine {
     /** X14: TS2307 / TS2552 missing-types pivot. */
     const missingTypesPivot = createMissingTypesPivotState();
     let pendingMissingTypesHint: string | null = null;
+    /** X14.1: cross-file single-file tunnel-vision anti-thrash pivot. */
+    const crossFileTunnelPivot = createCrossFileTunnelPivotState();
+    let pendingCrossFileTunnelHint: string | null = null;
     const defaultCaptureLastGreen: PostGreenCaptureSnapshotFn = ({
       workspaceRoot,
       label,
@@ -1651,6 +1663,15 @@ export class AgentToolLoopEngine {
           pendingMissingTypesHint = null;
         }
 
+        // X14.1: cross-file tunnel-vision anti-thrash pivot.
+        if (pendingCrossFileTunnelHint) {
+          messages.push({
+            role: "user",
+            content: pendingCrossFileTunnelHint,
+          });
+          pendingCrossFileTunnelHint = null;
+        }
+
         // X11-A: dependency-signature hint after import/symbol diagnostics.
         if (pendingImportSymbolHint) {
           messages.push({
@@ -2364,11 +2385,17 @@ export class AgentToolLoopEngine {
                     }
                   }
 
-                  // X14: TS2307 / TS2552 pivot from verification / bash output.
+                  // X14 / X14.1: TS2307 / TS2552 pivot from verification /
+                  // bash stdout+stderr (tsc / vitest), not content alone.
                   if (includeBuiltins && !pendingMissingTypesHint) {
+                    const diagnosticText = collectMissingTypesDiagnosticText({
+                      content: result.content,
+                      data: result.data ?? null,
+                      verification: result.verification ?? null,
+                    });
                     const pivot = evaluateMissingTypesPivot({
                       state: missingTypesPivot,
-                      diagnosticText: String(result.content ?? ""),
+                      diagnosticText,
                     });
                     if (pivot) {
                       pendingMissingTypesHint = pivot.message;
@@ -2382,6 +2409,18 @@ export class AgentToolLoopEngine {
                         }),
                       );
                     }
+                  }
+
+                  // X14.1: track verification failures for cross-file tunnel.
+                  if (
+                    includeBuiltins &&
+                    looksLikeVerificationCommand(bashCmd)
+                  ) {
+                    observeCrossFileTunnelVerification({
+                      state: crossFileTunnelPivot,
+                      ok: bashOk,
+                      output: String(result.content ?? ""),
+                    });
                   }
 
                   // X8-A: hang-kill + non-mutating probe spin accounting.
@@ -2499,6 +2538,43 @@ export class AgentToolLoopEngine {
                     });
                     errorsOrRetries += 1;
                   }
+                }
+              }
+
+              // X14.1: track edit_file / write_file / bash source mutations for
+              // single-file tunnel-vision detection.
+              if (includeBuiltins && result.ok) {
+                const editPaths: string[] = [];
+                if (result.fileDiffs && result.fileDiffs.length > 0) {
+                  for (const diff of result.fileDiffs) {
+                    if (diff.path) editPaths.push(diff.path);
+                  }
+                } else if (
+                  typeof result.data?.path === "string" &&
+                  result.data.path.trim() &&
+                  (result.toolName.toLowerCase() === "edit_file" ||
+                    result.toolName.toLowerCase() === "write_file" ||
+                    result.toolName.toLowerCase() === "edit_file_patch" ||
+                    result.toolName.toLowerCase() === "edit_patch")
+                ) {
+                  editPaths.push(result.data.path);
+                }
+                const bashMutated = Array.isArray(result.data?.mutatedFiles)
+                  ? (result.data.mutatedFiles as string[])
+                  : [];
+                if (
+                  (result.toolName.toLowerCase() === "bash" ||
+                    result.toolName.toLowerCase() === "run_shell") &&
+                  (result.data?.bashEditDetected === true ||
+                    bashMutated.length > 0)
+                ) {
+                  editPaths.push(...bashMutated);
+                }
+                if (editPaths.length > 0) {
+                  observeCrossFileTunnelEdits({
+                    state: crossFileTunnelPivot,
+                    paths: editPaths,
+                  });
                 }
               }
 
@@ -2794,19 +2870,47 @@ export class AgentToolLoopEngine {
                       // V28 Track B: 1-shot clean-context architectural
                       // diagnosis (zero prior tunnel-vision turns). Errors /
                       // timeouts never crash the loop — keep default message.
+                      // X14.1: when stuck on a single file, enrich with the
+                      // failing assertion diff + sibling source file list.
                       let diagnosisText = "";
                       if (rollbackDiagnosis.enabled) {
                         try {
+                          const crossFileEnrichment =
+                            buildCrossFileCriticEnrichment({
+                              state: crossFileTunnelPivot,
+                              workspaceRoot: options.workspaceRoot,
+                            });
+                          const workspaceFiles = listWorkspaceFilesForDiagnosis(
+                            options.workspaceRoot,
+                          );
+                          const failingOutputBase =
+                            action.failureSignature ??
+                            crossFileTunnelPivot.lastFailingOutput ??
+                            "";
+                          const failingOutput = crossFileEnrichment
+                            ? `${failingOutputBase}\n\n${crossFileEnrichment.enrichmentText}`.trim()
+                            : failingOutputBase;
+                          const filesForDiagnosis =
+                            crossFileEnrichment &&
+                            crossFileEnrichment.siblings.length > 0
+                              ? [
+                                  ...new Set([
+                                    ...(crossFileEnrichment.stuckPath
+                                      ? [crossFileEnrichment.stuckPath]
+                                      : []),
+                                    ...crossFileEnrichment.siblings,
+                                    ...workspaceFiles,
+                                  ]),
+                                ].slice(0, 40)
+                              : workspaceFiles;
                           const diagnosis = await runCleanContextDiagnosis(
                             {
                               taskPrompt: options.userPrompt,
                               revertedDiffSummary:
                                 action.revertedDiffSummary ?? "",
                               restoredPaths,
-                              failingOutput: action.failureSignature ?? "",
-                              workspaceFiles: listWorkspaceFilesForDiagnosis(
-                                options.workspaceRoot,
-                              ),
+                              failingOutput,
+                              workspaceFiles: filesForDiagnosis,
                               ...(options.signal
                                 ? { signal: options.signal }
                                 : {}),
@@ -3145,7 +3249,8 @@ export class AgentToolLoopEngine {
             }
           }
 
-          // X14: built-in TS2307 / TS2552 missing-types pivot on edit diagnostics.
+          // X14 / X14.1: built-in TS2307 / TS2552 missing-types pivot on
+          // edit diagnostics AND bash/tsc stdout+stderr.
           if (includeBuiltins && !pendingMissingTypesHint) {
             for (const result of turnToolResults) {
               const toolLower = result.toolName.toLowerCase();
@@ -3159,12 +3264,11 @@ export class AgentToolLoopEngine {
               ) {
                 continue;
               }
-              const diagText = [
-                String(result.content ?? ""),
-                ...(Array.isArray(result.data?.tsDiagnostics)
-                  ? (result.data.tsDiagnostics as string[])
-                  : []),
-              ].join("\n");
+              const diagText = collectMissingTypesDiagnosticText({
+                content: result.content,
+                data: result.data ?? null,
+                verification: result.verification ?? null,
+              });
               const pivot = evaluateMissingTypesPivot({
                 state: missingTypesPivot,
                 diagnosticText: diagText,
@@ -3222,6 +3326,31 @@ export class AgentToolLoopEngine {
               pivot = appendSymbolGraphToPivot(pivot, impacted);
             }
             pendingMidRunPivotHint = pivot;
+          }
+
+          // X14.1: cross-file tunnel-vision pivot when ≥3 edits concentrate on
+          // one file while ≥2 verifications stay unimproved (cap 2).
+          if (
+            includeBuiltins &&
+            !pendingCrossFileTunnelHint &&
+            !pendingOscillationHint
+          ) {
+            const tunnelPivot = evaluateCrossFileTunnelPivot({
+              state: crossFileTunnelPivot,
+              workspaceRoot: options.workspaceRoot,
+            });
+            if (tunnelPivot) {
+              pendingCrossFileTunnelHint = tunnelPivot.message;
+              trajectory.emit(
+                crossFileTunnelPivotEvent({
+                  turn,
+                  timestamp: nowIso(),
+                  stuckPath: tunnelPivot.stuckPath,
+                  pivotIndex: crossFileTunnelPivot.pivotsInjected,
+                  siblings: tunnelPivot.siblings,
+                }),
+              );
+            }
           }
 
           // X14: mid-loop coverage-gap nudge when pressure signals fire AND
@@ -3364,6 +3493,12 @@ export class AgentToolLoopEngine {
               workspaceRoot: options.workspaceRoot,
               relativePath: failingFile,
             });
+            // X14.1: when oscillation / rollback pressure coincides with
+            // single-file tunnel vision, feed assertion diff + siblings.
+            const crossFileEnrichment = buildCrossFileCriticEnrichment({
+              state: crossFileTunnelPivot,
+              workspaceRoot: options.workspaceRoot,
+            });
             const antiPatterns = [
               editOscillationState && editOscillationState.oscillationBlocks > 0
                 ? `Oscillation breaker fired ${editOscillationState.oscillationBlocks}× on ${editOscillationState.tunnelPath ?? failingFile}.`
@@ -3371,15 +3506,26 @@ export class AgentToolLoopEngine {
               deadEndBreakerTriggers > 0
                 ? `Dead-end breaker triggered ${deadEndBreakerTriggers}× without a lasting green.`
                 : "",
-              midRunPivotState.lastFailingOutput
-                ? `Still failing: ${midRunPivotState.lastFailingOutput.slice(0, 160)}`
-                : `Repeated edits around ${failingFile} without resolving the invariant.`,
+              crossFileEnrichment
+                ? crossFileEnrichment.enrichmentText.slice(0, 220)
+                : midRunPivotState.lastFailingOutput
+                  ? `Still failing: ${midRunPivotState.lastFailingOutput.slice(0, 160)}`
+                  : `Repeated edits around ${failingFile} without resolving the invariant.`,
             ].filter(Boolean);
+            const failingAssertionOutput = crossFileEnrichment
+              ? [
+                  midRunPivotState.lastFailingOutput ||
+                    crossFileTunnelPivot.lastFailingOutput ||
+                    "tests still failing after many turns",
+                  crossFileEnrichment.enrichmentText,
+                ]
+                  .filter(Boolean)
+                  .join("\n")
+              : midRunPivotState.lastFailingOutput ||
+                "tests still failing after many turns";
             const criticResult = await runCleanContextMidRunCritic(
               {
-                failingAssertionOutput:
-                  midRunPivotState.lastFailingOutput ||
-                  "tests still failing after many turns",
+                failingAssertionOutput,
                 sourceFilePath: source.path || failingFile,
                 sourceSlice: source.slice,
                 antiPatterns,
@@ -4632,6 +4778,15 @@ export class AgentToolLoopEngine {
         : {}),
       ...(missingTypesPivot.pivotsInjected > 0
         ? { missingTypesPivots: missingTypesPivot.pivotsInjected }
+        : {}),
+      ...(includeBuiltins
+        ? {
+            lastGreenRestored:
+              lastGreenRecovery.terminalRestoresTriggered > 0,
+          }
+        : {}),
+      ...(crossFileTunnelPivot.pivotsInjected > 0
+        ? { crossFileTunnelPivots: crossFileTunnelPivot.pivotsInjected }
         : {}),
       // X2-A adoption metrics (always present when builtins run so callers can
       // assert surgicalFuzzyEdits / syntaxCheckRejections / etc.).

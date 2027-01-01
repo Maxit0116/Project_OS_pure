@@ -780,6 +780,7 @@ export {
   MISSING_TYPES_PIVOT_MARKER,
   MISSING_TYPES_PIVOT_LIMIT,
   createMissingTypesPivotState,
+  collectMissingTypesDiagnosticText,
   extractMissingTypesHits,
   formatMissingTypesPivotHint,
   evaluateMissingTypesPivot,
@@ -789,6 +790,23 @@ export type {
   MissingTypesPivotState,
   MissingTypesHit,
 } from "./missing-types-pivot.js";
+
+/** X14.1 cross-file single-file tunnel-vision anti-thrash pivot. */
+export {
+  CROSS_FILE_TUNNEL_PIVOT_MARKER,
+  CROSS_FILE_TUNNEL_PIVOT_LIMIT,
+  CROSS_FILE_TUNNEL_MIN_EDITS,
+  CROSS_FILE_TUNNEL_MIN_UNIMPROVED_VERIFICATIONS,
+  createCrossFileTunnelPivotState,
+  observeCrossFileTunnelEdits,
+  observeCrossFileTunnelVerification,
+  listSiblingSourceFiles,
+  formatCrossFileTunnelPivotHint,
+  evaluateCrossFileTunnelPivot,
+  buildCrossFileCriticEnrichment,
+  crossFileTunnelPivotEvent,
+} from "./cross-file-tunnel-pivot.js";
+export type { CrossFileTunnelPivotState } from "./cross-file-tunnel-pivot.js";
 
 /** X10-A parallel read-only tool batching. */
 export {

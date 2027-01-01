@@ -382,6 +382,30 @@ export interface EvalRunTelemetry {
    * Duck-typed from AgentToolLoopResult once X7-A lands; omit or 0 before.
    */
   cleanContextCriticTriggers?: number;
+  /**
+   * X14 / X14.1: true when terminal last-green snapshot restore ran.
+   */
+  lastGreenRestored?: boolean;
+  /**
+   * X14: terminal last-green snapshot restore count.
+   */
+  lastGreenTerminalRestores?: number;
+  /**
+   * X14: mid-loop requirement-coverage gap nudges.
+   */
+  midLoopCoverageNudges?: number;
+  /**
+   * X14: post-green ad-hoc / probe failure wrap-up nudges.
+   */
+  postGreenAdhocNudges?: number;
+  /**
+   * X14: TS2307 / TS2552 missing-types pivot hints.
+   */
+  missingTypesPivots?: number;
+  /**
+   * X14.1: cross-file single-file tunnel-vision pivot nudges.
+   */
+  crossFileTunnelPivots?: number;
 }
 
 /**
