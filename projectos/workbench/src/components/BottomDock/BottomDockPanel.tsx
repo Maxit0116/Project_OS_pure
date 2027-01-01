@@ -16,6 +16,7 @@ import ActivityView from './ActivityView'
 import ServicesView from './ServicesView'
 import DiagnosticsView from './DiagnosticsView'
 import { isDesktopApp } from '../../data/clientMode'
+import { effectiveLeftPanelOpen } from '../../state/centerTabs'
 import styles from './BottomDockPanel.module.css'
 
 interface Props {
@@ -30,6 +31,7 @@ export default function BottomDockPanel({ centerSideInset, presence }: Props) {
   const panes = useTerminalStore((s) => s.panes)
   const initIpcListeners = useTerminalStore((s) => s.initIpcListeners)
   const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
+  const centerTab = useWorkbenchStore((s) => s.centerTab)
   const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const settingsOpen = useWorkbenchStore((s) => s.settingsOpen)
@@ -74,7 +76,7 @@ export default function BottomDockPanel({ centerSideInset, presence }: Props) {
 
   return (
     <div
-      className={`${styles.shell} ${styles.expanded} ${phase === 'exit' ? styles.shellExiting : ''} ${centerSideInset && leftPanelOpen ? styles.yieldLeftPanel : ''} ${rightPanelOpen ? styles.yieldRightPanel : ''} ${panelResizing ? styles.shellResizing : ''}`}
+      className={`${styles.shell} ${styles.expanded} ${phase === 'exit' ? styles.shellExiting : ''} ${centerSideInset && effectiveLeftPanelOpen(leftPanelOpen, centerTab) ? styles.yieldLeftPanel : ''} ${rightPanelOpen ? styles.yieldRightPanel : ''} ${panelResizing ? styles.shellResizing : ''}`}
       data-bottom-dock
       data-prompt-surface={
         activeView === 'activity'

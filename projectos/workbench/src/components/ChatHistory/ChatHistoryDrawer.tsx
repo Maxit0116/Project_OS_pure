@@ -4,6 +4,7 @@ import { Archive, MoreHorizontal, Pin, PinOff, Search, Trash2, ArchiveRestore } 
 import { useI18n } from '../../i18n'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
+import { effectiveLeftPanelOpen } from '../../state/centerTabs'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import Button from '../ui/Button'
 import ChatHistoryEntryContextMenu, {
@@ -37,9 +38,11 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
   const findWithAgent = useChatSessionStore((s) => s.findWithAgent)
 
   const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
+  const centerTab = useWorkbenchStore((s) => s.centerTab)
   const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const terminalOpen = useBottomDockStore((s) => s.open)
+  const leftOpenEffective = effectiveLeftPanelOpen(leftPanelOpen, centerTab)
 
   const [search, setSearch] = useState('')
   const [now, setNow] = useState(() => Date.now())
@@ -105,7 +108,7 @@ export default function ChatHistoryDrawer({ open, onClose }: Props) {
   if (!open || !rightPanelOpen) return null
 
   const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
+    leftOpen: leftOpenEffective,
     rightOpen: true,
     terminalOpen,
   })

@@ -39,12 +39,13 @@ afterEach(() => {
 })
 
 describe('overlaySidebarFocus pure helpers', () => {
-  it('force-opens left panel for function-map, code, sessions, and organization', () => {
-    expect(shouldForceOpenLeftPanelOnTab('function-map')).toBe(true)
-    expect(shouldForceOpenLeftPanelOnTab('code')).toBe(true)
-    expect(shouldForceOpenLeftPanelOnTab('sessions')).toBe(true)
-    expect(shouldForceOpenLeftPanelOnTab('organization')).toBe(true)
+  it('no longer force-opens left panel on tab switch (preference is preserved)', () => {
+    expect(shouldForceOpenLeftPanelOnTab('function-map')).toBe(false)
+    expect(shouldForceOpenLeftPanelOnTab('code')).toBe(false)
+    expect(shouldForceOpenLeftPanelOnTab('sessions')).toBe(false)
+    expect(shouldForceOpenLeftPanelOnTab('organization')).toBe(false)
     expect(shouldForceOpenLeftPanelOnTab('spatial-captures')).toBe(false)
+    expect(shouldForceOpenLeftPanelOnTab('github-graph')).toBe(false)
   })
 
   it('shows embedded graphs only on their center tab', () => {
@@ -142,13 +143,13 @@ describe('overlaySidebarFocus pure helpers', () => {
 
     const patch = chromePatchForCenterTab('code', dismiss, () => true)
     expect(dismiss).toHaveBeenCalled()
-    expect(patch).toEqual({ leftPanelOpen: true })
+    expect(patch).toEqual({})
     expect(peekLeftPanelOverlaySnapshot()).toBe(null)
-    // Restore was suppressed — panel stays collapsed until tab patch applies.
+    // Restore was suppressed — preference stays as-is; visibility is derived.
     expect(leftOpen).toBe(false)
   })
 
-  it('preserves sidebar for captures/browser chrome patches', () => {
+  it('preserves sidebar preference for captures/browser chrome patches', () => {
     const dismiss = vi.fn()
     clearLeftPanelOverlaySnapshot()
     const patch = chromePatchForCenterTab('spatial-captures', dismiss, () => false)
@@ -156,10 +157,10 @@ describe('overlaySidebarFocus pure helpers', () => {
     expect(dismiss).not.toHaveBeenCalled()
   })
 
-  it('force-opens sidebar when switching to sessions', () => {
+  it('does not mutate leftPanelOpen when switching to sessions', () => {
     clearLeftPanelOverlaySnapshot()
     const patch = chromePatchForCenterTab('sessions', vi.fn(), () => false)
-    expect(patch).toEqual({ leftPanelOpen: true })
+    expect(patch).toEqual({})
   })
 })
 

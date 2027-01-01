@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ALL_CENTER_TABS,
+  CENTER_TABS_WITH_LEFT_SIDEBAR,
   centerTabFromCanvasOverlay,
+  centerTabHasLeftSidebar,
   cycleOpenTab,
+  effectiveLeftPanelOpen,
   ensureTabOpen,
   initialOpenCenterTabs,
   isPinnedCenterTab,
@@ -9,6 +13,7 @@ import {
   removeOpenTab,
   reorderTabs,
   resolveFallbackTab,
+  type CenterTab,
 } from './centerTabs'
 
 describe('centerTabs helpers', () => {
@@ -16,6 +21,31 @@ describe('centerTabs helpers', () => {
     expect(initialOpenCenterTabs()).toEqual(['function-map', 'code'])
     expect(isPinnedCenterTab('function-map')).toBe(true)
     expect(isPinnedCenterTab('sessions')).toBe(false)
+  })
+
+  it('gates left sidebar availability across every center tab', () => {
+    const withSidebar = new Set<CenterTab>(CENTER_TABS_WITH_LEFT_SIDEBAR)
+    for (const tab of ALL_CENTER_TABS) {
+      expect(centerTabHasLeftSidebar(tab)).toBe(withSidebar.has(tab))
+    }
+    expect([...withSidebar].sort()).toEqual(
+      ['code', 'function-map', 'organization', 'sessions', 'spatial-captures'].sort(),
+    )
+    expect(centerTabHasLeftSidebar('github-graph')).toBe(false)
+    expect(centerTabHasLeftSidebar('reminder-graph')).toBe(false)
+    expect(centerTabHasLeftSidebar('diagram-graph')).toBe(false)
+    expect(centerTabHasLeftSidebar('agent-flow')).toBe(false)
+    expect(centerTabHasLeftSidebar('marketplace')).toBe(false)
+    expect(centerTabHasLeftSidebar('browser')).toBe(false)
+    expect(centerTabHasLeftSidebar('settings')).toBe(false)
+  })
+
+  it('derives effective left panel open without mutating preference', () => {
+    expect(effectiveLeftPanelOpen(true, 'code')).toBe(true)
+    expect(effectiveLeftPanelOpen(false, 'code')).toBe(false)
+    expect(effectiveLeftPanelOpen(true, 'github-graph')).toBe(false)
+    expect(effectiveLeftPanelOpen(true, 'settings')).toBe(false)
+    expect(effectiveLeftPanelOpen(false, 'settings')).toBe(false)
   })
 
   it('ensures dynamic tabs append and pinned stay present', () => {

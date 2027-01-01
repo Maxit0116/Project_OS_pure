@@ -296,6 +296,7 @@ import type {
 } from '../components/CodeEditor/editorTypes'
 import type { CenterTab } from './centerTabs'
 import {
+  centerTabHasLeftSidebar,
   cycleOpenTab,
   ensureTabOpen,
   initialOpenCenterTabs,
@@ -3469,6 +3470,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setLeftPanelOpen: (open) => {
+    // Tabs without a left rail must not open a blank column or flip the stored
+    // preference via shortcuts / voice / dead chrome while the tab is active.
+    const { centerTab, leftPanelOpen } = get()
+    if (!centerTabHasLeftSidebar(centerTab)) return
+    if (leftPanelOpen === open) return
     // Manual toggle while a floating overlay is open updates the restore snapshot.
     noteLeftPanelChangeDuringOverlay(open)
     set({ leftPanelOpen: open })
@@ -3779,7 +3785,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       openCenterTabs,
       centerTabHistory: pushTabHistory(state.centerTabHistory, tab),
       ...(onDiffView ? { diffReadyBanner: null } : {}),
-      // Map / Code force-open the left rail. Other center tabs preserve it.
+      // Left-rail preference is preserved; visibility is derived per center tab.
       ...chrome,
       // Settings lives as a center tab; keep the legacy flag in sync.
       settingsOpen: tab === 'settings',

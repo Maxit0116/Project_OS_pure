@@ -13,6 +13,7 @@ const openLocalApp = vi.fn(async () => ({ ok: true as const, method: 'open_bundl
 vi.mock('../../state/workbenchStore', () => ({
   useWorkbenchStore: {
     getState: () => ({
+      centerTab: 'function-map',
       leftPanelOpen: false,
       rightPanelOpen: false,
       setSettingsOpen,

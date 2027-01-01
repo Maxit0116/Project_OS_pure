@@ -4088,7 +4088,6 @@ const en = {
     directoryLoading: 'Reading folder…',
     directoryError: 'Could not read this folder.',
     folderEmpty: 'Empty folder',
-    unavailableForTab: 'The file tree is available in Code / Diff.',
   },
   outline: {
     title: 'Outline',

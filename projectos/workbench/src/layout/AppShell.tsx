@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
-import { usePanelPresence } from '../hooks/usePanelPresence'
+import { resolveLeftPanelPresence, usePanelPresence } from '../hooks/usePanelPresence'
 import ThreeZoneLayout from './ThreeZoneLayout'
 import WorkbenchTopBar from './WorkbenchTopBar'
 import WorkbenchStageRail from './WorkbenchStageRail'
@@ -32,6 +32,10 @@ import {
   applyGithubCardHostBridgeEvent,
   type GithubCardHostBridgeEvent,
 } from '../components/SpatialComposeHub/composerRepoOpsHost'
+import {
+  centerTabHasLeftSidebar,
+  effectiveLeftPanelOpen as deriveEffectiveLeftPanelOpen,
+} from '../state/centerTabs'
 import styles from './AppShell.module.css'
 
 const PANEL_EXIT_MS = 200
@@ -57,7 +61,13 @@ export default function AppShell() {
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const reclampPanelLayout = useWorkbenchStore((s) => s.reclampPanelLayout)
 
-  const leftPresence = usePanelPresence(leftPanelOpen, PANEL_EXIT_MS)
+  // Prefer stored leftPanelOpen; hide without mutating when the active tab has no left rail.
+  const leftSidebarAvailable = centerTabHasLeftSidebar(centerTab)
+  const effectiveLeftPanelOpen = deriveEffectiveLeftPanelOpen(leftPanelOpen, centerTab)
+
+  // Preference toggles may animate closed; tab availability hard-cuts with zero exit shell.
+  const leftPreferencePresence = usePanelPresence(effectiveLeftPanelOpen, PANEL_EXIT_MS)
+  const leftPresence = resolveLeftPanelPresence(leftSidebarAvailable, leftPreferencePresence)
   const rightPresence = usePanelPresence(rightPanelOpen, PANEL_EXIT_MS)
   const bottomDockPresence = usePanelPresence(bottomDockOpen, TERMINAL_EXIT_MS)
 
@@ -125,7 +135,7 @@ export default function AppShell() {
     styles.workbenchBody,
     panelResizing ? styles.workbenchBodyResizing : '',
     centerSideInset ? styles.workbenchBodyCenterSideInset : '',
-    centerSideInset && leftPanelOpen ? styles.workbenchBodyLeftOpen : '',
+    centerSideInset && effectiveLeftPanelOpen ? styles.workbenchBodyLeftOpen : '',
     centerSideInset && rightPanelOpen ? styles.workbenchBodyRightOpen : '',
   ]
     .filter(Boolean)
@@ -183,12 +193,14 @@ export default function AppShell() {
               leftMounted={leftPresence.mounted}
               rightMounted={rightPresence.mounted}
               terminalDocked={bottomDockOpen}
+              leftAvailable={leftSidebarAvailable}
             />
             <WorkbenchSidePanels
               left={leftPresence}
               right={rightPresence}
               bottomDockOpen={bottomDockOpen}
               centerSideInset={centerSideInset}
+              leftAvailable={leftSidebarAvailable}
             />
             <BottomDockPanel centerSideInset={centerSideInset} presence={bottomDockPresence} />
           </CaptureFolderDnDProvider>

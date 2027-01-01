@@ -1,6 +1,7 @@
 import { dispatchCommandPalette } from '../../appMenu/commandPaletteController'
 import { isDesktopApp } from '../../data/clientMode'
 import { useBottomDockStore } from '../../state/bottomDockStore'
+import { centerTabHasLeftSidebar } from '../../state/centerTabs'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import type { VoiceDevToolActionId } from './voiceAgentActions'
@@ -41,6 +42,8 @@ export async function executeVoiceDevToolAction(
         dispatchCommandPalette('toggle')
         return { ok: true }
       case 'toggle_left_panel':
+        // Preserve preference on tabs without a left rail (no blank sidebar).
+        if (!centerTabHasLeftSidebar(workbench.centerTab)) return { ok: true }
         workbench.setLeftPanelOpen(!workbench.leftPanelOpen)
         return { ok: true }
       case 'toggle_right_panel':
