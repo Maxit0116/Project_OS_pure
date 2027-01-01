@@ -61,8 +61,10 @@
   position: relative;
 }
 
-.tabPane[data-center-tab-slot='function-map'],
-.tabPane[data-view='function-map'] {
+/* Opaque map pane only when not bleeding — otherwise this z-index:3 pane
+   paints over FunctionMapBleedLayer (z-index:2) and hides the C4 graph. */
+.panel:not(.mapBleed) .tabPane[data-center-tab-slot='function-map'],
+.panel:not(.mapBleed) .tabPane[data-view='function-map'] {
   background: var(--surface-canvas, var(--color-bg-map));
 }
 
