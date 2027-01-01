@@ -683,6 +683,8 @@ export {
   formatRequirementCoverageGapMessage,
   evaluateRequirementCoverageGate,
   requirementCoverageGateEvent,
+  listBashWriteReconciledPaths,
+  reconcileEditedFilesFromGit,
 } from "./requirement-coverage-gate.js";
 export type {
   RequirementCoverageGateState,
@@ -709,6 +711,42 @@ export type {
   AssertionDiff,
   HypothesisPivotState,
 } from "./assertion-diff-hypothesis-pivot.js";
+
+/** X10-A post-green stop guard & regression auto-restore. */
+export {
+  POST_GREEN_STOP_MARKER,
+  POST_GREEN_STOP_WARNING,
+  POST_GREEN_STOP_WARNING_LIMIT,
+  createPostGreenStopGuardState,
+  isRequirementCoverageSatisfied,
+  formatPostGreenStopWarning,
+  postGreenStopGuardEvent,
+  observeOfficialVerificationGreen,
+  observePostGreenEdit,
+  observePostGreenRegression,
+  evaluatePostGreenStopGuard,
+  maybeRestoreLastGreenSnapshot,
+} from "./post-green-stop-guard.js";
+export type {
+  PostGreenStopGuardState,
+  PostGreenSnapshotHandle,
+  PostGreenCaptureSnapshotFn,
+  PostGreenRestoreSnapshotFn,
+} from "./post-green-stop-guard.js";
+
+/** X10-A parallel read-only tool batching. */
+export {
+  PARALLEL_READ_CONCURRENCY,
+  PARALLEL_READ_CONCURRENCY_MIN,
+  PARALLEL_READ_CONCURRENCY_MAX,
+  createParallelReadTelemetry,
+  clampParallelReadConcurrency,
+  fingerprintReadOnlyCall,
+  mapPool,
+  executeParallelReadOnlyBatch,
+  executeToolCallsWithParallelReads,
+} from "./parallel-readonly-batch.js";
+export type { ParallelReadTelemetry } from "./parallel-readonly-batch.js";
 
 /** X4-A mid-run clean-context diagnostic pivot. */
 export {

@@ -278,6 +278,14 @@ export type AgentToolLoopEvent =
       deadEndCount: number;
       expected: string | null;
       received: string | null;
+    }
+  | {
+      /** X10-A: post-green stop guard steering warning. */
+      kind: "post_green_stop_guard";
+      turn: number;
+      timestamp: string;
+      warningIndex: number;
+      restored: boolean;
     };
 
 export interface AgentToolCallRequest {
@@ -874,6 +882,21 @@ export interface AgentToolLoopOptions {
         preFinishMaxRejections?: number;
       };
   /**
+   * X10-A: Post-Green Stop Guard & Regression Auto-Restore.
+   * Default-on when builtins are included. Latches last-green only when
+   * official verification exits 0 AND requirement coverage is satisfied.
+   * Post-green regressions/hangs inject a steering warning; set
+   * `autoRestore: true` to also roll back to the captured last-green
+   * snapshot via the git-snapshot helper (or an injectable hook).
+   */
+  postGreenStopGuard?:
+    | boolean
+    | {
+        enabled?: boolean;
+        autoRestore?: boolean;
+        maxWarnings?: number;
+      };
+  /**
    * X2-A: Turn-1 repo rules/test-command bootstrap (≤600 tokens) folded into
    * the frozen system prefix once. Default-on when builtins are included;
    * set false to disable. Does not mutate the prefix between turns.
@@ -1128,6 +1151,22 @@ export interface AgentToolLoopResult {
    * X9-A: dead-end assertion-diff Hypothesis Pivot injections (capped 2).
    */
   hypothesisPivots?: number;
+  /**
+   * X10-A: post-green stop-guard steering warnings injected this run.
+   */
+  postGreenStopWarnings?: number;
+  /**
+   * X10-A: post-green last-green snapshot restores this run.
+   */
+  postGreenRestores?: number;
+  /**
+   * X10-A: parallel read-only tool batches executed this run.
+   */
+  parallelReadBatches?: number;
+  /**
+   * X10-A: individual read-only tool calls inside parallel batches.
+   */
+  parallelReadCalls?: number;
   /**
    * X2-A: adoption metrics for X1 harness wiring (surgical edit, syntax
    * guard, output compression, prompt-cache stability, steering).
