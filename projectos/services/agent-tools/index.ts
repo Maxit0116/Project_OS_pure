@@ -1,9 +1,6 @@
-import { readFileSync } from "node:fs";
-
 import type { CapabilityContext } from "../../contracts/tool-policy.js";
 import type { ContextPayload } from "../../contracts/context.js";
 import type { LoadedProjectOSWorkspace } from "../../persistence/workspace-store.js";
-import { resolveContainedPath } from "../../utils/path-containment.js";
 import type { ToolResult } from "../../contracts/tool-result.js";
 import { queryGitReadOnlyStatus } from "../git-context-service.js";
 import type { AssetLibraryService } from "../asset-library/index.js";
@@ -15,12 +12,34 @@ import {
   assertToolAllowed,
   harnessToolNameFromAgentTool,
 } from "../harness/tool-policy.js";
+import {
+  globWorkspaceFiles,
+  grepWorkspaceFiles,
+  readWorkspaceFileOutput,
+  type AgentToolsSafetyOptions,
+} from "./primitives.js";
+
+export type { AgentToolsSafetyOptions } from "./primitives.js";
+export {
+  readWorkspaceTextFile,
+  readWorkspaceFileOutput,
+  globWorkspaceFiles,
+  grepWorkspaceFiles,
+  writeWorkspaceTextFile,
+  assertEditableWorkspacePath,
+} from "./primitives.js";
+export * from "./file-safety/index.js";
 
 export interface AgentToolContext {
   workspace: LoadedProjectOSWorkspace;
   getNodeContext: (nodeId: string) => Promise<ContextPayload>;
   getFileContext: (path: string) => Promise<ContextPayload>;
   assetLibrary?: AssetLibraryService;
+  /**
+   * Optional X12-A safety knobs for read/glob/grep. Prefer leaving unset in
+   * production; set `respectIgnore: false` only for explicit test fixtures.
+   */
+  safety?: AgentToolsSafetyOptions;
 }
 
 export interface AgentToolResult {
@@ -50,7 +69,11 @@ export async function runAgentTool(
       );
       return {
         tool: toolName,
-        output: readWorkspaceFile(context.workspace, targetPath),
+        output: readWorkspaceFile(
+          context.workspace,
+          targetPath,
+          context.safety,
+        ),
       };
     }
     case "listFiles": {
@@ -59,6 +82,60 @@ export async function runAgentTool(
       return {
         tool: toolName,
         output: listSemanticFiles(context.workspace, nodeId),
+      };
+    }
+    case "glob_files":
+    case "globFiles": {
+      assertToolAllowed({ tool: "list_files" }, policy);
+      const pattern = stringArg("pattern") || stringArg("glob");
+      const result = globWorkspaceFiles(
+        context.workspace.workspaceRoot,
+        pattern,
+        {
+          ...(context.safety ?? {}),
+          ...(stringArg("path") ? { path: stringArg("path") } : {}),
+        },
+      );
+      return {
+        tool: toolName,
+        output: result.ok
+          ? result.matches.length > 0
+            ? result.matches.join("\n")
+            : "(no matches)"
+          : result.error,
+      };
+    }
+    case "grep_workspace":
+    case "grepWorkspace": {
+      // Still policy-gated (often denied for Ask); when allowed, honor ignores.
+      const grepPath = stringArg("path");
+      assertToolAllowed(
+        {
+          tool: "grep_workspace",
+          ...(grepPath ? { path: grepPath } : {}),
+        },
+        policy,
+      );
+      const query = stringArg("query") || stringArg("pattern");
+      const result = grepWorkspaceFiles(
+        context.workspace.workspaceRoot,
+        query,
+        {
+          ...(context.safety ?? {}),
+          ...(grepPath ? { path: grepPath } : {}),
+        },
+      );
+      if (!result.ok) {
+        return { tool: toolName, output: result.error };
+      }
+      return {
+        tool: toolName,
+        output:
+          result.hits.length > 0
+            ? result.hits
+                .map((hit) => `${hit.path}:${hit.line}:${hit.text}`)
+                .join("\n")
+            : "(no matches)",
       };
     }
     case "git_status": {
@@ -132,10 +209,16 @@ async function getDefaultAssetLibraryService(): Promise<AssetLibraryService> {
   return defaultAssetLibraryPromise;
 }
 
-function readWorkspaceFile(workspace: LoadedProjectOSWorkspace, relativePath: string): string {
-  if (!relativePath.trim()) return "readFile requires path";
-  const absolute = resolveContainedPath(workspace.workspaceRoot, relativePath);
-  return readFileSync(absolute, "utf8");
+function readWorkspaceFile(
+  workspace: LoadedProjectOSWorkspace,
+  relativePath: string,
+  safety?: AgentToolsSafetyOptions,
+): string {
+  return readWorkspaceFileOutput(
+    workspace.workspaceRoot,
+    relativePath,
+    safety ?? {},
+  );
 }
 
 function listSemanticFiles(workspace: LoadedProjectOSWorkspace, nodeId?: string): string {
