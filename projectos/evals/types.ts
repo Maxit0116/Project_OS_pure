@@ -43,6 +43,7 @@ export type EvalTaskSuite =
   | "hard-engineering"
   | "tier3-engineering"
   | "x5b-hard-regressions"
+  | "hard-runtime-regressions"
   | "multi-lang-commit-replay";
 
 /**
@@ -370,6 +371,11 @@ export interface EvalRunTelemetry {
    * X6-B / X5-A: protected-path bash auto-reverts this run.
    */
   protectedFileReverts?: number;
+  /**
+   * X7-A/X7-B: CleanContextDiffVerifier / clean-context critic invocations.
+   * Duck-typed from AgentToolLoopResult once X7-A lands; omit or 0 before.
+   */
+  cleanContextCriticTriggers?: number;
 }
 
 /**
@@ -556,6 +562,11 @@ export interface EvalReportTelemetryTotals {
   testHangKills?: number;
   /** Suite-level V30 Track B: bash-accounted source mutations. */
   bashMutationEdits?: number;
+  /**
+   * X7-B: suite sum of clean-context critic triggers (0 when absent /
+   * pre-X7-A).
+   */
+  cleanContextCriticTriggers?: number;
   /** Suite-level V21 SPEC/contract verifier counters. */
   specVerifier?: {
     checks: number;

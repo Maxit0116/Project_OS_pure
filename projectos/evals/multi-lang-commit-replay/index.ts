@@ -48,10 +48,12 @@ export {
   adaptEvalRunnerToCommitReplay,
   commitReplayGradeToEvalGrade,
   commitReplayGradeToTask,
+  commitReplayGradesToEvalTraces,
   commitReplaySuiteToEvalReport,
   listMultiLangCommitReplayFixtureIds,
   normalizeCommitReplayTelemetry,
   runMultiLangCommitReplayEval,
   runMultiLangOfflineGoldVerify,
   runMultiLangOfflineNoopVerify,
+  summarizeCommitReplayToolCalls,
 } from "./cli-bridge.js";

@@ -427,6 +427,29 @@ export function telemetryFromToolLoopResult(
     x6.runtimeVerifyTriggers > 0 ||
     x6.symbolGraphPivots > 0 ||
     x6.protectedFileReverts > 0;
+  // X7-A duck-type: cleanContextCriticTriggers may land on the loop result
+  // (or nested telemetry / verifierMetrics). Safe before and after X7-A.
+  const resultRow = result as unknown as Record<string, unknown>;
+  const nestedTel =
+    resultRow.telemetry !== null &&
+    typeof resultRow.telemetry === "object" &&
+    !Array.isArray(resultRow.telemetry)
+      ? (resultRow.telemetry as Record<string, unknown>)
+      : null;
+  const nestedVerifier =
+    resultRow.verifierMetrics !== null &&
+    typeof resultRow.verifierMetrics === "object" &&
+    !Array.isArray(resultRow.verifierMetrics)
+      ? (resultRow.verifierMetrics as Record<string, unknown>)
+      : null;
+  const rawCritic =
+    resultRow.cleanContextCriticTriggers ??
+    nestedTel?.cleanContextCriticTriggers ??
+    nestedVerifier?.cleanContextCriticTriggers;
+  const cleanContextCriticTriggers =
+    typeof rawCritic === "number" && Number.isFinite(rawCritic)
+      ? Math.max(0, Math.floor(rawCritic))
+      : undefined;
   const x2Adoption = x2AdoptionFromLoopMetrics(result.x2Adoption);
   const x3Adoption = normalizeX3AdoptionTelemetry(
     (result as { x3Adoption?: unknown }).x3Adoption,
@@ -501,6 +524,9 @@ export function telemetryFromToolLoopResult(
           protectedFileReverts: x6.protectedFileReverts,
         }
       : {}),
+    ...(cleanContextCriticTriggers !== undefined
+      ? { cleanContextCriticTriggers: cleanContextCriticTriggers ?? 0 }
+      : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
     ...(x2Adoption ? { x2Adoption } : {}),
     ...(x3Adoption ? { x3Adoption } : {}),
@@ -549,6 +575,8 @@ export function mergeRunTelemetry(
   const testHangKills = (a.testHangKills ?? 0) + (b.testHangKills ?? 0);
   const bashMutationEdits =
     (a.bashMutationEdits ?? 0) + (b.bashMutationEdits ?? 0);
+  const cleanContextCriticTriggers =
+    (a.cleanContextCriticTriggers ?? 0) + (b.cleanContextCriticTriggers ?? 0);
   const adaptiveComped = (a.adaptiveComped ?? 0) + (b.adaptiveComped ?? 0);
   const adaptiveCharsSaved =
     (a.adaptiveCharsSaved ?? 0) + (b.adaptiveCharsSaved ?? 0);
@@ -723,6 +751,10 @@ export function mergeRunTelemetry(
       : {}),
     ...(a.bashMutationEdits !== undefined || b.bashMutationEdits !== undefined
       ? { bashMutationEdits }
+      : {}),
+    ...(a.cleanContextCriticTriggers !== undefined ||
+    b.cleanContextCriticTriggers !== undefined
+      ? { cleanContextCriticTriggers: cleanContextCriticTriggers ?? 0 }
       : {}),
     ...(a.adaptiveComped !== undefined || b.adaptiveComped !== undefined
       ? { adaptiveComped }

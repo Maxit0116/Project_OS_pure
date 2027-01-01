@@ -114,7 +114,9 @@ describe("eval catalog", () => {
         RUNTIME_FULLSTACK_EVAL_TASKS.length +
         HARD_ENGINEERING_EVAL_TASKS.length +
         TIER3_ENGINEERING_EVAL_TASKS.length +
-        X5B_HARD_REGRESSION_EVAL_TASKS.length,
+        X5B_HARD_REGRESSION_EVAL_TASKS.length +
+        // X7-B: 4 new hard-runtime fixtures (x5b four already counted above)
+        4,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -264,7 +266,10 @@ describe("eval catalog", () => {
       "x5b-hard-regressions",
     );
     for (const task of X5B_HARD_REGRESSION_EVAL_TASKS) {
-      expect(task.suites).toEqual(["x5b-hard-regressions"]);
+      expect(task.suites).toEqual([
+        "x5b-hard-regressions",
+        "hard-runtime-regressions",
+      ]);
       expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
     }
     expect(listEvalTaskIds()).toContain("x5b-sse-client-abort-drain");
@@ -273,6 +278,21 @@ describe("eval catalog", () => {
     expect(listEvalTaskIds()).toContain(
       "x5b-schema-migration-protected-config",
     );
+  });
+
+  it("adds X7-B hard-runtime-regressions suite (8 tasks)", () => {
+    expect(filterCodingTasksBySuite("hard-runtime-regressions")).toHaveLength(
+      8,
+    );
+    expect(normalizeSuiteId("HARD-RUNTIME-REGRESSIONS")).toBe(
+      "hard-runtime-regressions",
+    );
+    expect(listEvalTaskIds()).toContain("hard-runtime-http-graceful-shutdown");
+    expect(listEvalTaskIds()).toContain("hard-runtime-circular-esm-exports");
+    expect(listEvalTaskIds()).toContain(
+      "hard-runtime-jsonstore-batch-rollback",
+    );
+    expect(listEvalTaskIds()).toContain("hard-runtime-ratelimit-worker-pool");
   });
 
   it("adds V17 hard-engineering tier-2 suite (6 tasks)", () => {

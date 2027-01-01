@@ -259,7 +259,10 @@ describe("X5-B hard regression suite (offline gold)", () => {
     expect(filterCodingTasksBySuite("x5b-hard-regressions")).toHaveLength(4);
     expect(X5B_HARD_REGRESSION_EVAL_TASKS).toHaveLength(4);
     for (const task of X5B_HARD_REGRESSION_EVAL_TASKS) {
-      expect(task.suites).toEqual(["x5b-hard-regressions"]);
+      expect(task.suites).toEqual([
+        "x5b-hard-regressions",
+        "hard-runtime-regressions",
+      ]);
     }
   });
 

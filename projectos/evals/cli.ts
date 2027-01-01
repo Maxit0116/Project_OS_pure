@@ -58,7 +58,10 @@ import {
   type EvalSuiteId,
 } from "./suites.js";
 import { runStressSuite } from "./stress/index.js";
-import { runMultiLangCommitReplayEval } from "./multi-lang-commit-replay/index.js";
+import {
+  commitReplayGradesToEvalTraces,
+  runMultiLangCommitReplayEval,
+} from "./multi-lang-commit-replay/index.js";
 import { saveEvalReportTrajectories } from "./trajectory-persist.js";
 import type {
   EvalReport,
@@ -406,7 +409,8 @@ Options:
   --suite NAME           core|endurance|realworld|self-repo|large-repo|
                          real-repo-replay|runtime-fullstack|hard-engineering|
                          tier3-engineering|x5b-hard-regressions|
-                         multi-lang-commit-replay|stress|all
+                         hard-runtime-regressions|multi-lang-commit-replay|
+                         stress|all
                          (default: core — keeps CI fast)
   --offline-verify       V27 zero-cost pre-flight (suites/schema, fixture git,
                          linux-bwrap isolation when available). Exit 0 only if
@@ -844,9 +848,11 @@ async function main(): Promise<void> {
           args.runners.length > 1 || args.abCompare
             ? join(args.saveTrajectoriesDir, "multi-lang-commit-replay", runner.id)
             : args.saveTrajectoriesDir;
+        const traces = commitReplayGradesToEvalTraces(suite.grades);
         const saved = saveEvalReportTrajectories({
           dir: trajOut,
           report,
+          traces,
           suite: "multi-lang-commit-replay",
           model: args.model,
         });
