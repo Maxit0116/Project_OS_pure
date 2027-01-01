@@ -1,5 +1,6 @@
 import type { ModelToolDefinition } from "../../contracts/model-gateway.js";
 import { slimToolParametersForModel } from "./coding-discipline/slim-schemas.js";
+import { validateToolCallArguments } from "./tool-schema-validate.js";
 import type {
   AgentToolDefinition,
   AgentToolExecutionContext,
@@ -53,6 +54,26 @@ export class AgentToolRegistry {
         content: `Unknown tool '${name}'`,
         ok: false,
         isError: true,
+      };
+    }
+    // X8-A: pre-execution schema validation with structured self-repair hint.
+    // Do not run the tool body for empty `{}` / missing required fields.
+    const schema = validateToolCallArguments({
+      toolName: tool.name,
+      parameters: tool.parameters,
+      args,
+    });
+    if (!schema.ok) {
+      return {
+        content: schema.content,
+        ok: false,
+        isError: true,
+        data: {
+          schemaValidationError: true,
+          missingFields: schema.issues.map((i) => i.field),
+          issues: schema.issues,
+          example: schema.example,
+        },
       };
     }
     return tool.execute(args, ctx);

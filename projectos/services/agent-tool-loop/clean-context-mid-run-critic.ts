@@ -39,6 +39,16 @@ export const CLEAN_CONTEXT_CRITIC_SYSTEM_PROMPT = [
   "Reply with ≤4 concise bullet lines. No preamble, no markdown fences.",
 ].join("\n");
 
+/** X8-A hang-escalation system prompt (still clean-context / no history). */
+export const CLEAN_CONTEXT_HANG_CRITIC_SYSTEM_PROMPT = [
+  "You are an independent deadlock/concurrency root-cause critic for a coding agent.",
+  "You receive ONLY: (1) the hung test/build command + timeout excerpt,",
+  "(2) a short source slice of modified files, (3) a 3-line Anti-Pattern note.",
+  "You have NO access to the agent's prior conversation — do not invent it.",
+  "Identify the single deadlock, missing unlock, await-order, or shared-state bug.",
+  "Reply with ≤4 concise bullet lines. No preamble, no markdown fences.",
+].join("\n");
+
 export interface CleanContextMidRunCriticState {
   /** How many critic injections landed this run (hard-capped at 1). */
   triggers: number;
@@ -77,12 +87,27 @@ export function shouldRunCleanContextMidRunCritic(input: {
   return pressure;
 }
 
+export interface CleanContextMidRunCriticHangContext {
+  /** Hung test/build command that was killed. */
+  hungCommand: string;
+  /** Stderr / timeout excerpt from the hang. */
+  hangExcerpt: string;
+  /** Currently modified source files (workspace-relative). */
+  modifiedFiles: readonly string[];
+}
+
 export interface CleanContextMidRunCriticInput {
   failingAssertionOutput: string;
   sourceFilePath: string;
   sourceSlice: string;
   antiPatterns: readonly string[];
   signal?: AbortSignal;
+  /**
+   * X8-A: optional hang-to-critic escalation context. When set, the critic
+   * focuses on deadlock / concurrency root cause from the hang kill + probe
+   * spin (still ZERO bloated conversation history).
+   */
+  hangContext?: CleanContextMidRunCriticHangContext;
 }
 
 export interface CleanContextMidRunCriticResult {
@@ -189,16 +214,56 @@ export function readFailingSourceSlice(input: {
 export function buildCleanContextCriticMessages(
   input: CleanContextMidRunCriticInput,
 ): AgentLoopMessage[] {
+  const anti = buildAntiPatternNote(input.antiPatterns);
+  const source = truncateChars(
+    input.sourceSlice || "(empty source slice)",
+    CLEAN_CONTEXT_CRITIC_MAX_SOURCE_LINES * 120,
+  );
+
+  if (input.hangContext) {
+    const hangCmd = truncateChars(
+      input.hangContext.hungCommand.trim() || "(unknown command)",
+      400,
+    );
+    const hangExcerpt = truncateChars(
+      input.hangContext.hangExcerpt.trim() ||
+        input.failingAssertionOutput.trim() ||
+        "(no hang excerpt)",
+      CLEAN_CONTEXT_CRITIC_MAX_ASSERTION_CHARS,
+    );
+    const modified =
+      input.hangContext.modifiedFiles.length > 0
+        ? input.hangContext.modifiedFiles.slice(0, 8).join(", ")
+        : input.sourceFilePath || "(none recorded)";
+    const user = [
+      "Hung test/build command:",
+      hangCmd,
+      "",
+      "Hang / timeout excerpt:",
+      hangExcerpt,
+      "",
+      `Modified source files: ${modified}`,
+      `Primary source slice (${input.sourceFilePath || "unknown"}):`,
+      source,
+      "",
+      "Anti-Pattern note (already tried & failed):",
+      `1. ${anti[0]}`,
+      `2. ${anti[1]}`,
+      `3. ${anti[2]}`,
+      "",
+      "Identify the single deadlock/concurrency root cause in ≤4 concise bullet lines. Stop probe-spinning — edit source next.",
+    ].join("\n");
+    return [
+      { role: "system", content: CLEAN_CONTEXT_HANG_CRITIC_SYSTEM_PROMPT },
+      { role: "user", content: user },
+    ];
+  }
+
   const assertion = truncateChars(
     extractSharpestFailingAssertion(input.failingAssertionOutput) ||
       input.failingAssertionOutput.trim() ||
       "(no assertion captured)",
     CLEAN_CONTEXT_CRITIC_MAX_ASSERTION_CHARS,
-  );
-  const anti = buildAntiPatternNote(input.antiPatterns);
-  const source = truncateChars(
-    input.sourceSlice || "(empty source slice)",
-    CLEAN_CONTEXT_CRITIC_MAX_SOURCE_LINES * 120,
   );
   const user = [
     "Failing test assertion output:",
@@ -315,10 +380,15 @@ export async function runCleanContextMidRunCritic(
       };
     }
 
+    const systemPrompt =
+      criticMessages.find((m) => m.role === "system")?.content ??
+      (input.hangContext
+        ? CLEAN_CONTEXT_HANG_CRITIC_SYSTEM_PROMPT
+        : CLEAN_CONTEXT_CRITIC_SYSTEM_PROMPT);
     const response = await withTimeout(
       deps.model.completeTurn({
         turn: 1,
-        systemPrompt: CLEAN_CONTEXT_CRITIC_SYSTEM_PROMPT,
+        systemPrompt,
         userPrompt: criticMessages.find((m) => m.role === "user")?.content ?? "",
         messages: criticMessages,
         tools: [],

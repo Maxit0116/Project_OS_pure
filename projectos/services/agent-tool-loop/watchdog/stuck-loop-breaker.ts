@@ -246,6 +246,31 @@ export class StuckLoopBreaker {
       return { kind: "none" };
     }
 
+    // X8-A: a real successful tool call (especially green test/build) clears
+    // any prior identical-failure streak, including schema-framing noise.
+    if (!isFailure(observation)) {
+      this.resetFailureStreak();
+      if (isEditLike(observation)) {
+        this.editSignatures.push(editSignature(observation));
+        if (this.editSignatures.length > this.historyLimit) {
+          this.editSignatures.splice(
+            0,
+            this.editSignatures.length - this.historyLimit,
+          );
+        }
+      }
+      const oscillation = this.detectOscillation();
+      return oscillation ? this.escalate(oscillation) : { kind: "none" };
+    }
+
+    // X8-A: pre-execution schema-validation errors are transient framing
+    // failures (empty `{}`, missing required fields). Track them for
+    // diagnostics but never escalate to stuck_loop halt — they are not
+    // genuine infinite execution loops. A later successful call clears.
+    if (observation.schemaValidationError === true) {
+      return { kind: "none" };
+    }
+
     if (isEditLike(observation)) {
       this.editSignatures.push(editSignature(observation));
       if (this.editSignatures.length > this.historyLimit) {
@@ -258,9 +283,6 @@ export class StuckLoopBreaker {
 
     const stuck = this.detectStuck(observation, fingerprint);
     if (!stuck) {
-      if (!isFailure(observation)) {
-        this.resetFailureStreak();
-      }
       return { kind: "none" };
     }
 

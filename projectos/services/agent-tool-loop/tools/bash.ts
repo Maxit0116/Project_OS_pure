@@ -41,6 +41,7 @@ import {
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { revertProtectedBashMutations } from "../protected-files.js";
 import { resolveHostProjectOsBinDir } from "../sandbox/os-sandbox-wrapper.js";
+import { formatSchemaSelfRepairHint } from "../tool-schema-validate.js";
 import { X2_BASH_COMPRESS_THRESHOLD_CHARS } from "../x2-adoption.js";
 import { listChangedFilesFromGit } from "./select-impacted-tests.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
@@ -402,7 +403,30 @@ export const bashTool: AgentToolDefinition = {
     const rawCommand =
       typeof args.command === "string" ? args.command.trim() : "";
     if (!rawCommand) {
-      return { ok: false, isError: true, content: "command is required" };
+      // X8-A: structured self-repair (registry usually catches this first).
+      const example = { command: "node --test" };
+      const content = formatSchemaSelfRepairHint({
+        toolName: "bash",
+        issues: [
+          {
+            field: "command",
+            reason:
+              typeof args.command === "string" ? "empty_string" : "missing",
+            expectedType: "string",
+          },
+        ],
+        example,
+      });
+      return {
+        ok: false,
+        isError: true,
+        content,
+        data: {
+          schemaValidationError: true,
+          missingFields: ["command"],
+          example,
+        },
+      };
     }
     // V15-1: cap foreground long-lived servers before they burn the 60s bash
     // wall-clock (runtime-fullstack-pagination-cursor hang). Idempotent when

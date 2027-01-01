@@ -747,6 +747,7 @@ export {
   CLEAN_CONTEXT_CRITIC_MAX_SOURCE_LINES,
   CLEAN_CONTEXT_CRITIC_MAX_DIAGNOSIS_TOKENS,
   CLEAN_CONTEXT_CRITIC_SYSTEM_PROMPT,
+  CLEAN_CONTEXT_HANG_CRITIC_SYSTEM_PROMPT,
   createCleanContextMidRunCriticState,
   shouldRunCleanContextMidRunCritic,
   buildAntiPatternNote,
@@ -758,10 +759,39 @@ export {
 export type {
   CleanContextMidRunCriticState,
   CleanContextMidRunCriticInput,
+  CleanContextMidRunCriticHangContext,
   CleanContextMidRunCriticResult,
   CleanContextMidRunCriticFn,
   CleanContextMidRunCriticDeps,
 } from "./clean-context-mid-run-critic.js";
+
+/** X8-A schema self-repair + hang-to-critic escalation. */
+export {
+  SCHEMA_VALIDATION_ERROR_MARKER,
+  validateToolCallArguments,
+  buildMinimalValidArgsExample,
+  formatSchemaSelfRepairHint,
+  isSchemaValidationToolFailure,
+} from "./tool-schema-validate.js";
+export type {
+  ToolSchemaValidationIssue,
+  ToolSchemaValidationFailure,
+  ToolSchemaValidationSuccess,
+  ToolSchemaValidationResult,
+} from "./tool-schema-validate.js";
+export {
+  HANG_PROBE_ESCALATION_THRESHOLD,
+  createHangToCriticState,
+  isNonMutatingBashProbe,
+  noteHangKill,
+  noteSourceEditForHangEscalation,
+  noteNonMutatingBashProbe,
+  shouldEscalateHangToCleanContextCritic,
+  markHangCriticFired,
+  buildHangAntiPatterns,
+  buildHangCriticFailingOutput,
+} from "./hang-to-critic-escalation.js";
+export type { HangToCriticState } from "./hang-to-critic-escalation.js";
 
 /** Path C V15-1 KV-cache-aware effective token budget + finish/repair grace. */
 export {
