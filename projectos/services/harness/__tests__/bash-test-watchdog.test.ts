@@ -50,6 +50,17 @@ describe("isTestOrBuildCommand", () => {
     "python -m pytest tests/",
     "go test ./...",
     "cargo test",
+    // X14 polyglot runners
+    "make test",
+    "make check",
+    "make build",
+    "javac Main.java",
+    "java -cp out Main",
+    "mvn test",
+    "mvn -q verify",
+    "gradle test",
+    "./gradlew check",
+    "ctest --output-on-failure",
   ])("detects %s", (cmd) => {
     expect(isTestOrBuildCommand(cmd)).toBe(true);
   });

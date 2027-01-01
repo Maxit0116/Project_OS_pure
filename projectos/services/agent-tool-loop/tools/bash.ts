@@ -40,6 +40,7 @@ import {
 } from "../../harness/ts-language-service.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { revertProtectedBashMutations } from "../protected-files.js";
+import { capTimeoutToRemainingBudget } from "../remaining-budget-timeout.js";
 import { resolveHostProjectOsBinDir } from "../sandbox/os-sandbox-wrapper.js";
 import { formatSchemaSelfRepairHint } from "../tool-schema-validate.js";
 import { X2_BASH_COMPRESS_THRESHOLD_CHARS } from "../x2-adoption.js";
@@ -442,6 +443,12 @@ export const bashTool: AgentToolDefinition = {
       typeof args.timeoutMs === "number" && args.timeoutMs >= 100
         ? Math.min(args.timeoutMs, 300_000)
         : 60_000;
+    // X14: never let a single shell call burn the entire remaining task
+    // wall-clock (reserve 20s; floor 5s).
+    timeoutMs = capTimeoutToRemainingBudget(
+      timeoutMs,
+      ctx.remainingBudgetMs,
+    );
     // V30 Track B: test/build commands get short idle+wall hang limits so a
     // single async deadlock cannot burn the full task wall-clock.
     const hangLimits = resolveTestHangTimeouts(command, {

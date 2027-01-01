@@ -44,10 +44,18 @@ const BARE_PATH_RE =
 
 /**
  * Captures slash-/comma-/and-separated symbol lists that follow an action
- * verb, e.g. `Fix hash/invalidate/cache (and builder wiring)`.
+ * verb, e.g. `Fix hash/invalidate/cache (and builder wiring)`,
+ * `Fix types/contracts`, or `Fix lock and pool`.
+ *
+ * Separators between symbols: `/`, `,`, or the conjunction `and`.
+ */
+/**
+ * After the conjunction `and`, refuse to continue the symbol list when the
+ * next token is itself an action verb (e.g. "update src/types.ts and fix …"
+ * must leave `fix …` for a subsequent match so `builder` still extracts).
  */
 const ACTION_SYMBOL_LIST_RE =
-  /\b(?:fix|update|modify|implement|change|edit|wire|repair|correct|rewrite|refactor|adjust|patch|touch|extend|harden|complete|finish|add|create|restore|replace|migrate|port)\b(?:\s+(?:the|a|an))?\s+([A-Za-z][A-Za-z0-9_.-]*(?:\s*[/,]\s*[A-Za-z][A-Za-z0-9_.-]*){0,8})(?:\s*\((?:and\s+)?([A-Za-z][A-Za-z0-9_.-]*)(?:\s+(?:wiring|module|api|file|layer|path|code))?[^)]*\))?/gi;
+  /\b(?:fix|update|modify|implement|change|edit|wire|repair|correct|rewrite|refactor|adjust|patch|touch|extend|harden|complete|finish|add|create|restore|replace|migrate|port)\b(?:\s+(?:the|a|an))?\s+([A-Za-z][A-Za-z0-9_.-]*(?:(?:\s*[/,]\s*|\s+and\s+(?!fix|update|modify|implement|change|edit|wire|repair|correct|rewrite|refactor|adjust|patch|touch|extend|harden|complete|finish|add|create|restore|replace|migrate|port)\b)[A-Za-z][A-Za-z0-9_.-]*){0,8})(?:\s*\((?:and\s+)?([A-Za-z][A-Za-z0-9_.-]*)(?:\s+(?:wiring|module|api|file|layer|path|code))?[^)]*\))?/gi;
 
 const PAREN_WIRING_RE =
   /\((?:and\s+)?([A-Za-z][A-Za-z0-9_.-]*)\s+(?:wiring|module|api|file|layer|path)\)/gi;
@@ -278,7 +286,8 @@ export function indexWorkspaceSourceStems(
 
 function tokenizeSymbolBlob(blob: string): string[] {
   return blob
-    .split(/[\s/,]+/u)
+    // Split on slash, comma, whitespace, or the conjunction "and".
+    .split(/(?:\s+and\s+|[\s/,]+)/iu)
     .map((s) => s.trim().replace(/^\(+|\)+$/gu, ""))
     .map((s) => s.replace(/\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs)$/iu, ""))
     .filter((s) => s.length >= 2)
@@ -289,7 +298,9 @@ function tokenizeSymbolBlob(blob: string): string[] {
 /**
  * Extract action-verb target symbols / API deliverables from the prompt
  * (e.g. `Fix hash/invalidate/cache (and builder wiring)` →
- * `hash`, `invalidate`, `cache`, `builder`).
+ * `hash`, `invalidate`, `cache`, `builder`;
+ * `Fix types/contracts` → `types`, `contracts`;
+ * `Fix lock and pool` → `lock`, `pool`).
  */
 export function extractActionVerbTargetSymbols(userPrompt: string): string[] {
   if (!ACTION_VERB_RE.test(userPrompt)) return [];

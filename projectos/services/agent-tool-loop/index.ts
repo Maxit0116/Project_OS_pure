@@ -734,6 +734,62 @@ export type {
   PostGreenRestoreSnapshotFn,
 } from "./post-green-stop-guard.js";
 
+/** X14 remaining-budget bash timeout cap. */
+export {
+  REMAINING_BUDGET_TIMEOUT_FLOOR_MS,
+  REMAINING_BUDGET_TIMEOUT_RESERVE_MS,
+  capTimeoutToRemainingBudget,
+} from "./remaining-budget-timeout.js";
+
+/** X14 last-green snapshot recovery + post-green ad-hoc nudge. */
+export {
+  LAST_GREEN_RECOVERY_MARKER,
+  POST_GREEN_ADHOC_NUDGE_MARKER,
+  POST_GREEN_ADHOC_NUDGE,
+  POST_GREEN_ADHOC_NUDGE_LIMIT,
+  LAST_GREEN_TERMINAL_RESTORE_REASONS,
+  createLastGreenRecoveryState,
+  observeLastGreenVerification,
+  observeDirtiedAfterGreen,
+  looksLikeAdHocOrProbeCommand,
+  formatPostGreenAdHocNudge,
+  evaluatePostGreenAdHocFailureNudge,
+  isLastGreenTerminalRestoreReason,
+  maybeRestoreLastGreenOnTerminal,
+  lastGreenRecoveryEvent,
+} from "./last-green-recovery.js";
+export type {
+  LastGreenRecoveryState,
+  LastGreenTerminalRestoreReason,
+} from "./last-green-recovery.js";
+
+/** X14 mid-loop requirement-coverage gap nudge. */
+export {
+  MID_LOOP_COVERAGE_NUDGE_LIMIT,
+  MID_LOOP_COVERAGE_MARKER,
+  createMidLoopCoverageNudgeState,
+  shouldConsiderMidLoopCoverageNudge,
+  formatMidLoopCoverageGapMessage,
+  evaluateMidLoopCoverageNudge,
+  midLoopCoverageNudgeEvent,
+} from "./mid-loop-coverage-nudge.js";
+export type { MidLoopCoverageNudgeState } from "./mid-loop-coverage-nudge.js";
+
+/** X14 TS2307 / TS2552 missing-types pivot. */
+export {
+  MISSING_TYPES_PIVOT_MARKER,
+  MISSING_TYPES_PIVOT_LIMIT,
+  createMissingTypesPivotState,
+  extractMissingTypesHits,
+  formatMissingTypesPivotHint,
+  evaluateMissingTypesPivot,
+  missingTypesPivotEvent,
+} from "./missing-types-pivot.js";
+export type {
+  MissingTypesPivotState,
+  MissingTypesHit,
+} from "./missing-types-pivot.js";
+
 /** X10-A parallel read-only tool batching. */
 export {
   PARALLEL_READ_CONCURRENCY,

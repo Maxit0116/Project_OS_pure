@@ -1,6 +1,7 @@
 import { ProjectOSError } from "../../../errors.js";
 import { runHarnessShell } from "../../harness/run-shell.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
+import { capTimeoutToRemainingBudget } from "../remaining-budget-timeout.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
 
 function shouldUseDurabilityRunner(ctx: AgentToolExecutionContext): boolean {
@@ -54,10 +55,16 @@ export const runShellTool: AgentToolDefinition = {
     const argv = Array.isArray(args.args)
       ? args.args.filter((item): item is string => typeof item === "string")
       : [];
-    const timeoutMs =
+    let timeoutMs =
       typeof args.timeoutMs === "number" && args.timeoutMs >= 100
         ? Math.min(args.timeoutMs, 300_000)
         : 60_000;
+    // X14: cap against remaining wall-clock so hung probes cannot exhaust the
+    // outer task deadline.
+    timeoutMs = capTimeoutToRemainingBudget(
+      timeoutMs,
+      ctx.remainingBudgetMs,
+    );
     const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : undefined;
     const policyTool =
       args.policyTool === "run_verification" ? "run_verification" : "shell";

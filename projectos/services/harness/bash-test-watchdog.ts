@@ -152,15 +152,26 @@ export function isTestOrBuildCommand(command: string): boolean {
     return true;
   }
 
-  // Dedicated test runners.
+  // Dedicated test runners (JS/TS + polyglot).
   if (
     /\bvitest\b/i.test(cmd) ||
     /\bjest\b/i.test(cmd) ||
     /\bpytest\b/i.test(cmd) ||
     /\bpython(?:3)?\b[^|\n]*\b-m\s+pytest\b/i.test(cmd) ||
     /\bgo\s+test\b/i.test(cmd) ||
-    /\bcargo\s+test\b/i.test(cmd)
+    /\bcargo\s+test\b/i.test(cmd) ||
+    /\bctest\b/i.test(cmd) ||
+    /\bmvn\b[^|\n]*\b(?:test|verify|package|install|compile)\b/i.test(cmd) ||
+    /\b(?:gradle|gradlew)\b[^|\n]*\b(?:test|check|build|assemble)\b/i.test(
+      cmd,
+    ) ||
+    /\bmake\b[^|\n]*\b(?:test|check|build|all)\b/i.test(cmd)
   ) {
+    return true;
+  }
+
+  // Java compile / run commonly used in polyglot verify loops.
+  if (/\bjavac\b/i.test(cmd) || /\bjava\b/i.test(cmd)) {
     return true;
   }
 
