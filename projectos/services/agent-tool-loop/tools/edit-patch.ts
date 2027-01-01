@@ -1,3 +1,7 @@
+import {
+  gateLiveLockfileMutation,
+  parseAllowLockfileMutation,
+} from "../file-safety.js";
 import { applyWorkspacePatch, type PatchHunk } from "../patch-editor.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
@@ -53,6 +57,11 @@ export const editPatchTool: AgentToolDefinition = {
         type: "boolean",
         description: "Allow full rewrite of larger files",
       },
+      allowLockfileMutation: {
+        type: "boolean",
+        description:
+          "Opt-in override to hand-edit lockfiles / generated artifacts",
+      },
     },
     required: ["path"],
     additionalProperties: false,
@@ -70,6 +79,21 @@ export const editPatchTool: AgentToolDefinition = {
       };
     }
 
+    const lockGate = gateLiveLockfileMutation(relativePath, {
+      allowLockfileMutation: parseAllowLockfileMutation(args),
+    });
+    if (!lockGate.ok) {
+      return {
+        ok: false,
+        isError: true,
+        content: lockGate.error,
+        data: {
+          lockfileGuarded: true,
+          path: relativePath,
+        } satisfies Record<string, unknown>,
+      };
+    }
+
     const decision = evaluateCodingToolCall(
       { tool: "apply_diff", path: relativePath },
       ctx.policy,
@@ -80,7 +104,10 @@ export const editPatchTool: AgentToolDefinition = {
         ok: false,
         isError: true,
         content: policyErrorContent(decision),
-        data: { decision: decision.decision, reason: decision.reason },
+        data: {
+          decision: decision.decision,
+          reason: decision.reason,
+        } satisfies Record<string, unknown>,
       };
     }
 
@@ -105,9 +132,17 @@ export const editPatchTool: AgentToolDefinition = {
       ...(args.allowFullWrite === true ? { allowFullWrite: true } : {}),
     });
 
+    if (!result.ok) {
+      return {
+        ok: false,
+        isError: true,
+        content: result.content,
+        ...(result.fileDiff ? { fileDiffs: [result.fileDiff] } : {}),
+      };
+    }
+
     return {
-      ok: result.ok,
-      isError: result.isError,
+      ok: true,
       content: result.content,
       ...(result.fileDiff ? { fileDiffs: [result.fileDiff] } : {}),
     };

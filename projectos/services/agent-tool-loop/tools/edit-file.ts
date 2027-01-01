@@ -38,6 +38,10 @@ import {
   type SurgicalEditTier,
 } from "../../harness/surgical-edit.js";
 import {
+  gateLiveLockfileMutation,
+  parseAllowLockfileMutation,
+} from "../file-safety.js";
+import {
   applyHunksToText,
   applyWorkspacePatch,
   type PatchHunk,
@@ -415,7 +419,8 @@ export const editFileTool: AgentToolDefinition = {
     "Precision Search/Replace edit (exact→trimmed→indent unique match; " +
     "atomic multi-hunk edits[]; returns compact diff + nearby-line hints on mismatch). " +
     "Prefer over full rewrites. Trust the returned diff — do not re-read the " +
-    "whole file after a successful patch. TS errors (compact cross-file " +
+    "whole file after a successful patch. Refuses lockfiles/generated artifacts " +
+    "unless allowLockfileMutation=true. TS errors (compact cross-file " +
     "broken callers, debounced across identical edits) and runtime " +
     "[Import Cycle]s surface at line 1. Pre-write TS/JSON syntax check " +
     "rejects corrupt patches without writing.",
@@ -452,6 +457,11 @@ export const editFileTool: AgentToolDefinition = {
         items: EDIT_ENTRY_SCHEMA,
       },
       anchor: ANCHOR_SCHEMA,
+      allowLockfileMutation: {
+        type: "boolean",
+        description:
+          "Opt-in override to hand-edit lockfiles / generated artifacts",
+      },
     },
     required: ["path"],
     additionalProperties: false,
@@ -480,6 +490,19 @@ export const editFileTool: AgentToolDefinition = {
         isError: true,
         content: formatProtectedFileError(relativePath),
         data: { protected: true, path: relativePath },
+      };
+    }
+
+    // X13-A: refuse lockfiles / generated artifacts unless explicitly allowed.
+    const lockGate = gateLiveLockfileMutation(relativePath, {
+      allowLockfileMutation: parseAllowLockfileMutation(args),
+    });
+    if (!lockGate.ok) {
+      return {
+        ok: false,
+        isError: true,
+        content: lockGate.error,
+        data: { lockfileGuarded: true, path: relativePath },
       };
     }
 

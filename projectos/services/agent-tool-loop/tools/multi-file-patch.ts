@@ -1,4 +1,8 @@
 import {
+  gateLiveLockfileMutations,
+  parseAllowLockfileMutation,
+} from "../file-safety.js";
+import {
   applyMultiFileTransaction,
   type MultiFileEditSpec,
 } from "../multi-file-transaction.js";
@@ -155,6 +159,11 @@ export const applyMultiFilePatchTool: AgentToolDefinition = {
         type: "boolean",
         description: "Reject parse errors in TS/JS/JSON",
       },
+      allowLockfileMutation: {
+        type: "boolean",
+        description:
+          "Opt-in override to hand-edit lockfiles / generated artifacts",
+      },
     },
     required: ["edits"],
     additionalProperties: false,
@@ -178,6 +187,21 @@ export const applyMultiFilePatchTool: AgentToolDefinition = {
       }
     }
 
+    const lockGate = gateLiveLockfileMutations(paths, {
+      allowLockfileMutation: parseAllowLockfileMutation(args),
+    });
+    if (!lockGate.ok) {
+      return {
+        ok: false,
+        isError: true,
+        content: lockGate.error,
+        data: {
+          lockfileGuarded: true,
+          path: lockGate.path,
+        } satisfies Record<string, unknown>,
+      };
+    }
+
     const decision = evaluateCodingToolCall(
       { tool: "apply_diff", paths },
       ctx.policy,
@@ -188,7 +212,10 @@ export const applyMultiFilePatchTool: AgentToolDefinition = {
         ok: false,
         isError: true,
         content: policyErrorContent(decision),
-        data: { decision: decision.decision, reason: decision.reason },
+        data: {
+          decision: decision.decision,
+          reason: decision.reason,
+        } satisfies Record<string, unknown>,
       };
     }
 
@@ -205,9 +232,18 @@ export const applyMultiFilePatchTool: AgentToolDefinition = {
       ...(args.check_syntax === true ? { checkSyntax: true } : {}),
     });
 
+    if (!result.ok) {
+      return {
+        ok: false,
+        isError: true,
+        content: result.content,
+        ...(result.data ? { data: result.data } : {}),
+        ...(result.fileDiffs ? { fileDiffs: result.fileDiffs } : {}),
+      };
+    }
+
     return {
-      ok: result.ok,
-      isError: result.isError,
+      ok: true,
       content: result.content,
       ...(result.data ? { data: result.data } : {}),
       ...(result.fileDiffs ? { fileDiffs: result.fileDiffs } : {}),

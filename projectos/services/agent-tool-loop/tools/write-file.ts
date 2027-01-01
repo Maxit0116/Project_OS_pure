@@ -11,10 +11,17 @@
  * so full rewrites do not re-introduce verbose caller chatter.
  */
 
+import { join } from "node:path";
+
 import {
   collectPostEditTsImpact,
   formatPostEditImpactBlocks,
 } from "../../harness/ts-language-service.js";
+import {
+  gateLiveLockfileMutation,
+  parseAllowLockfileMutation,
+  preserveLiveWriteContents,
+} from "../file-safety.js";
 import { applyWorkspacePatch } from "../patch-editor.js";
 import { assertWorkspaceRelative } from "../path-safety.js";
 import { evaluateCodingToolCall, policyErrorContent } from "../policy.js";
@@ -29,6 +36,8 @@ export const writeFileTool: AgentToolDefinition = {
   description:
     "Atomically create or overwrite a workspace file (full contents). " +
     "Prefer edit_file for targeted patches on existing source. " +
+    "Refuses lockfiles/generated artifacts unless allowLockfileMutation=true. " +
+    "Preserves existing CRLF/LF + UTF-8 BOM on overwrite (mode via write kernel). " +
     "TS errors (compact cross-file callers + import cycles) surface as " +
     "[TS Diagnostics] at line 1.",
   readOnly: false,
@@ -37,6 +46,11 @@ export const writeFileTool: AgentToolDefinition = {
     properties: {
       path: { type: "string", description: "Workspace-relative path" },
       contents: { type: "string", description: "Full file contents to write" },
+      allowLockfileMutation: {
+        type: "boolean",
+        description:
+          "Opt-in override to hand-edit lockfiles / generated artifacts",
+      },
     },
     required: ["path", "contents"],
     additionalProperties: false,
@@ -76,6 +90,19 @@ export const writeFileTool: AgentToolDefinition = {
       };
     }
 
+    // X13-A: refuse lockfiles / generated artifacts unless explicitly allowed.
+    const lockGate = gateLiveLockfileMutation(relativePath, {
+      allowLockfileMutation: parseAllowLockfileMutation(args),
+    });
+    if (!lockGate.ok) {
+      return {
+        ok: false,
+        isError: true,
+        content: lockGate.error,
+        data: { lockfileGuarded: true, path: relativePath },
+      };
+    }
+
     const decision = evaluateCodingToolCall(
       { tool: "apply_diff", path: relativePath },
       ctx.policy,
@@ -90,6 +117,12 @@ export const writeFileTool: AgentToolDefinition = {
       };
     }
 
+    // Preserve BOM/EOL on overwrite; executable mode stays with the kernel.
+    const preserved = preserveLiveWriteContents(
+      join(ctx.workspaceRoot, relativePath),
+      args.contents,
+    );
+
     const result = await applyWorkspacePatch({
       workspaceRoot: ctx.workspaceRoot,
       projectId: ctx.projectId,
@@ -97,7 +130,7 @@ export const writeFileTool: AgentToolDefinition = {
       nodeId: ctx.nodeId,
       projectOSRoot: ctx.projectOSRoot,
       path: relativePath,
-      contents: args.contents,
+      contents: preserved.contents,
       allowFullWrite: true,
     });
 
