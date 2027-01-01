@@ -116,7 +116,9 @@ describe("eval catalog", () => {
         TIER3_ENGINEERING_EVAL_TASKS.length +
         X5B_HARD_REGRESSION_EVAL_TASKS.length +
         // X7-B: 4 new hard-runtime fixtures (x5b four already counted above)
-        4,
+        4 +
+        // X8-C: 8 hard-architecture-refactor fixtures
+        8,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -293,6 +295,23 @@ describe("eval catalog", () => {
       "hard-runtime-jsonstore-batch-rollback",
     );
     expect(listEvalTaskIds()).toContain("hard-runtime-ratelimit-worker-pool");
+  });
+
+  it("adds X8-C hard-architecture-refactor suite (8 tasks)", () => {
+    expect(filterCodingTasksBySuite("hard-architecture-refactor")).toHaveLength(
+      8,
+    );
+    expect(normalizeSuiteId("HARD-ARCHITECTURE-REFACTOR")).toBe(
+      "hard-architecture-refactor",
+    );
+    expect(listEvalTaskIds()).toContain("hard-arch-api-schema-migration");
+    expect(listEvalTaskIds()).toContain("hard-arch-async-pipeline-cancel");
+    expect(listEvalTaskIds()).toContain("hard-arch-tx-state-machine");
+    expect(listEvalTaskIds()).toContain("hard-arch-pubsub-reentrancy");
+    expect(listEvalTaskIds()).toContain("hard-arch-depgraph-invalidate");
+    expect(listEvalTaskIds()).toContain("hard-arch-ts-union-refactor");
+    expect(listEvalTaskIds()).toContain("hard-arch-ndjson-chunk-parser");
+    expect(listEvalTaskIds()).toContain("hard-arch-config-secret-redact");
   });
 
   it("adds V17 hard-engineering tier-2 suite (6 tasks)", () => {

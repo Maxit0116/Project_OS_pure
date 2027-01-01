@@ -47,6 +47,7 @@ export {
   TIER3_ENGINEERING_EVAL_TASKS,
   X5B_HARD_REGRESSION_EVAL_TASKS,
   HARD_RUNTIME_REGRESSION_EVAL_TASKS,
+  HARD_ARCHITECTURE_REFACTOR_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
@@ -81,6 +82,12 @@ export {
   HARD_RUNTIME_REGRESSION_SUITE_ID,
   HARD_RUNTIME_REGRESSION_TASK_IDS,
 } from "./suites/hard-runtime-regressions/index.js";
+
+export {
+  HARD_ARCHITECTURE_REFACTOR_EVAL_TASK_DEFINITIONS,
+  HARD_ARCHITECTURE_REFACTOR_SUITE_ID,
+  HARD_ARCHITECTURE_REFACTOR_TASK_IDS,
+} from "./suites/hard-architecture-refactor/index.js";
 
 export {
   formatOfflineVerifyJson,

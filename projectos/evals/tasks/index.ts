@@ -6,6 +6,7 @@ import { HARD_ENGINEERING_EVAL_TASK_DEFINITIONS } from "../suites/hard-engineeri
 import { TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS } from "../suites/tier3-engineering/index.js";
 import { X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS } from "../suites/x5b-hard-regressions/index.js";
 import { HARD_RUNTIME_NEW_EVAL_TASK_DEFINITIONS } from "../suites/hard-runtime-regressions/index.js";
+import { HARD_ARCHITECTURE_REFACTOR_EVAL_TASK_DEFINITIONS } from "../suites/hard-architecture-refactor/index.js";
 import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
 import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/materialize.js";
 
@@ -26,6 +27,7 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  * - **tier3-engineering** (12): V24/V27/V29 tier-3 multi-module tasks (`--suite tier3-engineering`)
  * - **x5b-hard-regressions** (4): X5-B offline-verified SSE/WAL/lock/migration regressions
  * - **hard-runtime-regressions** (8): X7-B live suite = 4 X5-B + 4 new runtime fixtures (32→40)
+ * - **hard-architecture-refactor** (8): X8-C multi-module architecture/refactor suite (40→48)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -876,6 +878,9 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
 
   // ── X7-B hard-runtime-regressions new fixtures (4); X5-B four already above ──
   ...HARD_RUNTIME_NEW_EVAL_TASK_DEFINITIONS,
+
+  // ── X8-C hard-architecture-refactor suite (8) ──
+  ...HARD_ARCHITECTURE_REFACTOR_EVAL_TASK_DEFINITIONS,
 ];
 
 /** Core CI suite — the original 22 coding tasks. */
@@ -922,6 +927,12 @@ export const X5B_HARD_REGRESSION_EVAL_TASKS: readonly EvalTaskDefinition[] =
 /** X7-B live-runnable hard-runtime-regressions suite (8 tasks). */
 export const HARD_RUNTIME_REGRESSION_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("hard-runtime-regressions"));
+
+/** X8-C live-runnable hard-architecture-refactor suite (8 tasks). */
+export const HARD_ARCHITECTURE_REFACTOR_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) =>
+    task.suites?.includes("hard-architecture-refactor"),
+  );
 
 export function getEvalTask(id: string): EvalTaskDefinition {
   const task = EVAL_TASKS.find((t) => t.id === id);
