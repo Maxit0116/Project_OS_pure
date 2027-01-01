@@ -1,5 +1,5 @@
 CC ?= gcc
-CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O0 -g
+CFLAGS ?= -std=c11 -Wall -Wextra -Werror -Wmisleading-indentation -O0 -g
 SRC = src/ringbuf.c
 HDR = src/ringbuf.h
 TEST = src/test_ringbuf.c

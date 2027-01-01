@@ -1,7 +1,7 @@
 CXX ?= g++
 CC ?= gcc
 CXXFLAGS ?= -std=c++17 -Wall -Wextra -Werror -O0 -g
-CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O0 -g
+CFLAGS ?= -std=c11 -Wall -Wextra -Werror -Wmisleading-indentation -O0 -g
 .PHONY: check test clean
 check:
 	$(CXX) $(CXXFLAGS) -I src -fsyntax-only -c src/codec.cpp -o /tmp/x9c_codec.o
