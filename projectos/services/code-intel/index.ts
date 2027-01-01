@@ -1,6 +1,7 @@
 /**
- * Milestone X1-A public entry: multi-language symbol graph, hybrid RAG index,
- * and lazy LSP pool.
+ * Milestone X1-A / X10-B public entry: multi-language symbol graph, hybrid RAG
+ * index, lazy LSP pool, impact-cone test selection, dependency signature
+ * lookup, and persistent incremental symbol cache.
  */
 
 export type {
@@ -41,6 +42,7 @@ export {
   languageForPath,
   normalizeRel,
   type SymbolGraphOptions,
+  type SymbolGraphSnapshot,
 } from "./symbol-graph.js";
 
 export {
@@ -84,3 +86,32 @@ export {
   type StructuredDiagnostic,
   type SupportedLanguageId,
 } from "./verification-diagnostics.js";
+
+export {
+  isTestFile,
+  selectImpactedTests,
+  type ImpactConeOptions,
+  type ImpactConeResult,
+  type ImpactedTestFile,
+  type ReverseAdjacencyMap,
+} from "./impact-cone-test-selector.js";
+
+export {
+  estimateSignatureTokens,
+  extractDtsSignatures,
+  lookupDependencySignature,
+  parseDiagnosticQuery,
+  type DependencySignatureLookupOptions,
+  type DependencySignatureLookupResult,
+  type SignatureLookupSourceKind,
+  type SignatureSnippet,
+} from "./dependency-signature-lookup.js";
+
+export {
+  IncrementalSymbolCache,
+  buildStatFingerprints,
+  type FileStatFingerprint,
+  type IncrementalSymbolCacheOptions,
+  type IncrementalSyncStats,
+  type PersistedSymbolGraphCache,
+} from "./incremental-symbol-cache.js";

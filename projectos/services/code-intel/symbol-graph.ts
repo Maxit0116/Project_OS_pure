@@ -80,6 +80,14 @@ export interface SymbolGraphOptions {
   skipPrefixes?: string[];
 }
 
+/** Serializable SymbolGraph payload used by IncrementalSymbolCache. */
+export interface SymbolGraphSnapshot {
+  version: 1;
+  files: FileSymbolRecord[];
+  /** Optional inlined sources; when omitted, hydrate reloads from disk. */
+  sources?: Record<string, string>;
+}
+
 export class SymbolGraph {
   readonly root: string;
   private readonly files = new Map<string, FileSymbolRecord>();
@@ -157,6 +165,73 @@ export class SymbolGraph {
 
   findSymbolReferences(name: string): SymbolReference[] {
     return [...(this.references.get(name) ?? [])];
+  }
+
+  /**
+   * Export file records (+ optional sources) for persistent incremental cache.
+   * Structural edges / references are rebuilt on hydrate, so they are omitted.
+   */
+  exportSnapshot(options: { includeSources?: boolean } = {}): SymbolGraphSnapshot {
+    const files = this.listFiles();
+    const snapshot: SymbolGraphSnapshot = { version: 1, files };
+    if (options.includeSources) {
+      const sources: Record<string, string> = {};
+      for (const record of files) {
+        const source = this.sources.get(record.path);
+        if (source !== undefined) sources[record.path] = source;
+      }
+      snapshot.sources = sources;
+    }
+    return snapshot;
+  }
+
+  /**
+   * Restore file records from a snapshot without re-parsing clean files.
+   * Sources are taken from the snapshot when present, otherwise loaded from
+   * disk. Structural edges and references are fully rebuilt.
+   */
+  hydrateSnapshot(snapshot: SymbolGraphSnapshot): void {
+    this.files.clear();
+    this.sources.clear();
+    this.dependencies.clear();
+    this.importers.clear();
+    this.definitions.clear();
+    this.references.clear();
+    this.relations.length = 0;
+    this.reexports.clear();
+    this.reexportedBy.clear();
+
+    const records = Array.isArray(snapshot.files) ? snapshot.files : [];
+    for (const record of records) {
+      const path = normalizeRel(record.path);
+      const normalized: FileSymbolRecord = {
+        ...record,
+        path,
+        symbols: (record.symbols ?? []).map((symbol) => ({
+          ...symbol,
+          path,
+        })),
+        imports: record.imports ?? [],
+        exports: record.exports ?? [],
+      };
+      this.files.set(path, normalized);
+      const inlined = snapshot.sources?.[path] ?? snapshot.sources?.[record.path];
+      if (typeof inlined === "string") {
+        this.sources.set(path, inlined);
+        continue;
+      }
+      try {
+        const abs = join(this.root, path);
+        if (existsSync(abs) && statSync(abs).isFile()) {
+          this.sources.set(path, readFileSync(abs, "utf8"));
+        }
+      } catch {
+        // Leave source empty; reference rebuild will skip this file.
+      }
+    }
+
+    this.rebuildStructuralEdges();
+    this.rebuildReferences();
   }
 
   /**
