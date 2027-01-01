@@ -1,11 +1,6 @@
 /**
- * DEV ONLY wireframe sample — auto-seeded into every opened project while the
- * desktop app is unpackaged (`seedDevWireframeSample`).
- *
- * Before shipping a production build:
- * 1. Stop passing `seedDevWireframeSample: true` from projectOsService.
- * 2. Delete this module (and the seed script / docs note).
- * 3. Optionally wipe `wfp_sample_team_board` from local `.projectos/wireframes/`.
+ * Opt-in wireframe sample pack (CLI `wireframe:seed-sample` or
+ * PROJECTOS_SEED_WIREFRAME_SAMPLE=1). Never auto-seeded on normal workspace open.
  */
 import type {
   WireframePack,

@@ -87,9 +87,8 @@ export default function WireframePackWorkspace() {
       await loadForWorkspace()
       const state = useWireframePackStore.getState()
       if (state.currentPack || state.packs.length === 0) return
-      const sample =
-        state.packs.find((pack) => pack.id === 'wfp_sample_team_board') ?? state.packs[0]
-      if (sample) await state.selectPack(sample.id)
+      const first = state.packs[0]
+      if (first) await state.selectPack(first.id)
     })()
   }, [project, loadForWorkspace])
 

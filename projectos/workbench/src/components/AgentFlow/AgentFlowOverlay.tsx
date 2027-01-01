@@ -10,7 +10,6 @@ import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import AgentFlowPanel from './AgentFlowPanel'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
-import AgentFlowSampleToolbar from './sample/AgentFlowSampleToolbar'
 import { useAgentFlowSampleStore } from './sample/agentFlowSampleStore'
 import styles from './AgentFlowOverlay.module.css'
 
@@ -77,7 +76,6 @@ export default function AgentFlowOverlay() {
             <span className={styles.toolbarTitle}>{ts('agentFlow.title')}</span>
           </GraphOverlayHeaderTitle>
           <div className={headerStyles.trailing}>
-            <AgentFlowSampleToolbar />
             <button
               type="button"
               className={styles.closeButton}

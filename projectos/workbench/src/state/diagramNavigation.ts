@@ -1,6 +1,7 @@
 import type { DiagramRef } from '@contracts/index'
 import { diagramRefIsOpenable } from '@contracts/index'
 import { isDiagramSampleArtifactId } from '../components/DiagramGraph/sample/diagramSampleLinks'
+import { isSandboxMode } from '../data/sandboxMode'
 import { getStoreMessage } from '../i18n/storeMessages'
 import { patchDiagramRef } from './agentDiagramRunner'
 import { useChatSessionStore } from './chatSessionStore'
@@ -18,9 +19,10 @@ export async function openDiagramById(
   diagramId: string,
   opts: { from?: DiagramOpenSource } = {},
 ): Promise<boolean> {
-  // DEV: a sample card (e.g. from the Agent Flow sample) can point at a sample diagram that has not
-  // been loaded yet; load the diagram samples first so the jump lands instead of "removed".
+  // Sample diagram ids are sandbox-only. Never auto-enable sample mode in the
+  // normal Workbench — that belongs in `npm run dev:sandbox`.
   if (
+    isSandboxMode() &&
     isDiagramSampleArtifactId(diagramId) &&
     !useDiagramGraphStore.getState().artifacts.some((item) => item.id === diagramId)
   ) {

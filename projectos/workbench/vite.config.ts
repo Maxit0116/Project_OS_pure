@@ -13,16 +13,26 @@ const nodeHttpBrowserShim = path.resolve(__dirname, 'src/data/nodeHttpBrowserShi
 const nodeHttpsBrowserShim = path.resolve(__dirname, 'src/data/nodeHttpsBrowserShim.ts')
 const nodeZlibBrowserShim = path.resolve(__dirname, 'src/data/nodeZlibBrowserShim.ts')
 const nodeProcessBrowserShim = path.resolve(__dirname, 'src/data/nodeProcessBrowserShim.ts')
+const nodeStreamBrowserShim = path.resolve(__dirname, 'src/data/nodeStreamBrowserShim.ts')
 const picomatchEsmShim = path.resolve(__dirname, 'src/shims/picomatchEsm.ts')
 const mockWorkbenchClient = path.resolve(__dirname, 'src/data/createWorkbenchClient.ts')
+const sandboxWorkbenchClient = path.resolve(
+  __dirname,
+  'src/sandbox/createSandboxWorkbenchClient.ts',
+)
+const isSandbox = process.env.PROJECTOS_SANDBOX === '1'
 
 function mockWorkbenchClientPlugin() {
   return {
     name: 'projectos-mock-workbench-client',
     enforce: 'pre' as const,
     resolveId(id: string) {
-      if (/(^|\/)workbenchClient(\.ts)?$/.test(id) && !id.includes('createWorkbenchClient')) {
-        return mockWorkbenchClient
+      if (
+        /(^|\/)workbenchClient(\.ts)?$/.test(id) &&
+        !id.includes('createWorkbenchClient') &&
+        !id.includes('createSandboxWorkbenchClient')
+      ) {
+        return isSandbox ? sandboxWorkbenchClient : mockWorkbenchClient
       }
       return null
     },
@@ -98,6 +108,8 @@ export default defineConfig({
             { find: 'node:child_process', replacement: nodeBrowserShim },
             { find: 'node:module', replacement: nodeBrowserShim },
             { find: 'node:url', replacement: nodeBrowserShim },
+            { find: 'node:util', replacement: nodeBrowserShim },
+            { find: 'node:stream', replacement: nodeStreamBrowserShim },
             { find: 'node:worker_threads', replacement: nodeBrowserShim },
             { find: 'node:dns/promises', replacement: nodeDnsBrowserShim },
             { find: 'node:net', replacement: nodeNetBrowserShim },

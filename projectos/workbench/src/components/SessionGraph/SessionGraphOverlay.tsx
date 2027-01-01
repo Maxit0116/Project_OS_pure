@@ -183,7 +183,6 @@ import {
   type NestedRowLayout,
 } from './sessionGraphNestedLayout'
 import { nestedGapKey } from './sessionGraphNested'
-import SessionGraphSampleToolbar from './sample/SessionGraphSampleToolbar'
 import { SAMPLE_GRAPH, sessionGraphSampleLayoutKey } from './sample/sessionGraphSampleData'
 import SessionGraphSampleGuide from './sample/SessionGraphSampleGuide'
 import { useSessionGraphSampleStore } from './sample/sessionGraphSampleStore'
@@ -1644,20 +1643,17 @@ export default function SessionGraphOverlay() {
                 : ts('chat.sessionGraph.title')}
             </h2>
           </GraphOverlayHeaderTitle>
-          {nestedAvailable || (import.meta.env.DEV && sampleEnabled) ? (
+          {nestedAvailable ? (
             <div className={headerStyles.trailing}>
-              {nestedAvailable ? (
-                <button
-                  type="button"
-                  className={styles.nestedViewToggle}
-                  onClick={() => setClassicGraph((value) => !value)}
-                  title={ts(classicGraph ? 'chat.sessionGraph.nested.switchNested' : 'chat.sessionGraph.nested.switchClassic')}
-                  aria-label={ts(classicGraph ? 'chat.sessionGraph.nested.switchNested' : 'chat.sessionGraph.nested.switchClassic')}
-                >
-                  {ts(classicGraph ? 'chat.sessionGraph.nested.nested' : 'chat.sessionGraph.nested.classic')}
-                </button>
-              ) : null}
-              {import.meta.env.DEV && sampleEnabled ? <SessionGraphSampleToolbar /> : null}
+              <button
+                type="button"
+                className={styles.nestedViewToggle}
+                onClick={() => setClassicGraph((value) => !value)}
+                title={ts(classicGraph ? 'chat.sessionGraph.nested.switchNested' : 'chat.sessionGraph.nested.switchClassic')}
+                aria-label={ts(classicGraph ? 'chat.sessionGraph.nested.switchNested' : 'chat.sessionGraph.nested.switchClassic')}
+              >
+                {ts(classicGraph ? 'chat.sessionGraph.nested.nested' : 'chat.sessionGraph.nested.classic')}
+              </button>
             </div>
           ) : null}
         </header>
@@ -1678,12 +1674,12 @@ export default function SessionGraphOverlay() {
             createdBranch={nestedCreatedBranch}
             navigationRef={nestedNavigationRef}
             initialFocusId={
-              import.meta.env.DEV && sampleEnabled && activeGraphId === SAMPLE_GRAPH.checkout
+              sampleEnabled && activeGraphId === SAMPLE_GRAPH.checkout
                 ? sampleInitialFocusId
                 : null
             }
             renderSampleGuide={
-              import.meta.env.DEV && sampleEnabled
+              sampleEnabled
                 ? (focus, navigate) => (
                     <SessionGraphSampleGuide
                       focus={focus}
