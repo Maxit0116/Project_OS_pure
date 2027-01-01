@@ -46,6 +46,7 @@ export {
   HARD_ENGINEERING_EVAL_TASKS,
   TIER3_ENGINEERING_EVAL_TASKS,
   X5B_HARD_REGRESSION_EVAL_TASKS,
+  HARD_RUNTIME_REGRESSION_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
@@ -72,6 +73,14 @@ export {
   X5B_HARD_REGRESSION_TASK_IDS,
   X5B_HARD_REGRESSION_SUITE_ID,
 } from "./suites/x5b-hard-regressions/index.js";
+
+export {
+  HARD_RUNTIME_NEW_EVAL_TASK_DEFINITIONS,
+  HARD_RUNTIME_NEW_TASK_IDS,
+  HARD_RUNTIME_REGRESSION_EVAL_TASK_DEFINITIONS,
+  HARD_RUNTIME_REGRESSION_SUITE_ID,
+  HARD_RUNTIME_REGRESSION_TASK_IDS,
+} from "./suites/hard-runtime-regressions/index.js";
 
 export {
   formatOfflineVerifyJson,
@@ -110,6 +119,7 @@ export {
   MULTI_LANG_COMMIT_REPLAY_FIXTURES,
   MULTI_LANG_COMMIT_REPLAY_SUITE_ID,
   adaptEvalRunnerToCommitReplay,
+  commitReplayGradesToEvalTraces,
   commitReplaySuiteToEvalReport,
   createGoldPatchRunner,
   createNoopRunner,
@@ -117,6 +127,7 @@ export {
   normalizeCommitReplayTelemetry,
   runCommitReplaySuite,
   runMultiLangCommitReplayEval,
+  summarizeCommitReplayToolCalls,
 } from "./multi-lang-commit-replay/index.js";
 
 export {
@@ -326,6 +337,7 @@ export type {
 } from "./failure-miner.js";
 
 export {
+  cleanContextCriticTriggersOf,
   v30CeilingTotalsOf,
   x2AdoptionTotalsOf,
   x6LiveTotalsOf,

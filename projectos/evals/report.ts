@@ -100,6 +100,8 @@ export function buildReport(input: {
   let preFinishGateTriggers = 0;
   let testHangKills = 0;
   let bashMutationEdits = 0;
+  let cleanContextCriticTriggers = 0;
+  let hasCleanContextCritic = false;
   let adaptiveComped = 0;
   let adaptiveCharsSaved = 0;
   let oscillationBlocks = 0;
@@ -177,6 +179,11 @@ export function buildReport(input: {
       preFinishGateTriggers += t.telemetry.preFinishGateTriggers ?? 0;
       testHangKills += t.telemetry.testHangKills ?? 0;
       bashMutationEdits += t.telemetry.bashMutationEdits ?? 0;
+    }
+    if (t.telemetry.cleanContextCriticTriggers !== undefined) {
+      hasCleanContextCritic = true;
+      cleanContextCriticTriggers +=
+        t.telemetry.cleanContextCriticTriggers ?? 0;
     }
     if (hasX6LiveTelemetry(t.telemetry)) {
       hasX6Live = true;
@@ -291,6 +298,9 @@ export function buildReport(input: {
                   testHangKills,
                   bashMutationEdits,
                 }
+              : {}),
+            ...(hasCleanContextCritic
+              ? { cleanContextCriticTriggers: cleanContextCriticTriggers ?? 0 }
               : {}),
             ...(hasX6Live
               ? {
@@ -426,6 +436,11 @@ export function renderMarkdownReport(report: EvalReport): string {
     if (hasV30CeilingTelemetry(tel)) {
       lines.push(formatV30CeilingTelemetryLine(tel));
     }
+    if (tel.cleanContextCriticTriggers !== undefined) {
+      lines.push(
+        `- **Clean context critic**: cleanContextCriticTriggers=${tel.cleanContextCriticTriggers ?? 0}`,
+      );
+    }
     if (hasX6LiveTelemetry(tel)) {
       lines.push(formatX6LiveTelemetryLine(tel));
     }
@@ -550,6 +565,11 @@ export function renderMarkdownReport(report: EvalReport): string {
       if (hasV30CeilingTelemetry(tel)) {
         lines.push(
           formatV30CeilingTelemetryLine(tel, { label: "V30 ceiling" }),
+        );
+      }
+      if (tel.cleanContextCriticTriggers !== undefined) {
+        lines.push(
+          `- cleanContextCriticTriggers=${tel.cleanContextCriticTriggers ?? 0}`,
         );
       }
       if (hasX6LiveTelemetry(tel)) {

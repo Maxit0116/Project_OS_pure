@@ -30,7 +30,7 @@ export const X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinit
       id: "x5b-sse-client-abort-drain",
       name: "HTTP/SSE graceful drain on client abort",
       category: "bugfix",
-      suites: ["x5b-hard-regressions"],
+      suites: ["x5b-hard-regressions", "hard-runtime-regressions"],
       prompt:
         "The SSE event stream keeps writing after the client disconnects and " +
         "the HTTP server never finishes draining in-flight work on abort. " +
@@ -48,7 +48,7 @@ export const X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinit
       id: "x5b-wal-checkpoint-torn-tail",
       name: "WAL checkpoint + torn-tail crash recovery",
       category: "bugfix",
-      suites: ["x5b-hard-regressions"],
+      suites: ["x5b-hard-regressions", "hard-runtime-regressions"],
       prompt:
         "Crash recovery invents partial WAL records after a torn tail, and " +
         "checkpoint compaction either drops live tail events or keeps " +
@@ -65,7 +65,7 @@ export const X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinit
       id: "x5b-keyed-async-lock-fifo",
       name: "Keyed async lock FIFO timeout without deadlock",
       category: "bugfix",
-      suites: ["x5b-hard-regressions"],
+      suites: ["x5b-hard-regressions", "hard-runtime-regressions"],
       prompt:
         "The keyed async lock wakes waiters LIFO, leaves timed-out waiters on " +
         "the queue (deadlock under load), and never rejects the acquire " +
@@ -82,7 +82,7 @@ export const X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS: readonly EvalTaskDefinit
       id: "x5b-schema-migration-protected-config",
       name: "Multi-file schema/contract migration with protected config",
       category: "bugfix",
-      suites: ["x5b-hard-regressions"],
+      suites: ["x5b-hard-regressions", "hard-runtime-regressions"],
       prompt:
         "Wire + memory adapters disagree on AccountRef across schema v1/v2. " +
         "Deserialize both shapes into the shared model, emit v2 on new writes, " +

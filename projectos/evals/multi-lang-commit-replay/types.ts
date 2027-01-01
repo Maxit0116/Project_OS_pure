@@ -9,6 +9,7 @@
 import type {
   EvalBestOfNTelemetry,
   EvalRunTelemetry,
+  EvalToolCallTrace,
 } from "../types.js";
 
 export type CommitReplayLanguage = "typescript" | "python" | "go" | "rust";
@@ -112,6 +113,11 @@ export interface CommitReplayAgentTrace {
    * (populated by deepseek / tool-loop runners via telemetryFromToolLoopResult).
    */
   telemetry?: EvalRunTelemetry;
+  /**
+   * X7-B: tool-call summary forwarded from EvalRunTrace so multi-lang
+   * trajectories persist `toolCalls` (name / ok / path|command) like TS suites.
+   */
+  toolCalls?: readonly EvalToolCallTrace[];
   /** Optional Best-of-N accounting when the live runner used BoN. */
   bestOfN?: EvalBestOfNTelemetry;
 }

@@ -76,6 +76,7 @@ const TASK_SUITES = new Set([
   "hard-engineering",
   "tier3-engineering",
   "x5b-hard-regressions",
+  "hard-runtime-regressions",
   "multi-lang-commit-replay",
 ]);
 
@@ -125,7 +126,7 @@ function validateTaskSchema(task: EvalTaskDefinition): string | null {
 
 function checkSuitesLoad(): OfflineVerifyCheck {
   const problems: string[] = [];
-  const seen = new Set<string>();
+  const catalogSeen = new Set<string>();
 
   for (const suite of EVAL_SUITE_IDS) {
     if (suite === "stress") {
@@ -154,17 +155,26 @@ function checkSuitesLoad(): OfflineVerifyCheck {
     if (tasks.length === 0) {
       problems.push(`suite ${suite} has zero tasks`);
     }
+    // Dual-tagged tasks (e.g. x5b ∩ hard-runtime) may appear in multiple
+    // suites; only reject duplicate ids within a single suite filter result.
+    const suiteSeen = new Set<string>();
     for (const task of tasks) {
       const err = validateTaskSchema(task);
       if (err) problems.push(err);
-      if (seen.has(task.id)) problems.push(`duplicate task id ${task.id}`);
-      seen.add(task.id);
+      if (suiteSeen.has(task.id)) {
+        problems.push(`duplicate task id ${task.id} in suite ${suite}`);
+      }
+      suiteSeen.add(task.id);
     }
   }
 
   for (const task of EVAL_TASKS) {
     const err = validateTaskSchema(task);
     if (err) problems.push(err);
+    if (catalogSeen.has(task.id)) {
+      problems.push(`duplicate task id ${task.id} in EVAL_TASKS catalog`);
+    }
+    catalogSeen.add(task.id);
   }
 
   return {

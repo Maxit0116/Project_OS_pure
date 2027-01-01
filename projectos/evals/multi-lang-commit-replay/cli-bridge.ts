@@ -17,7 +17,9 @@ import type {
   EvalGradeResult,
   EvalReport,
   EvalRunTelemetry,
+  EvalRunTrace,
   EvalTaskDefinition,
+  EvalToolCallTrace,
   FailureTaxonomy,
 } from "../types.js";
 import { MULTI_LANG_COMMIT_REPLAY_FIXTURES } from "./fixtures/index.js";
@@ -123,6 +125,7 @@ export function adaptEvalRunnerToCommitReplay(
           ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
         });
         const telemetry = normalizeCommitReplayTelemetry(trace.telemetry);
+        const toolCalls = summarizeCommitReplayToolCalls(trace.toolCalls);
         return {
           fixtureId: ctx.fixture.id,
           durationMs: Math.max(
@@ -138,6 +141,7 @@ export function adaptEvalRunnerToCommitReplay(
             ? { stopReason: trace.stopReason }
             : {}),
           ...(telemetry ? { telemetry } : {}),
+          ...(toolCalls.length > 0 ? { toolCalls } : {}),
           ...(trace.bestOfN ? { bestOfN: trace.bestOfN } : {}),
         };
       } catch (error) {
@@ -167,6 +171,85 @@ function failureTaxonomyFor(
   }
   if (grade.trace.error) return "incomplete_plan";
   return "unknown";
+}
+
+/**
+ * X7-B: compact tool-call traces for multi-lang trajectories — keep name/ok
+ * plus a safely truncated path/command target (no huge payloads).
+ */
+export function summarizeCommitReplayToolCalls(
+  toolCalls: readonly EvalToolCallTrace[] | undefined,
+): EvalToolCallTrace[] {
+  if (!toolCalls?.length) return [];
+  return toolCalls.map((call) => {
+    const path =
+      typeof call.path === "string" && call.path.trim()
+        ? call.path.trim().slice(0, 160)
+        : typeof call.args?.path === "string"
+          ? String(call.args.path).slice(0, 160)
+          : typeof call.args?.file_path === "string"
+            ? String(call.args.file_path).slice(0, 160)
+            : typeof call.args?.filePath === "string"
+              ? String(call.args.filePath).slice(0, 160)
+              : undefined;
+    const command =
+      typeof call.args?.command === "string"
+        ? String(call.args.command).slice(0, 160)
+        : typeof call.args?.cmd === "string"
+          ? String(call.args.cmd).slice(0, 160)
+          : undefined;
+    const args: Record<string, unknown> = {};
+    if (path) args.path = path;
+    if (command) args.command = command;
+    return {
+      name: call.name,
+      ok: call.ok,
+      ...(path ? { path } : {}),
+      ...(Object.keys(args).length > 0 ? { args } : {}),
+      ...(call.durationMs !== undefined
+        ? { durationMs: call.durationMs }
+        : {}),
+      ...(typeof call.outputPreview === "string"
+        ? { outputPreview: call.outputPreview.slice(0, 800) }
+        : {}),
+      ...(typeof call.error === "string"
+        ? { error: call.error.slice(0, 400) }
+        : {}),
+    };
+  });
+}
+
+/** Build EvalRunTrace rows so `--save-trajectories` keeps multi-lang toolCalls. */
+export function commitReplayGradesToEvalTraces(
+  grades: readonly CommitReplayGradeResult[],
+): EvalRunTrace[] {
+  return grades.map((grade) => {
+    const toolCalls = summarizeCommitReplayToolCalls(grade.trace.toolCalls);
+    const telemetry = grade.trace.telemetry
+      ? normalizeCommitReplayTelemetry(grade.trace.telemetry)
+      : undefined;
+    const trace: EvalRunTrace = {
+      taskId: grade.fixtureId,
+      turns: Math.max(1, grade.trace.turns ?? 1),
+      durationMs: Math.max(
+        0,
+        grade.trace.durationMs + (grade.verify.durationMs || 0),
+      ),
+      toolCalls,
+      filesWritten: [...grade.trace.filesWritten],
+    };
+    if (grade.trace.stopReason !== undefined) {
+      trace.stopReason = grade.trace.stopReason;
+    }
+    if (grade.trace.error !== undefined) trace.error = grade.trace.error;
+    if (grade.trace.timedOut !== undefined) {
+      trace.timedOut = grade.trace.timedOut;
+    }
+    if (grade.trace.notes !== undefined) trace.notes = grade.trace.notes;
+    if (telemetry) trace.telemetry = telemetry;
+    if (grade.trace.bestOfN) trace.bestOfN = grade.trace.bestOfN;
+    return trace;
+  });
 }
 
 export function commitReplayGradeToEvalGrade(

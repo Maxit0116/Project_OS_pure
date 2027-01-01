@@ -1,0 +1,5 @@
+{
+  "name": "hard-runtime-circular-esm-exports",
+  "private": true,
+  "type": "module"
+}

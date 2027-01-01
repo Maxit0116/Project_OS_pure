@@ -54,6 +54,19 @@ export type EvalCodingTrajectoryRecord = CodingTrajectoryRecord & {
   runtimeVerifyTriggers?: number;
   symbolGraphPivots?: number;
   protectedFileReverts?: number;
+  /**
+   * V30 / scorecard-parity counters (TrajectoryStore strips unknown keys;
+   * rehydrated so failure-miner matches A/B scorecards).
+   */
+  testHangKills?: number;
+  bashMutationEdits?: number;
+  bestCheckpointRestores?: number;
+  zeroEditGuardTriggers?: number;
+  preFinishGateTriggers?: number;
+  /**
+   * X7-B: clean-context critic triggers (0 / omitted before X7-A merges).
+   */
+  cleanContextCriticTriggers?: number;
 };
 
 const FAILURE_CLASSES = new Set<string>([
@@ -79,13 +92,65 @@ function asFailureClass(
     : "unknown";
 }
 
-function summarizeArgs(args: Record<string, unknown> | undefined): string {
-  if (!args) return "";
-  try {
-    return JSON.stringify(args);
-  } catch {
-    return "[unserializable-args]";
+const TOOL_ARGS_SUMMARY_MAX_CHARS = 240;
+
+function truncateSafe(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+/**
+ * Compact tool-args summary for trajectories: prefer path / command targets,
+ * truncate safely so multi-lang + TS suites stay readable and secret-light.
+ */
+export function summarizeToolCallArgs(
+  call: Pick<EvalToolCallTrace, "args" | "path" | "name">,
+): string {
+  const pathHint =
+    typeof call.path === "string" && call.path.trim()
+      ? truncateSafe(call.path.trim(), 160)
+      : undefined;
+  const args = call.args;
+  if (!args || typeof args !== "object") {
+    return pathHint ? JSON.stringify({ path: pathHint }) : "";
   }
+  const command =
+    typeof args.command === "string"
+      ? truncateSafe(args.command, 160)
+      : typeof args.cmd === "string"
+        ? truncateSafe(args.cmd, 160)
+        : undefined;
+  const filePath =
+    pathHint ??
+    (typeof args.path === "string"
+      ? truncateSafe(args.path, 160)
+      : typeof args.file_path === "string"
+        ? truncateSafe(args.file_path, 160)
+        : typeof args.filePath === "string"
+          ? truncateSafe(args.filePath, 160)
+          : undefined);
+  const compact: Record<string, unknown> = {};
+  if (filePath) compact.path = filePath;
+  if (command) compact.command = command;
+  if (Object.keys(compact).length === 0) {
+    try {
+      return truncateSafe(JSON.stringify(args), TOOL_ARGS_SUMMARY_MAX_CHARS);
+    } catch {
+      return "[unserializable-args]";
+    }
+  }
+  try {
+    return truncateSafe(JSON.stringify(compact), TOOL_ARGS_SUMMARY_MAX_CHARS);
+  } catch {
+    return pathHint ? JSON.stringify({ path: pathHint }) : "";
+  }
+}
+
+function summarizeArgs(args: Record<string, unknown> | undefined): string {
+  return summarizeToolCallArgs({
+    name: "tool",
+    ...(args ? { args } : {}),
+  });
 }
 
 /**
@@ -116,7 +181,7 @@ function mapToolCalls(
   return trace.toolCalls.map((call, index) => ({
     turn: index + 1,
     name: call.name,
-    argsSummary: summarizeArgs(call.args),
+    argsSummary: summarizeToolCallArgs(call),
     ok: call.ok,
     durationMs: Math.max(0, Number(call.durationMs) || 0),
     outputPreview: buildToolOutputPreview(call),
@@ -247,6 +312,17 @@ function verifierSummaryOf(task: EvalTaskReport): string | undefined {
         ` runtimeVerifyTriggers=${task.telemetry?.runtimeVerifyTriggers ?? 0}` +
         ` symbolGraphPivots=${task.telemetry?.symbolGraphPivots ?? 0}` +
         ` protectedFileReverts=${task.telemetry?.protectedFileReverts ?? 0}`,
+    );
+  }
+  if (
+    task.telemetry?.bashMutationEdits !== undefined ||
+    task.telemetry?.testHangKills !== undefined ||
+    task.telemetry?.cleanContextCriticTriggers !== undefined
+  ) {
+    parts.push(
+      `v30 bashMutationEdits=${task.telemetry?.bashMutationEdits ?? 0}` +
+        ` testHangKills=${task.telemetry?.testHangKills ?? 0}` +
+        ` cleanContextCriticTriggers=${task.telemetry?.cleanContextCriticTriggers ?? 0}`,
     );
   }
   if (parts.length === 0) return undefined;
@@ -388,6 +464,27 @@ export function evalTaskToCodingTrajectory(input: {
     ...(task.telemetry?.protectedFileReverts !== undefined
       ? { protectedFileReverts: task.telemetry.protectedFileReverts }
       : {}),
+    ...(task.telemetry?.testHangKills !== undefined
+      ? { testHangKills: task.telemetry.testHangKills }
+      : {}),
+    ...(task.telemetry?.bashMutationEdits !== undefined
+      ? { bashMutationEdits: task.telemetry.bashMutationEdits }
+      : {}),
+    ...(task.telemetry?.bestCheckpointRestores !== undefined
+      ? { bestCheckpointRestores: task.telemetry.bestCheckpointRestores }
+      : {}),
+    ...(task.telemetry?.zeroEditGuardTriggers !== undefined
+      ? { zeroEditGuardTriggers: task.telemetry.zeroEditGuardTriggers }
+      : {}),
+    ...(task.telemetry?.preFinishGateTriggers !== undefined
+      ? { preFinishGateTriggers: task.telemetry.preFinishGateTriggers }
+      : {}),
+    ...(task.telemetry?.cleanContextCriticTriggers !== undefined
+      ? {
+          cleanContextCriticTriggers:
+            task.telemetry.cleanContextCriticTriggers ?? 0,
+        }
+      : {}),
     ...(failureClass && !task.passed ? { failureClass } : {}),
     ...(errorSummary ? { errorSummary } : {}),
   };
@@ -431,6 +528,27 @@ function rehydrateAdoptionFields(
       : {}),
     ...(original.protectedFileReverts !== undefined
       ? { protectedFileReverts: original.protectedFileReverts }
+      : {}),
+    ...(original.testHangKills !== undefined
+      ? { testHangKills: original.testHangKills }
+      : {}),
+    ...(original.bashMutationEdits !== undefined
+      ? { bashMutationEdits: original.bashMutationEdits }
+      : {}),
+    ...(original.bestCheckpointRestores !== undefined
+      ? { bestCheckpointRestores: original.bestCheckpointRestores }
+      : {}),
+    ...(original.zeroEditGuardTriggers !== undefined
+      ? { zeroEditGuardTriggers: original.zeroEditGuardTriggers }
+      : {}),
+    ...(original.preFinishGateTriggers !== undefined
+      ? { preFinishGateTriggers: original.preFinishGateTriggers }
+      : {}),
+    ...(original.cleanContextCriticTriggers !== undefined
+      ? {
+          cleanContextCriticTriggers:
+            original.cleanContextCriticTriggers ?? 0,
+        }
       : {}),
   };
 }

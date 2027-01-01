@@ -70,6 +70,11 @@ export type FailureMinerV30Signals = {
   testHangKills: number;
   /** Sum of bash-mutation edit counts across mined records. */
   bashMutationEdits: number;
+  /**
+   * X7-B: sum of clean-context critic triggers (structured telemetry field;
+   * 0 when absent / pre-X7-A).
+   */
+  cleanContextCriticTriggers: number;
   /** Records that ended with zero modified source files. */
   zeroEditRuns: number;
   /** Task ids for zero-edit runs (sorted, unique). */
@@ -310,25 +315,40 @@ function countMarkerInText(text: string, marker: string): number {
 
 function readOptionalCount(
   record: CodingTrajectoryRecord,
-  key: keyof V30CeilingTelemetry,
+  key: keyof V30CeilingTelemetry | "cleanContextCriticTriggers",
 ): number | undefined {
-  const value = (record as unknown as Record<string, unknown>)[key];
+  const row = record as unknown as Record<string, unknown>;
+  // Prefer the same source field A/B scorecards aggregate:
+  // task.telemetry.<key> → persisted as top-level OR nested `telemetry`.
+  const nested =
+    row.telemetry !== null &&
+    typeof row.telemetry === "object" &&
+    !Array.isArray(row.telemetry)
+      ? (row.telemetry as Record<string, unknown>)
+      : null;
+  const value = nested?.[key] ?? row[key];
   if (typeof value !== "number" || !Number.isFinite(value)) return undefined;
   return Math.max(0, Math.floor(value));
 }
 
 /**
  * Extract V30 hang / bash-mutation counters from a trajectory record.
- * Prefers structured fields when present; otherwise scans tool output previews
- * (+ verifierSummary / errorSummary) for Track A/B markers.
+ * Prefers the structured `bashMutationEdits` / `testHangKills` fields that
+ * A/B scorecards sum from `task.telemetry` (top-level or nested `telemetry`
+ * bag). Marker scans are a fallback only when structured counters are absent.
  */
 export function extractV30SignalsFromTrajectory(
   record: CodingTrajectoryRecord,
 ): Pick<V30CeilingTelemetry, "testHangKills" | "bashMutationEdits"> & {
   zeroEdit: boolean;
+  cleanContextCriticTriggers: number;
 } {
   const structuredHang = readOptionalCount(record, "testHangKills");
   const structuredBash = readOptionalCount(record, "bashMutationEdits");
+  const structuredCritic = readOptionalCount(
+    record,
+    "cleanContextCriticTriggers",
+  );
 
   let markerHang = 0;
   let markerBash = 0;
@@ -361,7 +381,9 @@ export function extractV30SignalsFromTrajectory(
 
   return {
     testHangKills: structuredHang ?? markerHang,
+    // Scorecard parity: structured telemetry.bashMutationEdits wins.
     bashMutationEdits: structuredBash ?? markerBash,
+    cleanContextCriticTriggers: structuredCritic ?? 0,
     zeroEdit,
   };
 }
@@ -389,6 +411,9 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
   lines.push(`| V30 testHangKills (sum) | ${report.v30.testHangKills} |`);
   lines.push(
     `| V30 bashMutationEdits (sum) | ${report.v30.bashMutationEdits} |`,
+  );
+  lines.push(
+    `| cleanContextCriticTriggers (sum) | ${report.v30.cleanContextCriticTriggers ?? 0} |`,
   );
   lines.push(`| V30 zeroEditRuns | ${report.v30.zeroEditRuns} |`);
   lines.push(
@@ -438,6 +463,9 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
   );
   lines.push(
     `- bashMutationEdits=${report.v30.bashMutationEdits} (failed-with-bash-mutation=${report.v30.failedWithBashMutationEdits})`,
+  );
+  lines.push(
+    `- cleanContextCriticTriggers=${report.v30.cleanContextCriticTriggers ?? 0}`,
   );
   lines.push(
     `- zeroEditRuns=${report.v30.zeroEditRuns}` +
@@ -595,6 +623,7 @@ export function mineFailurePatterns(
   let rollbackHits = 0;
   let testHangKills = 0;
   let bashMutationEdits = 0;
+  let cleanContextCriticTriggers = 0;
   let zeroEditRuns = 0;
   let failedWithTestHangKills = 0;
   let failedWithBashMutationEdits = 0;
@@ -609,6 +638,7 @@ export function mineFailurePatterns(
     const v30 = extractV30SignalsFromTrajectory(record);
     testHangKills += v30.testHangKills;
     bashMutationEdits += v30.bashMutationEdits;
+    cleanContextCriticTriggers += v30.cleanContextCriticTriggers ?? 0;
     if (v30.zeroEdit) {
       zeroEditRuns += 1;
       zeroEditTaskIds.add(record.taskId);
@@ -720,6 +750,7 @@ export function mineFailurePatterns(
     v30: {
       testHangKills,
       bashMutationEdits,
+      cleanContextCriticTriggers: cleanContextCriticTriggers ?? 0,
       zeroEditRuns,
       zeroEditTaskIds: [...zeroEditTaskIds].sort((a, b) => a.localeCompare(b)),
       failedWithTestHangKills,

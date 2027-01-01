@@ -138,6 +138,11 @@ export interface AbCompareReport {
      * X6-B live-loop counters (always present; 0 when reports omit them).
      */
     x6Live: AbX6LivePair;
+    /**
+     * X7-B: clean-context critic triggers (always present; 0 when omitted /
+     * pre-X7-A).
+     */
+    cleanContextCriticTriggers: AbHeadlineMetricPair;
   };
   mcnemar: AbMcNemarSummary;
   tasks: readonly AbTaskRow[];
@@ -218,6 +223,11 @@ export function x6LiveTotalsOf(report: EvalReport): X6LiveTelemetry {
     symbolGraphPivots: t.symbolGraphPivots ?? 0,
     protectedFileReverts: t.protectedFileReverts ?? 0,
   };
+}
+
+/** Extract clean-context critic triggers (0 when absent / pre-X7-A). */
+export function cleanContextCriticTriggersOf(report: EvalReport): number {
+  return report.telemetryTotals?.cleanContextCriticTriggers ?? 0;
 }
 
 function failureCategoryOf(task: EvalTaskReport): FailureTaxonomy | null {
@@ -358,6 +368,10 @@ export function compareAbReports(
         baseline: x6LiveTotalsOf(baseline),
         candidate: x6LiveTotalsOf(candidate),
       },
+      cleanContextCriticTriggers: pair(
+        cleanContextCriticTriggersOf(baseline),
+        cleanContextCriticTriggersOf(candidate),
+      ),
     },
     mcnemar: computeMcNemarSummary(rows),
     tasks: rows,
@@ -463,6 +477,14 @@ export function renderAbCompareMarkdown(report: AbCompareReport): string {
     formatX6LiveTelemetryLine(h.x6Live.candidate, {
       label: "Candidate X6 Live Telemetry",
     }),
+  );
+  lines.push("");
+  lines.push(`## Clean context critic (X7-B)`);
+  lines.push("");
+  lines.push(`| Metric | Baseline | Candidate | Δ |`);
+  lines.push(`|---|---:|---:|---:|`);
+  lines.push(
+    `| cleanContextCriticTriggers | ${fmtNum(h.cleanContextCriticTriggers.baseline, 0)} | ${fmtNum(h.cleanContextCriticTriggers.candidate, 0)} | ${fmtNum(h.cleanContextCriticTriggers.delta, 0)} |`,
   );
   lines.push("");
   lines.push(`## X2 adoption telemetry`);
