@@ -22,10 +22,13 @@ import type {
   FileFingerprint,
   FileSymbolRecord,
   ImportRecord,
+  RankedImpactOptions,
+  RankedImpactedFile,
   SupportedLanguage,
   SymbolGraphIndexStats,
   SymbolKind,
   SymbolReference,
+  SymbolRelationEdge,
   TreeSitterAdapter,
 } from "./types.js";
 
@@ -68,10 +71,15 @@ export interface SymbolGraphOptions {
 export class SymbolGraph {
   readonly root: string;
   private readonly files = new Map<string, FileSymbolRecord>();
+  /** In-memory source cache so edge rebuilds avoid disk I/O on hot paths. */
+  private readonly sources = new Map<string, string>();
   private readonly dependencies = new Map<string, Set<string>>();
   private readonly importers = new Map<string, Set<string>>();
   private readonly definitions = new Map<string, CodeSymbol[]>();
   private readonly references = new Map<string, SymbolReference[]>();
+  private readonly relations: SymbolRelationEdge[] = [];
+  private readonly reexports = new Map<string, Set<string>>();
+  private readonly reexportedBy = new Map<string, Set<string>>();
   private treeSitterAdapter: TreeSitterAdapter | undefined;
   private readonly skipPrefixes: string[];
 
@@ -105,12 +113,257 @@ export class SymbolGraph {
     return [...(this.importers.get(key) ?? [])].sort();
   }
 
+  /** Modules this file star-/named-re-exports. */
+  getReexports(path: string): string[] {
+    const key = normalizeRel(path);
+    return [...(this.reexports.get(key) ?? [])].sort();
+  }
+
+  /** Modules that re-export this file (barrels). */
+  getReexportedBy(path: string): string[] {
+    const key = normalizeRel(path);
+    return [...(this.reexportedBy.get(key) ?? [])].sort();
+  }
+
+  getRelationEdges(filterPath?: string): SymbolRelationEdge[] {
+    const key = filterPath ? normalizeRel(filterPath) : undefined;
+    const edges = key
+      ? this.relations.filter(
+          (edge) => edge.fromPath === key || edge.toPath === key,
+        )
+      : [...this.relations];
+    return edges.sort((a, b) => {
+      const left = `${a.fromPath}:${a.fromName}:${a.kind}:${a.toName}:${a.toPath ?? ""}`;
+      const right = `${b.fromPath}:${b.fromName}:${b.kind}:${b.toName}:${b.toPath ?? ""}`;
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
+  }
+
   findSymbolDefinitions(name: string): CodeSymbol[] {
     return [...(this.definitions.get(name) ?? [])];
   }
 
   findSymbolReferences(name: string): SymbolReference[] {
     return [...(this.references.get(name) ?? [])];
+  }
+
+  /**
+   * Incremental re-index of specifically changed paths using the
+   * `(mtimeMs, sha256)` fingerprint cache. Designed for 1–3 file edits in
+   * large repos — structural edges rebuild from memory and reference scanning
+   * is limited to the changed files + their 1-hop neighbors.
+   */
+  updateFiles(changedPaths: string[]): SymbolGraphIndexStats {
+    const stats: SymbolGraphIndexStats = {
+      scanned: 0,
+      indexed: 0,
+      skippedUnchanged: 0,
+      pruned: 0,
+      errors: 0,
+    };
+    const targets = changedPaths.map(normalizeRel);
+    const touched = new Set<string>();
+
+    for (const rel of targets) {
+      stats.scanned += 1;
+      try {
+        const abs = join(this.root, rel);
+        if (!existsSync(abs) || !statSync(abs).isFile()) {
+          if (this.files.has(rel)) {
+            this.removeFile(rel);
+            stats.pruned += 1;
+            touched.add(rel);
+          }
+          continue;
+        }
+        const fingerprint = fingerprintFile(abs);
+        const existing = this.files.get(rel);
+        if (
+          existing &&
+          existing.fingerprint.mtimeMs === fingerprint.mtimeMs &&
+          existing.fingerprint.sha256 === fingerprint.sha256
+        ) {
+          stats.skippedUnchanged += 1;
+          continue;
+        }
+        const source = readFileSync(abs, "utf8");
+        const record = this.extractFile(rel, source, fingerprint);
+        this.upsertFile(record, source);
+        stats.indexed += 1;
+        touched.add(rel);
+      } catch {
+        stats.errors += 1;
+      }
+    }
+
+    if (touched.size === 0 && stats.pruned === 0) {
+      return stats;
+    }
+
+    // Neighbors whose reference rows may mention symbols from touched files.
+    const referenceFocus = new Set<string>(touched);
+    for (const rel of touched) {
+      for (const dep of this.dependencies.get(rel) ?? []) referenceFocus.add(dep);
+      for (const importer of this.importers.get(rel) ?? []) {
+        referenceFocus.add(importer);
+      }
+      for (const reex of this.reexports.get(rel) ?? []) referenceFocus.add(reex);
+      for (const barrel of this.reexportedBy.get(rel) ?? []) {
+        referenceFocus.add(barrel);
+      }
+    }
+    // Structural maps must refresh before we expand neighbors from the new graph.
+    this.rebuildStructuralEdges();
+    for (const rel of touched) {
+      for (const dep of this.dependencies.get(rel) ?? []) referenceFocus.add(dep);
+      for (const importer of this.importers.get(rel) ?? []) {
+        referenceFocus.add(importer);
+      }
+      for (const reex of this.reexports.get(rel) ?? []) referenceFocus.add(reex);
+      for (const barrel of this.reexportedBy.get(rel) ?? []) {
+        referenceFocus.add(barrel);
+      }
+    }
+    this.rebuildReferences(referenceFocus);
+    return stats;
+  }
+
+  /**
+   * Rank callers/callees/type-related/re-export neighbors of `targetFile` by
+   * call-graph distance, stopping at `maxFiles` / `maxTokens`.
+   */
+  getRankedImpactedFiles(
+    targetFile: string,
+    options: RankedImpactOptions = {},
+  ): RankedImpactedFile[] {
+    const target = normalizeRel(targetFile);
+    const maxFiles = Math.max(1, options.maxFiles ?? 12);
+    const maxTokens = Math.max(1, options.maxTokens ?? 800);
+
+    if (!this.files.has(target) && !this.sources.has(target)) {
+      // Best-effort: try indexing just this path if it exists on disk.
+      this.updateFiles([target]);
+    }
+    if (!this.files.has(target)) return [];
+
+    type QueueItem = {
+      path: string;
+      distance: number;
+      role: RankedImpactedFile["role"];
+      reason: string;
+    };
+
+    const best = new Map<
+      string,
+      { distance: number; role: RankedImpactedFile["role"]; reasons: string[] }
+    >();
+    const queue: QueueItem[] = [
+      { path: target, distance: 0, role: "self", reason: "target" },
+    ];
+
+    while (queue.length > 0) {
+      const item = queue.shift()!;
+      const existing = best.get(item.path);
+      if (existing && existing.distance < item.distance) continue;
+      if (existing && existing.distance === item.distance) {
+        if (!existing.reasons.includes(item.reason)) {
+          existing.reasons.push(item.reason);
+        }
+        // Prefer more specific roles when distance ties.
+        if (rolePriority(item.role) < rolePriority(existing.role)) {
+          existing.role = item.role;
+        }
+        continue;
+      }
+      best.set(item.path, {
+        distance: item.distance,
+        role: item.role,
+        reasons: [item.reason],
+      });
+
+      if (item.distance >= 4) continue;
+
+      for (const dep of this.dependencies.get(item.path) ?? []) {
+        queue.push({
+          path: dep,
+          distance: item.distance + 1,
+          role: "callee",
+          reason: `imports:${item.path}`,
+        });
+      }
+      for (const importer of this.importers.get(item.path) ?? []) {
+        queue.push({
+          path: importer,
+          distance: item.distance + 1,
+          role: "caller",
+          reason: `imported-by:${item.path}`,
+        });
+      }
+      for (const reex of this.reexports.get(item.path) ?? []) {
+        queue.push({
+          path: reex,
+          distance: item.distance + 1,
+          role: "reexport",
+          reason: `reexports:${item.path}`,
+        });
+      }
+      for (const barrel of this.reexportedBy.get(item.path) ?? []) {
+        queue.push({
+          path: barrel,
+          distance: item.distance + 1,
+          role: "reexport",
+          reason: `reexported-by:${item.path}`,
+        });
+      }
+      for (const edge of this.relations) {
+        if (edge.fromPath === item.path && edge.toPath) {
+          queue.push({
+            path: edge.toPath,
+            distance: item.distance + 1,
+            role: "type",
+            reason: `${edge.kind}:${edge.fromName}->${edge.toName}`,
+          });
+        }
+        if (edge.toPath === item.path) {
+          queue.push({
+            path: edge.fromPath,
+            distance: item.distance + 1,
+            role: "type",
+            reason: `${edge.kind}:${edge.fromName}->${edge.toName}`,
+          });
+        }
+      }
+    }
+
+    const ranked = [...best.entries()]
+      .map(([path, meta]) => {
+        const source = this.sources.get(path) ?? "";
+        const tokenEstimate = estimateSourceTokens(source);
+        return {
+          path,
+          distance: meta.distance,
+          role: meta.role,
+          tokenEstimate,
+          reasons: meta.reasons.sort(),
+        } satisfies RankedImpactedFile;
+      })
+      .sort((a, b) => {
+        if (a.distance !== b.distance) return a.distance - b.distance;
+        if (rolePriority(a.role) !== rolePriority(b.role)) {
+          return rolePriority(a.role) - rolePriority(b.role);
+        }
+        return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+      });
+
+    const out: RankedImpactedFile[] = [];
+    let usedTokens = 0;
+    for (const item of ranked) {
+      if (out.length >= maxFiles) break;
+      if (out.length > 0 && usedTokens + item.tokenEstimate > maxTokens) break;
+      out.push(item);
+      usedTokens += item.tokenEstimate;
+    }
+    return out;
   }
 
   /**
@@ -156,7 +409,7 @@ export class SymbolGraph {
         }
         const source = readFileSync(abs, "utf8");
         const record = this.extractFile(rel, source, fingerprint);
-        this.upsertFile(record);
+        this.upsertFile(record, source);
         stats.indexed += 1;
       } catch {
         stats.errors += 1;
@@ -180,7 +433,8 @@ export class SymbolGraph {
       }
     }
 
-    this.rebuildEdgesAndLookups();
+    this.rebuildStructuralEdges();
+    this.rebuildReferences();
     return stats;
   }
 
@@ -277,22 +531,37 @@ export class SymbolGraph {
     };
   }
 
-  private upsertFile(record: FileSymbolRecord): void {
+  private upsertFile(record: FileSymbolRecord, source: string): void {
     this.files.set(record.path, record);
+    this.sources.set(record.path, source);
   }
 
   private removeFile(rel: string): void {
-    this.files.delete(normalizeRel(rel));
+    const key = normalizeRel(rel);
+    this.files.delete(key);
+    this.sources.delete(key);
   }
 
-  private rebuildEdgesAndLookups(): void {
+  private rebuildStructuralEdges(): void {
     this.dependencies.clear();
     this.importers.clear();
     this.definitions.clear();
-    this.references.clear();
+    this.relations.length = 0;
+    this.reexports.clear();
+    this.reexportedBy.clear();
+
+    // Preserve non-definition references from prior scans; definition rows are
+    // rebuilt below and non-defs are refreshed by rebuildReferences.
+    for (const [name, refs] of this.references) {
+      this.references.set(
+        name,
+        refs.filter((ref) => !ref.isDefinition),
+      );
+    }
 
     for (const record of this.files.values()) {
       const deps = new Set<string>();
+      const reex = new Set<string>();
       for (const edge of record.imports) {
         if (!edge.resolvedPath) continue;
         deps.add(edge.resolvedPath);
@@ -302,8 +571,33 @@ export class SymbolGraph {
           this.importers.set(edge.resolvedPath, importers);
         }
         importers.add(record.path);
+
+        if (edge.isReexport) {
+          reex.add(edge.resolvedPath);
+          let barrels = this.reexportedBy.get(edge.resolvedPath);
+          if (!barrels) {
+            barrels = new Set();
+            this.reexportedBy.set(edge.resolvedPath, barrels);
+          }
+          barrels.add(record.path);
+
+          if (edge.isStarExport || (edge.exportedNames?.length ?? 0) > 0) {
+            this.relations.push({
+              fromPath: record.path,
+              fromName: edge.isStarExport
+                ? "*"
+                : (edge.exportedNames ?? []).join(","),
+              toName: edge.isStarExport
+                ? "*"
+                : (edge.exportedNames ?? []).join(","),
+              toPath: edge.resolvedPath,
+              kind: "reexport",
+            });
+          }
+        }
       }
       this.dependencies.set(record.path, deps);
+      if (reex.size > 0) this.reexports.set(record.path, reex);
 
       for (const symbol of record.symbols) {
         const defs = this.definitions.get(symbol.name) ?? [];
@@ -320,17 +614,72 @@ export class SymbolGraph {
       }
     }
 
-    // Reference scan: for each imported file's exported symbols, count the
-    // importer as a reference when the name appears in source text.
     for (const record of this.files.values()) {
-      let source = "";
-      try {
-        source = readFileSync(join(this.root, record.path), "utf8");
-      } catch {
-        continue;
+      for (const symbol of record.symbols) {
+        for (const base of symbol.extendsNames ?? []) {
+          const target = this.definitions.get(base)?.[0];
+          this.relations.push({
+            fromPath: record.path,
+            fromName: symbol.name,
+            toName: base,
+            ...(target ? { toPath: target.path } : {}),
+            kind: "extends",
+          });
+        }
+        for (const iface of symbol.implementsNames ?? []) {
+          const target = this.definitions.get(iface)?.[0];
+          this.relations.push({
+            fromPath: record.path,
+            fromName: symbol.name,
+            toName: iface,
+            ...(target ? { toPath: target.path } : {}),
+            kind: "implements",
+          });
+        }
       }
+    }
+  }
+
+  private rebuildReferences(limitToPaths?: Set<string>): void {
+    // Drop stale non-definition refs for files we are about to rescan (or all).
+    for (const [name, refs] of this.references) {
+      this.references.set(
+        name,
+        refs.filter(
+          (ref) =>
+            ref.isDefinition ||
+            (limitToPaths ? !limitToPaths.has(ref.path) : false),
+        ),
+      );
+    }
+    // Clear prior type_ref edges for rescanned files; structural kinds remain.
+    if (limitToPaths) {
+      for (let i = this.relations.length - 1; i >= 0; i -= 1) {
+        const edge = this.relations[i]!;
+        if (edge.kind === "type_ref" && limitToPaths.has(edge.fromPath)) {
+          this.relations.splice(i, 1);
+        }
+      }
+    } else {
+      for (let i = this.relations.length - 1; i >= 0; i -= 1) {
+        if (this.relations[i]!.kind === "type_ref") this.relations.splice(i, 1);
+      }
+    }
+
+    for (const record of this.files.values()) {
+      if (limitToPaths && !limitToPaths.has(record.path)) continue;
+      const source = this.sources.get(record.path) ?? "";
+      if (!source) continue;
       const lines = source.split(/\r?\n/u);
-      for (const dep of this.dependencies.get(record.path) ?? []) {
+      const depFiles = new Set<string>([
+        ...(this.dependencies.get(record.path) ?? []),
+      ]);
+      for (const dep of [...depFiles]) {
+        for (const nested of this.reexports.get(dep) ?? []) {
+          depFiles.add(nested);
+        }
+      }
+      for (const dep of depFiles) {
         const depRecord = this.files.get(dep);
         if (!depRecord) continue;
         for (const symbol of depRecord.symbols) {
@@ -357,10 +706,34 @@ export class SymbolGraph {
             });
           }
           this.references.set(symbol.name, refs);
+
+          if (
+            symbol.kind === "interface" ||
+            symbol.kind === "type" ||
+            symbol.kind === "class" ||
+            symbol.kind === "trait" ||
+            symbol.kind === "struct"
+          ) {
+            const already = this.relations.some(
+              (edge) =>
+                edge.kind === "type_ref" &&
+                edge.fromPath === record.path &&
+                edge.toName === symbol.name &&
+                edge.toPath === dep,
+            );
+            if (!already) {
+              this.relations.push({
+                fromPath: record.path,
+                fromName: symbol.name,
+                toName: symbol.name,
+                toPath: dep,
+                kind: "type_ref",
+              });
+            }
+          }
         }
       }
 
-      // Local non-definition mentions of symbols defined in this file.
       for (const symbol of record.symbols) {
         const hits = findNameLines(lines, symbol.name);
         const refs = this.references.get(symbol.name) ?? [];
@@ -387,6 +760,29 @@ export class SymbolGraph {
       }
     }
   }
+}
+
+function rolePriority(role: RankedImpactedFile["role"]): number {
+  switch (role) {
+    case "self":
+      return 0;
+    case "caller":
+      return 1;
+    case "callee":
+      return 2;
+    case "reexport":
+      return 3;
+    case "type":
+      return 4;
+    default:
+      return 9;
+  }
+}
+
+function estimateSourceTokens(text: string): number {
+  if (!text) return 1;
+  const parts = text.trim().split(/[\s/\\.,;:!?()[\]{}"'`]+/u).filter(Boolean);
+  return Math.max(1, parts.length);
 }
 
 export function languageForPath(path: string): SupportedLanguage {
@@ -419,8 +815,14 @@ function resolveImportRecord(
   item: ImportRecord,
 ): ImportRecord {
   const resolved = resolveSpecifier(root, fromRel, item.specifier);
-  if (!resolved) return { specifier: item.specifier };
-  return { specifier: item.specifier, resolvedPath: resolved };
+  const out: ImportRecord = { specifier: item.specifier };
+  if (resolved) out.resolvedPath = resolved;
+  if (item.isReexport) out.isReexport = true;
+  if (item.isStarExport) out.isStarExport = true;
+  if (item.exportedNames && item.exportedNames.length > 0) {
+    out.exportedNames = [...item.exportedNames];
+  }
+  return out;
 }
 
 function resolveSpecifier(
@@ -538,6 +940,7 @@ function extractTypeScriptFile(
     node: ts.Node,
     exported: boolean,
     signature: string,
+    heritage?: { extendsNames?: string[]; implementsNames?: string[] },
   ): void => {
     const doc = leadingDoc(sourceFile, node);
     const symbol: CodeSymbol = {
@@ -551,6 +954,12 @@ function extractTypeScriptFile(
       language,
     };
     if (doc) symbol.docComment = doc;
+    if (heritage?.extendsNames && heritage.extendsNames.length > 0) {
+      symbol.extendsNames = heritage.extendsNames;
+    }
+    if (heritage?.implementsNames && heritage.implementsNames.length > 0) {
+      symbol.implementsNames = heritage.implementsNames;
+    }
     symbols.push(symbol);
     if (exported) exportNames.add(name);
   };
@@ -565,13 +974,33 @@ function extractTypeScriptFile(
       node.moduleSpecifier &&
       ts.isStringLiteral(node.moduleSpecifier)
     ) {
-      imports.push(
-        resolveImportRecord(root, rel, { specifier: node.moduleSpecifier.text }),
-      );
-      if (node.exportClause && ts.isNamedExports(node.exportClause)) {
-        for (const el of node.exportClause.elements) {
-          exportNames.add(el.name.text);
-        }
+      const specifier = node.moduleSpecifier.text;
+      if (!node.exportClause) {
+        // export * from "./mod"
+        imports.push(
+          resolveImportRecord(root, rel, {
+            specifier,
+            isReexport: true,
+            isStarExport: true,
+          }),
+        );
+      } else if (ts.isNamedExports(node.exportClause)) {
+        const exported = node.exportClause.elements.map((el) => el.name.text);
+        for (const name of exported) exportNames.add(name);
+        imports.push(
+          resolveImportRecord(root, rel, {
+            specifier,
+            isReexport: true,
+            exportedNames: exported,
+          }),
+        );
+      } else {
+        imports.push(
+          resolveImportRecord(root, rel, {
+            specifier,
+            isReexport: true,
+          }),
+        );
       }
     } else if (
       ts.isCallExpression(node) &&
@@ -602,12 +1031,14 @@ function extractTypeScriptFile(
           .trim() ?? node.name.text,
       );
     } else if (ts.isClassDeclaration(node) && node.name) {
+      const heritage = collectTsHeritage(node);
       pushSymbol(
         "class",
         node.name.text,
         node,
         isExported,
         `class ${node.name.text}`,
+        heritage,
       );
       for (const member of node.members) {
         if (
@@ -629,12 +1060,14 @@ function extractTypeScriptFile(
         }
       }
     } else if (ts.isInterfaceDeclaration(node)) {
+      const heritage = collectTsHeritage(node);
       pushSymbol(
         "interface",
         node.name.text,
         node,
         isExported,
         `interface ${node.name.text}`,
+        heritage,
       );
     } else if (ts.isTypeAliasDeclaration(node)) {
       pushSymbol(
@@ -681,6 +1114,33 @@ function extractTypeScriptFile(
 function hasExportModifier(node: ts.Node): boolean {
   const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
   return Boolean(mods?.some((mod) => mod.kind === ts.SyntaxKind.ExportKeyword));
+}
+
+function collectTsHeritage(
+  node: ts.ClassDeclaration | ts.InterfaceDeclaration,
+): { extendsNames?: string[]; implementsNames?: string[] } {
+  const extendsNames: string[] = [];
+  const implementsNames: string[] = [];
+  for (const clause of node.heritageClauses ?? []) {
+    for (const type of clause.types) {
+      const name = heritageTypeName(type.expression);
+      if (!name) continue;
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) extendsNames.push(name);
+      else if (clause.token === ts.SyntaxKind.ImplementsKeyword) {
+        implementsNames.push(name);
+      }
+    }
+  }
+  return {
+    ...(extendsNames.length > 0 ? { extendsNames } : {}),
+    ...(implementsNames.length > 0 ? { implementsNames } : {}),
+  };
+}
+
+function heritageTypeName(expression: ts.LeftHandSideExpression): string | undefined {
+  if (ts.isIdentifier(expression)) return expression.text;
+  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
+  return undefined;
 }
 
 function extractPythonFile(
@@ -750,11 +1210,16 @@ function extractPythonFile(
       return;
     }
 
-    const classMatch = /^class\s+([A-Za-z_]\w*)/u.exec(text);
+    const classMatch = /^class\s+([A-Za-z_]\w*)\s*(?:\(([^)]*)\))?/u.exec(text);
     if (classMatch && classMatch[1]) {
       const name = classMatch[1];
       const exported = !name.startsWith("_");
       const doc = precedingDoc(lines, index);
+      const bases = (classMatch[2] ?? "")
+        .split(",")
+        .map((part) => part.trim())
+        .map((part) => part.split(".")[0]?.trim() ?? "")
+        .filter((part) => part.length > 0 && part !== "object");
       const symbol: CodeSymbol = {
         kind: "class",
         name,
@@ -766,6 +1231,7 @@ function extractPythonFile(
         language: "python",
       };
       if (doc) symbol.docComment = doc;
+      if (bases.length > 0) symbol.extendsNames = bases;
       symbols.push(symbol);
       if (exported) exports.push(name);
       currentClass = name;
@@ -934,7 +1400,12 @@ function extractGoFile(
       let kind: SymbolKind = "type";
       if (typeMatch[2] === "struct") kind = "struct";
       else if (typeMatch[2] === "interface") kind = "interface";
-      symbols.push({
+      // Embedded types on the same line: `type Foo struct { Bar }` / interface embeds.
+      const embedMatch = /\{\s*([A-Za-z_][\w.]*)\s*\}/u.exec(text);
+      const embeds = embedMatch?.[1]
+        ? [embedMatch[1].split(".")[0]!].filter(Boolean)
+        : [];
+      const symbol: CodeSymbol = {
         kind,
         name,
         exported,
@@ -943,7 +1414,12 @@ function extractGoFile(
         signature: text.replace(/\s*\{\s*$/u, ""),
         path: rel,
         language: "go",
-      });
+      };
+      if (embeds.length > 0) {
+        if (kind === "interface") symbol.extendsNames = embeds;
+        else symbol.implementsNames = embeds;
+      }
+      symbols.push(symbol);
       if (exported) exports.push(name);
       return;
     }
@@ -1036,6 +1512,27 @@ function extractRustFile(
         }
       }
       imports.push(record);
+    }
+
+    const implTrait =
+      /^impl(?:\s*<[^>]*>)?\s+([A-Za-z_][\w:]*)\s+for\s+([A-Za-z_][\w:]*)/u.exec(
+        text,
+      );
+    if (implTrait && implTrait[1] && implTrait[2]) {
+      const traitName = implTrait[1].split("::").pop()!;
+      const typeName = implTrait[2].split("::").pop()!;
+      symbols.push({
+        kind: "trait",
+        name: typeName,
+        exported: false,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{.*$/u, ""),
+        path: rel,
+        language: "rust",
+        implementsNames: [traitName],
+      });
+      return;
     }
 
     const pub = /^pub(?:\([^)]*\))?\s+/u.test(text);
