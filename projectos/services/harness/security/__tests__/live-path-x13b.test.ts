@@ -331,10 +331,16 @@ describe("X13-B audit trail live helper", () => {
   });
 
   it("never throws when audit directory is unwritable", () => {
+    // Avoid `/proc/...` here: on Linux, `fs.mkdirSync('/proc/<missing>', { recursive: true })`
+    // can busy-loop / hang the process instead of failing fast, which wedges Vitest workers
+    // (Graph CI Node 22). Use a regular file path so mkdir fails immediately with ENOTDIR.
+    const root = tempWorkspace();
+    const blockedFile = join(root, "not-a-directory");
+    writeFileSync(blockedFile, "x", "utf8");
     expect(() =>
       recordLivePathAuditEvent({
-        workspaceRoot: "/proc/unlikely-x13b-audit-root",
-        auditDirectory: "/proc/unlikely-x13b-audit-root",
+        workspaceRoot: root,
+        auditDirectory: join(blockedFile, "audit"),
         runId: "run",
         action: "error",
         summary: "should not throw",
