@@ -23,6 +23,11 @@ import {
   type SwipeDirection,
 } from '../notifications/notificationGestures'
 import {
+  accumulateCoastResumeDelta,
+  NOTIFICATION_SWIPE_FOLLOWING_FALLBACK_SETTLE_MS,
+  resolveSwipeReleaseOffset,
+} from '../notifications/notificationSwipeRelease'
+import {
   isTrackpadContactActive,
   isTrackpadContactEnded,
   isTrackpadMomentum,
@@ -90,6 +95,8 @@ export function useNotificationSwipe({
   const lastMeaningfulMotionAt = useRef(0)
   /** After finger coast, freeze until a real push or gesture end — prevents catch-up creep. */
   const coastFrozen = useRef(false)
+  /** Same-direction micro-delta accumulator while coast-frozen with fingers still down. */
+  const coastResumeAccum = useRef(0)
   /**
    * Once release settles into snap/dismiss, ignore leftover coast wheels until
    * the animation finishes (or a fresh two-finger contact re-grabs). Without
@@ -262,14 +269,22 @@ export function useNotificationSwipe({
 
   const settleFromOffset = useCallback(
     (next: number) => {
+      // Pointer drags update `next` but historically skipped `wheelAccum`; sync first
+      // so freezeFollowAtRelease / settle use the real release pose.
+      const synced = resolveSwipeReleaseOffset({
+        releaseOffset: next,
+        wheelAccum: wheelAccum.current,
+      })
+      wheelAccum.current = synced
       const releaseOffset = freezeFollowAtRelease()
-      const settleOffset = Number.isFinite(releaseOffset) ? releaseOffset : next
+      const settleOffset = Number.isFinite(releaseOffset) ? releaseOffset : synced
       if (settleSwipeOffset(settleOffset, { canDismissRight }) === 'dismiss') {
         releaseLocked.current = true
         gestureLocked.current = false
         swipeDirection.current = 0
         lastMeaningfulMotionAt.current = 0
         coastFrozen.current = false
+        coastResumeAccum.current = 0
         resetFollowFilter()
         wheelLockoutUntil.current = performance.now() + NOTIFICATION_SWIPE_MOMENTUM_LOCKOUT_MS
         setOffset(settleOffset)
@@ -288,6 +303,7 @@ export function useNotificationSwipe({
     if (dragStartX.current !== null) return
     clearWheelSettleTimer()
     contactHeld.current = false
+    coastResumeAccum.current = 0
     // Keep sawContactThisGesture=true until finishSnap so the sawContact guard
     // in applyWheelSwipe (nativeAvailable && sawContact && !contactHeld) blocks
     // ALL momentum DOM events for the entire duration of the snap animation.
@@ -297,6 +313,18 @@ export function useNotificationSwipe({
     settleFromOffset(wheelAccum.current)
     endSwipe()
   }, [clearWheelSettleTimer, endSwipe, settleFromOffset])
+
+  const armFollowingFallbackSettle = useCallback(() => {
+    clearWheelSettleTimer()
+    wheelSettleTimer.current = setTimeout(() => {
+      wheelSettleTimer.current = null
+      if (releaseLocked.current) return
+      if (phaseRef.current !== 'following') return
+      // Missed native touch-end safety net: force settle even if contact looks held.
+      contactHeld.current = false
+      finishTrackpadGesture()
+    }, NOTIFICATION_SWIPE_FOLLOWING_FALLBACK_SETTLE_MS)
+  }, [clearWheelSettleTimer, finishTrackpadGesture])
 
   const applyFollowStep = useCallback(
     (shapedDelta: number) => {
@@ -378,8 +406,11 @@ export function useNotificationSwipe({
 
       // Finger coast after a short swipe: tiny leftover deltas must not keep
       // pushing the card ("补全") before contact ends / snap-back.
+      // Coast freeze is for post-lift momentum. While fingers remain down,
+      // accumulate same-direction micro-deltas and resume past the threshold.
       if (isMeaningfulSwipeDelta(stabilized.delta)) {
         coastFrozen.current = false
+        coastResumeAccum.current = 0
         lastMeaningfulMotionAt.current = now
       } else if (
         gestureLocked.current &&
@@ -387,17 +418,40 @@ export function useNotificationSwipe({
           (lastMeaningfulMotionAt.current > 0 &&
             now - lastMeaningfulMotionAt.current >= NOTIFICATION_SWIPE_MOTION_IDLE_MS))
       ) {
+        const fingersDown = nativeContactAvailable.current && contactHeld.current
+        if (fingersDown) {
+          const resumed = accumulateCoastResumeDelta(
+            { frozen: true, accum: coastResumeAccum.current },
+            stabilized.delta,
+            swipeDirection.current,
+          )
+          coastFrozen.current = resumed.state.frozen
+          coastResumeAccum.current = resumed.state.accum
+          if (resumed.resumeDelta != null) {
+            lastMeaningfulMotionAt.current = now
+            const shapedResume = shapeSwipeFollowDelta(
+              followFilter.current,
+              resumed.resumeDelta,
+              now,
+            )
+            followFilter.current = shapedResume.filter
+            applyFollowStep(shapedResume.delta)
+            armFollowingFallbackSettle()
+            return true
+          }
+          followFilter.current = discardSwipeFollowPending(followFilter.current)
+          paintFollow(wheelAccum.current)
+          setPhase('following')
+          armFollowingFallbackSettle()
+          return true
+        }
+
+        // Post-lift momentum coast: freeze and settle — do not keep absorbing leftovers.
         coastFrozen.current = true
+        coastResumeAccum.current = 0
         followFilter.current = discardSwipeFollowPending(followFilter.current)
         paintFollow(wheelAccum.current)
         setPhase('following')
-        clearWheelSettleTimer()
-        // Fingers still down: hold the release pose.
-        if (nativeContactAvailable.current && contactHeld.current) {
-          return true
-        }
-        // Motion has coasted out and contact is gone (or unavailable): snap from
-        // this exact pose immediately — do not keep absorbing leftover deltas.
         finishTrackpadGesture()
         return true
       }
@@ -411,23 +465,26 @@ export function useNotificationSwipe({
       if (isMeaningfulSwipeDelta(shaped.delta)) {
         lastMeaningfulMotionAt.current = now
         coastFrozen.current = false
+        coastResumeAccum.current = 0
       }
       applyFollowStep(shaped.delta)
-      clearWheelSettleTimer()
-      // Native contact keeps operating state through a pause. Idle settle is fallback only.
+      // Always arm a settle timer so a missed touch-end cannot freeze mid-swipe.
+      // Live contact/wheel events re-arm; silence settles even if contact looks held.
       if (nativeContactAvailable.current && (contactHeld.current || sawContactThisGesture.current)) {
-        return true
+        armFollowingFallbackSettle()
+      } else {
+        clearWheelSettleTimer()
+        wheelSettleTimer.current = setTimeout(() => {
+          wheelSettleTimer.current = null
+          if (releaseLocked.current) return
+          finishTrackpadGesture()
+        }, NOTIFICATION_GESTURE_SETTLE_MS)
       }
-      wheelSettleTimer.current = setTimeout(() => {
-        wheelSettleTimer.current = null
-        if (contactHeld.current || sawContactThisGesture.current) return
-        if (releaseLocked.current) return
-        finishTrackpadGesture()
-      }, NOTIFICATION_GESTURE_SETTLE_MS)
       return true
     },
     [
       applyFollowStep,
+      armFollowingFallbackSettle,
       beginSwipe,
       clearSnapTimer,
       clearWheelSettleTimer,
@@ -477,6 +534,7 @@ export function useNotificationSwipe({
       if (phaseRef.current === 'snapping') clearSnapTimer()
       dragStartX.current = event.clientX
       dragStartOffset.current = offset
+      wheelAccum.current = offset
       suppressClick.current = false
       event.currentTarget.setPointerCapture(event.pointerId)
     },
@@ -492,6 +550,7 @@ export function useNotificationSwipe({
         suppressClick.current = true
         beginSwipe()
       }
+      wheelAccum.current = next
       paintFollow(next)
       setPhase('following')
       setOffset(next)
@@ -499,7 +558,7 @@ export function useNotificationSwipe({
     [beginSwipe, clamp, paintFollow],
   )
 
-  const handlePointerUp = useCallback(
+  const settlePointerDrag = useCallback(
     (event: React.PointerEvent<HTMLElement>) => {
       if (dragStartX.current === null) return
       const delta = clamp(event.clientX - dragStartX.current + dragStartOffset.current)
@@ -510,10 +569,26 @@ export function useNotificationSwipe({
         /* already released */
       }
       gestureLocked.current = false
+      wheelAccum.current = delta
       settleFromOffset(delta)
       endSwipe()
     },
     [clamp, endSwipe, settleFromOffset],
+  )
+
+  const handlePointerUp = useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      settlePointerDrag(event)
+    },
+    [settlePointerDrag],
+  )
+
+  const handleLostPointerCapture = useCallback(
+    (event: React.PointerEvent<HTMLElement>) => {
+      // Capture can be lost without pointerup (OS gesture, window blur, etc.).
+      settlePointerDrag(event)
+    },
+    [settlePointerDrag],
   )
 
   useEffect(() => {
@@ -641,6 +716,7 @@ export function useNotificationSwipe({
       onPointerMove: handlePointerMove,
       onPointerUp: handlePointerUp,
       onPointerCancel: handlePointerUp,
+      onLostPointerCapture: handleLostPointerCapture,
       onTransitionEnd: handleTransitionEnd,
     },
   }

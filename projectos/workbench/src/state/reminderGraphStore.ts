@@ -728,11 +728,15 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
   },
 
   scanDueReminders: async () => {
+    const silentStartup = useWorkbenchStore.getState().isRepoOpenSilentWindow()
     if (reminderSampleEnabled()) {
+      const before = get().document
       const events = collectFreshDueReminderEvents(get().document)
       if (events.length === 0) return
+      // First baseline (or repo-open silent window): land quietly in mailbox.
       useWorkbenchStore.getState().notifyReminderEvents(events, {
         focusedItemId: get().selectedId,
+        ...(before == null || silentStartup ? { silent: true } : {}),
       })
       return
     }
@@ -742,7 +746,13 @@ export const useReminderGraphStore = create<ReminderGraphStore>((set, get) => ({
     try {
       const document = await ctx.client.getReminderTimeline(ctx.projectId)
       set({ document })
-      emitReminderEvents(before, document, get().selectedId)
+      // Establishing the first baseline after open must not flood popup banners.
+      emitReminderEvents(
+        before,
+        document,
+        get().selectedId,
+        before == null || silentStartup,
+      )
     } catch {
       /* due scan is best-effort */
     }

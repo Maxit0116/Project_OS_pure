@@ -163,6 +163,15 @@ import type { ToastItem, ToastType } from '../components/ui/Toast'
 import { getStoreMessage, loadLocale, saveLocale } from '../i18n/storeMessages'
 import { applyStructureScanProgressEvent } from './structureScanProgress'
 import {
+  isWithinRepoOpenSilentWindow,
+  provisionalRepoOpenSilentUntil,
+  readyRepoOpenSilentUntil,
+} from './repoOpenSilentWindow'
+import {
+  shouldApplyStructureScanSnapshot,
+  shouldHydrateCompletedScanSnapshot,
+} from './structureScanCardPolicy'
+import {
   applyThemeToDocument,
   loadThemePreference,
   resolveTheme,
@@ -651,6 +660,13 @@ export interface WorkbenchState {
   structureRescanLoading: boolean
   structureScanProgress: StructureScanProgress | null
   structureScanDisposable: Disposable | null
+  /**
+   * Epoch ms until which repo-open catch-up notices stay mailbox-only.
+   * Armed for the duration of loadWorkspaceIntoStore and ~4s after ready.
+   */
+  repoOpenSilentUntilMs: number
+  /** True while background/catch-up notices should avoid popup banners. */
+  isRepoOpenSilentWindow: () => boolean
   client: ProjectOSApi
   project: ProjectOSProject | null
   graph: ProjectGraph | null
@@ -963,6 +979,11 @@ export interface WorkbenchState {
     autoDismiss?: number
     /** When true, do not mirror into Notification Center history (dev samples). */
     skipNotificationCenter?: boolean
+    /**
+     * `popup` (default): corner toast for immediate user-initiated feedback.
+     * `mailbox`: record into Notification Center (including success) with no banner.
+     */
+    delivery?: 'popup' | 'mailbox'
     action?: { label: string; onClick: () => void }
   }) => void
   dismissToast: (id: string) => void
@@ -1016,6 +1037,7 @@ export interface WorkbenchState {
   openWorkspace: (path: string) => Promise<void>
   rescanStructureGraph: (options?: StructureScanOptions) => Promise<void>
   cancelStructureScan: () => Promise<void>
+  dismissStructureScanProgress: () => void
   /** Debounced refine when workspace files change (C4 Pulse incremental). */
   queueStructureRefineForChangedFiles: (changedFiles: string[]) => void
   setCenterTab: (tab: CenterTab) => void
@@ -1702,7 +1724,8 @@ function disposeStructureScanSubscription(
   disposable?.dispose()
 }
 
-function attachStructureScanSubscription(
+/** @internal exported for unit tests */
+export function attachStructureScanSubscription(
   projectId: string,
   client: ProjectOSApi,
   locale: Locale,
@@ -1711,7 +1734,52 @@ function attachStructureScanSubscription(
 ): void {
   disposeStructureScanSubscription(get, set)
 
+  /** Scan ids already completed/cleared for this subscription — block late snapshots. */
+  const clearedScanIds = new Set<string>()
+
+  const markScanCleared = (scanId: string) => {
+    clearedScanIds.add(scanId)
+  }
+
+  const clearProgressIfScan = (scanId: string) => {
+    markScanCleared(scanId)
+    const current = get().structureScanProgress
+    if (current?.scanId === scanId) {
+      set({ structureScanProgress: null, structureRescanLoading: false })
+    } else {
+      set({ structureRescanLoading: false })
+    }
+  }
+
+  const refreshGraphAfterSuccess = async (scanId: string) => {
+    try {
+      const [graph, tree] = await Promise.all([
+        client.getProjectGraph(projectId),
+        client.getSemanticTree(projectId),
+      ])
+      if (get().project?.projectId !== projectId) return
+      if (get().structureScanProgress?.status === 'cancelled') return
+      set({
+        graph,
+        tree,
+        structureRescanLoading: false,
+      })
+      get().pushToast({
+        type: 'success',
+        message: getStoreMessage(locale, 'map.structureScan.success'),
+        delivery: get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup',
+      })
+    } catch {
+      /* graph refresh is best-effort — card must still clear */
+    } finally {
+      clearProgressIfScan(scanId)
+    }
+  }
+
   const applyEvent = (event: StructureScanProgressEvent) => {
+    if (clearedScanIds.has(event.scanId) && event.type !== 'scan_planned') {
+      return
+    }
     const prior = get().structureScanProgress
     // Drop success/fail handlers if this scan was already cancelled locally.
     if (
@@ -1723,78 +1791,44 @@ function attachStructureScanSubscription(
       return
     }
 
+    if (event.type === 'scan_completed') {
+      if (prior?.status === 'cancelled') return
+      // Stay on the running card until the refreshed graph is applied, then clear.
+      // Never park on a sticky `success` status.
+      void refreshGraphAfterSuccess(event.scanId)
+      return
+    }
+
     set((state) => {
       const next = applyStructureScanProgressEvent(state.structureScanProgress, event)
       return {
-        structureScanProgress: next,
+        structureScanProgress: next.status === 'cancelled' ? null : next,
         structureRescanLoading: next.status === 'running',
       }
     })
-    if (event.type === 'scan_completed') {
-      if (get().structureScanProgress?.status === 'cancelled') return
-      void (async () => {
-        try {
-          const [graph, tree] = await Promise.all([
-            client.getProjectGraph(projectId),
-            client.getSemanticTree(projectId),
-          ])
-          if (get().project?.projectId !== projectId) return
-          if (get().structureScanProgress?.status === 'cancelled') return
-          set({
-            graph,
-            tree,
-            structureRescanLoading: false,
-            structureScanProgress: applyStructureScanProgressEvent(
-              get().structureScanProgress,
-              event,
-            ),
-          })
-          get().pushToast({
-            type: 'success',
-            message: getStoreMessage(locale, 'map.structureScan.success'),
-          })
-          window.setTimeout(() => {
-            const current = get().structureScanProgress
-            if (
-              current?.scanId === event.scanId &&
-              current.status === 'success'
-            ) {
-              set({ structureScanProgress: null })
-            }
-          }, 4_500)
-        } catch {
-          set({ structureRescanLoading: false })
-        }
-      })()
-    }
+
     if (event.type === 'scan_failed') {
-      if (get().structureScanProgress?.status === 'cancelled') return
+      if (prior?.status === 'cancelled') return
       set({ structureRescanLoading: false })
       get().pushToast({
         type: 'warning',
         message: getStoreMessage(locale, 'map.structureScan.failedDetail', {
           reason: event.message,
         }),
+        delivery: get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup',
       })
     }
     if (event.type === 'scan_cancelled') {
-      set({ structureRescanLoading: false })
+      markScanCleared(event.scanId)
+      set({ structureRescanLoading: false, structureScanProgress: null })
       // Avoid duplicate toasts when cancelStructureScan already notified.
       if (prior?.status !== 'cancelled') {
         get().pushToast({
           type: 'info',
           message: getStoreMessage(locale, 'map.structureScan.cancelled'),
+          delivery: get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup',
         })
       }
-      window.setTimeout(() => {
-        const current = get().structureScanProgress
-        if (
-          current?.scanId === event.scanId &&
-          current.status === 'cancelled'
-        ) {
-          set({ structureScanProgress: null })
-        }
-      }, 2_500)
     }
   }
 
@@ -1802,10 +1836,29 @@ function attachStructureScanSubscription(
   set({ structureScanDisposable: disposable })
   void client.getStructureScanProgress(projectId).then((snapshot) => {
     if (!snapshot || get().project?.projectId !== projectId) return
-    set({
-      structureScanProgress: snapshot,
-      structureRescanLoading: snapshot.status === 'running',
-    })
+    if (!shouldApplyStructureScanSnapshot(snapshot, clearedScanIds)) return
+
+    if (shouldHydrateCompletedScanSnapshot(snapshot)) {
+      // Scan finished before the frontend subscribed — refresh quietly and hide.
+      markScanCleared(snapshot.scanId)
+      void refreshGraphAfterSuccess(snapshot.scanId)
+      return
+    }
+
+    if (snapshot.status === 'failed') {
+      set({
+        structureScanProgress: snapshot,
+        structureRescanLoading: false,
+      })
+      return
+    }
+
+    if (snapshot.status === 'running') {
+      set({
+        structureScanProgress: snapshot,
+        structureRescanLoading: true,
+      })
+    }
   })
 }
 
@@ -2095,7 +2148,12 @@ async function loadWorkspaceIntoStore(
   const telemetryGeneration = options.telemetryGeneration ?? openSeq
   disposeActiveRunSubscriptions(get, set)
   disposeStructureScanSubscription(get, set)
-  set({ structureScanProgress: null, structureRescanLoading: false })
+  set({
+    structureScanProgress: null,
+    structureRescanLoading: false,
+    // Catch-up notices during open go to mailbox until ready + silent window elapses.
+    repoOpenSilentUntilMs: provisionalRepoOpenSilentUntil(),
+  })
   await useTerminalStore.getState().disposeAllSessions()
   await useDiagnosticsStore.getState().dispose()
   useOutlineStore.getState().clear()
@@ -2134,6 +2192,7 @@ async function loadWorkspaceIntoStore(
         isRevalidating: true,
       }),
     )
+    set({ repoOpenSilentUntilMs: readyRepoOpenSilentUntil() })
     rememberRecentWorkspace(project)
     noteOpenLatencyFirstPaint(telemetryGeneration, true)
     startSecondaryWorkspaceHydrate({
@@ -2151,7 +2210,11 @@ async function loadWorkspaceIntoStore(
   } else if (paintedFromCache) {
     // Early cache paint used a possibly-stale project id — promote to the live project
     // while revalidation continues.
-    set({ project, isRevalidating: true })
+    set({
+      project,
+      isRevalidating: true,
+      repoOpenSilentUntilMs: readyRepoOpenSilentUntil(),
+    })
     rememberRecentWorkspace(project)
     const mapArtifacts =
       cached?.snapshot.mapContent.artifacts ?? get().mapContent?.artifacts ?? []
@@ -2191,6 +2254,7 @@ async function loadWorkspaceIntoStore(
       isRevalidating: false,
     }),
   )
+  set({ repoOpenSilentUntilMs: readyRepoOpenSilentUntil() })
   rememberRecentWorkspace(project)
   writeWorkspaceSnapshotCache(project, {
     graph,
@@ -2626,6 +2690,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   structureRescanLoading: false,
   structureScanProgress: null,
   structureScanDisposable: null,
+  repoOpenSilentUntilMs: 0,
+  isRepoOpenSilentWindow: () =>
+    isWithinRepoOpenSilentWindow(get().repoOpenSilentUntilMs),
   client: createWorkbenchClient(),
   project: null,
   graph: null,
@@ -2958,7 +3025,32 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     set({ resolvedTheme })
   },
 
-  pushToast: ({ type, message, autoDismiss = 5000, skipNotificationCenter = false, action }) => {
+  pushToast: ({
+    type,
+    message,
+    autoDismiss = 5000,
+    skipNotificationCenter = false,
+    delivery = 'popup',
+    action,
+  }) => {
+    const toastKind =
+      type === 'error' ? 'toast_error' : type === 'warning' ? 'toast_warning' : type === 'success'
+        ? 'toast_info'
+        : 'toast_info'
+
+    if (delivery === 'mailbox') {
+      if (!skipNotificationCenter) {
+        useNotificationCenterStore.getState().pushNotification({
+          kind: toastKind,
+          title: getStoreMessage(get().locale, 'notificationCenter.toastTitle'),
+          body: message,
+          destination: 'none',
+          silent: true,
+        })
+      }
+      return
+    }
+
     const id = toastId()
     set((s) => ({ toasts: [...s.toasts, { id, type, message, ...(action ? { action } : {}) }] }))
     // Keep toast ephemeral in the corner; durable copy goes straight to Notification Center.
@@ -2967,7 +3059,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       (type === 'error' || type === 'warning' || type === 'info')
     ) {
       useNotificationCenterStore.getState().pushNotification({
-        kind: type === 'error' ? 'toast_error' : type === 'warning' ? 'toast_warning' : 'toast_info',
+        kind: toastKind,
         title: getStoreMessage(get().locale, 'notificationCenter.toastTitle'),
         body: message,
         destination: 'none',
@@ -3733,39 +3825,25 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     if (structureScanProgress?.status === 'cancelled') return
 
     // Optimistic UI: settle immediately; backend abort catches up.
-    const cancelledProgress = structureScanProgress
-      ? applyStructureScanProgressEvent(structureScanProgress, {
-          type: 'scan_cancelled',
-          scanId: structureScanProgress.scanId,
-          projectId: project.projectId,
-          timestamp: new Date().toISOString(),
-        })
-      : null
     set({
       structureRescanLoading: false,
-      ...(cancelledProgress ? { structureScanProgress: cancelledProgress } : {}),
+      structureScanProgress: null,
     })
     get().pushToast({
       type: 'info',
       message: getStoreMessage(locale, 'map.structureScan.cancelled'),
+      delivery: get().isRepoOpenSilentWindow() ? 'mailbox' : 'popup',
     })
-    if (cancelledProgress) {
-      window.setTimeout(() => {
-        const current = get().structureScanProgress
-        if (
-          current?.scanId === cancelledProgress.scanId &&
-          current.status === 'cancelled'
-        ) {
-          set({ structureScanProgress: null })
-        }
-      }, 2_500)
-    }
 
     try {
       await client.cancelStructureScan(project.projectId)
     } catch {
       // Best-effort; UI already settled.
     }
+  },
+
+  dismissStructureScanProgress: () => {
+    set({ structureScanProgress: null, structureRescanLoading: false })
   },
 
   queueStructureRefineForChangedFiles: (changedFiles) => {

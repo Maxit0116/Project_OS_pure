@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import { shouldShowStructureScanCard } from '../../state/structureScanCardPolicy'
 import { useFunctionMap } from './FunctionMapContext'
 import FunctionMapCanvas from './FunctionMapCanvas'
 import FunctionMapNodePreview from './FunctionMapNodePreview'
@@ -19,12 +20,7 @@ export default function FunctionMapView({ bleed = false }: Props) {
   const { mapSurfaceRef, syncChromeInsetCssVars, chromeInsets } = useFunctionMap()
   const structureScanProgress = useWorkbenchStore((s) => s.structureScanProgress)
 
-  const showScanCard =
-    !!structureScanProgress &&
-    (structureScanProgress.status === 'running' ||
-      structureScanProgress.status === 'failed' ||
-      structureScanProgress.status === 'success' ||
-      structureScanProgress.status === 'cancelled')
+  const showScanCard = shouldShowStructureScanCard(structureScanProgress)
 
   useEffect(() => {
     syncChromeInsetCssVars()

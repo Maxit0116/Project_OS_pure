@@ -25,6 +25,7 @@ export default function FunctionMapBleedLayer({ interactive = true }: { interact
 export function FunctionMapBleedRoot({ children }: { children: ReactNode }) {
   const centerTab = useWorkbenchStore((s) => s.centerTab)
   const graph = useWorkbenchStore((s) => s.graph)
+  const projectId = useWorkbenchStore((s) => s.project?.projectId ?? graph?.projectId ?? null)
   const selectedNodeId = useWorkbenchStore((s) => s.selectedNodeId)
   const selectedFilePath = useWorkbenchStore((s) => s.selectedFilePath)
   const selectNode = useWorkbenchStore((s) => s.selectNode)
@@ -41,6 +42,7 @@ export function FunctionMapBleedRoot({ children }: { children: ReactNode }) {
 
   return (
     <FunctionMapProvider
+      key={projectId ?? graph.projectId}
       nodes={graph.nodes}
       edges={graph.edges}
       fileIndex={graph.fileIndex}

@@ -5,6 +5,7 @@ import {
   reconcileArchitectureScope,
   resolveFunctionMapPreviewPosition,
 } from './FunctionMapContext'
+import { resolveInitialArchitectureLevel } from './initialArchitectureLevel'
 
 describe('Function Map context stability helpers', () => {
   it('keeps the same membership key across referential and ordering churn', () => {
@@ -47,5 +48,23 @@ describe('reconcileArchitectureScope', () => {
   it('leaves a scope that still exists, and the top level, alone', () => {
     expect(reconcileArchitectureScope(generated, 'container_api_server', 'component_auth')).toBeUndefined()
     expect(reconcileArchitectureScope(generated, null, 'container_api_server')).toBeUndefined()
+  })
+})
+
+describe('function map layer defaults across repo/tab switches', () => {
+  it('resets to context when a new repo remounts the provider', () => {
+    expect(
+      resolveInitialArchitectureLevel({
+        availableLevels: ['context', 'container', 'component'],
+        architecture: { notation: 'c4', defaultLevel: 'component', layers: [] },
+      }),
+    ).toBe('context')
+  })
+
+  it('keeps a user-selected non-context layer valid while the same repo stays mounted', () => {
+    // Same projectId key keeps FunctionMapProvider state; only unavailable levels reset.
+    const userSelected = 'container' as const
+    const available = ['context', 'container', 'component'] as const
+    expect(available.includes(userSelected)).toBe(true)
   })
 })

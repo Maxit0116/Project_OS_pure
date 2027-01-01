@@ -28,6 +28,7 @@ import {
   synthesizeDefaultArchitectureViews,
   viewsForLevel,
 } from './architectureView'
+import { resolveInitialArchitectureLevel } from './initialArchitectureLevel'
 import { useReducedMotion3d } from './hooks/useReducedMotion3d'
 import type { MapSearchFocusRequest, MapSearchHit } from './mapSearch'
 import { useWorkbenchStore } from '../../state/workbenchStore'
@@ -423,10 +424,6 @@ export function FunctionMapProvider({
     () => availableArchitectureLevels(nodes, fileIndex),
     [nodes, fileIndex],
   )
-  const preferredLevel =
-    architecture && architectureLevels.includes(architecture.defaultLevel)
-      ? architecture.defaultLevel
-      : (architectureLevels.at(-1) ?? 'component')
   const selectedFileOwnerId =
     selectedFilePath && selectedNodeId
       ? nodes.find(
@@ -439,7 +436,16 @@ export function FunctionMapProvider({
             ),
         )?.id ?? null
       : null
-  const initialLevel: ArchitectureLevel = selectedFileOwnerId ? 'code' : preferredLevel
+  const preferredLevel = resolveInitialArchitectureLevel({
+    availableLevels: architectureLevels,
+    architecture,
+    selectedFileOwnerId: null,
+  })
+  const initialLevel: ArchitectureLevel = resolveInitialArchitectureLevel({
+    availableLevels: architectureLevels,
+    architecture,
+    selectedFileOwnerId,
+  })
   const [architectureLevel, setArchitectureLevelState] =
     useState<ArchitectureLevel>(initialLevel)
   const [architectureScopeId, setArchitectureScopeId] = useState<string | null>(() =>

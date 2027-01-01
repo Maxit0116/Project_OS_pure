@@ -4145,6 +4145,7 @@ const en = {
       failedDetail: 'Structure map generation failed. {{reason}}',
       cancelled: 'Structure map generation cancelled',
       cancel: 'Cancel',
+      dismiss: 'Dismiss',
       steps: {
         index_repo: 'Indexing repository',
         map_context: 'Mapping systems & containers',

@@ -4091,6 +4091,7 @@ const zh = {
       failedDetail: '结构图生成失败。{{reason}}',
       cancelled: '已取消结构图生成',
       cancel: '取消',
+      dismiss: '关闭',
       steps: {
         index_repo: '索引仓库',
         map_context: '识别系统与容器',
