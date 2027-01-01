@@ -9,7 +9,7 @@
  * Domains: `web-ui` | `backend-ts` | `polyglot-compiled` | `generic`.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import type { ModelToolDefinition } from "../../contracts/model-gateway.js";
