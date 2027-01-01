@@ -86,6 +86,10 @@ import {
   DEFAULT_DEEPSEEK_BASE_URL,
   DEFAULT_DEEPSEEK_MODEL,
 } from "./openai-compatible-model.js";
+import {
+  missingLiveApiKeyMessage,
+  resolveLiveProviderConfig,
+} from "./live-provider-config.js";
 
 /** Generous default cumulative input+output budget for multi-turn coding runs. */
 export const DEFAULT_DEEPSEEK_MAX_RUN_TOKENS = 150_000;
@@ -98,6 +102,17 @@ export interface DeepSeekEvalRunnerOptions {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  /**
+   * X11-D: which live-provider env chain to resolve when `apiKey` / `baseUrl` /
+   * `model` are not passed explicitly. `"openai-compatible"` accepts
+   * `OPENAI_COMPAT_*` / `OPENAI_*` / `DEEPSEEK_*`. Default `"deepseek"`.
+   */
+  providerKind?: "deepseek" | "openai-compatible";
+  /**
+   * X11-D: read the API key from this env var name (CLI `--api-key-env`).
+   * Never pass a raw secret here — only the variable name.
+   */
+  apiKeyEnv?: string;
   /** Per-completion max output tokens (default 4096). Independent of run budget. */
   maxOutputTokens?: number;
   /**
@@ -318,18 +333,34 @@ function resolveModel(
   if (options.modelOverride) {
     return { model: options.modelOverride };
   }
-  const envConfig = resolveDeepSeekConfig();
-  const apiKey = options.apiKey?.trim() || envConfig.apiKey;
+  const providerKind = options.providerKind ?? "deepseek";
+  const live = resolveLiveProviderConfig({
+    kind: providerKind,
+    ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
+    ...(options.model ? { model: options.model } : {}),
+    ...(options.apiKeyEnv ? { apiKeyEnv: options.apiKeyEnv } : {}),
+  });
+  // Explicit options.apiKey wins; otherwise use the resolved live env chain.
+  // Fall back to legacy resolveDeepSeekConfig for deepseek-only callers that
+  // mutate process.env after module load in tests.
+  const legacy = resolveDeepSeekConfig();
+  const apiKey =
+    options.apiKey?.trim() || live.apiKey || legacy.apiKey || undefined;
   if (!apiKey) {
     return {
-      missingKey:
-        "DEEPSEEK_API_KEY is unset; skipping live DeepSeek / OpenAI-compatible eval",
+      missingKey: missingLiveApiKeyMessage(live),
     };
   }
   const baseUrl =
-    options.baseUrl?.trim() || envConfig.baseUrl || DEFAULT_DEEPSEEK_BASE_URL;
+    options.baseUrl?.trim() ||
+    live.baseUrl ||
+    legacy.baseUrl ||
+    DEFAULT_DEEPSEEK_BASE_URL;
   const fastModelId =
-    options.model?.trim() || envConfig.model || DEFAULT_DEEPSEEK_MODEL;
+    options.model?.trim() ||
+    live.model ||
+    legacy.model ||
+    DEFAULT_DEEPSEEK_MODEL;
   const shared = {
     apiKey,
     baseUrl,

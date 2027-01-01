@@ -28,6 +28,7 @@ import {
   createGrokBuildRuntimeEvalRunner,
   preflightRuntimeAdapter,
   type RuntimeAdapterEvalProfile,
+  type RuntimeAdapterEvalRunnerOptions,
 } from "./runtime-adapter-runner.js";
 import {
   createTieredRouterEvalRunner,
@@ -105,8 +106,11 @@ export function canonicalRunnerId(alias: EvalRunnerAlias): string {
     case "path-c-grok-build":
       return "grok-build";
     case "deepseek":
-    case "openai-compatible":
       return "deepseek";
+    case "openai-compatible":
+      // X11-D: keep openai-compatible distinct in reports / A/B so provider
+      // switching does not collapse into runnerId "deepseek".
+      return "openai-compatible";
     case "deepseek-baseline":
       return "deepseek-baseline";
     case "tiered-router":
@@ -143,6 +147,11 @@ export interface CreateEvalRunnerByAliasOptions {
   deepseek?: DeepSeekEvalRunnerOptions;
   deepseekBaseline?: DeepSeekBaselineEvalRunnerOptions;
   tieredRouter?: TieredRouterEvalRunnerOptions;
+  /**
+   * X11-D: options for `--runner grok-build` (baseUrl / model / apiKey via
+   * env-resolved values — never hardcode secrets in source).
+   */
+  grokBuild?: Omit<RuntimeAdapterEvalRunnerOptions, "profile">;
 }
 
 export function createEvalRunnerByAlias(
@@ -173,11 +182,20 @@ export function createEvalRunnerByAlias(
       return createGrokBuildRuntimeEvalRunner({
         id: "grok-build",
         requireAvailable: false,
+        ...(options.grokBuild ?? {}),
       });
     case "deepseek":
       return createDeepSeekEvalRunner({
         id: "deepseek",
         ...(options.deepseek ?? {}),
+        // Alias wins over caller providerKind so report ids stay honest.
+        providerKind: "deepseek",
+      });
+    case "openai-compatible":
+      return createDeepSeekEvalRunner({
+        id: "openai-compatible",
+        ...(options.deepseek ?? {}),
+        providerKind: "openai-compatible",
       });
     case "deepseek-baseline":
       return createDeepSeekBaselineEvalRunner({

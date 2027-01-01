@@ -35,9 +35,15 @@ export interface OpenAiCompatibleModelOptions {
 
 export class MissingApiKeyError extends Error {
   readonly code = "missing_api_key" as const;
-  constructor(message = "DEEPSEEK_API_KEY is unset; skipping live DeepSeek eval") {
+  /** Env var name that was expected (never a secret value). */
+  readonly apiKeyEnvVar: string | undefined;
+  constructor(
+    message = "DEEPSEEK_API_KEY is unset; skipping live DeepSeek eval",
+    apiKeyEnvVar?: string,
+  ) {
     super(message);
     this.name = "MissingApiKeyError";
+    this.apiKeyEnvVar = apiKeyEnvVar;
   }
 }
 
@@ -367,6 +373,13 @@ export function createOpenAiCompatibleToolLoopModel(
   };
 }
 
+/**
+ * Resolve DeepSeek-named env config.
+ *
+ * For OpenAI-compatible / Grok Build / custom `--api-key-env` switching, prefer
+ * {@link resolveLiveProviderConfig} from `live-provider-config.ts` so all
+ * live runners share one resolution path.
+ */
 export function resolveDeepSeekConfig(env: NodeJS.ProcessEnv = process.env): {
   apiKey: string | undefined;
   baseUrl: string;
@@ -374,8 +387,44 @@ export function resolveDeepSeekConfig(env: NodeJS.ProcessEnv = process.env): {
 } {
   return {
     apiKey: env.DEEPSEEK_API_KEY?.trim() || undefined,
-    baseUrl:
-      env.DEEPSEEK_BASE_URL?.trim() || DEFAULT_DEEPSEEK_BASE_URL,
+    baseUrl: env.DEEPSEEK_BASE_URL?.trim() || DEFAULT_DEEPSEEK_BASE_URL,
     model: env.DEEPSEEK_MODEL?.trim() || DEFAULT_DEEPSEEK_MODEL,
+  };
+}
+
+/**
+ * Resolve OpenAI-compatible env with DeepSeek fallbacks (X11-D).
+ * Prefer {@link resolveLiveProviderConfig} when the provider kind is known.
+ */
+export function resolveOpenAiCompatibleConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): {
+  apiKey: string | undefined;
+  baseUrl: string;
+  model: string;
+  apiKeyEnvVar: string;
+} {
+  const apiKeyEnvVar = env.OPENAI_COMPAT_API_KEY?.trim()
+    ? "OPENAI_COMPAT_API_KEY"
+    : env.OPENAI_API_KEY?.trim()
+      ? "OPENAI_API_KEY"
+      : "DEEPSEEK_API_KEY";
+  return {
+    apiKey:
+      env.OPENAI_COMPAT_API_KEY?.trim() ||
+      env.OPENAI_API_KEY?.trim() ||
+      env.DEEPSEEK_API_KEY?.trim() ||
+      undefined,
+    baseUrl:
+      env.OPENAI_COMPAT_BASE_URL?.trim() ||
+      env.OPENAI_BASE_URL?.trim() ||
+      env.DEEPSEEK_BASE_URL?.trim() ||
+      DEFAULT_DEEPSEEK_BASE_URL,
+    model:
+      env.OPENAI_COMPAT_MODEL?.trim() ||
+      env.OPENAI_MODEL?.trim() ||
+      env.DEEPSEEK_MODEL?.trim() ||
+      DEFAULT_DEEPSEEK_MODEL,
+    apiKeyEnvVar,
   };
 }
