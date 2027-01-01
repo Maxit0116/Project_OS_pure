@@ -2,6 +2,18 @@
   "version": 1,
   "packs": [
     {
+      "id": "wfp_sample_team_board",
+      "title": "[DEV] Sample · Team Board (UI Wireframe)",
+      "status": "draft",
+      "version": 0,
+      "fidelity": "l1_annotated",
+      "featureId": null,
+      "screenCount": 4,
+      "createdAt": "2027-01-01T17:35:27.554Z",
+      "updatedAt": "2027-01-01T17:35:27.555Z",
+      "prompt": "[DEV ONLY — remove before ship] From-scratch team collaboration board with list, detail, empty, and error screens. Explore Diagram Graph · ui-wireframe rail, notebook, freeze, gaps, and Agent handoff."
+    },
+    {
       "id": "wf_checkout",
       "title": "Checkout flow",
       "status": "draft",

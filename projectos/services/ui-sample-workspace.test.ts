@@ -99,4 +99,26 @@ describe("ui sample workspace detection", () => {
       api.getFileContent(project.projectId, ".projectos/project.json"),
     ).rejects.toMatchObject({ code: "file_not_found" });
   });
+
+  it("openWorkspace(sample-ui-workbench) exposes wireframe packs with screens + gaps", async () => {
+    const sampleUi = resolve("..", "sample-ui-workbench");
+    const api = new ProjectOSLocalApi({ sampleWorkspaceRoot: sampleUi });
+    const project = await api.openWorkspace(sampleUi);
+    const packs = await api.listWireframePacks(project.projectId);
+    expect(packs.length).toBeGreaterThan(0);
+    expect(packs.some((pack) => pack.id === "wfp_sample_team_board")).toBe(true);
+
+    const pack = await api.getWireframePack(project.projectId, "wfp_sample_team_board");
+    expect(pack).not.toBeNull();
+    expect(pack!.screens.length).toBeGreaterThanOrEqual(4);
+    expect(pack!.screens.every((screen) => Boolean(screen.htmlRelPath))).toBe(true);
+    expect(
+      pack!.screens.every((screen) =>
+        screen.htmlRelPath.includes(".projectos/wireframes/wfp_sample_team_board/"),
+      ),
+    ).toBe(true);
+
+    const gaps = await api.listWireframeGaps(project.projectId, "wfp_sample_team_board");
+    expect(gaps.length).toBeGreaterThan(0);
+  });
 });

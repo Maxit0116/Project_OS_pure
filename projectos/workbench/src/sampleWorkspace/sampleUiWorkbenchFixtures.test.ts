@@ -15,7 +15,11 @@ import { ReminderTimelineDocumentSchema } from '@contracts/reminder-graph'
 import { FileTimelineIndexSchema } from '@contracts/file-timeline'
 import { ChatSessionIndexSchema, ChatSessionRecordSchema } from '@contracts/chat-session'
 import { DiagramIndexSchema } from '@contracts/diagram-graph'
-import { WireframePackIndexSchema, WireframePackSchema } from '@contracts/ui-wireframe-pack'
+import {
+  WireframeGapSchema,
+  WireframePackIndexSchema,
+  WireframePackSchema,
+} from '@contracts/ui-wireframe-pack'
 import { SpatialPinIndexSchema, SpatialPinSchema } from '@contracts/spatial-pin'
 import { LoopGraphIndexSchema, normalizeLoopGraphDocument } from '@contracts/loop-graph'
 import {
@@ -88,11 +92,29 @@ describe('sample-ui-workbench fixtures', () => {
         .length,
     ).toBeGreaterThan(0)
     expect(DiagramIndexSchema.parse(readJson(join(projectosRoot, 'diagrams', 'index.json'))).artifacts.length).toBeGreaterThan(0)
-    expect(WireframePackIndexSchema.parse(readJson(join(projectosRoot, 'wireframes', 'index.json'))).packs.length).toBeGreaterThan(0)
+    const wireframeIndex = WireframePackIndexSchema.parse(
+      readJson(join(projectosRoot, 'wireframes', 'index.json')),
+    )
+    expect(wireframeIndex.packs.length).toBeGreaterThan(0)
     expect(
       WireframePackSchema.parse(readJson(join(projectosRoot, 'wireframes', 'wf_checkout', 'draft.json'))).screens
         .length,
     ).toBeGreaterThan(0)
+    const teamBoard = WireframePackSchema.parse(
+      readJson(join(projectosRoot, 'wireframes', 'wfp_sample_team_board', 'draft.json')),
+    )
+    expect(teamBoard.screens.length).toBeGreaterThanOrEqual(4)
+    for (const screen of teamBoard.screens) {
+      expect(existsSync(join(sampleRoot, screen.htmlRelPath))).toBe(true)
+    }
+    const gaps = readJson(
+      join(projectosRoot, 'wireframes', 'wfp_sample_team_board', 'gaps.json'),
+    ) as unknown[]
+    expect(gaps.length).toBeGreaterThan(0)
+    for (const gap of gaps) {
+      WireframeGapSchema.parse(gap)
+    }
+    expect(wireframeIndex.packs.some((pack) => pack.id === 'wfp_sample_team_board')).toBe(true)
     expect(SpatialPinIndexSchema.parse(readJson(join(projectosRoot, 'spatial-pins', 'index.json'))).heads.length).toBeGreaterThan(0)
     expect(
       SpatialPinSchema.parse(readJson(join(projectosRoot, 'spatial-pins', 'pin_checkout_total.json'))).id,
@@ -130,6 +152,7 @@ describe('sample-ui-workbench fixtures', () => {
     expect(signals['spatial-captures']).toBe(true)
     expect(signals.code).toBe(true)
     expect(signals.settings).toBe(true)
+    expect(signals.wireframes).toBe(true)
   })
 
   it('graph + features linked files exist under sample-ui-workbench/src', () => {

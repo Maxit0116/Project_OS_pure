@@ -61,4 +61,38 @@ describe('diagramGraphSampleStore', () => {
     useDiagramGraphSampleStore.getState().disable()
     expect(useDiagramGraphSampleStore.getState().enabled).toBe(false)
   })
+
+  it('preserves wireframe surface + pack across applyToWorkbench remounts', () => {
+    useDiagramGraphSampleStore.getState().disable()
+    useWireframePackStore.getState().clear()
+    useDiagramGraphSampleStore.getState().enable('gallery', { openOverlay: false })
+
+    const pack = buildDiagramSampleWireframePack()
+    useWireframePackStore.setState({
+      packs: [
+        {
+          id: pack.id,
+          title: pack.title,
+          status: pack.status,
+          version: pack.version,
+          fidelity: pack.fidelity,
+          featureId: pack.featureId ?? null,
+          screenCount: pack.screens.length,
+          createdAt: pack.createdAt,
+          updatedAt: pack.updatedAt,
+          prompt: pack.prompt,
+        },
+      ],
+      currentPack: pack,
+      currentScreenId: pack.screens[0]!.id,
+      error: null,
+      busy: false,
+    })
+    useDiagramGraphStore.setState({ surfaceMode: 'wireframe', typeHint: 'ui-wireframe' })
+
+    useDiagramGraphSampleStore.getState().applyToWorkbench()
+    expect(useDiagramGraphStore.getState().surfaceMode).toBe('wireframe')
+    expect(useWireframePackStore.getState().currentPack?.id).toBe(pack.id)
+    expect(useWireframePackStore.getState().currentScreenId).toBe(pack.screens[0]!.id)
+  })
 })

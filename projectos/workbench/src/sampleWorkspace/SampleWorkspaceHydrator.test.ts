@@ -18,6 +18,10 @@ import {
   syncSampleWorkspaceHydration,
   teardownSampleWorkspaceHydration,
 } from './SampleWorkspaceHydrator'
+import {
+  readCommittedSampleViewSignals,
+  readCommittedWireframePackFixtures,
+} from './committedSampleViewSignals'
 import { SAMPLE_DIFF_RUN_ID } from './sampleDiffFixture'
 import { isSampleWorkspaceHydrationActive } from './sampleWorkspaceActive'
 import { STAGE_RADIAL_SAMPLE_VIEW_IDS } from './stageRadialSampleViews'
@@ -97,6 +101,11 @@ describe('SampleWorkspaceHydrator', () => {
     for (const id of STAGE_RADIAL_SAMPLE_VIEW_IDS) {
       expect(populated[id], id).toBe(true)
     }
+
+    const wireframes = readCommittedWireframePackFixtures()
+    expect(wireframes.ok, wireframes.reason).toBe(true)
+    expect(readCommittedSampleViewSignals().wireframes).toBe(true)
+    expect(wireframes.packs.some((pack) => pack.id === 'wfp_sample_team_board')).toBe(true)
   })
 
   it('does not steal Function Map, overlays, or the active chat session', async () => {

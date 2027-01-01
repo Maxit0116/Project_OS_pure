@@ -1,4 +1,4 @@
-import { useEffect, useMemo, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import {
   ChevronDown,
   ChevronRight,
@@ -7,9 +7,14 @@ import {
   PinOff,
   PanelLeft,
 } from 'lucide-react'
+import { metaFromPack } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useWireframePackStore } from '../../state/wireframePackStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import {
+  buildDiagramSampleWireframePack,
+} from '../DiagramGraph/sample/diagramGraphSampleData'
+import { useDiagramGraphSampleStore } from '../DiagramGraph/sample/diagramGraphSampleStore'
 import Button from '../ui/Button'
 import { useRevealRail } from './useRevealRail'
 import styles from './WireframePackWorkspace.module.css'
@@ -80,21 +85,45 @@ export default function WireframePackWorkspace() {
 
   const leftRail = useRevealRail(LEFT_PIN_KEY)
   const rightRail = useRevealRail(RIGHT_PIN_KEY)
+  const projectId = project?.projectId
+  const previousProjectIdRef = useRef<string | undefined>(undefined)
 
   useEffect(() => {
-    if (!project) return
+    const previous = previousProjectIdRef.current
+    previousProjectIdRef.current = projectId
+    // Only clear when switching to a different workspace — never on first mount /
+    // remount of the same project (that race wiped loadForWorkspace / sample hydrate).
+    if (previous !== undefined && previous !== projectId) {
+      clear()
+    }
+  }, [projectId, clear])
+
+  useEffect(() => {
+    if (!projectId) return
     void (async () => {
       await loadForWorkspace()
       const state = useWireframePackStore.getState()
-      if (state.currentPack || state.packs.length === 0) return
-      const first = state.packs[0]
-      if (first) await state.selectPack(first.id)
+      if (state.currentPack) return
+      if (state.packs.length > 0) {
+        const first = state.packs[0]
+        if (first) await state.selectPack(first.id)
+        return
+      }
+      // Offline / in-memory preview fallback while Diagram Graph sample mode is on.
+      if (!useDiagramGraphSampleStore.getState().enabled) return
+      const pack = buildDiagramSampleWireframePack()
+      useWireframePackStore.setState({
+        packs: [metaFromPack(pack)],
+        currentPack: pack,
+        currentScreenId: null,
+        expandedPackIds: state.expandedPackIds.includes(pack.id)
+          ? state.expandedPackIds
+          : [...state.expandedPackIds, pack.id],
+        error: null,
+        busy: false,
+      })
     })()
-  }, [project, loadForWorkspace])
-
-  useEffect(() => {
-    clear()
-  }, [project?.projectId, clear])
+  }, [projectId, loadForWorkspace])
 
   const stagePack = pendingPackUpdate?.proposedPack ?? currentPack
 

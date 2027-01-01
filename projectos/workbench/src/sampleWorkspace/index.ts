@@ -18,4 +18,7 @@ export {
   UI_SAMPLE_MANIFEST_RELATIVE_PATH,
   type UiSampleManifest,
 } from './types'
-export { readCommittedSampleViewSignals } from './committedSampleViewSignals'
+export {
+  readCommittedSampleViewSignals,
+  readCommittedWireframePackFixtures,
+} from './committedSampleViewSignals'
