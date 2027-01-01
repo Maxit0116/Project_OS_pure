@@ -13,6 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 
 import {
   ExperienceUnitSchema,
@@ -768,4 +769,168 @@ export function createRepoLessonExperienceStore(
     ...options,
     allowCrossUserExport: options.allowCrossUserExport === true,
   });
+}
+
+/** Default on-disk private lesson store path (repo-scoped, never system-prefix). */
+export const DEFAULT_REPO_LESSON_STORE_RELPATH =
+  ".projectos/experience/repo-lessons.jsonl";
+
+export function resolveRepoLessonStorePath(
+  workspaceRoot: string,
+  relPath: string = DEFAULT_REPO_LESSON_STORE_RELPATH,
+): string {
+  const root = workspaceRoot.trim();
+  if (!root) {
+    throw new Error("resolveRepoLessonStorePath requires a workspaceRoot");
+  }
+  const cleaned = relPath.replace(/\\/g, "/").replace(/^\/+/u, "");
+  return join(root, ...cleaned.split("/").filter(Boolean));
+}
+
+/**
+ * Load (or create empty) the repo-private lesson store under workspaceRoot.
+ * Strictly repo-scoped — never touches a system/global prefix.
+ */
+export function loadRepoLessonExperienceStore(
+  workspaceRoot: string,
+  relPath: string = DEFAULT_REPO_LESSON_STORE_RELPATH,
+): ExperienceStore {
+  const filePath = resolveRepoLessonStorePath(workspaceRoot, relPath);
+  try {
+    return ExperienceStore.loadFromJsonl(filePath);
+  } catch {
+    return createRepoLessonExperienceStore();
+  }
+}
+
+/**
+ * Persist the private lesson store back to the repo-scoped JSONL path.
+ */
+export function saveRepoLessonExperienceStore(
+  workspaceRoot: string,
+  store: ExperienceStore,
+  relPath: string = DEFAULT_REPO_LESSON_STORE_RELPATH,
+): string {
+  const filePath = resolveRepoLessonStorePath(workspaceRoot, relPath);
+  store.saveToJsonl(filePath);
+  return filePath;
+}
+
+export type TurnOneRepoExperienceInput = {
+  workspaceRoot: string;
+  taskPrompt: string;
+  maxTokens?: number;
+  changedFiles?: readonly string[];
+  store?: ExperienceStore;
+  storeRelPath?: string;
+  now?: string;
+  gitNameOnlyDiff?: RecallRepoLessonsInput["gitNameOnlyDiff"];
+};
+
+/**
+ * Read-only Turn-1 user-context injection block (≤120 tokens by default).
+ * NEVER intended for system-prompt injection — keeps zero system-prefix drift.
+ */
+export function getTurnOneRepoExperience(
+  input: TurnOneRepoExperienceInput,
+): RecallRepoLessonsResult & { storePath: string } {
+  const maxTokens =
+    typeof input.maxTokens === "number" &&
+    Number.isFinite(input.maxTokens) &&
+    input.maxTokens > 0
+      ? Math.floor(input.maxTokens)
+      : 120;
+  const store =
+    input.store ??
+    loadRepoLessonExperienceStore(
+      input.workspaceRoot,
+      input.storeRelPath ?? DEFAULT_REPO_LESSON_STORE_RELPATH,
+    );
+  const recallInput: RecallRepoLessonsInput = {
+    store,
+    taskPrompt: input.taskPrompt,
+    workspaceRoot: input.workspaceRoot,
+    maxTokens,
+    maxLessons: DEFAULT_RECALL_MAX_LESSONS,
+  };
+  if (input.changedFiles) recallInput.changedFiles = input.changedFiles;
+  if (input.now) recallInput.now = input.now;
+  if (input.gitNameOnlyDiff) {
+    recallInput.gitNameOnlyDiff = input.gitNameOnlyDiff;
+  }
+  const recalled = recallRepoLessons(recallInput);
+  return {
+    ...recalled,
+    storePath: resolveRepoLessonStorePath(
+      input.workspaceRoot,
+      input.storeRelPath ?? DEFAULT_REPO_LESSON_STORE_RELPATH,
+    ),
+  };
+}
+
+export type RunExperienceSummary = {
+  verified: boolean;
+  passed: boolean;
+  lessons?: readonly VerifiedRunLessonCandidate[];
+  buildTestCommands?: readonly string[];
+  failureGotchas?: readonly string[];
+  architecturalInvariants?: readonly string[];
+  touchedPaths?: readonly string[];
+  boundSymbols?: readonly string[];
+  commitSha?: string;
+  maxLessons?: number;
+  now?: string;
+};
+
+/**
+ * Persist distilled lessons from a verified-passing run into the repo-private
+ * store. No-ops (and does not write) when verified/passed gates fail.
+ */
+export function recordRunExperience(
+  workspaceRoot: string,
+  runSummary: RunExperienceSummary,
+  options?: {
+    store?: ExperienceStore;
+    storeRelPath?: string;
+    persist?: boolean;
+  },
+): RecordVerifiedRunLessonResult & { storePath: string; persisted: boolean } {
+  const storeRelPath =
+    options?.storeRelPath ?? DEFAULT_REPO_LESSON_STORE_RELPATH;
+  const store =
+    options?.store ?? loadRepoLessonExperienceStore(workspaceRoot, storeRelPath);
+  const recordInput: RecordVerifiedRunLessonInput = {
+    store,
+    verified: runSummary.verified,
+    passed: runSummary.passed,
+  };
+  if (runSummary.lessons) recordInput.lessons = runSummary.lessons;
+  if (runSummary.buildTestCommands) {
+    recordInput.buildTestCommands = runSummary.buildTestCommands;
+  }
+  if (runSummary.failureGotchas) {
+    recordInput.failureGotchas = runSummary.failureGotchas;
+  }
+  if (runSummary.architecturalInvariants) {
+    recordInput.architecturalInvariants = runSummary.architecturalInvariants;
+  }
+  if (runSummary.touchedPaths) {
+    recordInput.touchedPaths = runSummary.touchedPaths;
+  }
+  if (runSummary.boundSymbols) {
+    recordInput.boundSymbols = runSummary.boundSymbols;
+  }
+  if (runSummary.commitSha) recordInput.commitSha = runSummary.commitSha;
+  if (typeof runSummary.maxLessons === "number") {
+    recordInput.maxLessons = runSummary.maxLessons;
+  }
+  if (runSummary.now) recordInput.now = runSummary.now;
+
+  const result = recordVerifiedRunLesson(recordInput);
+  const shouldPersist = options?.persist !== false && result.recorded.length > 0;
+  let storePath = resolveRepoLessonStorePath(workspaceRoot, storeRelPath);
+  if (shouldPersist) {
+    storePath = saveRepoLessonExperienceStore(workspaceRoot, store, storeRelPath);
+  }
+  return { ...result, storePath, persisted: shouldPersist };
 }

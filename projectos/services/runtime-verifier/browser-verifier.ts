@@ -39,6 +39,20 @@ export interface HttpBodyAssertion {
   expectJsonSubset?: Record<string, unknown>;
   /** Max acceptable response time in ms. */
   maxResponseTimeMs?: number;
+  /**
+   * Case-insensitive response header name → exact expected value.
+   * Values are compared lower-cased (useful for Content-Type SSE checks).
+   */
+  expectHeaders?: Record<string, string>;
+  /**
+   * When true (or when expectHeaders request an event-stream Content-Type),
+   * read the body as a bounded SSE drain instead of awaiting full stream end.
+   */
+  expectEventStream?: boolean;
+  /** Required SSE event names (e.g. `ready`, `tick`, `done`). */
+  expectSseEvents?: string[];
+  /** Max bytes to drain from an SSE / streaming body (default 64 KiB). */
+  maxStreamBytes?: number;
 }
 
 export interface BrowserVerifyRequest {
@@ -191,11 +205,84 @@ function isJsonSubset(
   return { ok: true };
 }
 
+function headerMapFromResponse(headers: Headers): Map<string, string> {
+  const map = new Map<string, string>();
+  headers.forEach((value, key) => {
+    map.set(key.toLowerCase(), value);
+  });
+  return map;
+}
+
+function applyHeaderAssertions(
+  headers: Headers | Map<string, string>,
+  assertion: HttpBodyAssertion | undefined,
+): string[] {
+  if (!assertion?.expectHeaders) return [];
+  const errors: string[] = [];
+  const lookup =
+    headers instanceof Map
+      ? headers
+      : headerMapFromResponse(headers);
+  for (const [name, want] of Object.entries(assertion.expectHeaders)) {
+    const got = lookup.get(name.toLowerCase());
+    if (got === undefined) {
+      errors.push(`missing response header ${JSON.stringify(name)}`);
+      continue;
+    }
+    if (got.toLowerCase() !== want.toLowerCase()) {
+      errors.push(
+        `header ${JSON.stringify(name)}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`,
+      );
+    }
+  }
+  return errors;
+}
+
+function applySseAssertions(
+  bodyText: string,
+  assertion: HttpBodyAssertion | undefined,
+): string[] {
+  if (!assertion) return [];
+  const errors: string[] = [];
+  const wantsStream =
+    assertion.expectEventStream === true ||
+    Boolean(
+      assertion.expectHeaders &&
+        Object.entries(assertion.expectHeaders).some(
+          ([k, v]) =>
+            k.toLowerCase() === "content-type" &&
+            v.toLowerCase().includes("text/event-stream"),
+        ),
+    ) ||
+    (assertion.expectSseEvents !== undefined &&
+      assertion.expectSseEvents.length > 0);
+
+  if (!wantsStream) return errors;
+
+  // Reject one-shot JSON masquerading as an SSE endpoint (classic X4 fail mode).
+  const trimmed = bodyText.trim();
+  if (
+    (trimmed.startsWith("{") || trimmed.startsWith("[")) &&
+    !trimmed.includes("event:")
+  ) {
+    errors.push("sse-stream: body looks like JSON, not text/event-stream frames");
+  }
+
+  for (const eventName of assertion.expectSseEvents ?? []) {
+    const needle = `event: ${eventName}`;
+    if (!bodyText.includes(needle)) {
+      errors.push(`sse-stream: missing event ${JSON.stringify(eventName)}`);
+    }
+  }
+  return errors;
+}
+
 function applyHttpAssertions(
   bodyText: string,
   status: number,
   responseTimeMs: number,
   assertion: HttpBodyAssertion | undefined,
+  headers?: Headers | Map<string, string>,
 ): string[] {
   if (!assertion) return [];
   const errors: string[] = [];
@@ -213,6 +300,10 @@ function applyHttpAssertions(
       `response time ${responseTimeMs}ms exceeds max ${assertion.maxResponseTimeMs}ms`,
     );
   }
+  if (headers) {
+    errors.push(...applyHeaderAssertions(headers, assertion));
+  }
+  errors.push(...applySseAssertions(bodyText, assertion));
   if (
     assertion.bodyIncludes !== undefined &&
     !bodyText.includes(assertion.bodyIncludes)
@@ -251,6 +342,99 @@ function applyHttpAssertions(
     }
   }
   return errors;
+}
+
+/**
+ * Drain a potentially endless SSE/stream body until:
+ * - all `untilIncludes` substrings appear, or
+ * - maxBytes / remaining timeout is hit, or
+ * - the upstream closes.
+ */
+export async function drainStreamingBody(
+  res: Response,
+  options: {
+    timeoutMs: number;
+    maxBytes?: number;
+    untilIncludes?: readonly string[];
+    startedAt?: number;
+  },
+): Promise<string> {
+  const maxBytes = options.maxBytes ?? 64 * 1024;
+  const startedAt = options.startedAt ?? Date.now();
+  const until = options.untilIncludes ?? [];
+
+  // Non-streaming / fully buffered responses (node-fetch polyfills, mocks).
+  if (!res.body || typeof (res.body as ReadableStream).getReader !== "function") {
+    return res.text();
+  }
+
+  const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (text.length < maxBytes) {
+      const remaining = options.timeoutMs - (Date.now() - startedAt);
+      if (remaining <= 0) break;
+      const readPromise = reader.read();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timed = await Promise.race([
+        readPromise.then((chunk) => ({ kind: "chunk" as const, chunk })),
+        new Promise<{ kind: "timeout" }>((resolve) => {
+          timer = setTimeout(() => resolve({ kind: "timeout" }), remaining);
+          timer.unref?.();
+        }),
+      ]);
+      if (timer) clearTimeout(timer);
+      if (timed.kind === "timeout") {
+        try {
+          await reader.cancel("sse-drain-timeout");
+        } catch {
+          // ignore
+        }
+        break;
+      }
+      const { done, value } = timed.chunk;
+      if (done) break;
+      if (value && value.byteLength > 0) {
+        text += decoder.decode(value, { stream: true });
+        if (until.length > 0 && until.every((needle) => text.includes(needle))) {
+          try {
+            await reader.cancel("sse-drain-complete");
+          } catch {
+            // ignore
+          }
+          break;
+        }
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
+  }
+  text += decoder.decode();
+  return text.slice(0, maxBytes);
+}
+
+function wantsStreamingDrain(assertion: HttpBodyAssertion | undefined): boolean {
+  if (!assertion) return false;
+  if (assertion.expectEventStream === true) return true;
+  if (assertion.expectSseEvents && assertion.expectSseEvents.length > 0) {
+    return true;
+  }
+  if (assertion.expectHeaders) {
+    for (const [k, v] of Object.entries(assertion.expectHeaders)) {
+      if (
+        k.toLowerCase() === "content-type" &&
+        v.toLowerCase().includes("text/event-stream")
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function applyDomAssertionsAsBody(
@@ -327,7 +511,22 @@ async function verifyViaHttp(
       ...(request.body !== undefined ? { body: request.body } : {}),
     };
     const res = await fetchImpl(request.url, init);
-    const bodyText = await res.text();
+    const untilIncludes: string[] = [];
+    const httpAssertions = request.httpAssertions;
+    if (httpAssertions?.bodyIncludes) {
+      untilIncludes.push(httpAssertions.bodyIncludes);
+    }
+    for (const eventName of httpAssertions?.expectSseEvents ?? []) {
+      untilIncludes.push(`event: ${eventName}`);
+    }
+    const bodyText = wantsStreamingDrain(httpAssertions)
+      ? await drainStreamingBody(res, {
+          timeoutMs,
+          startedAt: started,
+          maxBytes: httpAssertions?.maxStreamBytes,
+          untilIncludes,
+        })
+      : await res.text();
     const responseTimeMs = Date.now() - started;
     const assertionErrors = [
       ...applyHttpAssertions(
@@ -335,6 +534,7 @@ async function verifyViaHttp(
         res.status,
         responseTimeMs,
         request.httpAssertions,
+        res.headers,
       ),
       ...applyDomAssertionsAsBody(bodyText, request.domAssertions),
     ];
