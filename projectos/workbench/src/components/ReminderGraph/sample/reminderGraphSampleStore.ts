@@ -33,7 +33,10 @@ function rebuild(
 }
 
 export function reminderGraphSampleEnabled(): boolean {
-  return Boolean(import.meta.env.DEV) && useReminderGraphSampleStore.getState().enabled
+  const sandbox =
+    import.meta.env.VITE_PROJECTOS_SANDBOX === '1' ||
+    import.meta.env.VITE_PROJECTOS_SANDBOX === 'true'
+  return (Boolean(import.meta.env.DEV) || sandbox) && useReminderGraphSampleStore.getState().enabled
 }
 
 export const useReminderGraphSampleStore = create<ReminderGraphSampleState>(

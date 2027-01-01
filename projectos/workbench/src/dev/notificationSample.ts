@@ -111,7 +111,8 @@ const SAMPLE_BODIES: Record<AppNotificationKind, { title: string; body: string }
 }
 
 export function runNotificationSample(scenario: NotificationSampleScenario) {
-  if (!import.meta.env.DEV) return
+  // Normal Workbench production builds never expose this. Sandbox + Vite DEV may.
+  if (!import.meta.env.DEV && import.meta.env.VITE_PROJECTOS_SANDBOX !== '1') return
 
   switch (scenario) {
     case 'clear':

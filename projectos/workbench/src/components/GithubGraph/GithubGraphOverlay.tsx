@@ -104,7 +104,6 @@ import {
 } from './githubGraphReload'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
-import GithubGraphSampleToolbar from './sample/GithubGraphSampleToolbar'
 import { useGithubGraphSampleStore } from './sample/githubGraphSampleStore'
 import styles from './GithubGraphOverlay.module.css'
 
@@ -2294,7 +2293,6 @@ export default function GithubGraphOverlay() {
             ) : null}
           </GraphOverlayHeaderTitle>
           <div className={`${styles.headerActions} ${headerStyles.trailing}`}>
-            <GithubGraphSampleToolbar />
             {activeMode === 'partition' ? (
               <button
                 type="button"

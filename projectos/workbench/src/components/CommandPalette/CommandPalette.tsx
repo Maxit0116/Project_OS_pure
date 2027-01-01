@@ -51,9 +51,6 @@ export default function CommandPalette() {
   const overlayTokenRef = useRef(Symbol('command-palette'))
   const inputRef = useRef<HTMLInputElement>(null)
   const phase = useWorkbenchStore((s) => s.phase)
-  const runGoogleLoginScenario = useWorkbenchStore((s) => s.runGoogleLoginScenario)
-  const triggerAuthError = useWorkbenchStore((s) => s.triggerAuthError)
-  const resetDemo = useWorkbenchStore((s) => s.resetDemo)
   const togglePanel = useBottomDockStore((s) => s.togglePanel)
   const setActiveView = useBottomDockStore((s) => s.setActiveView)
   const killActiveTab = useTerminalStore((s) => s.killActiveTab)
@@ -355,26 +352,6 @@ export default function CommandPalette() {
         },
       )
 
-      cmds.push(
-        {
-          id: 'demo-google-login',
-          label: ts('demo.googleLogin'),
-          group: ts('commandPalette.groupDemo'),
-          action: () => void runGoogleLoginScenario(),
-        },
-        {
-          id: 'demo-trigger-error',
-          label: ts('demo.triggerError'),
-          group: ts('commandPalette.groupDemo'),
-          action: () => void triggerAuthError(),
-        },
-        {
-          id: 'demo-reset',
-          label: ts('demo.reset'),
-          group: ts('commandPalette.groupDemo'),
-          action: () => void resetDemo(),
-        },
-      )
     }
 
     graph?.nodes.forEach((n) => {
@@ -398,7 +375,7 @@ export default function CommandPalette() {
     }
 
     return cmds
-  }, [graph, tree, selectNode, selectFile, setCenterTab, setLocale, locale, ts, phase, runGoogleLoginScenario, triggerAuthError, resetDemo, togglePanel, setActiveView, killActiveTab, splitTerminal, pushToast, rescanStructureGraph])
+  }, [graph, tree, selectNode, selectFile, setCenterTab, setLocale, locale, ts, phase, togglePanel, setActiveView, killActiveTab, splitTerminal, pushToast, rescanStructureGraph])
 
   const filtered = filterCommandPaletteEntries(commands, query, mode)
 

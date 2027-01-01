@@ -346,6 +346,18 @@ export function spawnSync(): {
 export function spawn(): never {
   return unavailable('child_process.spawn')
 }
+export function execFile(
+  ..._args: unknown[]
+): void {
+  const maybeCallback = _args[_args.length - 1]
+  if (typeof maybeCallback === 'function') {
+    maybeCallback(
+      new Error('[projectos] node:child_process.execFile is not available in the browser workbench.'),
+    )
+    return
+  }
+  unavailable('child_process.execFile')
+}
 export function execFileSync(): never {
   return unavailable('child_process.execFileSync')
 }
@@ -416,4 +428,17 @@ export const promises = {
   mkdir,
   mkdtemp,
   rm,
+}
+
+// node:util — minimal surface for LocalApi helpers pulled into the browser mock.
+export function promisify<TArgs extends unknown[], TResult>(
+  fn: (...args: [...TArgs, (error: Error | null, result?: TResult) => void]) => void,
+): (...args: TArgs) => Promise<TResult> {
+  return (...args: TArgs) =>
+    new Promise<TResult>((resolvePromise, reject) => {
+      fn(...args, (error: Error | null, result?: TResult) => {
+        if (error) reject(error)
+        else resolvePromise(result as TResult)
+      })
+    })
 }

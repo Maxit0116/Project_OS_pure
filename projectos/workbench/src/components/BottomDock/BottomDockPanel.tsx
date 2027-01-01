@@ -43,7 +43,6 @@ export default function BottomDockPanel({ centerSideInset, presence }: Props) {
         .map((entry) => entry.title),
     [activityEntries],
   )
-  const triggerAuthError = useWorkbenchStore((s) => s.triggerAuthError)
   const { ts } = useI18n()
   const bodyRef = useRef<HTMLPreElement>(null)
   const isNative = isDesktopApp()
@@ -104,7 +103,6 @@ export default function BottomDockPanel({ centerSideInset, presence }: Props) {
                           panelResizing={panelResizing}
                           terminalHeight={terminalHeight}
                           showPanelActions={index === 0}
-                          onSimulateAuthError={() => void triggerAuthError()}
                           onClosePanel={closePanel}
                         />
                       </div>
@@ -112,26 +110,13 @@ export default function BottomDockPanel({ centerSideInset, presence }: Props) {
                   ))}
                 </div>
               ) : (
-                <>
-                  <div className={styles.bar}>
-                    <div className={styles.actions}>
-                      <button
-                        type="button"
-                        className={styles.simulateBtn}
-                        onClick={() => void triggerAuthError()}
-                      >
-                        {ts('demo.simulateAuthError')}
-                      </button>
-                    </div>
-                  </div>
-                  <pre ref={bodyRef} className={styles.body}>
-                    {systemLines.length === 0 ? (
-                      <span className={styles.placeholder}>{ts('terminal.empty')}</span>
-                    ) : (
-                      systemLines.join('\n')
-                    )}
-                  </pre>
-                </>
+                <pre ref={bodyRef} className={styles.body}>
+                  {systemLines.length === 0 ? (
+                    <span className={styles.placeholder}>{ts('terminal.empty')}</span>
+                  ) : (
+                    systemLines.join('\n')
+                  )}
+                </pre>
               )
             ) : activeView === 'activity' ? (
               <ActivityView />

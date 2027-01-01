@@ -31,7 +31,6 @@ import ReminderGoalComposer from './ReminderGoalComposer'
 import ReminderItemDetail from './ReminderItemDetail'
 import ReminderNotificationCenter from './ReminderNotificationCenter'
 import ReminderTeamBoard from './ReminderTeamBoard'
-import ReminderGraphSampleToolbar from './sample/ReminderGraphSampleToolbar'
 import { useReminderGraphSampleStore } from './sample/reminderGraphSampleStore'
 import {
   applyReminderGraphSampleSession,
@@ -223,7 +222,6 @@ export default function ReminderGraphOverlay() {
             ) : null}
           </GraphOverlayHeaderTitle>
           <div className={headerStyles.trailing}>
-            {import.meta.env.DEV ? <ReminderGraphSampleToolbar /> : null}
             {page === 'timeline' ? (
               <button
                 type="button"

@@ -14,6 +14,11 @@ import {
   isDiagramSampleArtifactId,
 } from './diagramSampleLinks'
 
+const sandboxMode = vi.hoisted(() => ({ enabled: false }))
+vi.mock('../../../data/sandboxMode', () => ({
+  isSandboxMode: () => sandboxMode.enabled,
+}))
+
 function refsOf(record: ReturnType<typeof buildDiagramSampleSessions>[number]): DiagramRef[] {
   return [
     ...record.messages.flatMap((message) => message.diagramRefs ?? []),
@@ -127,7 +132,20 @@ describe('sample sessions stay in memory', () => {
 })
 
 describe('jumping to a sample diagram', () => {
-  it('loads the sample diagrams on demand instead of reporting the diagram as removed', async () => {
+  afterEach(() => {
+    sandboxMode.enabled = false
+  })
+
+  it('does not auto-enable sample mode outside the Frontend UI Sandbox', async () => {
+    sandboxMode.enabled = false
+    expect(useDiagramGraphSampleStore.getState().enabled).toBe(false)
+    const opened = await openDiagramById('diag_sample_sequence', { from: 'agent-flow' })
+    expect(opened).toBe(false)
+    expect(useDiagramGraphSampleStore.getState().enabled).toBe(false)
+  })
+
+  it('loads the sample diagrams on demand inside the Frontend UI Sandbox', async () => {
+    sandboxMode.enabled = true
     expect(useDiagramGraphSampleStore.getState().enabled).toBe(false)
     const opened = await openDiagramById('diag_sample_sequence', { from: 'agent-flow' })
     expect(opened).toBe(true)

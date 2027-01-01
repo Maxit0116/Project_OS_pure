@@ -29,7 +29,6 @@ export default function TerminalPanel({ centerSideInset, presence }: Props) {
   const terminalHeight = useWorkbenchStore((s) => s.terminalHeight)
   const adjustTerminalHeight = useWorkbenchStore((s) => s.adjustTerminalHeight)
   const terminalLines = useWorkbenchStore((s) => s.terminalLines)
-  const triggerAuthError = useWorkbenchStore((s) => s.triggerAuthError)
   const { ts } = useI18n()
   const bodyRef = useRef<HTMLPreElement>(null)
   const isNative = isDesktopApp()
@@ -78,7 +77,6 @@ export default function TerminalPanel({ centerSideInset, presence }: Props) {
                       panelResizing={panelResizing}
                       terminalHeight={terminalHeight}
                       showPanelActions={index === 0}
-                      onSimulateAuthError={() => void triggerAuthError()}
                       onClosePanel={closePanel}
                     />
                   </div>
@@ -88,15 +86,8 @@ export default function TerminalPanel({ centerSideInset, presence }: Props) {
           ) : (
             <>
               <div className={styles.bar}>
-                <span className={styles.title}>{ts('demo.terminal')}</span>
+                <span className={styles.title}>{ts('bottomDock.views.terminal')}</span>
                 <div className={styles.actions}>
-                  <button
-                    type="button"
-                    className={styles.simulateBtn}
-                    onClick={() => void triggerAuthError()}
-                  >
-                    {ts('demo.simulateAuthError')}
-                  </button>
                   <button
                     type="button"
                     className={styles.simulateBtn}

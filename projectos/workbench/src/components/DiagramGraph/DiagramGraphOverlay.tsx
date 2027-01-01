@@ -37,8 +37,6 @@ import {
 } from './diagramGraphRailLayout'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
-import DiagramGraphSampleToolbar from './sample/DiagramGraphSampleToolbar'
-import DiagramSampleLinkBar from './sample/DiagramSampleLinkBar'
 import { useDiagramGraphSampleStore } from './sample/diagramGraphSampleStore'
 import styles from './DiagramGraphOverlay.module.css'
 
@@ -261,7 +259,6 @@ export default function DiagramGraphOverlay() {
             ) : null}
           </GraphOverlayHeaderTitle>
           <div className={headerStyles.trailing}>
-            <DiagramGraphSampleToolbar />
             <button
               type="button"
               className={styles.closeButton}
@@ -374,7 +371,6 @@ export default function DiagramGraphOverlay() {
               />
 
               <div className={styles.main}>
-                <DiagramSampleLinkBar />
                 <DiagramSourceBar />
                 <div className={styles.stageRow}>
                   <DiagramStagePager orderedDiagramIds={orderedDiagramIds} />

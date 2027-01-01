@@ -13,7 +13,6 @@ import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import BrowserPanel from './BrowserPanel'
 import BrowserSidebar from './BrowserSidebar'
-import BrowserHtmlDocSampleToolbar from './sample/BrowserHtmlDocSampleToolbar'
 import { useBrowserHtmlDocSampleStore } from './sample/browserHtmlDocSampleStore'
 import styles from './BrowserOverlay.module.css'
 
@@ -36,7 +35,6 @@ export function BrowserOverlayContent({ onClose }: { onClose: () => void }) {
           <h2 className={styles.title}>{ts('centerTabs.browser')}</h2>
         </GraphOverlayHeaderTitle>
         <div className={headerStyles.trailing}>
-          <BrowserHtmlDocSampleToolbar />
           <button
             type="button"
             className={styles.closeButton}

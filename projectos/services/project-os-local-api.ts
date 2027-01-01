@@ -1060,8 +1060,6 @@ export function resolveSeedDevWireframeSample(explicit?: boolean): boolean {
 
 export class ProjectOSLocalApi implements ProjectOSApi {
   private readonly sampleWorkspaceRoot: string | undefined;
-  /** DEV ONLY — see ProjectOSLocalApiOptions.seedDevWireframeSample. */
-  private readonly seedDevWireframeSample: boolean;
   private readonly workspaceStore: ProjectOSWorkspaceStore;
   private readonly secretStore: SecretStore;
   protected readonly settingsService: SettingsService;
@@ -1176,9 +1174,9 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   constructor(options: ProjectOSLocalApiOptions = {}) {
     this.executors = options.executors ?? new ExecutorRegistry();
     this.sampleWorkspaceRoot = options.sampleWorkspaceRoot;
-    this.seedDevWireframeSample = resolveSeedDevWireframeSample(
-      options.seedDevWireframeSample,
-    );
+    // seedDevWireframeSample is accepted for API compat but never auto-runs;
+    // use `npm run wireframe:seed-sample` or PROJECTOS_SEED_WIREFRAME_SAMPLE tooling.
+    void resolveSeedDevWireframeSample(options.seedDevWireframeSample);
     this.workspaceStore = options.workspaceStore ?? new ProjectOSWorkspaceStore();
     this.secretStore = options.secretStore ?? new InMemorySecretStore();
     this.settingsService = new SettingsService(this.secretStore);
@@ -1550,9 +1548,6 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     if (!workspace.workspaceRoot.startsWith("mock://")) {
       seedProjectSkills(workspace.workspaceRoot);
       refreshProjectStencilOverlay(workspace.workspaceRoot);
-      await this.ensureDevWireframeSample(
-        this.wireframeWorkspaceRoot(workspace.workspaceRoot, projectId),
-      );
       // Do not block workspace open on scanning every agent-runs/*.jsonl —
       // large history dirs were keeping the welcome screen stuck on loading.
       this.scheduleInterruptedAgentRunRecovery(workspace.projectOSRoot);
@@ -12311,28 +12306,11 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return root;
   }
 
-  /**
-   * DEV ONLY: ensure the Team Board wireframe sample exists for walkthrough.
-   * No-op when seedDevWireframeSample is false (packaged / production).
-   */
-  private async ensureDevWireframeSample(workspaceRoot: string): Promise<void> {
-    if (!this.seedDevWireframeSample) return;
-    try {
-      const { seedSampleWireframePack } = await import(
-        "./ui-wireframe-pack/seed-sample-pack.js"
-      );
-      seedSampleWireframePack(workspaceRoot);
-    } catch (error) {
-      console.warn("[projectos] DEV wireframe sample seed failed", error);
-    }
-  }
-
   async listWireframePacks(
     projectId: string,
   ): Promise<import("../contracts/ui-wireframe-pack.js").WireframePackMeta[]> {
     const workspace = this.requireLoadedWorkspace(projectId);
     const root = this.wireframeWorkspaceRoot(workspace.workspaceRoot, projectId);
-    await this.ensureDevWireframeSample(root);
     const { listWireframePacks } = await import("./ui-wireframe-pack/index.js");
     return listWireframePacks(root);
   }

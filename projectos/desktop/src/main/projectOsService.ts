@@ -76,10 +76,9 @@ export function getProjectOsService(): ProjectOSLocalApi {
       executors: createExecutorRegistry({
         scripted: !app.isPackaged || process.env.PROJECTOS_SCRIPTED_EXECUTOR === '1',
       }),
-      // DEV ONLY: auto-seed Team Board wireframe sample into every opened project.
-      // Remove / force false before shipping a packaged build.
-      seedDevWireframeSample:
-        !app.isPackaged || process.env.PROJECTOS_SEED_WIREFRAME_SAMPLE === '1',
+      // Wireframe sample seeding is opt-in only (sandbox / explicit env).
+      // Never auto-seed into normal workspace opens.
+      seedDevWireframeSample: process.env.PROJECTOS_SEED_WIREFRAME_SAMPLE === '1',
       sampleWorkspaceRoot: resolveSampleWorkspaceRoot(),
       secretStore,
       modelGateway,
