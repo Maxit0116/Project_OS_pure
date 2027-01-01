@@ -158,6 +158,13 @@ export class TrajectoryRecorder {
     zeroEditGuardTriggers?: number;
     preFinishGateTriggers?: number;
     x2Adoption?: AgentToolLoopResult["x2Adoption"];
+    adaptiveComped?: number;
+    adaptiveCharsSaved?: number;
+    cachePrefixStable?: boolean;
+    runtimeVerifyTriggers?: number;
+    symbolGraphPivots?: number;
+    oscillationBlocks?: number;
+    tunnelVisionNudges?: number;
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -235,6 +242,27 @@ export class TrajectoryRecorder {
         ? { preFinishGateTriggers: input.preFinishGateTriggers }
         : {}),
       ...(input.x2Adoption ? { x2Adoption: input.x2Adoption } : {}),
+      ...(input.adaptiveComped !== undefined
+        ? { adaptiveComped: input.adaptiveComped }
+        : {}),
+      ...(input.adaptiveCharsSaved !== undefined
+        ? { adaptiveCharsSaved: input.adaptiveCharsSaved }
+        : {}),
+      ...(input.cachePrefixStable !== undefined
+        ? { cachePrefixStable: input.cachePrefixStable }
+        : {}),
+      ...(input.runtimeVerifyTriggers !== undefined
+        ? { runtimeVerifyTriggers: input.runtimeVerifyTriggers }
+        : {}),
+      ...(input.symbolGraphPivots !== undefined
+        ? { symbolGraphPivots: input.symbolGraphPivots }
+        : {}),
+      ...(input.oscillationBlocks !== undefined
+        ? { oscillationBlocks: input.oscillationBlocks }
+        : {}),
+      ...(input.tunnelVisionNudges !== undefined
+        ? { tunnelVisionNudges: input.tunnelVisionNudges }
+        : {}),
     };
   }
 }

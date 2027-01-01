@@ -687,6 +687,51 @@ export {
 } from "./mid-run-diagnostic-pivot.js";
 export type { MidRunDiagnosticPivotState } from "./mid-run-diagnostic-pivot.js";
 
+/** X6-A edit-oscillation + tunnel-vision breaker. */
+export {
+  OSCILLATION_DETECTED_MARKER,
+  TUNNEL_VISION_MARKER,
+  TUNNEL_VISION_MIN_CONSECUTIVE_EDITS,
+  createEditOscillationState,
+  observeEditOscillationTests,
+  observeSuccessfulEditHash,
+  buildOscillationDirective,
+  buildTunnelVisionDirective,
+  listUntouchedRequiredPaths,
+} from "./edit-oscillation-breaker.js";
+export type {
+  EditOscillationState,
+  EditOscillationDirective,
+  EditOscillationObserveInput,
+} from "./edit-oscillation-breaker.js";
+
+/** X6-A live adaptive turn-pressure wiring (X5-D). */
+export {
+  ADAPTIVE_TURN_PRESSURE_RATIO,
+  ADAPTIVE_CONTEXT_PRESSURE_RATIO,
+  createAdaptivePressureLoopTelemetry,
+  shouldApplyAdaptiveTurnPressure,
+  applyAdaptivePressureToLoopMessages,
+  accumulateAdaptivePressureTelemetry,
+} from "./x6-adaptive-turn-pressure.js";
+export type {
+  AdaptivePressureLoopTelemetry,
+  ApplyAdaptivePressureToLoopResult,
+} from "./x6-adaptive-turn-pressure.js";
+
+/** X6-A lazy capability-bridge wiring (X5-C). */
+export {
+  createLazyCapabilityBridgeRuntime,
+  lazyGetTurnOneRepoExperience,
+  lazyGetImpactedSymbolsContext,
+  lazyVerifyRuntimeIfApplicable,
+  lazyRecordRunExperience,
+  disposeLazyCapabilityBridge,
+  collectSymbolGraphSiblingPaths,
+  appendSymbolGraphToPivot,
+} from "./x6-capability-bridge.js";
+export type { LazyCapabilityBridgeRuntime } from "./x6-capability-bridge.js";
+
 /** Path C V15-1 KV-cache-aware effective token budget + finish/repair grace. */
 export {
   KV_CACHE_HIT_COST_RATIO,

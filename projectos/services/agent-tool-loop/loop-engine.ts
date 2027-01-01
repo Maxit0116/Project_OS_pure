@@ -99,6 +99,27 @@ import {
   resetMidRunPivotStreakOnSourceEdit,
   shouldInjectMidRunDiagnosticPivot,
 } from "./mid-run-diagnostic-pivot.js";
+import {
+  createEditOscillationState,
+  observeEditOscillationTests,
+  observeSuccessfulEditHash,
+} from "./edit-oscillation-breaker.js";
+import {
+  accumulateAdaptivePressureTelemetry,
+  applyAdaptivePressureToLoopMessages,
+  createAdaptivePressureLoopTelemetry,
+} from "./x6-adaptive-turn-pressure.js";
+import {
+  appendSymbolGraphToPivot,
+  collectSymbolGraphSiblingPaths,
+  createLazyCapabilityBridgeRuntime,
+  disposeLazyCapabilityBridge,
+  lazyGetImpactedSymbolsContext,
+  lazyGetTurnOneRepoExperience,
+  lazyRecordRunExperience,
+  lazyVerifyRuntimeIfApplicable,
+  type LazyCapabilityBridgeRuntime,
+} from "./x6-capability-bridge.js";
 import { resolveProtectedPaths } from "./protected-files.js";
 import { ensureExternalAgentScratch } from "./scratch-root.js";
 import {
@@ -195,6 +216,58 @@ const BEHAVIORAL_RUNTIME_VERIFY_NUDGE =
   "routes, read/close the SSE stream with AbortController/timeout, and " +
   "verify graceful SIGTERM drain. If official workspace tests already " +
   "pass, run them once and stop immediately.";
+
+function resolveAdaptiveTurnPressureOption(
+  options: Pick<AgentToolLoopOptions, "adaptiveTurnPressure" | "includeBuiltins">,
+): { enabled: boolean; contextTokenBudget?: number } {
+  const raw = options.adaptiveTurnPressure;
+  const defaultOn = options.includeBuiltins !== false;
+  if (raw === false) return { enabled: false };
+  if (raw === undefined) return { enabled: defaultOn };
+  if (raw === true) return { enabled: true };
+  return {
+    enabled: raw.enabled !== false,
+    ...(raw.contextTokenBudget !== undefined
+      ? { contextTokenBudget: raw.contextTokenBudget }
+      : {}),
+  };
+}
+
+function resolveCapabilityBridgeOption(
+  options: Pick<AgentToolLoopOptions, "capabilityBridge" | "includeBuiltins">,
+): {
+  enabled: boolean;
+  bridgeOptions?: NonNullable<
+    Exclude<AgentToolLoopOptions["capabilityBridge"], boolean>
+  >["bridgeOptions"];
+  runtimeVerifyCheck?: NonNullable<
+    Exclude<AgentToolLoopOptions["capabilityBridge"], boolean>
+  >["runtimeVerifyCheck"];
+} {
+  const raw = options.capabilityBridge;
+  const defaultOn = options.includeBuiltins !== false;
+  if (raw === false) return { enabled: false };
+  if (raw === undefined) return { enabled: defaultOn };
+  if (raw === true) return { enabled: true };
+  return {
+    enabled: raw.enabled !== false,
+    ...(raw.bridgeOptions ? { bridgeOptions: raw.bridgeOptions } : {}),
+    ...(raw.runtimeVerifyCheck
+      ? { runtimeVerifyCheck: raw.runtimeVerifyCheck }
+      : {}),
+  };
+}
+
+function resolveEditOscillationBreakerOption(
+  options: Pick<
+    AgentToolLoopOptions,
+    "editOscillationBreaker" | "includeBuiltins"
+  >,
+): boolean {
+  if (options.editOscillationBreaker === false) return false;
+  if (options.editOscillationBreaker === true) return true;
+  return options.includeBuiltins !== false;
+}
 
 function resolveDeadEndCircuitBreaker(
   options: Pick<AgentToolLoopOptions, "deadEndCircuitBreaker" | "includeBuiltins">,
@@ -683,6 +756,43 @@ export class AgentToolLoopEngine {
     /** X4-A: mid-run clean-context diagnostic pivot (max 2×/run). */
     const midRunPivotState = createMidRunDiagnosticPivotState();
     let pendingMidRunPivotHint: string | null = null;
+    /** X6-A: A→B→A oscillation + tunnel-vision breaker. */
+    const editOscillationEnabled = resolveEditOscillationBreakerOption({
+      includeBuiltins,
+      ...(options.editOscillationBreaker !== undefined
+        ? { editOscillationBreaker: options.editOscillationBreaker }
+        : {}),
+    });
+    const editOscillationState = editOscillationEnabled
+      ? createEditOscillationState()
+      : null;
+    let pendingOscillationHint: string | null = null;
+    /** X6-A / X5-D: adaptive late-turn compaction. */
+    const adaptivePressureOpt = resolveAdaptiveTurnPressureOption({
+      includeBuiltins,
+      ...(options.adaptiveTurnPressure !== undefined
+        ? { adaptiveTurnPressure: options.adaptiveTurnPressure }
+        : {}),
+    });
+    const adaptivePressureTelemetry = createAdaptivePressureLoopTelemetry();
+    /** X6-A / X5-C: lazy capability bridge (experience / SymbolGraph / runtime). */
+    const capabilityBridgeOpt = resolveCapabilityBridgeOption({
+      includeBuiltins,
+      ...(options.capabilityBridge !== undefined
+        ? { capabilityBridge: options.capabilityBridge }
+        : {}),
+    });
+    const capabilityRuntime: LazyCapabilityBridgeRuntime | null =
+      capabilityBridgeOpt.enabled
+        ? createLazyCapabilityBridgeRuntime({
+            workspaceRoot: options.workspaceRoot,
+            ...(capabilityBridgeOpt.bridgeOptions
+              ? { bridgeOptions: capabilityBridgeOpt.bridgeOptions }
+              : {}),
+          })
+        : null;
+    let runtimeVerifyRepairUsed = false;
+    let pendingRuntimeVerifyHint: string | null = null;
     /** X2-A: drained live-steering directives for the next model turn. */
     let pendingSteeringHint: string | null = null;
     /** V28 Track B: clean-context diagnosis after dead-end rollback. */
@@ -1221,6 +1331,17 @@ export class AgentToolLoopEngine {
           pendingMidRunPivotHint = null;
         }
 
+        // X6-A: oscillation / tunnel-vision directives (trailing user only).
+        if (pendingOscillationHint) {
+          messages.push({ role: "user", content: pendingOscillationHint });
+          pendingOscillationHint = null;
+        }
+
+        if (pendingRuntimeVerifyHint) {
+          messages.push({ role: "user", content: pendingRuntimeVerifyHint });
+          pendingRuntimeVerifyHint = null;
+        }
+
         // X2-A: mid-run steering drained after prior tool calls (trailing only).
         if (pendingSteeringHint) {
           messages.push({ role: "user", content: pendingSteeringHint });
@@ -1304,6 +1425,21 @@ export class AgentToolLoopEngine {
           },
         });
 
+        // X6-A / X5-C: Turn-1 repo experience — user context ONLY (never system).
+        if (capabilityRuntime && turn === startTurn && !continuingSession) {
+          const turnOne = lazyGetTurnOneRepoExperience({
+            runtime: capabilityRuntime,
+            taskPrompt: options.userPrompt,
+            maxTokens: 120,
+          });
+          if (turnOne?.injection?.trim()) {
+            messages.push({
+              role: "user",
+              content: turnOne.injection.trim(),
+            });
+          }
+        }
+
         // V10-4 / V11-1: watermark micro-compactor (prefix-preserving; on by default).
         if (microCompactor.enabled) {
           const micro = applyMicroCompactorToMessages(messages, microCompactor);
@@ -1341,6 +1477,49 @@ export class AgentToolLoopEngine {
               tokenEstimateBefore: longHorizon.tokensBefore,
               tokenEstimateAfter: longHorizon.tokensAfter,
             });
+          }
+        }
+
+        // X6-A / X5-D: adaptive late-turn compaction under turn/context pressure.
+        // System prefix stays 100% byte-identical (cachePrefixStable).
+        // Important: use the *live* system message bytes (session continuity may
+        // keep a prior frozen prefix that differs from this run's constructed
+        // effectiveSystemPrompt) — never overwrite messages[0].
+        if (adaptivePressureOpt.enabled) {
+          try {
+            const liveSystemPrefix =
+              messages.find((m) => m.role === "system")?.content ??
+              effectiveSystemPrompt;
+            const adaptive = applyAdaptivePressureToLoopMessages({
+              messages,
+              currentTurn: turn,
+              maxTurns,
+              testsPassed:
+                lastVerificationPassTurn > 0 &&
+                !editOscillationState?.testsFailing,
+              systemPrefixText: liveSystemPrefix,
+              ...(adaptivePressureOpt.contextTokenBudget !== undefined
+                ? {
+                    contextTokenBudget: adaptivePressureOpt.contextTokenBudget,
+                  }
+                : {}),
+            });
+            messages = adaptive.messages;
+            accumulateAdaptivePressureTelemetry(
+              adaptivePressureTelemetry,
+              adaptive.telemetry,
+            );
+            if (adaptive.applied) {
+              trajectory.emit({
+                kind: "compaction",
+                compacted: true,
+                reason: `x6_adaptive_turn_pressure:${adaptive.telemetry.reason}`,
+                turn,
+                timestamp: nowIso(),
+              });
+            }
+          } catch {
+            // Adaptive pressure must never crash the live loop.
           }
         }
 
@@ -1740,13 +1919,79 @@ export class AgentToolLoopEngine {
                     typeof call.arguments?.command === "string"
                       ? call.arguments.command
                       : "";
+                  const bashOk = result.ok && !result.isError;
                   observeMidRunBashVerification({
                     state: midRunPivotState,
                     command: bashCmd,
-                    ok: result.ok && !result.isError,
+                    ok: bashOk,
                     turn,
                     output: String(result.content ?? ""),
                   });
+                  if (
+                    editOscillationState &&
+                    looksLikeVerificationCommand(bashCmd)
+                  ) {
+                    observeEditOscillationTests({
+                      state: editOscillationState,
+                      ok: bashOk,
+                    });
+                  }
+                }
+              }
+
+              // X6-A: A→B→A content-hash oscillation + tunnel-vision breaker.
+              if (
+                editOscillationState &&
+                result.ok &&
+                result.fileDiffs &&
+                result.fileDiffs.length > 0
+              ) {
+                for (const diff of result.fileDiffs) {
+                  const directive = observeSuccessfulEditHash({
+                    state: editOscillationState,
+                    edit: {
+                      path: diff.path,
+                      ...(diff.beforeSha256
+                        ? { beforeSha256: diff.beforeSha256 }
+                        : {}),
+                      ...(diff.afterSha256
+                        ? { afterSha256: diff.afterSha256 }
+                        : {}),
+                    },
+                    userPrompt: options.userPrompt,
+                    workspaceRoot: options.workspaceRoot,
+                    ...(protectedPaths.length > 0
+                      ? { protectedPaths }
+                      : {}),
+                  });
+                  if (directive) {
+                    let message = directive.message;
+                    if (capabilityRuntime) {
+                      const impacted = lazyGetImpactedSymbolsContext({
+                        runtime: capabilityRuntime,
+                        failingFile: diff.path,
+                        maxTokens: 150,
+                      });
+                      const siblings = collectSymbolGraphSiblingPaths(
+                        impacted,
+                        diff.path,
+                      );
+                      if (siblings.length > 0 || impacted?.context) {
+                        message = appendSymbolGraphToPivot(
+                          message,
+                          impacted,
+                        );
+                      }
+                    }
+                    pendingOscillationHint = message;
+                    // Oscillation also counts as a dead-end style pivot signal.
+                    deadEndBreakerTriggers += 1;
+                    syncRouteSignals(routeSignals, {
+                      deadEndBreakerTriggers,
+                      errorsOrRetries: errorsOrRetries + 1,
+                    });
+                    errorsOrRetries += 1;
+                  }
                 }
               }
 
@@ -2132,6 +2377,7 @@ export class AgentToolLoopEngine {
 
           // X4-A: mid-run diagnostic pivot after consecutive failing test/check
           // bash (or late-run still-red with no new green checkpoint). Cap 2×.
+          // X6-A: enrich with lazy SymbolGraph impacted siblings when available.
           if (
             !pendingMidRunPivotHint &&
             shouldInjectMidRunDiagnosticPivot({
@@ -2139,10 +2385,23 @@ export class AgentToolLoopEngine {
               turn,
             })
           ) {
-            pendingMidRunPivotHint = buildMidRunDiagnosticPivotMessage({
+            let pivot = buildMidRunDiagnosticPivotMessage({
               state: midRunPivotState,
               workspaceRoot: options.workspaceRoot,
             });
+            if (capabilityRuntime) {
+              const failingFile =
+                editOscillationState?.tunnelPath ??
+                [...(routeSignals?.touchedSourceFiles ?? [])].at(-1) ??
+                "src/";
+              const impacted = lazyGetImpactedSymbolsContext({
+                runtime: capabilityRuntime,
+                failingFile,
+                maxTokens: 150,
+              });
+              pivot = appendSymbolGraphToPivot(pivot, impacted);
+            }
+            pendingMidRunPivotHint = pivot;
           }
         }
 
@@ -2768,6 +3027,52 @@ export class AgentToolLoopEngine {
             }
           }
 
+          // X6-A / X5-C: pre-finish RuntimeVerifier — only when server/SSE/HTTP
+          // files changed. Failure injects ≤200-token diagnostic + one repair turn.
+          if (
+            capabilityRuntime &&
+            !runtimeVerifyRepairUsed &&
+            turn < maxTurns
+          ) {
+            const changedPaths = [
+              ...new Set(trajectory.fileDiffs.map((d) => d.path)),
+            ];
+            if (routeSignals?.touchedSourceFiles) {
+              for (const p of routeSignals.touchedSourceFiles) {
+                if (!changedPaths.includes(p)) changedPaths.push(p);
+              }
+            }
+            const runtimeResult = await lazyVerifyRuntimeIfApplicable({
+              runtime: capabilityRuntime,
+              changedPaths,
+              ...(capabilityBridgeOpt.runtimeVerifyCheck
+                ? { check: capabilityBridgeOpt.runtimeVerifyCheck }
+                : {}),
+              maxDiagnosticTokens: 200,
+            });
+            if (
+              runtimeResult &&
+              runtimeResult.applicable &&
+              !runtimeResult.skipped &&
+              runtimeResult.report &&
+              !runtimeResult.report.passed
+            ) {
+              runtimeVerifyRepairUsed = true;
+              const diagnostic =
+                runtimeResult.diagnostic.trim() ||
+                runtimeResult.report.summary.slice(0, 800);
+              pendingRuntimeVerifyHint =
+                `[RUNTIME_VERIFY_FAILED] Pre-finish runtime verification failed. ` +
+                `Repair the server/SSE/HTTP path, then re-verify before finishing.\n` +
+                diagnostic;
+              armFinishRepairGrace(
+                finishRepairGrace,
+                "post_edit_verifier_repair",
+              );
+              continue;
+            }
+          }
+
           stopReason = "completed";
           status = "completed";
           trajectory.emit({
@@ -3137,7 +3442,7 @@ export class AgentToolLoopEngine {
         ? aggregateExploreSubagentUsage(exploreUsageSink)
         : undefined;
 
-    return trajectory.buildResult({
+    const result = trajectory.buildResult({
       runId: options.runId,
       projectId: options.projectId,
       workspaceRoot: options.workspaceRoot,
@@ -3216,7 +3521,48 @@ export class AgentToolLoopEngine {
       x2Adoption.turnCheckpoints > 0
         ? { x2Adoption: { ...x2Adoption } }
         : {}),
+      // X6-A adaptive / capability / oscillation telemetry.
+      ...(adaptivePressureOpt.enabled ||
+      adaptivePressureTelemetry.adaptiveComped > 0
+        ? {
+            adaptiveComped: adaptivePressureTelemetry.adaptiveComped,
+            adaptiveCharsSaved: adaptivePressureTelemetry.adaptiveCharsSaved,
+            cachePrefixStable: adaptivePressureTelemetry.cachePrefixStable,
+          }
+        : {}),
+      ...(capabilityRuntime
+        ? {
+            runtimeVerifyTriggers: capabilityRuntime.runtimeVerifyTriggers,
+            symbolGraphPivots: capabilityRuntime.symbolGraphPivots,
+          }
+        : {}),
+      ...(editOscillationState
+        ? {
+            oscillationBlocks: editOscillationState.oscillationBlocks,
+            tunnelVisionNudges: editOscillationState.tunnelVisionNudges,
+          }
+        : {}),
     });
+
+    // X6-A: persist Turn-1 experience after a verified-passing completed run.
+    if (capabilityRuntime && status === "completed") {
+      const anyVerificationPassed = trajectory.verifications.some((v) => v.ok);
+      lazyRecordRunExperience({
+        runtime: capabilityRuntime,
+        runSummary: {
+          verified: anyVerificationPassed || lastVerificationPassTurn > 0,
+          passed: anyVerificationPassed || lastVerificationPassTurn > 0,
+          touchedPaths: [
+            ...new Set(trajectory.fileDiffs.map((d) => d.path)),
+          ],
+        },
+      });
+    }
+    if (capabilityRuntime) {
+      await disposeLazyCapabilityBridge(capabilityRuntime);
+    }
+
+    return result;
   }
 
   private async executeToolCalls(

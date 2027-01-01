@@ -52,6 +52,8 @@ import type {
   X2AdoptionMetrics,
 } from "./x2-adoption.js";
 import type { LiveSteeringQueue } from "../harness/turn-checkpoint-steering.js";
+import type { CapabilityBridgeOptions } from "../harness/x3-capability-bridge.js";
+import type { RuntimeCheckOrchestratorOptions } from "../runtime-verifier/index.js";
 
 /** Built-in coding / general-task tool names (legacy full surface). */
 export const AGENT_TOOL_LOOP_BUILTIN_NAMES = FULL_BUILTIN_TOOL_NAMES;
@@ -876,6 +878,38 @@ export interface AgentToolLoopOptions {
    * `.projectos/apply-backups` out of the target git working tree.
    */
   applyBackupsRoot?: string;
+  /**
+   * X6-A: wire X5-D `applyAdaptiveTurnPressure` into the live loop before
+   * each model call once turn/context pressure crosses 60%/65%. Default-on
+   * for builtin coding runs; set false to disable. System prefix stays
+   * byte-identical (`cachePrefixStable = 100%`).
+   */
+  adaptiveTurnPressure?:
+    | boolean
+    | {
+        enabled?: boolean;
+        /** Override context token budget used for pressure detection. */
+        contextTokenBudget?: number;
+      };
+  /**
+   * X6-A: lazy `createCapabilityBridge` wiring (Turn-1 experience, SymbolGraph
+   * pivots, pre-finish RuntimeVerifier). Default-on for builtin coding runs;
+   * set false to disable. Bridge errors never crash the loop.
+   */
+  capabilityBridge?:
+    | boolean
+    | {
+        enabled?: boolean;
+        /** Optional injectable bridge options (tests / custom hooks). */
+        bridgeOptions?: Omit<CapabilityBridgeOptions, "workspaceRoot">;
+        /** Optional live RuntimeCheckOrchestrator spec for pre-finish verify. */
+        runtimeVerifyCheck?: RuntimeCheckOrchestratorOptions;
+      };
+  /**
+   * X6-A: A→B→A edit-oscillation + single-file tunnel-vision breaker.
+   * Default-on for builtin coding runs; set false to disable.
+   */
+  editOscillationBreaker?: boolean;
 }
 
 /**
@@ -1042,6 +1076,33 @@ export interface AgentToolLoopResult {
    * guard, output compression, prompt-cache stability, steering).
    */
   x2Adoption?: X2AdoptionMetrics;
+  /**
+   * X6-A / X5-D: adaptive late-turn compaction counters (live loop wiring).
+   */
+  adaptiveComped?: number;
+  adaptiveCharsSaved?: number;
+  /**
+   * X6-A: true when every adaptive pass left the system prefix byte-identical.
+   * Reported as a boolean; callers treat `true` as `cachePrefixStable = 100%`.
+   */
+  cachePrefixStable?: boolean;
+  /**
+   * X6-A / X5-C: how many pre-finish RuntimeVerifier invocations actually ran
+   * (applicable server/SSE/HTTP path changes only).
+   */
+  runtimeVerifyTriggers?: number;
+  /**
+   * X6-A / X5-C: how many mid-run SymbolGraph impacted-symbol pivots ran.
+   */
+  symbolGraphPivots?: number;
+  /**
+   * X6-A: how many A→B→A edit-oscillation blocks were injected.
+   */
+  oscillationBlocks?: number;
+  /**
+   * X6-A: how many single-file tunnel-vision reminders were injected.
+   */
+  tunnelVisionNudges?: number;
 }
 
 export type {
