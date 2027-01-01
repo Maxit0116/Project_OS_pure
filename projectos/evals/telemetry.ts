@@ -411,13 +411,22 @@ export function telemetryFromToolLoopResult(
   const x3Adoption = normalizeX3AdoptionTelemetry(
     (result as { x3Adoption?: unknown }).x3Adoption,
   );
+  const outputTokens = result.usage.outputTokens;
+  const totalTokens =
+    (Number.isFinite(inputTokens) ? inputTokens : 0) +
+    (Number.isFinite(outputTokens) ? outputTokens : 0);
+  const hasCacheRead =
+    promptCacheHitTokens > 0 ||
+    result.usage.cacheReadInputTokens !== undefined;
   return {
     inputTokens,
-    outputTokens: result.usage.outputTokens,
+    outputTokens,
+    totalTokens,
     toolCalls: result.usage.toolCalls,
-    ...(promptCacheHitTokens > 0 || result.usage.cacheReadInputTokens !== undefined
+    ...(hasCacheRead
       ? {
           promptCacheHitTokens,
+          cacheReadTokens: promptCacheHitTokens,
           cacheHitRate: cacheHitRate(inputTokens, promptCacheHitTokens),
         }
       : {}),
@@ -562,18 +571,36 @@ export function mergeRunTelemetry(
       : undefined;
   const x2Adoption = mergeX2AdoptionTelemetry(a.x2Adoption, b.x2Adoption);
   const x3Adoption = mergeX3AdoptionTelemetry(a.x3Adoption, b.x3Adoption);
+  const totalTokens = inputTokens + outputTokens;
+  const cacheReadTokens =
+    (a.cacheReadTokens ?? a.promptCacheHitTokens ?? 0) +
+    (b.cacheReadTokens ?? b.promptCacheHitTokens ?? 0);
+  const escalated = a.escalated === true || b.escalated === true;
+  const escalationRecovered =
+    a.escalationRecovered === true || b.escalationRecovered === true;
   return {
     inputTokens,
     outputTokens,
+    totalTokens,
     toolCalls,
     ...(totalCostUsd > 0 ? { totalCostUsd } : {}),
     ...(promptCacheHitTokens > 0 ||
     a.promptCacheHitTokens !== undefined ||
-    b.promptCacheHitTokens !== undefined
+    b.promptCacheHitTokens !== undefined ||
+    a.cacheReadTokens !== undefined ||
+    b.cacheReadTokens !== undefined
       ? {
           promptCacheHitTokens,
+          cacheReadTokens:
+            promptCacheHitTokens > 0 ? promptCacheHitTokens : cacheReadTokens,
           cacheHitRate: cacheHitRate(inputTokens, promptCacheHitTokens),
         }
+      : {}),
+    ...(a.escalated !== undefined ||
+    b.escalated !== undefined ||
+    a.escalationRecovered !== undefined ||
+    b.escalationRecovered !== undefined
+      ? { escalated, escalationRecovered }
       : {}),
     ...(verifierMetrics ? { verifierMetrics } : {}),
     ...(a.exploreCalls !== undefined ||

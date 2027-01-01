@@ -73,6 +73,9 @@ export function buildReport(input: {
   let outputTokens = 0;
   let totalCostUsd = 0;
   let promptCacheHitTokens = 0;
+  let cacheReadTokens = 0;
+  let escalatedTasks = 0;
+  let escalationRecoveredTasks = 0;
   let exploreCalls = 0;
   let subagentTokens = 0;
   let zeroDiffNudgesTriggered = 0;
@@ -110,6 +113,12 @@ export function buildReport(input: {
     outputTokens += t.telemetry.outputTokens ?? 0;
     totalCostUsd += t.telemetry.totalCostUsd ?? 0;
     promptCacheHitTokens += t.telemetry.promptCacheHitTokens ?? 0;
+    cacheReadTokens +=
+      t.telemetry.cacheReadTokens ?? t.telemetry.promptCacheHitTokens ?? 0;
+    if (t.telemetry.escalated === true) escalatedTasks += 1;
+    if (t.telemetry.escalationRecovered === true) {
+      escalationRecoveredTasks += 1;
+    }
     if (
       t.telemetry.exploreCalls !== undefined ||
       t.telemetry.subagentTokens !== undefined
@@ -217,9 +226,12 @@ export function buildReport(input: {
           telemetryTotals: {
             inputTokens,
             outputTokens,
+            totalTokens: inputTokens + outputTokens,
             totalCostUsd,
             tasksWithTelemetry,
             promptCacheHitTokens,
+            cacheReadTokens:
+              cacheReadTokens > 0 ? cacheReadTokens : promptCacheHitTokens,
             cacheHitRate: cacheHitRate(inputTokens, promptCacheHitTokens),
             verifierMetrics: hasVerifierMetrics
               ? verifierTotals
@@ -258,6 +270,9 @@ export function buildReport(input: {
               ? { x2Adoption: { ...x2AdoptionTotals } }
               : {}),
             ...(x3AdoptionTotals ? { x3Adoption: { ...x3AdoptionTotals } } : {}),
+            ...(escalatedTasks > 0 || escalationRecoveredTasks > 0
+              ? { escalatedTasks, escalationRecoveredTasks }
+              : {}),
           },
         }
       : {}),
@@ -284,14 +299,24 @@ export function renderMarkdownReport(report: EvalReport): string {
   if (report.telemetryTotals) {
     const tel = report.telemetryTotals;
     lines.push(
-      `- **Telemetry**: ${tel.inputTokens} in / ${tel.outputTokens} out tokens` +
+      `- **Telemetry**: ${tel.inputTokens} in / ${tel.outputTokens} out` +
+        ` (total ${tel.totalTokens ?? tel.inputTokens + tel.outputTokens}) tokens` +
         (tel.totalCostUsd > 0 ? `, ~$${tel.totalCostUsd.toFixed(4)}` : "") +
         ` across ${tel.tasksWithTelemetry} task(s)`,
     );
     lines.push(
-      `- **Prompt cache**: ${tel.promptCacheHitTokens ?? 0} hit tokens` +
+      `- **Prompt cache**: ${tel.cacheReadTokens ?? tel.promptCacheHitTokens ?? 0} hit tokens` +
         ` (hit rate ${(((tel.cacheHitRate ?? 0) as number) * 100).toFixed(1)}%)`,
     );
+    if (
+      (tel.escalatedTasks ?? 0) > 0 ||
+      (tel.escalationRecoveredTasks ?? 0) > 0
+    ) {
+      lines.push(
+        `- **Escalation**: escalated=${tel.escalatedTasks ?? 0},` +
+          ` recovered=${tel.escalationRecoveredTasks ?? 0}`,
+      );
+    }
     const vm = tel.verifierMetrics;
     if (vm) {
       lines.push(
@@ -571,7 +596,7 @@ export function compareReports(
     baseline,
     candidate,
     comparison: partial,
-    thresholds,
+    ...(thresholds !== undefined ? { thresholds } : {}),
   });
 
   return {

@@ -461,7 +461,7 @@ describe("X3-B multi-lang-commit-replay CLI wiring", () => {
     expect(filterCodingTasksBySuite("hard-engineering").length).toBe(6);
     expect(filterCodingTasksBySuite("large-repo").length).toBe(6);
     expect(filterCodingTasksBySuite("multi-lang-commit-replay")).toEqual([]);
-    expect(listMultiLangCommitReplayFixtureIds()).toHaveLength(4);
+    expect(listMultiLangCommitReplayFixtureIds()).toHaveLength(8);
     expect(MULTI_LANG_COMMIT_REPLAY_SUITE_ID).toBe("multi-lang-commit-replay");
   });
 
@@ -486,7 +486,7 @@ describe("X3-B multi-lang-commit-replay CLI wiring", () => {
     });
     const noopReport = commitReplaySuiteToEvalReport(noopSuite);
     expect(noopReport.runnerId).toBe("noop");
-    expect(noopReport.total).toBe(4);
+    expect(noopReport.total).toBe(8);
     const availableFailed = noopSuite.grades.filter(
       (g) => !g.skipped && !g.passed,
     );
@@ -508,8 +508,8 @@ describe("X3-B multi-lang-commit-replay CLI wiring", () => {
       },
     });
     expect(live.report.runnerId).toBe("mock-noop-eval");
-    expect(live.suite.grades).toHaveLength(4);
-  }, 120_000);
+    expect(live.suite.grades).toHaveLength(8);
+  }, 180_000);
 
   it("offline-verify includes multi-lang commit-replay check", () => {
     const report = runOfflineVerify({
@@ -520,7 +520,8 @@ describe("X3-B multi-lang-commit-replay CLI wiring", () => {
     expect(report.ok).toBe(true);
     const multi = report.checks.find((c) => c.id === "multi-lang-commit-replay");
     expect(multi?.passed, multi?.detail).toBe(true);
+    expect(multi?.detail).toMatch(/catalog=8/);
     const schema = report.checks.find((c) => c.id === "suites-schema");
     expect(schema?.passed, schema?.detail).toBe(true);
-  }, 120_000);
+  }, 300_000);
 });

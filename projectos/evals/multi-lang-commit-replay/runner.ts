@@ -19,12 +19,16 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
+import type { CandidateVerification } from "../../services/worktree-orchestrator/best-of-n.js";
+import { runFailureEscalationPipeline } from "../../services/worktree-orchestrator/escalation-pipeline.js";
+
 import {
   getCommitReplayFixture,
   MULTI_LANG_COMMIT_REPLAY_FIXTURES,
 } from "./fixtures/index.js";
 import type {
   CommitReplayAgentRunner,
+  CommitReplayEscalationTelemetry,
   CommitReplayFixtureDefinition,
   CommitReplayGradeResult,
   CommitReplayMaterializeResult,
@@ -342,12 +346,111 @@ export function createNoopRunner(): CommitReplayAgentRunner {
   };
 }
 
+function verifyToCandidateVerification(
+  verify: CommitReplayVerifyResult,
+  changedFiles?: string[],
+): CandidateVerification {
+  const detail = (verify.stderr || verify.stdout).trim().slice(0, 400);
+  return {
+    checks: [
+      {
+        name: "fixture-verify",
+        passed: verify.ok,
+        ...(detail ? { detail } : {}),
+      },
+    ],
+    lintClean: verify.ok,
+    typecheckClean: verify.ok,
+    ...(changedFiles ? { changedFiles } : {}),
+  };
+}
+
+/**
+ * X4-B: when primary verification fails and escalateOnFail is armed, invoke
+ * {@link runFailureEscalationPipeline}. Default OFF — Pass@1 A/B stays
+ * apples-to-apples.
+ */
+async function maybeEscalateOnFail(input: {
+  fixture: CommitReplayFixtureDefinition;
+  workspaceDir: string;
+  runner: CommitReplayAgentRunner;
+  primaryVerify: CommitReplayVerifyResult;
+  signal?: AbortSignal;
+}): Promise<{
+  escalation: CommitReplayEscalationTelemetry;
+  verify: CommitReplayVerifyResult;
+}> {
+  const primaryVerify = input.primaryVerify;
+  try {
+    const result = await runFailureEscalationPipeline({
+      repoRoot: input.workspaceDir,
+      primary: {
+        kind: "verification_failed",
+        message: `fixture verify failed (exit ${primaryVerify.exitCode})`,
+        failureLog: (primaryVerify.stderr || primaryVerify.stdout).trim(),
+        verification: verifyToCandidateVerification(primaryVerify),
+      },
+      candidateCount: 2,
+      applyWinner: true,
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+      runCandidate: async (ctx) => {
+        const escalatedPrompt =
+          `${input.fixture.prompt}\n\n` +
+          `Prior attempt failed verification. Root-cause brief:\n` +
+          `${ctx.failureBrief.fixPrompt}`;
+        await input.runner.runTask({
+          fixture: input.fixture,
+          workspaceDir: ctx.workspaceDir,
+          prompt: escalatedPrompt,
+          ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        });
+      },
+      verify: async (workspaceRoot) => {
+        const v = runFixtureVerify(input.fixture, workspaceRoot);
+        return verifyToCandidateVerification(v);
+      },
+    });
+
+    const postVerify = runFixtureVerify(input.fixture, input.workspaceDir);
+    const escalationRecovered = result.escalated && postVerify.ok;
+    return {
+      escalation: {
+        escalated: result.escalated,
+        escalationRecovered,
+        candidateCount: result.candidateCount,
+        winnerStrategy: result.winnerStrategy,
+        primaryKind: result.primaryKind,
+      },
+      verify: postVerify,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      escalation: {
+        escalated: true,
+        escalationRecovered: false,
+        primaryKind: "verification_failed",
+      },
+      verify: {
+        ...primaryVerify,
+        ok: false,
+        stderr: `${primaryVerify.stderr}\nescalation error: ${message}`,
+      },
+    };
+  }
+}
+
 export async function gradeCommitReplayTask(input: {
   fixture: CommitReplayFixtureDefinition;
   workspaceDir: string;
   replayHead: string;
   runner: CommitReplayAgentRunner;
   signal?: AbortSignal;
+  /**
+   * X4-B opt-in: run failure-escalation pipeline when primary verify fails.
+   * Default false.
+   */
+  escalateOnFail?: boolean;
 }): Promise<CommitReplayGradeResult> {
   const baseline = runFixtureVerify(input.fixture, input.workspaceDir);
   if (baseline.skipped) {
@@ -394,7 +497,7 @@ export async function gradeCommitReplayTask(input: {
     }
   }
 
-  const verify = runFixtureVerify(input.fixture, input.workspaceDir);
+  let verify = runFixtureVerify(input.fixture, input.workspaceDir);
   if (verify.skipped) {
     return {
       fixtureId: input.fixture.id,
@@ -408,7 +511,37 @@ export async function gradeCommitReplayTask(input: {
       trace,
     };
   }
-  if (!verify.ok) {
+
+  let escalation: CommitReplayEscalationTelemetry | undefined;
+  if (!verify.ok && input.escalateOnFail === true) {
+    const escalated = await maybeEscalateOnFail({
+      fixture: input.fixture,
+      workspaceDir: input.workspaceDir,
+      runner: input.runner,
+      primaryVerify: verify,
+      ...(input.signal !== undefined ? { signal: input.signal } : {}),
+    });
+    escalation = escalated.escalation;
+    verify = escalated.verify;
+    // Re-check mustNotTouch after promotion.
+    if (mustNotTouch.length > 0) {
+      const changed = listChangedPaths(input.workspaceDir, input.replayHead);
+      for (const path of mustNotTouch) {
+        if (changed.includes(path) && !reasons.includes(`mustNotTouchPaths violated: ${path}`)) {
+          reasons.push(`mustNotTouchPaths violated: ${path}`);
+        }
+      }
+    }
+  }
+
+  // Clear stale primary-failure reasons when escalation recovered.
+  if (escalation?.escalationRecovered) {
+    for (let i = reasons.length - 1; i >= 0; i -= 1) {
+      if (/verification failed/i.test(reasons[i]!)) {
+        reasons.splice(i, 1);
+      }
+    }
+  } else if (!verify.ok) {
     reasons.push(
       `verification failed (exit ${verify.exitCode}): ${(verify.stderr || verify.stdout).trim().slice(0, 500)}`,
     );
@@ -429,6 +562,7 @@ export async function gradeCommitReplayTask(input: {
     verify,
     baselineFailed,
     trace,
+    ...(escalation ? { escalation } : {}),
   };
 }
 
@@ -436,9 +570,12 @@ export async function runCommitReplaySuite(input: {
   runner: CommitReplayAgentRunner;
   fixtures?: readonly CommitReplayFixtureDefinition[];
   signal?: AbortSignal;
+  /** X4-B: opt-in failure escalation (default false). */
+  escalateOnFail?: boolean;
 }): Promise<CommitReplaySuiteResult> {
   const fixtures = input.fixtures ?? MULTI_LANG_COMMIT_REPLAY_FIXTURES;
   const grades: CommitReplayGradeResult[] = [];
+  const escalateOnFail = input.escalateOnFail === true;
 
   for (const fixture of fixtures) {
     if (input.signal?.aborted) {
@@ -484,6 +621,7 @@ export async function runCommitReplaySuite(input: {
         replayHead: materialize.replayHead,
         runner: input.runner,
         ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        ...(escalateOnFail ? { escalateOnFail: true } : {}),
       });
       grades.push(grade);
     } catch (error) {
@@ -525,6 +663,7 @@ export async function runCommitReplaySuite(input: {
     passed: grades.filter((grade) => grade.passed).length,
     failed: grades.filter((grade) => !grade.passed && !grade.skipped).length,
     skipped: grades.filter((grade) => grade.skipped).length,
+    ...(escalateOnFail ? { escalateOnFail: true } : {}),
   };
 }
 

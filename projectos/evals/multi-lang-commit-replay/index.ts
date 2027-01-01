@@ -2,6 +2,7 @@ export type {
   CommitReplayAgentContext,
   CommitReplayAgentRunner,
   CommitReplayAgentTrace,
+  CommitReplayEscalationTelemetry,
   CommitReplayFixtureDefinition,
   CommitReplayFixtureMeta,
   CommitReplayGradeResult,
@@ -16,9 +17,13 @@ export type {
 export {
   MULTI_LANG_COMMIT_REPLAY_FIXTURES,
   getCommitReplayFixture,
+  goJsonEscapeParserFixture,
   goTokenBucketFixture,
   pythonRateLimiterFixture,
+  pythonStateMachineFixture,
   rustChecksumFixture,
+  rustTtlCacheFixture,
+  typescriptAsyncMutexRaceFixture,
   typescriptInvoiceTotalFixture,
 } from "./fixtures/index.js";
 
@@ -43,6 +48,7 @@ export {
   commitReplayGradeToTask,
   commitReplaySuiteToEvalReport,
   listMultiLangCommitReplayFixtureIds,
+  normalizeCommitReplayTelemetry,
   runMultiLangCommitReplayEval,
   runMultiLangOfflineGoldVerify,
   runMultiLangOfflineNoopVerify,
