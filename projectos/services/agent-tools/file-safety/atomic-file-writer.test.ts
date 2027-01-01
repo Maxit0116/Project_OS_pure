@@ -1,15 +1,26 @@
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+
+function execBits(path: string): number {
+  const fd = openSync(path, "r");
+  try {
+    return fstatSync(fd).mode & 0o111;
+  } finally {
+    closeSync(fd);
+  }
+}
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -102,12 +113,12 @@ describe("AtomicFileWriter + symlink escape guard", () => {
     const root = tempWorkspace();
     const path = join(root, "tool.sh");
     writeFileSync(path, "#!/bin/sh\r\necho a\r\n", { mode: 0o755 });
-    const beforeMode = statSync(path).mode & 0o111;
+    const beforeMode = execBits(path);
 
     writeFileAtomic(path, "#!/bin/sh\necho b\n");
     const after = readFileSync(path);
     expect(after.includes(Buffer.from("\r\n"))).toBe(true);
-    expect(statSync(path).mode & 0o111).toBe(beforeMode);
+    expect(execBits(path)).toBe(beforeMode);
   });
 
   it("rejects path traversal and absolute paths", () => {

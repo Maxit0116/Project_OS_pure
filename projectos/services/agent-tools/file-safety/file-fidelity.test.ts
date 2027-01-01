@@ -1,10 +1,21 @@
 import {
+  closeSync,
+  fstatSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
+
+function fileMode(path: string): number {
+  const fd = openSync(path, "r");
+  try {
+    return fstatSync(fd).mode;
+  } finally {
+    closeSync(fd);
+  }
+}
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -90,7 +101,7 @@ describe("FileFidelity", () => {
     const root = tempDir();
     const script = join(root, "run.sh");
     writeFileSync(script, "#!/bin/sh\necho hi\n", { mode: 0o755 });
-    const before = statSync(script).mode;
+    const before = fileMode(script);
 
     const fidelity = new FileFidelity();
     const { payload, hints } = fidelity.prepareWrite(
@@ -101,7 +112,7 @@ describe("FileFidelity", () => {
     fidelity.afterWrite(script, hints);
     restoreExecutableMode(script, hints.mode);
 
-    const after = statSync(script).mode;
+    const after = fileMode(script);
     expect(after & 0o111).toBe(before & 0o111);
     expect(readFileSync(script, "utf8")).toContain("echo hello");
   });

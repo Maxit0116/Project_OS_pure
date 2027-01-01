@@ -15,6 +15,25 @@ import {
   statSync,
 } from "node:fs";
 
+/**
+ * Read POSIX mode bits via `fstatSync`.
+ *
+ * Workbench CI ambient `node:fs` types omit `mode` on `statSync()` but include
+ * it on `fstatSync()`, so prefer the fd-based path for portability.
+ */
+function readFileModeBits(absolutePath: string): number | undefined {
+  try {
+    const fd = openSync(absolutePath, "r");
+    try {
+      return fstatSync(fd).mode;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 export const FILE_FIDELITY_MARKER = "[FILE_FIDELITY]";
 
 /** Default max bytes for a single agent file read (1 MiB). */
@@ -228,12 +247,7 @@ export function captureWriteHints(absolutePath: string): WritePreservationHints 
     const hadBom = detectUtf8Bom(buffer);
     const text = buffer.toString("utf8");
     const lineEnding = detectLineEnding(stripUtf8Bom(text));
-    let mode: number | undefined;
-    try {
-      mode = statSync(absolutePath).mode;
-    } catch {
-      mode = undefined;
-    }
+    const mode = readFileModeBits(absolutePath);
     return {
       hadBom,
       lineEnding,
