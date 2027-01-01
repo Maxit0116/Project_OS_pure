@@ -1,7 +1,7 @@
 {
   "version": "0.1.0",
   "projectId": "sample-ui-workbench",
-  "focusedNodeId": "system_saas_starter",
+  "focusedNodeId": "system_root",
   "focusedFilePath": "src/checkout/CheckoutForm.tsx",
   "recentChanges": [
     {

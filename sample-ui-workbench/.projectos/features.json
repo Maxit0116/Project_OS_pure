@@ -258,7 +258,7 @@
       "name": "Storefront UI",
       "summary": "Shared React components and app shell",
       "epicId": "epic_ops",
-      "nodeId": "feat_ui",
+      "nodeId": "feat_components",
       "status": "implemented",
       "steps": [
         {

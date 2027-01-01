@@ -56,7 +56,10 @@ interface SessionGraphSampleState {
   snapshot: SessionGraphSampleSnapshot
   seedEpoch: number
   previous: PreviousWorkbench | null
-  enable: (scenario?: SessionGraphSampleScenario) => Promise<void>
+  enable: (
+    scenario?: SessionGraphSampleScenario,
+    options?: { preserveWorkbenchView?: boolean },
+  ) => Promise<void>
   disable: () => Promise<void>
   setScenario: (scenario: SessionGraphSampleScenario) => Promise<void>
   openSample: (scenario?: SessionGraphSampleScenario) => Promise<void>
@@ -96,7 +99,10 @@ function currentSnapshot(
   )
 }
 
-async function applySnapshot(snapshot: SessionGraphSampleSnapshot): Promise<void> {
+async function applySnapshot(
+  snapshot: SessionGraphSampleSnapshot,
+  options: { preserveWorkbenchView?: boolean } = {},
+): Promise<void> {
   seedSessionGraphSampleSandbox({
     records: snapshot.records,
     workspaceDocs: snapshot.workspaceDocs,
@@ -139,6 +145,12 @@ async function applySnapshot(snapshot: SessionGraphSampleSnapshot): Promise<void
     window.setTimeout(initializeNestedView, 0)
   }
 
+  if (options.preserveWorkbenchView) {
+    // Populate sample session/workspace data without stealing Function Map /
+    // active chat on sample-ui-workbench open.
+    return
+  }
+
   useWorkbenchStore.setState({
     centerTab: 'sessions',
     leftPanelOpen: true,
@@ -166,7 +178,7 @@ export const useSessionGraphSampleStore = create<SessionGraphSampleState>((set, 
   seedEpoch: 0,
   previous: null,
 
-  enable: async (scenario = get().scenario) => {
+  enable: async (scenario = get().scenario, options) => {
     const chat = useChatSessionStore.getState()
     const workspace = useSessionWorkspaceStore.getState()
     const sweep = useSessionSweepStore.getState()
@@ -192,7 +204,7 @@ export const useSessionGraphSampleStore = create<SessionGraphSampleState>((set, 
       seedEpoch: get().seedEpoch + 1,
       demoStep: 0,
     })
-    await applySnapshot(snapshot)
+    await applySnapshot(snapshot, options)
   },
 
   disable: async () => {

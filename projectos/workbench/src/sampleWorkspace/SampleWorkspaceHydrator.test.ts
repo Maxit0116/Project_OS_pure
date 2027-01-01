@@ -1,12 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { useAgentFlowSampleStore } from '../components/AgentFlow/sample/agentFlowSampleStore'
 import { useBrowserHtmlDocSampleStore } from '../components/Browser/sample/browserHtmlDocSampleStore'
 import { useDiagramGraphSampleStore } from '../components/DiagramGraph/sample/diagramGraphSampleStore'
 import { useGithubGraphSampleStore } from '../components/GithubGraph/sample/githubGraphSampleStore'
 import { useReminderGraphSampleStore } from '../components/ReminderGraph/sample/reminderGraphSampleStore'
 import { useSessionGraphSampleStore } from '../components/SessionGraph/sample/sessionGraphSampleStore'
+import { useChatSessionStore } from '../state/chatSessionStore'
 import { useNotificationCenterStore } from '../state/notificationCenterStore'
 import { useWorkbenchStore } from '../state/workbenchStore'
+import { isUiSampleWorkspaceProject } from './detectUiSampleManifest'
 import {
   activateSampleWorkspaceHydration,
   assertSampleViewsPopulated,
@@ -14,35 +16,16 @@ import {
   syncSampleWorkspaceHydration,
   teardownSampleWorkspaceHydration,
 } from './SampleWorkspaceHydrator'
-import { detectUiSampleManifest } from './detectUiSampleManifest'
 import { SAMPLE_DIFF_RUN_ID } from './sampleDiffFixture'
 import { isSampleWorkspaceHydrationActive } from './sampleWorkspaceActive'
 import { STAGE_RADIAL_SAMPLE_VIEW_IDS } from './stageRadialSampleViews'
-import { SAMPLE_UI_WORKBENCH_ID, UI_SAMPLE_MANIFEST_RELATIVE_PATH } from './types'
 
-const MANIFEST = {
-  version: 1 as const,
-  id: SAMPLE_UI_WORKBENCH_ID,
-  name: 'Atlas Commerce UI Showcase',
-  hydrateAllModules: true,
-}
-
-describe('detectUiSampleManifest', () => {
-  it('returns null when the marker file is missing', async () => {
-    const client = {
-      getFileContent: vi.fn(async () => {
-        throw new Error('ENOENT')
-      }),
-    }
-    await expect(detectUiSampleManifest(client, 'proj')).resolves.toBeNull()
-    expect(client.getFileContent).toHaveBeenCalledWith('proj', UI_SAMPLE_MANIFEST_RELATIVE_PATH)
-  })
-
-  it('parses a valid marker file', async () => {
-    const client = {
-      getFileContent: vi.fn(async () => JSON.stringify(MANIFEST)),
-    }
-    await expect(detectUiSampleManifest(client, 'proj')).resolves.toEqual(MANIFEST)
+describe('isUiSampleWorkspaceProject', () => {
+  it('requires the runtime openWorkspace flag', () => {
+    expect(isUiSampleWorkspaceProject({ uiSampleWorkspace: true })).toBe(true)
+    expect(isUiSampleWorkspaceProject({ uiSampleWorkspace: false })).toBe(false)
+    expect(isUiSampleWorkspaceProject({})).toBe(false)
+    expect(isUiSampleWorkspaceProject(null)).toBe(false)
   })
 })
 
@@ -51,6 +34,10 @@ describe('SampleWorkspaceHydrator', () => {
     await teardownSampleWorkspaceHydration()
     useNotificationCenterStore.setState({ items: [], expandedGroups: {} })
     useWorkbenchStore.setState({
+      centerTab: 'function-map',
+      leftPanelOpen: true,
+      rightPanelOpen: false,
+      rightPanelTab: 'chat',
       generatedDiff: null,
       diffReady: false,
       activeRunId: null,
@@ -63,13 +50,19 @@ describe('SampleWorkspaceHydrator', () => {
       stencilCatalogView: null,
       marketplaceCatalogStatus: 'idle',
     })
+    useChatSessionStore.setState({
+      activeSessionId: 'session_default',
+      browserOverlayOpen: false,
+      diagramGraphOpen: false,
+      reminderGraphOpen: false,
+    })
   })
 
-  it('activates only with hydrateAllModules and populates all 15 views', async () => {
-    const client = {
-      getFileContent: vi.fn(async () => JSON.stringify(MANIFEST)),
-    }
-    const ok = await activateSampleWorkspaceHydration({ projectId: 'sample-ui-workbench', client })
+  it('activates only with uiSampleWorkspace and populates all 15 views', async () => {
+    const ok = await activateSampleWorkspaceHydration({
+      projectId: 'sample-ui-workbench',
+      uiSampleWorkspace: true,
+    })
     expect(ok).toBe(true)
     expect(isSampleWorkspaceHydrationActive()).toBe(true)
     expect(getSampleWorkspaceHydrationStatus().populatedViews).toEqual([
@@ -93,11 +86,43 @@ describe('SampleWorkspaceHydrator', () => {
     }
   })
 
+  it('does not steal Function Map, overlays, or the active chat session', async () => {
+    useWorkbenchStore.setState({
+      centerTab: 'function-map',
+      leftPanelOpen: true,
+      rightPanelOpen: false,
+      rightPanelTab: 'chat',
+    })
+    useChatSessionStore.setState({
+      activeSessionId: 'session_keep',
+      browserOverlayOpen: false,
+      diagramGraphOpen: false,
+      reminderGraphOpen: false,
+    })
+
+    await activateSampleWorkspaceHydration({
+      projectId: 'sample-ui-workbench',
+      uiSampleWorkspace: true,
+    })
+
+    expect(useWorkbenchStore.getState().centerTab).toBe('function-map')
+    expect(useWorkbenchStore.getState().rightPanelOpen).toBe(false)
+    expect(useChatSessionStore.getState().activeSessionId).toBe('session_keep')
+    expect(useChatSessionStore.getState().browserOverlayOpen).toBe(false)
+    expect(useChatSessionStore.getState().diagramGraphOpen).toBe(false)
+    expect(useChatSessionStore.getState().reminderGraphOpen).toBe(false)
+
+    // Sample data is still ready for later Stage Radial opens.
+    expect(useSessionGraphSampleStore.getState().enabled).toBe(true)
+    expect(useDiagramGraphSampleStore.getState().enabled).toBe(true)
+    expect(useBrowserHtmlDocSampleStore.getState().enabled).toBe(true)
+  })
+
   it('tears down cleanly so a normal project stays empty of sample state', async () => {
-    const client = {
-      getFileContent: vi.fn(async () => JSON.stringify(MANIFEST)),
-    }
-    await activateSampleWorkspaceHydration({ projectId: 'sample-ui-workbench', client })
+    await activateSampleWorkspaceHydration({
+      projectId: 'sample-ui-workbench',
+      uiSampleWorkspace: true,
+    })
     await teardownSampleWorkspaceHydration()
 
     expect(isSampleWorkspaceHydrationActive()).toBe(false)
@@ -113,22 +138,20 @@ describe('SampleWorkspaceHydrator', () => {
     expect(useNotificationCenterStore.getState().items).toEqual([])
   })
 
-  it('sync activates with manifest and tears down without one', async () => {
-    const withManifest = {
-      getFileContent: vi.fn(async () => JSON.stringify(MANIFEST)),
-    }
+  it('sync activates with the flag and tears down without it', async () => {
     await expect(
-      syncSampleWorkspaceHydration({ projectId: 'sample-ui-workbench', client: withManifest }),
+      syncSampleWorkspaceHydration({
+        projectId: 'sample-ui-workbench',
+        uiSampleWorkspace: true,
+      }),
     ).resolves.toBe(true)
     expect(isSampleWorkspaceHydrationActive()).toBe(true)
 
-    const normal = {
-      getFileContent: vi.fn(async () => {
-        throw new Error('missing')
-      }),
-    }
     await expect(
-      syncSampleWorkspaceHydration({ projectId: 'normal-project', client: normal }),
+      syncSampleWorkspaceHydration({
+        projectId: 'normal-project',
+        uiSampleWorkspace: false,
+      }),
     ).resolves.toBe(false)
     expect(isSampleWorkspaceHydrationActive()).toBe(false)
     expect(useDiagramGraphSampleStore.getState().enabled).toBe(false)

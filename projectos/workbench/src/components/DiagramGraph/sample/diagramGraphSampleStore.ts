@@ -35,6 +35,11 @@ import {
 interface EnableOptions {
   /** Default true. `false` loads the diagrams only (used when a jump needs them from elsewhere). */
   linkSessions?: boolean
+  /**
+   * Default true. When false, register/populate sample data without opening the
+   * diagram overlay or switching the active chat session (sample-ui-workbench hydrate).
+   */
+  openOverlay?: boolean
 }
 
 interface DiagramGraphSampleState {
@@ -163,7 +168,6 @@ function applySnapshot(
     busy: false,
   })
 
-  useChatSessionStore.getState().setDiagramGraphOpen(true)
 }
 
 /** Register the in-memory sample sessions and list them in the chat history. */
@@ -181,6 +185,7 @@ export const useDiagramGraphSampleStore = create<DiagramGraphSampleState>(
   (set, get) => {
     const start = (scenario: DiagramGraphSampleScenario, options: EnableOptions = {}) => {
       const link = options.linkSessions !== false
+      const openOverlay = options.openOverlay !== false
       const next = rebuild(scenario)
       set({
         enabled: true,
@@ -188,6 +193,9 @@ export const useDiagramGraphSampleStore = create<DiagramGraphSampleState>(
         ...next,
       })
       applySnapshot(next.snapshot, link)
+      if (openOverlay) {
+        useChatSessionStore.getState().setDiagramGraphOpen(true)
+      }
       if (!link || get().sessionsLinked) return
       const chat = useChatSessionStore.getState()
       set({
@@ -197,7 +205,9 @@ export const useDiagramGraphSampleStore = create<DiagramGraphSampleState>(
           : chat.activeSessionId,
       })
       registerLinkedSessions()
-      void get().activateSession('ask')
+      if (openOverlay) {
+        void get().activateSession('ask')
+      }
     }
 
     return {

@@ -2007,13 +2007,13 @@ function startSecondaryWorkspaceHydrate(args: {
     }
   })()
 
-  // Sample-ui-workbench marker → hydrate all Stage Radial sample modules.
-  // Missing marker (normal projects) tears down any prior sample state. Non-blocking.
+  // Sample-ui-workbench: openWorkspace sets uiSampleWorkspace after an internal
+  // marker read (.projectos is not readable via getFileContent). Non-blocking.
   void import('../sampleWorkspace').then(({ syncSampleWorkspaceHydration }) => {
     if (!stillCurrentWorkspace()) return
     void syncSampleWorkspaceHydration({
       projectId: project.projectId,
-      client,
+      uiSampleWorkspace: project.uiSampleWorkspace === true,
     }).catch((err) => {
       console.error('[workbench] sample workspace hydration failed', err)
     })

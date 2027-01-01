@@ -5,7 +5,7 @@ export {
   syncSampleWorkspaceHydration,
   teardownSampleWorkspaceHydration,
 } from './SampleWorkspaceHydrator'
-export { detectUiSampleManifest } from './detectUiSampleManifest'
+export { isUiSampleWorkspaceProject } from './detectUiSampleManifest'
 export { parseUiSampleManifest } from './parseUiSampleManifest'
 export { isSampleWorkspaceHydrationActive } from './sampleWorkspaceActive'
 export { SAMPLE_ATLAS_DIFF, SAMPLE_DIFF_RUN_ID } from './sampleDiffFixture'
@@ -18,3 +18,4 @@ export {
   UI_SAMPLE_MANIFEST_RELATIVE_PATH,
   type UiSampleManifest,
 } from './types'
+export { readCommittedSampleViewSignals } from './committedSampleViewSignals'

@@ -638,6 +638,7 @@ import {
 import { StructureScanProgressTracker } from "./structure-scan-progress-tracker.js";
 import { assertPersistableProjectGraph } from "../validation/persistable-graph.js";
 import { ensureWorkspaceBootstrapped } from "./workspace-bootstrap.js";
+import { readUiSampleWorkspaceFlag } from "./ui-sample-workspace.js";
 import type {
   StructureScanProgress,
   StructureScanProgressEvent,
@@ -1608,9 +1609,12 @@ export class ProjectOSLocalApi implements ProjectOSApi {
 
     // project.json keeps a portable relative root ("."); the client needs the
     // absolute path of the opened workspace for recent-list identity and shell cwd.
+    // uiSampleWorkspace is runtime-only: read the marker internally (getFileContent
+    // still rejects .projectos paths) so Workbench can hydrate sample views safely.
     return {
       ...workspace.project,
       workspaceRoot: workspace.workspaceRoot,
+      uiSampleWorkspace: readUiSampleWorkspaceFlag(workspace.projectOSRoot),
     };
   }
 

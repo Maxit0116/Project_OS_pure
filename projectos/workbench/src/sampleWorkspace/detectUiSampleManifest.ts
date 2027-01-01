@@ -1,20 +1,12 @@
-import type { ProjectOSApi } from '@contracts/api'
-import { parseUiSampleManifest } from './parseUiSampleManifest'
-import { UI_SAMPLE_MANIFEST_RELATIVE_PATH, type UiSampleManifest } from './types'
+import type { ProjectOSProject } from '@contracts/project'
 
 /**
- * Cheap presence check for the sample-ui-workbench marker file.
- * Missing / unreadable files return null — normal projects stay clean.
+ * Runtime flag set by openWorkspace after an internal marker read.
+ * Workbench must not call getFileContent for `.projectos/ui-sample-manifest.json`
+ * (protected path → always file_not_found).
  */
-export async function detectUiSampleManifest(
-  client: Pick<ProjectOSApi, 'getFileContent'>,
-  projectId: string,
-): Promise<UiSampleManifest | null> {
-  try {
-    const raw = await client.getFileContent(projectId, UI_SAMPLE_MANIFEST_RELATIVE_PATH)
-    const parsed = JSON.parse(raw) as unknown
-    return parseUiSampleManifest(parsed)
-  } catch {
-    return null
-  }
+export function isUiSampleWorkspaceProject(
+  project: Pick<ProjectOSProject, 'uiSampleWorkspace'> | null | undefined,
+): boolean {
+  return project?.uiSampleWorkspace === true
 }
