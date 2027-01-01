@@ -1,6 +1,6 @@
 /**
- * Milestone X12-C public entry: network resilience, actionable errors,
- * local hygiene, and schema migrations.
+ * Milestone X12-C / X13-C public entry: network resilience, actionable errors,
+ * local hygiene, schema migrations, and process bootstrap wiring.
  *
  * Backend-only surface — do not import from renderer / apps UI trees.
  */
@@ -16,6 +16,12 @@ export {
   type CorpProxyKey,
   type ResolvedCorpProxyEnv,
 } from "./corp-proxy-env.js";
+
+export {
+  ensureCorpProxyProcessEnv,
+  getProviderProxyDispatcher,
+  resetProviderProxyDispatcherCacheForTests,
+} from "./provider-proxy-dispatch.js";
 
 export {
   FAIL_FAST_HTTP_STATUSES,
@@ -73,3 +79,12 @@ export {
   type ShutdownHook,
   type ShutdownResult,
 } from "./graceful-shutdown.js";
+
+export {
+  bootstrapRuntimeHygiene,
+  resetRuntimeHygieneBootstrapForTests,
+  type RuntimeHygieneBootstrapOptions,
+  type RuntimeHygieneEvent,
+  type RuntimeHygieneHandle,
+  type RuntimeHygieneStartupReport,
+} from "./process-bootstrap.js";

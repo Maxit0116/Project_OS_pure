@@ -31,6 +31,10 @@ import {
   RequestIntentService,
   uncoveredFileOwnerIds,
 } from "./request-intent-service.js";
+import {
+  bootstrapRuntimeHygiene,
+  type RuntimeHygieneHandle,
+} from "./runtime-hygiene/index.js";
 import type { AgentRun } from "../contracts/agent-run.js";
 import {
   ExtractRequestIntentRequestSchema,
@@ -1229,6 +1233,8 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   private readonly activeGreenfieldInitializations = new Map<string, string>();
   private writeTransactionRuntime: Promise<WriteTransactionRuntime> | undefined;
   private readonly executors: ExecutorRegistry;
+  /** X13-C runtime hygiene handle (GC / migrate / graceful shutdown). */
+  private readonly runtimeHygiene: RuntimeHygieneHandle;
 
   constructor(options: ProjectOSLocalApiOptions = {}) {
     this.executors = options.executors ?? new ExecutorRegistry();
@@ -1567,6 +1573,32 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       assembleNodeContext: (workspace, nodeId, responseLanguage) =>
         this.assembleNodeLocalContext(workspace, nodeId, responseLanguage),
     });
+
+    // Milestone X13-C: best-effort, non-blocking process hygiene. Disk GC stays
+    // dry-run unless PROJECTOS_DISK_GC_WET=1. Signal install is skipped under Vitest.
+    const hygieneRoot =
+      options.userDataPath ??
+      options.agentMemoryRoot ??
+      options.auditDirectory;
+    this.runtimeHygiene = bootstrapRuntimeHygiene({
+      ...(hygieneRoot ? { rootDir: hygieneRoot } : {}),
+      shutdownHooks: [
+        {
+          name: "local-api-mark-idle",
+          run: () => {
+            // Best-effort marker so scavengers / later hooks can detect shutdown.
+            this.askAbortByProjectId.forEach((controller) => {
+              try {
+                controller.abort();
+              } catch {
+                /* ignore */
+              }
+            });
+          },
+        },
+      ],
+    });
+    this.runtimeHygiene.scheduleStartupHygiene();
   }
 
   async openSampleWorkspace(): Promise<ProjectOSProject> {
@@ -1701,6 +1733,10 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       // Do not block workspace open on scanning every agent-runs/*.jsonl —
       // large history dirs were keeping the welcome screen stuck on loading.
       this.scheduleInterruptedAgentRunRecovery(workspace.projectOSRoot);
+      // X13-C: deferred dry-run (default) disk GC for this project's .projectos root.
+      this.runtimeHygiene.scheduleProjectGc(workspace.projectOSRoot, [
+        ...this.activeOrchestratorRuns.keys(),
+      ]);
     }
     const reopen = this.workspacesByProjectId.has(projectId);
     if (this.workspacesByProjectId.size > 0) {

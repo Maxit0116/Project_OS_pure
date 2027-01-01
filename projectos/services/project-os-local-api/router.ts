@@ -13,6 +13,10 @@ import {
 } from "node:http";
 
 import {
+  bootstrapRuntimeHygiene,
+  type RuntimeHygieneHandle,
+} from "../runtime-hygiene/index.js";
+import {
   registerHarnessDispatchRoutes,
   type HarnessDispatchRouteDeps,
   type LocalApiRouteRegistrar,
@@ -143,6 +147,8 @@ export type LocalApiHttpServerHandle = {
   url: string;
   router: LocalApiHttpRouter;
   server: Server;
+  /** X13-C hygiene coordinator (shared process singleton). */
+  runtimeHygiene: RuntimeHygieneHandle;
   stop: () => Promise<void>;
 };
 
@@ -169,6 +175,25 @@ export async function createLocalApiHttpServer(
     void router.handle(req, res);
   });
 
+  // Milestone X13-C: process hygiene for the HTTP local-api entry (best-effort).
+  const runtimeHygiene = bootstrapRuntimeHygiene({
+    shutdownHooks: [
+      {
+        name: "local-api-http-close",
+        run: async () => {
+          await new Promise<void>((resolve) => {
+            if (!server.listening) {
+              resolve();
+              return;
+            }
+            server.close(() => resolve());
+          });
+        },
+      },
+    ],
+  });
+  runtimeHygiene.scheduleStartupHygiene();
+
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, host, () => resolve());
@@ -187,9 +212,20 @@ export async function createLocalApiHttpServer(
     url: `http://${host}:${boundPort}`,
     router,
     server,
-    stop: () =>
-      new Promise<void>((resolve, reject) => {
+    runtimeHygiene,
+    stop: async () => {
+      try {
+        await runtimeHygiene.shutdown.shutdown("http-server-stop");
+      } catch {
+        /* best-effort */
+      }
+      await new Promise<void>((resolve, reject) => {
+        if (!server.listening) {
+          resolve();
+          return;
+        }
         server.close((err) => (err ? reject(err) : resolve()));
-      }),
+      });
+    },
   };
 }
