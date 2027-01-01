@@ -454,6 +454,78 @@ export function telemetryFromToolLoopResult(
   const x3Adoption = normalizeX3AdoptionTelemetry(
     (result as { x3Adoption?: unknown }).x3Adoption,
   );
+  // X14 / X14.1 duck-typed loop counters (structured result fields).
+  const midLoopCoverageNudges = nonNegInt(resultRow.midLoopCoverageNudges);
+  const postGreenAdhocNudges = nonNegInt(resultRow.postGreenAdhocNudges);
+  const lastGreenTerminalRestores = nonNegInt(
+    resultRow.lastGreenTerminalRestores,
+  );
+  const missingTypesPivots = nonNegInt(resultRow.missingTypesPivots);
+  const crossFileTunnelPivots = nonNegInt(resultRow.crossFileTunnelPivots);
+  const lastGreenRestoredRaw = resultRow.lastGreenRestored;
+  const lastGreenRestored =
+    typeof lastGreenRestoredRaw === "boolean"
+      ? lastGreenRestoredRaw
+      : lastGreenTerminalRestores !== undefined && lastGreenTerminalRestores > 0
+        ? true
+        : lastGreenTerminalRestores !== undefined
+          ? false
+          : undefined;
+  // Marker / event fallbacks when structured fields are absent (trajectory replay).
+  let markerMissingTypes = 0;
+  let markerCrossFileTunnel = 0;
+  let markerMidLoopCoverage = 0;
+  let markerPostGreenAdhoc = 0;
+  let markerLastGreenRestores = 0;
+  for (const event of allEvents) {
+    if (event.kind === "missing_types_pivot") markerMissingTypes += 1;
+    else if (event.kind === "cross_file_tunnel_pivot") markerCrossFileTunnel += 1;
+    else if (event.kind === "mid_loop_coverage_gap") markerMidLoopCoverage += 1;
+    else if (event.kind === "last_green_recovery" && event.restored) {
+      markerLastGreenRestores += 1;
+    } else {
+      const text = eventTextBlob(event);
+      if (text.includes("[MISSING_TYPES_PIVOT]")) markerMissingTypes += 1;
+      if (text.includes("[CROSS_FILE_TUNNEL_PIVOT]")) markerCrossFileTunnel += 1;
+      if (text.includes("[MID_LOOP_COVERAGE_GAP]")) markerMidLoopCoverage += 1;
+      if (text.includes("[POST_GREEN_ADHOC_NUDGE]")) markerPostGreenAdhoc += 1;
+      if (text.includes("[LAST_GREEN_RECOVERY]")) markerLastGreenRestores += 1;
+    }
+  }
+  const hasX14 =
+    midLoopCoverageNudges !== undefined ||
+    postGreenAdhocNudges !== undefined ||
+    lastGreenTerminalRestores !== undefined ||
+    missingTypesPivots !== undefined ||
+    crossFileTunnelPivots !== undefined ||
+    lastGreenRestored !== undefined ||
+    markerMissingTypes > 0 ||
+    markerCrossFileTunnel > 0 ||
+    markerMidLoopCoverage > 0 ||
+    markerPostGreenAdhoc > 0 ||
+    markerLastGreenRestores > 0;
+  const resolvedMidLoop =
+    midLoopCoverageNudges ??
+    (hasX14 || markerMidLoopCoverage > 0 ? markerMidLoopCoverage : undefined);
+  const resolvedPostGreenAdhoc =
+    postGreenAdhocNudges ??
+    (hasX14 || markerPostGreenAdhoc > 0 ? markerPostGreenAdhoc : undefined);
+  const resolvedLastGreenRestores =
+    lastGreenTerminalRestores ??
+    (hasX14 || markerLastGreenRestores > 0
+      ? markerLastGreenRestores
+      : undefined);
+  const resolvedMissingTypes =
+    missingTypesPivots ??
+    (hasX14 || markerMissingTypes > 0 ? markerMissingTypes : undefined);
+  const resolvedCrossFile =
+    crossFileTunnelPivots ??
+    (hasX14 || markerCrossFileTunnel > 0 ? markerCrossFileTunnel : undefined);
+  const resolvedLastGreenRestored =
+    lastGreenRestored ??
+    (resolvedLastGreenRestores !== undefined
+      ? resolvedLastGreenRestores > 0
+      : undefined);
   const outputTokens = result.usage.outputTokens;
   const totalTokens =
     (Number.isFinite(inputTokens) ? inputTokens : 0) +
@@ -526,6 +598,24 @@ export function telemetryFromToolLoopResult(
       : {}),
     ...(cleanContextCriticTriggers !== undefined
       ? { cleanContextCriticTriggers: cleanContextCriticTriggers ?? 0 }
+      : {}),
+    ...(resolvedLastGreenRestored !== undefined
+      ? { lastGreenRestored: resolvedLastGreenRestored }
+      : {}),
+    ...(resolvedLastGreenRestores !== undefined
+      ? { lastGreenTerminalRestores: resolvedLastGreenRestores }
+      : {}),
+    ...(resolvedMidLoop !== undefined
+      ? { midLoopCoverageNudges: resolvedMidLoop }
+      : {}),
+    ...(resolvedPostGreenAdhoc !== undefined
+      ? { postGreenAdhocNudges: resolvedPostGreenAdhoc }
+      : {}),
+    ...(resolvedMissingTypes !== undefined
+      ? { missingTypesPivots: resolvedMissingTypes }
+      : {}),
+    ...(resolvedCrossFile !== undefined
+      ? { crossFileTunnelPivots: resolvedCrossFile }
       : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
     ...(x2Adoption ? { x2Adoption } : {}),
@@ -640,6 +730,18 @@ export function mergeRunTelemetry(
       : undefined;
   const x2Adoption = mergeX2AdoptionTelemetry(a.x2Adoption, b.x2Adoption);
   const x3Adoption = mergeX3AdoptionTelemetry(a.x3Adoption, b.x3Adoption);
+  const midLoopCoverageNudges =
+    (a.midLoopCoverageNudges ?? 0) + (b.midLoopCoverageNudges ?? 0);
+  const postGreenAdhocNudges =
+    (a.postGreenAdhocNudges ?? 0) + (b.postGreenAdhocNudges ?? 0);
+  const lastGreenTerminalRestores =
+    (a.lastGreenTerminalRestores ?? 0) + (b.lastGreenTerminalRestores ?? 0);
+  const missingTypesPivots =
+    (a.missingTypesPivots ?? 0) + (b.missingTypesPivots ?? 0);
+  const crossFileTunnelPivots =
+    (a.crossFileTunnelPivots ?? 0) + (b.crossFileTunnelPivots ?? 0);
+  const lastGreenRestored =
+    a.lastGreenRestored === true || b.lastGreenRestored === true;
   const totalTokens = inputTokens + outputTokens;
   const cacheReadTokens =
     (a.cacheReadTokens ?? a.promptCacheHitTokens ?? 0) +
@@ -780,5 +882,27 @@ export function mergeRunTelemetry(
     ...(tierUsage ? { tierUsage } : {}),
     ...(x2Adoption ? { x2Adoption } : {}),
     ...(x3Adoption ? { x3Adoption } : {}),
+    ...(a.lastGreenRestored !== undefined || b.lastGreenRestored !== undefined
+      ? { lastGreenRestored }
+      : {}),
+    ...(a.lastGreenTerminalRestores !== undefined ||
+    b.lastGreenTerminalRestores !== undefined
+      ? { lastGreenTerminalRestores }
+      : {}),
+    ...(a.midLoopCoverageNudges !== undefined ||
+    b.midLoopCoverageNudges !== undefined
+      ? { midLoopCoverageNudges }
+      : {}),
+    ...(a.postGreenAdhocNudges !== undefined ||
+    b.postGreenAdhocNudges !== undefined
+      ? { postGreenAdhocNudges }
+      : {}),
+    ...(a.missingTypesPivots !== undefined || b.missingTypesPivots !== undefined
+      ? { missingTypesPivots }
+      : {}),
+    ...(a.crossFileTunnelPivots !== undefined ||
+    b.crossFileTunnelPivots !== undefined
+      ? { crossFileTunnelPivots }
+      : {}),
   };
 }

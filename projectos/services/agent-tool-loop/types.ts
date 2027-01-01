@@ -313,6 +313,15 @@ export type AgentToolLoopEvent =
       pivotIndex: number;
     }
   | {
+      /** X14.1: cross-file single-file tunnel-vision pivot. */
+      kind: "cross_file_tunnel_pivot";
+      turn: number;
+      timestamp: string;
+      stuckPath: string;
+      pivotIndex: number;
+      siblings: string[];
+    }
+  | {
       /** X14: terminal last-green snapshot restore. */
       kind: "last_green_recovery";
       turn: number;
@@ -1277,6 +1286,14 @@ export interface AgentToolLoopResult {
    * X14: TS2307 / TS2552 missing-types pivot hints injected this run.
    */
   missingTypesPivots?: number;
+  /**
+   * X14 / X14.1: true when terminal last-green snapshot restore ran.
+   */
+  lastGreenRestored?: boolean;
+  /**
+   * X14.1: cross-file single-file tunnel-vision pivot nudges injected.
+   */
+  crossFileTunnelPivots?: number;
   /**
    * X2-A: adoption metrics for X1 harness wiring (surgical edit, syntax
    * guard, output compression, prompt-cache stability, steering).
