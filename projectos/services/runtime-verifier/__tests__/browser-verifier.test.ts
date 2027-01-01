@@ -1,5 +1,6 @@
 /**
- * X2-B — browser-verifier HTTP fallback + Playwright injection tests.
+ * X7-C — browser-verifier HTTP fallback + Playwright injection + declarative
+ * assertions + ≤200-token diagnostics.
  */
 import {
   createServer,
@@ -10,6 +11,15 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  BROWSER_FAILURE_DIAGNOSTIC_MAX_TOKENS,
+  createHttpTransport,
+  createPlaywrightTransport,
+  estimateBrowserDiagnosticTokens,
+  expectNoConsoleErrors,
+  expectNoFailedRequests,
+  expectSelector,
+  expectText,
+  formatBrowserFailureDiagnostic,
   verifyBrowserEndpoint,
   type PlaywrightBrowser,
   type PlaywrightModule,
@@ -205,6 +215,74 @@ describe("browser-verifier HTTP fallback", () => {
     expect(result.mode).toBe("http");
     expect(result.passed).toBe(true);
   });
+
+  it("supports declarative expectText / expectSelector over HTTP smoke", async () => {
+    const { port } = await listen((_req: IncomingMessage, res: ServerResponse) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(
+        "<!doctype html><html><body><main id='app'>Project OS Ready</main></body></html>",
+      );
+    });
+
+    const result = await verifyBrowserEndpoint({
+      url: `http://127.0.0.1:${port}/`,
+      fallbackMode: "http",
+      assertions: [
+        expectText("Project OS Ready"),
+        expectSelector("#app", { textIncludes: "Project OS Ready" }),
+        expectNoFailedRequests(),
+      ],
+      httpAssertions: { expectStatus: 200, expectHtml: true },
+    });
+
+    expect(result.passed).toBe(true);
+    expect(result.assertionErrors).toEqual([]);
+  });
+
+  it("HTTP smoke detects inline console.error / throw markers", async () => {
+    const { port } = await listen((_req: IncomingMessage, res: ServerResponse) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(
+        `<!doctype html><html><body><script>
+          console.error("inline boom");
+          throw new Error("inline explode");
+        </script></body></html>`,
+      );
+    });
+
+    const result = await verifyBrowserEndpoint({
+      url: `http://127.0.0.1:${port}/`,
+      fallbackMode: "http",
+      assertions: [expectNoConsoleErrors()],
+    });
+
+    expect(result.passed).toBe(false);
+    expect(result.consoleErrors.some((c) => /inline boom/.test(c.text))).toBe(
+      true,
+    );
+    expect(result.pageErrors.some((p) => /inline explode/.test(p))).toBe(true);
+    expect(
+      result.assertionErrors.some((e) => /expectNoConsoleErrors/.test(e)),
+    ).toBe(true);
+  });
+
+  it("createHttpTransport is injectable and never throws on 5xx", async () => {
+    const { port } = await listen((_req: IncomingMessage, res: ServerResponse) => {
+      res.writeHead(503);
+      res.end("unavailable");
+    });
+
+    const transport = createHttpTransport();
+    const result = await verifyBrowserEndpoint({
+      url: `http://127.0.0.1:${port}/down`,
+      transport,
+      assertions: [expectNoFailedRequests()],
+    });
+
+    expect(result.mode).toBe("http");
+    expect(result.passed).toBe(false);
+    expect(result.networkFailures.some((n) => n.status === 503)).toBe(true);
+  });
 });
 
 describe("browser-verifier Playwright path (injected)", () => {
@@ -264,5 +342,100 @@ describe("browser-verifier Playwright path (injected)", () => {
     });
     expect(result.passed).toBe(false);
     expect(result.error).toMatch(/not installed/i);
+  });
+
+  it("honors expectNoConsoleErrors / expectNoFailedRequests declaratively", async () => {
+    const pw = mockPlaywright({
+      status: 200,
+      selectorText: { "#ok": "yes" },
+      consoleErrors: [{ type: "error", text: "bad" }],
+      networkFailures: [{ url: "http://x/missing.js", status: 404 }],
+    });
+
+    const result = await verifyBrowserEndpoint({
+      url: "http://example.test/",
+      fallbackMode: "playwright",
+      loadPlaywright: async () => pw,
+      assertions: [
+        expectSelector("#ok", { textIncludes: "yes" }),
+        expectNoConsoleErrors(),
+        expectNoFailedRequests(),
+      ],
+      // Declarative assertions alone drive failure; disable auto runtime fail
+      // duplication noise by relying on expect* helpers.
+      failOnRuntimeErrors: false,
+    });
+
+    expect(result.passed).toBe(false);
+    expect(
+      result.assertionErrors.some((e) => /expectNoConsoleErrors/.test(e)),
+    ).toBe(true);
+    expect(
+      result.assertionErrors.some((e) => /expectNoFailedRequests/.test(e)),
+    ).toBe(true);
+  });
+
+  it("createPlaywrightTransport wraps an injected module", async () => {
+    const pw = mockPlaywright({
+      status: 200,
+      selectorText: { "body": "hi" },
+    });
+    const transport = createPlaywrightTransport(pw);
+    const result = await verifyBrowserEndpoint({
+      url: "http://example.test/",
+      transport,
+      assertions: [expectText("hi", "body"), expectNoConsoleErrors()],
+    });
+    expect(result.mode).toBe("playwright");
+    expect(result.passed).toBe(true);
+  });
+});
+
+describe("browser-verifier failure diagnostics", () => {
+  it("formats ≤200-token actionable diagnostics for AgentToolLoop", async () => {
+    const pw = mockPlaywright({
+      status: 500,
+      consoleErrors: [{ type: "error", text: "TypeError: x is not a function" }],
+      pageErrors: ["Uncaught ReferenceError: foo is not defined"],
+      networkFailures: [
+        { url: "http://127.0.0.1:9/api/boom", status: 500 },
+        { url: "http://cdn.example/app.js", status: 404 },
+      ],
+    });
+
+    const result = await verifyBrowserEndpoint({
+      url: "http://127.0.0.1:9/app",
+      fallbackMode: "playwright",
+      loadPlaywright: async () => pw,
+      assertions: [
+        expectSelector("#missing"),
+        expectNoConsoleErrors(),
+        expectNoFailedRequests(),
+      ],
+    });
+
+    expect(result.passed).toBe(false);
+    const diagnostic = formatBrowserFailureDiagnostic(result);
+    expect(diagnostic).toMatch(/FAIL/);
+    expect(diagnostic).toMatch(/console:|pageerror:|net:|assert:/);
+    expect(estimateBrowserDiagnosticTokens(diagnostic)).toBeLessThanOrEqual(
+      BROWSER_FAILURE_DIAGNOSTIC_MAX_TOKENS,
+    );
+  });
+
+  it("pass diagnostics stay tiny", () => {
+    const diagnostic = formatBrowserFailureDiagnostic({
+      passed: true,
+      mode: "http",
+      url: "http://127.0.0.1:1/",
+      status: 200,
+      responseTimeMs: 12,
+      consoleErrors: [],
+      pageErrors: [],
+      networkFailures: [],
+      assertionErrors: [],
+    });
+    expect(diagnostic).toMatch(/^PASS/);
+    expect(estimateBrowserDiagnosticTokens(diagnostic)).toBeLessThanOrEqual(40);
   });
 });
