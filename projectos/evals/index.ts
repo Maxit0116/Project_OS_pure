@@ -199,6 +199,60 @@ export {
 } from "./classifier.js";
 
 export {
+  INVALID_DUE_TO_QUOTA,
+  PROVIDER_QUOTA_ERROR_RE,
+  PROVIDER_QUOTA_TAXONOMY,
+  detectProviderQuotaError,
+  isProviderQuotaErrorText,
+} from "./provider-quota.js";
+export type {
+  InvalidDueToQuotaFlag,
+  ProviderQuotaMatch,
+} from "./provider-quota.js";
+
+export {
+  assertRegressionFixture,
+  failureToRegressionFixture,
+} from "./failure-to-regression.js";
+export type {
+  FailureToRegressionFixture,
+  FailureTrajectoryLike,
+  RegressionAssertion,
+  RegressionAssertionKind,
+} from "./failure-to-regression.js";
+
+export {
+  KeyedAsyncLock,
+  advancePaginationCursor,
+  builtInEdgeCaseProbes,
+  decodePaginationCursor,
+  encodePaginationCursor,
+  probeChunkBoundaries,
+  runEdgeCaseProbes,
+} from "./edge-case-probe.js";
+export type {
+  EdgeCaseProbeCase,
+  EdgeCaseProbeKind,
+  EdgeCaseProbeReport,
+  EdgeCaseProbeResult,
+  PaginationCursor,
+} from "./edge-case-probe.js";
+
+export {
+  adaptSweBenchDocument,
+  adaptSweBenchFile,
+  isSweBenchInstanceRecord,
+  loadSweBenchRecordsFromFile,
+  parseSweBenchRecords,
+  sweBenchInstanceToEvalTask,
+} from "./external-swebench-adapter.js";
+export type {
+  SweBenchAdapterOptions,
+  SweBenchInstanceRecord,
+  SweBenchLoadResult,
+} from "./external-swebench-adapter.js";
+
+export {
   DEFAULT_REGRESSION_GATE_THRESHOLDS,
   evaluateRegressionGate,
   renderFailureDistributionMarkdown,
@@ -341,6 +395,7 @@ export {
   loadTrajectoriesFromDirectory,
   loadTrajectoriesFromJsonl,
   mineFailurePatterns,
+  resolveMinedFailureClass,
 } from "./failure-miner.js";
 export type {
   FailureMinerCluster,

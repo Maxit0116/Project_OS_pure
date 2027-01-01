@@ -5,9 +5,14 @@ import {
   materializeFixture,
 } from "./fixtures.js";
 import { gradeTask } from "./grader.js";
+import {
+  detectProviderQuotaError,
+  PROVIDER_QUOTA_TAXONOMY,
+} from "./provider-quota.js";
 import { buildReport, compareReports } from "./report.js";
 import type {
   EvalAgentRunner,
+  EvalCategory,
   EvalGradeResult,
   EvalReport,
   EvalRunTrace,
@@ -122,11 +127,76 @@ export interface RunSuiteResult {
   report: EvalReport;
   grades: readonly EvalGradeResult[];
   traces: readonly EvalRunTrace[];
+  /** X10-D: true when remaining tasks were aborted after a quota/auth error. */
+  abortedDueToQuota?: boolean;
+}
+
+function isQuotaFailure(grade: EvalGradeResult, trace: EvalRunTrace): boolean {
+  if (grade.invalidDueToQuota) return true;
+  if (grade.failureTaxonomy === PROVIDER_QUOTA_TAXONOMY) return true;
+  if (grade.trajectoryClassification?.primary === PROVIDER_QUOTA_TAXONOMY) {
+    return true;
+  }
+  return detectProviderQuotaError({
+    error: trace.error ?? null,
+    notes: trace.notes ?? null,
+    stopReason: trace.stopReason ?? null,
+    reasons: grade.reasons,
+  }).matched;
+}
+
+function quotaSkippedTrace(
+  taskId: string,
+  triggerTaskId: string,
+): EvalRunTrace {
+  return {
+    taskId,
+    turns: 0,
+    durationMs: 0,
+    toolCalls: [],
+    filesWritten: [],
+    stopReason: "aborted",
+    error: `Suite aborted after provider_quota_error on ${triggerTaskId} (fail-fast)`,
+    notes: "invalid_due_to_quota — remaining tasks skipped to avoid burning retries",
+  };
+}
+
+function quotaSkippedGrade(
+  task: EvalTaskDefinition,
+  triggerTaskId: string,
+): EvalGradeResult {
+  const reason = `Suite aborted after provider_quota_error on ${triggerTaskId} (fail-fast)`;
+  const classification = classifyTrajectory({
+    task,
+    trace: quotaSkippedTrace(task.id, triggerTaskId),
+    grade: {
+      passed: false,
+      failureTaxonomy: PROVIDER_QUOTA_TAXONOMY,
+      reasons: [reason],
+    },
+  });
+  return {
+    taskId: task.id,
+    category: task.category as EvalCategory,
+    passed: false,
+    failureTaxonomy: PROVIDER_QUOTA_TAXONOMY,
+    reasons: [reason, "invalid_due_to_quota"],
+    turns: 0,
+    durationMs: 0,
+    changedPaths: [],
+    stopReason: "aborted",
+    invalidDueToQuota: true,
+    trajectoryClassification: classification,
+  };
 }
 
 /**
  * Run every task with the given agent runner in isolated temp workspaces.
  * Optional `concurrency` enables bounded parallel task execution (live LLM).
+ *
+ * X10-D: on the first `provider_quota_error` (HTTP 402 / Insufficient Balance /
+ * HTTP 401 / fatal quota), abort remaining tasks immediately (fail-fast) so
+ * retries are not burned and capability reports stay unpolluted.
  */
 export async function runEvalSuite(input: {
   runner: EvalAgentRunner;
@@ -144,8 +214,14 @@ export async function runEvalSuite(input: {
    * Only used when escalateOnFail is armed.
    */
   mockGoldEscalation?: boolean;
+  /**
+   * X10-D: abort remaining tasks after the first provider quota / auth error.
+   * Default ON — set false only for deliberate soak of quota-error surfaces.
+   */
+  failFastOnProviderQuota?: boolean;
 }): Promise<RunSuiteResult> {
   const escalateOnFail = input.escalateOnFail === true;
+  const failFastOnProviderQuota = input.failFastOnProviderQuota !== false;
   // Escalation fans out worktrees per task — keep concurrency modest when armed.
   const concurrency = escalateOnFail
     ? 1
@@ -153,17 +229,61 @@ export async function runEvalSuite(input: {
   const grades: EvalGradeResult[] = new Array(input.tasks.length);
   const traces: EvalRunTrace[] = new Array(input.tasks.length);
 
+  const suiteAbort = new AbortController();
+  const onParentAbort = (): void => {
+    suiteAbort.abort(input.signal?.reason ?? "parent aborted");
+  };
+  if (input.signal) {
+    if (input.signal.aborted) {
+      suiteAbort.abort(input.signal.reason ?? "parent aborted");
+    } else {
+      input.signal.addEventListener("abort", onParentAbort, { once: true });
+    }
+  }
+
+  let abortedDueToQuota = false;
+  let quotaTriggerTaskId: string | null = null;
+
+  const combinedSignal = suiteAbort.signal;
+
+  const enrichGrade = (
+    task: EvalTaskDefinition,
+    grade: EvalGradeResult,
+    trace: EvalRunTrace,
+  ): EvalGradeResult => {
+    const trajectoryClassification = classifyTrajectory({
+      task,
+      trace,
+      grade,
+    });
+    const failureTaxonomy = grade.passed
+      ? null
+      : (trajectoryClassification?.primary ?? grade.failureTaxonomy);
+    const invalidDueToQuota =
+      failureTaxonomy === PROVIDER_QUOTA_TAXONOMY ||
+      grade.invalidDueToQuota === true;
+    return {
+      ...grade,
+      trajectoryClassification,
+      failureTaxonomy,
+      ...(invalidDueToQuota ? { invalidDueToQuota: true } : {}),
+    };
+  };
+
   const runOne = async (task: EvalTaskDefinition, index: number): Promise<void> => {
-    if (input.signal?.aborted) {
-      throw new Error("Eval suite aborted");
+    if (abortedDueToQuota || combinedSignal.aborted) {
+      return;
     }
     const { workspaceDir, dispose } = materializeFixture(fixtureIdOf(task));
     try {
+      if (abortedDueToQuota || combinedSignal.aborted) {
+        return;
+      }
       const timeoutMs = task.timeoutMs ?? 60_000;
       let trace = await runWithTimeout({
         taskId: task.id,
         timeoutMs,
-        ...(input.signal !== undefined ? { parentSignal: input.signal } : {}),
+        parentSignal: combinedSignal,
         run: (signal) =>
           input.runner.runTask({
             task,
@@ -171,15 +291,20 @@ export async function runEvalSuite(input: {
             signal,
           }),
       });
+      if (abortedDueToQuota) {
+        return;
+      }
       let grade = gradeTask({ task, workspaceDir, trace });
-      if (!grade.passed && escalateOnFail) {
+      // Never escalate on provider quota — burning retries cannot recover balance.
+      const quotaHit = isQuotaFailure(grade, trace);
+      if (!grade.passed && escalateOnFail && !quotaHit) {
         const escalated = await escalateCodingTaskOnFail({
           task,
           workspaceDir,
           runner: input.runner,
           primaryGrade: grade,
           primaryTrace: trace,
-          ...(input.signal !== undefined ? { signal: input.signal } : {}),
+          signal: combinedSignal,
           ...(input.mockGoldEscalation === true
             ? { mockGoldCandidate: true }
             : {}),
@@ -188,43 +313,59 @@ export async function runEvalSuite(input: {
         trace = escalated.trace;
       }
       traces[index] = trace;
-      const trajectoryClassification = classifyTrajectory({
-        task,
-        trace,
-        grade,
-      });
-      // Prefer classifier primary when it disagrees with the first grader signal.
-      const enriched: EvalGradeResult = {
-        ...grade,
-        trajectoryClassification,
-        failureTaxonomy: grade.passed
-          ? null
-          : (trajectoryClassification?.primary ?? grade.failureTaxonomy),
-      };
+      const enriched = enrichGrade(task, grade, trace);
       grades[index] = enriched;
+
+      if (
+        failFastOnProviderQuota &&
+        !abortedDueToQuota &&
+        isQuotaFailure(enriched, trace)
+      ) {
+        abortedDueToQuota = true;
+        quotaTriggerTaskId = task.id;
+        suiteAbort.abort(
+          `provider_quota_error on ${task.id} — suite fail-fast`,
+        );
+      }
     } finally {
       dispose();
     }
   };
 
-  if (concurrency <= 1) {
-    for (let i = 0; i < input.tasks.length; i += 1) {
-      await runOne(input.tasks[i]!, i);
+  try {
+    if (concurrency <= 1) {
+      for (let i = 0; i < input.tasks.length; i += 1) {
+        if (abortedDueToQuota) break;
+        await runOne(input.tasks[i]!, i);
+      }
+    } else {
+      let next = 0;
+      const workers = Array.from(
+        { length: Math.min(concurrency, input.tasks.length) },
+        async () => {
+          while (true) {
+            if (abortedDueToQuota || combinedSignal.aborted) return;
+            const index = next;
+            next += 1;
+            if (index >= input.tasks.length) return;
+            await runOne(input.tasks[index]!, index);
+          }
+        },
+      );
+      await Promise.all(workers);
     }
-  } else {
-    let next = 0;
-    const workers = Array.from(
-      { length: Math.min(concurrency, input.tasks.length) },
-      async () => {
-        while (true) {
-          const index = next;
-          next += 1;
-          if (index >= input.tasks.length) return;
-          await runOne(input.tasks[index]!, index);
-        }
-      },
-    );
-    await Promise.all(workers);
+  } finally {
+    input.signal?.removeEventListener("abort", onParentAbort);
+  }
+
+  // Fill any slots left empty by fail-fast abort with explicit quota skips.
+  if (abortedDueToQuota && quotaTriggerTaskId) {
+    for (let i = 0; i < input.tasks.length; i += 1) {
+      if (grades[i] !== undefined && traces[i] !== undefined) continue;
+      const task = input.tasks[i]!;
+      traces[i] = quotaSkippedTrace(task.id, quotaTriggerTaskId);
+      grades[i] = quotaSkippedGrade(task, quotaTriggerTaskId);
+    }
   }
 
   const { distribution } = classifySuiteTrajectories({
@@ -238,8 +379,14 @@ export async function runEvalSuite(input: {
     tasks: input.tasks,
     grades,
     failureDistribution: distribution,
+    abortedDueToQuota,
   });
-  return { report, grades, traces };
+  return {
+    report,
+    grades,
+    traces,
+    ...(abortedDueToQuota ? { abortedDueToQuota: true } : {}),
+  };
 }
 
 const TIMEOUT_ABORT_GRACE_MS = 5_000;

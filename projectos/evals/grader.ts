@@ -10,6 +10,10 @@ import {
 } from "./failure-classifier.js";
 import { diffChangedPaths, evalsRootDir, readWorkspaceFile } from "./fixtures.js";
 import {
+  detectProviderQuotaError,
+  PROVIDER_QUOTA_TAXONOMY,
+} from "./provider-quota.js";
+import {
   isNonFatalEvalStopReason,
   type EvalGradeResult,
   type EvalGradingSpec,
@@ -212,9 +216,13 @@ export function gradeTask(input: {
   const grading: EvalGradingSpec = task.grading;
   const reasons: string[] = [];
   let failureTaxonomy: FailureTaxonomy | null = null;
+  let sawProviderQuota = false;
 
   const setFail = (taxonomy: FailureTaxonomy, reason: string): void => {
     reasons.push(reason);
+    if (taxonomy === PROVIDER_QUOTA_TAXONOMY) {
+      sawProviderQuota = true;
+    }
     if (failureTaxonomy === null) failureTaxonomy = taxonomy;
   };
 
@@ -228,7 +236,15 @@ export function gradeTask(input: {
   // instead of collapsing to unknown (V6-4).
   if (trace.error && !isNonFatalEvalStopReason(trace.error)) {
     const err = trace.error;
-    if (/\bwall[_ -]?clock\b|timed?\s*out|timeout/i.test(err)) {
+    const quota = detectProviderQuotaError({
+      error: err,
+      notes: trace.notes ?? null,
+      stopReason: trace.stopReason ?? null,
+    });
+    if (quota.matched) {
+      // X10-D: HTTP 402 / Insufficient Balance / 401 / fatal quota → not capability.
+      setFail(PROVIDER_QUOTA_TAXONOMY, `Runner error: ${err}`);
+    } else if (/\bwall[_ -]?clock\b|timed?\s*out|timeout/i.test(err)) {
       setFail("timeout_or_hang", `Runner error: ${err}`);
     } else if (
       /\btoken[_]?budget\b|\bbudget_exceeded\b|\bcost[_]?budget\b|context\s*(overflow|window|limit)/i.test(
@@ -375,12 +391,20 @@ export function gradeTask(input: {
   }
 
   const passed = failureTaxonomy === null && reasons.length === 0;
+  // Prefer the quota bucket even if a later stuck_loop overwrote the taxonomy
+  // variable via direct assignment (CFA may narrow away provider_quota_error).
+  const resolvedTaxonomy: FailureTaxonomy | null = passed
+    ? null
+    : sawProviderQuota
+      ? PROVIDER_QUOTA_TAXONOMY
+      : (failureTaxonomy ?? "unknown");
+  const invalidDueToQuota = resolvedTaxonomy === PROVIDER_QUOTA_TAXONOMY;
 
   return {
     taskId: task.id,
     category: task.category,
     passed,
-    failureTaxonomy: passed ? null : (failureTaxonomy ?? "unknown"),
+    failureTaxonomy: resolvedTaxonomy,
     reasons,
     turns: trace.turns,
     durationMs: trace.durationMs,
@@ -391,6 +415,7 @@ export function gradeTask(input: {
       : {}),
     ...(trace.bestOfN ? { bestOfN: trace.bestOfN } : {}),
     ...(trace.telemetry ? { telemetry: trace.telemetry } : {}),
+    ...(invalidDueToQuota ? { invalidDueToQuota: true } : {}),
   };
 }
 

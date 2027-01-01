@@ -190,7 +190,7 @@ evals/
 
 ## Failure taxonomy (V4 / AG-14)
 
-`context_overflow` · `edit_mismatch` · `stuck_loop` · `test_regression` · `permission_denied` · `timeout_or_hang` · `incomplete_plan` · `unknown`
+`provider_quota_error` · `context_overflow` · `edit_mismatch` · `stuck_loop` · `test_regression` · `permission_denied` · `timeout_or_hang` · `incomplete_plan` · `unknown`
 
 The classifier analyzes failed trajectories (tool errors, timeouts, patch mismatches, sandbox denials, unresolved tests, early stops) and emits:
 
@@ -198,7 +198,7 @@ The classifier analyzes failed trajectories (tool errors, timeouts, patch mismat
 - diagnostic excerpt + actionable fix hint
 - suite-level failure-distribution summary
 
-Live engine stopReasons are mapped explicitly: `token_budget` → `context_overflow`, `max_turns` / explore-only zero-edit → `incomplete_plan`. `unknown` is reserved for genuinely unclassified errors (missing CLI/API key, opaque provider aborts).
+Live engine stopReasons are mapped explicitly: `token_budget` → `context_overflow`, `max_turns` / explore-only zero-edit → `incomplete_plan`. **X10-D:** `HTTP 402` / `Insufficient Balance` / `HTTP 401` / fatal quota → `provider_quota_error` (flagged `invalid_due_to_quota`, excluded from capability Pass@1; suite fail-fast aborts remaining tasks). `unknown` is reserved for genuinely unclassified errors (missing CLI / unset API key, opaque provider aborts).
 
 ## Real-LLM `maxTurns` budgets
 

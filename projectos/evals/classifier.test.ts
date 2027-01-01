@@ -459,6 +459,7 @@ describe("live deepseek-chat failure fixtures — unknown reserved for unclassif
 describe("multi-failure prioritization", () => {
   it("exposes a stable priority list covering every bucket", () => {
     const all: FailureTaxonomy[] = [
+      "provider_quota_error",
       "context_overflow",
       "edit_mismatch",
       "stuck_loop",
@@ -470,6 +471,7 @@ describe("multi-failure prioritization", () => {
     ];
     expect([...TRAJECTORY_FAILURE_PRIORITY].sort()).toEqual([...all].sort());
     expect(emptyTrajectoryTaxonomyCounts()).toEqual({
+      provider_quota_error: 0,
       context_overflow: 0,
       edit_mismatch: 0,
       stuck_loop: 0,

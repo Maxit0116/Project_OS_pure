@@ -70,6 +70,7 @@ export type EvalCodingTrajectoryRecord = CodingTrajectoryRecord & {
 };
 
 const FAILURE_CLASSES = new Set<string>([
+  "provider_quota_error",
   "context_overflow",
   "edit_mismatch",
   "stuck_loop",
@@ -87,6 +88,8 @@ function asFailureClass(
   value: FailureTaxonomy | string | null | undefined,
 ): TrajectoryFailureClass | undefined {
   if (!value) return undefined;
+  // X10-D: persist provider_quota_error as a string even though the harness
+  // TrajectoryFailureClass union predates it (JSONL is untyped at rest).
   return FAILURE_CLASSES.has(value)
     ? (value as TrajectoryFailureClass)
     : "unknown";
