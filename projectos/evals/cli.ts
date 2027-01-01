@@ -458,10 +458,12 @@ Options:
                          per-run JSON + self-improvement report + failed
                          regression fixtures). Opt-in; omitted by default
                          so CI stays fast and clean.
-  --escalate-on-fail     X4-B: after a multi-lang commit-replay task fails
-                         primary verification, invoke
+  --escalate-on-fail     X4-B/X6-B: after a task fails primary verification
+                         (multi-lang commit-replay, tier3-engineering,
+                         hard-engineering, large-repo, …), invoke
                          worktree-orchestrator runFailureEscalationPipeline
-                         and record escalated / escalationRecovered
+                         with N=2 + token budget and record escalated /
+                         escalationRecovered / escalationsAttempted
                          telemetry. Default OFF (Pass@1 A/B stays
                          apples-to-apples).
   --ab-compare           V13-2 honest A/B scorecard. Without JSON paths, runs
@@ -921,6 +923,7 @@ async function main(): Promise<void> {
         runner,
         tasks: codingTasks,
         concurrency,
+        ...(args.escalateOnFail ? { escalateOnFail: true } : {}),
       });
       reports.push(report);
       const { jsonPath, mdPath } = writeReports(runnerOut, report);

@@ -23,6 +23,10 @@ import type { CandidateVerification } from "../../services/worktree-orchestrator
 import { runFailureEscalationPipeline } from "../../services/worktree-orchestrator/escalation-pipeline.js";
 
 import {
+  ESCALATION_CANDIDATE_CAP,
+  ESCALATION_TOKEN_BUDGET_CAP,
+} from "../escalate-on-fail.js";
+import {
   getCommitReplayFixture,
   MULTI_LANG_COMMIT_REPLAY_FIXTURES,
 } from "./fixtures/index.js";
@@ -37,6 +41,7 @@ import type {
 } from "./types.js";
 
 export { MULTI_LANG_COMMIT_REPLAY_FIXTURES, getCommitReplayFixture };
+export { ESCALATION_CANDIDATE_CAP, ESCALATION_TOKEN_BUDGET_CAP };
 
 const GIT_ENV = {
   ...process.env,
@@ -364,14 +369,6 @@ function verifyToCandidateVerification(
     ...(changedFiles ? { changedFiles } : {}),
   };
 }
-
-/**
- * X5-B: Worktree Best-of-N via EscalationPipeline is bounded to N=2 candidates
- * and a hard token budget so live A/B scorecards stay comparable.
- */
-export const ESCALATION_CANDIDATE_CAP = 2 as const;
-/** Soft ceiling for failure-brief + candidate tokens under `--escalate-on-fail`. */
-export const ESCALATION_TOKEN_BUDGET_CAP = 48_000 as const;
 
 function tokensFromTrace(trace: {
   telemetry?: {

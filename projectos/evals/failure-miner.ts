@@ -39,6 +39,13 @@ import {
   x2RepoBootstrapInjectedRate,
   x2RepoBootstrapTokensAvg,
 } from "./x2-adoption-telemetry.js";
+import {
+  emptyX6LiveTelemetry,
+  extractX6LiveFromTrajectory,
+  formatX6LiveTelemetryLine,
+  sumX6LiveTelemetry,
+  type X6LiveTelemetry,
+} from "./x6-live-telemetry.js";
 
 export type FailureMinerToolPattern = {
   /** Ordered failing tool names, e.g. `edit_file>run_shell`. */
@@ -79,6 +86,13 @@ export type FailureMinerX2AdoptionSignals = EvalX2AdoptionTotals & {
   repoBootstrapTokensAvg: number;
 };
 
+export type FailureMinerX6LiveSignals = X6LiveTelemetry & {
+  /** Failed records with at least one oscillation block. */
+  failedWithOscillationBlocks: number;
+  /** Failed records with at least one protected-file revert. */
+  failedWithProtectedFileReverts: number;
+};
+
 export type FailureMinerReport = {
   schemaVersion: 1;
   sourceDir: string;
@@ -101,6 +115,8 @@ export type FailureMinerReport = {
   x2Adoption: FailureMinerX2AdoptionSignals;
   /** Optional merged X3 counter bag when present on any record. */
   x3Adoption?: EvalX3AdoptionTelemetry;
+  /** X6-B live-loop signals (always present; 0 when absent). */
+  x6Live: FailureMinerX6LiveSignals;
   markdown: string;
 };
 
@@ -399,6 +415,21 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
   lines.push(
     `| X2 repoBootstrapTokens avg | ${Number.isInteger(report.x2Adoption.repoBootstrapTokensAvg) ? report.x2Adoption.repoBootstrapTokensAvg : report.x2Adoption.repoBootstrapTokensAvg.toFixed(1)} |`,
   );
+  lines.push(
+    `| X6 adaptiveComped | ${report.x6Live.adaptiveComped} |`,
+  );
+  lines.push(
+    `| X6 oscillationBlocks | ${report.x6Live.oscillationBlocks} |`,
+  );
+  lines.push(
+    `| X6 runtimeVerifyTriggers | ${report.x6Live.runtimeVerifyTriggers} |`,
+  );
+  lines.push(
+    `| X6 symbolGraphPivots | ${report.x6Live.symbolGraphPivots} |`,
+  );
+  lines.push(
+    `| X6 protectedFileReverts | ${report.x6Live.protectedFileReverts} |`,
+  );
   lines.push("");
   lines.push(`## V30 ceiling signals`);
   lines.push("");
@@ -425,6 +456,16 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
   } else {
     lines.push(formatX2AdoptionTelemetryLine(report.x2Adoption));
   }
+  lines.push("");
+  lines.push(`## X6 Live Telemetry`);
+  lines.push("");
+  lines.push(formatX6LiveTelemetryLine(report.x6Live));
+  lines.push(
+    `- failedWithOscillationBlocks=${report.x6Live.failedWithOscillationBlocks}`,
+  );
+  lines.push(
+    `- failedWithProtectedFileReverts=${report.x6Live.failedWithProtectedFileReverts}`,
+  );
   lines.push("");
   lines.push(
     `## Clusters (\`failureClass\` × \`stopReason\` × dead-end signals)`,
@@ -493,6 +534,31 @@ function buildMarkdown(report: Omit<FailureMinerReport, "markdown">): string {
         `- V30 zero-edit runs=${report.v30.zeroEditRuns} — prioritize Zero-Edit Guard / Pre-Finish Gate coverage.`,
       );
     }
+    if (report.x6Live.oscillationBlocks > 0) {
+      lines.push(
+        `- X6 oscillation blocks observed (sum=${report.x6Live.oscillationBlocks}) — confirm A→B→A breaker coverage.`,
+      );
+    }
+    if (report.x6Live.runtimeVerifyTriggers > 0) {
+      lines.push(
+        `- X6 runtimeVerifyTriggers=${report.x6Live.runtimeVerifyTriggers} — X5-C RuntimeVerifier fired.`,
+      );
+    }
+    if (report.x6Live.symbolGraphPivots > 0) {
+      lines.push(
+        `- X6 symbolGraphPivots=${report.x6Live.symbolGraphPivots} — X5-C SymbolGraph pivots fired.`,
+      );
+    }
+    if (report.x6Live.protectedFileReverts > 0) {
+      lines.push(
+        `- X6 protectedFileReverts=${report.x6Live.protectedFileReverts} — X5-A protected bash restore fired.`,
+      );
+    }
+    if (report.x6Live.adaptiveComped > 0) {
+      lines.push(
+        `- X6 adaptiveComped=${report.x6Live.adaptiveComped} (charsSaved=${report.x6Live.adaptiveCharsSaved}) — X5-D adaptive compaction fired.`,
+      );
+    }
     for (const cluster of report.clusters.slice(0, 5)) {
       lines.push(
         `- Cluster \`${cluster.failureClass}×${cluster.stopReason}\` (breaker=${cluster.deadEndBreakerTriggers}, rollback=${cluster.deadEndRollbacks}, n=${cluster.count}): prioritize regression coverage for taskIds ${cluster.taskIds
@@ -535,6 +601,9 @@ export function mineFailurePatterns(
   const zeroEditTaskIds = new Set<string>();
   const x2Totals = emptyX2AdoptionTotals();
   let x3Adoption: EvalX3AdoptionTelemetry | undefined;
+  let x6Totals = emptyX6LiveTelemetry();
+  let failedWithOscillationBlocks = 0;
+  let failedWithProtectedFileReverts = 0;
 
   for (const record of records) {
     const v30 = extractV30SignalsFromTrajectory(record);
@@ -551,6 +620,12 @@ export function mineFailurePatterns(
     x3Adoption = mergeX3AdoptionTelemetry(
       x3Adoption,
       extractX3AdoptionFromTrajectory(record),
+    );
+    x6Totals = sumX6LiveTelemetry(
+      x6Totals,
+      extractX6LiveFromTrajectory(
+        record as unknown as Record<string, unknown>,
+      ),
     );
   }
 
@@ -571,6 +646,11 @@ export function mineFailurePatterns(
     const v30 = extractV30SignalsFromTrajectory(record);
     if (v30.testHangKills > 0) failedWithTestHangKills += 1;
     if (v30.bashMutationEdits > 0) failedWithBashMutationEdits += 1;
+    const x6 = extractX6LiveFromTrajectory(
+      record as unknown as Record<string, unknown>,
+    );
+    if (x6.oscillationBlocks > 0) failedWithOscillationBlocks += 1;
+    if (x6.protectedFileReverts > 0) failedWithProtectedFileReverts += 1;
 
     const key = clusterKey(
       failureClass,
@@ -652,6 +732,11 @@ export function mineFailurePatterns(
       repoBootstrapTokensAvg: x2RepoBootstrapTokensAvg(x2Totals),
     },
     ...(x3Adoption ? { x3Adoption } : {}),
+    x6Live: {
+      ...x6Totals,
+      failedWithOscillationBlocks,
+      failedWithProtectedFileReverts,
+    },
   };
 
   return {

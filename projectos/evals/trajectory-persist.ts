@@ -47,6 +47,13 @@ export type EvalCodingTrajectoryRecord = CodingTrajectoryRecord & {
   escalationsAttempted?: number;
   escalationsRecovered?: number;
   escalationTokens?: number;
+  /** X6-B live-loop counters (stripped by TrajectoryStore; rehydrated). */
+  adaptiveComped?: number;
+  adaptiveCharsSaved?: number;
+  oscillationBlocks?: number;
+  runtimeVerifyTriggers?: number;
+  symbolGraphPivots?: number;
+  protectedFileReverts?: number;
 };
 
 const FAILURE_CLASSES = new Set<string>([
@@ -220,6 +227,28 @@ function verifierSummaryOf(task: EvalTaskReport): string | undefined {
         ` recoveredFlag=${task.telemetry?.escalationRecovered === true ? 1 : 0}`,
     );
   }
+  if (
+    (task.telemetry?.adaptiveComped ?? 0) > 0 ||
+    (task.telemetry?.adaptiveCharsSaved ?? 0) > 0 ||
+    (task.telemetry?.oscillationBlocks ?? 0) > 0 ||
+    (task.telemetry?.runtimeVerifyTriggers ?? 0) > 0 ||
+    (task.telemetry?.symbolGraphPivots ?? 0) > 0 ||
+    (task.telemetry?.protectedFileReverts ?? 0) > 0 ||
+    task.telemetry?.adaptiveComped !== undefined ||
+    task.telemetry?.oscillationBlocks !== undefined ||
+    task.telemetry?.runtimeVerifyTriggers !== undefined ||
+    task.telemetry?.symbolGraphPivots !== undefined ||
+    task.telemetry?.protectedFileReverts !== undefined
+  ) {
+    parts.push(
+      `x6Live adaptiveComped=${task.telemetry?.adaptiveComped ?? 0}` +
+        ` adaptiveCharsSaved=${task.telemetry?.adaptiveCharsSaved ?? 0}` +
+        ` oscillationBlocks=${task.telemetry?.oscillationBlocks ?? 0}` +
+        ` runtimeVerifyTriggers=${task.telemetry?.runtimeVerifyTriggers ?? 0}` +
+        ` symbolGraphPivots=${task.telemetry?.symbolGraphPivots ?? 0}` +
+        ` protectedFileReverts=${task.telemetry?.protectedFileReverts ?? 0}`,
+    );
+  }
   if (parts.length === 0) return undefined;
   return parts.join(" | ");
 }
@@ -341,6 +370,24 @@ export function evalTaskToCodingTrajectory(input: {
     ...(task.telemetry?.escalationTokens !== undefined
       ? { escalationTokens: task.telemetry.escalationTokens }
       : {}),
+    ...(task.telemetry?.adaptiveComped !== undefined
+      ? { adaptiveComped: task.telemetry.adaptiveComped }
+      : {}),
+    ...(task.telemetry?.adaptiveCharsSaved !== undefined
+      ? { adaptiveCharsSaved: task.telemetry.adaptiveCharsSaved }
+      : {}),
+    ...(task.telemetry?.oscillationBlocks !== undefined
+      ? { oscillationBlocks: task.telemetry.oscillationBlocks }
+      : {}),
+    ...(task.telemetry?.runtimeVerifyTriggers !== undefined
+      ? { runtimeVerifyTriggers: task.telemetry.runtimeVerifyTriggers }
+      : {}),
+    ...(task.telemetry?.symbolGraphPivots !== undefined
+      ? { symbolGraphPivots: task.telemetry.symbolGraphPivots }
+      : {}),
+    ...(task.telemetry?.protectedFileReverts !== undefined
+      ? { protectedFileReverts: task.telemetry.protectedFileReverts }
+      : {}),
     ...(failureClass && !task.passed ? { failureClass } : {}),
     ...(errorSummary ? { errorSummary } : {}),
   };
@@ -366,6 +413,24 @@ function rehydrateAdoptionFields(
       : {}),
     ...(original.escalationTokens !== undefined
       ? { escalationTokens: original.escalationTokens }
+      : {}),
+    ...(original.adaptiveComped !== undefined
+      ? { adaptiveComped: original.adaptiveComped }
+      : {}),
+    ...(original.adaptiveCharsSaved !== undefined
+      ? { adaptiveCharsSaved: original.adaptiveCharsSaved }
+      : {}),
+    ...(original.oscillationBlocks !== undefined
+      ? { oscillationBlocks: original.oscillationBlocks }
+      : {}),
+    ...(original.runtimeVerifyTriggers !== undefined
+      ? { runtimeVerifyTriggers: original.runtimeVerifyTriggers }
+      : {}),
+    ...(original.symbolGraphPivots !== undefined
+      ? { symbolGraphPivots: original.symbolGraphPivots }
+      : {}),
+    ...(original.protectedFileReverts !== undefined
+      ? { protectedFileReverts: original.protectedFileReverts }
       : {}),
   };
 }
