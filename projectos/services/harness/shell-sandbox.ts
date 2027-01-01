@@ -34,6 +34,10 @@ import {
   discoverToolchainBinDirs,
   resolveProjectOsPackageRoot,
 } from "./sandbox-toolchain.js";
+import {
+  classifyDestructiveCommand,
+  destructiveVerdictToSandboxDecision,
+} from "./security/destructive-command-guard.js";
 
 const SANDBOX_FILE = ".projectos/sandbox.json";
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
@@ -45,6 +49,21 @@ const EXIT_DRAIN_MS = 150;
  * in the result envelope. This is not a CPU or memory quota.
  */
 export const SOFT_RUN_CONCURRENCY_LIMIT = 4;
+
+/**
+ * X12-B DestructiveCommandGuard is **opt-in**. Enable per call via
+ * `destructiveGuard: true`, or set `PROJECTOS_DESTRUCTIVE_COMMAND_GUARD=1`.
+ * When enabled, high-risk patterns map to sandbox `ask` / `deny` before spawn.
+ */
+export function isDestructiveCommandGuardEnabled(
+  flag?: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (flag === true) return true;
+  if (flag === false) return false;
+  const raw = env.PROJECTOS_DESTRUCTIVE_COMMAND_GUARD?.trim().toLowerCase();
+  return raw === "1" || raw === "true" || raw === "on" || raw === "yes";
+}
 
 /** How a started command's processes were stopped. Absent when nothing spawned. */
 export type ProcessCleanupMode = "process-group" | "direct-child-only" | "failed";
@@ -500,6 +519,13 @@ export function classifyShellInvocation(input: {
   commandDirectory?: string;
   /** Override capability probe (tests). Defaults to process-wide detection. */
   capability?: SandboxCapability;
+  /**
+   * X12-B: opt-in DestructiveCommandGuard. When true (or when the
+   * PROJECTOS_DESTRUCTIVE_COMMAND_GUARD env flag is set), high-risk
+   * patterns become sandbox `ask` / `deny`. Default off so existing
+   * soft-policy tests stay unchanged.
+   */
+  destructiveGuard?: boolean;
 }): ShellSandboxClassification {
   const config = ShellSandboxConfigSchema.parse(input.config ?? { version: "0.1.0" });
   const capability = input.capability ?? getSandboxCapability();
@@ -519,6 +545,38 @@ export function classifyShellInvocation(input: {
       reasons: [`protected_path:${protectedHit}`],
       ...meta,
     });
+  }
+
+  if (isDestructiveCommandGuardEnabled(input.destructiveGuard)) {
+    const destructive = classifyDestructiveCommand({
+      command: input.command,
+      args: input.args,
+      workspaceRoot: input.workspaceRoot,
+      ...(input.commandDirectory !== undefined
+        ? { cwd: input.commandDirectory }
+        : {}),
+    });
+    const mapped = destructiveVerdictToSandboxDecision(destructive);
+    if (mapped === "deny") {
+      return ShellSandboxClassificationSchema.parse({
+        decision: "deny",
+        reasons: [
+          `destructive_guard:${destructive.category}`,
+          destructive.reason,
+        ],
+        ...meta,
+      });
+    }
+    if (mapped === "ask") {
+      return ShellSandboxClassificationSchema.parse({
+        decision: "ask",
+        reasons: [
+          `destructive_guard:${destructive.category}`,
+          destructive.reason,
+        ],
+        ...meta,
+      });
+    }
   }
 
   if (looksLikeNetworkBinary(input.command) && !config.networkAccess) {
@@ -645,6 +703,8 @@ export interface RunSandboxedCommandInput {
    * prepended onto PATH inside the sandbox.
    */
   extraReadOnlyBinDirs?: readonly string[];
+  /** X12-B: opt-in DestructiveCommandGuard (see {@link isDestructiveCommandGuardEnabled}). */
+  destructiveGuard?: boolean;
 }
 
 export interface RunSandboxedCommandResult extends VerificationCommandResult {
@@ -706,6 +766,9 @@ export async function runSandboxedCommand(
     args: input.command.args,
     config,
     capability,
+    ...(input.destructiveGuard !== undefined
+      ? { destructiveGuard: input.destructiveGuard }
+      : {}),
     ...("path" in directory ? { commandDirectory: directory.path } : {}),
   });
 

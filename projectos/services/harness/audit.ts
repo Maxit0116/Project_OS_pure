@@ -9,6 +9,30 @@ import {
   containsHighConfidenceSecret,
   redactHighConfidenceSecrets,
 } from "../high-confidence-secret-patterns.js";
+import {
+  AuditTrail,
+  createAuditTrail,
+  purgeLocalPrivacyData,
+  redactText as harnessRedactText,
+} from "./security/index.js";
+import type {
+  AuditTrailAppendInput,
+  AuditTrailRecord,
+  PurgeLocalPrivacyDataOptions,
+  PurgeLocalPrivacyDataResult,
+} from "./security/index.js";
+
+export {
+  AuditTrail,
+  createAuditTrail,
+  purgeLocalPrivacyData,
+};
+export type {
+  AuditTrailAppendInput,
+  AuditTrailRecord,
+  PurgeLocalPrivacyDataOptions,
+  PurgeLocalPrivacyDataResult,
+};
 
 const AuditApprovalSchema = z.object({
   approvalId: z.string().min(1).max(80),
@@ -100,8 +124,30 @@ export function shellCommandHash(command: ExecCommand): string {
 
 export function redactAuditText(value: string): string {
   const single = value.replaceAll(/[\r\n]/gu, " ").trim();
-  const redacted = redactHighConfidenceSecrets(single).trim();
+  // X12-B: prefer typed harness redaction (`<REDACTED:TYPE>`), then fall back
+  // to the shared high-confidence scrubber for any residual shapes.
+  const typed = harnessRedactText(single);
+  const redacted = redactHighConfidenceSecrets(typed).trim();
   return redacted.length > 0 ? redacted.slice(0, 2_048) : "redacted";
+}
+
+/**
+ * Convenience: append a redacted run-level audit row under `directory/audit.jsonl`.
+ * Complements the governance `approvals.jsonl` writer above.
+ */
+export function recordAuditTrailEvent(
+  directory: string,
+  input: AuditTrailAppendInput,
+): AuditTrailRecord {
+  return createAuditTrail({ directory }).append(input);
+}
+
+/** Convenience wrapper around {@link purgeLocalPrivacyData}. */
+export function purgeHarnessPrivacyData(
+  baseDir: string,
+  options?: PurgeLocalPrivacyDataOptions,
+): PurgeLocalPrivacyDataResult {
+  return purgeLocalPrivacyData(baseDir, options);
 }
 
 /** Workspace-relative path. Absolute paths outside the workspace become `[PATH]`. */
