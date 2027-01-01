@@ -45,6 +45,7 @@ export {
   RUNTIME_FULLSTACK_EVAL_TASKS,
   HARD_ENGINEERING_EVAL_TASKS,
   TIER3_ENGINEERING_EVAL_TASKS,
+  X5B_HARD_REGRESSION_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
@@ -65,6 +66,12 @@ export {
 } from "./suites/hard-engineering/index.js";
 
 export { TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS } from "./suites/tier3-engineering/index.js";
+
+export {
+  X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS,
+  X5B_HARD_REGRESSION_TASK_IDS,
+  X5B_HARD_REGRESSION_SUITE_ID,
+} from "./suites/x5b-hard-regressions/index.js";
 
 export {
   formatOfflineVerifyJson,

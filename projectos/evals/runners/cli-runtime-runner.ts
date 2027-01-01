@@ -13,6 +13,7 @@ import {
   type RuntimeUsage,
 } from "../../services/harness/runtime-adapters/index.js";
 import { diffChangedPaths } from "../fixtures.js";
+import { resolveTaskPrompts } from "../prompt-constraints.js";
 import type {
   EvalAgentRunner,
   EvalRunTelemetry,
@@ -175,7 +176,7 @@ export function createCliRuntimeEvalRunner(
     id,
     async runTask(ctx: EvalTaskContext): Promise<EvalRunTrace> {
       const started = Date.now();
-      const prompts = [ctx.task.prompt, ...(ctx.task.followUps ?? [])];
+      const prompts = resolveTaskPrompts(ctx.task);
       const allToolCalls: EvalToolCallTrace[] = [];
       const allFiles = new Set<string>();
       let telemetry: EvalRunTelemetry = {};

@@ -33,6 +33,7 @@ import {
   RUNTIME_FULLSTACK_EVAL_TASKS,
   HARD_ENGINEERING_EVAL_TASKS,
   TIER3_ENGINEERING_EVAL_TASKS,
+  X5B_HARD_REGRESSION_EVAL_TASKS,
   SELF_REPO_EVAL_TASKS,
   renderMarkdownReport,
   runEvalSuite,
@@ -112,7 +113,8 @@ describe("eval catalog", () => {
         REAL_REPO_REPLAY_EVAL_TASKS.length +
         RUNTIME_FULLSTACK_EVAL_TASKS.length +
         HARD_ENGINEERING_EVAL_TASKS.length +
-        TIER3_ENGINEERING_EVAL_TASKS.length,
+        TIER3_ENGINEERING_EVAL_TASKS.length +
+        X5B_HARD_REGRESSION_EVAL_TASKS.length,
     );
     for (const task of REALWORLD_EVAL_TASKS) {
       expect(task.suites).toEqual(["realworld"]);
@@ -252,6 +254,24 @@ describe("eval catalog", () => {
     );
     expect(listEvalTaskIds()).toContain(
       "tier3-rbac-policy-inheritance-conflict",
+    );
+  });
+
+  it("adds X5-B hard regression suite (4 tasks)", () => {
+    expect(X5B_HARD_REGRESSION_EVAL_TASKS).toHaveLength(4);
+    expect(filterCodingTasksBySuite("x5b-hard-regressions")).toHaveLength(4);
+    expect(normalizeSuiteId("X5B-HARD-REGRESSIONS")).toBe(
+      "x5b-hard-regressions",
+    );
+    for (const task of X5B_HARD_REGRESSION_EVAL_TASKS) {
+      expect(task.suites).toEqual(["x5b-hard-regressions"]);
+      expect(task.grading.commands?.some((c) => c.kind === "test")).toBe(true);
+    }
+    expect(listEvalTaskIds()).toContain("x5b-sse-client-abort-drain");
+    expect(listEvalTaskIds()).toContain("x5b-wal-checkpoint-torn-tail");
+    expect(listEvalTaskIds()).toContain("x5b-keyed-async-lock-fifo");
+    expect(listEvalTaskIds()).toContain(
+      "x5b-schema-migration-protected-config",
     );
   });
 

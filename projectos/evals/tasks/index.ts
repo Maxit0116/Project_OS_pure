@@ -4,6 +4,7 @@ import { REAL_REPO_REPLAY_EVAL_TASK_DEFINITIONS } from "../suites/real-repo-repl
 import { RUNTIME_FULLSTACK_EVAL_TASK_DEFINITIONS } from "../suites/runtime-fullstack/index.js";
 import { HARD_ENGINEERING_EVAL_TASK_DEFINITIONS } from "../suites/hard-engineering/index.js";
 import { TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS } from "../suites/tier3-engineering/index.js";
+import { X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS } from "../suites/x5b-hard-regressions/index.js";
 import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
 import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/materialize.js";
 
@@ -22,6 +23,7 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  *   booting `server.mjs` + `runRuntimeVerification` (`--suite runtime-fullstack`)
  * - **hard-engineering** (6): V17 tier-2 multi-module tasks (`--suite hard-engineering`)
  * - **tier3-engineering** (12): V24/V27/V29 tier-3 multi-module tasks (`--suite tier3-engineering`)
+ * - **x5b-hard-regressions** (4): X5-B offline-verified SSE/WAL/lock/migration regressions
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -866,6 +868,9 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
 
   // ── V24 tier-3 engineering suite ──
   ...TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS,
+
+  // ── X5-B offline-verified hard regressions ──
+  ...X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS,
 ];
 
 /** Core CI suite — the original 22 coding tasks. */
@@ -904,6 +909,10 @@ export const HARD_ENGINEERING_EVAL_TASKS: readonly EvalTaskDefinition[] =
 /** V24/V27/V29 tier-3 engineering suite. */
 export const TIER3_ENGINEERING_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) => task.suites?.includes("tier3-engineering"));
+
+/** X5-B offline-verified hard regression suite. */
+export const X5B_HARD_REGRESSION_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) => task.suites?.includes("x5b-hard-regressions"));
 
 export function getEvalTask(id: string): EvalTaskDefinition {
   const task = EVAL_TASKS.find((t) => t.id === id);

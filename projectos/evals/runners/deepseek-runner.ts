@@ -67,6 +67,10 @@ import {
   type EvalToolCallTrace,
 } from "../types.js";
 import {
+  protectedPathsLoopOption,
+  resolveTaskPrompts,
+} from "../prompt-constraints.js";
+import {
   mergeRunTelemetry,
   telemetryFromToolLoopResult,
 } from "../telemetry.js";
@@ -471,7 +475,10 @@ export function createDeepSeekEvalRunner(
         stopReason?: string;
         telemetry: EvalRunTelemetry;
       }> => {
-        const prompts = [ctx.task.prompt, ...(ctx.task.followUps ?? [])];
+        const prompts = resolveTaskPrompts(ctx.task);
+        const protectedPathsOpt = protectedPathsLoopOption(
+          ctx.task.grading.mustNotTouchPaths,
+        );
         const allToolCalls: EvalToolCallTrace[] = [];
         const allFilesWritten = new Set<string>();
         let totalTurns = 0;
@@ -561,6 +568,8 @@ export function createDeepSeekEvalRunner(
                 maxWallClockMs: ctx.task.timeoutMs ?? 120_000,
                 maxTokens: maxRunTokens,
               },
+              // X5-B: forward mustNotTouchPaths as protectedPaths (compat spread).
+              ...protectedPathsOpt,
               ...(sessionMessages ? { sessionMessages } : {}),
               ...(ctx.signal ? { signal: ctx.signal } : {}),
               ...(options.routeSignals

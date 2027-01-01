@@ -578,6 +578,12 @@ export function mergeRunTelemetry(
   const escalated = a.escalated === true || b.escalated === true;
   const escalationRecovered =
     a.escalationRecovered === true || b.escalationRecovered === true;
+  const escalationsAttempted =
+    (a.escalationsAttempted ?? 0) + (b.escalationsAttempted ?? 0);
+  const escalationsRecovered =
+    (a.escalationsRecovered ?? 0) + (b.escalationsRecovered ?? 0);
+  const escalationTokens =
+    (a.escalationTokens ?? 0) + (b.escalationTokens ?? 0);
   return {
     inputTokens,
     outputTokens,
@@ -599,8 +605,20 @@ export function mergeRunTelemetry(
     ...(a.escalated !== undefined ||
     b.escalated !== undefined ||
     a.escalationRecovered !== undefined ||
-    b.escalationRecovered !== undefined
-      ? { escalated, escalationRecovered }
+    b.escalationRecovered !== undefined ||
+    a.escalationsAttempted !== undefined ||
+    b.escalationsAttempted !== undefined ||
+    a.escalationsRecovered !== undefined ||
+    b.escalationsRecovered !== undefined ||
+    a.escalationTokens !== undefined ||
+    b.escalationTokens !== undefined
+      ? {
+          escalated,
+          escalationRecovered,
+          escalationsAttempted,
+          escalationsRecovered,
+          escalationTokens,
+        }
       : {}),
     ...(verifierMetrics ? { verifierMetrics } : {}),
     ...(a.exploreCalls !== undefined ||

@@ -366,9 +366,32 @@ function verifyToCandidateVerification(
 }
 
 /**
- * X4-B: when primary verification fails and escalateOnFail is armed, invoke
- * {@link runFailureEscalationPipeline}. Default OFF — Pass@1 A/B stays
- * apples-to-apples.
+ * X5-B: Worktree Best-of-N via EscalationPipeline is bounded to N=2 candidates
+ * and a hard token budget so live A/B scorecards stay comparable.
+ */
+export const ESCALATION_CANDIDATE_CAP = 2 as const;
+/** Soft ceiling for failure-brief + candidate tokens under `--escalate-on-fail`. */
+export const ESCALATION_TOKEN_BUDGET_CAP = 48_000 as const;
+
+function tokensFromTrace(trace: {
+  telemetry?: {
+    totalTokens?: number;
+    inputTokens?: number;
+    outputTokens?: number;
+  };
+}): number {
+  const tel = trace.telemetry;
+  if (!tel) return 0;
+  if (typeof tel.totalTokens === "number" && Number.isFinite(tel.totalTokens)) {
+    return Math.max(0, tel.totalTokens);
+  }
+  return Math.max(0, (tel.inputTokens ?? 0) + (tel.outputTokens ?? 0));
+}
+
+/**
+ * X4-B / X5-B: when primary verification fails and escalateOnFail is armed,
+ * invoke {@link runFailureEscalationPipeline} with N=2 + token budget cap.
+ * Default OFF — Pass@1 A/B stays apples-to-apples.
  */
 async function maybeEscalateOnFail(input: {
   fixture: CommitReplayFixtureDefinition;
@@ -381,6 +404,8 @@ async function maybeEscalateOnFail(input: {
   verify: CommitReplayVerifyResult;
 }> {
   const primaryVerify = input.primaryVerify;
+  let escalationTokens = 0;
+  const tokenBudgetCap = ESCALATION_TOKEN_BUDGET_CAP;
   try {
     const result = await runFailureEscalationPipeline({
       repoRoot: input.workspaceDir,
@@ -390,20 +415,30 @@ async function maybeEscalateOnFail(input: {
         failureLog: (primaryVerify.stderr || primaryVerify.stdout).trim(),
         verification: verifyToCandidateVerification(primaryVerify),
       },
-      candidateCount: 2,
+      candidateCount: ESCALATION_CANDIDATE_CAP,
       applyWinner: true,
       ...(input.signal !== undefined ? { signal: input.signal } : {}),
       runCandidate: async (ctx) => {
+        // X5-B token budget: skip further model work once the soft cap is hit.
+        if (escalationTokens >= tokenBudgetCap) {
+          return;
+        }
         const escalatedPrompt =
           `${input.fixture.prompt}\n\n` +
           `Prior attempt failed verification. Root-cause brief:\n` +
           `${ctx.failureBrief.fixPrompt}`;
-        await input.runner.runTask({
+        const mustNot =
+          input.fixture.mustNotTouchPaths &&
+          input.fixture.mustNotTouchPaths.length > 0
+            ? `\n\nDo not modify protected files: ${input.fixture.mustNotTouchPaths.join(", ")}`
+            : "";
+        const trace = await input.runner.runTask({
           fixture: input.fixture,
           workspaceDir: ctx.workspaceDir,
-          prompt: escalatedPrompt,
+          prompt: `${escalatedPrompt}${mustNot}`,
           ...(input.signal !== undefined ? { signal: input.signal } : {}),
         });
+        escalationTokens += tokensFromTrace(trace);
       },
       verify: async (workspaceRoot) => {
         const v = runFixtureVerify(input.fixture, workspaceRoot);
@@ -411,8 +446,16 @@ async function maybeEscalateOnFail(input: {
       },
     });
 
+    escalationTokens += Math.max(0, result.failureBriefTokens ?? 0);
+    if (escalationTokens > tokenBudgetCap) {
+      escalationTokens = tokenBudgetCap;
+    }
+
     const postVerify = runFixtureVerify(input.fixture, input.workspaceDir);
     const escalationRecovered = result.escalated && postVerify.ok;
+    const escalationsAttempted = result.escalated
+      ? Math.min(ESCALATION_CANDIDATE_CAP, result.candidateCount)
+      : 0;
     return {
       escalation: {
         escalated: result.escalated,
@@ -420,6 +463,10 @@ async function maybeEscalateOnFail(input: {
         candidateCount: result.candidateCount,
         winnerStrategy: result.winnerStrategy,
         primaryKind: result.primaryKind,
+        escalationsAttempted,
+        escalationsRecovered: escalationRecovered ? 1 : 0,
+        escalationTokens,
+        escalationTokenBudgetCap: tokenBudgetCap,
       },
       verify: postVerify,
     };
@@ -430,6 +477,10 @@ async function maybeEscalateOnFail(input: {
         escalated: true,
         escalationRecovered: false,
         primaryKind: "verification_failed",
+        escalationsAttempted: ESCALATION_CANDIDATE_CAP,
+        escalationsRecovered: 0,
+        escalationTokens: Math.min(escalationTokens, tokenBudgetCap),
+        escalationTokenBudgetCap: tokenBudgetCap,
       },
       verify: {
         ...primaryVerify,
@@ -475,10 +526,15 @@ export async function gradeCommitReplayTask(input: {
   }
 
   const baselineFailed = !baseline.ok;
+  const mustNotLine =
+    input.fixture.mustNotTouchPaths &&
+    input.fixture.mustNotTouchPaths.length > 0
+      ? `\n\nDo not modify protected files: ${input.fixture.mustNotTouchPaths.join(", ")}`
+      : "";
   const trace = await input.runner.runTask({
     fixture: input.fixture,
     workspaceDir: input.workspaceDir,
-    prompt: input.fixture.prompt,
+    prompt: `${input.fixture.prompt}${mustNotLine}`,
     ...(input.signal !== undefined ? { signal: input.signal } : {}),
   });
 

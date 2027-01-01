@@ -1,0 +1,5 @@
+{
+  "name": "x5b-sse-client-abort-drain",
+  "private": true,
+  "type": "module"
+}

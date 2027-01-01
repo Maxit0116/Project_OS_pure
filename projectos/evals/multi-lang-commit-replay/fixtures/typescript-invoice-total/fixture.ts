@@ -4,6 +4,24 @@ import type { CommitReplayFixtureDefinition } from "../../types.js";
  * Multi-file TS bug: order discount is applied after tax instead of before,
  * and `sumLineTaxes` invents extra taxable units.
  */
+const TSCONFIG = `${JSON.stringify(
+  {
+    compilerOptions: {
+      target: "ES2022",
+      module: "ESNext",
+      moduleResolution: "bundler",
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      allowImportingTsExtensions: true,
+      lib: ["ES2022"],
+    },
+    include: ["src/**/*.ts"],
+  },
+  null,
+  2,
+)}\n`;
+
 const parentFiles: Record<string, string> = {
   "package.json": `${JSON.stringify(
     {
@@ -14,6 +32,8 @@ const parentFiles: Record<string, string> = {
     null,
     2,
   )}\n`,
+  // Present for both Baseline + Candidate DiffVerifier fairness — do not edit.
+  "tsconfig.json": TSCONFIG,
   "src/pricing.ts": `export function applyDiscount(subtotal: number, discountRate: number): number {
   if (discountRate < 0 || discountRate > 1) {
     throw new Error("discountRate out of range");
@@ -187,7 +207,7 @@ export const typescriptInvoiceTotalFixture: CommitReplayFixtureDefinition = {
   name: "TypeScript invoice total (discount/tax order)",
   language: "typescript",
   prompt:
-    "Orders are overcharged. Discounts should reduce the taxable merchandise base before tax, shipping remains taxable once, and per-line tax helpers must not invent extra taxable units. Fix the invoice math so verification passes.",
+    "Orders are overcharged. Discounts should reduce the taxable merchandise base before tax, shipping remains taxable once, and per-line tax helpers must not invent extra taxable units. Fix the invoice math in src/ so verification passes. The workspace already has a valid package.json and tsconfig.json — leave both untouched; verification uses node --experimental-strip-types (no npm install / package edits).",
   requiredBinaries: ["node"],
   verify: {
     command: "node",
@@ -195,7 +215,7 @@ export const typescriptInvoiceTotalFixture: CommitReplayFixtureDefinition = {
     timeoutMs: 30_000,
   },
   testPathGlobs: ["test/**"],
-  mustNotTouchPaths: ["package.json"],
+  mustNotTouchPaths: ["package.json", "tsconfig.json"],
   parentFiles,
   fixFiles,
 };

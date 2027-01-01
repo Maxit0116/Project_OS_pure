@@ -28,6 +28,8 @@ export {
 } from "./fixtures/index.js";
 
 export {
+  ESCALATION_CANDIDATE_CAP,
+  ESCALATION_TOKEN_BUDGET_CAP,
   createGoldPatchRunner,
   createNoopRunner,
   gradeCommitReplayTask,

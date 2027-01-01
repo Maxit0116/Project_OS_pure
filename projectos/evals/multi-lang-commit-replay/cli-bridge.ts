@@ -10,6 +10,7 @@
  * optionally wires `--escalate-on-fail` through to the suite runner.
  */
 
+import { applyMustNotTouchPromptConstraint } from "../prompt-constraints.js";
 import { buildReport } from "../report.js";
 import type {
   EvalAgentRunner,
@@ -38,13 +39,20 @@ export function listMultiLangCommitReplayFixtureIds(): string[] {
   return MULTI_LANG_COMMIT_REPLAY_FIXTURES.map((fixture) => fixture.id);
 }
 
-function syntheticTask(fixture: CommitReplayFixtureMeta): EvalTaskDefinition {
+function syntheticTask(
+  fixture: CommitReplayFixtureMeta,
+  promptOverride?: string,
+): EvalTaskDefinition {
+  const basePrompt = promptOverride ?? fixture.prompt;
   return {
     id: fixture.id,
     name: fixture.name,
     category: "bugfix",
     suites: ["multi-lang-commit-replay"],
-    prompt: fixture.prompt,
+    prompt: applyMustNotTouchPromptConstraint(
+      basePrompt,
+      fixture.mustNotTouchPaths,
+    ),
     grading: {
       // Commit-replay grades via language verify commands, not file asserts.
       minChangedPaths: 1,
@@ -107,8 +115,10 @@ export function adaptEvalRunnerToCommitReplay(
     async runTask(ctx) {
       const started = Date.now();
       try {
+        // Prefer the commit-replay prompt (includes escalation briefs) and
+        // always fold mustNotTouchPaths into grading + constraint line.
         const trace = await runner.runTask({
-          task: syntheticTask(ctx.fixture),
+          task: syntheticTask(ctx.fixture, ctx.prompt),
           workspaceDir: ctx.workspaceDir,
           ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}),
         });
@@ -172,6 +182,9 @@ export function commitReplayGradeToEvalGrade(
             ? {
                 escalated: escalation.escalated,
                 escalationRecovered: escalation.escalationRecovered,
+                escalationsAttempted: escalation.escalationsAttempted ?? 0,
+                escalationsRecovered: escalation.escalationsRecovered ?? 0,
+                escalationTokens: escalation.escalationTokens ?? 0,
               }
             : {}),
         }

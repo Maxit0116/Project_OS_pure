@@ -405,7 +405,8 @@ Options:
   --task ID              Run a single coding task (repeatable)
   --suite NAME           core|endurance|realworld|self-repo|large-repo|
                          real-repo-replay|runtime-fullstack|hard-engineering|
-                         tier3-engineering|multi-lang-commit-replay|stress|all
+                         tier3-engineering|x5b-hard-regressions|
+                         multi-lang-commit-replay|stress|all
                          (default: core — keeps CI fast)
   --offline-verify       V27 zero-cost pre-flight (suites/schema, fixture git,
                          linux-bwrap isolation when available). Exit 0 only if

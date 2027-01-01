@@ -76,6 +76,21 @@ export interface CommitReplayEscalationTelemetry {
   candidateCount?: number;
   winnerStrategy?: string | null;
   primaryKind?: string;
+  /**
+   * X5-B: candidates attempted (capped at N=2). Equals `candidateCount`
+   * when the pipeline ran; 0 when short-circuited.
+   */
+  escalationsAttempted?: number;
+  /**
+   * X5-B: 1 when recovery succeeded, else 0.
+   */
+  escalationsRecovered?: number;
+  /**
+   * X5-B: tokens spent on failure brief + candidate runs (budget-capped).
+   */
+  escalationTokens?: number;
+  /** X5-B: hard token budget applied to the escalation fan-out. */
+  escalationTokenBudgetCap?: number;
 }
 
 export interface CommitReplayAgentTrace {
