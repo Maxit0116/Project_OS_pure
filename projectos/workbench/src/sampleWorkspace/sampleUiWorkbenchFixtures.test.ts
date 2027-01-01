@@ -17,7 +17,13 @@ import { ChatSessionIndexSchema, ChatSessionRecordSchema } from '@contracts/chat
 import { DiagramIndexSchema } from '@contracts/diagram-graph'
 import { WireframePackIndexSchema, WireframePackSchema } from '@contracts/ui-wireframe-pack'
 import { SpatialPinIndexSchema, SpatialPinSchema } from '@contracts/spatial-pin'
+import { LoopGraphIndexSchema, normalizeLoopGraphDocument } from '@contracts/loop-graph'
+import {
+  SpatialCaptureSessionIndexSchema,
+  SpatialCaptureSessionSchema,
+} from '@contracts/spatial-capture-session'
 import { parseUiSampleManifest } from './parseUiSampleManifest'
+import { readCommittedSampleViewSignals } from './committedSampleViewSignals'
 import { SAMPLE_UI_WORKBENCH_ID } from './types'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -91,6 +97,39 @@ describe('sample-ui-workbench fixtures', () => {
     expect(
       SpatialPinSchema.parse(readJson(join(projectosRoot, 'spatial-pins', 'pin_checkout_total.json'))).id,
     ).toBe('pin_checkout_total')
+
+    const loopIndex = LoopGraphIndexSchema.parse(
+      readJson(join(projectosRoot, 'loop-graphs', 'index.json')),
+    )
+    expect(loopIndex.heads.length).toBeGreaterThan(0)
+    const loopId = loopIndex.lastActiveId ?? loopIndex.heads[0]!.id
+    const loopDoc = normalizeLoopGraphDocument(
+      readJson(join(projectosRoot, 'loop-graphs', `${loopId}.json`)),
+    )
+    expect(loopDoc.draft.nodes.length).toBeGreaterThan(3)
+    expect(loopDoc.draft.edges.length).toBeGreaterThan(3)
+
+    const captureIndex = SpatialCaptureSessionIndexSchema.parse(
+      readJson(join(projectosRoot, 'spatial-captures', 'index.json')),
+    )
+    expect(captureIndex.heads.length).toBeGreaterThan(0)
+    for (const head of captureIndex.heads) {
+      const session = SpatialCaptureSessionSchema.parse(
+        readJson(join(projectosRoot, 'spatial-captures', `${head.id}.json`)),
+      )
+      expect(session.regions.length).toBeGreaterThan(0)
+      if (session.backdropAssetPath) {
+        expect(existsSync(join(sampleRoot, session.backdropAssetPath)), session.backdropAssetPath).toBe(
+          true,
+        )
+      }
+    }
+
+    const signals = readCommittedSampleViewSignals()
+    expect(signals.organization).toBe(true)
+    expect(signals['spatial-captures']).toBe(true)
+    expect(signals.code).toBe(true)
+    expect(signals.settings).toBe(true)
   })
 
   it('graph + features linked files exist under sample-ui-workbench/src', () => {

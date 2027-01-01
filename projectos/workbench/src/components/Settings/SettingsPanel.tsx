@@ -17,6 +17,8 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import GithubIcon from '../ui/GithubIcon'
+import Button from '../ui/Button'
+import EmptyState from '../ui/EmptyState'
 import { useI18n } from '../../i18n'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import AgentProfilesSection from './AgentProfilesSection'
@@ -133,6 +135,16 @@ function resolveView(candidate: string | null | undefined): SettingsView {
   return DEFAULT_VIEW
 }
 
+/** Pure render mode for tests — never blank-black when open without settings. */
+export function settingsPanelRenderMode(
+  open: boolean,
+  settings: unknown,
+): 'closed' | 'fallback' | 'ready' {
+  if (!open) return 'closed'
+  if (!settings) return 'fallback'
+  return 'ready'
+}
+
 /**
  * Settings workspace — mounted as an ephemeral CenterPanel tab.
  * Close lives on the tab strip; ESC must not dismiss this surface.
@@ -142,15 +154,18 @@ export default function SettingsPanel() {
   const settings = useWorkbenchStore((s) => s.settings)
   const settingsFocusView = useWorkbenchStore((s) => s.settingsFocusView)
   const clearSettingsFocusView = useWorkbenchStore((s) => s.clearSettingsFocusView)
+  const loadSettings = useWorkbenchStore((s) => s.loadSettings)
   const { ts } = useI18n()
 
   const [view, setView] = useState<SettingsView>(DEFAULT_VIEW)
   const [query, setQuery] = useState('')
+  const [retrying, setRetrying] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     if (!open) {
       setQuery('')
+      setRetrying(false)
       return
     }
     if (settingsFocusView) {
@@ -158,6 +173,11 @@ export default function SettingsPanel() {
       clearSettingsFocusView()
     }
   }, [open, settingsFocusView, clearSettingsFocusView])
+
+  useEffect(() => {
+    if (!open || settings) return
+    void loadSettings()
+  }, [open, settings, loadSettings])
 
   useEffect(() => {
     if (!open) return
@@ -197,7 +217,48 @@ export default function SettingsPanel() {
     return ts('settings.title')
   }, [view, ts])
 
-  if (!open || !settings) return null
+  const mode = settingsPanelRenderMode(open, settings)
+  if (mode === 'closed') return null
+
+  if (mode === 'fallback') {
+    return (
+      <div
+        className={`${styles.shell} ${styles.embeddedSurface}`}
+        role="region"
+        aria-label={ts('settings.title')}
+        data-settings-overlay=""
+        data-settings-fallback=""
+        data-prompt-surface="settings"
+      >
+        <div className={styles.detail} style={{ width: '100%' }}>
+          <EmptyState
+            icon={<Settings2 size={20} strokeWidth={1.75} aria-hidden />}
+            title={
+              retrying ? ts('settings.loadingTitle') : ts('settings.unavailableTitle')
+            }
+            description={
+              retrying
+                ? ts('settings.loadingDesc')
+                : ts('settings.unavailableDesc')
+            }
+            action={
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={retrying}
+                onClick={() => {
+                  setRetrying(true)
+                  void loadSettings().finally(() => setRetrying(false))
+                }}
+              >
+                {ts('settings.retry')}
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div

@@ -3,9 +3,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FeaturesFileSchema } from '@contracts/features'
 import { ProjectGraphSchema } from '@contracts/graph'
+import { LoopGraphIndexSchema } from '@contracts/loop-graph'
 import { ProjectOSSettingsSchema } from '@contracts/settings'
-import { WireframePackIndexSchema } from '@contracts/ui-wireframe-pack'
-import { SpatialPinIndexSchema } from '@contracts/spatial-pin'
+import { SpatialCaptureSessionIndexSchema } from '@contracts/spatial-capture-session'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '../../../../')
@@ -26,23 +26,32 @@ function countSrcFiles(dir: string): number {
   return count
 }
 
-function teamDocNonEmpty(): boolean {
-  const rosterPath = join(projectosRoot, 'team-roster.json')
-  const modernPath = join(projectosRoot, 'team', 'state.json')
-  if (existsSync(modernPath)) {
-    const modern = readJson(modernPath) as { roster?: unknown[] }
-    if (Array.isArray(modern.roster) && modern.roster.length > 0) return true
+function loopGraphsNonEmpty(): boolean {
+  const indexPath = join(projectosRoot, 'loop-graphs', 'index.json')
+  if (!existsSync(indexPath)) return false
+  try {
+    const index = LoopGraphIndexSchema.parse(readJson(indexPath))
+    if (index.heads.length === 0) return false
+    const activeId = index.lastActiveId ?? index.heads[0]?.id
+    if (!activeId) return false
+    return existsSync(join(projectosRoot, 'loop-graphs', `${activeId}.json`))
+  } catch {
+    return false
   }
-  if (existsSync(rosterPath)) {
-    const roster = readJson(rosterPath) as {
-      members?: unknown[]
-      people?: unknown[]
-      persons?: unknown[]
-    }
-    const members = roster.members ?? roster.people ?? roster.persons
-    if (Array.isArray(members) && members.length > 0) return true
+}
+
+function spatialCapturesNonEmpty(): boolean {
+  const indexPath = join(projectosRoot, 'spatial-captures', 'index.json')
+  if (!existsSync(indexPath)) return false
+  try {
+    const index = SpatialCaptureSessionIndexSchema.parse(readJson(indexPath))
+    if (index.heads.length === 0) return false
+    return index.heads.every((head) =>
+      existsSync(join(projectosRoot, 'spatial-captures', `${head.id}.json`)),
+    )
+  } catch {
+    return false
   }
-  return false
 }
 
 /**
@@ -60,19 +69,13 @@ export function readCommittedSampleViewSignals(): {
     const graph = ProjectGraphSchema.parse(readJson(join(projectosRoot, 'graph.json')))
     const features = FeaturesFileSchema.parse(readJson(join(projectosRoot, 'features.json')))
     const settings = ProjectOSSettingsSchema.parse(readJson(join(projectosRoot, 'settings.json')))
-    const wireframes = WireframePackIndexSchema.parse(
-      readJson(join(projectosRoot, 'wireframes', 'index.json')),
-    )
-    const pins = SpatialPinIndexSchema.parse(
-      readJson(join(projectosRoot, 'spatial-pins', 'index.json')),
-    )
     const srcCount = countSrcFiles(join(SAMPLE_UI_WORKBENCH_ROOT, 'src'))
 
     return {
       'function-map': graph.nodes.length > 0 && features.features.length > 0,
       code: srcCount > 0,
-      organization: teamDocNonEmpty(),
-      'spatial-captures': wireframes.packs.length > 0 && pins.heads.length > 0,
+      organization: loopGraphsNonEmpty(),
+      'spatial-captures': spatialCapturesNonEmpty(),
       settings: Boolean(settings.projectId && settings.execution),
     }
   } catch {

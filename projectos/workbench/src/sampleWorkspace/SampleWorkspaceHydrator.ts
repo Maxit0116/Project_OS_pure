@@ -1,5 +1,9 @@
 import { useAgentFlowSampleStore } from '../components/AgentFlow/sample/agentFlowSampleStore'
 import { useBrowserHtmlDocSampleStore } from '../components/Browser/sample/browserHtmlDocSampleStore'
+import {
+  hasOpenEditorFiles,
+  openFileInEditorLayout,
+} from '../components/CodeEditor/editorPaneHelpers'
 import { useDiagramGraphSampleStore } from '../components/DiagramGraph/sample/diagramGraphSampleStore'
 import { useGithubGraphSampleStore } from '../components/GithubGraph/sample/githubGraphSampleStore'
 import { computeDiffFileStats } from '../components/PendingChangesDrawer/diffFileStats'
@@ -122,6 +126,47 @@ function injectMarketplaceCatalogs(): void {
   })
 }
 
+/** Representative Atlas source file pre-opened so Code is never an EmptyState. */
+export const SAMPLE_EDITOR_FILE_PATH = 'src/checkout/CheckoutForm.tsx'
+
+/**
+ * Pre-open a sample source file in the editor panes without changing centerTab
+ * (Function Map / radial focus must stay where the user left it).
+ */
+async function injectSampleEditorFile(): Promise<void> {
+  const wb = useWorkbenchStore.getState()
+  if (hasOpenEditorFiles(wb.editorPanes)) return
+  const { client, project } = wb
+  if (!client || !project) return
+
+  let content = ''
+  try {
+    content = await client.getFileContent(project.projectId, SAMPLE_EDITOR_FILE_PATH)
+  } catch {
+    // Best-effort: Code still has disk-backed signals via committed fixtures.
+    return
+  }
+
+  const layout = openFileInEditorLayout(
+    {
+      editorPanes: wb.editorPanes,
+      editorSplitDirection: wb.editorSplitDirection,
+      focusedEditorPaneId: wb.focusedEditorPaneId,
+    },
+    SAMPLE_EDITOR_FILE_PATH,
+  )
+
+  useWorkbenchStore.setState({
+    ...layout,
+    selectedFilePath: SAMPLE_EDITOR_FILE_PATH,
+    editorBuffers: { ...wb.editorBuffers, [SAMPLE_EDITOR_FILE_PATH]: content },
+    editorSavedBuffers: {
+      ...wb.editorSavedBuffers,
+      [SAMPLE_EDITOR_FILE_PATH]: content,
+    },
+  })
+}
+
 function clearInjectedMarketplaceCatalogs(): void {
   useWorkbenchStore.setState({
     mcpCatalogView: null,
@@ -170,6 +215,7 @@ export async function activateSampleWorkspaceHydration(options: {
   seedSampleWorkspaceNotifications('full_mac_pass')
   injectDiffReviewState()
   injectMarketplaceCatalogs()
+  await injectSampleEditorFile()
 
   await restoreWorkbenchView(viewBefore)
 

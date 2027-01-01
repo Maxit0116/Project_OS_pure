@@ -11,6 +11,7 @@ import {
   localDateKey,
   useReminderGraphStore,
   type ReminderFilter,
+  type ReminderGraphPage,
 } from '../../state/reminderGraphStore'
 import {
   selectPendingProposals,
@@ -42,6 +43,17 @@ const FILTERS: ReminderFilter[] = [
   'conflicts',
   'inbox',
 ]
+
+/** Keep bell / radial notification navigation when sample hydration mounts. */
+export function resolveSampleHydrationPage(
+  requestedPage: ReminderGraphPage,
+  sampleFocusPage: ReminderGraphPage,
+): ReminderGraphPage {
+  if (requestedPage === 'notifications' || requestedPage === 'board') {
+    return requestedPage
+  }
+  return sampleFocusPage
+}
 
 export default function ReminderGraphOverlay() {
   const open = useChatSessionStore((s) => s.reminderGraphOpen)
@@ -85,6 +97,12 @@ export default function ReminderGraphOverlay() {
         snapshot.document.sessions?.[0]?.date ??
         snapshot.document.items.find((item) => item.scheduledDate)?.scheduledDate?.slice(0, 10) ??
         localDateKey()
+      // Preserve an explicitly requested page (bell / radial notifications) so sample
+      // hydration does not overwrite openReminderNotifications() back to timeline.
+      const page = resolveSampleHydrationPage(
+        useReminderGraphStore.getState().page,
+        snapshot.focusPage,
+      )
       useReminderGraphStore.setState({
         document: snapshot.document,
         selectedDate: focusDate,
@@ -94,7 +112,7 @@ export default function ReminderGraphOverlay() {
         error: null,
         detailItemId: null,
         detailExcerpt: null,
-        page: snapshot.focusPage,
+        page,
       })
       useTeamBoardStore.setState({
         document: snapshot.board,

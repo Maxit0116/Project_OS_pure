@@ -4884,6 +4884,11 @@ const zh = {
   settings: {
     title: '设置',
     close: '关闭设置',
+    loadingTitle: '正在加载设置…',
+    loadingDesc: '正在获取工作区设置。',
+    unavailableTitle: '设置不可用',
+    unavailableDesc: '无法加载此工作区的设置。请重试。',
+    retry: '重试',
     searchPlaceholder: '搜索设置',
     searchAria: '搜索设置',
     searchShortcutMac: '⌘F',
