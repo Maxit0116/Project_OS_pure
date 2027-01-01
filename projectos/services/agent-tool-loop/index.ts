@@ -748,6 +748,34 @@ export {
 } from "./parallel-readonly-batch.js";
 export type { ParallelReadTelemetry } from "./parallel-readonly-batch.js";
 
+/** X11-A task-scoped prompt / tool-guidance pruning. */
+export {
+  TASK_PROMPT_DOMAINS,
+  DOMAIN_GUIDANCE_SECTIONS,
+  DOMAIN_TOOL_GUIDANCE_APPENDICES,
+  IMPORT_SYMBOL_DIAG_HINT_MARKER,
+  IMPORT_SYMBOL_DIAG_HINT_LIMIT,
+  collectWorkspaceDomainSignals,
+  classifyTaskDomain,
+  formatDomainGuidanceBlock,
+  formatFullDomainGuidanceBlock,
+  prunePromptForTaskDomain,
+  pruneToolGuidanceAppendices,
+  applyAllToolGuidanceAppendices,
+  isImportOrSymbolDiagnostic,
+  extractImportOrSymbolDiagnostics,
+  formatImportSymbolDiagEvent,
+} from "./prompt-domain-pruner.js";
+export type {
+  TaskPromptDomain,
+  DomainGuidanceSectionId,
+  DomainGuidanceSection,
+  DomainToolGuidanceAppendix,
+  WorkspaceDomainSignals,
+  TaskDomainClassification,
+  PromptDomainPruneResult,
+} from "./prompt-domain-pruner.js";
+
 /** X4-A mid-run clean-context diagnostic pivot. */
 export {
   MID_RUN_PIVOT_FAIL_STREAK,

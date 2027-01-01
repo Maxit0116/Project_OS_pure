@@ -169,6 +169,12 @@ export class TrajectoryRecorder {
     parallelReadBatches?: number;
     /** X10-A: parallel read-only calls. */
     parallelReadCalls?: number;
+    /** X11-A: task domain for prompt pruning. */
+    promptDomain?: AgentToolLoopResult["promptDomain"];
+    /** X11-A: chars saved by domain prompt pruning. */
+    prunedPromptCharsSaved?: number;
+    /** X11-A: import/symbol diagnostic signature hints. */
+    importSymbolDiagnosticHints?: number;
     x2Adoption?: AgentToolLoopResult["x2Adoption"];
     adaptiveComped?: number;
     adaptiveCharsSaved?: number;
@@ -271,6 +277,17 @@ export class TrajectoryRecorder {
         : {}),
       ...(input.parallelReadCalls !== undefined
         ? { parallelReadCalls: input.parallelReadCalls }
+        : {}),
+      ...(input.promptDomain !== undefined
+        ? { promptDomain: input.promptDomain }
+        : {}),
+      ...(input.prunedPromptCharsSaved !== undefined
+        ? { prunedPromptCharsSaved: input.prunedPromptCharsSaved }
+        : {}),
+      ...(input.importSymbolDiagnosticHints !== undefined
+        ? {
+            importSymbolDiagnosticHints: input.importSymbolDiagnosticHints,
+          }
         : {}),
       ...(input.x2Adoption ? { x2Adoption: input.x2Adoption } : {}),
       ...(input.adaptiveComped !== undefined

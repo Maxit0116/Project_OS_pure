@@ -151,6 +151,15 @@ import {
   executeToolCallsWithParallelReads,
 } from "./parallel-readonly-batch.js";
 import {
+  IMPORT_SYMBOL_DIAG_HINT_LIMIT,
+  IMPORT_SYMBOL_DIAG_HINT_MARKER,
+  extractImportOrSymbolDiagnostics,
+  formatImportSymbolDiagEvent,
+  prunePromptForTaskDomain,
+  pruneToolGuidanceAppendices,
+  type TaskPromptDomain,
+} from "./prompt-domain-pruner.js";
+import {
   captureGitSnapshot,
   rollbackToSnapshot,
 } from "./sandbox/git-snapshot.js";
@@ -851,7 +860,7 @@ export class AgentToolLoopEngine {
     /** X9-A: pre-completion requirement coverage gate (paths + action-verb symbols). */
     const requirementCoverageGate = createRequirementCoverageGateState();
     let pendingRequirementCoverageHint: string | null = null;
-    /** X10-A: post-green stop guard (official verify + coverage latch). */
+    /** X10-A / X11-A: post-green stop guard (official verify + coverage latch). */
     const postGreenOpt = options.postGreenStopGuard;
     const postGreenEnabled =
       includeBuiltins &&
@@ -896,6 +905,44 @@ export class AgentToolLoopEngine {
         return false;
       }
     };
+    const captureLastGreen: PostGreenCaptureSnapshotFn =
+      typeof postGreenOpt === "object" && postGreenOpt.captureSnapshot
+        ? postGreenOpt.captureSnapshot
+        : defaultCaptureLastGreen;
+    const restoreLastGreen: PostGreenRestoreSnapshotFn =
+      typeof postGreenOpt === "object" && postGreenOpt.restoreSnapshot
+        ? postGreenOpt.restoreSnapshot
+        : defaultRestoreLastGreen;
+    /** X11-A: domain prompt pruning (classify once; freeze prefix). */
+    const promptDomainOpt = options.promptDomainPruning;
+    const promptDomainPruningEnabled =
+      includeBuiltins &&
+      promptDomainOpt !== false &&
+      !(
+        typeof promptDomainOpt === "object" &&
+        promptDomainOpt.enabled === false
+      );
+    // Default-on only augments the DEFAULT coding system prompt. Explicit
+    // `promptDomainPruning: true | {…}` also augments caller-provided prompts.
+    // Frozen-prefix unit tests that pass a custom systemPrompt stay untouched
+    // unless they opt in.
+    const promptDomainExplicitlyRequested =
+      promptDomainOpt === true ||
+      (typeof promptDomainOpt === "object" &&
+        promptDomainOpt.enabled !== false);
+    const shouldApplyDomainGuidance =
+      promptDomainPruningEnabled &&
+      (promptDomainExplicitlyRequested || options.systemPrompt === undefined);
+    const forcedPromptDomain: TaskPromptDomain | undefined =
+      typeof promptDomainOpt === "object" && promptDomainOpt.domain
+        ? promptDomainOpt.domain
+        : undefined;
+    let promptDomain: TaskPromptDomain | undefined;
+    let prunedPromptCharsSaved = 0;
+    /** X11-A: import/symbol diagnostic → dependency signature hint hook. */
+    const onImportOrSymbolDiagnostic = options.onImportOrSymbolDiagnostic;
+    let pendingImportSymbolHint: string | null = null;
+    let importSymbolDiagnosticHints = 0;
     /** X10-A: parallel read-only batch telemetry (no prompt-prefix bloat). */
     const parallelReadTelemetry = createParallelReadTelemetry();
     /** X9-A: dead-end assertion-diff Hypothesis Pivot (max 2×/run). */
@@ -1177,6 +1224,24 @@ export class AgentToolLoopEngine {
       }
     }
 
+    // X11-A: classify task domain ONCE and prune static guidance into the
+    // same frozen system prefix (never re-classify mid-run).
+    if (!continuingSession && shouldApplyDomainGuidance) {
+      try {
+        const pruned = prunePromptForTaskDomain({
+          workspaceRoot: options.workspaceRoot,
+          userPrompt: options.userPrompt,
+          systemPrompt: effectiveSystemPrompt,
+          ...(forcedPromptDomain ? { domain: forcedPromptDomain } : {}),
+        });
+        effectiveSystemPrompt = pruned.systemPrompt;
+        promptDomain = pruned.domain;
+        prunedPromptCharsSaved = pruned.prunedPromptCharsSaved;
+      } catch {
+        // Pruning is best-effort; never block the loop.
+      }
+    }
+
     const compactionHook = hooks.compaction.enabled
       ? createCompactionHook(hooks.compaction)
       : null;
@@ -1264,7 +1329,20 @@ export class AgentToolLoopEngine {
 
     // Freeze tool definitions once. When prompt-cache discipline is on, sort
     // by name so the cached prefix stays byte-stable across turns.
-    const rawModelTools = registry.toModelTools();
+    // X11-A: apply domain-scoped tool-guidance appendices before freeze.
+    let rawModelTools = registry.toModelTools();
+    if (shouldApplyDomainGuidance && promptDomain) {
+      try {
+        const prunedTools = pruneToolGuidanceAppendices(
+          rawModelTools,
+          promptDomain,
+        );
+        rawModelTools = prunedTools.tools;
+        prunedPromptCharsSaved += prunedTools.charsSaved;
+      } catch {
+        // best-effort
+      }
+    }
     const modelTools = tieringRuntime?.promptCacheEnabled
       ? canonicalizeTools(rawModelTools)
       : rawModelTools;
@@ -1500,6 +1578,15 @@ export class AgentToolLoopEngine {
             content: pendingPostGreenHint,
           });
           pendingPostGreenHint = null;
+        }
+
+        // X11-A: dependency-signature hint after import/symbol diagnostics.
+        if (pendingImportSymbolHint) {
+          messages.push({
+            role: "user",
+            content: pendingImportSymbolHint,
+          });
+          pendingImportSymbolHint = null;
         }
 
         // X9-A: assertion-diff Hypothesis Pivot (trailing user; KV prefix untouched).
@@ -2106,7 +2193,7 @@ export class AgentToolLoopEngine {
                       turn,
                       coverageSatisfied: coverageOk,
                       workspaceRoot: options.workspaceRoot,
-                      captureSnapshot: defaultCaptureLastGreen,
+                      captureSnapshot: captureLastGreen,
                     });
                   }
                 }
@@ -2824,7 +2911,7 @@ export class AgentToolLoopEngine {
                 restored = await maybeRestoreLastGreenSnapshot({
                   state: postGreenGuard,
                   workspaceRoot: options.workspaceRoot,
-                  restoreSnapshot: defaultRestoreLastGreen,
+                  restoreSnapshot: restoreLastGreen,
                 });
               }
               pendingPostGreenHint = verdict.message;
@@ -2836,6 +2923,67 @@ export class AgentToolLoopEngine {
                   restored,
                 }),
               );
+            }
+          }
+
+          // X11-A: optional dependency-signature hint on import/property errors.
+          // Trailing user only — never mutates the frozen system prefix.
+          if (
+            onImportOrSymbolDiagnostic &&
+            !pendingImportSymbolHint &&
+            importSymbolDiagnosticHints < IMPORT_SYMBOL_DIAG_HINT_LIMIT
+          ) {
+            for (const result of turnToolResults) {
+              if (importSymbolDiagnosticHints >= IMPORT_SYMBOL_DIAG_HINT_LIMIT) {
+                break;
+              }
+              const toolLower = result.toolName.toLowerCase();
+              if (
+                toolLower !== "edit_file" &&
+                toolLower !== "write_file" &&
+                toolLower !== "edit_file_patch" &&
+                toolLower !== "edit_patch"
+              ) {
+                continue;
+              }
+              const diags = extractImportOrSymbolDiagnostics({
+                content: result.content,
+                data: result.data,
+              });
+              if (diags.length === 0) continue;
+              const pathGuess =
+                typeof result.data === "object" &&
+                result.data &&
+                typeof (result.data as { path?: unknown }).path === "string"
+                  ? (result.data as { path: string }).path
+                  : undefined;
+              const diagnosticMessage = diags.slice(0, 4).join("\n");
+              try {
+                const hint = await onImportOrSymbolDiagnostic({
+                  workspaceRoot: options.workspaceRoot,
+                  ...(pathGuess ? { path: pathGuess } : {}),
+                  diagnosticMessage,
+                  turn,
+                });
+                const trimmed = typeof hint === "string" ? hint.trim() : "";
+                if (!trimmed) continue;
+                importSymbolDiagnosticHints += 1;
+                const marked = trimmed.includes(IMPORT_SYMBOL_DIAG_HINT_MARKER)
+                  ? trimmed
+                  : `${IMPORT_SYMBOL_DIAG_HINT_MARKER}\n${trimmed}`;
+                pendingImportSymbolHint = marked.slice(0, 2_400);
+                trajectory.emit(
+                  formatImportSymbolDiagEvent({
+                    turn,
+                    timestamp: nowIso(),
+                    hintIndex: importSymbolDiagnosticHints,
+                    ...(pathGuess ? { path: pathGuess } : {}),
+                  }),
+                );
+                break;
+              } catch {
+                // Hook failures never crash the loop.
+              }
             }
           }
 
@@ -4196,6 +4344,13 @@ export class AgentToolLoopEngine {
             parallelReadCalls: parallelReadTelemetry.parallelReadCalls,
           }
         : {}),
+      ...(promptDomain !== undefined ? { promptDomain } : {}),
+      ...(prunedPromptCharsSaved > 0
+        ? { prunedPromptCharsSaved }
+        : {}),
+      ...(importSymbolDiagnosticHints > 0
+        ? { importSymbolDiagnosticHints }
+        : {}),
       // X2-A adoption metrics (always present when builtins run so callers can
       // assert surgicalFuzzyEdits / syntaxCheckRejections / etc.).
       ...(includeBuiltins ||
@@ -4208,12 +4363,18 @@ export class AgentToolLoopEngine {
         ? { x2Adoption: { ...x2Adoption } }
         : {}),
       // X6-A adaptive / capability / oscillation telemetry.
+      // X11-A: when domain pruning ran, report cachePrefixStable=true unless
+      // adaptive pressure already observed a mid-run prefix mutation.
       ...(adaptivePressureOpt.enabled ||
-      adaptivePressureTelemetry.adaptiveComped > 0
+      adaptivePressureTelemetry.adaptiveComped > 0 ||
+      promptDomain !== undefined
         ? {
             adaptiveComped: adaptivePressureTelemetry.adaptiveComped,
             adaptiveCharsSaved: adaptivePressureTelemetry.adaptiveCharsSaved,
-            cachePrefixStable: adaptivePressureTelemetry.cachePrefixStable,
+            cachePrefixStable:
+              promptDomain !== undefined
+                ? adaptivePressureTelemetry.cachePrefixStable !== false
+                : adaptivePressureTelemetry.cachePrefixStable,
           }
         : {}),
       ...(capabilityRuntime
