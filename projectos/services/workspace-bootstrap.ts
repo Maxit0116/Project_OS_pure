@@ -36,7 +36,10 @@ import type { SemanticTree, SemanticTreeNode } from "../contracts/semantic-tree.
 import { ProjectOSError } from "../errors.js";
 import { installStructureGraphScaffolding } from "./structure-graph-install.js";
 import { collectWorkspaceTechSignals } from "./structure-graph-l2.js";
-import { validateWorkspaceFixtures } from "../validation/validate-fixtures.js";
+import {
+  type FixtureValidationResult,
+  validateWorkspaceFixtures,
+} from "../validation/validate-fixtures.js";
 import { attachIndexedFilesToSemanticTree } from "./semantic-tree-files.js";
 
 const SKIP_DIR_NAMES = new Set([
@@ -114,6 +117,10 @@ const PRIMARY_CONTAINER_DIRS = [
 const MAX_INDEXED_FILES = 800;
 
 
+export interface WorkspaceBootstrapOptions {
+  validationMode?: "full" | "open-fast";
+}
+
 export interface WorkspaceBootstrapResult {
   bootstrapped: boolean;
   workspaceRoot: string;
@@ -122,6 +129,7 @@ export interface WorkspaceBootstrapResult {
   created: string[];
   graphNodeCount: number;
   graphFileCount: number;
+  validation: FixtureValidationResult;
 }
 
 function writeJsonIfMissing(path: string, value: unknown, created: string[]): void {
@@ -1139,10 +1147,16 @@ function loadOrBuildGraph(input: {
  * Ensure `.projectos` exists with loadable fixtures and a heuristic C4 graph.
  * Idempotent for required fixtures.
  */
-export function ensureWorkspaceBootstrapped(workspaceRoot: string): WorkspaceBootstrapResult {
+export function ensureWorkspaceBootstrapped(
+  workspaceRoot: string,
+  options?: WorkspaceBootstrapOptions,
+): WorkspaceBootstrapResult {
   if (workspaceRoot.trim().length === 0) {
     throw new ProjectOSError("invalid_workspace_path", "Workspace path must not be empty");
   }
+  const validationOptions = options?.validationMode
+    ? { mode: options.validationMode }
+    : undefined;
   if (workspaceRoot.startsWith("mock://")) {
     return {
       bootstrapped: false,
@@ -1152,6 +1166,7 @@ export function ensureWorkspaceBootstrapped(workspaceRoot: string): WorkspaceBoo
       created: [],
       graphNodeCount: 0,
       graphFileCount: 0,
+      validation: { ok: true, workspaceRoot, errors: [] },
     };
   }
   const resolvedWorkspaceRoot = resolve(workspaceRoot);
@@ -1254,7 +1269,7 @@ export function ensureWorkspaceBootstrapped(workspaceRoot: string): WorkspaceBoo
     created.push(...structurePrompts.created);
   }
 
-  const validation = validateWorkspaceFixtures(resolvedWorkspaceRoot);
+  let validation = validateWorkspaceFixtures(resolvedWorkspaceRoot, validationOptions);
 
   // Last-resort: if fixtures still invalid due to graph/tree, force heuristic rewrite.
   if (!validation.ok) {
@@ -1276,6 +1291,7 @@ export function ensureWorkspaceBootstrapped(workspaceRoot: string): WorkspaceBoo
         }),
         created,
       );
+      validation = validateWorkspaceFixtures(resolvedWorkspaceRoot, validationOptions);
       return {
         bootstrapped: true,
         workspaceRoot: resolvedWorkspaceRoot,
@@ -1284,6 +1300,7 @@ export function ensureWorkspaceBootstrapped(workspaceRoot: string): WorkspaceBoo
         created,
         graphNodeCount: fallback.nodes.length,
         graphFileCount: fallback.fileIndex.length,
+        validation,
       };
     }
   }
@@ -1302,5 +1319,6 @@ export function ensureWorkspaceBootstrapped(workspaceRoot: string): WorkspaceBoo
     created,
     graphNodeCount: graph.nodes.length,
     graphFileCount: graph.fileIndex.length,
+    validation,
   };
 }

@@ -107,6 +107,13 @@ export interface FixtureValidationResult {
   errors: FixtureValidationError[];
 }
 
+export type ValidateWorkspaceFixturesOptions = {
+  /** 'open-fast' skips agent-runs artifact load + validation. Default 'full'. */
+  mode?: "full" | "open-fast";
+  /** Alias: when true, same as mode open-fast for agent-runs skip. */
+  skipAgentRuns?: boolean;
+};
+
 export interface WorkspaceFixtureData {
   project?: unknown;
   settings?: unknown;
@@ -142,10 +149,18 @@ export function validateAgentRunEventSequence(
   return errors;
 }
 
+function shouldSkipAgentRuns(options?: ValidateWorkspaceFixturesOptions): boolean {
+  if (options?.skipAgentRuns) {
+    return true;
+  }
+  return options?.mode === "open-fast";
+}
+
 export function validateWorkspaceFixtures(
   workspaceRoot: string,
+  options?: ValidateWorkspaceFixturesOptions,
 ): FixtureValidationResult {
-  const loaded = loadWorkspaceFixtureData(workspaceRoot);
+  const loaded = loadWorkspaceFixtureData(workspaceRoot, options);
   const result = validateWorkspaceFixtureData(loaded.data, {
     workspaceRoot,
     fileExists: createWorkspaceFileExists(workspaceRoot),
@@ -351,9 +366,13 @@ export function validateWorkspaceFixtureData(
   };
 }
 
-function loadWorkspaceFixtureData(workspaceRoot: string): LoadedWorkspaceFixtureData {
+function loadWorkspaceFixtureData(
+  workspaceRoot: string,
+  options?: ValidateWorkspaceFixturesOptions,
+): LoadedWorkspaceFixtureData {
   const errors: FixtureValidationError[] = [];
   const projectOSRoot = join(workspaceRoot, ".projectos");
+  const skipAgentRuns = shouldSkipAgentRuns(options);
 
   return {
     data: {
@@ -374,11 +393,9 @@ function loadWorkspaceFixtureData(workspaceRoot: string): LoadedWorkspaceFixture
         "demo-scenarios",
         errors,
       ),
-      agentRuns: readJsonLinesArtifactsInDirectory(
-        projectOSRoot,
-        "agent-runs",
-        errors,
-      ),
+      agentRuns: skipAgentRuns
+        ? undefined
+        : readJsonLinesArtifactsInDirectory(projectOSRoot, "agent-runs", errors),
       mapContent: readJsonArtifact(projectOSRoot, "map-content.json", errors),
     },
     errors,

@@ -216,6 +216,28 @@ describe("validateWorkspaceFixtureData", () => {
     );
   });
 
+  it("open-fast skips agent-runs load and validation", () => {
+    const root = createDiskWorkspace();
+    const runPath = join(root, ".projectos", "agent-runs", "run_test.jsonl");
+    writeJsonLines(runPath, [
+      runEvent("evt_disk_2", "run_completed", "2026-07-07T00:00:01.000Z"),
+      runEvent("evt_disk_1", "run_started", "2026-07-07T00:00:00.000Z"),
+    ]);
+
+    const full = validateWorkspaceFixtures(root);
+    expect(full.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          artifact: "agent-runs/run_test.jsonl",
+          code: "agent_event_order_invalid",
+        }),
+      ]),
+    );
+
+    expect(validateWorkspaceFixtures(root, { mode: "open-fast" }).errors).toEqual([]);
+    expect(validateWorkspaceFixtures(root, { skipAgentRuns: true }).errors).toEqual([]);
+  });
+
   it("validates demo-reset scenario, harness, file, and clean-focus references", () => {
     const good = baseFixtureData();
     good.demoReset = validDemoReset();

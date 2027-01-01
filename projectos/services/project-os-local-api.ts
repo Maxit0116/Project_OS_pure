@@ -524,6 +524,7 @@ import {
   setCodeGraphWorkspaceEnabled,
   shouldAutoStartCodeGraph,
   startCodeGraphWorkspace,
+  startCodeGraphWorkspaceAsync,
   stopCodeGraphWorkspace,
 } from "./code-graph/lifecycle.js";
 import { emptyCodeGraphStatus } from "../contracts/code-graph.js";
@@ -1517,8 +1518,11 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   }
 
   async openWorkspace(path: string): Promise<ProjectOSProject> {
-    ensureWorkspaceBootstrapped(path);
-    let workspace = this.workspaceStore.loadWorkspace(path);
+    const boot = ensureWorkspaceBootstrapped(path, { validationMode: "open-fast" });
+    let workspace = this.workspaceStore.loadWorkspace(path, {
+      prevalidated: boot.validation,
+      validationMode: "open-fast",
+    });
 
     const recoveryResults = workspace.workspaceRoot.startsWith("mock://")
       ? []
@@ -1541,7 +1545,7 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       );
     }
     if (recoveryResults.length > 0) {
-      workspace = this.workspaceStore.loadWorkspace(path);
+      workspace = this.workspaceStore.loadWorkspace(path, { validationMode: "open-fast" });
     }
     const projectId = workspace.project.projectId;
     if (!workspace.workspaceRoot.startsWith("mock://")) {
@@ -1600,11 +1604,11 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     ) {
       hookCodeGraphProcessExit();
       const enabled = workspace.settings.codeGraph?.enabled !== false;
-      queueMicrotask(() => {
-        startCodeGraphWorkspace({
+      setImmediate(() => {
+        void startCodeGraphWorkspaceAsync({
           workspaceRoot: workspace.workspaceRoot,
           enabled,
-        });
+        }).catch(() => {});
       });
     }
 
@@ -1737,16 +1741,18 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       settle = resolve;
     });
     this.structureScanInflight.set(projectId, gate);
-    void this.executeStructureScan(projectId, options)
-      .catch(() => {
-        // Background openWorkspace scan: keep heuristic graph on failure.
-      })
-      .finally(() => {
-        settle();
-        if (this.structureScanInflight.get(projectId) === gate) {
-          this.structureScanInflight.delete(projectId);
-        }
-      });
+    setImmediate(() => {
+      void this.executeStructureScan(projectId, options)
+        .catch(() => {
+          // Background openWorkspace scan: keep heuristic graph on failure.
+        })
+        .finally(() => {
+          settle();
+          if (this.structureScanInflight.get(projectId) === gate) {
+            this.structureScanInflight.delete(projectId);
+          }
+        });
+    });
   }
 
   private async runStructureScanAndPersist(
@@ -1973,6 +1979,32 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     const reloaded = await this.persistScannedStructureGraph(workspace, next);
     this.workspacesByProjectId.set(projectId, reloaded);
     return cloneJson(reloaded.graph);
+  }
+
+  async getWorkspaceSnapshot(
+    projectId: string,
+  ): Promise<import("../contracts/api.js").WorkspaceOpenSnapshot> {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    const semanticTree = attachIndexedFilesToSemanticTree(
+      workspace.semanticTree,
+      workspace.graph.fileIndex,
+    );
+    let directoryEntries: Awaited<
+      ReturnType<ProjectOSLocalApi["listWorkspaceDirectory"]>
+    > | null = null;
+    try {
+      directoryEntries = listWorkspaceDirectoryEntries(workspace.workspaceRoot, "");
+    } catch {
+      directoryEntries = null;
+    }
+    return {
+      graph: workspace.graph,
+      semanticTree,
+      mapContent: cloneJson(workspace.mapContent),
+      currentWork: cloneJson(workspace.currentWork),
+      projectDescription: cloneJson(workspace.projectDescription),
+      directoryEntries,
+    };
   }
 
   async getProjectGraph(projectId: string): Promise<ProjectGraph> {
@@ -12798,11 +12830,14 @@ export class ProjectOSLocalApi implements ProjectOSApi {
       const {
         buildDemoReminderTimeline,
         writeReminderTimeline,
-        applyBindingWatch,
+        applyBindingWatchAsync,
         applyDueMilestoneStatuses,
       } = await import("./reminder-graph/index.js");
       const seeded = applyDueMilestoneStatuses(buildDemoReminderTimeline());
-      return writeReminderTimeline(root, applyBindingWatch(seeded, root));
+      return writeReminderTimeline(
+        root,
+        await applyBindingWatchAsync(seeded, root),
+      );
     }
     const { syncReminderTimelineFromDocs } = await import("./reminder-graph/index.js");
     return syncReminderTimelineFromDocs(root);

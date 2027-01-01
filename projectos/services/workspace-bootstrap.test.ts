@@ -8,9 +8,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { ProjectGraphSchema } from "../contracts/graph.js";
+import { ProjectOSWorkspaceStore } from "../persistence/workspace-store.js";
+import * as validateFixtures from "../validation/validate-fixtures.js";
 import { ensureWorkspaceBootstrapped } from "./workspace-bootstrap.js";
 
 describe("ensureWorkspaceBootstrapped", () => {
@@ -46,6 +48,28 @@ describe("ensureWorkspaceBootstrapped", () => {
         ).success,
       ).toBe(true);
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("passes bootstrap validation to loadWorkspace so fixtures validate once on open-fast path", () => {
+    const root = mkdtempSync(join(tmpdir(), "projectos-bootstrap-validate-once-"));
+    const spy = vi.spyOn(validateFixtures, "validateWorkspaceFixtures");
+    try {
+      const boot = ensureWorkspaceBootstrapped(root, { validationMode: "open-fast" });
+      expect(boot.validation.ok).toBe(true);
+      new ProjectOSWorkspaceStore().loadWorkspace(root, {
+        prevalidated: boot.validation,
+        validationMode: "open-fast",
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      spy.mockClear();
+      ensureWorkspaceBootstrapped(root, { validationMode: "open-fast" });
+      new ProjectOSWorkspaceStore().loadWorkspace(root, { validationMode: "open-fast" });
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
       rmSync(root, { recursive: true, force: true });
     }
   });
