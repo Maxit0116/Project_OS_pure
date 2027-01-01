@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
-
+import {
+  DEFAULT_MAX_READ_BYTES,
+  readLiveWorkspaceTextFile,
+} from "../file-safety.js";
 import {
   assertWorkspaceRelative,
   resolveWorkspaceFile,
@@ -22,6 +24,7 @@ export const readFileTool: AgentToolDefinition = {
   name: "read_file",
   description:
     "Read a workspace file (1-based lines; optional offset/limit). " +
+    "Refuses binary files and oversized blobs (>1MiB) to avoid garbled context. " +
     "Batch with other read-only tools (glob/grep) in one turn. " +
     "After a successful edit_file, skip full-file re-reads — use the returned diff.",
   readOnly: true,
@@ -39,6 +42,15 @@ export const readFileTool: AgentToolDefinition = {
         description: `Max lines (default ${DEFAULT_LIMIT})`,
         minimum: 1,
         maximum: MAX_LIMIT,
+      },
+      maxBytes: {
+        type: "integer",
+        description: `Max file size in bytes (default ${DEFAULT_MAX_READ_BYTES})`,
+        minimum: 1,
+      },
+      allowBinary: {
+        type: "boolean",
+        description: "Opt-in to read files that look binary (not recommended)",
       },
     },
     required: ["path"],
@@ -73,7 +85,30 @@ export const readFileTool: AgentToolDefinition = {
 
     try {
       const absolute = resolveWorkspaceFile(ctx.workspaceRoot, relativePath);
-      const text = readFileSync(absolute, "utf8");
+      const maxBytes =
+        typeof args.maxBytes === "number" &&
+        Number.isFinite(args.maxBytes) &&
+        args.maxBytes > 0
+          ? Math.floor(args.maxBytes)
+          : DEFAULT_MAX_READ_BYTES;
+      const inspected = readLiveWorkspaceTextFile(absolute, {
+        maxBytes,
+        ...(args.allowBinary === true ? { allowBinary: true } : {}),
+      });
+      if (!inspected.ok) {
+        return {
+          ok: false,
+          isError: true,
+          content: inspected.error,
+          data: {
+            path: relativePath,
+            reason: inspected.reason,
+            fidelityDenied: true,
+          },
+        };
+      }
+
+      const text = inspected.text;
       const lines = text.split("\n");
       const offset =
         typeof args.offset === "number" && Number.isInteger(args.offset) && args.offset > 0
@@ -97,7 +132,8 @@ export const readFileTool: AgentToolDefinition = {
           endLine: offset + Math.max(slice.length - 1, 0),
           totalLines: lines.length,
           truncated,
-          byteLength: Buffer.byteLength(text, "utf8"),
+          byteLength: inspected.byteLength,
+          hadBom: inspected.hadBom,
         },
       };
     } catch (error) {

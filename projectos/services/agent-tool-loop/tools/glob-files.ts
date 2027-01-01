@@ -1,5 +1,10 @@
 import { evaluateToolCall } from "../../harness/tool-policy.js";
 import {
+  isLivePathIgnored,
+  parseIncludeIgnoredFlag,
+  resolveLiveIgnoreMatcher,
+} from "../file-safety.js";
+import {
   assertWorkspaceRelative,
   walkWorkspaceFiles,
 } from "../path-safety.js";
@@ -27,9 +32,9 @@ function globToRegExp(pattern: string): RegExp {
     }
     if ("+.^$()[]{}|".includes(ch)) {
       regex += `\\${ch}`;
-      continue;
+    } else {
+      regex += ch;
     }
-    regex += ch;
   }
   regex += "$";
   return new RegExp(regex);
@@ -79,18 +84,24 @@ async function executeGlob(
     };
   }
 
+  const includeIgnored = parseIncludeIgnoredFlag(args);
+  const matcher = resolveLiveIgnoreMatcher(ctx.workspaceRoot, {
+    includeIgnored,
+  });
+
   const maxEntries =
     typeof args.maxEntries === "number" && args.maxEntries > 0
       ? Math.min(args.maxEntries, 5_000)
       : 500;
-  const matcher = globToRegExp(pattern);
+  const matcherRe = globToRegExp(pattern);
   const files = walkWorkspaceFiles({
     workspaceRoot: ctx.workspaceRoot,
     ...(relativeDir ? { relativeDir } : {}),
     maxEntries: 20_000,
   });
   const matches = files
-    .filter((file) => matcher.test(file))
+    .filter((file) => matcherRe.test(file))
+    .filter((file) => !isLivePathIgnored(matcher, file, { isDirectory: false }))
     .slice(0, maxEntries);
   return {
     ok: true,
@@ -99,13 +110,23 @@ async function executeGlob(
       pattern,
       count: matches.length,
       truncated: matches.length >= maxEntries,
+      includeIgnored,
     },
   };
 }
 
+const INCLUDE_IGNORED_PROP = {
+  type: "boolean",
+  description:
+    "Opt-out: include gitignored / .projectosignore / default-secret paths",
+} as const;
+
 export const globFilesTool: AgentToolDefinition = {
   name: "glob_files",
-  description: "Find workspace files by glob (* and **).",
+  description:
+    "Find workspace files by glob (* and **). Honors .gitignore, " +
+    ".projectosignore, and default secret exclusions (.env*, *.pem, *.key, " +
+    "id_rsa*). Pass include_ignored=true to opt out.",
   readOnly: true,
   parameters: {
     type: "object",
@@ -124,6 +145,7 @@ export const globFilesTool: AgentToolDefinition = {
         maximum: 5_000,
         description: "Match cap (default 500)",
       },
+      include_ignored: INCLUDE_IGNORED_PROP,
     },
     required: ["pattern"],
     additionalProperties: false,
@@ -135,5 +157,7 @@ export const globFilesTool: AgentToolDefinition = {
 export const globTool: AgentToolDefinition = {
   ...globFilesTool,
   name: "glob",
-  description: "Fast file pattern discovery (* and **).",
+  description:
+    "Fast file pattern discovery (* and **). Honors ignore/secret exclusions; " +
+    "pass include_ignored=true to opt out.",
 };
