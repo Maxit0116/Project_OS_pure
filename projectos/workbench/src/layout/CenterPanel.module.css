@@ -30,6 +30,11 @@
   flex-direction: column;
 }
 
+/* Tab strip stays interactive above the bleed map. */
+.mapBleed [data-center-tab-bar] {
+  pointer-events: auto;
+}
+
 .mapBleedViewport {
   flex: 1;
   min-height: 0;
@@ -43,10 +48,9 @@
   flex-direction: column;
 }
 
-/* Non-map tabs sit on top of the shared map backdrop — stay opaque so only
-   frost chrome samples it, never the centre content area. */
+/* Non-map tabs sit on top of the shared map backdrop — L2 panel surface. */
 .panel:not(.mapBleed) .body {
-  background: var(--color-bg-base);
+  background: var(--surface-panel, var(--color-bg-base));
 }
 
 .tabPane {
@@ -54,12 +58,17 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--color-bg-base);
+  background: var(--surface-panel, var(--color-bg-base));
   border-radius: 0;
   border: none;
   box-shadow: var(--window-rim-center);
   overflow: hidden;
   position: relative;
+}
+
+.tabPane[data-center-tab-slot='function-map'],
+.tabPane[data-view='function-map'] {
+  background: var(--surface-canvas, var(--color-bg-map));
 }
 
 .tabPane[data-tour='function-map'] {
@@ -75,7 +84,7 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--color-bg-base);
+  background: var(--surface-canvas, var(--color-bg-editor));
   border-radius: 0;
   border: none;
   box-shadow: var(--window-rim-center);

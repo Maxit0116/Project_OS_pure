@@ -2,11 +2,32 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProjectOSApi } from '@contracts/index'
 import { createMockSampleWorkspace } from '../../../client/mock-project-os-api-client.js'
+import { clearWorkspaceSnapshotCacheForTests, writeWorkspaceSnapshotCache } from './workspaceSnapshotCache'
 import { useWorkbenchStore } from './workbenchStore'
 
 const originalClient = useWorkbenchStore.getState().client
 
+function installMemoryLocalStorage() {
+  const map = new Map<string, string>()
+  const memory = {
+    getItem: (key: string) => map.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      map.set(key, value)
+    },
+    removeItem: (key: string) => {
+      map.delete(key)
+    },
+    clear: () => {
+      map.clear()
+    },
+  }
+  vi.stubGlobal('localStorage', memory)
+  return memory
+}
+
 beforeEach(() => {
+  installMemoryLocalStorage()
+  clearWorkspaceSnapshotCacheForTests()
   vi.stubGlobal(
     'requestIdleCallback',
     (cb: (deadline: { didTimeout: boolean; timeRemaining: () => number }) => void) => {
@@ -22,9 +43,10 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+  clearWorkspaceSnapshotCacheForTests()
   useWorkbenchStore.setState({
     client: originalClient,
-    phase: 'welcome',
+    phase: 'idle',
     project: null,
     graph: null,
     tree: null,
@@ -35,6 +57,8 @@ afterEach(() => {
     teamSnapshot: null,
     error: null,
     loadingMessage: null,
+    isRevalidating: false,
+    openLatencyTelemetry: null,
   })
 })
 
@@ -99,7 +123,7 @@ describe('loadWorkspaceIntoStore open latency', () => {
       getCollaborationDirectory,
     })
 
-    useWorkbenchStore.setState({ client, phase: 'welcome', locale: 'en' })
+    useWorkbenchStore.setState({ client, phase: 'idle', locale: 'en' })
     const openPromise = useWorkbenchStore.getState().openWorkspace('/tmp/mock-open')
 
     await vi.waitFor(() => {
@@ -114,6 +138,8 @@ describe('loadWorkspaceIntoStore open latency', () => {
     expect(getWorkspaceSnapshot).toHaveBeenCalled()
     expect(getSettings).toHaveBeenCalled()
     expect(getTeamSnapshot).toHaveBeenCalled()
+    expect(useWorkbenchStore.getState().openLatencyTelemetry?.workspacePath).toBe('/tmp/mock-open')
+    expect(useWorkbenchStore.getState().openLatencyTelemetry?.cacheHit).toBe(false)
 
     resolveSettings(workspace.settings)
     resolveTeam(null)
@@ -122,6 +148,7 @@ describe('loadWorkspaceIntoStore open latency', () => {
     await vi.waitFor(() => {
       expect(useWorkbenchStore.getState().settings).toEqual(workspace.settings)
     })
+    expect(useWorkbenchStore.getState().isRevalidating).toBe(false)
   })
 
   it('falls back to six getters when getWorkspaceSnapshot is missing', async () => {
@@ -152,7 +179,7 @@ describe('loadWorkspaceIntoStore open latency', () => {
       getCollaborationDirectory,
     })
 
-    useWorkbenchStore.setState({ client, phase: 'welcome', locale: 'en' })
+    useWorkbenchStore.setState({ client, phase: 'idle', locale: 'en' })
     await useWorkbenchStore.getState().openWorkspace('/tmp/mock-open')
 
     expect(useWorkbenchStore.getState().phase).toBe('ready')
@@ -161,6 +188,58 @@ describe('loadWorkspaceIntoStore open latency', () => {
     expect(getMapContent).toHaveBeenCalled()
     expect(getCurrentWork).toHaveBeenCalled()
     expect(getProjectDescription).toHaveBeenCalled()
+  })
+
+  it('hydrates from SWR cache while revalidating live snapshot', async () => {
+    const workspace = createMockSampleWorkspace()
+    const project = {
+      ...workspace.project,
+      workspaceRoot: '/tmp/cached-open',
+    }
+    writeWorkspaceSnapshotCache(project, {
+      graph: workspace.graph,
+      tree: workspace.semanticTree,
+      mapContent: workspace.mapContent,
+      currentWork: workspace.currentWork,
+      projectDescription: workspace.projectDescription,
+      directoryEntries: [],
+    })
+
+    let resolveSnapshot!: (value: unknown) => void
+    const snapshotGate = new Promise((resolve) => {
+      resolveSnapshot = resolve
+    })
+
+    const getWorkspaceSnapshot = vi.fn(async () => snapshotGate)
+    const client = withOpenClient({
+      openWorkspace: vi.fn(async () => project),
+      getWorkspaceSnapshot,
+      getSettings: vi.fn(async () => workspace.settings),
+      getTeamSnapshot: vi.fn(async () => null),
+      getCollaborationDirectory: vi.fn(async () => baseDirectory()),
+    })
+
+    useWorkbenchStore.setState({ client, phase: 'idle', locale: 'en' })
+    const openPromise = useWorkbenchStore.getState().openWorkspace('/tmp/cached-open')
+
+    await vi.waitFor(() => {
+      expect(useWorkbenchStore.getState().phase).toBe('ready')
+      expect(useWorkbenchStore.getState().isRevalidating).toBe(true)
+      expect(useWorkbenchStore.getState().graph).toEqual(workspace.graph)
+    })
+    expect(useWorkbenchStore.getState().openLatencyTelemetry?.cacheHit).toBe(true)
+
+    resolveSnapshot({
+      graph: workspace.graph,
+      semanticTree: workspace.semanticTree,
+      mapContent: workspace.mapContent,
+      currentWork: workspace.currentWork,
+      projectDescription: workspace.projectDescription,
+      directoryEntries: [],
+    })
+    await openPromise
+    expect(useWorkbenchStore.getState().isRevalidating).toBe(false)
+    expect(getWorkspaceSnapshot).toHaveBeenCalled()
   })
 
   it('ignores stale secondary hydrate after rapid project switch', async () => {
@@ -205,7 +284,7 @@ describe('loadWorkspaceIntoStore open latency', () => {
       getCollaborationDirectory: vi.fn(async () => baseDirectory()),
     })
 
-    useWorkbenchStore.setState({ client, phase: 'welcome', locale: 'en' })
+    useWorkbenchStore.setState({ client, phase: 'idle', locale: 'en' })
     const openA = useWorkbenchStore.getState().openWorkspace('/tmp/a')
     await vi.waitFor(() => {
       const state = useWorkbenchStore.getState()

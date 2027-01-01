@@ -16,7 +16,6 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   RefreshCw,
-  X,
   FolderGit2,
 } from 'lucide-react'
 import GithubIcon from '../ui/GithubIcon'
@@ -26,7 +25,6 @@ import {
   GITHUB_HISTORY_COMMIT_CAP,
   parentGithubGraphMode,
   reduceGithubGraphNav,
-  sessionGraphShieldCssInsets,
   viewportForMode,
   type GithubFeature,
   type GithubGraphActiveMode,
@@ -39,13 +37,10 @@ import {
   type WorkspaceGitCommit,
   type WorkspaceGitCommitDetail,
 } from '@contracts/index'
-import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
-import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import Checkbox from '../ui/Checkbox'
 import TextInput from '../ui/TextInput'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
-import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useI18n } from '../../i18n'
 import { assembleGithubDomainModel } from './assembleGithubDomainModel'
 import {
@@ -218,11 +213,6 @@ const LEAVE_MS = 280
 
 export default function GithubGraphOverlay() {
   const open = useChatSessionStore((s) => s.githubGraphOpen)
-  const setGithubGraphOpen = useChatSessionStore((s) => s.setGithubGraphOpen)
-  const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
-  const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
-  const panelResizing = useWorkbenchStore((s) => s.panelResizing)
-  const terminalOpen = useBottomDockStore((s) => s.open)
   const client = useWorkbenchStore((s) => s.client)
   const project = useWorkbenchStore((s) => s.project)
   const pushToast = useWorkbenchStore((s) => s.pushToast)
@@ -871,7 +861,6 @@ export default function GithubGraphOverlay() {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
-      if (isMainPromptComposerOpen()) return
       if (focusPicker) {
         setFocusPicker(null)
         return
@@ -899,15 +888,12 @@ export default function GithubGraphOverlay() {
       }
       if (parentGithubGraphMode(activeMode, historyScope)) {
         goBackLayer()
-        return
       }
-      setGithubGraphOpen(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [
     open,
-    setGithubGraphOpen,
     popup,
     commitPopup,
     focusPicker,
@@ -1647,13 +1633,6 @@ export default function GithubGraphOverlay() {
     [startAgentRecovery],
   )
 
-  if (!open) return null
-
-  const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
-    rightOpen: rightPanelOpen,
-    terminalOpen,
-  })
   const repairPhase = repairSession?.phase
   const busy =
     mutating ||
@@ -2186,14 +2165,13 @@ export default function GithubGraphOverlay() {
     }
   }
 
+  if (!open) return null
+
   return (
-    <GraphOverlayFrame
-      shield={shield}
-      resizing={panelResizing}
-      label={ts('chat.githubGraph.title')}
-    >
       <div
-        className={styles.main}
+        className={`${styles.main} ${styles.embeddedSurface}`}
+        role="region"
+        aria-label={ts('chat.githubGraph.title')}
         data-github-graph-sample={sampleEnabled ? 'on' : 'off'}
         data-prompt-surface="github"
       >
@@ -2362,14 +2340,6 @@ export default function GithubGraphOverlay() {
               onClick={openRemote}
             >
               <GithubIcon size={14} aria-hidden />
-            </button>
-            <button
-              type="button"
-              className={styles.closeButton}
-              aria-label={ts('chat.githubGraph.close')}
-              onClick={() => setGithubGraphOpen(false)}
-            >
-              <X size={16} aria-hidden />
             </button>
           </div>
         </header>
@@ -3338,6 +3308,5 @@ export default function GithubGraphOverlay() {
         </div>
         </div>
       </div>
-    </GraphOverlayFrame>
   )
 }

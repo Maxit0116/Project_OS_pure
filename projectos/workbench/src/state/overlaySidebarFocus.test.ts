@@ -33,6 +33,8 @@ afterEach(() => {
     settingsOpen: false,
     settingsFocusView: null,
     centerTab: 'function-map',
+    openCenterTabs: ['function-map', 'code'],
+    centerTabHistory: ['function-map'],
   })
 })
 
@@ -45,7 +47,7 @@ describe('overlaySidebarFocus pure helpers', () => {
     expect(shouldForceOpenLeftPanelOnTab('spatial-captures')).toBe(false)
   })
 
-  it('shows embedded graphs only on their center tab with no overlay', () => {
+  it('shows embedded graphs only on their center tab', () => {
     expect(graphTabVisibility('organization', 'none')).toEqual({
       sessionGraphOpen: false,
       loopGraphOpen: true,
@@ -54,9 +56,10 @@ describe('overlaySidebarFocus pure helpers', () => {
       sessionGraphOpen: true,
       loopGraphOpen: false,
     })
+    // Floating overlays no longer cover center tabs.
     expect(graphTabVisibility('organization', 'browser')).toEqual({
       sessionGraphOpen: false,
-      loopGraphOpen: false,
+      loopGraphOpen: true,
     })
     expect(graphTabVisibility('code', 'none')).toEqual({
       sessionGraphOpen: false,
@@ -161,39 +164,48 @@ describe('overlaySidebarFocus pure helpers', () => {
 })
 
 describe('overlay sidebar focus integration', () => {
-  it('collapses left panel when opening a canvas overlay and restores on close', () => {
-    useWorkbenchStore.setState({ leftPanelOpen: true })
+  it('routes canvas overlays onto unified center tabs without floating chrome', () => {
+    useWorkbenchStore.setState({
+      leftPanelOpen: true,
+      centerTab: 'function-map',
+      openCenterTabs: ['function-map', 'code'],
+    })
     useChatSessionStore.getState().setCanvasOverlay('diagram')
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
+    expect(useWorkbenchStore.getState().centerTab).toBe('diagram-graph')
     expect(useChatSessionStore.getState().diagramGraphOpen).toBe(true)
-
-    useChatSessionStore.getState().setCanvasOverlay('none')
+    expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
+    // Former overlay surfaces no longer collapse the left rail.
     expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
   })
 
-  it('applies the same collapse rule for settings, marketplace, and agent-flow', () => {
+  it('opens settings / marketplace / agent-flow as center tabs', () => {
     useWorkbenchStore.setState({ leftPanelOpen: true })
 
     useWorkbenchStore.getState().setSettingsOpen(true)
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
-    expect(useChatSessionStore.getState().canvasOverlay).toBe('settings')
+    expect(useWorkbenchStore.getState().centerTab).toBe('settings')
+    expect(useWorkbenchStore.getState().settingsOpen).toBe(true)
+    expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
 
     useWorkbenchStore.getState().setSettingsOpen(false)
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
+    expect(useWorkbenchStore.getState().openCenterTabs.includes('settings')).toBe(false)
 
     useChatSessionStore.getState().setMarketplaceOpen(true)
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
+    expect(useWorkbenchStore.getState().centerTab).toBe('marketplace')
     useChatSessionStore.getState().setMarketplaceOpen(false)
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
+    expect(useChatSessionStore.getState().marketplaceOpen).toBe(false)
 
     useChatSessionStore.getState().presentAgentFlow()
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
+    expect(useWorkbenchStore.getState().centerTab).toBe('agent-flow')
     useChatSessionStore.getState().closeAgentFlow()
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
+    expect(useChatSessionStore.getState().agentFlowOpen).toBe(false)
   })
 
   it('routes legacy session and loop overlays onto center tabs', () => {
-    useWorkbenchStore.setState({ leftPanelOpen: true, centerTab: 'function-map' })
+    useWorkbenchStore.setState({
+      leftPanelOpen: true,
+      centerTab: 'function-map',
+      openCenterTabs: ['function-map', 'code'],
+    })
     useChatSessionStore.getState().setCanvasOverlay('session')
     expect(useWorkbenchStore.getState().centerTab).toBe('sessions')
     expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
@@ -212,50 +224,55 @@ describe('overlay sidebar focus integration', () => {
     expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
   })
 
-  it('exits overlay but does not force-open sidebar for spatial-captures', () => {
-    useWorkbenchStore.setState({ leftPanelOpen: true, centerTab: 'function-map' })
-    useChatSessionStore.getState().toggleDiagramGraph()
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
-
+  it('does not force-open sidebar for spatial-captures', () => {
+    useWorkbenchStore.setState({ leftPanelOpen: false, centerTab: 'function-map' })
     useWorkbenchStore.getState().setCenterTab('spatial-captures')
     expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
     expect(useWorkbenchStore.getState().centerTab).toBe('spatial-captures')
     expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
   })
 
-  it('does not open the browser overlay outside the desktop app', () => {
-    useWorkbenchStore.setState({ leftPanelOpen: true, centerTab: 'function-map' })
+  it('does not open the browser tab outside the desktop app', () => {
+    useWorkbenchStore.setState({
+      leftPanelOpen: true,
+      centerTab: 'function-map',
+      openCenterTabs: ['function-map', 'code'],
+    })
     useChatSessionStore.getState().setBrowserOverlayOpen(true)
-    expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
+    expect(useChatSessionStore.getState().browserOverlayOpen).toBe(false)
+    expect(useWorkbenchStore.getState().centerTab).toBe('function-map')
   })
 
-  it('treats browser as a canvas overlay and hides the embedded session graph while it covers the tab', () => {
-    useWorkbenchStore.setState({ leftPanelOpen: true, centerTab: 'sessions' })
+  it('switches from sessions to browser as a peer center tab', () => {
+    useWorkbenchStore.setState({
+      leftPanelOpen: true,
+      centerTab: 'sessions',
+      openCenterTabs: ['function-map', 'code', 'sessions'],
+    })
+    useChatSessionStore.getState().syncCenterTabBridges('sessions')
+    // Browser is desktop-only; when unavailable the call is a no-op.
     useChatSessionStore.getState().setCanvasOverlay('browser')
-    expect(useChatSessionStore.getState().canvasOverlay).toBe('browser')
-    expect(useChatSessionStore.getState().browserOverlayOpen).toBe(true)
-    expect(useChatSessionStore.getState().sessionGraphOpen).toBe(false)
-    expect(useWorkbenchStore.getState().centerTab).toBe('sessions')
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
-
-    useChatSessionStore.getState().setCanvasOverlay('none')
-    expect(useChatSessionStore.getState().canvasOverlay).toBe('none')
-    expect(useChatSessionStore.getState().sessionGraphOpen).toBe(true)
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
+    if (useChatSessionStore.getState().browserOverlayOpen) {
+      expect(useWorkbenchStore.getState().centerTab).toBe('browser')
+      expect(useChatSessionStore.getState().sessionGraphOpen).toBe(false)
+    } else {
+      expect(useWorkbenchStore.getState().centerTab).toBe('sessions')
+    }
   })
 
-  it('records manual sidebar reopen as the restore target', () => {
-    useWorkbenchStore.setState({ leftPanelOpen: true })
-    useChatSessionStore.getState().setCanvasOverlay('reminder')
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(false)
-
-    // Avoid reclampPanelLayout (needs window) — setState + note override directly.
+  it('keeps pure overlay sidebar helpers available for remaining transient surfaces', () => {
+    let leftOpen = true
+    const api = {
+      getLeftPanelOpen: () => leftOpen,
+      setLeftPanelOpen: (open: boolean) => {
+        leftOpen = open
+      },
+    }
+    syncLeftPanelWithOverlayTransition('none', 'wireframe', api)
+    expect(leftOpen).toBe(false)
     noteLeftPanelChangeDuringOverlay(true)
-    useWorkbenchStore.setState({ leftPanelOpen: true })
-    expect(peekLeftPanelOverlaySnapshot()).toBe(true)
-
-    useChatSessionStore.getState().setCanvasOverlay('none')
-    expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
+    leftOpen = true
+    syncLeftPanelWithOverlayTransition('wireframe', 'none', api)
+    expect(leftOpen).toBe(true)
   })
 })

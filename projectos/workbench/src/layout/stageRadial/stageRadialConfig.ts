@@ -69,8 +69,8 @@ export interface StageRadialSector {
   secondary: StageRadialSecondaryAction[]
 }
 
-function setCenterTab(tab: CenterTab): void {
-  useWorkbenchStore.getState().setCenterTab(tab)
+function openCenterTab(tab: CenterTab): void {
+  useWorkbenchStore.getState().openCenterTab(tab)
 }
 
 function chat() {
@@ -106,14 +106,14 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       icon: 'view.browser',
       labelKey: 'centerTabs.browser',
       desktopOnly: true,
-      run: () => chat().toggleBrowserOverlay(),
+      run: () => openCenterTab('browser'),
     })
   }
   toolsSecondary.push({
     id: 'marketplace',
     icon: 'view.marketplace',
     labelKey: 'chat.marketplace.title',
-    run: () => chat().toggleMarketplace(),
+    run: () => openCenterTab('marketplace'),
   })
 
   return [
@@ -121,13 +121,13 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       id: 'function-map',
       icon: 'view.functionMap',
       labelKey: 'centerTabs.functionMap',
-      run: () => setCenterTab('function-map'),
+      run: () => openCenterTab('function-map'),
       secondary: [
         {
           id: 'function-map',
           icon: 'view.functionMap',
           labelKey: 'centerTabs.functionMap',
-          run: () => setCenterTab('function-map'),
+          run: () => openCenterTab('function-map'),
         },
       ],
     },
@@ -136,19 +136,19 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       icon: 'view.code',
       labelKey: 'centerTabs.codeDiff',
       previewKey: 'topBar.stageRadial.preview.diff',
-      run: () => setCenterTab('code'),
+      run: () => openCenterTab('code'),
       secondary: [
         {
           id: 'code',
           icon: 'view.codeFiles',
           labelKey: 'centerTabs.codeDiff',
-          run: () => setCenterTab('code'),
+          run: () => openCenterTab('code'),
         },
         {
           id: 'diff-review',
           icon: 'view.diffReview',
           labelKey: 'topBar.stageRadial.actions.diffReview',
-          run: () => setCenterTab('code'),
+          run: () => openCenterTab('code'),
         },
       ],
     },
@@ -156,13 +156,13 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       id: 'sessions',
       icon: 'view.sessions',
       labelKey: 'centerTabs.sessions',
-      run: () => setCenterTab('sessions'),
+      run: () => openCenterTab('sessions'),
       secondary: [
         {
           id: 'sessions',
           icon: 'view.sessions',
           labelKey: 'topBar.stageRadial.actions.openSessions',
-          run: () => setCenterTab('sessions'),
+          run: () => openCenterTab('sessions'),
         },
       ],
     },
@@ -170,13 +170,13 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       id: 'organization',
       icon: 'view.organization',
       labelKey: 'centerTabs.organization',
-      run: () => setCenterTab('organization'),
+      run: () => openCenterTab('organization'),
       secondary: [
         {
           id: 'organization',
           icon: 'view.organization',
           labelKey: 'centerTabs.organization',
-          run: () => setCenterTab('organization'),
+          run: () => openCenterTab('organization'),
         },
       ],
     },
@@ -184,25 +184,25 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       id: 'graphs',
       icon: 'view.graphs',
       labelKey: 'topBar.stageRadial.sectors.graphs',
-      run: () => chat().toggleDiagramGraph(),
+      run: () => openCenterTab('diagram-graph'),
       secondary: [
         {
           id: 'diagram-graph',
           icon: 'view.diagramGraph',
           labelKey: 'chat.diagramGraph.title',
-          run: () => chat().toggleDiagramGraph(),
+          run: () => openCenterTab('diagram-graph'),
         },
         {
           id: 'github-graph',
           icon: 'view.githubGraph',
           labelKey: 'chat.githubGraph.title',
-          run: () => chat().toggleGithubGraph(),
+          run: () => openCenterTab('github-graph'),
         },
         {
           id: 'spatial-captures',
           icon: 'view.spatialCaptures',
           labelKey: 'centerTabs.spatialCaptures',
-          run: () => setCenterTab('spatial-captures'),
+          run: () => openCenterTab('spatial-captures'),
         },
       ],
     },
@@ -225,7 +225,7 @@ export function buildStageRadialSectors(): StageRadialSector[] {
           id: 'reminder-graph',
           icon: 'view.reminderGraph',
           labelKey: 'chat.reminderGraph.title',
-          run: () => chat().toggleReminderGraph(),
+          run: () => openCenterTab('reminder-graph'),
         },
       ],
     },
@@ -234,7 +234,7 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       icon: 'view.agentFlow',
       labelKey: 'agentFlow.title',
       previewKey: 'topBar.stageRadial.preview.agentFlow',
-      run: () => chat().toggleAgentFlow(),
+      run: () => openCenterTab('agent-flow'),
       secondary: [
         {
           id: 'agent-timeline',
@@ -255,8 +255,8 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       icon: 'view.tools',
       labelKey: 'topBar.stageRadial.sectors.tools',
       run: () => {
-        if (desktop) chat().toggleBrowserOverlay()
-        else chat().toggleMarketplace()
+        if (desktop) openCenterTab('browser')
+        else openCenterTab('marketplace')
       },
       secondary: toolsSecondary,
     },
@@ -348,6 +348,24 @@ export function resolveActiveStageHub(state: {
         labelKey: 'centerTabs.organization',
         sectorId: 'organization',
       }
+    case 'browser':
+      return { icon: 'view.browser', labelKey: 'centerTabs.browser', sectorId: 'tools' }
+    case 'marketplace':
+      return { icon: 'view.marketplace', labelKey: 'chat.marketplace.title', sectorId: 'tools' }
+    case 'diagram-graph':
+      return { icon: 'view.diagramGraph', labelKey: 'chat.diagramGraph.title', sectorId: 'graphs' }
+    case 'github-graph':
+      return { icon: 'view.githubGraph', labelKey: 'chat.githubGraph.title', sectorId: 'graphs' }
+    case 'reminder-graph':
+      return {
+        icon: 'view.reminderGraph',
+        labelKey: 'chat.reminderGraph.title',
+        sectorId: 'reminders',
+      }
+    case 'agent-flow':
+      return { icon: 'view.agentFlow', labelKey: 'agentFlow.title', sectorId: 'agent-flow' }
+    case 'settings':
+      return { icon: 'view.settings', labelKey: 'centerTabs.settings', sectorId: 'tools' }
     case 'function-map':
     default:
       return {

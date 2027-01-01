@@ -1,9 +1,7 @@
 import { ReminderGraphIcon } from '../ui/customIcons'
 import { useEffect } from 'react'
-import { Bell, KanbanSquare, RefreshCw, X } from 'lucide-react'
-import { sessionGraphShieldCssInsets } from '@contracts/index'
+import { Bell, KanbanSquare, RefreshCw } from 'lucide-react'
 import { useI18n } from '../../i18n'
-import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import {
   selectActiveNotifications,
@@ -19,8 +17,6 @@ import {
   useTeamBoardStore,
 } from '../../state/teamBoardStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
-import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
-import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import GraphOverlayHeaderTitle from '../GraphOverlay/GraphOverlayHeaderTitle'
 import headerStyles from '../GraphOverlay/graphOverlayHeader.module.css'
 import Button from '../ui/Button'
@@ -49,12 +45,7 @@ const FILTERS: ReminderFilter[] = [
 
 export default function ReminderGraphOverlay() {
   const open = useChatSessionStore((s) => s.reminderGraphOpen)
-  const setReminderGraphOpen = useChatSessionStore((s) => s.setReminderGraphOpen)
-  const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
-  const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
-  const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const project = useWorkbenchStore((s) => s.project)
-  const terminalOpen = useBottomDockStore((s) => s.open)
   const { ts } = useI18n()
 
   const document = useReminderGraphStore((s) => s.document)
@@ -131,26 +122,16 @@ export default function ReminderGraphOverlay() {
   useEffect(() => {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (isMainPromptComposerOpen()) return
-        if (useReminderGraphStore.getState().detailItemId) {
-          useReminderGraphStore.getState().closeDetail()
-          return
-        }
-        setReminderGraphOpen(false)
+      if (event.key !== 'Escape') return
+      if (useReminderGraphStore.getState().detailItemId) {
+        useReminderGraphStore.getState().closeDetail()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, setReminderGraphOpen])
+  }, [open])
 
   if (!open) return null
-
-  const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
-    rightOpen: rightPanelOpen,
-    terminalOpen,
-  })
 
   const statusLabelText = syncing
     ? ts('chat.reminderGraph.statusSyncing')
@@ -168,12 +149,13 @@ export default function ReminderGraphOverlay() {
   }
 
   return (
-    <GraphOverlayFrame
-      shield={shield}
-      resizing={panelResizing}
-      label={ts('chat.reminderGraph.title')}
-    >
-      <div className={styles.root} data-reminder-graph-overlay="" data-prompt-surface="reminder">
+      <div
+        className={`${styles.root} ${styles.embeddedSurface}`}
+        role="region"
+        aria-label={ts('chat.reminderGraph.title')}
+        data-reminder-graph-overlay=""
+        data-prompt-surface="reminder"
+      >
         <div className={headerStyles.chrome} data-graph-overlay-chrome="">
           <div className={headerStyles.leading}>
             <div className={styles.pageTabs} role="tablist" aria-label={ts('chat.reminderGraph.pages')}>
@@ -234,15 +216,6 @@ export default function ReminderGraphOverlay() {
                 <RefreshCw size={16} aria-hidden />
               </button>
             ) : null}
-            <button
-              type="button"
-              className={styles.closeButton}
-              aria-label={ts('chat.reminderGraph.close')}
-              title={ts('chat.reminderGraph.close')}
-              onClick={() => setReminderGraphOpen(false)}
-            >
-              <X size={16} aria-hidden />
-            </button>
           </div>
         </div>
 
@@ -327,6 +300,5 @@ export default function ReminderGraphOverlay() {
         ) : null}
         <MemoIdeaDragLayer />
       </div>
-    </GraphOverlayFrame>
   )
 }
