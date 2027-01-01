@@ -21,6 +21,7 @@ import {
 import { useWireframePackStore } from '../../../state/wireframePackStore'
 import {
   buildDiagramGraphSampleSnapshot,
+  DIAGRAM_SAMPLE_WIREFRAME_PACK_ID,
   sampleArtifactMetas,
   type DiagramGraphSampleScenario,
   type DiagramGraphSampleSnapshot,
@@ -121,9 +122,10 @@ function applySnapshot(
 
   // Re-applying on overlay remount must not undo a jump: a chat card / Agent Flow row may have
   // just selected another diagram before the overlay opened.
-  const keepId = options.preserveSelection
-    ? useDiagramGraphStore.getState().currentArtifactId
-    : null
+  const diagramState = useDiagramGraphStore.getState()
+  const keepId = options.preserveSelection ? diagramState.currentArtifactId : null
+  const preserveWireframeSurface =
+    Boolean(options.preserveSelection) && diagramState.surfaceMode === 'wireframe'
   const focus =
     snapshot.artifacts.find((item) => item.id === keepId) ??
     snapshot.artifacts.find((item) => item.id === snapshot.focusArtifactId) ??
@@ -139,8 +141,11 @@ function applySnapshot(
     skillStatus: snapshot.skillStatus,
     sampleMode: true,
     styleChosen: true,
-    surfaceMode: 'diagram',
-    typeHint: typeHintForScenario(snapshot.scenario),
+    // Remounting Diagram Graph while the user is already on 「线稿」must keep wireframe mode.
+    surfaceMode: preserveWireframeSurface ? 'wireframe' : 'diagram',
+    typeHint: preserveWireframeSurface
+      ? 'ui-wireframe'
+      : typeHintForScenario(snapshot.scenario),
     busy: false,
     ensuring: false,
     error: null,
@@ -160,13 +165,21 @@ function applySnapshot(
     regenerateConfirm: null,
   })
 
-  useWireframePackStore.setState({
-    currentPack: null,
-    currentScreenId: null,
-    pendingSummary: null,
-    error: null,
-    busy: false,
-  })
+  // Gallery remounts (sample-ui-workbench hydrate / overlay reopen) must not wipe disk-loaded
+  // wireframe packs. Only clear a pure in-memory sample pack when leaving that injection with
+  // no workspace packs available; explicit disable() still clears everything.
+  const wireframe = useWireframePackStore.getState()
+  const sampleInjected =
+    wireframe.currentPack?.id === DIAGRAM_SAMPLE_WIREFRAME_PACK_ID
+  if (sampleInjected && wireframe.packs.length === 0) {
+    useWireframePackStore.setState({
+      currentPack: null,
+      currentScreenId: null,
+      pendingSummary: null,
+      error: null,
+      busy: false,
+    })
+  }
 
 }
 

@@ -1,0 +1,15 @@
+[
+  {
+    "id": "gap_sample_filters",
+    "packVersion": 0,
+    "screenId": "scr_list",
+    "regionId": "reg_filters",
+    "layer": "layout",
+    "severity": "major",
+    "summary": "Sample gap: filters row missing owner chip (for Gaps notebook demo)",
+    "evidence": "Seeded by seedSampleWireframePack for local UX walkthrough",
+    "status": "open",
+    "createdAt": "2027-01-01T17:35:27.557Z",
+    "updatedAt": "2027-01-01T17:35:27.557Z"
+  }
+]

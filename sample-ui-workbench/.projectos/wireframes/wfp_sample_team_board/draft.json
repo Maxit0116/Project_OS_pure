@@ -1,0 +1,186 @@
+{
+  "id": "wfp_sample_team_board",
+  "title": "[DEV] Sample · Team Board (UI Wireframe)",
+  "prompt": "[DEV ONLY — remove before ship] From-scratch team collaboration board with list, detail, empty, and error screens. Explore Diagram Graph · ui-wireframe rail, notebook, freeze, gaps, and Agent handoff.",
+  "featureId": null,
+  "fidelity": "l1_annotated",
+  "status": "draft",
+  "version": 0,
+  "scope": "ui_only",
+  "nonGoals": [
+    "High-fidelity visual polish",
+    "Pixel-perfect spacing",
+    "Real-time multiplayer cursors",
+    "Mobile-native layouts (desktop web first)"
+  ],
+  "flow": [
+    {
+      "id": "flow_list_detail",
+      "fromScreenId": "scr_list",
+      "toScreenId": "scr_detail",
+      "label": "Open board"
+    },
+    {
+      "id": "flow_list_empty",
+      "fromScreenId": "scr_list",
+      "toScreenId": "scr_empty",
+      "label": "No boards yet"
+    },
+    {
+      "id": "flow_list_error",
+      "fromScreenId": "scr_list",
+      "toScreenId": "scr_error",
+      "label": "Load failed"
+    },
+    {
+      "id": "flow_empty_list",
+      "fromScreenId": "scr_empty",
+      "toScreenId": "scr_list",
+      "label": "After create"
+    },
+    {
+      "id": "flow_error_list",
+      "fromScreenId": "scr_error",
+      "toScreenId": "scr_list",
+      "label": "Retry"
+    }
+  ],
+  "screens": [
+    {
+      "id": "scr_list",
+      "title": "Team Board · List",
+      "role": "main",
+      "htmlRelPath": ".projectos/wireframes/wfp_sample_team_board/draft-screens/scr_list.html",
+      "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <title>Team Board · List</title>\n  <style>\n    :root {\n      --wf-bg: #f4f4f5;\n      --wf-ink: #18181b;\n      --wf-muted: #71717a;\n      --wf-line: #a1a1aa;\n      --wf-box: #ffffff;\n    }\n    * { box-sizing: border-box; }\n    body {\n      margin: 0;\n      background: var(--wf-bg);\n      color: var(--wf-ink);\n      font-family: ui-sans-serif, system-ui, sans-serif;\n      font-size: 13px;\n    }\n    .frame {\n      max-width: 960px;\n      margin: 0 auto;\n      padding: 20px;\n      min-height: 100vh;\n    }\n    .chrome {\n      display: flex;\n      align-items: center;\n      justify-content: space-between;\n      gap: 12px;\n      margin-bottom: 16px;\n      padding-bottom: 10px;\n      border-bottom: 1px dashed var(--wf-line);\n    }\n    .chrome h1 {\n      margin: 0;\n      font-size: 16px;\n      font-weight: 600;\n    }\n    .role {\n      font-size: 11px;\n      color: var(--wf-muted);\n      text-transform: uppercase;\n      letter-spacing: 0.04em;\n      border: 1px solid var(--wf-line);\n      padding: 2px 8px;\n      border-radius: 4px;\n    }\n    .layout {\n      display: grid;\n      gap: 12px;\n    }\n    .region {\n      background: var(--wf-box);\n      border: 1.5px solid var(--wf-line);\n      border-radius: 4px;\n      padding: 12px;\n      min-height: 72px;\n    }\n    .region header {\n      font-weight: 600;\n      margin-bottom: 6px;\n    }\n    .brief {\n      margin: 0 0 8px;\n      color: var(--wf-muted);\n      font-size: 12px;\n    }\n    .fields {\n      margin: 0 0 8px;\n      padding-left: 16px;\n      color: var(--wf-muted);\n    }\n    .cta {\n      display: inline-block;\n      margin-top: 4px;\n      padding: 6px 12px;\n      border: 1.5px solid var(--wf-ink);\n      border-radius: 4px;\n      font-weight: 600;\n      font-size: 12px;\n    }\n    .stub {\n      margin-top: 10px;\n      height: 28px;\n      border: 1px dashed var(--wf-line);\n      border-radius: 3px;\n      background: repeating-linear-gradient(\n        -45deg,\n        transparent,\n        transparent 4px,\n        rgba(0,0,0,0.04) 4px,\n        rgba(0,0,0,0.04) 8px\n      );\n    }\n    .footnote {\n      margin-top: 16px;\n      color: var(--wf-muted);\n      font-size: 11px;\n    }\n  </style>\n</head>\n<body>\n  <div class=\"frame\" data-wireframe-l1=\"\" data-role=\"main\">\n    <div class=\"chrome\">\n      <h1>Team Board · List</h1>\n      <span class=\"role\">main</span>\n    </div>\n    <div class=\"layout\">\n<section class=\"region\" data-region-id=\"reg_top\">\n  <header>Top bar</header>\n  <p class=\"brief\">Product title + account / workspace switcher</p>\n  <ul class=\"fields\"><li>workspace name</li><li>avatar menu</li></ul>\n  <div class=\"cta\">New board</div>\n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n<section class=\"region\" data-region-id=\"reg_filters\">\n  <header>Filters</header>\n  <p class=\"brief\">Narrow the board list</p>\n  <ul class=\"fields\"><li>search</li><li>status filter</li><li>owner filter</li></ul>\n  \n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n<section class=\"region\" data-region-id=\"reg_list\">\n  <header>Board list</header>\n  <p class=\"brief\">Scrollable primary collection of boards</p>\n  <ul class=\"fields\"><li>board card</li><li>last updated</li><li>member count</li></ul>\n  <div class=\"cta\">Open board</div>\n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n<section class=\"region\" data-region-id=\"reg_footer\">\n  <header>Footer / secondary</header>\n  <p class=\"brief\">Secondary nav or status</p>\n  <ul class=\"fields\"><li>help link</li></ul>\n  \n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n    </div>\n    <p class=\"footnote\">L1 wireframe · structural contract (not visual polish)</p>\n  </div>\n</body>\n</html>",
+      "regions": [
+        {
+          "id": "reg_top",
+          "label": "Top bar",
+          "intentBrief": "Product title + account / workspace switcher",
+          "fields": [
+            "workspace name",
+            "avatar menu"
+          ],
+          "cta": "New board"
+        },
+        {
+          "id": "reg_filters",
+          "label": "Filters",
+          "intentBrief": "Narrow the board list",
+          "fields": [
+            "search",
+            "status filter",
+            "owner filter"
+          ]
+        },
+        {
+          "id": "reg_list",
+          "label": "Board list",
+          "intentBrief": "Scrollable primary collection of boards",
+          "fields": [
+            "board card",
+            "last updated",
+            "member count"
+          ],
+          "cta": "Open board"
+        },
+        {
+          "id": "reg_footer",
+          "label": "Footer / secondary",
+          "intentBrief": "Secondary nav or status",
+          "fields": [
+            "help link"
+          ]
+        }
+      ],
+      "notes": "Primary landing screen — browse and create boards."
+    },
+    {
+      "id": "scr_detail",
+      "title": "Team Board · Detail",
+      "role": "main",
+      "htmlRelPath": ".projectos/wireframes/wfp_sample_team_board/draft-screens/scr_detail.html",
+      "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <title>Team Board · Detail</title>\n  <style>\n    :root {\n      --wf-bg: #f4f4f5;\n      --wf-ink: #18181b;\n      --wf-muted: #71717a;\n      --wf-line: #a1a1aa;\n      --wf-box: #ffffff;\n    }\n    * { box-sizing: border-box; }\n    body {\n      margin: 0;\n      background: var(--wf-bg);\n      color: var(--wf-ink);\n      font-family: ui-sans-serif, system-ui, sans-serif;\n      font-size: 13px;\n    }\n    .frame {\n      max-width: 960px;\n      margin: 0 auto;\n      padding: 20px;\n      min-height: 100vh;\n    }\n    .chrome {\n      display: flex;\n      align-items: center;\n      justify-content: space-between;\n      gap: 12px;\n      margin-bottom: 16px;\n      padding-bottom: 10px;\n      border-bottom: 1px dashed var(--wf-line);\n    }\n    .chrome h1 {\n      margin: 0;\n      font-size: 16px;\n      font-weight: 600;\n    }\n    .role {\n      font-size: 11px;\n      color: var(--wf-muted);\n      text-transform: uppercase;\n      letter-spacing: 0.04em;\n      border: 1px solid var(--wf-line);\n      padding: 2px 8px;\n      border-radius: 4px;\n    }\n    .layout {\n      display: grid;\n      gap: 12px;\n    }\n    .region {\n      background: var(--wf-box);\n      border: 1.5px solid var(--wf-line);\n      border-radius: 4px;\n      padding: 12px;\n      min-height: 72px;\n    }\n    .region header {\n      font-weight: 600;\n      margin-bottom: 6px;\n    }\n    .brief {\n      margin: 0 0 8px;\n      color: var(--wf-muted);\n      font-size: 12px;\n    }\n    .fields {\n      margin: 0 0 8px;\n      padding-left: 16px;\n      color: var(--wf-muted);\n    }\n    .cta {\n      display: inline-block;\n      margin-top: 4px;\n      padding: 6px 12px;\n      border: 1.5px solid var(--wf-ink);\n      border-radius: 4px;\n      font-weight: 600;\n      font-size: 12px;\n    }\n    .stub {\n      margin-top: 10px;\n      height: 28px;\n      border: 1px dashed var(--wf-line);\n      border-radius: 3px;\n      background: repeating-linear-gradient(\n        -45deg,\n        transparent,\n        transparent 4px,\n        rgba(0,0,0,0.04) 4px,\n        rgba(0,0,0,0.04) 8px\n      );\n    }\n    .footnote {\n      margin-top: 16px;\n      color: var(--wf-muted);\n      font-size: 11px;\n    }\n  </style>\n</head>\n<body>\n  <div class=\"frame\" data-wireframe-l1=\"\" data-role=\"main\">\n    <div class=\"chrome\">\n      <h1>Team Board · Detail</h1>\n      <span class=\"role\">main</span>\n    </div>\n    <div class=\"layout\">\n<section class=\"region\" data-region-id=\"reg_detail_header\">\n  <header>Board header</header>\n  <p class=\"brief\">Board title + share / settings</p>\n  <ul class=\"fields\"><li>board title</li><li>members</li></ul>\n  <div class=\"cta\">Share</div>\n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n<section class=\"region\" data-region-id=\"reg_columns\">\n  <header>Columns</header>\n  <p class=\"brief\">Kanban columns for workflow states</p>\n  <ul class=\"fields\"><li>To do</li><li>Doing</li><li>Done</li></ul>\n  <div class=\"cta\">Add column</div>\n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n<section class=\"region\" data-region-id=\"reg_card\">\n  <header>Card detail peek</header>\n  <p class=\"brief\">Inline card summary when selected</p>\n  <ul class=\"fields\"><li>card title</li><li>assignee</li><li>due date</li></ul>\n  <div class=\"cta\">Open card</div>\n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n    </div>\n    <p class=\"footnote\">L1 wireframe · structural contract (not visual polish)</p>\n  </div>\n</body>\n</html>",
+      "regions": [
+        {
+          "id": "reg_detail_header",
+          "label": "Board header",
+          "intentBrief": "Board title + share / settings",
+          "fields": [
+            "board title",
+            "members"
+          ],
+          "cta": "Share"
+        },
+        {
+          "id": "reg_columns",
+          "label": "Columns",
+          "intentBrief": "Kanban columns for workflow states",
+          "fields": [
+            "To do",
+            "Doing",
+            "Done"
+          ],
+          "cta": "Add column"
+        },
+        {
+          "id": "reg_card",
+          "label": "Card detail peek",
+          "intentBrief": "Inline card summary when selected",
+          "fields": [
+            "card title",
+            "assignee",
+            "due date"
+          ],
+          "cta": "Open card"
+        }
+      ],
+      "notes": "Single board canvas with columns and cards."
+    },
+    {
+      "id": "scr_empty",
+      "title": "Team Board · Empty",
+      "role": "empty",
+      "htmlRelPath": ".projectos/wireframes/wfp_sample_team_board/draft-screens/scr_empty.html",
+      "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <title>Team Board · Empty</title>\n  <style>\n    :root {\n      --wf-bg: #f4f4f5;\n      --wf-ink: #18181b;\n      --wf-muted: #71717a;\n      --wf-line: #a1a1aa;\n      --wf-box: #ffffff;\n    }\n    * { box-sizing: border-box; }\n    body {\n      margin: 0;\n      background: var(--wf-bg);\n      color: var(--wf-ink);\n      font-family: ui-sans-serif, system-ui, sans-serif;\n      font-size: 13px;\n    }\n    .frame {\n      max-width: 960px;\n      margin: 0 auto;\n      padding: 20px;\n      min-height: 100vh;\n    }\n    .chrome {\n      display: flex;\n      align-items: center;\n      justify-content: space-between;\n      gap: 12px;\n      margin-bottom: 16px;\n      padding-bottom: 10px;\n      border-bottom: 1px dashed var(--wf-line);\n    }\n    .chrome h1 {\n      margin: 0;\n      font-size: 16px;\n      font-weight: 600;\n    }\n    .role {\n      font-size: 11px;\n      color: var(--wf-muted);\n      text-transform: uppercase;\n      letter-spacing: 0.04em;\n      border: 1px solid var(--wf-line);\n      padding: 2px 8px;\n      border-radius: 4px;\n    }\n    .layout {\n      display: grid;\n      gap: 12px;\n    }\n    .region {\n      background: var(--wf-box);\n      border: 1.5px solid var(--wf-line);\n      border-radius: 4px;\n      padding: 12px;\n      min-height: 72px;\n    }\n    .region header {\n      font-weight: 600;\n      margin-bottom: 6px;\n    }\n    .brief {\n      margin: 0 0 8px;\n      color: var(--wf-muted);\n      font-size: 12px;\n    }\n    .fields {\n      margin: 0 0 8px;\n      padding-left: 16px;\n      color: var(--wf-muted);\n    }\n    .cta {\n      display: inline-block;\n      margin-top: 4px;\n      padding: 6px 12px;\n      border: 1.5px solid var(--wf-ink);\n      border-radius: 4px;\n      font-weight: 600;\n      font-size: 12px;\n    }\n    .stub {\n      margin-top: 10px;\n      height: 28px;\n      border: 1px dashed var(--wf-line);\n      border-radius: 3px;\n      background: repeating-linear-gradient(\n        -45deg,\n        transparent,\n        transparent 4px,\n        rgba(0,0,0,0.04) 4px,\n        rgba(0,0,0,0.04) 8px\n      );\n    }\n    .footnote {\n      margin-top: 16px;\n      color: var(--wf-muted);\n      font-size: 11px;\n    }\n  </style>\n</head>\n<body>\n  <div class=\"frame\" data-wireframe-l1=\"\" data-role=\"empty\">\n    <div class=\"chrome\">\n      <h1>Team Board · Empty</h1>\n      <span class=\"role\">empty</span>\n    </div>\n    <div class=\"layout\">\n<section class=\"region\" data-region-id=\"reg_empty\">\n  <header>Empty state</header>\n  <p class=\"brief\">Encourage creating the first board</p>\n  <ul class=\"fields\"><li>illustration stub</li><li>short explanation</li></ul>\n  <div class=\"cta\">Create first board</div>\n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n    </div>\n    <p class=\"footnote\">L1 wireframe · structural contract (not visual polish)</p>\n  </div>\n</body>\n</html>",
+      "regions": [
+        {
+          "id": "reg_empty",
+          "label": "Empty state",
+          "intentBrief": "Encourage creating the first board",
+          "fields": [
+            "illustration stub",
+            "short explanation"
+          ],
+          "cta": "Create first board"
+        }
+      ],
+      "notes": "Empty state when the workspace has no boards yet."
+    },
+    {
+      "id": "scr_error",
+      "title": "Team Board · Error",
+      "role": "error",
+      "htmlRelPath": ".projectos/wireframes/wfp_sample_team_board/draft-screens/scr_error.html",
+      "html": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <title>Team Board · Error</title>\n  <style>\n    :root {\n      --wf-bg: #f4f4f5;\n      --wf-ink: #18181b;\n      --wf-muted: #71717a;\n      --wf-line: #a1a1aa;\n      --wf-box: #ffffff;\n    }\n    * { box-sizing: border-box; }\n    body {\n      margin: 0;\n      background: var(--wf-bg);\n      color: var(--wf-ink);\n      font-family: ui-sans-serif, system-ui, sans-serif;\n      font-size: 13px;\n    }\n    .frame {\n      max-width: 960px;\n      margin: 0 auto;\n      padding: 20px;\n      min-height: 100vh;\n    }\n    .chrome {\n      display: flex;\n      align-items: center;\n      justify-content: space-between;\n      gap: 12px;\n      margin-bottom: 16px;\n      padding-bottom: 10px;\n      border-bottom: 1px dashed var(--wf-line);\n    }\n    .chrome h1 {\n      margin: 0;\n      font-size: 16px;\n      font-weight: 600;\n    }\n    .role {\n      font-size: 11px;\n      color: var(--wf-muted);\n      text-transform: uppercase;\n      letter-spacing: 0.04em;\n      border: 1px solid var(--wf-line);\n      padding: 2px 8px;\n      border-radius: 4px;\n    }\n    .layout {\n      display: grid;\n      gap: 12px;\n    }\n    .region {\n      background: var(--wf-box);\n      border: 1.5px solid var(--wf-line);\n      border-radius: 4px;\n      padding: 12px;\n      min-height: 72px;\n    }\n    .region header {\n      font-weight: 600;\n      margin-bottom: 6px;\n    }\n    .brief {\n      margin: 0 0 8px;\n      color: var(--wf-muted);\n      font-size: 12px;\n    }\n    .fields {\n      margin: 0 0 8px;\n      padding-left: 16px;\n      color: var(--wf-muted);\n    }\n    .cta {\n      display: inline-block;\n      margin-top: 4px;\n      padding: 6px 12px;\n      border: 1.5px solid var(--wf-ink);\n      border-radius: 4px;\n      font-weight: 600;\n      font-size: 12px;\n    }\n    .stub {\n      margin-top: 10px;\n      height: 28px;\n      border: 1px dashed var(--wf-line);\n      border-radius: 3px;\n      background: repeating-linear-gradient(\n        -45deg,\n        transparent,\n        transparent 4px,\n        rgba(0,0,0,0.04) 4px,\n        rgba(0,0,0,0.04) 8px\n      );\n    }\n    .footnote {\n      margin-top: 16px;\n      color: var(--wf-muted);\n      font-size: 11px;\n    }\n  </style>\n</head>\n<body>\n  <div class=\"frame\" data-wireframe-l1=\"\" data-role=\"error\">\n    <div class=\"chrome\">\n      <h1>Team Board · Error</h1>\n      <span class=\"role\">error</span>\n    </div>\n    <div class=\"layout\">\n<section class=\"region\" data-region-id=\"reg_error\">\n  <header>Error panel</header>\n  <p class=\"brief\">Explain failure and offer retry</p>\n  <ul class=\"fields\"><li>error message</li><li>support hint</li></ul>\n  <div class=\"cta\">Retry</div>\n  <div class=\"stub\" aria-hidden=\"true\"></div>\n</section>\n    </div>\n    <p class=\"footnote\">L1 wireframe · structural contract (not visual polish)</p>\n  </div>\n</body>\n</html>",
+      "regions": [
+        {
+          "id": "reg_error",
+          "label": "Error panel",
+          "intentBrief": "Explain failure and offer retry",
+          "fields": [
+            "error message",
+            "support hint"
+          ],
+          "cta": "Retry"
+        }
+      ],
+      "notes": "Load failure for the board list."
+    }
+  ],
+  "coverHtml": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\"/>\n<title>[DEV] Sample · Team Board (UI Wireframe)</title>\n<style>\n  html,body{margin:0;height:100%;font-family:ui-sans-serif,system-ui,sans-serif;background:#f4f4f5;color:#18181b}\n  .cover{min-height:100%;display:flex;flex-direction:column;justify-content:center;padding:48px 40px;box-sizing:border-box;background:linear-gradient(165deg,#fafafa 0%,#e4e4e7 100%)}\n  .eyebrow{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#71717a;margin:0 0 12px}\n  h1{margin:0 0 12px;font-size:28px;font-weight:650;letter-spacing:-.02em}\n  p{margin:0;max-width:36rem;font-size:14px;line-height:1.55;color:#3f3f46}\n  .meta{margin-top:28px;display:flex;flex-wrap:wrap;gap:8px}\n  .chip{padding:4px 10px;border:1px solid #d4d4d8;border-radius:999px;font-size:11px;color:#52525b;background:#fff}\n</style>\n</head>\n<body>\n  <div class=\"cover\">\n    <p class=\"eyebrow\">UI Wireframe Pack · Cover</p>\n    <h1>[DEV] Sample · Team Board (UI Wireframe)</h1>\n    <p>Browse boards, open a detail, and cover empty / error states. Expand screens in the left rail to inspect each L1 wireframe.</p>\n    <div class=\"meta\">\n      <span class=\"chip\">4 screens</span>\n      <span class=\"chip\">List → Detail flow</span>\n      <span class=\"chip\">DEV sample</span>\n    </div>\n  </div>\n</body>\n</html>",
+  "createdAt": "2027-01-01T17:35:27.554Z",
+  "updatedAt": "2027-01-01T17:35:27.555Z",
+  "sourceSessionId": null,
+  "visualFamily": "ui-wireframe"
+}
