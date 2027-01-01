@@ -1,6 +1,7 @@
 /**
- * Milestone X2-C public entry: failure-triggered Best-of-N worktree runner,
- * read-only parallel scout coordinator, and multi-task background worktree queue.
+ * Milestone X2-C / X6-C public entry: failure-triggered Best-of-N worktree
+ * runner (Anti-Pattern Brief + ranking), read-only parallel scout coordinator,
+ * and multi-task background worktree queue.
  */
 
 export {
@@ -25,11 +26,26 @@ export {
 } from "./git-utils.js";
 
 export {
+  ANTI_PATTERN_BRIEF_MAX_TOKENS,
+  buildAntiPatternBrief,
+  buildStrategyDiversityDirective,
+  clampTextToTokens,
+  inferAntiPatternFailureClass,
+  type AntiPatternBrief,
+  type AntiPatternBriefInput,
+  type AntiPatternFailureClass,
+  type FailingAssertionSignature,
+} from "./anti-pattern-brief.js";
+
+export {
   FailureTriggeredBestOfNRunner,
+  buildFailureAntiPatternBrief,
   buildFailureBrief,
   clampCandidateCount,
   createFailureTriggeredBestOfNRunner,
   defaultCandidateStrategies,
+  pickWinnerIndex,
+  primaryAttemptToAntiPatternInput,
   primaryKindToEscalation,
   scoreCandidate,
   shouldEscalateBestOfN,

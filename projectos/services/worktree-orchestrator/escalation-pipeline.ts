@@ -1,5 +1,5 @@
 /**
- * Milestone X3-D — Failure-Triggered Worktree Best-of-N Escalation Pipeline.
+ * Milestone X3-D / X6-C — Failure-Triggered Worktree Best-of-N Escalation Pipeline.
  *
  * Cost-aware bridge over Best-of-N worktree primitives:
  *   - Primary green → immediate short-circuit (zero worktrees, zero extra model calls)
@@ -7,6 +7,12 @@
  *     brief + RoleModelRouter / DualEngineRoutingPolicy role+engine assignment for
  *     2–3 orthogonal strategies, then isolated worktree Best-of-N with risk-aware
  *     scoring and guaranteed worktree/branch cleanup.
+ *
+ * X6-C: Candidate 2+ receives only a ≤200-token Anti-Pattern Brief (modified vs
+ * untouched required files, failing assertion signatures, failure class, and an
+ * explicit strategy-diversity directive) inside a fresh clean worktree — never
+ * the Attempt 1 transcript. Ranking prefers full pass + zero protected-path
+ * violations + clean semantic diff over partial pass, then lower token cost.
  *
  * Never logs secrets or API keys.
  */
@@ -38,6 +44,13 @@ import {
 } from "../harness/role-model-router.js";
 
 import {
+  ANTI_PATTERN_BRIEF_MAX_TOKENS,
+  buildAntiPatternBrief,
+  type AntiPatternBrief,
+  type AntiPatternFailureClass,
+  type FailingAssertionSignature,
+} from "./anti-pattern-brief.js";
+import {
   clampCandidateCount,
   defaultCandidateStrategies,
   scoreCandidate,
@@ -57,7 +70,13 @@ import {
   type ManagedWorktree,
   WorktreeOrchestratorError,
 } from "./git-utils.js";
-import { estimateTokens } from "./scout-subagent.js";
+export {
+  ANTI_PATTERN_BRIEF_MAX_TOKENS,
+  buildAntiPatternBrief,
+  type AntiPatternBrief,
+  type AntiPatternFailureClass,
+  type FailingAssertionSignature,
+} from "./anti-pattern-brief.js";
 
 /** Cognitive roles assigned on every escalated candidate. */
 export const ESCALATION_ROLES = [
@@ -90,6 +109,16 @@ export interface PrimaryEscalationOutcome {
   consecutiveDeadEnds?: number;
   rollbackCount?: number;
   currentEngine?: DualEngineId;
+  /** X6-C: explicit failure class when known. */
+  failureClass?: AntiPatternFailureClass | string;
+  /** Files the task required / expected to touch. */
+  requiredFiles?: string[];
+  /** Files the primary oscillated on. */
+  oscillatedFiles?: string[];
+  /** Protected paths the primary illegally mutated. */
+  protectedPathViolations?: string[];
+  /** Top failing test assertion signatures from Attempt 1. */
+  failingAssertions?: FailingAssertionSignature[];
 }
 
 export interface RootCauseFailureBrief {
@@ -97,14 +126,20 @@ export interface RootCauseFailureBrief {
   summary: string;
   /** Compact fix prompt for candidate agents (never a raw trajectory dump). */
   fixPrompt: string;
-  /** Deterministic plain-text brief fed to candidates. */
+  /**
+   * Deterministic ≤200-token Anti-Pattern Brief text fed to candidates
+   * (X6-C). Never contains the Attempt 1 transcript.
+   */
   text: string;
   sourcesDetected: string[];
   focusPaths: string[];
   riskFlags: SemanticRiskFlag[];
+  /** Token estimate of {@link text} (always ≤ {@link ANTI_PATTERN_BRIEF_MAX_TOKENS}). */
   tokenEstimate: number;
   ciBrief: CiFixBrief;
   semanticDiff?: SemanticGroupedDiff;
+  /** Structured Anti-Pattern Brief (X6-C). */
+  antiPattern: AntiPatternBrief;
 }
 
 export interface EscalationRoleAssignment {
@@ -126,6 +161,8 @@ export interface EscalationCandidateContext {
   workspaceDir: string;
   worktree: ManagedWorktree;
   failureBrief: RootCauseFailureBrief;
+  /** Convenience alias for failureBrief.antiPattern (X6-C). */
+  antiPatternBrief: AntiPatternBrief;
   roles: EscalationRoleAssignment[];
   engine: DualEngineSelection;
   signal?: AbortSignal;
@@ -205,11 +242,6 @@ export function shouldEscalateFailure(primary: PrimaryEscalationOutcome): boolea
   return primary.kind !== "success";
 }
 
-function truncate(value: string, max: number): string {
-  if (value.length <= max) return value;
-  return `${value.slice(0, Math.max(0, max - 1))}…`;
-}
-
 function resolveRouter(
   input: RoleModelRouter | RoleModelRouterConfigInput | undefined,
 ): RoleModelRouter {
@@ -223,9 +255,35 @@ function resolveEnginePolicy(
   return policy ?? createDualEngineRoutingPolicy();
 }
 
+function extractAssertionSignaturesFromLog(
+  failureLog: string,
+): FailingAssertionSignature[] {
+  const out: FailingAssertionSignature[] = [];
+  for (const raw of failureLog.split("\n")) {
+    const line = raw.trim();
+    if (!line) continue;
+    const assertion = line.match(
+      /(?:AssertionError|Expected|expected)[:\s]+(.{1,160})/iu,
+    );
+    if (assertion?.[1]) {
+      out.push({ signature: assertion[1].trim() });
+      continue;
+    }
+    const fail = line.match(/^(?:FAIL|✕|×)\s+(.{1,160})$/u);
+    if (fail?.[1]) {
+      out.push({ signature: fail[1].trim() });
+    }
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
 /**
- * Parse primary failure output into a compact, structured root-cause brief
- * using SemanticDiffCI helpers.
+ * Parse primary failure output into a structured root-cause brief.
+ *
+ * X6-C: {@link RootCauseFailureBrief.text} is the ≤200-token Anti-Pattern
+ * Brief fed to candidates (never the Attempt 1 transcript / bloated CI dump).
+ * SemanticDiffCI artifacts remain available via ciBrief / fixPrompt / risks.
  */
 export function buildRootCauseFailureBrief(
   primary: PrimaryEscalationOutcome,
@@ -264,40 +322,51 @@ export function buildRootCauseFailureBrief(
   const parsed = parseCiFailureLog(failureLog);
   const riskFlags = semanticDiff?.allRiskFlags ?? [];
 
-  const lines: string[] = [
-    `Primary outcome: ${primary.kind}`,
-    ciBrief.summary,
-  ];
-  if (primary.message) {
-    lines.push(`Message: ${truncate(primary.message, 240)}`);
-  }
-  if (primary.verification) {
-    const passed = primary.verification.checks.filter((c) => c.passed).length;
-    lines.push(
-      `Verifier: ${passed}/${primary.verification.checks.length} passed; typecheckClean=${primary.verification.typecheckClean}; lintClean=${primary.verification.lintClean}`,
-    );
-  }
-  if (riskFlags.length > 0) {
-    lines.push(`Diff risk flags: ${riskFlags.join(", ")}`);
-  }
-  if (ciBrief.suggestedFocusPaths.length > 0) {
-    lines.push(
-      `Focus paths: ${ciBrief.suggestedFocusPaths.slice(0, 12).join(", ")}`,
-    );
-  }
-  lines.push("");
-  lines.push(ciBrief.fixPrompt);
-  lines.push("");
-  lines.push(
-    "Start fresh in a clean worktree. Do not continue the polluted primary trajectory.",
+  const failedChecks =
+    primary.verification?.checks
+      .filter((check) => !check.passed)
+      .map((check) => ({
+        name: check.name,
+        ...(check.detail ? { detail: check.detail } : {}),
+      })) ?? [];
+
+  const focusAsRequired =
+    primary.requiredFiles && primary.requiredFiles.length > 0
+      ? primary.requiredFiles
+      : ciBrief.suggestedFocusPaths;
+
+  const antiPattern = buildAntiPatternBrief(
+    {
+      primaryKind: primary.kind,
+      ...(primary.failureClass !== undefined
+        ? { failureClass: primary.failureClass }
+        : {}),
+      ...(primary.message !== undefined ? { message: primary.message } : {}),
+      modifiedFiles:
+        primary.changedFiles ?? primary.verification?.changedFiles ?? [],
+      requiredFiles: focusAsRequired,
+      ...(primary.oscillatedFiles !== undefined
+        ? { oscillatedFiles: primary.oscillatedFiles }
+        : {}),
+      protectedPathViolations:
+        primary.protectedPathViolations ??
+        primary.verification?.protectedPathViolations ??
+        [],
+      failingAssertions:
+        primary.failingAssertions && primary.failingAssertions.length > 0
+          ? primary.failingAssertions
+          : extractAssertionSignaturesFromLog(failureLog),
+      failedChecks,
+    },
+    ANTI_PATTERN_BRIEF_MAX_TOKENS,
   );
 
-  const text = lines.join("\n");
   const brief: RootCauseFailureBrief = {
     title: ciBrief.title,
     summary: ciBrief.summary,
     fixPrompt: ciBrief.fixPrompt,
-    text,
+    // Candidates see only the Anti-Pattern Brief text (≤200 tokens).
+    text: antiPattern.text,
     sourcesDetected: [
       ...new Set([
         ...ciBrief.sourcesDetected,
@@ -306,8 +375,9 @@ export function buildRootCauseFailureBrief(
     ],
     focusPaths: [...ciBrief.suggestedFocusPaths],
     riskFlags: [...riskFlags],
-    tokenEstimate: estimateTokens(text),
+    tokenEstimate: antiPattern.tokenEstimate,
     ciBrief,
+    antiPattern,
   };
   if (semanticDiff) {
     brief.semanticDiff = semanticDiff;
@@ -398,7 +468,11 @@ export function planOrthogonalCandidateStrategies(input: {
   });
 }
 
-/** Risk-aware score: verifier pass rate + Bon base score − semantic risk − diff size. */
+/**
+ * Risk-aware score (X6-C):
+ * full pass + zero protected-path violations + clean semantic diff
+ * > partial pass > lower token cost.
+ */
 export function scoreEscalationCandidate(
   verification: CandidateVerification,
   unifiedDiff: string,
@@ -414,9 +488,15 @@ export function scoreEscalationCandidate(
   }
   const passRate =
     base.totalChecks === 0 ? 0 : base.passCount / base.totalChecks;
-  // Prefer high pass rate, clean lint/typecheck, low risk, minimal diffs.
+  const cleanSemanticBonus =
+    base.semanticDiffClean && riskPenalty === 0 ? 150 : 0;
+  // Prefer high pass rate, no protected hits, clean semantic, low risk,
+  // minimal diffs, then lower token cost (already in base.score).
   const escalationScore =
-    base.score + Math.round(passRate * 40) - riskPenalty;
+    base.score +
+    Math.round(passRate * 40) -
+    riskPenalty +
+    cleanSemanticBonus;
   return {
     ...base,
     riskFlags,
@@ -426,7 +506,12 @@ export function scoreEscalationCandidate(
   };
 }
 
-function pickWinnerIndex(
+/**
+ * Rank escalated candidates deterministically (X6-C):
+ * higher escalationScore wins; ties break on fewer protected violations,
+ * lower risk, lower token cost, fewer diff lines, then earlier index.
+ */
+export function pickEscalationWinnerIndex(
   candidates: readonly EscalationCandidateSummary[],
 ): number {
   if (candidates.length === 0) return -1;
@@ -438,20 +523,40 @@ function pickWinnerIndex(
       best = i;
       continue;
     }
-    if (cur.scoring.escalationScore === lead.scoring.escalationScore) {
-      if (cur.scoring.riskPenalty < lead.scoring.riskPenalty) {
-        best = i;
-        continue;
-      }
-      if (
-        cur.scoring.riskPenalty === lead.scoring.riskPenalty &&
-        cur.scoring.diffLineCount < lead.scoring.diffLineCount
-      ) {
-        best = i;
-      }
+    if (cur.scoring.escalationScore !== lead.scoring.escalationScore) continue;
+    if (
+      cur.scoring.protectedPathViolations < lead.scoring.protectedPathViolations
+    ) {
+      best = i;
+      continue;
+    }
+    if (
+      cur.scoring.protectedPathViolations !==
+      lead.scoring.protectedPathViolations
+    ) {
+      continue;
+    }
+    if (cur.scoring.riskPenalty < lead.scoring.riskPenalty) {
+      best = i;
+      continue;
+    }
+    if (cur.scoring.riskPenalty !== lead.scoring.riskPenalty) continue;
+    if (cur.scoring.tokenCost < lead.scoring.tokenCost) {
+      best = i;
+      continue;
+    }
+    if (cur.scoring.tokenCost !== lead.scoring.tokenCost) continue;
+    if (cur.scoring.diffLineCount < lead.scoring.diffLineCount) {
+      best = i;
     }
   }
   return best;
+}
+
+function pickWinnerIndex(
+  candidates: readonly EscalationCandidateSummary[],
+): number {
+  return pickEscalationWinnerIndex(candidates);
 }
 
 /** Map pipeline kinds onto Best-of-N primary kinds for telemetry compatibility. */
@@ -573,6 +678,7 @@ export async function runFailureEscalationPipeline(
           workspaceDir: wt.path,
           worktree: wt,
           failureBrief,
+          antiPatternBrief: failureBrief.antiPattern,
           roles: planned.roles,
           engine: planned.engine,
           ...(input.signal ? { signal: input.signal } : {}),

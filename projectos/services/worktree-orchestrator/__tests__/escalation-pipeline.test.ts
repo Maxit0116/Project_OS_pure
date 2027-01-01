@@ -169,7 +169,10 @@ describe("escalation policy helpers", () => {
     );
     expect(brief.tokenEstimate).toBe(estimateTokens(brief.text));
     expect(brief.tokenEstimate).toBeGreaterThan(0);
+    expect(brief.tokenEstimate).toBeLessThanOrEqual(200);
     expect(brief.text).toContain("verification_failed");
+    expect(brief.antiPattern.tokenEstimate).toBeLessThanOrEqual(200);
+    expect(brief.text).toBe(brief.antiPattern.text);
     expect(brief.text).not.toMatch(/sk-[a-zA-Z0-9]{10,}/u);
   });
 
@@ -341,6 +344,8 @@ describe("runFailureEscalationPipeline — short-circuit & real worktrees", () =
         candidateDirs.push(workspaceDir);
         expect(existsSync(workspaceDir)).toBe(true);
         expect(failureBrief.text).toContain("verification_failed");
+        expect(failureBrief.tokenEstimate).toBeLessThanOrEqual(200);
+        expect(failureBrief.antiPattern.text).toBe(failureBrief.text);
         expect(failureBrief.fixPrompt.length).toBeGreaterThan(20);
         expect(strategy.seed).toBeTypeOf("number");
         expect(roles.map((role) => role.role)).toEqual([...ESCALATION_ROLES]);
