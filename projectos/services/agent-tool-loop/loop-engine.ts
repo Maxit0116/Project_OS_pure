@@ -2212,7 +2212,7 @@ export class AgentToolLoopEngine {
                       : result.fileDiffs?.[0]?.path;
                   observeHypothesisPivotEdit({
                     state: hypothesisPivotState,
-                    path: editPath,
+                    ...(editPath ? { path: editPath } : {}),
                     ok: result.ok,
                     noOp: noOp === true,
                   });
