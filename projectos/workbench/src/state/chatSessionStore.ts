@@ -47,6 +47,10 @@ import {
   type PendingConfirmTarget,
 } from './sessionPendingConfirmation'
 import {
+  centerTabFromCanvasOverlay,
+  type CenterTab,
+} from './centerTabs'
+import {
   clearLeftPanelOverlaySnapshot,
   graphTabVisibility,
   syncLeftPanelWithOverlayTransition,
@@ -270,6 +274,11 @@ interface ChatSessionStore {
   setHistoryOpen: (open: boolean) => void
   toggleHistory: () => void
   setCanvasOverlay: (overlay: CanvasOverlay) => void
+  /**
+   * Keep legacy overlay open flags + session/loop visibility aligned with the
+   * active CenterTab after the unified tab migration.
+   */
+  syncCenterTabBridges: (tab: CenterTab) => void
   setSessionGraphOpen: (open: boolean) => void
   toggleSessionGraph: () => void
   setLoopGraphOpen: (open: boolean) => void
@@ -569,6 +578,36 @@ function overlayState(overlay: CanvasOverlay) {
   }
 }
 
+/** Derive legacy overlay booleans from the active center tab (unified tabs). */
+function bridgeFlagsForCenterTab(tab: CenterTab) {
+  return {
+    // Floating canvas overlays are retired for these surfaces; keep the field
+    // at `none` so leftover overlay chrome / sidebar collapse does not fire.
+    canvasOverlay: 'none' as CanvasOverlay,
+    browserOverlayOpen: tab === 'browser',
+    spatialCaptureOpen: tab === 'spatial-captures',
+    agentFlowOpen: tab === 'agent-flow',
+    githubGraphOpen: tab === 'github-graph',
+    marketplaceOpen: tab === 'marketplace',
+    diagramGraphOpen: tab === 'diagram-graph',
+    wireframePackOpen: false,
+    reminderGraphOpen: tab === 'reminder-graph',
+    ...graphTabVisibility(tab, 'none'),
+  }
+}
+
+function openOrCloseCenterTab(tab: CenterTab, open: boolean) {
+  const wb = useWorkbenchStore.getState()
+  if (open) wb.openCenterTab(tab)
+  else wb.closeCenterTab(tab)
+}
+
+function toggleCenterTab(tab: CenterTab) {
+  const wb = useWorkbenchStore.getState()
+  if (wb.centerTab === tab) wb.closeCenterTab(tab)
+  else wb.openCenterTab(tab)
+}
+
 /**
  * Close workbench Settings when another canvas overlay takes the slot.
  * Must not run inside `overlayState` — that helper is also used while
@@ -800,118 +839,103 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   toggleHistory: () => set((state) => ({ historyOpen: !state.historyOpen })),
 
   setCanvasOverlay: (overlay) => {
-    // Legacy overlay ids now land on center tabs. Do not open a floating card.
-    if (overlay === 'session') {
-      useWorkbenchStore.getState().setCenterTab('sessions')
+    if (overlay === 'none') {
+      // Floating overlays are retired; clearing is a no-op on the tab system.
+      set(bridgeFlagsForCenterTab(useWorkbenchStore.getState().centerTab))
       return
     }
-    if (overlay === 'loop') {
-      useWorkbenchStore.getState().setCenterTab('organization')
+    const tab = centerTabFromCanvasOverlay(overlay)
+    if (!tab) {
+      setCanvasOverlayState(set, overlay)
       return
     }
-    setCanvasOverlayState(set, overlay)
-  },
-
-  setSessionGraphOpen: (open) => {
-    const wb = useWorkbenchStore.getState()
-    if (open) {
-      wb.setCenterTab('sessions')
-      return
-    }
-    if (wb.centerTab === 'sessions') {
-      wb.setCenterTab('function-map')
-      return
-    }
-    set({ sessionGraphOpen: false })
-  },
-
-  toggleSessionGraph: () => {
-    const wb = useWorkbenchStore.getState()
-    const showing = wb.centerTab === 'sessions' && get().canvasOverlay === 'none'
-    wb.setCenterTab(showing ? 'function-map' : 'sessions')
-  },
-
-  setLoopGraphOpen: (open) => {
-    const wb = useWorkbenchStore.getState()
-    if (open) {
-      wb.setCenterTab('organization')
-      return
-    }
-    if (wb.centerTab === 'organization') {
-      wb.setCenterTab('function-map')
-      return
-    }
-    set({ loopGraphOpen: false })
-  },
-
-  toggleLoopGraph: () => {
-    const wb = useWorkbenchStore.getState()
-    const showing = wb.centerTab === 'organization' && get().canvasOverlay === 'none'
-    wb.setCenterTab(showing ? 'function-map' : 'organization')
-  },
-
-  setBrowserOverlayOpen: (open) => {
-    if (open) {
-      if (!isDesktopApp()) return
-      setCanvasOverlayState(set, 'browser')
-      return
-    }
-    if (get().canvasOverlay === 'browser') setCanvasOverlayState(set, 'none')
-  },
-
-  toggleBrowserOverlay: () => {
-    if (!isDesktopApp()) return
-    setCanvasOverlayState(set, get().canvasOverlay === 'browser' ? 'none' : 'browser')
-  },
-
-  setGithubGraphOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'github' : 'none')
-  },
-
-  toggleGithubGraph: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'github' ? 'none' : 'github')
-  },
-
-  setDiagramGraphOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'diagram' : 'none')
-  },
-
-  toggleDiagramGraph: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'diagram' ? 'none' : 'diagram')
-  },
-
-  setWireframePackOpen: (open) => {
-    // Folded into Diagram Graph · ui-wireframe — never open a parallel overlay.
-    if (open) {
-      setCanvasOverlayState(set, 'diagram')
+    if (overlay === 'wireframe') {
+      useWorkbenchStore.getState().openCenterTab('diagram-graph')
       void import('./diagramGraphStore').then(({ useDiagramGraphStore }) => {
         useDiagramGraphStore.getState().enterWireframeMode()
       })
       return
     }
-    if (get().canvasOverlay === 'diagram' || get().canvasOverlay === 'wireframe') {
-      setCanvasOverlayState(set, 'none')
+    if (tab === 'browser' && !isDesktopApp()) return
+    useWorkbenchStore.getState().openCenterTab(tab)
+  },
+
+  syncCenterTabBridges: (tab) => {
+    set(bridgeFlagsForCenterTab(tab))
+  },
+
+  setSessionGraphOpen: (open) => {
+    openOrCloseCenterTab('sessions', open)
+  },
+
+  toggleSessionGraph: () => {
+    toggleCenterTab('sessions')
+  },
+
+  setLoopGraphOpen: (open) => {
+    openOrCloseCenterTab('organization', open)
+  },
+
+  toggleLoopGraph: () => {
+    toggleCenterTab('organization')
+  },
+
+  setBrowserOverlayOpen: (open) => {
+    if (open && !isDesktopApp()) return
+    openOrCloseCenterTab('browser', open)
+  },
+
+  toggleBrowserOverlay: () => {
+    if (!isDesktopApp()) return
+    toggleCenterTab('browser')
+  },
+
+  setGithubGraphOpen: (open) => {
+    openOrCloseCenterTab('github-graph', open)
+  },
+
+  toggleGithubGraph: () => {
+    toggleCenterTab('github-graph')
+  },
+
+  setDiagramGraphOpen: (open) => {
+    openOrCloseCenterTab('diagram-graph', open)
+  },
+
+  toggleDiagramGraph: () => {
+    toggleCenterTab('diagram-graph')
+  },
+
+  setWireframePackOpen: (open) => {
+    // Folded into Diagram Graph · ui-wireframe — never open a parallel overlay.
+    if (open) {
+      useWorkbenchStore.getState().openCenterTab('diagram-graph')
+      void import('./diagramGraphStore').then(({ useDiagramGraphStore }) => {
+        useDiagramGraphStore.getState().enterWireframeMode()
+      })
+      return
     }
+    useWorkbenchStore.getState().closeCenterTab('diagram-graph')
   },
 
   toggleWireframePack: () => {
-    // Compat shim: treat as Diagram Graph wireframe mode.
-    if (get().canvasOverlay === 'diagram' || get().canvasOverlay === 'wireframe') {
-      setCanvasOverlayState(set, 'none')
+    const wb = useWorkbenchStore.getState()
+    if (wb.centerTab === 'diagram-graph') {
+      wb.closeCenterTab('diagram-graph')
       return
     }
-    setCanvasOverlayState(set, 'diagram')
+    wb.openCenterTab('diagram-graph')
     void import('./diagramGraphStore').then(({ useDiagramGraphStore }) => {
       useDiagramGraphStore.getState().enterWireframeMode()
     })
   },
 
   setReminderGraphOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'reminder' : 'none')
+    openOrCloseCenterTab('reminder-graph', open)
   },
 
   toggleReminderGraph: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'reminder' ? 'none' : 'reminder')
+    toggleCenterTab('reminder-graph')
   },
 
   requestGithubGraphRefresh: (focus) => {
@@ -933,19 +957,19 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   },
 
   setMarketplaceOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'marketplace' : 'none')
+    openOrCloseCenterTab('marketplace', open)
   },
 
   toggleMarketplace: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'marketplace' ? 'none' : 'marketplace')
+    toggleCenterTab('marketplace')
   },
 
   setSpatialCaptureOpen: (open) => {
-    setCanvasOverlayState(set, open ? 'spatial' : 'none')
+    openOrCloseCenterTab('spatial-captures', open)
   },
 
   toggleSpatialCapture: () => {
-    setCanvasOverlayState(set, get().canvasOverlay === 'spatial' ? 'none' : 'spatial')
+    toggleCenterTab('spatial-captures')
   },
 
   setAgentFlowOpen: (open) => {
@@ -954,19 +978,20 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   },
 
   toggleAgentFlow: () => {
-    if (get().canvasOverlay === 'agent-flow') get().closeAgentFlow()
+    if (useWorkbenchStore.getState().centerTab === 'agent-flow') get().closeAgentFlow()
     else get().presentAgentFlow()
   },
 
   presentAgentFlow: () => {
-    setCanvasOverlayState(set, 'agent-flow', { agentFlowDismissedRunId: null })
+    set({ agentFlowDismissedRunId: null })
+    useWorkbenchStore.getState().openCenterTab('agent-flow')
   },
 
   openAgentFlowForRun: (runId) => {
     const dismissed = get().agentFlowDismissedRunId
     if (runId && dismissed === runId) return
     if (!runId && dismissed === AGENT_FLOW_DISMISS_IDLE) return
-    setCanvasOverlayState(set, 'agent-flow')
+    useWorkbenchStore.getState().openCenterTab('agent-flow')
     // GC-6.6: opening the associated Agent Run must bind that run into the
     // Agent Flow surface — overlay-only open leaves the idle empty page.
     if (runId) {
@@ -977,15 +1002,12 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   },
 
   closeAgentFlow: () => {
-    if (get().canvasOverlay !== 'agent-flow') return
     const workbench = useWorkbenchStore.getState()
-    const busy = workbench.flowStatus === 'running' || workbench.refineLoading
-    const token = busy ? (workbench.activeRunId ?? AGENT_FLOW_DISMISS_IDLE) : null
-    setCanvasOverlayState(
-      set,
-      'none',
-      token ? { agentFlowDismissedRunId: token } : undefined,
-    )
+    if (workbench.centerTab !== 'agent-flow' && !workbench.openCenterTabs.includes('agent-flow')) {
+      return
+    }
+    // closeCenterTab applies dismiss-on-busy + bridge sync.
+    workbench.closeCenterTab('agent-flow')
   },
 
   loadForWorkspace: async () => {

@@ -44,16 +44,26 @@ function overlaySurfaceId(overlay: CanvasOverlay): PromptSurfaceId | null {
 }
 
 function centerSurfaceId(tab: string): PromptSurfaceId | null {
-  if (
-    tab === 'function-map' ||
-    tab === 'code' ||
-    tab === 'spatial-captures' ||
-    tab === 'organization' ||
-    tab === 'sessions'
-  ) {
-    return tab
+  switch (tab) {
+    case 'function-map':
+    case 'code':
+    case 'spatial-captures':
+    case 'organization':
+    case 'sessions':
+    case 'browser':
+    case 'marketplace':
+    case 'agent-flow':
+    case 'settings':
+      return tab
+    case 'diagram-graph':
+      return 'diagram'
+    case 'github-graph':
+      return 'github'
+    case 'reminder-graph':
+      return 'reminder'
+    default:
+      return null
   }
-  return null
 }
 
 function bottomSurfaceId(): PromptSurfaceId | null {

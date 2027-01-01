@@ -1,16 +1,12 @@
 import { DiagramGraphIcon } from '../ui/customIcons'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, X } from 'lucide-react'
-import { sessionGraphShieldCssInsets } from '@contracts/index'
+import { ArrowLeft } from 'lucide-react'
 import { useI18n } from '../../i18n'
-import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useDiagramGraphStore } from '../../state/diagramGraphStore'
 import { returnFromDiagram } from '../../state/diagramNavigation'
 import { useWireframePackStore } from '../../state/wireframePackStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
-import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
-import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import Button from '../ui/Button'
 import WireframePackWorkspace from '../WireframePack/WireframePackWorkspace'
 import DiagramGoalComposer from './DiagramGoalComposer'
@@ -42,12 +38,7 @@ import styles from './DiagramGraphOverlay.module.css'
 
 export default function DiagramGraphOverlay() {
   const open = useChatSessionStore((s) => s.diagramGraphOpen)
-  const setDiagramGraphOpen = useChatSessionStore((s) => s.setDiagramGraphOpen)
-  const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
-  const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
-  const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const project = useWorkbenchStore((s) => s.project)
-  const terminalOpen = useBottomDockStore((s) => s.open)
   const pushToast = useWorkbenchStore((s) => s.pushToast)
   const { ts } = useI18n()
 
@@ -142,30 +133,19 @@ export default function DiagramGraphOverlay() {
   useEffect(() => {
     if (!open) return undefined
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (isMainPromptComposerOpen()) return
-        if (renamingFolderId) {
-          setRenamingFolderId(null)
-          return
-        }
-        setDiagramGraphOpen(false)
+      if (event.key === 'Escape' && renamingFolderId) {
+        setRenamingFolderId(null)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, renamingFolderId, setDiagramGraphOpen])
+  }, [open, renamingFolderId])
 
   useEffect(() => {
     if (!open) setReturnTo(null)
   }, [open, setReturnTo])
 
   if (!open) return null
-
-  const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
-    rightOpen: rightPanelOpen,
-    terminalOpen,
-  })
 
   const statusLabel =
     surfaceMode === 'wireframe'
@@ -181,13 +161,10 @@ export default function DiagramGraphOverlay() {
           : ts('chat.diagramGraph.statusReady')
 
   return (
-    <GraphOverlayFrame
-      shield={shield}
-      resizing={panelResizing}
-      label={ts('chat.diagramGraph.title')}
-    >
       <div
-        className={styles.root}
+        className={`${styles.root} ${styles.embeddedSurface}`}
+        role="region"
+        aria-label={ts('chat.diagramGraph.title')}
         data-diagram-graph-overlay=""
         data-prompt-surface={surfaceMode === 'wireframe' ? 'wireframe' : 'diagram'}
         data-diagram-graph-sample={sampleEnabled ? 'on' : 'off'}
@@ -258,17 +235,6 @@ export default function DiagramGraphOverlay() {
               <span className={styles.statusChip}>{ts('chat.wireframePack.modeSplit')}</span>
             ) : null}
           </GraphOverlayHeaderTitle>
-          <div className={headerStyles.trailing}>
-            <button
-              type="button"
-              className={styles.closeButton}
-              aria-label={ts('chat.diagramGraph.close')}
-              title={ts('chat.diagramGraph.close')}
-              onClick={() => setDiagramGraphOpen(false)}
-            >
-              <X size={16} aria-hidden />
-            </button>
-          </div>
         </div>
 
         <div className={styles.body}>
@@ -429,6 +395,5 @@ export default function DiagramGraphOverlay() {
           </div>
         ) : null}
       </div>
-    </GraphOverlayFrame>
   )
 }

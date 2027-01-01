@@ -32,18 +32,17 @@ export type CanvasOverlayKind =
   | 'settings'
 
 /**
- * Organization and Sessions render in the center only when that tab is current
- * and no floating overlay is covering it. `session` / `loop` remain in the
- * overlay union so older callers can be redirected; they are not open surfaces.
+ * Organization and Sessions render when that center tab is current.
+ * Floating overlays no longer cover these tabs (unified CenterTab system);
+ * `overlay` is retained for call-site compatibility.
  */
 export function graphTabVisibility(
   centerTab: CenterTab,
-  overlay: CanvasOverlayKind,
+  _overlay: CanvasOverlayKind,
 ): { sessionGraphOpen: boolean; loopGraphOpen: boolean } {
-  const covered = overlay !== 'none'
   return {
-    sessionGraphOpen: centerTab === 'sessions' && !covered,
-    loopGraphOpen: centerTab === 'organization' && !covered,
+    sessionGraphOpen: centerTab === 'sessions',
+    loopGraphOpen: centerTab === 'organization',
   }
 }
 

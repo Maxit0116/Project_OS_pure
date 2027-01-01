@@ -1,0 +1,225 @@
+.bar {
+  --center-tab-height: 32px;
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  height: var(--center-tab-height);
+  min-height: var(--center-tab-height);
+  max-height: var(--center-tab-height);
+  padding: 0 var(--space-xs);
+  gap: 0;
+  border-bottom: 1px solid var(--border-subtle, var(--tech-border-subtle));
+  background: var(--surface-chrome, var(--tech-bg-chrome));
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  pointer-events: auto;
+  z-index: 3;
+}
+
+.bar::-webkit-scrollbar {
+  height: 4px;
+}
+
+.bar::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 2px;
+}
+
+.tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  height: 100%;
+  padding: 0 10px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+.tab:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-muted);
+}
+
+.tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--glass-focus-ring);
+}
+
+.tabActive {
+  color: var(--color-text-primary);
+  /* Active tab blends into the L2 panel body beneath the strip. */
+  background: var(--surface-panel, var(--color-bg-base));
+}
+
+.tabActive::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px 1px 0 0;
+  background: var(--color-accent, var(--tech-accent));
+}
+
+.tabDragging {
+  opacity: 0.55;
+}
+
+.tabDropTarget::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 0;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-accent, var(--tech-accent));
+}
+
+.icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  opacity: 0.85;
+}
+
+.tabActive .icon {
+  opacity: 1;
+}
+
+.label {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 8px;
+  height: 8px;
+  margin-left: 2px;
+}
+
+.badge {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  border-radius: 7px;
+  background: var(--color-danger, #e5484d);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+
+.pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent, var(--tech-accent));
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent, var(--tech-accent)) 55%, transparent);
+  animation: centerTabPulse 1.6s ease-out infinite;
+}
+
+.diffDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-warning, #f5a524);
+}
+
+.close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out);
+}
+
+.tab:hover .close,
+.tab:focus-within .close,
+.tabActive .close {
+  opacity: 0.85;
+  pointer-events: auto;
+}
+
+.close:hover {
+  opacity: 1;
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+}
+
+.close:focus-visible {
+  outline: none;
+  opacity: 1;
+  pointer-events: auto;
+  box-shadow: var(--glass-focus-ring);
+}
+
+.mapBleed.bar {
+  background: var(--glass-bg-bleed);
+  backdrop-filter: blur(var(--glass-blur-bleed)) saturate(var(--glass-saturate-bleed));
+  -webkit-backdrop-filter: blur(var(--glass-blur-bleed)) saturate(var(--glass-saturate-bleed));
+  border-bottom-color: color-mix(in srgb, var(--glass-border-subtle) 55%, transparent);
+}
+
+@keyframes centerTabPulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-accent, var(--tech-accent)) 50%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab {
+    transition: none;
+  }
+
+  .pulse {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .bar,
+  .mapBleed.bar {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--color-bg-elevated);
+  }
+}

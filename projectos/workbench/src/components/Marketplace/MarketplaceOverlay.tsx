@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ClipboardPaste, Loader2, Package, RefreshCw, X } from 'lucide-react'
-import { sessionGraphShieldCssInsets } from '@contracts/index'
+import { ClipboardPaste, Loader2, Package, RefreshCw } from 'lucide-react'
 import type {
   AgentCatalogListing,
   AssembleWorkforceAgentResult,
@@ -15,11 +14,9 @@ import type {
 } from '@contracts/index'
 import AgentAssemblyCard from '../AgentWorkforce/AgentAssemblyCard'
 import { useI18n } from '../../i18n'
-import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { useMarketplaceComposeStore } from '../../state/marketplaceComposeStore'
-import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
 import Button from '../ui/Button'
 import TextInput from '../ui/TextInput'
 import MarketplaceCard, { type MarketplaceCardAction } from './MarketplaceCard'
@@ -133,10 +130,6 @@ export default function MarketplaceOverlay() {
   const open = useChatSessionStore((s) => s.marketplaceOpen)
   const setMarketplaceOpen = useChatSessionStore((s) => s.setMarketplaceOpen)
   const labPrepOpen = useProductLabStore((s) => s.labMarketplacePrepOpen)
-  const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
-  const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
-  const panelResizing = useWorkbenchStore((s) => s.panelResizing)
-  const terminalOpen = useBottomDockStore((s) => s.open)
   const settings = useWorkbenchStore((s) => s.settings)
   const mcpView = useWorkbenchStore((s) => s.mcpCatalogView)
   const skillView = useWorkbenchStore((s) => s.skillCatalogView)
@@ -300,11 +293,6 @@ export default function MarketplaceOverlay() {
     }
   }, [highlightListingId, tab, viewMode])
 
-  const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
-    rightOpen: rightPanelOpen,
-    terminalOpen,
-  })
 
   const installedMcpListingIds = useMemo(() => {
     const ids = new Set<string>()
@@ -1689,12 +1677,13 @@ export default function MarketplaceOverlay() {
   const intro = ts(`chat.marketplace.${activeTabMeta.introKey}`)
 
   return (
-    <GraphOverlayFrame
-      shield={shield}
-      resizing={panelResizing}
-      label={ts('chat.marketplace.title')}
-    >
-      <div className={styles.main} data-marketplace-overlay="" data-prompt-surface="marketplace">
+      <div
+        className={`${styles.main} ${styles.embeddedSurface}`}
+        role="region"
+        aria-label={ts('chat.marketplace.title')}
+        data-marketplace-overlay=""
+        data-prompt-surface="marketplace"
+      >
         <header
           className={headerStyles.chrome}
           data-graph-overlay-chrome=""
@@ -1734,18 +1723,6 @@ export default function MarketplaceOverlay() {
                 />
               </Button>
             ) : null}
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={ts('chat.marketplace.close')}
-              title={ts('chat.marketplace.close')}
-              onClick={() => {
-                // Keep prep flag so Lab Card can reopen the temp page.
-                setMarketplaceOpen(false)
-              }}
-            >
-              <X size={16} aria-hidden />
-            </Button>
           </div>
         </header>
         {labPrepOpen ? (
@@ -2172,7 +2149,6 @@ export default function MarketplaceOverlay() {
           }}
         />
       </div>
-    </GraphOverlayFrame>
   )
 }
 

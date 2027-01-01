@@ -1,20 +1,32 @@
 :root,
 [data-theme='dark'] {
-  /* Cursor Dark Anysphere neutrals: chrome darker than content; accent is selection.
-   * Chrome maps to sideBar/panel/titleBar/terminal.background (#141414).
-   * Content maps to editor.background (#181818). Official docs name themes only. */
-  --color-bg-base: #181818;
-  --color-bg-canvas: #181818;
-  /* Function map canvas — same as editor/content; side panels are the recessed chrome. */
-  --color-bg-map: #181818;
-  --color-bg-chrome: #141414;
-  --color-bg-side-panel: var(--color-bg-chrome);
-  --glass-panel-surface: var(--color-bg-chrome);
-  --color-bg-elevated: #1c1c1c;
-  --color-bg-muted: #222222;
+  /*
+   * 4-level surface luminance hierarchy (dark):
+   *   L0 --surface-canvas   recessed well (map / code viewport) — deepest
+   *   L1 --surface-chrome   shell frame (sidebar, top bar, CenterTabBar, right rail)
+   *   L2 --surface-panel    active tab body, inspector/chat cards, input wells
+   *   L3 --surface-elevated transient popovers, dialogs, command palette, radial
+   * Accent remains selection-only; regions separate by tone + hairline borders.
+   */
+  --surface-canvas: #101010;
+  --surface-chrome: #141414;
+  --surface-panel: #1a1a1a;
+  --surface-elevated: #222222;
+  --border-subtle: rgba(255, 255, 255, 0.05);
+  --border-default: rgba(255, 255, 255, 0.1);
+
+  --color-bg-base: var(--surface-panel);
+  --color-bg-canvas: var(--surface-canvas);
+  /* Function map / code editor viewport — recessed L0 well. */
+  --color-bg-map: var(--surface-canvas);
+  --color-bg-chrome: var(--surface-chrome);
+  --color-bg-side-panel: var(--surface-chrome);
+  --glass-panel-surface: var(--surface-chrome);
+  --color-bg-elevated: var(--surface-elevated);
+  --color-bg-muted: #262626;
   --color-map-artifact-chrome: var(--color-bg-muted);
-  --color-border: rgba(255, 255, 255, 0.08);
-  --color-border-subtle: rgba(255, 255, 255, 0.05);
+  --color-border: var(--border-default);
+  --color-border-subtle: var(--border-subtle);
 
   /* Soft grey text — avoid pure white glare on dark chrome. */
   --color-text-primary: rgba(220, 220, 222, 0.92);
@@ -72,7 +84,7 @@
   --color-diff-char-added: var(--color-success);
   --color-diff-char-removed: var(--color-error);
   --color-code-bg: #0d0d14;
-  --color-bg-editor: #181818;
+  --color-bg-editor: var(--surface-canvas);
   --color-hover-overlay: rgba(255, 255, 255, 0.06);
   --color-shimmer-mid: rgba(255, 255, 255, 0.06);
 
@@ -115,22 +127,22 @@
 
   --shadow-panel: none;
 
-  /* Tech surfaces alias the workspace neutrals so chrome and content stay one system. */
-  --tech-bg-base: var(--color-bg-base);
-  --tech-bg-canvas: var(--color-bg-canvas);
-  --tech-bg-map: var(--color-bg-map);
-  --tech-bg-chrome: var(--color-bg-chrome);
-  --tech-bg-side-panel: var(--color-bg-side-panel);
-  --tech-bg-elevated: #1c1c1c;
-  --tech-bg-muted: #222222;
+  /* Tech surfaces alias the 4-level luminance scale. */
+  --tech-bg-base: var(--surface-panel);
+  --tech-bg-canvas: var(--surface-canvas);
+  --tech-bg-map: var(--surface-canvas);
+  --tech-bg-chrome: var(--surface-chrome);
+  --tech-bg-side-panel: var(--surface-chrome);
+  --tech-bg-elevated: var(--surface-elevated);
+  --tech-bg-muted: var(--color-bg-muted);
 
   /* Legacy glass-surface aliases — bottom dock / older views. */
-  --glass-surface: var(--color-bg-chrome);
+  --glass-surface: var(--surface-chrome);
   --glass-surface-hover: var(--color-bg-muted);
-  --glass-surface-active: var(--color-bg-elevated);
+  --glass-surface-active: var(--surface-panel);
 
-  --tech-border: rgba(255, 255, 255, 0.08);
-  --tech-border-subtle: rgba(255, 255, 255, 0.05);
+  --tech-border: var(--border-default);
+  --tech-border-subtle: var(--border-subtle);
   --tech-border-strong: rgba(255, 255, 255, 0.16);
 
   --tech-text-primary: var(--color-text-primary);
@@ -181,7 +193,7 @@
    * edge because the neutrals are too close. Use instead of --tech-border for panel/section seams. */
   --tech-edge: transparent;
 
-  --tech-float-surface: #232323;
+  --tech-float-surface: var(--surface-elevated);
   --tech-drop-scrim: rgba(0, 0, 0, 0.42);
   --tech-drop-scrim-armed: rgba(0, 0, 0, 0.58);
   --tech-drop-ring: rgba(255, 255, 255, 0.38);
@@ -197,18 +209,32 @@
 }
 
 [data-theme='light'] {
-  --color-bg-base: #f4f4f5;
-  --color-bg-canvas: #f7f7f8;
+  /*
+   * 4-level surface luminance hierarchy (light):
+   *   L0 --surface-canvas   soft cool recessed well
+   *   L1 --surface-chrome   shell frame
+   *   L2 --surface-panel    active surfaces / cards
+   *   L3 --surface-elevated popovers / dialogs
+   */
+  --surface-canvas: #eceef2;
+  --surface-chrome: #f7f8fa;
+  --surface-panel: #ffffff;
+  --surface-elevated: #ffffff;
+  --border-subtle: rgba(15, 23, 42, 0.06);
+  --border-default: rgba(15, 23, 42, 0.1);
+
+  --color-bg-base: var(--surface-panel);
+  --color-bg-canvas: var(--surface-canvas);
   /* Function map canvas — slightly recessed vs side panels and chrome. */
-  --color-bg-map: #efeff1;
-  --color-bg-chrome: #fbfbfc;
-  --color-bg-side-panel: var(--color-bg-chrome);
+  --color-bg-map: var(--surface-canvas);
+  --color-bg-chrome: var(--surface-chrome);
+  --color-bg-side-panel: var(--surface-chrome);
   --glass-panel-surface: rgba(255, 255, 255, 0.36);
-  --color-bg-elevated: rgba(255, 255, 255, 0.95);
-  --color-bg-muted: rgba(242, 242, 247, 0.95);
+  --color-bg-elevated: var(--surface-elevated);
+  --color-bg-muted: #eef0f4;
   --color-map-artifact-chrome: var(--color-bg-muted);
-  --color-border: rgba(0, 0, 0, 0.08);
-  --color-border-subtle: rgba(0, 0, 0, 0.04);
+  --color-border: var(--border-default);
+  --color-border-subtle: var(--border-subtle);
 
   --color-text-primary: #111113;
   --color-text-secondary: rgba(17, 17, 19, 0.62);
@@ -259,7 +285,7 @@
   --color-diff-char-added: var(--color-success);
   --color-diff-char-removed: var(--color-error);
   --color-code-bg: #f6f8fa;
-  --color-bg-editor: #ffffff;
+  --color-bg-editor: var(--surface-canvas);
   --color-hover-overlay: rgba(0, 0, 0, 0.04);
   --color-shimmer-mid: rgba(0, 0, 0, 0.04);
 
@@ -290,22 +316,22 @@
 
   --shadow-panel: none;
 
-  /* Tech surfaces alias the workspace neutrals. Accent is selection; green stays success-only. */
-  --tech-bg-base: var(--color-bg-base);
-  --tech-bg-canvas: var(--color-bg-canvas);
-  --tech-bg-map: var(--color-bg-map);
-  --tech-bg-chrome: var(--color-bg-chrome);
-  --tech-bg-side-panel: var(--color-bg-side-panel);
-  --tech-bg-elevated: #ffffff;
-  --tech-bg-muted: #ececee;
+  /* Tech surfaces alias the 4-level luminance scale. */
+  --tech-bg-base: var(--surface-panel);
+  --tech-bg-canvas: var(--surface-canvas);
+  --tech-bg-map: var(--surface-canvas);
+  --tech-bg-chrome: var(--surface-chrome);
+  --tech-bg-side-panel: var(--surface-chrome);
+  --tech-bg-elevated: var(--surface-elevated);
+  --tech-bg-muted: var(--color-bg-muted);
 
-  --glass-surface: var(--color-bg-chrome);
+  --glass-surface: var(--surface-chrome);
   --glass-surface-hover: var(--color-bg-muted);
-  --glass-surface-active: var(--color-bg-elevated);
+  --glass-surface-active: var(--surface-panel);
 
-  --tech-border: rgba(0, 0, 0, 0.08);
-  --tech-border-subtle: rgba(0, 0, 0, 0.05);
-  --tech-border-strong: rgba(0, 0, 0, 0.16);
+  --tech-border: var(--border-default);
+  --tech-border-subtle: var(--border-subtle);
+  --tech-border-strong: rgba(15, 23, 42, 0.16);
 
   --tech-text-primary: var(--color-text-primary);
   --tech-text-secondary: var(--color-text-secondary);
@@ -349,7 +375,7 @@
 
   --tech-edge: rgba(0, 0, 0, 0.06);
 
-  --tech-float-surface: #ffffff;
+  --tech-float-surface: var(--surface-elevated);
   --tech-drop-scrim: rgba(17, 17, 19, 0.24);
   --tech-drop-scrim-armed: rgba(17, 17, 19, 0.38);
   --tech-drop-ring: rgba(17, 17, 19, 0.45);

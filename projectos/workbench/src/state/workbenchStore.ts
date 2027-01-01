@@ -186,7 +186,6 @@ import {
 } from './chatSessionStore'
 import {
   chromePatchForCenterTab,
-  graphTabVisibility,
   noteLeftPanelChangeDuringOverlay,
 } from './overlaySidebarFocus'
 import {
@@ -295,14 +294,43 @@ import type {
   EditorPane,
   EditorSplitDirection,
 } from '../components/CodeEditor/editorTypes'
+import type { CenterTab } from './centerTabs'
+import {
+  cycleOpenTab,
+  ensureTabOpen,
+  initialOpenCenterTabs,
+  isPinnedCenterTab,
+  pushTabHistory,
+  removeOpenTab,
+  reorderTabs,
+  resolveFallbackTab,
+} from './centerTabs'
+import {
+  beginOpenLatencySession,
+  emptyOpenLatencyTelemetry,
+  isCurrentOpenLatencyGeneration,
+  markOpenLatency,
+  noteOpenLatencyFirstPaint,
+  noteOpenLatencyInteractive,
+  noteOpenLatencySnapshot,
+  noteOpenLatencyWorkspaceReady,
+  OPEN_LATENCY_MARK_SNAPSHOT_START,
+  registerOpenLatencyTelemetryWriter,
+  safePerformanceNow,
+  type OpenLatencyTelemetry,
+} from './openLatencyTelemetry'
+import {
+  normalizeWorkspaceCachePath,
+  readWorkspaceSnapshotCache,
+  writeWorkspaceSnapshotCache,
+} from './workspaceSnapshotCache'
 
 export type AppPhase = 'idle' | 'loading' | 'ready' | 'error'
-export type CenterTab =
-  | 'function-map'
-  | 'spatial-captures'
-  | 'code'
-  | 'organization'
-  | 'sessions'
+export type { CenterTab } from './centerTabs'
+export type { OpenLatencyTelemetry } from './openLatencyTelemetry'
+
+/** Bumps on every open so stale cache/revalidate work cannot clobber a newer workspace. */
+let workspaceOpenSeq = 0
 
 export type DesignSurfaceFocus =
   | { kind: 'epic'; epicId: string }
@@ -612,6 +640,13 @@ export interface WorkbenchState {
   phase: AppPhase
   error: string | null
   loadingMessage: string | null
+  /**
+   * True while a cached first-paint snapshot is on screen and the live
+   * getWorkspaceSnapshot revalidation has not settled yet.
+   */
+  isRevalidating: boolean
+  /** Latest structured open-latency timings (diagnostics / tests). */
+  openLatencyTelemetry: OpenLatencyTelemetry | null
   structureRescanLoading: boolean
   structureScanProgress: StructureScanProgress | null
   structureScanDisposable: Disposable | null
@@ -629,6 +664,10 @@ export interface WorkbenchState {
   fileScopeError: 'not_mapped' | null
   highlightedFilePaths: string[]
   centerTab: CenterTab
+  /** Currently open workspace tabs (pinned + dynamic). */
+  openCenterTabs: CenterTab[]
+  /** Most-recent-first activation history for close fallback. */
+  centerTabHistory: CenterTab[]
   codeSubTab: CodeSubTab
   rightPanelTab: RightPanelTab
   editorBuffers: Record<string, string>
@@ -979,6 +1018,14 @@ export interface WorkbenchState {
   /** Debounced refine when workspace files change (C4 Pulse incremental). */
   queueStructureRefineForChangedFiles: (changedFiles: string[]) => void
   setCenterTab: (tab: CenterTab) => void
+  /** Open (or focus) a center tab — adds dynamic tabs to the open set. */
+  openCenterTab: (tab: CenterTab) => void
+  /** Close a dynamic tab; no-op for pinned tabs. */
+  closeCenterTab: (tab: CenterTab) => void
+  /** Reorder open tabs by index (drag-and-drop). */
+  reorderCenterTabs: (fromIndex: number, toIndex: number) => void
+  /** Cycle among open tabs. */
+  cycleCenterTab: (direction: 1 | -1) => void
   setMapLayer: (layer: MapLayerMode) => void
   setStoryView: (next: {
     level: StoryViewLevel
@@ -1822,47 +1869,39 @@ async function fetchWorkspaceOpenSnapshot(
   }
 }
 
-async function loadWorkspaceIntoStore(
-  project: ProjectOSProject,
-  client: ProjectOSApi,
-  locale: Locale,
-  set: (partial: Partial<WorkbenchState> | ((s: WorkbenchState) => Partial<WorkbenchState>)) => void,
-  get: () => WorkbenchState,
-  options: { shouldStartOnboarding?: boolean } = {},
-) {
-  disposeActiveRunSubscriptions(get, set)
-  disposeStructureScanSubscription(get, set)
-  set({ structureScanProgress: null, structureRescanLoading: false })
-  await useTerminalStore.getState().disposeAllSessions()
-  await useDiagnosticsStore.getState().dispose()
-  useOutlineStore.getState().clear()
-  useFileTimelineStore.getState().clear()
-  useChatSessionStore.getState().clear()
-  const { useLoopGraphStore } = await import('./loopGraphStore')
-  useLoopGraphStore.getState().clear()
-  const { graph, tree, mapContent, currentWork, projectDescription, directoryEntries } =
-    await fetchWorkspaceOpenSnapshot(client, project.projectId)
-  const features = null
-  const featuresLayout = null
-  let shouldStartOnboarding = options.shouldStartOnboarding ?? false
-  if (options.shouldStartOnboarding === undefined) {
-    try {
-      shouldStartOnboarding = !localStorage.getItem('projectos_onboarding_done')
-    } catch {
-      /* ignore */
-    }
-  }
-  // First paint: mount Workbench before team/chat/settings hydrate.
-  set({
-    phase: 'ready',
-    loadingMessage: null,
+function paintWorkspaceReadyState(args: {
+  project: ProjectOSProject
+  graph: ProjectGraph
+  tree: SemanticTree
+  mapContent: MapContentDocument
+  currentWork: CurrentWorkState
+  projectDescription: ProjectDescription
+  directoryEntries: WorkspaceDirectoryEntry[] | null
+  shouldStartOnboarding: boolean
+  isRevalidating: boolean
+}): Partial<WorkbenchState> {
+  const {
     project,
     graph,
     tree,
     mapContent,
-    features,
-    featuresBaseline: features ? structuredClone(features) : null,
-    featuresLayout,
+    currentWork,
+    projectDescription,
+    directoryEntries,
+    shouldStartOnboarding,
+    isRevalidating,
+  } = args
+  return {
+    phase: 'ready',
+    loadingMessage: null,
+    isRevalidating,
+    project,
+    graph,
+    tree,
+    mapContent,
+    features: null,
+    featuresBaseline: null,
+    featuresLayout: null,
     featuresStaleness: null,
     selectedStoryFeatureId: null,
     designSurfaceFocus: null,
@@ -1892,17 +1931,23 @@ async function loadWorkspaceIntoStore(
     projectDescriptionSaving: false,
     shouldStartOnboarding,
     terminalLines: [],
-  })
-  rememberRecentWorkspace(project)
-  const openGeneration = project.projectId
-  const workspaceRoot = project.workspaceRoot
-  const mapArtifacts = mapContent.artifacts
+  }
+}
 
-  const stillCurrentWorkspace = () => get().project?.projectId === openGeneration
+function startSecondaryWorkspaceHydrate(args: {
+  project: ProjectOSProject
+  client: ProjectOSApi
+  locale: Locale
+  mapArtifacts: MapContentDocument['artifacts']
+  workspaceRoot: string
+  openSeq: number
+  set: (partial: Partial<WorkbenchState> | ((s: WorkbenchState) => Partial<WorkbenchState>)) => void
+  get: () => WorkbenchState
+}): void {
+  const { project, client, locale, mapArtifacts, workspaceRoot, openSeq, set, get } = args
+  const stillCurrentWorkspace = () =>
+    openSeq === workspaceOpenSeq && get().project?.projectId === project.projectId
 
-  // Secondary hydrate after ready — parallel, with stale-workspace guard.
-  // Apply each result as it settles so a hung collab/directory call cannot
-  // block settings/team from landing.
   void client
     .getTeamSnapshot(project.projectId)
     .then((teamSnapshot) => {
@@ -1962,36 +2007,185 @@ async function loadWorkspaceIntoStore(
     }
   })()
 
-  // Marketplace + chat/terminal/diagnostics: idle-staggered so they never contend
-  // with first user interaction on the map.
-  const { scheduleStaggeredIdleTasks } = await import('../utils/idleSchedule')
-  scheduleStaggeredIdleTasks(
-    [
-      () => {
-        if (!stillCurrentWorkspace()) return
-        void get().prefetchMarketplaceCatalogs()
-      },
-      () => {
-        if (!stillCurrentWorkspace()) return
-        void (async () => {
-          try {
-            await useChatSessionStore.getState().loadForWorkspace()
-            if (!stillCurrentWorkspace()) return
-            await useTerminalStore.getState().syncMapSessions(mapArtifacts)
-            if (!stillCurrentWorkspace()) return
-            await useDiagnosticsStore.getState().init(workspaceRoot)
-            if (!stillCurrentWorkspace()) return
-            const { useProductLabStore } = await import('./productLabStore')
-            void useProductLabStore.getState().loadForWorkspace()
-            void useLoopGraphStore.getState().hydrateOfflineAutoSettleSummary()
-          } catch (err) {
-            console.error('[workbench] post-ready workspace hydrate failed', err)
-          }
-        })()
-      },
-    ],
-    { gapMs: 160, timeoutMs: 2_500 },
+  void import('../utils/idleSchedule').then(({ scheduleStaggeredIdleTasks }) => {
+    scheduleStaggeredIdleTasks(
+      [
+        () => {
+          if (!stillCurrentWorkspace()) return
+          void get().prefetchMarketplaceCatalogs()
+        },
+        () => {
+          if (!stillCurrentWorkspace()) return
+          void (async () => {
+            try {
+              await useChatSessionStore.getState().loadForWorkspace()
+              if (!stillCurrentWorkspace()) return
+              await useTerminalStore.getState().syncMapSessions(mapArtifacts)
+              if (!stillCurrentWorkspace()) return
+              await useDiagnosticsStore.getState().init(workspaceRoot)
+              if (!stillCurrentWorkspace()) return
+              const { useProductLabStore } = await import('./productLabStore')
+              const { useLoopGraphStore } = await import('./loopGraphStore')
+              void useProductLabStore.getState().loadForWorkspace()
+              void useLoopGraphStore.getState().hydrateOfflineAutoSettleSummary()
+            } catch (err) {
+              console.error('[workbench] post-ready workspace hydrate failed', err)
+            }
+          })()
+        },
+      ],
+      { gapMs: 160, timeoutMs: 2_500 },
+    )
+  })
+
+  try {
+    attachStructureScanSubscription(project.projectId, client, locale, get, set)
+  } catch (err) {
+    console.error('[workbench] structure scan subscription failed', err)
+  }
+}
+
+async function loadWorkspaceIntoStore(
+  project: ProjectOSProject,
+  client: ProjectOSApi,
+  locale: Locale,
+  set: (partial: Partial<WorkbenchState> | ((s: WorkbenchState) => Partial<WorkbenchState>)) => void,
+  get: () => WorkbenchState,
+  options: {
+    shouldStartOnboarding?: boolean
+    openSeq?: number
+    telemetryGeneration?: number
+    cacheHitHint?: boolean
+    alreadyPaintedFromCache?: boolean
+  } = {},
+) {
+  const openSeq = options.openSeq ?? ++workspaceOpenSeq
+  const telemetryGeneration = options.telemetryGeneration ?? openSeq
+  disposeActiveRunSubscriptions(get, set)
+  disposeStructureScanSubscription(get, set)
+  set({ structureScanProgress: null, structureRescanLoading: false })
+  await useTerminalStore.getState().disposeAllSessions()
+  await useDiagnosticsStore.getState().dispose()
+  useOutlineStore.getState().clear()
+  useFileTimelineStore.getState().clear()
+  useChatSessionStore.getState().clear()
+  const { useLoopGraphStore } = await import('./loopGraphStore')
+  useLoopGraphStore.getState().clear()
+
+  if (openSeq !== workspaceOpenSeq) return
+
+  const pathKey = normalizeWorkspaceCachePath(project.workspaceRoot)
+  const cached = readWorkspaceSnapshotCache(pathKey)
+  const cacheHit = Boolean(cached) || Boolean(options.cacheHitHint)
+  let shouldStartOnboarding = options.shouldStartOnboarding ?? false
+  if (options.shouldStartOnboarding === undefined) {
+    try {
+      shouldStartOnboarding = !localStorage.getItem('projectos_onboarding_done')
+    } catch {
+      /* ignore */
+    }
+  }
+
+  let paintedFromCache = Boolean(options.alreadyPaintedFromCache)
+  let secondaryHydrateStarted = false
+  if (cached && !paintedFromCache) {
+    set(
+      paintWorkspaceReadyState({
+        project,
+        graph: cached.snapshot.graph,
+        tree: cached.snapshot.tree,
+        mapContent: cached.snapshot.mapContent,
+        currentWork: cached.snapshot.currentWork,
+        projectDescription: cached.snapshot.projectDescription,
+        directoryEntries: cached.snapshot.directoryEntries,
+        shouldStartOnboarding,
+        isRevalidating: true,
+      }),
+    )
+    rememberRecentWorkspace(project)
+    noteOpenLatencyFirstPaint(telemetryGeneration, true)
+    startSecondaryWorkspaceHydrate({
+      project,
+      client,
+      locale,
+      mapArtifacts: cached.snapshot.mapContent.artifacts,
+      workspaceRoot: project.workspaceRoot,
+      openSeq,
+      set,
+      get,
+    })
+    secondaryHydrateStarted = true
+    paintedFromCache = true
+  } else if (paintedFromCache) {
+    // Early cache paint used a possibly-stale project id — promote to the live project
+    // while revalidation continues.
+    set({ project, isRevalidating: true })
+    rememberRecentWorkspace(project)
+    const mapArtifacts =
+      cached?.snapshot.mapContent.artifacts ?? get().mapContent?.artifacts ?? []
+    startSecondaryWorkspaceHydrate({
+      project,
+      client,
+      locale,
+      mapArtifacts,
+      workspaceRoot: project.workspaceRoot,
+      openSeq,
+      set,
+      get,
+    })
+    secondaryHydrateStarted = true
+  }
+
+  markOpenLatency(OPEN_LATENCY_MARK_SNAPSHOT_START)
+  const snapshotStartedAt = safePerformanceNow()
+  const { graph, tree, mapContent, currentWork, projectDescription, directoryEntries } =
+    await fetchWorkspaceOpenSnapshot(client, project.projectId)
+  const snapshotMs = Math.round((safePerformanceNow() - snapshotStartedAt) * 100) / 100
+  noteOpenLatencySnapshot(telemetryGeneration, snapshotMs)
+
+  // Stale-workspace race guard: a newer open superseded this one.
+  if (openSeq !== workspaceOpenSeq) return
+
+  set(
+    paintWorkspaceReadyState({
+      project,
+      graph,
+      tree,
+      mapContent,
+      currentWork,
+      projectDescription,
+      directoryEntries,
+      shouldStartOnboarding,
+      isRevalidating: false,
+    }),
   )
+  rememberRecentWorkspace(project)
+  writeWorkspaceSnapshotCache(project, {
+    graph,
+    tree,
+    mapContent,
+    currentWork,
+    projectDescription,
+    directoryEntries,
+  })
+
+  if (!paintedFromCache) {
+    noteOpenLatencyFirstPaint(telemetryGeneration, cacheHit)
+  }
+  if (!secondaryHydrateStarted) {
+    startSecondaryWorkspaceHydrate({
+      project,
+      client,
+      locale,
+      mapArtifacts: mapContent.artifacts,
+      workspaceRoot: project.workspaceRoot,
+      openSeq,
+      set,
+      get,
+    })
+  }
+
+  noteOpenLatencyInteractive(telemetryGeneration)
 
   if (graph.analysisStatus === 'partial') {
     const message = getStoreMessage(locale, 'map.heuristicHint')
@@ -2009,11 +2203,6 @@ async function loadWorkspaceIntoStore(
       })
     }
   }
-  try {
-    attachStructureScanSubscription(project.projectId, client, locale, get, set)
-  } catch (err) {
-    console.error('[workbench] structure scan subscription failed', err)
-  }
 }
 
 const initialTransientState = {
@@ -2024,6 +2213,8 @@ const initialTransientState = {
   fileScopeError: null as 'not_mapped' | null,
   highlightedFilePaths: [] as string[],
   centerTab: 'function-map' as CenterTab,
+  openCenterTabs: initialOpenCenterTabs(),
+  centerTabHistory: ['function-map'] as CenterTab[],
   codeSubTab: 'editor' as CodeSubTab,
   rightPanelTab: 'chat' as RightPanelTab,
   editorBuffers: clearEditorBuffers(),
@@ -2398,6 +2589,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   phase: 'idle',
   error: null,
   loadingMessage: null,
+  isRevalidating: false,
+  openLatencyTelemetry: null,
   structureRescanLoading: false,
   structureScanProgress: null,
   structureScanDisposable: null,
@@ -3292,12 +3485,17 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 
   openSampleWorkspace: async () => {
     const { client, locale } = get()
+    const openSeq = ++workspaceOpenSeq
+    const openStartedAt = safePerformanceNow()
+    const telemetryGeneration = beginOpenLatencySession('sample', false)
     disposeActiveRunSubscriptions(get, set)
     // Cancel restores from the previous project's session before the new one hydrates.
     invalidatePendingRunRestores()
     set({
       phase: 'loading',
       error: null,
+      isRevalidating: false,
+      openLatencyTelemetry: emptyOpenLatencyTelemetry('sample', false),
       liveOverlaysByRootRunId: {},
       liveGraphFocusRunId: null,
       liveGraphFocusTaskId: null,
@@ -3307,13 +3505,24 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     })
     try {
       const project = await client.openSampleWorkspace()
-      await loadWorkspaceIntoStore(project, client, locale, set, get)
+      if (openSeq !== workspaceOpenSeq) return
+      noteOpenLatencyWorkspaceReady(
+        telemetryGeneration,
+        Math.round((safePerformanceNow() - openStartedAt) * 100) / 100,
+      )
+      await loadWorkspaceIntoStore(project, client, locale, set, get, {
+        openSeq,
+        telemetryGeneration,
+      })
+      if (openSeq !== workspaceOpenSeq) return
       set({ loadingMessage: null })
     } catch (err) {
+      if (openSeq !== workspaceOpenSeq) return
       set({
         phase: 'error',
         error: errorMessage(err, 'Failed to open workspace'),
         loadingMessage: null,
+        isRevalidating: false,
       })
     }
   },
@@ -3322,28 +3531,75 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     const { client, locale } = get()
     const trimmed = path.trim()
     if (!trimmed) return
+    const openSeq = ++workspaceOpenSeq
+    const openStartedAt = safePerformanceNow()
+    const pathKey = normalizeWorkspaceCachePath(trimmed)
+    const cached = readWorkspaceSnapshotCache(pathKey)
+    const cacheHit = Boolean(cached)
+    const telemetryGeneration = beginOpenLatencySession(pathKey || trimmed, cacheHit)
     disposeActiveRunSubscriptions(get, set)
     // Cancel restores from the previous project's session before the new one hydrates.
     invalidatePendingRunRestores()
-    set({
-      phase: 'loading',
-      error: null,
-      liveOverlaysByRootRunId: {},
-      liveGraphFocusRunId: null,
-      liveGraphFocusTaskId: null,
-      liveGraphPausedRunId: null,
-      liveGraphPausedRunIds: {},
-      loadingMessage: getStoreMessage(locale, 'welcome.opening'),
-    })
+
+    if (cached) {
+      set({
+        ...paintWorkspaceReadyState({
+          project: cached.project,
+          graph: cached.snapshot.graph,
+          tree: cached.snapshot.tree,
+          mapContent: cached.snapshot.mapContent,
+          currentWork: cached.snapshot.currentWork,
+          projectDescription: cached.snapshot.projectDescription,
+          directoryEntries: cached.snapshot.directoryEntries,
+          shouldStartOnboarding: false,
+          isRevalidating: true,
+        }),
+        error: null,
+        openLatencyTelemetry: emptyOpenLatencyTelemetry(pathKey || trimmed, true),
+        liveOverlaysByRootRunId: {},
+        liveGraphFocusRunId: null,
+        liveGraphFocusTaskId: null,
+        liveGraphPausedRunId: null,
+        liveGraphPausedRunIds: {},
+      })
+      noteOpenLatencyFirstPaint(telemetryGeneration, true)
+    } else {
+      set({
+        phase: 'loading',
+        error: null,
+        isRevalidating: false,
+        openLatencyTelemetry: emptyOpenLatencyTelemetry(pathKey || trimmed, false),
+        liveOverlaysByRootRunId: {},
+        liveGraphFocusRunId: null,
+        liveGraphFocusTaskId: null,
+        liveGraphPausedRunId: null,
+        liveGraphPausedRunIds: {},
+        loadingMessage: getStoreMessage(locale, 'welcome.opening'),
+      })
+    }
+
     try {
       const project = await client.openWorkspace(trimmed)
-      await loadWorkspaceIntoStore(project, client, locale, set, get)
+      if (openSeq !== workspaceOpenSeq) return
+      noteOpenLatencyWorkspaceReady(
+        telemetryGeneration,
+        Math.round((safePerformanceNow() - openStartedAt) * 100) / 100,
+      )
+      await loadWorkspaceIntoStore(project, client, locale, set, get, {
+        openSeq,
+        telemetryGeneration,
+        cacheHitHint: cacheHit,
+        alreadyPaintedFromCache: cacheHit,
+      })
+      if (openSeq !== workspaceOpenSeq) return
       set({ loadingMessage: null })
     } catch (err) {
+      if (openSeq !== workspaceOpenSeq) return
       set({
         phase: 'error',
         error: errorMessage(err, 'Failed to open workspace'),
         loadingMessage: null,
+        isRevalidating: false,
       })
     }
   },
@@ -3482,6 +3738,10 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setCenterTab: (tab) => {
+    get().openCenterTab(tab)
+  },
+
+  openCenterTab: (tab) => {
     const state = get()
     const onDiffView = tab === 'code' && state.codeSubTab === 'diff'
     if (onDiffView) {
@@ -3493,17 +3753,79 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
       () => chat.setCanvasOverlay('none'),
       () => chat.canvasOverlay !== 'none',
     )
+    const openCenterTabs = ensureTabOpen(state.openCenterTabs, tab)
     set({
       centerTab: tab,
+      openCenterTabs,
+      centerTabHistory: pushTabHistory(state.centerTabHistory, tab),
       ...(onDiffView ? { diffReadyBanner: null } : {}),
       // Map / Code force-open the left rail. Other center tabs preserve it.
       ...chrome,
+      // Settings lives as a center tab; keep the legacy flag in sync.
+      settingsOpen: tab === 'settings',
     })
-    const overlay = useChatSessionStore.getState().canvasOverlay
-    useChatSessionStore.setState(graphTabVisibility(tab, overlay))
+    useChatSessionStore.getState().syncCenterTabBridges(tab)
     if (chrome.leftPanelOpen && typeof window !== 'undefined') {
       get().reclampPanelLayout()
     }
+  },
+
+  closeCenterTab: (tab) => {
+    if (isPinnedCenterTab(tab)) return
+    const state = get()
+    if (!state.openCenterTabs.includes(tab)) return
+    const openCenterTabs = removeOpenTab(state.openCenterTabs, tab)
+    const closingActive = state.centerTab === tab
+    const nextTab = closingActive
+      ? resolveFallbackTab(openCenterTabs, state.centerTabHistory, tab)
+      : state.centerTab
+    const chat = useChatSessionStore.getState()
+    if (tab === 'agent-flow') {
+      // Preserve dismiss-on-busy semantics (same as closeAgentFlow).
+      const busy = state.flowStatus === 'running' || state.refineLoading
+      const token = busy ? (state.activeRunId ?? '__agent_flow_idle__') : null
+      if (token) {
+        useChatSessionStore.setState({ agentFlowDismissedRunId: token })
+      }
+    }
+    if (closingActive) {
+      const chrome = chromePatchForCenterTab(
+        nextTab,
+        () => chat.setCanvasOverlay('none'),
+        () => chat.canvasOverlay !== 'none',
+      )
+      set({
+        centerTab: nextTab,
+        openCenterTabs,
+        centerTabHistory: pushTabHistory(state.centerTabHistory, nextTab),
+        settingsOpen: nextTab === 'settings',
+        ...(tab === 'settings' ? { settingsFocusView: null } : {}),
+        ...chrome,
+      })
+      useChatSessionStore.getState().syncCenterTabBridges(nextTab)
+      if (chrome.leftPanelOpen && typeof window !== 'undefined') {
+        get().reclampPanelLayout()
+      }
+      return
+    }
+    set({
+      openCenterTabs,
+      ...(tab === 'settings' ? { settingsOpen: false, settingsFocusView: null } : {}),
+    })
+    if (tab === 'settings' || tab === 'agent-flow' || tab === 'browser') {
+      useChatSessionStore.getState().syncCenterTabBridges(state.centerTab)
+    }
+  },
+
+  reorderCenterTabs: (fromIndex, toIndex) => {
+    const state = get()
+    set({ openCenterTabs: reorderTabs(state.openCenterTabs, fromIndex, toIndex) })
+  },
+
+  cycleCenterTab: (direction) => {
+    const state = get()
+    const next = cycleOpenTab(state.openCenterTabs, state.centerTab, direction)
+    if (next !== state.centerTab) get().openCenterTab(next)
   },
   setMapLayer: (layer) => {
     set({
@@ -9078,16 +9400,15 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   },
 
   setSettingsOpen: (open, focusView) => {
-    set({
-      settingsOpen: open,
-      ...(focusView !== undefined ? { settingsFocusView: focusView } : open ? {} : { settingsFocusView: null }),
-    })
-    const chat = useChatSessionStore.getState()
     if (open) {
-      chat.setCanvasOverlay('settings')
-    } else if (chat.canvasOverlay === 'settings') {
-      chat.setCanvasOverlay('none')
+      if (focusView !== undefined) {
+        set({ settingsFocusView: focusView })
+      }
+      get().openCenterTab('settings')
+      return
     }
+    set({ settingsFocusView: null })
+    get().closeCenterTab('settings')
   },
   clearSettingsFocusView: () => set({ settingsFocusView: null }),
   setSelectedModelProfileId: (profileId) => set({ selectedModelProfileId: profileId }),
@@ -10300,15 +10621,35 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
 })
 
 // Direct `set({ centerTab })` paths (file select, diff review, timeline) do not
-// go through setCenterTab. Keep the embedded graph flags aligned with the tab.
+// go through openCenterTab. Keep open-tab set + bridge flags aligned.
 useWorkbenchStore.subscribe((state, prev) => {
   if (state.centerTab === prev.centerTab) return
   const chat = useChatSessionStore as {
-    getState?: () => { canvasOverlay?: Parameters<typeof graphTabVisibility>[1] }
-    setState?: (partial: ReturnType<typeof graphTabVisibility>) => void
+    getState?: () => { syncCenterTabBridges?: (tab: CenterTab) => void }
   }
-  if (typeof chat.getState !== 'function' || typeof chat.setState !== 'function') return
-  const overlay = chat.getState()?.canvasOverlay
-  if (overlay === undefined) return
-  chat.setState(graphTabVisibility(state.centerTab, overlay))
+  const sync = chat.getState?.()?.syncCenterTabBridges
+  if (typeof sync !== 'function') return
+  // Ensure direct centerTab writes still appear in the open tab strip.
+  if (!state.openCenterTabs.includes(state.centerTab)) {
+    useWorkbenchStore.setState({
+      openCenterTabs: ensureTabOpen(state.openCenterTabs, state.centerTab),
+      centerTabHistory: pushTabHistory(state.centerTabHistory, state.centerTab),
+      settingsOpen: state.centerTab === 'settings',
+    })
+  } else if (state.settingsOpen !== (state.centerTab === 'settings')) {
+    useWorkbenchStore.setState({ settingsOpen: state.centerTab === 'settings' })
+  }
+  sync(useWorkbenchStore.getState().centerTab)
+})
+
+registerOpenLatencyTelemetryWriter((patch, generation) => {
+  if (!isCurrentOpenLatencyGeneration(generation)) return
+  const current = useWorkbenchStore.getState().openLatencyTelemetry
+  useWorkbenchStore.setState({
+    openLatencyTelemetry: {
+      ...(current ??
+        emptyOpenLatencyTelemetry(patch.workspacePath ?? '')),
+      ...patch,
+    },
+  })
 })

@@ -14,16 +14,11 @@ import {
   ShieldCheck,
   Waypoints,
   Wrench,
-  X,
   type LucideIcon,
 } from 'lucide-react'
 import GithubIcon from '../ui/GithubIcon'
-import { sessionGraphShieldCssInsets } from '@contracts/index'
 import { useI18n } from '../../i18n'
-import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
-import { GraphOverlayFrame } from '../GraphOverlay/GraphOverlayFrame'
-import { isMainPromptComposerOpen } from '../MainPrompt/mainPromptContext'
 import AgentProfilesSection from './AgentProfilesSection'
 import CodeGraphSettingsSection from './CodeGraphSettingsSection'
 import ConnectorCredentialsSection from './ConnectorCredentialsSection'
@@ -138,27 +133,20 @@ function resolveView(candidate: string | null | undefined): SettingsView {
   return DEFAULT_VIEW
 }
 
+/**
+ * Settings workspace — mounted as an ephemeral CenterPanel tab.
+ * Close lives on the tab strip; ESC must not dismiss this surface.
+ */
 export default function SettingsPanel() {
   const open = useWorkbenchStore((s) => s.settingsOpen)
-  const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
   const settings = useWorkbenchStore((s) => s.settings)
   const settingsFocusView = useWorkbenchStore((s) => s.settingsFocusView)
   const clearSettingsFocusView = useWorkbenchStore((s) => s.clearSettingsFocusView)
-  const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
-  const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
-  const panelResizing = useWorkbenchStore((s) => s.panelResizing)
-  const terminalOpen = useBottomDockStore((s) => s.open)
   const { ts } = useI18n()
 
   const [view, setView] = useState<SettingsView>(DEFAULT_VIEW)
   const [query, setQuery] = useState('')
   const searchRef = useRef<HTMLInputElement>(null)
-
-  const shield = sessionGraphShieldCssInsets({
-    leftOpen: leftPanelOpen,
-    rightOpen: rightPanelOpen,
-    terminalOpen,
-  })
 
   useEffect(() => {
     if (!open) {
@@ -174,12 +162,6 @@ export default function SettingsPanel() {
   useEffect(() => {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (isMainPromptComposerOpen()) return
-        event.preventDefault()
-        setSettingsOpen(false)
-        return
-      }
       const isFind =
         (event.key === 'f' || event.key === 'F') &&
         (event.metaKey || event.ctrlKey) &&
@@ -192,7 +174,7 @@ export default function SettingsPanel() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, setSettingsOpen])
+  }, [open])
 
   const normalizedQuery = query.trim().toLowerCase()
 
@@ -218,93 +200,83 @@ export default function SettingsPanel() {
   if (!open || !settings) return null
 
   return (
-    <GraphOverlayFrame
-      shield={shield}
-      resizing={panelResizing}
-      label={ts('settings.title')}
+    <div
+      className={`${styles.shell} ${styles.embeddedSurface}`}
+      role="region"
+      aria-label={ts('settings.title')}
+      data-settings-overlay=""
+      data-prompt-surface="settings"
     >
-      <div className={styles.shell} data-settings-overlay="" data-prompt-surface="settings">
-        <aside className={styles.sidebar}>
-          <div className={styles.sidebarHeader}>
-            <h2 className={styles.sidebarTitle}>{ts('settings.title')}</h2>
-          </div>
-          <label className={styles.searchField}>
-            <Search size={14} strokeWidth={1.75} className={styles.searchIcon} aria-hidden />
-            <input
-              ref={searchRef}
-              type="search"
-              className={styles.searchInput}
-              value={query}
-              placeholder={ts('settings.searchPlaceholder')}
-              aria-label={ts('settings.searchAria')}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <kbd className={styles.searchHint}>
-              {typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
-                ? ts('settings.searchShortcutMac')
-                : ts('settings.searchShortcutWin')}
-            </kbd>
-          </label>
-          <nav className={styles.nav} aria-label={ts('settings.title')}>
-            {filteredGroups.length === 0 ? (
-              <p className={styles.navEmpty}>{ts('settings.searchEmpty')}</p>
-            ) : (
-              filteredGroups.map((group) => (
-                <div key={group.id} className={styles.navGroup}>
-                  <div className={styles.navGroupLabel}>{ts(group.labelKey)}</div>
-                  {group.items.map((item) => (
-                    <SettingsNavRow
-                      key={item.id}
-                      label={ts(item.labelKey)}
-                      icon={item.icon}
-                      active={view === item.id}
-                      onClick={() => setView(item.id)}
-                    />
-                  ))}
-                </div>
-              ))
-            )}
-          </nav>
-        </aside>
+      <aside className={styles.sidebar}>
+        <div className={styles.sidebarHeader}>
+          <h2 className={styles.sidebarTitle}>{ts('settings.title')}</h2>
+        </div>
+        <label className={styles.searchField}>
+          <Search size={14} strokeWidth={1.75} className={styles.searchIcon} aria-hidden />
+          <input
+            ref={searchRef}
+            type="search"
+            className={styles.searchInput}
+            value={query}
+            placeholder={ts('settings.searchPlaceholder')}
+            aria-label={ts('settings.searchAria')}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <kbd className={styles.searchHint}>
+            {typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+              ? ts('settings.searchShortcutMac')
+              : ts('settings.searchShortcutWin')}
+          </kbd>
+        </label>
+        <nav className={styles.nav} aria-label={ts('settings.title')}>
+          {filteredGroups.length === 0 ? (
+            <p className={styles.navEmpty}>{ts('settings.searchEmpty')}</p>
+          ) : (
+            filteredGroups.map((group) => (
+              <div key={group.id} className={styles.navGroup}>
+                <div className={styles.navGroupLabel}>{ts(group.labelKey)}</div>
+                {group.items.map((item) => (
+                  <SettingsNavRow
+                    key={item.id}
+                    label={ts(item.labelKey)}
+                    icon={item.icon}
+                    active={view === item.id}
+                    onClick={() => setView(item.id)}
+                  />
+                ))}
+              </div>
+            ))
+          )}
+        </nav>
+      </aside>
 
-        <div className={styles.detail}>
-          <header
-            className={`${headerStyles.chrome} ${styles.detailHeader}`}
-            data-graph-overlay-chrome=""
-          >
-            <GraphOverlayHeaderTitle label={activeLabel}>
-              <h2 className={styles.detailTitle}>{activeLabel}</h2>
-            </GraphOverlayHeaderTitle>
-            <div className={headerStyles.trailing}>
-              <button
-                type="button"
-                className={styles.closeButton}
-                aria-label={ts('settings.close')}
-                onClick={() => setSettingsOpen(false)}
-              >
-                <X size={16} aria-hidden />
-              </button>
-            </div>
-          </header>
-          <div className={styles.detailBody}>
-            {view === 'project' && <ProjectDescriptionSection />}
-            {view === 'general' && <GeneralSettingsSection />}
-            {view === 'voice' && <VoiceSettingsSection />}
-            {view === 'language' && <LanguageSettingsSection />}
-            {view === 'theme' && <ThemeSettingsSection />}
-            {view === 'notifications' && <NotificationSettingsSection />}
-            {view === 'models' && <ModelProfilesSection />}
-            {view === 'agents' && <AgentProfilesSection />}
-            {view === 'mcp' && <McpServersSection />}
-            {view === 'teamGithub' && <TeamGithubSection />}
-            {view === 'connectorCredentials' && <ConnectorCredentialsSection />}
-            {view === 'spatialPin' && <SpatialPinSettingsSection />}
-            {view === 'harness' && <HarnessSettingsSection />}
-            {view === 'verification' && <VerificationSettingsSection />}
-            {view === 'codeGraph' && <CodeGraphSettingsSection />}
-          </div>
+      <div className={styles.detail}>
+        <header
+          className={`${headerStyles.chrome} ${styles.detailHeader}`}
+          data-graph-overlay-chrome=""
+        >
+          <GraphOverlayHeaderTitle label={activeLabel}>
+            <h2 className={styles.detailTitle}>{activeLabel}</h2>
+          </GraphOverlayHeaderTitle>
+        </header>
+        <div className={styles.detailBody}>
+          {view === 'project' && <ProjectDescriptionSection />}
+          {view === 'general' && <GeneralSettingsSection />}
+          {view === 'voice' && <VoiceSettingsSection />}
+          {view === 'language' && <LanguageSettingsSection />}
+          {view === 'theme' && <ThemeSettingsSection />}
+          {view === 'notifications' && <NotificationSettingsSection />}
+          {view === 'models' && <ModelProfilesSection />}
+          {view === 'agents' && <AgentProfilesSection />}
+          {view === 'mcp' && <McpServersSection />}
+          {view === 'teamGithub' && <TeamGithubSection />}
+          {view === 'connectorCredentials' && <ConnectorCredentialsSection />}
+          {view === 'spatialPin' && <SpatialPinSettingsSection />}
+          {view === 'harness' && <HarnessSettingsSection />}
+          {view === 'verification' && <VerificationSettingsSection />}
+          {view === 'codeGraph' && <CodeGraphSettingsSection />}
         </div>
       </div>
-    </GraphOverlayFrame>
+    </div>
   )
 }

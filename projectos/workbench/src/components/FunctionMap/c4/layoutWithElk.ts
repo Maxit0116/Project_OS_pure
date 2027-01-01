@@ -10,6 +10,10 @@ import {
   peekElkLayoutCache,
   storeElkLayoutCache,
 } from './layoutCache'
+import {
+  noteOpenLatencyElkLayout,
+  safePerformanceNow,
+} from '../../../state/openLatencyTelemetry'
 
 export { peekElkLayoutCache, clearElkLayoutCacheForTests } from './layoutCache'
 export { resetElkLayoutWorkerClientForTests } from './layoutWithElkWorkerClient'
@@ -28,15 +32,21 @@ export async function applyElkLayoutToDiagram(
   if (isUnrelatedCodeListing(diagram)) return diagram
 
   const cached = peekElkLayoutCache(diagram)
-  if (cached) return cached
+  if (cached) {
+    noteOpenLatencyElkLayout(0)
+    return cached
+  }
 
+  const startedAt = safePerformanceNow()
   try {
     const elkLaidOut = await layoutWithElkViaWorker(diagram)
     const laidOut = separateNodesForLabels(expandIfCramped(elkLaidOut))
     storeElkLayoutCache(diagram, laidOut)
+    noteOpenLatencyElkLayout(safePerformanceNow() - startedAt)
     return laidOut
   } catch {
     const laidOut = separateNodesForLabels(expandIfCramped(diagram))
+    noteOpenLatencyElkLayout(safePerformanceNow() - startedAt)
     return laidOut
   }
 }
