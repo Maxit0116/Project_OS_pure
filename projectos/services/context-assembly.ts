@@ -7,6 +7,9 @@ import {
 } from "../contracts/context-assembly.js";
 import {
   buildHarnessInstructions,
+  capMarkdownToTokens,
+  DEFAULT_MULTI_RULES_MAX_TOKENS,
+  loadMultiRulesCompatibilityMarkdown,
   type BuildHarnessInstructionsInput,
 } from "./harness/instructions.js";
 
@@ -47,6 +50,21 @@ export interface AssembleRunContextInput {
    * The built string is still returned for callers that record without sending.
    */
   deliverInstructions?: boolean;
+  /**
+   * When set, and `harness.multiRulesMarkdown` is omitted, load the X12-D
+   * compatibility block into the instruction slot. Deduped against
+   * `harness.walkMarkdown`. Byte-stable: filesystem only, no timestamps.
+   * Ask / orchestrator call sites do not pass this yet (outside the X13-D
+   * edit boundary). The live tool loop injects the same block from
+   * `buildRepoBootstrapInjection` on Turn 1.
+   */
+  workspaceRoot?: string;
+  selectedFilePath?: string;
+  /** Compatibility-block token cap. Default {@link DEFAULT_MULTI_RULES_MAX_TOKENS}. `0` skips. */
+  multiRulesMaxTokens?: number;
+  /** Override home for `~/.projectos/rules-compat` (tests). */
+  multiRulesHomeDir?: string;
+  multiRulesGlobalDir?: string;
 }
 
 export interface AssembledRunContext {
@@ -54,8 +72,58 @@ export interface AssembledRunContext {
   assembly: ContextAssembly;
 }
 
+const RULE_PATH_LINE = /^###\s+(\S+)\s*$/u;
+const RULE_PATH_NAME =
+  /(?:^|\/)(?:PROJECTOS\.md|AGENTS\.md|CLAUDE\.md|\.cursorrules)$/u;
+
+function rulePathsInMarkdown(markdown: string | undefined): string[] {
+  if (!markdown) return [];
+  const paths: string[] = [];
+  for (const line of markdown.split("\n")) {
+    const match = RULE_PATH_LINE.exec(line.trim());
+    const path = match?.[1];
+    if (path && RULE_PATH_NAME.test(path)) paths.push(path);
+  }
+  return paths;
+}
+
+/**
+ * Attach the layered compatibility block when a workspace is known and the
+ * caller did not already supply `multiRulesMarkdown`.
+ */
+export function harnessWithMultiRules(
+  input: AssembleRunContextInput,
+): BuildHarnessInstructionsInput {
+  if (!input.workspaceRoot) return input.harness;
+  if (input.harness.multiRulesMarkdown !== undefined) return input.harness;
+  const maxTokens = input.multiRulesMaxTokens ?? DEFAULT_MULTI_RULES_MAX_TOKENS;
+  if (maxTokens <= 0) return input.harness;
+  const walk = input.harness.walkMarkdown;
+  let markdown = "";
+  try {
+    markdown = loadMultiRulesCompatibilityMarkdown({
+      workspaceRoot: input.workspaceRoot,
+      suppressRelativePaths: rulePathsInMarkdown(walk),
+      ...(input.selectedFilePath
+        ? { selectedFilePath: input.selectedFilePath }
+        : {}),
+      ...(walk?.trim() ? { alreadyInjectedMarkdown: walk } : {}),
+      ...(input.multiRulesHomeDir ? { homeDir: input.multiRulesHomeDir } : {}),
+      ...(input.multiRulesGlobalDir
+        ? { globalDir: input.multiRulesGlobalDir }
+        : {}),
+    });
+  } catch {
+    return input.harness;
+  }
+  const capped = capMarkdownToTokens(markdown, maxTokens);
+  if (!capped) return input.harness;
+  return { ...input.harness, multiRulesMarkdown: capped };
+}
+
 export function assembleRunContext(input: AssembleRunContextInput): AssembledRunContext {
-  const instructions = buildHarnessInstructions(input.harness);
+  const harness = harnessWithMultiRules(input);
+  const instructions = buildHarnessInstructions(harness);
   const deliver = input.deliverInstructions !== false;
   const memory = input.memoryMarkdown ?? input.harness.memoryIndexMarkdown ?? "";
   const pins = input.pinsMarkdown ?? "";
