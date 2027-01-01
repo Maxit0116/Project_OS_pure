@@ -993,8 +993,24 @@ export function mergeWorktreeBranches(
   };
 }
 
+/**
+ * Milestone X11-B alias — semantic additive multi-worktree merge resolution.
+ * Identical to {@link mergeWorktreeBranches}; kept as the stable harness
+ * entrypoint name used by {@link DagWorktreeOrchestrator}.
+ */
+export function resolveSemanticWorktreeMerge(
+  input: SemanticWorktreeMergeInput,
+): SemanticMergeResult {
+  return mergeWorktreeBranches(input);
+}
+
 export function createSemanticWorktreeMerger() {
-  return { mergeWorktreeBranches, tryAdditiveResolve, buildMergeConflictPacket };
+  return {
+    mergeWorktreeBranches,
+    resolveSemanticWorktreeMerge,
+    tryAdditiveResolve,
+    buildMergeConflictPacket,
+  };
 }
 
 /** Relative path helper exported for tests. */

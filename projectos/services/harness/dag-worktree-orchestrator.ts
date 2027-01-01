@@ -1,6 +1,6 @@
 /**
- * Path C V15-2 — Graph DAG Multi-Worktree Heterogeneous Engine Parallel
- * Orchestrator + Unified Verifier Gate Merge.
+ * Path C V15-2 / Milestone X11-B — Graph DAG Multi-Worktree Heterogeneous
+ * Engine Parallel Orchestrator + Unified Verifier Gate Merge.
  *
  * Executes a DAG of coding tasks in parallel across isolated git worktrees,
  * routes each node to a heterogeneous engine via an injectable
@@ -8,12 +8,24 @@
  * clean-context verifier gate. Temporary worktrees are always removed in
  * `finally` blocks.
  *
+ * X11-B wires X10-C subsystems:
+ *   - {@link buildWorktreeCacheEnv} for shared/isolated build-test cache env
+ *   - {@link RuntimeResourceScavenger} on worktree teardown
+ *   - {@link resolveSemanticWorktreeMerge} / {@link tryAdditiveResolve} for
+ *     semantic additive conflict resolution on multi-worktree completion
+ *
  * Zero dependency on live API keys — tests inject deterministic executors.
  */
 
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 
@@ -28,6 +40,22 @@ import type {
   RuntimeAdapter,
   RuntimeRunInput,
 } from "./runtime-adapters/types.js";
+import {
+  buildWorktreeCacheEnv,
+  type WorktreeCacheEnvResult,
+  type WorktreeCacheMode,
+} from "./worktree-cache-sharing.js";
+import {
+  createRuntimeResourceScavenger,
+  type RuntimeResourceScavenger,
+  type RuntimeResourceScavengerOptions,
+  type ScavengerReport,
+} from "./runtime-resource-scavenger.js";
+import {
+  resolveSemanticWorktreeMerge,
+  tryAdditiveResolve,
+  type SemanticMergeResult,
+} from "./semantic-worktree-merge.js";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -80,6 +108,13 @@ export interface DagNodeExecutorContext {
   /** Structured context gathered from discovery / upstream nodes. */
   sharedContext: Record<string, unknown>;
   signal?: AbortSignal;
+  /**
+   * X11-B / X10-C #6 — bwrap-safe shared/isolated build+test cache env for
+   * this worktree (GOCACHE, CARGO_TARGET_DIR, npm_config_cache, …).
+   */
+  cacheEnv?: Record<string, string>;
+  /** Full cache-sharing result when {@link cacheEnv} was built. */
+  worktreeCache?: WorktreeCacheEnvResult;
 }
 
 export interface DagNodeExecutorResult {
@@ -134,6 +169,14 @@ export interface DagRunResult {
   durationMs: number;
   sharedContext: Record<string, unknown>;
   error: string | null;
+  /** X11-B: last scavenger report from worktree teardown (null when disabled). */
+  scavengerReport?: ScavengerReport | null;
+  /** X11-B: notes from buildWorktreeCacheEnv across nodes. */
+  cacheNotes?: string[];
+  /** X11-B: semantic additive merge outcomes recorded during the run. */
+  semanticMergeNotes?: string[];
+  /** X11-B: optional end-of-run multi-branch semantic merge result. */
+  semanticMergeResult?: SemanticMergeResult | null;
 }
 
 export interface ValidateTaskDagOk {
@@ -350,6 +393,39 @@ export interface DagWorktreeOrchestratorOptions {
   postMergeDiffVerify?: DagPostMergeDiffVerify;
   /** V27: Streaming lifecycle hooks for DagWorktreeRuntime. */
   onLifecycle?: DagOrchestratorLifecycleHandler;
+  /**
+   * X11-B / X10-C #6 — Build shared/isolated worktree cache env and pass it
+   * to executors. Default true.
+   */
+  enableWorktreeCacheSharing?: boolean;
+  /** Preferred cache mode when sharing is enabled (default shared-rw). */
+  worktreeCacheMode?: Exclude<WorktreeCacheMode, "fallback-isolated">;
+  /** Override host cache root for buildWorktreeCacheEnv (tests). */
+  worktreeCacheHostRoot?: string;
+  /**
+   * X11-B / X10-C #10 — Register worktree tempdirs and scavenge process /
+   * port / tempdir resources on teardown. Default true.
+   */
+  enableResourceScavenger?: boolean;
+  /** Optional scavenger construction overrides (tests). */
+  scavengerOptions?: RuntimeResourceScavengerOptions;
+  /** Injectable scavenger factory (tests). */
+  createScavenger?: (
+    options?: RuntimeResourceScavengerOptions,
+  ) => RuntimeResourceScavenger;
+  /**
+   * X11-B / X10-C #9 — Attempt semantic additive conflict resolution
+   * (barrel exports / import blocks / appended tests) before aborting or
+   * calling {@link conflictResolver}. Default true.
+   */
+  enableSemanticAdditiveMerge?: boolean;
+  /**
+   * When true, after all coding nodes succeed, also run
+   * {@link resolveSemanticWorktreeMerge} across their branches as a
+   * completion pass (notes only when sequential merges already landed).
+   * Default false — sequential DAG merges remain authoritative.
+   */
+  finalizeWithSemanticMerge?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -364,17 +440,20 @@ interface GitResult {
 }
 
 function runGit(cwd: string, args: readonly string[]): GitResult {
-  const result = spawnSync("git", [...args], {
+  const result = spawnSync("git", ["--no-pager", ...args], {
     cwd,
     encoding: "utf8",
     maxBuffer: 20 * 1024 * 1024,
+    timeout: 30_000,
     env: {
       ...process.env,
-      // Never block on an interactive editor / credential prompt in CI.
+      // Never block on an interactive editor / credential / pager in CI.
       GIT_TERMINAL_PROMPT: "0",
       GIT_EDITOR: "true",
       EDITOR: "true",
       VISUAL: "true",
+      GIT_PAGER: "cat",
+      PAGER: "cat",
     },
   });
   return {
@@ -690,6 +769,68 @@ function abortMergeState(repoRoot: string): void {
   runGit(repoRoot, ["cherry-pick", "--abort"]);
 }
 
+/** Read a git index stage blob (`:1:` base, `:2:` ours, `:3:` theirs). */
+function showGitStage(
+  repoRoot: string,
+  stage: 1 | 2 | 3,
+  relPath: string,
+): string | null {
+  const result = runGit(repoRoot, ["show", `:${stage}:${relPath}`]);
+  if (!result.ok) return null;
+  return result.stdout;
+}
+
+/**
+ * X11-B — Attempt X10-C semantic additive resolve on conflicted paths while
+ * a merge is in progress. Returns true when every conflicted path was
+ * rewritten + staged and no unmerged paths remain.
+ */
+export function trySemanticAdditiveMergeResolve(
+  repoRoot: string,
+  conflictedFiles: readonly string[],
+  incomingBranchLabel = "theirs",
+): { ok: boolean; resolvedFiles: string[]; notes: string[] } {
+  const notes: string[] = [];
+  const resolvedFiles: string[] = [];
+
+  for (const rel of conflictedFiles) {
+    const base = showGitStage(repoRoot, 1, rel) ?? "";
+    const ours = showGitStage(repoRoot, 2, rel);
+    const theirs = showGitStage(repoRoot, 3, rel);
+    if (ours === null && theirs === null) {
+      notes.push(`additive_skip:${rel}:missing_stages`);
+      return { ok: false, resolvedFiles, notes };
+    }
+    const versions: Array<{ branch: string; content: string }> = [];
+    if (ours !== null) versions.push({ branch: "ours", content: ours });
+    if (theirs !== null) {
+      versions.push({ branch: incomingBranchLabel, content: theirs });
+    }
+    const resolved = tryAdditiveResolve(rel, base, versions);
+    if (!resolved) {
+      notes.push(`additive_unresolved:${rel}`);
+      return { ok: false, resolvedFiles, notes };
+    }
+    const absolute = join(repoRoot, rel);
+    mkdirSync(dirname(absolute), { recursive: true });
+    writeFileSync(absolute, resolved.content, "utf8");
+    const staged = runGit(repoRoot, ["add", "--", rel]);
+    if (!staged.ok) {
+      notes.push(`additive_stage_failed:${rel}`);
+      return { ok: false, resolvedFiles, notes };
+    }
+    resolvedFiles.push(rel);
+    notes.push(`additive_resolved:${rel}:${resolved.kind}`);
+  }
+
+  const still = listConflictedFiles(repoRoot);
+  if (still.length > 0) {
+    notes.push(`additive_remaining:${still.join(",")}`);
+    return { ok: false, resolvedFiles, notes };
+  }
+  return { ok: true, resolvedFiles, notes };
+}
+
 // ---------------------------------------------------------------------------
 // Built-in executor adapters
 // ---------------------------------------------------------------------------
@@ -965,6 +1106,31 @@ export class DagWorktreeOrchestrator {
       mkdtempSync(join(tmpdir(), `pos-dag-${runId}-`));
     mkdirSync(worktreeParent, { recursive: true });
 
+    // X11-B integrations default ON so live coding runs invoke X10-C. Tests
+    // may disable individually. Scavenger uses zero grace by default so
+    // teardown never stretches past suite timeouts under load.
+    const enableCacheSharing = options.enableWorktreeCacheSharing !== false;
+    const enableScavenger = options.enableResourceScavenger !== false;
+    const enableSemanticAdditive = options.enableSemanticAdditiveMerge !== false;
+    const cacheNotes: string[] = [];
+    const semanticMergeNotes: string[] = [];
+    let scavengerReport: ScavengerReport | null = null;
+    let semanticMergeResult: SemanticMergeResult | null = null;
+    let cleanedUp = false;
+    const completedCodingBranches: string[] = [];
+
+    const scavenger: RuntimeResourceScavenger | null = enableScavenger
+      ? (options.createScavenger ?? createRuntimeResourceScavenger)({
+          defaultGraceMs: 0,
+          ...(options.scavengerOptions ?? {}),
+        })
+      : null;
+    if (scavenger) {
+      scavenger.registerTempDir(worktreeParent, {
+        label: `dag-worktree-parent:${runId}`,
+      });
+    }
+
     const byId = new Map(options.nodes.map((n) => [n.id, n]));
     const results = new Map<string, DagNodeResult>();
     const contextStore = new Map<string, unknown>();
@@ -1024,13 +1190,26 @@ export class DagWorktreeOrchestrator {
       runGit(repoRoot, ["branch", "-D", wt.branch]);
     };
 
-    const cleanupAllWorktrees = (): void => {
+    const cleanupAllWorktrees = async (): Promise<void> => {
+      if (cleanedUp) return;
+      cleanedUp = true;
       while (activeWorktrees.length > 0) {
         const wt = activeWorktrees.pop()!;
         try {
           removeWorktree(wt);
         } catch {
           // best-effort
+        }
+      }
+      if (scavenger) {
+        try {
+          scavengerReport = await scavenger.scavenge({
+            graceMs: 0,
+            portWaitMs: 0,
+            ...(options.signal ? { signal: options.signal } : {}),
+          });
+        } catch {
+          // scavenger must never break orchestration cleanup
         }
       }
       try {
@@ -1142,6 +1321,35 @@ export class DagWorktreeOrchestrator {
         }
         activeWorktrees.push(wt);
 
+        let worktreeCache: WorktreeCacheEnvResult | undefined;
+        let cacheEnv: Record<string, string> | undefined;
+        if (enableCacheSharing) {
+          try {
+            const hostCacheRoot =
+              options.worktreeCacheHostRoot ??
+              join(worktreeParent, ".projectos-worktree-caches");
+            worktreeCache = buildWorktreeCacheEnv({
+              repoRoot,
+              worktreeId: `${runId}-${sanitizeBranchSegment(node.id)}`,
+              hostCacheRoot,
+              ...(options.worktreeCacheMode !== undefined
+                ? { preferredMode: options.worktreeCacheMode }
+                : {}),
+            });
+            cacheEnv = worktreeCache.env;
+            for (const note of worktreeCache.notes) {
+              cacheNotes.push(`${node.id}:${note}`);
+            }
+            cacheNotes.push(`${node.id}:mode=${worktreeCache.mode}`);
+          } catch (err) {
+            cacheNotes.push(
+              `${node.id}:cache_env_failed:${
+                err instanceof Error ? err.message : String(err)
+              }`,
+            );
+          }
+        }
+
         const sharedContext = buildSharedContextForNode(node, contextStore);
         let execResult: DagNodeExecutorResult | void;
         try {
@@ -1151,6 +1359,8 @@ export class DagWorktreeOrchestrator {
             integrationHeadSha,
             sharedContext,
             ...(options.signal ? { signal: options.signal } : {}),
+            ...(cacheEnv ? { cacheEnv } : {}),
+            ...(worktreeCache ? { worktreeCache } : {}),
           });
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
@@ -1429,6 +1639,84 @@ export class DagWorktreeOrchestrator {
             merge.stderr || merge.stdout || "merge conflict";
           const conflictedFiles = listConflictedFiles(repoRoot);
 
+          // X11-B / X10-C #9: semantic additive resolve before abort / repair.
+          // On failure, restore a clean conflicted merge state so existing
+          // conflictResolver / abort paths keep working unchanged.
+          if (enableSemanticAdditive && conflictedFiles.length > 0) {
+            const additive = trySemanticAdditiveMergeResolve(
+              repoRoot,
+              conflictedFiles,
+              branch,
+            );
+            semanticMergeNotes.push(
+              ...additive.notes.map((n) => `${node.id}:${n}`),
+            );
+            if (additive.ok) {
+              runGit(repoRoot, [
+                "config",
+                "user.email",
+                "dag-orchestrator@projectos.local",
+              ]);
+              runGit(repoRoot, [
+                "config",
+                "user.name",
+                "Dag Worktree Orchestrator",
+              ]);
+              const commit = runGit(repoRoot, [
+                "commit",
+                "-m",
+                `Merge dag node ${node.id} (semantic additive): ${node.title}`,
+              ]);
+              if (commit.ok) {
+                const sha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
+                semanticMergeNotes.push(`${node.id}:semantic_additive_merged`);
+                return {
+                  ok: true as const,
+                  reason: additive.notes.join("; ") || null,
+                  sha,
+                  conflictRepaired: true,
+                };
+              }
+              semanticMergeNotes.push(
+                `${node.id}:semantic_additive_commit_failed`,
+              );
+              abortMergeState(repoRoot);
+              return {
+                ok: false as const,
+                reason: `semantic additive commit failed: ${
+                  commit.stderr || commit.stdout
+                }`,
+                sha: null as string | null,
+                conflictRepaired: false,
+              };
+            }
+
+            if (additive.resolvedFiles.length > 0) {
+              // Partial writes — reset and re-open the conflict for repair.
+              abortMergeState(repoRoot);
+              const rem = runGit(repoRoot, [
+                "merge",
+                "--no-ff",
+                "-m",
+                `Merge dag node ${node.id}: ${node.title}`,
+                nodeCommitSha,
+              ]);
+              if (rem.ok) {
+                const sha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
+                return {
+                  ok: true as const,
+                  reason: null as string | null,
+                  sha,
+                  conflictRepaired: false,
+                };
+              }
+              const refreshed = listConflictedFiles(repoRoot);
+              conflictedFiles.length = 0;
+              conflictedFiles.push(...refreshed);
+            }
+            // If nothing was written, MERGE_HEAD is still intact for repair.
+          }
+
           // V22: Automatic merge-conflict self-repair via injectable callback.
           if (options.conflictResolver && conflictedFiles.length > 0) {
             emit({
@@ -1670,6 +1958,7 @@ export class DagWorktreeOrchestrator {
         }
 
         lastMergedNodeId = node.id;
+        completedCodingBranches.push(branch);
 
         recordSuccess(
           node,
@@ -1787,7 +2076,6 @@ export class DagWorktreeOrchestrator {
         }
       }
 
-      const finalHeadSha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
       const nodeResults = validation.order.map(
         (id) =>
           results.get(id) ??
@@ -1801,10 +2089,39 @@ export class DagWorktreeOrchestrator {
         (n) => n.status === "merged" || n.status === "completed",
       );
 
+      if (
+        options.finalizeWithSemanticMerge === true &&
+        completedCodingBranches.length > 0
+      ) {
+        try {
+          semanticMergeResult = resolveSemanticWorktreeMerge({
+            repoRoot,
+            baseBranch: integrationBranch,
+            branches: completedCodingBranches,
+            commit: true,
+          });
+          semanticMergeNotes.push(
+            `finalize:${semanticMergeResult.status}:merged=${semanticMergeResult.mergedBranches.length}`,
+          );
+          for (const note of semanticMergeResult.notes) {
+            semanticMergeNotes.push(`finalize:${note}`);
+          }
+        } catch (err) {
+          semanticMergeNotes.push(
+            `finalize_error:${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+
       const sharedContext: Record<string, unknown> = {};
       for (const [id, value] of contextStore) {
         sharedContext[id] = value;
       }
+
+      const finalHeadSha = requireGit(repoRoot, ["rev-parse", "HEAD"]);
+
+      // Scavenge + remove leftovers before returning so the report is attached.
+      await cleanupAllWorktrees();
 
       return {
         success,
@@ -1817,9 +2134,14 @@ export class DagWorktreeOrchestrator {
         error: success
           ? null
           : nodeResults.find((n) => n.error)?.error ?? "DAG run incomplete",
+        scavengerReport,
+        cacheNotes: [...cacheNotes],
+        semanticMergeNotes: [...semanticMergeNotes],
+        semanticMergeResult,
       };
     } finally {
-      cleanupAllWorktrees();
+      // Best-effort if the try block threw before the explicit cleanup.
+      await cleanupAllWorktrees();
     }
   }
 }
@@ -1827,3 +2149,7 @@ export class DagWorktreeOrchestrator {
 export function createDagWorktreeOrchestrator(): DagWorktreeOrchestrator {
   return new DagWorktreeOrchestrator();
 }
+
+/** Alias matching Milestone X11-B naming. */
+export { DagWorktreeOrchestrator as WorktreeOrchestrator };
+export const createWorktreeOrchestrator = createDagWorktreeOrchestrator;

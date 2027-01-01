@@ -167,7 +167,9 @@ describe("createCapabilityBridge — lazy init", () => {
     expect(telemetry.initialized.mcp).toBe(false);
     expect(telemetry.initialized.adr).toBe(false);
     expect(telemetry.initialized.experience).toBe(false);
+    expect(telemetry.initialized.incrementalSymbolCache).toBe(false);
     expect(telemetry.invocations.queryCodeIntel).toBe(0);
+    expect(telemetry.invocations.selectImpactConeTests).toBe(0);
     expect(telemetry.invocations.verifyRuntimeIfApplicable).toBe(0);
     expect(createSymbolGraph).not.toHaveBeenCalled();
     expect(createMcpHotplugRegistry).not.toHaveBeenCalled();
