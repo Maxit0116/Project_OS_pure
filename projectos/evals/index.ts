@@ -48,6 +48,7 @@ export {
   X5B_HARD_REGRESSION_EVAL_TASKS,
   HARD_RUNTIME_REGRESSION_EVAL_TASKS,
   HARD_ARCHITECTURE_REFACTOR_EVAL_TASKS,
+  HARD_POLYGLOT_AND_SPEC_CONTRACT_EVAL_TASKS,
   getEvalTask,
   listEvalTaskIds,
 } from "./tasks/index.js";
@@ -88,6 +89,12 @@ export {
   HARD_ARCHITECTURE_REFACTOR_SUITE_ID,
   HARD_ARCHITECTURE_REFACTOR_TASK_IDS,
 } from "./suites/hard-architecture-refactor/index.js";
+
+export {
+  HARD_POLYGLOT_AND_SPEC_CONTRACT_EVAL_TASK_DEFINITIONS,
+  HARD_POLYGLOT_AND_SPEC_CONTRACT_SUITE_ID,
+  HARD_POLYGLOT_AND_SPEC_CONTRACT_TASK_IDS,
+} from "./suites/hard-polyglot-and-spec-contract/index.js";
 
 export {
   formatOfflineVerifyJson,

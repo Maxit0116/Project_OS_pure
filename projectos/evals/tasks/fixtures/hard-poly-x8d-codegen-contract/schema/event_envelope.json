@@ -1,0 +1,13 @@
+{
+  "name": "EventEnvelope",
+  "version": 1,
+  "fields": [
+    { "name": "eventId", "type": "string", "optional": false, "json": "event_id" },
+    { "name": "kind", "type": "enum", "enum": "EventKind", "optional": false, "json": "kind" },
+    { "name": "traceId", "type": "string", "optional": true, "json": "trace_id" },
+    { "name": "payload", "type": "string", "optional": false, "json": "payload" }
+  ],
+  "enums": {
+    "EventKind": { "created": 0, "updated": 1, "deleted": 2 }
+  }
+}

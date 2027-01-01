@@ -7,6 +7,7 @@ import { TIER3_ENGINEERING_EVAL_TASK_DEFINITIONS } from "../suites/tier3-enginee
 import { X5B_HARD_REGRESSION_EVAL_TASK_DEFINITIONS } from "../suites/x5b-hard-regressions/index.js";
 import { HARD_RUNTIME_NEW_EVAL_TASK_DEFINITIONS } from "../suites/hard-runtime-regressions/index.js";
 import { HARD_ARCHITECTURE_REFACTOR_EVAL_TASK_DEFINITIONS } from "../suites/hard-architecture-refactor/index.js";
+import { HARD_POLYGLOT_AND_SPEC_CONTRACT_EVAL_TASK_DEFINITIONS } from "../suites/hard-polyglot-and-spec-contract/index.js";
 import { SELF_REPO_EVAL_TASK_DEFINITIONS } from "../suites/self-repo/index.js";
 import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/materialize.js";
 
@@ -28,6 +29,7 @@ import { materializeRealRepoReplaySuite } from "../suites/real-repo-replay/mater
  * - **x5b-hard-regressions** (4): X5-B offline-verified SSE/WAL/lock/migration regressions
  * - **hard-runtime-regressions** (8): X7-B live suite = 4 X5-B + 4 new runtime fixtures (32→40)
  * - **hard-architecture-refactor** (8): X8-C multi-module architecture/refactor suite (40→48)
+ * - **hard-polyglot-and-spec-contract** (8): X9-C polyglot + spec-contract suite (48→56)
  *
  * Stress scenarios (checkpoint / stuck-loop / hung-subprocess / worktree) live
  * under `evals/stress/` and run via `--suite stress` (not listed here).
@@ -881,6 +883,9 @@ export const EVAL_TASKS: readonly EvalTaskDefinition[] = [
 
   // ── X8-C hard-architecture-refactor suite (8) ──
   ...HARD_ARCHITECTURE_REFACTOR_EVAL_TASK_DEFINITIONS,
+
+  // ── X9-C hard-polyglot-and-spec-contract suite (8) ──
+  ...HARD_POLYGLOT_AND_SPEC_CONTRACT_EVAL_TASK_DEFINITIONS,
 ];
 
 /** Core CI suite — the original 22 coding tasks. */
@@ -932,6 +937,12 @@ export const HARD_RUNTIME_REGRESSION_EVAL_TASKS: readonly EvalTaskDefinition[] =
 export const HARD_ARCHITECTURE_REFACTOR_EVAL_TASKS: readonly EvalTaskDefinition[] =
   EVAL_TASKS.filter((task) =>
     task.suites?.includes("hard-architecture-refactor"),
+  );
+
+/** X9-C live-runnable hard-polyglot-and-spec-contract suite (8 tasks). */
+export const HARD_POLYGLOT_AND_SPEC_CONTRACT_EVAL_TASKS: readonly EvalTaskDefinition[] =
+  EVAL_TASKS.filter((task) =>
+    task.suites?.includes("hard-polyglot-and-spec-contract"),
   );
 
 export function getEvalTask(id: string): EvalTaskDefinition {

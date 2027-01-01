@@ -410,6 +410,7 @@ Options:
                          real-repo-replay|runtime-fullstack|hard-engineering|
                          tier3-engineering|x5b-hard-regressions|
                          hard-runtime-regressions|hard-architecture-refactor|
+                         hard-polyglot-and-spec-contract|
                          multi-lang-commit-replay|stress|all
                          (default: core — keeps CI fast)
   --offline-verify       V27 zero-cost pre-flight (suites/schema, fixture git,
