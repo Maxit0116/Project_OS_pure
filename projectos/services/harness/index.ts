@@ -623,3 +623,50 @@ export type {
   VerifierPreflightReport,
   VerifierPreflightSeverity,
 } from "./clean-context-verifier-packet.js";
+export {
+  buildWorktreeCacheEnv,
+  ensureRealCacheDir,
+  isBwrapSafeCachePath,
+  isPathInsideRoot,
+  listWorktreeCacheBindMounts,
+  repoCacheNamespace,
+} from "./worktree-cache-sharing.js";
+export type {
+  WorktreeCacheEnvResult,
+  WorktreeCacheMode,
+  WorktreeCachePaths,
+  WorktreeCacheSharingInput,
+} from "./worktree-cache-sharing.js";
+export {
+  allocateEphemeralPort,
+  createRuntimeResourceScavenger,
+  isLocalPortInUse,
+  RuntimeResourceScavenger,
+} from "./runtime-resource-scavenger.js";
+export type {
+  RuntimeResourceScavengerOptions,
+  ScavengeOptions,
+  ScavengerReport,
+  ScavengerSignalRecord,
+  ScavengerStraggler,
+  ScavengerStragglerKind,
+  TrackedPort,
+  TrackedProcessGroup,
+  TrackedTempDir,
+} from "./runtime-resource-scavenger.js";
+export {
+  buildMergeConflictPacket,
+  createSemanticWorktreeMerger,
+  mergeWorktreeBranches,
+  relativizeRepoPath,
+  tryAdditiveResolve,
+} from "./semantic-worktree-merge.js";
+export type {
+  AdditiveResolveKind,
+  MergeConflictHunk,
+  MergeConflictPacket,
+  MergeConflictReason,
+  SemanticMergeResult,
+  SemanticMergeStatus,
+  SemanticWorktreeMergeInput,
+} from "./semantic-worktree-merge.js";
