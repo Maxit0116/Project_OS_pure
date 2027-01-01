@@ -196,8 +196,13 @@ export {
   gateCandidateAgainstBaseline,
   runEvalSuite,
   runWithTimeout,
+  ESCALATION_CANDIDATE_CAP,
+  ESCALATION_TOKEN_BUDGET_CAP,
+  accountEscalationRecovery,
+  escalateCodingTaskOnFail,
 } from "./runner.js";
 export type { RunSuiteResult } from "./runner.js";
+export type { EscalationAccounting } from "./escalate-on-fail.js";
 
 export {
   createAgentToolLoopEvalRunner,
@@ -289,7 +294,19 @@ export {
   v30CeilingTelemetryFromLoopStats,
   V30_TOOL_OUTPUT_MARKERS,
 } from "./telemetry.js";
-export type { V30CeilingTelemetry } from "./telemetry.js";
+export type { V30CeilingTelemetry, X6LiveTelemetry } from "./telemetry.js";
+
+export {
+  emptyX6LiveTelemetry,
+  extractX6LiveFromTrajectory,
+  formatX6LiveTelemetryLine,
+  hasX6LiveTelemetry,
+  mergeX6LiveTelemetry,
+  sumX6LiveTelemetry,
+  x6LiveTelemetryFromEvents,
+  x6LiveTelemetryFromLoopStats,
+  X6_LIVE_TOOL_OUTPUT_MARKERS,
+} from "./x6-live-telemetry.js";
 
 export {
   extractV30SignalsFromTrajectory,
@@ -308,8 +325,18 @@ export type {
   MineFailurePatternsOptions,
 } from "./failure-miner.js";
 
-export { v30CeilingTotalsOf, x2AdoptionTotalsOf } from "./ab-compare.js";
-export type { AbV30CeilingPair, AbX2AdoptionPair } from "./ab-compare.js";
+export {
+  v30CeilingTotalsOf,
+  x2AdoptionTotalsOf,
+  x6LiveTotalsOf,
+} from "./ab-compare.js";
+export type {
+  AbV30CeilingPair,
+  AbX2AdoptionPair,
+  AbX6LivePair,
+} from "./ab-compare.js";
+
+export type { FailureMinerX6LiveSignals } from "./failure-miner.js";
 
 export {
   accumulateX2AdoptionTotals,

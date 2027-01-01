@@ -26,10 +26,20 @@ import {
   x2RepoBootstrapInjectedRate,
   x2RepoBootstrapTokensAvg,
 } from "./x2-adoption-telemetry.js";
+import {
+  emptyX6LiveTelemetry,
+  formatX6LiveTelemetryLine,
+  type X6LiveTelemetry,
+} from "./x6-live-telemetry.js";
 
 export type AbV30CeilingPair = {
   baseline: V30CeilingTelemetry;
   candidate: V30CeilingTelemetry;
+};
+
+export type AbX6LivePair = {
+  baseline: X6LiveTelemetry;
+  candidate: X6LiveTelemetry;
 };
 
 export type AbX2AdoptionPair = {
@@ -124,6 +134,10 @@ export interface AbCompareReport {
         escalationTokens: number;
       };
     };
+    /**
+     * X6-B live-loop counters (always present; 0 when reports omit them).
+     */
+    x6Live: AbX6LivePair;
   };
   mcnemar: AbMcNemarSummary;
   tasks: readonly AbTaskRow[];
@@ -189,6 +203,20 @@ export function escalationTotalsOf(report: EvalReport): {
     escalationsAttempted: t?.escalationsAttempted ?? 0,
     escalationsRecovered: t?.escalationsRecovered ?? 0,
     escalationTokens: t?.escalationTokens ?? 0,
+  };
+}
+
+/** Extract X6 live-loop totals from a report, defaulting each counter to 0. */
+export function x6LiveTotalsOf(report: EvalReport): X6LiveTelemetry {
+  const t = report.telemetryTotals;
+  if (!t) return emptyX6LiveTelemetry();
+  return {
+    adaptiveComped: t.adaptiveComped ?? 0,
+    adaptiveCharsSaved: t.adaptiveCharsSaved ?? 0,
+    oscillationBlocks: t.oscillationBlocks ?? 0,
+    runtimeVerifyTriggers: t.runtimeVerifyTriggers ?? 0,
+    symbolGraphPivots: t.symbolGraphPivots ?? 0,
+    protectedFileReverts: t.protectedFileReverts ?? 0,
   };
 }
 
@@ -326,6 +354,10 @@ export function compareAbReports(
         baseline: escalationTotalsOf(baseline),
         candidate: escalationTotalsOf(candidate),
       },
+      x6Live: {
+        baseline: x6LiveTotalsOf(baseline),
+        candidate: x6LiveTotalsOf(candidate),
+      },
     },
     mcnemar: computeMcNemarSummary(rows),
     tasks: rows,
@@ -418,6 +450,19 @@ export function renderAbCompareMarkdown(report: AbCompareReport): string {
   );
   lines.push(
     `| escalationTokens | ${fmtNum(esc.baseline.escalationTokens, 0)} | ${fmtNum(esc.candidate.escalationTokens, 0)} | ${fmtPct(pctDelta(esc.baseline.escalationTokens, esc.candidate.escalationTokens))} |`,
+  );
+  lines.push("");
+  lines.push(`## X6 Live Telemetry`);
+  lines.push("");
+  lines.push(
+    formatX6LiveTelemetryLine(h.x6Live.baseline, {
+      label: "Baseline X6 Live Telemetry",
+    }),
+  );
+  lines.push(
+    formatX6LiveTelemetryLine(h.x6Live.candidate, {
+      label: "Candidate X6 Live Telemetry",
+    }),
   );
   lines.push("");
   lines.push(`## X2 adoption telemetry`);

@@ -1,4 +1,5 @@
 import { classifySuiteTrajectories, classifyTrajectory } from "./classifier.js";
+import { escalateCodingTaskOnFail } from "./escalate-on-fail.js";
 import {
   applyExpectedOverlay,
   materializeFixture,
@@ -18,6 +19,12 @@ import type {
 } from "./types.js";
 
 export { compareReports } from "./report.js";
+export {
+  ESCALATION_CANDIDATE_CAP,
+  ESCALATION_TOKEN_BUDGET_CAP,
+  accountEscalationRecovery,
+  escalateCodingTaskOnFail,
+} from "./escalate-on-fail.js";
 
 function fixtureIdOf(task: EvalTaskDefinition): string {
   return task.fixtureId ?? task.id;
@@ -127,8 +134,22 @@ export async function runEvalSuite(input: {
   signal?: AbortSignal;
   /** Max tasks in flight (default 1 = sequential). */
   concurrency?: number;
+  /**
+   * X6-B / X4-B: after a coding task fails grading, invoke failure-escalation
+   * with N=2 + token budget. Default OFF so Pass@1 A/B stays apples-to-apples.
+   */
+  escalateOnFail?: boolean;
+  /**
+   * Test seam for offline gold recovery without a live model.
+   * Only used when escalateOnFail is armed.
+   */
+  mockGoldEscalation?: boolean;
 }): Promise<RunSuiteResult> {
-  const concurrency = Math.max(1, Math.min(input.concurrency ?? 1, 16));
+  const escalateOnFail = input.escalateOnFail === true;
+  // Escalation fans out worktrees per task — keep concurrency modest when armed.
+  const concurrency = escalateOnFail
+    ? 1
+    : Math.max(1, Math.min(input.concurrency ?? 1, 16));
   const grades: EvalGradeResult[] = new Array(input.tasks.length);
   const traces: EvalRunTrace[] = new Array(input.tasks.length);
 
@@ -139,10 +160,10 @@ export async function runEvalSuite(input: {
     const { workspaceDir, dispose } = materializeFixture(fixtureIdOf(task));
     try {
       const timeoutMs = task.timeoutMs ?? 60_000;
-      const trace = await runWithTimeout({
+      let trace = await runWithTimeout({
         taskId: task.id,
         timeoutMs,
-        parentSignal: input.signal,
+        ...(input.signal !== undefined ? { parentSignal: input.signal } : {}),
         run: (signal) =>
           input.runner.runTask({
             task,
@@ -150,8 +171,23 @@ export async function runEvalSuite(input: {
             signal,
           }),
       });
+      let grade = gradeTask({ task, workspaceDir, trace });
+      if (!grade.passed && escalateOnFail) {
+        const escalated = await escalateCodingTaskOnFail({
+          task,
+          workspaceDir,
+          runner: input.runner,
+          primaryGrade: grade,
+          primaryTrace: trace,
+          ...(input.signal !== undefined ? { signal: input.signal } : {}),
+          ...(input.mockGoldEscalation === true
+            ? { mockGoldCandidate: true }
+            : {}),
+        });
+        grade = escalated.grade;
+        trace = escalated.trace;
+      }
       traces[index] = trace;
-      const grade = gradeTask({ task, workspaceDir, trace });
       const trajectoryClassification = classifyTrajectory({
         task,
         trace,

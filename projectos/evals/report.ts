@@ -32,6 +32,10 @@ import {
   mergeX3AdoptionTelemetry,
   type EvalX3AdoptionTelemetry,
 } from "./x2-adoption-telemetry.js";
+import {
+  formatX6LiveTelemetryLine,
+  hasX6LiveTelemetry,
+} from "./x6-live-telemetry.js";
 
 export function buildReport(input: {
   runnerId: string;
@@ -96,6 +100,12 @@ export function buildReport(input: {
   let preFinishGateTriggers = 0;
   let testHangKills = 0;
   let bashMutationEdits = 0;
+  let adaptiveComped = 0;
+  let adaptiveCharsSaved = 0;
+  let oscillationBlocks = 0;
+  let runtimeVerifyTriggers = 0;
+  let symbolGraphPivots = 0;
+  let protectedFileReverts = 0;
   let specVerifierTotals = { checks: 0, catches: 0, repairs: 0 };
   let hasExploreTelemetry = false;
   let hasZeroDiffTelemetry = false;
@@ -103,6 +113,7 @@ export function buildReport(input: {
   let hasCompactionTelemetry = false;
   let hasV29Telemetry = false;
   let hasV30Telemetry = false;
+  let hasX6Live = false;
   let hasX2AdoptionTelemetry = false;
   let x2AdoptionTotals = emptyX2AdoptionTotals();
   let x3AdoptionTotals: EvalX3AdoptionTelemetry | undefined;
@@ -166,6 +177,15 @@ export function buildReport(input: {
       preFinishGateTriggers += t.telemetry.preFinishGateTriggers ?? 0;
       testHangKills += t.telemetry.testHangKills ?? 0;
       bashMutationEdits += t.telemetry.bashMutationEdits ?? 0;
+    }
+    if (hasX6LiveTelemetry(t.telemetry)) {
+      hasX6Live = true;
+      adaptiveComped += t.telemetry.adaptiveComped ?? 0;
+      adaptiveCharsSaved += t.telemetry.adaptiveCharsSaved ?? 0;
+      oscillationBlocks += t.telemetry.oscillationBlocks ?? 0;
+      runtimeVerifyTriggers += t.telemetry.runtimeVerifyTriggers ?? 0;
+      symbolGraphPivots += t.telemetry.symbolGraphPivots ?? 0;
+      protectedFileReverts += t.telemetry.protectedFileReverts ?? 0;
     }
     if (t.telemetry.x2Adoption) {
       hasX2AdoptionTelemetry = true;
@@ -270,6 +290,16 @@ export function buildReport(input: {
                   preFinishGateTriggers,
                   testHangKills,
                   bashMutationEdits,
+                }
+              : {}),
+            ...(hasX6Live
+              ? {
+                  adaptiveComped,
+                  adaptiveCharsSaved,
+                  oscillationBlocks,
+                  runtimeVerifyTriggers,
+                  symbolGraphPivots,
+                  protectedFileReverts,
                 }
               : {}),
             ...(hasX2AdoptionTelemetry && hasX2AdoptionTotals(x2AdoptionTotals)
@@ -396,6 +426,9 @@ export function renderMarkdownReport(report: EvalReport): string {
     if (hasV30CeilingTelemetry(tel)) {
       lines.push(formatV30CeilingTelemetryLine(tel));
     }
+    if (hasX6LiveTelemetry(tel)) {
+      lines.push(formatX6LiveTelemetryLine(tel));
+    }
     if (hasX2AdoptionTotals(tel.x2Adoption)) {
       lines.push(formatX2AdoptionTelemetryLine(tel.x2Adoption));
     }
@@ -517,6 +550,11 @@ export function renderMarkdownReport(report: EvalReport): string {
       if (hasV30CeilingTelemetry(tel)) {
         lines.push(
           formatV30CeilingTelemetryLine(tel, { label: "V30 ceiling" }),
+        );
+      }
+      if (hasX6LiveTelemetry(tel)) {
+        lines.push(
+          formatX6LiveTelemetryLine(tel, { label: "X6 Live Telemetry" }),
         );
       }
     }

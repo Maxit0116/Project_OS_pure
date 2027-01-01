@@ -345,6 +345,31 @@ export interface EvalRunTelemetry {
    * + candidate runs), subject to the eval-side token budget cap.
    */
   escalationTokens?: number;
+  /**
+   * X6-B / X5-D: adaptive turn-budget compaction applications this run.
+   * Duck-typed from AgentToolLoopResult once X6-A lands (optional).
+   */
+  adaptiveComped?: number;
+  /**
+   * X6-B / X5-D: approximate characters saved by adaptive compaction.
+   */
+  adaptiveCharsSaved?: number;
+  /**
+   * X6-B: A→B→A edit oscillation breaker blocks this run.
+   */
+  oscillationBlocks?: number;
+  /**
+   * X6-B / X5-C: RuntimeVerifier invocations via the capability bridge.
+   */
+  runtimeVerifyTriggers?: number;
+  /**
+   * X6-B / X5-C: SymbolGraph impact / pivot lookups this run.
+   */
+  symbolGraphPivots?: number;
+  /**
+   * X6-B / X5-A: protected-path bash auto-reverts this run.
+   */
+  protectedFileReverts?: number;
 }
 
 /**
@@ -480,6 +505,18 @@ export interface EvalReportTelemetryTotals {
   escalationsRecovered?: number;
   /** X5-B: suite sum of escalation pipeline tokens. */
   escalationTokens?: number;
+  /** X6-B: suite sum of adaptive compaction applications. */
+  adaptiveComped?: number;
+  /** X6-B: suite sum of adaptive compaction chars saved. */
+  adaptiveCharsSaved?: number;
+  /** X6-B: suite sum of oscillation breaker blocks. */
+  oscillationBlocks?: number;
+  /** X6-B: suite sum of RuntimeVerifier triggers. */
+  runtimeVerifyTriggers?: number;
+  /** X6-B: suite sum of SymbolGraph pivots. */
+  symbolGraphPivots?: number;
+  /** X6-B: suite sum of protected-file bash reverts. */
+  protectedFileReverts?: number;
   /** Suite-level DiffVerifier counters. */
   verifierMetrics: EvalVerifierMetrics;
   /** Suite-level `explore_codebase` call count (Path C V14-1). */

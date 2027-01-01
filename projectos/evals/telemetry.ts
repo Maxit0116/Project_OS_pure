@@ -11,6 +11,15 @@ import {
   normalizeX3AdoptionTelemetry,
   x2AdoptionFromLoopMetrics,
 } from "./x2-adoption-telemetry.js";
+import {
+  hasX6LiveTelemetry,
+  mergeX6LiveTelemetry,
+  x6LiveTelemetryFromEvents,
+  x6LiveTelemetryFromLoopStats,
+  type X6LiveTelemetry,
+} from "./x6-live-telemetry.js";
+
+export type { X6LiveTelemetry };
 
 /** V30 ceiling telemetry counters (always non-negative integers). */
 export type V30CeilingTelemetry = {
@@ -407,6 +416,17 @@ export function telemetryFromToolLoopResult(
     v30.preFinishGateTriggers > 0 ||
     v30.testHangKills > 0 ||
     v30.bashMutationEdits > 0;
+  const structuredX6 = x6LiveTelemetryFromLoopStats(result);
+  const markerX6 = x6LiveTelemetryFromEvents(allEvents);
+  const x6 = mergeX6LiveTelemetry(structuredX6, markerX6);
+  const hasX6 =
+    hasX6LiveTelemetry(structuredX6) ||
+    x6.adaptiveComped > 0 ||
+    x6.adaptiveCharsSaved > 0 ||
+    x6.oscillationBlocks > 0 ||
+    x6.runtimeVerifyTriggers > 0 ||
+    x6.symbolGraphPivots > 0 ||
+    x6.protectedFileReverts > 0;
   const x2Adoption = x2AdoptionFromLoopMetrics(result.x2Adoption);
   const x3Adoption = normalizeX3AdoptionTelemetry(
     (result as { x3Adoption?: unknown }).x3Adoption,
@@ -471,6 +491,16 @@ export function telemetryFromToolLoopResult(
           bashMutationEdits: v30.bashMutationEdits,
         }
       : {}),
+    ...(hasX6
+      ? {
+          adaptiveComped: x6.adaptiveComped,
+          adaptiveCharsSaved: x6.adaptiveCharsSaved,
+          oscillationBlocks: x6.oscillationBlocks,
+          runtimeVerifyTriggers: x6.runtimeVerifyTriggers,
+          symbolGraphPivots: x6.symbolGraphPivots,
+          protectedFileReverts: x6.protectedFileReverts,
+        }
+      : {}),
     ...(hasSpecVerifier && specVerifier ? { specVerifier } : {}),
     ...(x2Adoption ? { x2Adoption } : {}),
     ...(x3Adoption ? { x3Adoption } : {}),
@@ -519,6 +549,17 @@ export function mergeRunTelemetry(
   const testHangKills = (a.testHangKills ?? 0) + (b.testHangKills ?? 0);
   const bashMutationEdits =
     (a.bashMutationEdits ?? 0) + (b.bashMutationEdits ?? 0);
+  const adaptiveComped = (a.adaptiveComped ?? 0) + (b.adaptiveComped ?? 0);
+  const adaptiveCharsSaved =
+    (a.adaptiveCharsSaved ?? 0) + (b.adaptiveCharsSaved ?? 0);
+  const oscillationBlocks =
+    (a.oscillationBlocks ?? 0) + (b.oscillationBlocks ?? 0);
+  const runtimeVerifyTriggers =
+    (a.runtimeVerifyTriggers ?? 0) + (b.runtimeVerifyTriggers ?? 0);
+  const symbolGraphPivots =
+    (a.symbolGraphPivots ?? 0) + (b.symbolGraphPivots ?? 0);
+  const protectedFileReverts =
+    (a.protectedFileReverts ?? 0) + (b.protectedFileReverts ?? 0);
   const specVerifier =
     a.specVerifier || b.specVerifier
       ? {
@@ -682,6 +723,26 @@ export function mergeRunTelemetry(
       : {}),
     ...(a.bashMutationEdits !== undefined || b.bashMutationEdits !== undefined
       ? { bashMutationEdits }
+      : {}),
+    ...(a.adaptiveComped !== undefined || b.adaptiveComped !== undefined
+      ? { adaptiveComped }
+      : {}),
+    ...(a.adaptiveCharsSaved !== undefined || b.adaptiveCharsSaved !== undefined
+      ? { adaptiveCharsSaved }
+      : {}),
+    ...(a.oscillationBlocks !== undefined || b.oscillationBlocks !== undefined
+      ? { oscillationBlocks }
+      : {}),
+    ...(a.runtimeVerifyTriggers !== undefined ||
+    b.runtimeVerifyTriggers !== undefined
+      ? { runtimeVerifyTriggers }
+      : {}),
+    ...(a.symbolGraphPivots !== undefined || b.symbolGraphPivots !== undefined
+      ? { symbolGraphPivots }
+      : {}),
+    ...(a.protectedFileReverts !== undefined ||
+    b.protectedFileReverts !== undefined
+      ? { protectedFileReverts }
       : {}),
     ...(specVerifier ? { specVerifier } : {}),
     ...(tierUsage ? { tierUsage } : {}),
