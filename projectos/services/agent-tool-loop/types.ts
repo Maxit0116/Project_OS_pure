@@ -286,6 +286,14 @@ export type AgentToolLoopEvent =
       timestamp: string;
       warningIndex: number;
       restored: boolean;
+    }
+  | {
+      /** X11-A: dependency-signature hint after import/symbol diagnostics. */
+      kind: "import_symbol_diagnostic_hint";
+      turn: number;
+      timestamp: string;
+      hintIndex: number;
+      path?: string;
     };
 
 export interface AgentToolCallRequest {
@@ -882,12 +890,14 @@ export interface AgentToolLoopOptions {
         preFinishMaxRejections?: number;
       };
   /**
-   * X10-A: Post-Green Stop Guard & Regression Auto-Restore.
+   * X10-A / X11-A: Post-Green Stop Guard & Regression Auto-Restore.
    * Default-on when builtins are included. Latches last-green only when
    * official verification exits 0 AND requirement coverage is satisfied.
    * Post-green regressions/hangs inject a steering warning; set
    * `autoRestore: true` to also roll back to the captured last-green
    * snapshot via the git-snapshot helper (or an injectable hook).
+   * X11-A: optional `captureSnapshot` / `restoreSnapshot` override the
+   * default git-snapshot backends for tests / custom restore paths.
    */
   postGreenStopGuard?:
     | boolean
@@ -895,7 +905,47 @@ export interface AgentToolLoopOptions {
         enabled?: boolean;
         autoRestore?: boolean;
         maxWarnings?: number;
+        captureSnapshot?: (input: {
+          workspaceRoot: string;
+          label: string;
+        }) =>
+          | { id: string; backend?: string }
+          | null
+          | Promise<{ id: string; backend?: string } | null>;
+        restoreSnapshot?: (input: {
+          workspaceRoot: string;
+          snapshot: { id: string; backend?: string };
+        }) => boolean | Promise<boolean>;
       };
+  /**
+   * X11-A: Dynamic task-scoped prompt & tool-guidance pruning.
+   * Default-on when builtins are included. Classifies the domain once at
+   * run start and freezes the pruned prefix for the whole run.
+   */
+  promptDomainPruning?:
+    | boolean
+    | {
+        enabled?: boolean;
+        /** Force a domain (tests / callers). */
+        domain?:
+          | "web-ui"
+          | "backend-ts"
+          | "polyglot-compiled"
+          | "generic";
+      };
+  /**
+   * X11-A: optional callback so the capability bridge can inject bounded
+   * `.d.ts` / `.pyi` / `go doc` dependency signatures on import/property
+   * diagnostics. Trailing user hint only — never mutates the system prefix.
+   * Return `null` / empty to skip injection.
+   */
+  onImportOrSymbolDiagnostic?: (input: {
+    workspaceRoot: string;
+    path?: string;
+    diagnosticMessage: string;
+    query?: string;
+    turn: number;
+  }) => string | null | undefined | Promise<string | null | undefined>;
   /**
    * X2-A: Turn-1 repo rules/test-command bootstrap (≤600 tokens) folded into
    * the frozen system prefix once. Default-on when builtins are included;
@@ -1167,6 +1217,19 @@ export interface AgentToolLoopResult {
    * X10-A: individual read-only tool calls inside parallel batches.
    */
   parallelReadCalls?: number;
+  /**
+   * X11-A: task domain selected once at run start for prompt pruning.
+   */
+  promptDomain?: "web-ui" | "backend-ts" | "polyglot-compiled" | "generic";
+  /**
+   * X11-A: characters omitted from the full static domain guidance catalog
+   * (system + tool appendices) after task-scoped pruning.
+   */
+  prunedPromptCharsSaved?: number;
+  /**
+   * X11-A: how many import/symbol diagnostic signature hints were injected.
+   */
+  importSymbolDiagnosticHints?: number;
   /**
    * X2-A: adoption metrics for X1 harness wiring (surgical edit, syntax
    * guard, output compression, prompt-cache stability, steering).
