@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "tl_checkout",
+      "kind": "milestone",
+      "title": "Checkout form interactive",
+      "summary": "CheckoutForm renders quote + promo",
+      "phaseIndex": 0,
+      "manualOrder": 0,
+      "milestoneStatus": "passed",
+      "featureIds": [
+        "feat_checkout"
+      ],
+      "dependsOn": [],
+      "sourceRefs": [],
+      "supersededSources": [],
+      "userPinned": false,
+      "locked": false,
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "tl_pricing",
+      "kind": "reminder",
+      "title": "Promo stacking QA",
+      "summary": "Verify VIP15 stacking in checkout totals",
+      "phaseIndex": 1,
+      "manualOrder": 1,
+      "dueAt": "2026-12-20T00:00:00.000Z",
+      "reminderStatus": "ready",
+      "sessionId": "ws_atlas_1",
+      "featureIds": [
+        "feat_pricing"
+      ],
+      "dependsOn": [
+        "tl_checkout"
+      ],
+      "sourceRefs": [],
+      "supersededSources": [],
+      "userPinned": true,
+      "locked": false,
+      "createdAt": "2026-12-15T10:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z"
+    }
+  ],
+  "sessions": [
+    {
+      "id": "ws_atlas_1",
+      "date": "2026-12-14",
+      "startTime": "15:00",
+      "endTime": "17:30",
+      "title": "Checkout polish",
+      "createdAt": "2026-12-14T15:00:00.000Z",
+      "updatedAt": "2026-12-14T17:30:00.000Z"
+    }
+  ],
+  "memos": [
+    {
+      "id": "memo_margin",
+      "text": "Keep ATLAS10 non-stackable to protect margin on headline SKUs.",
+      "done": false,
+      "status": "raw",
+      "createdAt": "2026-12-15T10:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z"
+    }
+  ],
+  "lastSyncedAt": "2026-12-15T10:00:00.000Z",
+  "lastSyncChangelog": [],
+  "composerMode": "ask"
+}

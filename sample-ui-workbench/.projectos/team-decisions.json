@@ -1,0 +1,49 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "decisions": [
+    {
+      "id": "decision_promo_stack",
+      "title": "Allow VIP promos to stack with ATLAS10",
+      "date": "2026-12-01T16:00:00.000Z",
+      "participantPersonIds": [
+        "person_ava",
+        "person_cara"
+      ],
+      "choice": "VIP15 is stackable; ATLAS10 is not",
+      "reasons": [
+        "VIP retention",
+        "Keep headline promo exclusive"
+      ],
+      "alternativesConsidered": [
+        "No stacking",
+        "All stackable"
+      ],
+      "rejectedBecause": "All-stackable erodes margin on bundles",
+      "relatedNodeIds": [
+        "feat_pricing",
+        "feat_checkout"
+      ]
+    },
+    {
+      "id": "decision_reserve_on_create",
+      "title": "Reserve inventory when order is created",
+      "date": "2026-12-02T11:00:00.000Z",
+      "participantPersonIds": [
+        "person_ben",
+        "person_ava"
+      ],
+      "choice": "Reserve at createOrder, release on cancel",
+      "reasons": [
+        "Prevent oversell during payment"
+      ],
+      "alternativesConsidered": [
+        "Reserve after payment"
+      ],
+      "relatedNodeIds": [
+        "feat_orders",
+        "feat_inventory"
+      ]
+    }
+  ]
+}

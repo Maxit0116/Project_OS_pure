@@ -1,8 +1,9 @@
 /**
  * DEV-ONLY Reminder Graph sample store.
- * Delete with `sample/` before shipping.
+ * Also enabled for sample-ui-workbench via SampleWorkspaceHydrator.
  */
 import { create } from 'zustand'
+import { isSampleWorkspaceHydrationActive } from '../../../sampleWorkspace/sampleWorkspaceActive'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
 import {
   buildReminderGraphSampleSnapshot,
@@ -36,7 +37,10 @@ export function reminderGraphSampleEnabled(): boolean {
   const sandbox =
     import.meta.env.VITE_PROJECTOS_SANDBOX === '1' ||
     import.meta.env.VITE_PROJECTOS_SANDBOX === 'true'
-  return (Boolean(import.meta.env.DEV) || sandbox) && useReminderGraphSampleStore.getState().enabled
+  return (
+    (Boolean(import.meta.env.DEV) || sandbox || isSampleWorkspaceHydrationActive()) &&
+    useReminderGraphSampleStore.getState().enabled
+  )
 }
 
 export const useReminderGraphSampleStore = create<ReminderGraphSampleState>(

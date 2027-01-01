@@ -1,0 +1,31 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "nodes": [
+    {
+      "nodeId": "feat_checkout",
+      "ownerPersonId": "person_ava",
+      "collabStatus": "in_progress",
+      "relatedArtifactIds": [
+        "art_checkout_plan"
+      ],
+      "relatedDecisionIds": [
+        "decision_promo_stack"
+      ]
+    },
+    {
+      "nodeId": "feat_inventory",
+      "ownerPersonId": "person_ben",
+      "collabStatus": "ai_review",
+      "relatedArtifactIds": [],
+      "relatedDecisionIds": []
+    },
+    {
+      "nodeId": "feat_notifications",
+      "ownerPersonId": "person_agent",
+      "collabStatus": "planned",
+      "relatedArtifactIds": [],
+      "relatedDecisionIds": []
+    }
+  ]
+}

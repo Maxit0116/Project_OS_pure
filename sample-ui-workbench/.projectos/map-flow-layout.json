@@ -1,0 +1,31 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "trunk": [
+    {
+      "nodeId": "feat_checkout"
+    },
+    {
+      "nodeId": "feat_orders"
+    },
+    {
+      "nodeId": "feat_notifications"
+    }
+  ],
+  "branches": [
+    {
+      "fromNodeId": "feat_checkout",
+      "steps": [
+        {
+          "nodeId": "feat_pricing",
+          "laneOffset": 1
+        },
+        {
+          "nodeId": "feat_inventory",
+          "laneOffset": 2
+        }
+      ]
+    }
+  ],
+  "updatedAt": "2026-12-15T10:00:00.000Z"
+}

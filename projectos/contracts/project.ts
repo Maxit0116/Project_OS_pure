@@ -20,6 +20,11 @@ export const ProjectOSProjectSchema = z
     updatedAt: z.string(),
     presentationMode: z.boolean(),
     activeScenarioId: z.string().optional(),
+    /**
+     * Runtime-only: set by openWorkspace after an internal read of
+     * `.projectos/ui-sample-manifest.json`. Absent on disk project.json.
+     */
+    uiSampleWorkspace: z.boolean().optional(),
   })
   .strict();
 

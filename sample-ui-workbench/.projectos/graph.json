@@ -1,0 +1,848 @@
+{
+  "version": "0.4.0",
+  "projectId": "sample-ui-workbench",
+  "projectName": "Atlas Commerce UI Showcase",
+  "projectType": "node",
+  "analyzedAt": "2026-12-15T10:00:00.000Z",
+  "analysisStatus": "complete",
+  "architecture": {
+    "notation": "c4",
+    "defaultLevel": "component",
+    "layers": [
+      {
+        "id": "experience",
+        "label": "Experience",
+        "order": 0,
+        "description": "User-facing clients and presentation"
+      },
+      {
+        "id": "application",
+        "label": "Application",
+        "order": 1,
+        "description": "Application services and product logic"
+      },
+      {
+        "id": "infrastructure",
+        "label": "Infrastructure",
+        "order": 2,
+        "description": "Platform, data, and operational concerns"
+      }
+    ]
+  },
+  "authored": true,
+  "nodes": [
+    {
+      "id": "system_root",
+      "type": "capability",
+      "name": "Atlas Commerce",
+      "status": "active",
+      "description": "Atlas Commerce UI Showcase sample workspace.",
+      "summary": "Offline Workbench sample repository.",
+      "responsibility": "Owns the product boundary for this workspace.",
+      "elementType": "software_system",
+      "level": "context",
+      "layer": "application",
+      "technology": "React",
+      "linkedFiles": [],
+      "upstream": [],
+      "downstream": [
+        "container_src"
+      ],
+      "confidence": 0.55,
+      "tags": [
+        "bootstrap",
+        "heuristic",
+        "product-authored"
+      ],
+      "children": [
+        "container_src"
+      ],
+      "notes": "Bootstrap heuristic graph; run AI structure scan to refine.",
+      "openQuestions": [
+        "Confirm primary system boundary and actor set."
+      ]
+    },
+    {
+      "id": "person_user",
+      "type": "capability",
+      "name": "User",
+      "status": "active",
+      "description": "Primary human actor using the system",
+      "summary": "End user of the product.",
+      "responsibility": "Uses the software system.",
+      "elementType": "person",
+      "level": "context",
+      "layer": "experience",
+      "linkedFiles": [],
+      "upstream": [],
+      "downstream": [
+        "system_root"
+      ],
+      "confidence": 0.5,
+      "tags": [
+        "heuristic",
+        "bootstrap"
+      ],
+      "children": []
+    },
+    {
+      "id": "container_src",
+      "type": "capability",
+      "name": "Atlas Commerce Web",
+      "status": "active",
+      "description": "Checkout, inventory, orders, pricing, notifications, and shared UI.",
+      "summary": "Atlas Commerce client modules under src/.",
+      "responsibility": "Owns source under src/.",
+      "elementType": "container",
+      "level": "container",
+      "layer": "application",
+      "technology": "React",
+      "linkedFiles": [],
+      "upstream": [],
+      "downstream": [],
+      "confidence": 0.6,
+      "tags": [
+        "heuristic",
+        "bootstrap"
+      ],
+      "parentId": "system_root",
+      "children": [
+        "component_src",
+        "feat_api",
+        "feat_checkout",
+        "feat_components",
+        "feat_inventory",
+        "feat_lib",
+        "feat_notifications",
+        "feat_orders",
+        "feat_pricing"
+      ],
+      "openQuestions": [
+        "Is src a deployable container boundary?"
+      ]
+    },
+    {
+      "id": "component_src",
+      "type": "capability",
+      "name": "src module",
+      "status": "active",
+      "description": "Primary component for src",
+      "summary": "Groups files under src/.",
+      "responsibility": "Implements responsibilities in src/.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "React",
+      "linkedFiles": [
+        {
+          "path": "src/App.tsx",
+          "role": "primary"
+        },
+        {
+          "path": "src/api/inventory.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/api/orders.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/api/pricing.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/checkout/CheckoutForm.tsx",
+          "role": "supporting"
+        },
+        {
+          "path": "src/checkout/paymentIntent.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/components/OrderSummary.tsx",
+          "role": "supporting"
+        },
+        {
+          "path": "src/components/PromoBanner.tsx",
+          "role": "supporting"
+        },
+        {
+          "path": "src/components/StockBadge.tsx",
+          "role": "supporting"
+        },
+        {
+          "path": "src/index.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/inventory/reservations.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/inventory/stockLedger.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/lib/ids.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/lib/money.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/main.tsx",
+          "role": "supporting"
+        },
+        {
+          "path": "src/notifications/notificationService.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/notifications/notificationTypes.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/orders/orderService.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/orders/orderTypes.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/pricing/priceCalculator.ts",
+          "role": "supporting"
+        },
+        {
+          "path": "src/pricing/promotions.ts",
+          "role": "supporting"
+        }
+      ],
+      "upstream": [],
+      "downstream": [],
+      "confidence": 0.55,
+      "tags": [
+        "heuristic",
+        "bootstrap"
+      ],
+      "parentId": "container_src",
+      "children": []
+    },
+    {
+      "id": "feat_checkout",
+      "type": "capability",
+      "name": "Checkout",
+      "status": "active",
+      "description": "Checkout module for Atlas Commerce showcase.",
+      "summary": "Checkout sample feature.",
+      "responsibility": "Implement checkout flows.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "linkedFiles": [
+        {
+          "path": "src/checkout/CheckoutForm.tsx",
+          "role": "primary"
+        },
+        {
+          "path": "src/checkout/paymentIntent.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_src"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "feature",
+        "product-authored"
+      ],
+      "parentId": "container_src",
+      "children": [],
+      "refs": []
+    },
+    {
+      "id": "feat_inventory",
+      "type": "capability",
+      "name": "Inventory",
+      "status": "active",
+      "description": "Inventory module for Atlas Commerce showcase.",
+      "summary": "Inventory sample feature.",
+      "responsibility": "Implement inventory flows.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "linkedFiles": [
+        {
+          "path": "src/inventory/reservations.ts",
+          "role": "primary"
+        },
+        {
+          "path": "src/inventory/stockLedger.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_src"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "feature",
+        "product-authored"
+      ],
+      "parentId": "container_src",
+      "children": [],
+      "refs": []
+    },
+    {
+      "id": "feat_orders",
+      "type": "capability",
+      "name": "Orders",
+      "status": "active",
+      "description": "Orders module for Atlas Commerce showcase.",
+      "summary": "Orders sample feature.",
+      "responsibility": "Implement orders flows.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "linkedFiles": [
+        {
+          "path": "src/orders/orderService.ts",
+          "role": "primary"
+        },
+        {
+          "path": "src/orders/orderTypes.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_src"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "feature",
+        "product-authored"
+      ],
+      "parentId": "container_src",
+      "children": [],
+      "refs": []
+    },
+    {
+      "id": "feat_pricing",
+      "type": "capability",
+      "name": "Pricing",
+      "status": "active",
+      "description": "Pricing module for Atlas Commerce showcase.",
+      "summary": "Pricing sample feature.",
+      "responsibility": "Implement pricing flows.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "linkedFiles": [
+        {
+          "path": "src/pricing/priceCalculator.ts",
+          "role": "primary"
+        },
+        {
+          "path": "src/pricing/promotions.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_src"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "feature",
+        "product-authored"
+      ],
+      "parentId": "container_src",
+      "children": [],
+      "refs": []
+    },
+    {
+      "id": "feat_notifications",
+      "type": "capability",
+      "name": "Notifications",
+      "status": "active",
+      "description": "Notifications module for Atlas Commerce showcase.",
+      "summary": "Notifications sample feature.",
+      "responsibility": "Implement notifications flows.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "linkedFiles": [
+        {
+          "path": "src/notifications/notificationService.ts",
+          "role": "primary"
+        },
+        {
+          "path": "src/notifications/notificationTypes.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_src"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "feature",
+        "product-authored"
+      ],
+      "parentId": "container_src",
+      "children": [],
+      "refs": []
+    },
+    {
+      "id": "feat_api",
+      "type": "capability",
+      "name": "API",
+      "status": "active",
+      "description": "API module for Atlas Commerce showcase.",
+      "summary": "API sample feature.",
+      "responsibility": "Implement api flows.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "linkedFiles": [
+        {
+          "path": "src/api/inventory.ts",
+          "role": "primary"
+        },
+        {
+          "path": "src/api/orders.ts",
+          "role": "primary"
+        },
+        {
+          "path": "src/api/pricing.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_src"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "feature",
+        "product-authored"
+      ],
+      "parentId": "container_src",
+      "children": [],
+      "refs": []
+    },
+    {
+      "id": "feat_components",
+      "type": "capability",
+      "name": "Components",
+      "status": "active",
+      "description": "Components module for Atlas Commerce showcase.",
+      "summary": "Components sample feature.",
+      "responsibility": "Implement components flows.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "linkedFiles": [
+        {
+          "path": "src/components/OrderSummary.tsx",
+          "role": "primary"
+        },
+        {
+          "path": "src/components/PromoBanner.tsx",
+          "role": "primary"
+        },
+        {
+          "path": "src/components/StockBadge.tsx",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_src"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "feature",
+        "product-authored"
+      ],
+      "parentId": "container_src",
+      "children": [],
+      "refs": []
+    },
+    {
+      "id": "feat_lib",
+      "type": "capability",
+      "name": "Lib",
+      "status": "active",
+      "description": "Lib module for Atlas Commerce showcase.",
+      "summary": "Lib sample feature.",
+      "responsibility": "Implement lib flows.",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "linkedFiles": [
+        {
+          "path": "src/lib/ids.ts",
+          "role": "primary"
+        },
+        {
+          "path": "src/lib/money.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_src"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "feature",
+        "product-authored"
+      ],
+      "parentId": "container_src",
+      "children": [],
+      "refs": []
+    }
+  ],
+  "edges": [
+    {
+      "id": "edge_person_user_uses_system",
+      "source": "person_user",
+      "target": "system_root",
+      "relation": "uses",
+      "label": "Uses",
+      "purpose": "Primary user interaction",
+      "technology": "UI",
+      "confidence": 0.5,
+      "evidence": "Default person actor for C4 context"
+    },
+    {
+      "id": "edge_container_src_feat_checkout",
+      "source": "container_src",
+      "target": "feat_checkout",
+      "relation": "depends_on",
+      "label": "Contains",
+      "purpose": "Module composition",
+      "confidence": 1,
+      "evidence": "Atlas Commerce sample fixture"
+    },
+    {
+      "id": "edge_container_src_feat_inventory",
+      "source": "container_src",
+      "target": "feat_inventory",
+      "relation": "depends_on",
+      "label": "Contains",
+      "purpose": "Module composition",
+      "confidence": 1,
+      "evidence": "Atlas Commerce sample fixture"
+    },
+    {
+      "id": "edge_container_src_feat_orders",
+      "source": "container_src",
+      "target": "feat_orders",
+      "relation": "depends_on",
+      "label": "Contains",
+      "purpose": "Module composition",
+      "confidence": 1,
+      "evidence": "Atlas Commerce sample fixture"
+    },
+    {
+      "id": "edge_container_src_feat_pricing",
+      "source": "container_src",
+      "target": "feat_pricing",
+      "relation": "depends_on",
+      "label": "Contains",
+      "purpose": "Module composition",
+      "confidence": 1,
+      "evidence": "Atlas Commerce sample fixture"
+    },
+    {
+      "id": "edge_container_src_feat_notifications",
+      "source": "container_src",
+      "target": "feat_notifications",
+      "relation": "depends_on",
+      "label": "Contains",
+      "purpose": "Module composition",
+      "confidence": 1,
+      "evidence": "Atlas Commerce sample fixture"
+    },
+    {
+      "id": "edge_container_src_feat_api",
+      "source": "container_src",
+      "target": "feat_api",
+      "relation": "depends_on",
+      "label": "Contains",
+      "purpose": "Module composition",
+      "confidence": 1,
+      "evidence": "Atlas Commerce sample fixture"
+    },
+    {
+      "id": "edge_container_src_feat_components",
+      "source": "container_src",
+      "target": "feat_components",
+      "relation": "depends_on",
+      "label": "Contains",
+      "purpose": "Module composition",
+      "confidence": 1,
+      "evidence": "Atlas Commerce sample fixture"
+    },
+    {
+      "id": "edge_container_src_feat_lib",
+      "source": "container_src",
+      "target": "feat_lib",
+      "relation": "depends_on",
+      "label": "Contains",
+      "purpose": "Module composition",
+      "confidence": 1,
+      "evidence": "Atlas Commerce sample fixture"
+    }
+  ],
+  "fileIndex": [
+    {
+      "path": "src/App.tsx",
+      "type": "other",
+      "nodeIds": [
+        "component_src"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 763
+    },
+    {
+      "path": "src/api/inventory.ts",
+      "type": "api",
+      "nodeIds": [
+        "feat_api"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 497
+    },
+    {
+      "path": "src/api/orders.ts",
+      "type": "api",
+      "nodeIds": [
+        "feat_api"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 1115
+    },
+    {
+      "path": "src/api/pricing.ts",
+      "type": "api",
+      "nodeIds": [
+        "feat_api"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 495
+    },
+    {
+      "path": "src/checkout/CheckoutForm.tsx",
+      "type": "other",
+      "nodeIds": [
+        "feat_checkout"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 1799
+    },
+    {
+      "path": "src/checkout/paymentIntent.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_checkout"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 666
+    },
+    {
+      "path": "src/components/OrderSummary.tsx",
+      "type": "component",
+      "nodeIds": [
+        "feat_components"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 538
+    },
+    {
+      "path": "src/components/PromoBanner.tsx",
+      "type": "component",
+      "nodeIds": [
+        "feat_components"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 274
+    },
+    {
+      "path": "src/components/StockBadge.tsx",
+      "type": "component",
+      "nodeIds": [
+        "feat_components"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 256
+    },
+    {
+      "path": "src/index.ts",
+      "type": "other",
+      "nodeIds": [
+        "component_src"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 272
+    },
+    {
+      "path": "src/inventory/reservations.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_inventory"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 437
+    },
+    {
+      "path": "src/inventory/stockLedger.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_inventory"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 1135
+    },
+    {
+      "path": "src/lib/ids.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_lib"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 145
+    },
+    {
+      "path": "src/lib/money.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_lib"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 580
+    },
+    {
+      "path": "src/main.tsx",
+      "type": "other",
+      "nodeIds": [
+        "component_src"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 165
+    },
+    {
+      "path": "src/notifications/notificationService.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_notifications"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 1190
+    },
+    {
+      "path": "src/notifications/notificationTypes.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_notifications"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 372
+    },
+    {
+      "path": "src/orders/orderService.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_orders"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 1576
+    },
+    {
+      "path": "src/orders/orderTypes.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_orders"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 421
+    },
+    {
+      "path": "src/pricing/priceCalculator.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_pricing"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 1898
+    },
+    {
+      "path": "src/pricing/promotions.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_pricing"
+      ],
+      "imports": [],
+      "exports": [],
+      "status": "normal",
+      "size": 838
+    }
+  ],
+  "topology": {
+    "rootIds": [
+      "person_user",
+      "system_root"
+    ],
+    "maxDepth": 2,
+    "totalNodes": 4
+  },
+  "analysisError": null
+}

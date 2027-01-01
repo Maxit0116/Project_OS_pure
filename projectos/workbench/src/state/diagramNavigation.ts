@@ -1,7 +1,7 @@
 import type { DiagramRef } from '@contracts/index'
 import { diagramRefIsOpenable } from '@contracts/index'
 import { isDiagramSampleArtifactId } from '../components/DiagramGraph/sample/diagramSampleLinks'
-import { isSandboxMode } from '../data/sandboxMode'
+import { isSampleWorkspaceHydrationActive } from '../sampleWorkspace/sampleWorkspaceActive'
 import { getStoreMessage } from '../i18n/storeMessages'
 import { patchDiagramRef } from './agentDiagramRunner'
 import { useChatSessionStore } from './chatSessionStore'
@@ -19,10 +19,10 @@ export async function openDiagramById(
   diagramId: string,
   opts: { from?: DiagramOpenSource } = {},
 ): Promise<boolean> {
-  // Sample diagram ids are sandbox-only. Never auto-enable sample mode in the
-  // normal Workbench — that belongs in `npm run dev:sandbox`.
+  // Sample diagram ids belong to sample-ui-workbench hydration only.
+  // Never auto-enable sample mode for normal repositories.
   if (
-    isSandboxMode() &&
+    isSampleWorkspaceHydrationActive() &&
     isDiagramSampleArtifactId(diagramId) &&
     !useDiagramGraphStore.getState().artifacts.some((item) => item.id === diagramId)
   ) {

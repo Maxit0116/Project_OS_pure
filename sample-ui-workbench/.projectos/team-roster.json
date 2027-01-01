@@ -1,0 +1,42 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "persons": [
+    {
+      "id": "person_ava",
+      "displayName": "Ava Chen",
+      "emails": [
+        "ava@atlas.test"
+      ],
+      "gitAuthors": [
+        "Ava Chen <ava@atlas.test>"
+      ]
+    },
+    {
+      "id": "person_ben",
+      "displayName": "Ben Ortiz",
+      "emails": [
+        "ben@atlas.test"
+      ],
+      "gitAuthors": [
+        "Ben Ortiz <ben@atlas.test>"
+      ]
+    },
+    {
+      "id": "person_cara",
+      "displayName": "Cara Nguyen",
+      "emails": [
+        "cara@atlas.test"
+      ],
+      "gitAuthors": [
+        "Cara Nguyen <cara@atlas.test>"
+      ]
+    },
+    {
+      "id": "person_agent",
+      "displayName": "Atlas Agent",
+      "emails": [],
+      "gitAuthors": []
+    }
+  ]
+}

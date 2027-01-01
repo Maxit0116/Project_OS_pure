@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "diagramId": "diag_checkout_seq",
+  "blocks": [
+    {
+      "id": "nb1",
+      "title": "Why this diagram",
+      "body": "Shows the offline sample path from checkout UI to notifications.",
+      "updatedAt": "2026-12-15T10:00:00.000Z"
+    }
+  ],
+  "updatedAt": "2026-12-15T10:00:00.000Z"
+}

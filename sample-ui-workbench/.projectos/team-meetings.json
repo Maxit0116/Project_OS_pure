@@ -1,0 +1,27 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "meetings": [
+    {
+      "id": "meeting_sprint_review",
+      "title": "Atlas sprint review",
+      "rawTranscript": "Discussed promo stacking and inventory reservation timing.",
+      "proposedDecisions": [
+        {
+          "tempRef": "tmp_dec_1",
+          "title": "Ship VIP stacking",
+          "choice": "Ship VIP15 stackable",
+          "reasons": [
+            "Retention"
+          ],
+          "relatedNodeIds": [
+            "feat_pricing"
+          ]
+        }
+      ],
+      "proposedNodes": [],
+      "status": "applied",
+      "createdAt": "2026-12-01T15:00:00.000Z"
+    }
+  ]
+}

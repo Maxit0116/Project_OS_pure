@@ -1,0 +1,286 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "generatedAt": "2027-01-01T08:27:09.311Z",
+  "roots": [
+    {
+      "id": "tree_container_src",
+      "label": "Atlas Commerce Web",
+      "kind": "folder",
+      "sourceNodeId": "container_src",
+      "status": "normal",
+      "children": [
+        {
+          "id": "tree_component_src",
+          "label": "src module",
+          "kind": "feature",
+          "sourceNodeId": "component_src",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_2e23d222145321d3",
+              "label": "App.tsx",
+              "kind": "file",
+              "path": "src/App.tsx",
+              "sourceNodeId": "component_src",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_6d9f35b4b9919b38",
+              "label": "index.ts",
+              "kind": "file",
+              "path": "src/index.ts",
+              "sourceNodeId": "component_src",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_e8fb297be3a8fdb1",
+              "label": "main.tsx",
+              "kind": "file",
+              "path": "src/main.tsx",
+              "sourceNodeId": "component_src",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "tree_feat_checkout",
+          "label": "Checkout",
+          "kind": "feature",
+          "sourceNodeId": "feat_checkout",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_344bbf3c3340f240",
+              "label": "CheckoutForm.tsx",
+              "kind": "file",
+              "path": "src/checkout/CheckoutForm.tsx",
+              "sourceNodeId": "feat_checkout",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_7b3b8213806e1bb1",
+              "label": "paymentIntent.ts",
+              "kind": "file",
+              "path": "src/checkout/paymentIntent.ts",
+              "sourceNodeId": "feat_checkout",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "tree_feat_inventory",
+          "label": "Inventory",
+          "kind": "feature",
+          "sourceNodeId": "feat_inventory",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_67d7f3c850e4558e",
+              "label": "reservations.ts",
+              "kind": "file",
+              "path": "src/inventory/reservations.ts",
+              "sourceNodeId": "feat_inventory",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_7527081e0d29bfd8",
+              "label": "stockLedger.ts",
+              "kind": "file",
+              "path": "src/inventory/stockLedger.ts",
+              "sourceNodeId": "feat_inventory",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "tree_feat_orders",
+          "label": "Orders",
+          "kind": "feature",
+          "sourceNodeId": "feat_orders",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_5213831ec15bf51f",
+              "label": "orderService.ts",
+              "kind": "file",
+              "path": "src/orders/orderService.ts",
+              "sourceNodeId": "feat_orders",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_6e045ab13eb492a8",
+              "label": "orderTypes.ts",
+              "kind": "file",
+              "path": "src/orders/orderTypes.ts",
+              "sourceNodeId": "feat_orders",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "tree_feat_pricing",
+          "label": "Pricing",
+          "kind": "feature",
+          "sourceNodeId": "feat_pricing",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_c550d5c9466b8dbc",
+              "label": "priceCalculator.ts",
+              "kind": "file",
+              "path": "src/pricing/priceCalculator.ts",
+              "sourceNodeId": "feat_pricing",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_6c032393bbe562f2",
+              "label": "promotions.ts",
+              "kind": "file",
+              "path": "src/pricing/promotions.ts",
+              "sourceNodeId": "feat_pricing",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "tree_feat_notifications",
+          "label": "Notifications",
+          "kind": "feature",
+          "sourceNodeId": "feat_notifications",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_58ef288a31c49be4",
+              "label": "notificationService.ts",
+              "kind": "file",
+              "path": "src/notifications/notificationService.ts",
+              "sourceNodeId": "feat_notifications",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_e3de0e62f65da127",
+              "label": "notificationTypes.ts",
+              "kind": "file",
+              "path": "src/notifications/notificationTypes.ts",
+              "sourceNodeId": "feat_notifications",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "tree_feat_api",
+          "label": "API",
+          "kind": "feature",
+          "sourceNodeId": "feat_api",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_e6e644fe79c94f2b",
+              "label": "inventory.ts",
+              "kind": "api",
+              "path": "src/api/inventory.ts",
+              "sourceNodeId": "feat_api",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_5c2f7907dc035e84",
+              "label": "orders.ts",
+              "kind": "api",
+              "path": "src/api/orders.ts",
+              "sourceNodeId": "feat_api",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_3bc40d523884c119",
+              "label": "pricing.ts",
+              "kind": "api",
+              "path": "src/api/pricing.ts",
+              "sourceNodeId": "feat_api",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "tree_feat_components",
+          "label": "Components",
+          "kind": "feature",
+          "sourceNodeId": "feat_components",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_5d6d713bf2177c78",
+              "label": "OrderSummary.tsx",
+              "kind": "file",
+              "path": "src/components/OrderSummary.tsx",
+              "sourceNodeId": "feat_components",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_de6c7ff459af4b27",
+              "label": "PromoBanner.tsx",
+              "kind": "file",
+              "path": "src/components/PromoBanner.tsx",
+              "sourceNodeId": "feat_components",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_2dd634f24cd55500",
+              "label": "StockBadge.tsx",
+              "kind": "file",
+              "path": "src/components/StockBadge.tsx",
+              "sourceNodeId": "feat_components",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        },
+        {
+          "id": "tree_feat_lib",
+          "label": "Lib",
+          "kind": "feature",
+          "sourceNodeId": "feat_lib",
+          "status": "normal",
+          "children": [
+            {
+              "id": "tree_file_a5d94810fcb0505f",
+              "label": "ids.ts",
+              "kind": "file",
+              "path": "src/lib/ids.ts",
+              "sourceNodeId": "feat_lib",
+              "status": "normal",
+              "children": []
+            },
+            {
+              "id": "tree_file_88de5c7083137d0b",
+              "label": "money.ts",
+              "kind": "file",
+              "path": "src/lib/money.ts",
+              "sourceNodeId": "feat_lib",
+              "status": "normal",
+              "children": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "packs": [
+    {
+      "id": "wf_checkout",
+      "title": "Checkout flow",
+      "status": "draft",
+      "version": 0,
+      "fidelity": "l1",
+      "featureId": "feat_checkout",
+      "screenCount": 2,
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z",
+      "prompt": "L1 wireframe for Atlas checkout with promo field and order summary"
+    }
+  ]
+}

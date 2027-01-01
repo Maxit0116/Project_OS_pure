@@ -1,0 +1,42 @@
+{
+  "id": "wf_checkout",
+  "title": "Checkout flow",
+  "prompt": "L1 wireframe for Atlas checkout with promo field and order summary",
+  "featureId": "feat_checkout",
+  "fidelity": "l1",
+  "status": "draft",
+  "version": 0,
+  "scope": "ui_only",
+  "nonGoals": [
+    "Payment provider UI"
+  ],
+  "flow": [
+    {
+      "id": "flow_checkout_confirm",
+      "fromScreenId": "scr_checkout",
+      "toScreenId": "scr_confirm",
+      "label": "Place order"
+    }
+  ],
+  "screens": [
+    {
+      "id": "scr_checkout",
+      "title": "Checkout",
+      "role": "main",
+      "htmlRelPath": "draft-screens/scr_checkout.html",
+      "regions": [],
+      "notes": "Promo + total"
+    },
+    {
+      "id": "scr_confirm",
+      "title": "Confirmation",
+      "role": "main",
+      "htmlRelPath": "draft-screens/scr_confirm.html",
+      "regions": [],
+      "notes": "Order confirmed"
+    }
+  ],
+  "createdAt": "2026-11-01T09:00:00.000Z",
+  "updatedAt": "2026-12-15T10:00:00.000Z",
+  "visualFamily": "ui-wireframe"
+}

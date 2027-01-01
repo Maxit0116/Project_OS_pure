@@ -1,0 +1,19 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "ideas": [
+    {
+      "id": "idea_gift_note",
+      "rawText": "Allow gift notes on checkout",
+      "problem": "Shoppers cannot leave a gift message",
+      "proposedSolution": "Optional note field on CheckoutForm",
+      "potentialBenefit": "Higher conversion for gift purchases",
+      "relatedNodeIds": [
+        "feat_checkout"
+      ],
+      "suggestedImplementation": "Add note?: string to Order and render in OrderSummary",
+      "createdBy": "person_cara",
+      "createdAt": "2026-12-05T09:30:00.000Z"
+    }
+  ]
+}

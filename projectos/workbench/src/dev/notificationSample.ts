@@ -1,6 +1,5 @@
 /**
- * DEV-ONLY notification playground helpers.
- * Delete this module (and NotificationSamplePanel) before production ship.
+ * Notification sample helpers for DEV / sample-ui-workbench hydration.
  */
 
 import {
@@ -9,6 +8,7 @@ import {
   type AppNotificationKind,
   type PushAppNotificationInput,
 } from '../notifications/notificationCenterTypes'
+import { isSampleWorkspaceHydrationActive } from '../sampleWorkspace/sampleWorkspaceActive'
 import { useNotificationCenterStore } from '../state/notificationCenterStore'
 import { useWorkbenchStore } from '../state/workbenchStore'
 
@@ -111,8 +111,15 @@ const SAMPLE_BODIES: Record<AppNotificationKind, { title: string; body: string }
 }
 
 export function runNotificationSample(scenario: NotificationSampleScenario) {
-  // Normal Workbench production builds never expose this. Sandbox + Vite DEV may.
-  if (!import.meta.env.DEV && import.meta.env.VITE_PROJECTOS_SANDBOX !== '1') return
+  // Normal Workbench production builds never expose this.
+  // Vite DEV, legacy sandbox flag, or sample-ui-workbench hydration may.
+  if (
+    !import.meta.env.DEV &&
+    import.meta.env.VITE_PROJECTOS_SANDBOX !== '1' &&
+    !isSampleWorkspaceHydrationActive()
+  ) {
+    return
+  }
 
   switch (scenario) {
     case 'clear':

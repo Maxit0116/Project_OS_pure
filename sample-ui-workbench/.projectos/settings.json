@@ -1,0 +1,66 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "updatedAt": "2026-12-15T10:00:00.000Z",
+  "presentationMode": true,
+  "execution": {
+    "mode": "auto",
+    "defaultAgentProfileId": "atlas-feature",
+    "defaultModelProfileId": "atlas-local-demo"
+  },
+  "modelProfiles": [
+    {
+      "id": "atlas-local-demo",
+      "name": "Atlas Local Demo",
+      "provider": "openai_compatible",
+      "displayName": "Atlas Local Demo",
+      "model": "atlas-demo-small",
+      "baseUrl": "http://127.0.0.1:9/v1",
+      "apiKeyRef": "secret:atlas-demo-key",
+      "isDefault": true
+    }
+  ],
+  "agentProfiles": [
+    {
+      "id": "atlas-feature",
+      "name": "Atlas Feature Agent",
+      "kind": "feature_change",
+      "systemPrompt": "You are the Atlas Commerce feature agent. Prefer minimal diffs across checkout, pricing, and orders.",
+      "modelProfileId": "atlas-local-demo",
+      "enabledTools": [
+        "readFile",
+        "listFiles",
+        "getContext"
+      ],
+      "stepSequence": [
+        "understand",
+        "retrieve_context",
+        "inspect_files",
+        "plan",
+        "generate_diff",
+        "verify"
+      ]
+    },
+    {
+      "id": "atlas-debug",
+      "name": "Atlas Debug Agent",
+      "kind": "debug_fix",
+      "systemPrompt": "You diagnose checkout and inventory failures with tight file scope.",
+      "modelProfileId": "atlas-local-demo",
+      "enabledTools": [
+        "readFile",
+        "listFiles",
+        "getContext"
+      ],
+      "stepSequence": [
+        "understand",
+        "retrieve_context",
+        "inspect_files",
+        "debug",
+        "plan",
+        "generate_diff",
+        "verify"
+      ]
+    }
+  ]
+}

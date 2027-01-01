@@ -1,0 +1,9 @@
+<!doctype html><html><body style="font-family:sans-serif;padding:24px;background:#0b1220;color:#e8eefc">
+<h1>Checkout sequence</h1>
+<ol>
+  <li>CheckoutForm → quoteCart</li>
+  <li>createOrder → reserveStock</li>
+  <li>paymentIntent → mark paid</li>
+  <li>enqueueNotification(order_confirmed)</li>
+</ol>
+</body></html>

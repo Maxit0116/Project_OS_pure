@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "mode": "mailbox",
+  "lens": "repo",
+  "threads": [
+    {
+      "id": "thread_ops",
+      "kind": "channel",
+      "title": "Ops sync",
+      "memberIds": [
+        "person_me",
+        "person_ben",
+        "person_ava"
+      ],
+      "unread": 1,
+      "updatedAt": 1765792800000
+    }
+  ],
+  "messages": [
+    {
+      "id": "msg_ops_1",
+      "threadId": "thread_ops",
+      "authorId": "person_ben",
+      "body": "Inventory reservation timing is locked \u2014 reserve on createOrder.",
+      "createdAt": 1765792800000,
+      "kind": "text",
+      "status": "sent"
+    }
+  ],
+  "tasks": [],
+  "profiles": {},
+  "updatedAt": "2026-12-15T10:00:00.000Z"
+}

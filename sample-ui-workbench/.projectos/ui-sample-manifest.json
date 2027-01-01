@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "sample-ui-workbench",
+  "name": "Atlas Commerce UI Showcase",
+  "hydrateAllModules": true
+}

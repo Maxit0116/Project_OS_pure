@@ -1,0 +1,31 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "acceptances": [
+    {
+      "id": "acc_checkout",
+      "nodeId": "feat_checkout",
+      "requestedBy": "person_ava",
+      "status": "open",
+      "checklist": [
+        {
+          "id": "chk_1",
+          "requirement": "Promo code applies to quote total",
+          "result": "satisfied",
+          "evidence": [
+            "src/checkout/CheckoutForm.tsx"
+          ],
+          "must": true
+        },
+        {
+          "id": "chk_2",
+          "requirement": "Payment intent created before place order",
+          "result": "unverifiable",
+          "evidence": [],
+          "must": true
+        }
+      ],
+      "createdAt": "2026-12-12T12:00:00.000Z"
+    }
+  ]
+}

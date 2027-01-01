@@ -24,7 +24,10 @@ interface BrowserHtmlDocSampleState {
   stashedDocs: BrowserHtmlDoc[]
   stashedActiveId: string | null
 
-  enable: (scenario?: BrowserHtmlDocSampleScenario) => void
+  enable: (
+    scenario?: BrowserHtmlDocSampleScenario,
+    options?: { openOverlay?: boolean },
+  ) => void
   disable: () => void
   setScenario: (scenario: BrowserHtmlDocSampleScenario) => void
   openSample: (scenario?: BrowserHtmlDocSampleScenario) => void
@@ -41,7 +44,10 @@ function rebuild(scenario: BrowserHtmlDocSampleScenario): Pick<
   }
 }
 
-function applySnapshot(snapshot: BrowserHtmlDocSampleSnapshot) {
+function applySnapshot(
+  snapshot: BrowserHtmlDocSampleSnapshot,
+  options: { openOverlay?: boolean } = {},
+) {
   const browser = useBrowserStore.getState()
   const nonSample = browser.htmlDocs.filter((doc) => !isBrowserSampleDocId(doc.id))
   useBrowserStore.setState({
@@ -49,7 +55,9 @@ function applySnapshot(snapshot: BrowserHtmlDocSampleSnapshot) {
     activeHtmlDocId: snapshot.focusDocId,
     sidebarMode: 'docs',
   })
-  useChatSessionStore.getState().setBrowserOverlayOpen(true)
+  if (options.openOverlay !== false) {
+    useChatSessionStore.getState().setBrowserOverlayOpen(true)
+  }
 }
 
 export const useBrowserHtmlDocSampleStore = create<BrowserHtmlDocSampleState>(
@@ -60,7 +68,7 @@ export const useBrowserHtmlDocSampleStore = create<BrowserHtmlDocSampleState>(
     stashedActiveId: null,
     ...rebuild('gallery'),
 
-    enable: (scenario = get().scenario) => {
+    enable: (scenario = get().scenario, options) => {
       const browser = useBrowserStore.getState()
       const next = rebuild(scenario)
       set({
@@ -72,7 +80,7 @@ export const useBrowserHtmlDocSampleStore = create<BrowserHtmlDocSampleState>(
           : browser.activeHtmlDocId,
         ...next,
       })
-      applySnapshot(next.snapshot)
+      applySnapshot(next.snapshot, options)
     },
 
     disable: () => {

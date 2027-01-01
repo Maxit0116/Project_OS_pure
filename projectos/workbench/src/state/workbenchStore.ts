@@ -2007,6 +2007,18 @@ function startSecondaryWorkspaceHydrate(args: {
     }
   })()
 
+  // Sample-ui-workbench: openWorkspace sets uiSampleWorkspace after an internal
+  // marker read (.projectos is not readable via getFileContent). Non-blocking.
+  void import('../sampleWorkspace').then(({ syncSampleWorkspaceHydration }) => {
+    if (!stillCurrentWorkspace()) return
+    void syncSampleWorkspaceHydration({
+      projectId: project.projectId,
+      uiSampleWorkspace: project.uiSampleWorkspace === true,
+    }).catch((err) => {
+      console.error('[workbench] sample workspace hydration failed', err)
+    })
+  })
+
   void import('../utils/idleSchedule').then(({ scheduleStaggeredIdleTasks }) => {
     scheduleStaggeredIdleTasks(
       [
@@ -3491,6 +3503,9 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     disposeActiveRunSubscriptions(get, set)
     // Cancel restores from the previous project's session before the new one hydrates.
     invalidatePendingRunRestores()
+    void import('../sampleWorkspace').then(({ teardownSampleWorkspaceHydration }) => {
+      void teardownSampleWorkspaceHydration()
+    })
     set({
       phase: 'loading',
       error: null,
@@ -3540,6 +3555,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     disposeActiveRunSubscriptions(get, set)
     // Cancel restores from the previous project's session before the new one hydrates.
     invalidatePendingRunRestores()
+    // Drop sample-ui-workbench hydration immediately on project switch so normal
+    // repos never briefly show leftover sample module state during open.
+    void import('../sampleWorkspace').then(({ teardownSampleWorkspaceHydration }) => {
+      void teardownSampleWorkspaceHydration()
+    })
 
     if (cached) {
       set({

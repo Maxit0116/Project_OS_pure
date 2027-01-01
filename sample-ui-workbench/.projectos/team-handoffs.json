@@ -1,0 +1,31 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "handoffs": [
+    {
+      "id": "handoff_checkout_to_ben",
+      "fromPersonId": "person_ava",
+      "toPersonId": "person_ben",
+      "createdAt": "2026-12-10T18:00:00.000Z",
+      "currentWorkSnapshot": {
+        "focus": "feat_checkout"
+      },
+      "completedNodeIds": [],
+      "currentSummary": "Checkout form ready; needs inventory edge-case review.",
+      "blocked": [
+        {
+          "detail": "Low-stock path still throws raw Error"
+        }
+      ],
+      "nextSteps": [
+        "Add typed insufficient-stock error",
+        "Cover with unit test"
+      ],
+      "importantContext": "Promo stacking decision is locked.",
+      "uncommittedPaths": [
+        "src/checkout/CheckoutForm.tsx"
+      ],
+      "suggestedOwnerPersonId": "person_ben"
+    }
+  ]
+}

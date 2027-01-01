@@ -1,0 +1,21 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "focusedNodeId": "system_root",
+  "focusedFilePath": "src/checkout/CheckoutForm.tsx",
+  "recentChanges": [
+    {
+      "path": "src/pricing/priceCalculator.ts",
+      "action": "modified",
+      "timestamp": "2026-12-15T10:00:00.000Z",
+      "runId": "run_atlas_checkout_pricing"
+    },
+    {
+      "path": "src/api/orders.ts",
+      "action": "created",
+      "timestamp": "2026-12-15T10:00:00.000Z",
+      "runId": "run_atlas_checkout_pricing"
+    }
+  ],
+  "unresolvedErrors": []
+}

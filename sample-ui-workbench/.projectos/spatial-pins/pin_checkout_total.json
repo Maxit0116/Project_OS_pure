@@ -1,0 +1,33 @@
+{
+  "version": "0.1.0",
+  "id": "pin_checkout_total",
+  "projectId": "sample-ui-workbench",
+  "createdAt": "2026-11-01T09:00:00.000Z",
+  "updatedAt": "2026-12-15T10:00:00.000Z",
+  "status": "draft",
+  "title": "Checkout total should reflect stacked VIP promo",
+  "location": {
+    "surface": "workspace",
+    "url": "spatial://workspace/src%2Fcheckout%2FCheckoutForm.tsx",
+    "workspacePath": "src/checkout/CheckoutForm.tsx",
+    "textHint": "Total:"
+  },
+  "annotations": {
+    "version": "0.1.0",
+    "strokes": []
+  },
+  "composer": {
+    "mode": "change",
+    "prompt": "Confirm stacked VIP discount appears in the total line before place order."
+  },
+  "resolve": {
+    "confidence": "snapshot_only",
+    "method": "snapshot"
+  },
+  "captureRect": {
+    "x": 80,
+    "y": 120,
+    "width": 420,
+    "height": 280
+  }
+}
