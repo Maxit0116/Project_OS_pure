@@ -617,7 +617,7 @@ export interface AdaptiveTurnPressureState {
 
 export interface AdaptiveTurnPressureTelemetry {
   /** Number of tool outputs replaced with adaptive digests this call. */
-  adaptiveCompactions: number;
+  adaptiveComped: number;
   /** Total characters removed from tool payloads this call. */
   adaptiveCharsSaved: number;
   /** Always true when the system prefix bytes were not mutated. */
