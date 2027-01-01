@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { ReminderTimelineItem } from '@contracts/index'
 import { useChatSessionStore } from '../../state/chatSessionStore'
-import ReminderGraphOverlay from './ReminderGraphOverlay'
+import ReminderGraphOverlay, { resolveSampleHydrationPage } from './ReminderGraphOverlay'
 import { ReminderTimelineRow, statusLabel } from './ReminderTimelineRow'
 
 const sampleItem: ReminderTimelineItem = {
@@ -31,6 +31,13 @@ describe('ReminderGraphOverlay', () => {
   it('renders nothing when closed', () => {
     useChatSessionStore.setState({ canvasOverlay: 'none', reminderGraphOpen: false })
     expect(renderToStaticMarkup(<ReminderGraphOverlay />)).toBe('')
+  })
+
+  it('keeps notifications/board when sample hydration would otherwise force timeline', () => {
+    expect(resolveSampleHydrationPage('notifications', 'timeline')).toBe('notifications')
+    expect(resolveSampleHydrationPage('board', 'timeline')).toBe('board')
+    expect(resolveSampleHydrationPage('timeline', 'timeline')).toBe('timeline')
+    expect(resolveSampleHydrationPage('timeline', 'notifications')).toBe('notifications')
   })
 })
 

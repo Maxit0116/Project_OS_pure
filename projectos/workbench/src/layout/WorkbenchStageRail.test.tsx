@@ -472,6 +472,15 @@ describe('WorkbenchStageRail', () => {
     agentFlow.secondary.find((a) => a.id === 'agent-pool')!.run()
     expect(useChatSessionStore.getState().agentFlowOpen).toBe(true)
     expect(useWorkbenchStore.getState().agentFlowViewMode).toBe('pool')
+
+    const code = sectors.find((s) => s.id === 'code')!
+    code.secondary.find((a) => a.id === 'diff-review')!.run()
+    expect(useWorkbenchStore.getState().centerTab).toBe('code')
+    expect(useWorkbenchStore.getState().codeSubTab).toBe('diff')
+
+    code.secondary.find((a) => a.id === 'code')!.run()
+    expect(useWorkbenchStore.getState().centerTab).toBe('code')
+    expect(useWorkbenchStore.getState().codeSubTab).toBe('editor')
   })
 
   it('renders secondary arc styles (not floating pills) for the outer ring', () => {

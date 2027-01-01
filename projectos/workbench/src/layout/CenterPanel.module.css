@@ -30,11 +30,6 @@
   flex-direction: column;
 }
 
-/* Tab strip stays interactive above the bleed map. */
-.mapBleed [data-center-tab-bar] {
-  pointer-events: auto;
-}
-
 .mapBleedViewport {
   flex: 1;
   min-height: 0;

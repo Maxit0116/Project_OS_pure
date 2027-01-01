@@ -73,6 +73,18 @@ function openCenterTab(tab: CenterTab): void {
   useWorkbenchStore.getState().openCenterTab(tab)
 }
 
+function openCodeEditor(): void {
+  const wb = useWorkbenchStore.getState()
+  wb.openCenterTab('code')
+  wb.setCodeSubTab('editor')
+}
+
+function openDiffReview(): void {
+  const wb = useWorkbenchStore.getState()
+  wb.openCenterTab('code')
+  wb.setCodeSubTab('diff')
+}
+
 function chat() {
   return useChatSessionStore.getState()
 }
@@ -136,19 +148,19 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       icon: 'view.code',
       labelKey: 'centerTabs.codeDiff',
       previewKey: 'topBar.stageRadial.preview.diff',
-      run: () => openCenterTab('code'),
+      run: openCodeEditor,
       secondary: [
         {
           id: 'code',
           icon: 'view.codeFiles',
           labelKey: 'centerTabs.codeDiff',
-          run: () => openCenterTab('code'),
+          run: openCodeEditor,
         },
         {
           id: 'diff-review',
           icon: 'view.diffReview',
           labelKey: 'topBar.stageRadial.actions.diffReview',
-          run: () => openCenterTab('code'),
+          run: openDiffReview,
         },
       ],
     },

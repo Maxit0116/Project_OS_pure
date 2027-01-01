@@ -1,0 +1,292 @@
+{
+  "version": "0.1.0",
+  "id": "loop_atlas_checkout",
+  "projectId": "sample-ui-workbench",
+  "title": "Atlas checkout promo stacking",
+  "draft": {
+    "revision": 2,
+    "graphPrompt": "Ship stacked VIP promo totals on Atlas checkout: plan, implement CheckoutForm, verify, review, approve.",
+    "nodes": [
+      {
+        "id": "n_planner",
+        "title": "Product Planner",
+        "prompt": "Clarify VIP15 stacking with cart quotes and write acceptance for CheckoutForm totals.",
+        "role": "implement",
+        "type": "agent",
+        "agentRole": "planner",
+        "dutyItems": [
+          {
+            "id": "duty_plan_stack",
+            "text": "Document VIP15 stacking rules against quoteCart",
+            "kind": "machine",
+            "required": true,
+            "source": "user"
+          },
+          {
+            "id": "duty_plan_accept",
+            "text": "List checkout acceptance checks for the total line",
+            "kind": "machine",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 40, "y": 40 }
+      },
+      {
+        "id": "n_plan_review",
+        "title": "Human Review",
+        "prompt": "Review the checkout DevPlan and Accept, Request Changes, or Reject.",
+        "role": "decide",
+        "type": "human",
+        "humanMode": "review",
+        "dutyItems": [
+          {
+            "id": "duty_review_plan",
+            "text": "Accept or reject the checkout promo stacking plan",
+            "kind": "human",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 40, "y": 160 }
+      },
+      {
+        "id": "n_coder",
+        "title": "Frontend Engineer",
+        "prompt": "Update src/checkout/CheckoutForm.tsx so stacked VIP discount appears in the total line.",
+        "role": "implement",
+        "type": "agent",
+        "agentRole": "coder",
+        "dutyItems": [
+          {
+            "id": "duty_code_total",
+            "text": "Show stacked VIP discount on the checkout total line",
+            "kind": "machine",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 40, "y": 280 }
+      },
+      {
+        "id": "n_backend",
+        "title": "Backend Engineer",
+        "prompt": "Keep paymentIntent quote totals aligned with checkout promo stacking.",
+        "role": "implement",
+        "type": "agent",
+        "agentRole": "coder",
+        "dutyItems": [
+          {
+            "id": "duty_pay_quote",
+            "text": "Align paymentIntent quote with stacked VIP totals",
+            "kind": "machine",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 280, "y": 280 }
+      },
+      {
+        "id": "n_merge",
+        "title": "Merge",
+        "prompt": "Wait for checkout UI and payment quote branches, then continue.",
+        "role": "unknown",
+        "type": "logic",
+        "logicKind": "merge",
+        "dutyItems": [
+          {
+            "id": "duty_merge",
+            "text": "Join UI and payment quote work before tests",
+            "kind": "machine",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 160, "y": 400 }
+      },
+      {
+        "id": "n_test",
+        "title": "Run Tests",
+        "prompt": "Run checkout and pricing tests and produce a TestReport.",
+        "role": "verify",
+        "type": "action",
+        "actionIntegration": "test",
+        "actionOperation": "run",
+        "dutyItems": [
+          {
+            "id": "duty_tests",
+            "text": "Checkout and pricing tests pass",
+            "kind": "machine",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 160, "y": 520 }
+      },
+      {
+        "id": "n_condition",
+        "title": "Condition",
+        "prompt": "Branch on test_report.status == passed.",
+        "role": "unknown",
+        "type": "logic",
+        "logicKind": "condition",
+        "dutyItems": [
+          {
+            "id": "duty_branch",
+            "text": "Route pass to review and fail back to Frontend Engineer",
+            "kind": "machine",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 160, "y": 640 }
+      },
+      {
+        "id": "n_reviewer",
+        "title": "Code Reviewer",
+        "prompt": "Review checkout promo stacking for correctness, missing tests, and contract breaks.",
+        "role": "implement",
+        "type": "agent",
+        "agentRole": "reviewer",
+        "dutyItems": [
+          {
+            "id": "duty_review_code",
+            "text": "Review CheckoutForm and paymentIntent diffs",
+            "kind": "machine",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 400, "y": 640 }
+      },
+      {
+        "id": "n_approval",
+        "title": "Approval",
+        "prompt": "Human must approve shipping stacked VIP totals on checkout.",
+        "role": "decide",
+        "type": "human",
+        "humanMode": "approval",
+        "dutyItems": [
+          {
+            "id": "duty_approve",
+            "text": "Approve the checkout promo stacking change",
+            "kind": "human",
+            "required": true,
+            "source": "user"
+          }
+        ],
+        "position": { "x": 400, "y": 760 }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "n_planner",
+        "target": "n_plan_review",
+        "kind": "depends",
+        "prompt": "Hand checkout DevPlan to human review"
+      },
+      {
+        "id": "e2",
+        "source": "n_plan_review",
+        "target": "n_coder",
+        "kind": "depends",
+        "prompt": "On accept, implement checkout total UI"
+      },
+      {
+        "id": "e3",
+        "source": "n_plan_review",
+        "target": "n_backend",
+        "kind": "depends",
+        "prompt": "On accept, align payment quote totals"
+      },
+      {
+        "id": "e4",
+        "source": "n_coder",
+        "target": "n_merge",
+        "kind": "depends",
+        "prompt": "Join checkout UI work"
+      },
+      {
+        "id": "e5",
+        "source": "n_backend",
+        "target": "n_merge",
+        "kind": "depends",
+        "prompt": "Join payment quote work"
+      },
+      {
+        "id": "e6",
+        "source": "n_merge",
+        "target": "n_test",
+        "kind": "depends",
+        "prompt": "Run tests after both branches land"
+      },
+      {
+        "id": "e7",
+        "source": "n_test",
+        "target": "n_condition",
+        "kind": "depends",
+        "prompt": "Branch on TestReport.status"
+      },
+      {
+        "id": "e8",
+        "source": "n_condition",
+        "target": "n_reviewer",
+        "kind": "conditional",
+        "branchKey": "pass",
+        "prompt": "Tests passed → code review"
+      },
+      {
+        "id": "e9",
+        "source": "n_condition",
+        "target": "n_coder",
+        "kind": "conditional",
+        "branchKey": "fail",
+        "prompt": "Tests failed → return errors to Frontend Engineer"
+      },
+      {
+        "id": "e10",
+        "source": "n_reviewer",
+        "target": "n_approval",
+        "kind": "depends",
+        "prompt": "On review pass, request checkout approval"
+      }
+    ],
+    "workGroups": [],
+    "workGroupSeq": 0,
+    "layers": [
+      {
+        "id": "ly_plan",
+        "title": "Plan",
+        "colorKey": "coral",
+        "memberNodeIds": ["n_planner", "n_plan_review"],
+        "createdAt": "2026-12-15T10:00:00.000Z"
+      },
+      {
+        "id": "ly_build",
+        "title": "Build",
+        "colorKey": "sand",
+        "memberNodeIds": ["n_coder", "n_backend", "n_merge"],
+        "createdAt": "2026-12-15T10:00:00.000Z"
+      },
+      {
+        "id": "ly_verify",
+        "title": "Verify",
+        "colorKey": "sage",
+        "memberNodeIds": ["n_test", "n_condition", "n_reviewer", "n_approval"],
+        "createdAt": "2026-12-15T10:00:00.000Z"
+      }
+    ],
+    "layerSeq": 3
+  },
+  "approvedSpecs": [],
+  "instances": [],
+  "linkedSessionIds": ["chat_atlas_checkout"],
+  "composerMode": "ask",
+  "authoringThread": [],
+  "authoringTrace": { "status": "idle", "steps": [] },
+  "draftHistory": [],
+  "draftRedoStack": [],
+  "createdAt": "2026-12-15T10:00:00.000Z",
+  "updatedAt": "2026-12-15T10:00:00.000Z"
+}

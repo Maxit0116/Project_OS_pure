@@ -26,7 +26,6 @@ import EmptyState from '../components/ui/EmptyState'
 import { Code2 } from 'lucide-react'
 import { useSpatialCaptureStore } from '../state/spatialCaptureStore'
 import { setPersistentPanelVisibility } from './persistentPanelInert'
-import CenterTabBar from './CenterTabBar'
 import styles from './CenterPanel.module.css'
 
 interface Props {
@@ -122,8 +121,6 @@ export default function CenterPanel({ mapBleed }: Props) {
 
   return (
     <section className={`${styles.panel} ${mapBleedActive ? styles.mapBleed : ''}`}>
-      <CenterTabBar mapBleed={mapBleedActive} />
-
       <div className={styles.body}>
         <PersistentTabSlot
           tab="function-map"

@@ -1964,8 +1964,14 @@ function startSecondaryWorkspaceHydrate(args: {
     try {
       let settings = await client.getSettings(project.projectId)
       if (!stillCurrentWorkspace()) return
-      const seeded = await seedDeepSeekDevProfile(client, project.projectId)
-      if (seeded) settings = seeded
+      try {
+        const seeded = await seedDeepSeekDevProfile(client, project.projectId)
+        if (seeded) settings = seeded
+      } catch (seedError) {
+        // Never null out an already-loaded valid settings object when DEV seed fails
+        // (e.g. sample agentProfiles referencing profiles the seed used to drop).
+        console.warn('[workbench] deepseek DEV seed failed; keeping loaded settings', seedError)
+      }
       if (!stillCurrentWorkspace()) return
       set({
         settings,
@@ -2025,7 +2031,20 @@ function startSecondaryWorkspaceHydrate(args: {
       [
         () => {
           if (!stillCurrentWorkspace()) return
-          void get().prefetchMarketplaceCatalogs()
+          // Sample hydration injects marketplace fixtures; idle prefetch must not race it.
+          if (
+            project.uiSampleWorkspace === true ||
+            get().project?.uiSampleWorkspace === true
+          ) {
+            return
+          }
+          void import('../sampleWorkspace/sampleWorkspaceActive').then(
+            ({ isSampleWorkspaceHydrationActive }) => {
+              if (!stillCurrentWorkspace()) return
+              if (isSampleWorkspaceHydrationActive()) return
+              void get().prefetchMarketplaceCatalogs()
+            },
+          )
         },
         () => {
           if (!stillCurrentWorkspace()) return
@@ -9071,6 +9090,11 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
   prefetchMarketplaceCatalogs: async () => {
     const { client, project } = get()
     if (!project) return
+    if (project.uiSampleWorkspace === true) return
+    const { isSampleWorkspaceHydrationActive } = await import(
+      '../sampleWorkspace/sampleWorkspaceActive'
+    )
+    if (isSampleWorkspaceHydrationActive()) return
     const projectId = project.projectId
     if (
       marketplacePrefetchInflight &&

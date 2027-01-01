@@ -1,0 +1,15 @@
+{
+  "version": "0.1.0",
+  "heads": [
+    {
+      "id": "loop_atlas_checkout",
+      "title": "Atlas checkout promo stacking",
+      "status": "draft",
+      "linkedSessionIds": ["chat_atlas_checkout"],
+      "draftRevision": 2,
+      "createdAt": "2026-12-15T10:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z"
+    }
+  ],
+  "lastActiveId": "loop_atlas_checkout"
+}

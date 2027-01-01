@@ -1,0 +1,46 @@
+{
+  "version": "0.1.0",
+  "id": "cap_checkout_total",
+  "projectId": "sample-ui-workbench",
+  "createdAt": "2026-12-15T10:00:00.000Z",
+  "updatedAt": "2026-12-15T10:05:00.000Z",
+  "status": "archived",
+  "title": "Checkout total VIP stacking",
+  "folderId": "capfold_checkout",
+  "location": {
+    "surface": "workspace",
+    "url": "spatial://workspace/src%2Fcheckout%2FCheckoutForm.tsx",
+    "workspacePath": "src/checkout/CheckoutForm.tsx",
+    "textHint": "Total:"
+  },
+  "viewport": { "width": 1280, "height": 800 },
+  "backdropAssetPath": ".projectos/spatial-captures/assets/cap_checkout_total-backdrop.png",
+  "regions": [
+    {
+      "id": "region_total",
+      "captureRect": { "x": 80, "y": 120, "width": 420, "height": 280 },
+      "mode": "change",
+      "regionPrompt": "Confirm stacked VIP discount appears in the total line before place order.",
+      "drawStrokes": [],
+      "snapshotAssetPath": ".projectos/spatial-pins/assets/pin_checkout_total.png",
+      "flowComplete": true,
+      "showAnchors": false,
+      "tool": "arrow",
+      "stencils": [],
+      "arrows": [
+        {
+          "id": "arrow_total",
+          "index": 1,
+          "color": "#4c7dff",
+          "anchor": "top",
+          "head": { "x": 0.5, "y": 0 },
+          "tail": { "x": 0.5, "y": -0.4 },
+          "composeAttach": "bottom",
+          "prompt": "Checkout total should reflect stacked VIP promo",
+          "pinId": "pin_checkout_total",
+          "status": "draft"
+        }
+      ]
+    }
+  ]
+}

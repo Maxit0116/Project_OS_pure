@@ -4940,6 +4940,11 @@ const en = {
   settings: {
     title: 'Settings',
     close: 'Close settings',
+    loadingTitle: 'Loading settings…',
+    loadingDesc: 'Fetching workspace settings.',
+    unavailableTitle: 'Settings unavailable',
+    unavailableDesc: 'Settings could not be loaded for this workspace. Retry to try again.',
+    retry: 'Retry',
     searchPlaceholder: 'Search settings',
     searchAria: 'Search settings',
     searchShortcutMac: '⌘F',

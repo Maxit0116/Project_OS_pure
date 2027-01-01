@@ -9,16 +9,19 @@ import { useChatSessionStore } from '../state/chatSessionStore'
 import { useNotificationCenterStore } from '../state/notificationCenterStore'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { isUiSampleWorkspaceProject } from './detectUiSampleManifest'
+import { hasOpenEditorFiles } from '../components/CodeEditor/editorPaneHelpers'
 import {
   activateSampleWorkspaceHydration,
   assertSampleViewsPopulated,
   getSampleWorkspaceHydrationStatus,
+  SAMPLE_EDITOR_FILE_PATH,
   syncSampleWorkspaceHydration,
   teardownSampleWorkspaceHydration,
 } from './SampleWorkspaceHydrator'
 import { SAMPLE_DIFF_RUN_ID } from './sampleDiffFixture'
 import { isSampleWorkspaceHydrationActive } from './sampleWorkspaceActive'
 import { STAGE_RADIAL_SAMPLE_VIEW_IDS } from './stageRadialSampleViews'
+import { initialEditorLayout } from '../components/CodeEditor/editorPaneHelpers'
 
 describe('isUiSampleWorkspaceProject', () => {
   it('requires the runtime openWorkspace flag', () => {
@@ -32,6 +35,16 @@ describe('isUiSampleWorkspaceProject', () => {
 describe('SampleWorkspaceHydrator', () => {
   beforeEach(async () => {
     await teardownSampleWorkspaceHydration()
+    // Session sample store schedules nested-view init via window.setTimeout.
+    if (typeof globalThis.window === 'undefined') {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        value: {
+          setTimeout: globalThis.setTimeout.bind(globalThis),
+          clearTimeout: globalThis.clearTimeout.bind(globalThis),
+        },
+      })
+    }
     useNotificationCenterStore.setState({ items: [], expandedGroups: {} })
     useWorkbenchStore.setState({
       centerTab: 'function-map',
@@ -116,6 +129,49 @@ describe('SampleWorkspaceHydrator', () => {
     expect(useSessionGraphSampleStore.getState().enabled).toBe(true)
     expect(useDiagramGraphSampleStore.getState().enabled).toBe(true)
     expect(useBrowserHtmlDocSampleStore.getState().enabled).toBe(true)
+  })
+
+  it('pre-opens a sample source file without stealing Function Map focus', async () => {
+    const layout = initialEditorLayout()
+    const previousClient = useWorkbenchStore.getState().client
+    const previousProject = useWorkbenchStore.getState().project
+    useWorkbenchStore.setState({
+      centerTab: 'function-map',
+      leftPanelOpen: true,
+      rightPanelOpen: false,
+      rightPanelTab: 'chat',
+      ...layout,
+      editorBuffers: {},
+      editorSavedBuffers: {},
+      selectedFilePath: null,
+      client: {
+        getFileContent: async () =>
+          'export function CheckoutForm() { return null }\n',
+        getSessionWorkspacePrefs: async () => ({}),
+        getChatSessionIndex: async () => ({ version: '0.1.0', heads: [], lastActiveId: null }),
+      } as never,
+      project: {
+        projectId: 'sample-ui-workbench',
+        uiSampleWorkspace: true,
+      } as never,
+    })
+
+    try {
+      await activateSampleWorkspaceHydration({
+        projectId: 'sample-ui-workbench',
+        uiSampleWorkspace: true,
+      })
+
+      expect(useWorkbenchStore.getState().centerTab).toBe('function-map')
+      expect(hasOpenEditorFiles(useWorkbenchStore.getState().editorPanes)).toBe(true)
+      expect(useWorkbenchStore.getState().selectedFilePath).toBe(SAMPLE_EDITOR_FILE_PATH)
+      expect(useWorkbenchStore.getState().editorBuffers[SAMPLE_EDITOR_FILE_PATH]).toContain(
+        'CheckoutForm',
+      )
+    } finally {
+      await teardownSampleWorkspaceHydration()
+      useWorkbenchStore.setState({ project: previousProject, client: previousClient })
+    }
   })
 
   it('tears down cleanly so a normal project stays empty of sample state', async () => {

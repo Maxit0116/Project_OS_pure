@@ -3,7 +3,7 @@
   /*
    * 4-level surface luminance hierarchy (dark):
    *   L0 --surface-canvas   recessed well (map / code viewport) — deepest
-   *   L1 --surface-chrome   shell frame (sidebar, top bar, CenterTabBar, right rail)
+   *   L1 --surface-chrome   shell frame (sidebar, top bar, right rail)
    *   L2 --surface-panel    active tab body, inspector/chat cards, input wells
    *   L3 --surface-elevated transient popovers, dialogs, command palette, radial
    * Accent remains selection-only; regions separate by tone + hairline borders.

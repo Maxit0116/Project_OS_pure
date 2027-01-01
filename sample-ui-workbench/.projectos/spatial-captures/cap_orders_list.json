@@ -1,0 +1,46 @@
+{
+  "version": "0.1.0",
+  "id": "cap_orders_list",
+  "projectId": "sample-ui-workbench",
+  "createdAt": "2026-12-15T09:30:00.000Z",
+  "updatedAt": "2026-12-15T09:40:00.000Z",
+  "status": "archived",
+  "title": "Orders list refund row",
+  "folderId": "capfold_checkout",
+  "location": {
+    "surface": "workspace",
+    "url": "spatial://workspace/src%2Forders%2ForderService.ts",
+    "workspacePath": "src/orders/orderService.ts",
+    "textHint": "Refund"
+  },
+  "viewport": { "width": 1280, "height": 800 },
+  "backdropAssetPath": ".projectos/spatial-captures/assets/cap_orders_list-backdrop.png",
+  "regions": [
+    {
+      "id": "region_refund",
+      "captureRect": { "x": 64, "y": 180, "width": 560, "height": 220 },
+      "mode": "ask",
+      "askSubMode": "chat",
+      "regionPrompt": "Explain how refund rows surface after VIP promo stacking changes checkout totals.",
+      "drawStrokes": [],
+      "flowComplete": true,
+      "showAnchors": false,
+      "tool": "arrow",
+      "stencils": [],
+      "arrows": [
+        {
+          "id": "arrow_refund",
+          "index": 1,
+          "color": "#2bb673",
+          "anchor": "left",
+          "head": { "x": 0, "y": 0.5 },
+          "tail": { "x": -0.35, "y": 0.5 },
+          "composeAttach": "right",
+          "prompt": "Highlight refund affordance for VIP checkout orders",
+          "pinId": "pin_checkout_total",
+          "status": "draft"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "version": "0.1.0",
+  "heads": [
+    {
+      "id": "cap_checkout_total",
+      "projectId": "sample-ui-workbench",
+      "status": "archived",
+      "title": "Checkout total VIP stacking",
+      "folderId": "capfold_checkout",
+      "updatedAt": "2026-12-15T10:05:00.000Z",
+      "createdAt": "2026-12-15T10:00:00.000Z",
+      "regionCount": 1,
+      "runningCount": 0,
+      "thumbnailAssetPath": ".projectos/spatial-captures/assets/cap_checkout_total-backdrop.png"
+    },
+    {
+      "id": "cap_orders_list",
+      "projectId": "sample-ui-workbench",
+      "status": "archived",
+      "title": "Orders list refund row",
+      "folderId": "capfold_checkout",
+      "updatedAt": "2026-12-15T09:40:00.000Z",
+      "createdAt": "2026-12-15T09:30:00.000Z",
+      "regionCount": 1,
+      "runningCount": 0,
+      "thumbnailAssetPath": ".projectos/spatial-captures/assets/cap_orders_list-backdrop.png"
+    }
+  ],
+  "folders": [
+    {
+      "id": "capfold_checkout",
+      "name": "CheckoutUX",
+      "memberSessionIds": ["cap_checkout_total", "cap_orders_list"],
+      "createdAt": "2026-12-15T09:30:00.000Z",
+      "updatedAt": "2026-12-15T10:05:00.000Z"
+    }
+  ]
+}
