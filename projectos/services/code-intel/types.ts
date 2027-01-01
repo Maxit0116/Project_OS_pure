@@ -19,9 +19,25 @@ export type SupportedLanguage =
   | "python"
   | "go"
   | "rust"
+  | "java"
+  | "cpp"
+  | "csharp"
+  | "c"
+  | "php"
+  | "swift"
   | "unknown";
 
-export type LspLanguageId = "typescript" | "python" | "go" | "rust";
+/** Warm LSP pool languages. C shares `cpp` (clangd); JS shares `typescript`. */
+export type LspLanguageId =
+  | "typescript"
+  | "python"
+  | "go"
+  | "rust"
+  | "java"
+  | "cpp"
+  | "csharp"
+  | "php"
+  | "swift";
 
 export interface CodeSymbol {
   kind: SymbolKind;
@@ -118,8 +134,8 @@ export interface SymbolGraphIndexStats {
 
 /**
  * Optional external grammar plugin slot. Implementations may replace the
- * built-in structural extractors for Python / Go / Rust without changing the
- * SymbolGraph public API.
+ * built-in structural extractors for Python / Go / Rust / Java / C / C++ /
+ * C# / PHP / Swift without changing the SymbolGraph public API.
  */
 export interface TreeSitterAdapter {
   readonly id: string;
@@ -246,6 +262,8 @@ export interface LspServerSpec {
   language: LspLanguageId;
   command: string;
   args: string[];
+  /** Alternate binaries probed when the primary command is missing. */
+  alternateCommands?: readonly { command: string; args: string[] }[];
 }
 
 export interface LspPoolOptions {

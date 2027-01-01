@@ -1,9 +1,9 @@
 /**
  * Multi-language incremental symbol & dependency graph.
  *
- * TypeScript/JavaScript use the TypeScript compiler API. Python, Go, and Rust
- * use deterministic structural extractors, with an optional TreeSitterAdapter
- * plugin slot for external grammar packs.
+ * TypeScript/JavaScript use the TypeScript compiler API. Python, Go, Rust,
+ * Java, C, C++, C#, PHP, and Swift use deterministic structural extractors,
+ * with an optional TreeSitterAdapter plugin slot for external grammar packs.
  */
 
 import { createHash } from "node:crypto";
@@ -17,6 +17,10 @@ import { dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import ts from "typescript";
 
+import {
+  ALL_SOURCE_EXTENSIONS,
+  languageForSourcePath,
+} from "./language-registry.js";
 import type {
   CodeSymbol,
   FileFingerprint,
@@ -32,17 +36,7 @@ import type {
   TreeSitterAdapter,
 } from "./types.js";
 
-const SOURCE_EXTENSIONS = new Set([
-  ".ts",
-  ".tsx",
-  ".js",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-  ".py",
-  ".go",
-  ".rs",
-]);
+const SOURCE_EXTENSIONS = ALL_SOURCE_EXTENSIONS;
 
 const SKIP_DIR_NAMES = new Set([
   ".git",
@@ -57,9 +51,27 @@ const SKIP_DIR_NAMES = new Set([
   "__pycache__",
   ".venv",
   "venv",
+  "bin",
+  "obj",
+  ".gradle",
+  ".idea",
+  ".jdtls-workspace",
+  "Pods",
+  ".build",
+  "DerivedData",
+  "vendor/bundle",
 ]);
 
-const TS_LIKE = new Set([".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
+const TS_LIKE = new Set([
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+]);
 
 export interface SymbolGraphOptions {
   root: string;
@@ -521,6 +533,24 @@ export class SymbolGraph {
     if (language === "rust") {
       return extractRustFile(this.root, rel, source, fingerprint);
     }
+    if (language === "java") {
+      return extractJavaFile(this.root, rel, source, fingerprint);
+    }
+    if (language === "cpp") {
+      return extractCppFile(this.root, rel, source, fingerprint);
+    }
+    if (language === "c") {
+      return extractCFile(this.root, rel, source, fingerprint);
+    }
+    if (language === "csharp") {
+      return extractCSharpFile(this.root, rel, source, fingerprint);
+    }
+    if (language === "php") {
+      return extractPhpFile(this.root, rel, source, fingerprint);
+    }
+    if (language === "swift") {
+      return extractSwiftFile(this.root, rel, source, fingerprint);
+    }
     return {
       path: rel,
       language,
@@ -786,15 +816,7 @@ function estimateSourceTokens(text: string): number {
 }
 
 export function languageForPath(path: string): SupportedLanguage {
-  const ext = extname(path).toLowerCase();
-  if (ext === ".ts" || ext === ".tsx") return "typescript";
-  if (ext === ".js" || ext === ".jsx" || ext === ".mjs" || ext === ".cjs") {
-    return "javascript";
-  }
-  if (ext === ".py") return "python";
-  if (ext === ".go") return "go";
-  if (ext === ".rs") return "rust";
-  return "unknown";
+  return languageForSourcePath(path);
 }
 
 export function fingerprintFile(absPath: string): FileFingerprint {
@@ -848,12 +870,26 @@ function resolveSpecifier(
     `${candidate}.py`,
     `${candidate}.go`,
     `${candidate}.rs`,
+    `${candidate}.java`,
+    `${candidate}.cpp`,
+    `${candidate}.cc`,
+    `${candidate}.cxx`,
+    `${candidate}.c`,
+    `${candidate}.h`,
+    `${candidate}.hpp`,
+    `${candidate}.hh`,
+    `${candidate}.hxx`,
+    `${candidate}.cs`,
+    `${candidate}.php`,
+    `${candidate}.swift`,
     join(candidate, "index.ts"),
     join(candidate, "index.tsx"),
     join(candidate, "index.js"),
     join(candidate, "index.py"),
     join(candidate, "mod.rs"),
     join(candidate, "lib.rs"),
+    join(candidate, "index.php"),
+    join(candidate, "main.swift"),
   ];
   for (const abs of tried) {
     if (existsSync(abs) && statSync(abs).isFile()) {
@@ -1584,6 +1620,652 @@ function extractRustFile(
   return {
     path: rel,
     language: "rust",
+    fingerprint,
+    symbols,
+    imports,
+    exports: [...new Set(exports)].sort(),
+  };
+}
+
+/** Bounded workspace walk to resolve `Foo.java` / `Foo.cs` style imports. */
+function findSourceByBasename(
+  root: string,
+  fileName: string,
+  maxFiles = 2_500,
+): string | undefined {
+  const stack = [root];
+  let scanned = 0;
+  while (stack.length > 0 && scanned < maxFiles) {
+    const dir = stack.pop()!;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (entry.name === "." || entry.name === "..") continue;
+      if (SKIP_DIR_NAMES.has(entry.name)) continue;
+      const abs = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(abs);
+        continue;
+      }
+      scanned += 1;
+      if (entry.name === fileName) {
+        return normalizeRel(relative(root, abs));
+      }
+      if (scanned >= maxFiles) break;
+    }
+  }
+  return undefined;
+}
+
+function extractJavaFile(
+  root: string,
+  rel: string,
+  source: string,
+  fingerprint: FileFingerprint,
+): FileSymbolRecord {
+  const lines = source.split(/\r?\n/u);
+  const symbols: CodeSymbol[] = [];
+  const imports: ImportRecord[] = [];
+  const exports: string[] = [];
+
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    const text = raw.trim();
+    if (!text || text.startsWith("//") || text.startsWith("*") || text.startsWith("/*")) {
+      return;
+    }
+
+    const importMatch = /^import\s+(?:static\s+)?([A-Za-z_][\w.]*)\s*;/u.exec(text);
+    if (importMatch?.[1]) {
+      const specifier = importMatch[1];
+      const record: ImportRecord = { specifier };
+      const simple = specifier.split(".").pop();
+      if (simple && /^[A-Z]/u.test(simple)) {
+        const resolved =
+          findSourceByBasename(root, `${simple}.java`) ??
+          resolveSpecifier(root, rel, `./${simple}`);
+        if (resolved) record.resolvedPath = resolved;
+      }
+      imports.push(record);
+      return;
+    }
+
+    const typeMatch =
+      /^(?:(?:public|protected|private|abstract|final|sealed|static|strictfp)\s+)*(class|interface|enum|record)\s+([A-Za-z_]\w*)/u.exec(
+        text,
+      );
+    if (typeMatch?.[1] && typeMatch[2]) {
+      const rawKind = typeMatch[1];
+      const name = typeMatch[2];
+      const kind: SymbolKind =
+        rawKind === "interface"
+          ? "interface"
+          : rawKind === "enum" || rawKind === "record"
+            ? "type"
+            : "class";
+      const exported = /\bpublic\b/u.test(text);
+      const extendsMatch = /\bextends\s+([A-Za-z_][\w.]*)/u.exec(text);
+      const implementsMatch = /\bimplements\s+([^{]+)/u.exec(text);
+      const symbol: CodeSymbol = {
+        kind,
+        name,
+        exported,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, ""),
+        path: rel,
+        language: "java",
+      };
+      if (extendsMatch?.[1]) {
+        symbol.extendsNames = [extendsMatch[1].split("<")[0]!.split(".").pop()!];
+      }
+      if (implementsMatch?.[1]) {
+        symbol.implementsNames = implementsMatch[1]
+          .split(",")
+          .map((part) => part.trim().split("<")[0]!.split(".").pop()!)
+          .filter(Boolean);
+      }
+      symbols.push(symbol);
+      if (exported) exports.push(name);
+      return;
+    }
+
+    const methodMatch =
+      /^(?:(?:public|protected|private|static|final|synchronized|abstract|default|native)\s+)+(?:<[^>]+>\s+)?[\w.<>,\[\]?]+\s+([A-Za-z_]\w*)\s*\(/u.exec(
+        text,
+      );
+    if (methodMatch?.[1] && methodMatch[1] !== text.split(/\s+/u)[0]) {
+      const name = methodMatch[1];
+      if (["if", "for", "while", "switch", "catch", "return", "new", "throw"].includes(name)) {
+        return;
+      }
+      const exported = /\bpublic\b/u.test(text);
+      symbols.push({
+        kind: "method",
+        name,
+        exported,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, "").replace(/;\s*$/u, ""),
+        path: rel,
+        language: "java",
+      });
+      if (exported) exports.push(name);
+    }
+  });
+
+  return {
+    path: rel,
+    language: "java",
+    fingerprint,
+    symbols,
+    imports,
+    exports: [...new Set(exports)].sort(),
+  };
+}
+
+function extractCppLikeFile(
+  root: string,
+  rel: string,
+  source: string,
+  fingerprint: FileFingerprint,
+  language: "c" | "cpp",
+): FileSymbolRecord {
+  const lines = source.split(/\r?\n/u);
+  const symbols: CodeSymbol[] = [];
+  const imports: ImportRecord[] = [];
+  const exports: string[] = [];
+
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    const text = raw.trim();
+    if (!text || text.startsWith("//")) return;
+
+    const includeMatch = /^#\s*include\s*([<"])([^>"]+)[>"]/u.exec(text);
+    if (includeMatch?.[1] && includeMatch[2]) {
+      const quoted = includeMatch[1] === '"';
+      const specifier = includeMatch[2];
+      const record: ImportRecord = {
+        specifier: quoted ? `"${specifier}"` : `<${specifier}>`,
+      };
+      if (quoted) {
+        const resolved =
+          resolveSpecifier(root, rel, `./${specifier}`) ??
+          findSourceByBasename(root, specifier.split("/").pop()!);
+        if (resolved) record.resolvedPath = resolved;
+      }
+      imports.push(record);
+      return;
+    }
+
+    if (language === "cpp") {
+      const usingMatch = /^using\s+(?:namespace\s+)?([^;]+);/u.exec(text);
+      if (usingMatch?.[1]) {
+        imports.push({ specifier: usingMatch[1].trim() });
+        return;
+      }
+
+      const classMatch =
+        /^(?:template\s*<[^>]*>\s*)?(class|struct)\s+([A-Za-z_]\w*)/u.exec(text);
+      if (classMatch?.[1] && classMatch[2]) {
+        const name = classMatch[2];
+        const kind: SymbolKind = classMatch[1] === "struct" ? "struct" : "class";
+        const bases = /\s*:\s*([^{]+)/u.exec(text)?.[1];
+        const symbol: CodeSymbol = {
+          kind,
+          name,
+          exported: true,
+          startLine: line,
+          endLine: line,
+          signature: text.replace(/\s*\{\s*$/u, ""),
+          path: rel,
+          language,
+        };
+        if (bases) {
+          symbol.extendsNames = bases
+            .split(",")
+            .map((part) =>
+              part
+                .replace(/^\s*(?:public|protected|private|virtual)\s+/u, "")
+                .trim()
+                .split("<")[0]!
+                .split("::")
+                .pop()!,
+            )
+            .filter(Boolean);
+        }
+        symbols.push(symbol);
+        exports.push(name);
+        return;
+      }
+    }
+
+    const enumMatch = /^(?:typedef\s+)?enum(?:\s+class)?\s+([A-Za-z_]\w*)/u.exec(text);
+    if (enumMatch?.[1]) {
+      symbols.push({
+        kind: "type",
+        name: enumMatch[1],
+        exported: true,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, ""),
+        path: rel,
+        language,
+      });
+      exports.push(enumMatch[1]);
+      return;
+    }
+
+    const structMatch = /^(?:typedef\s+)?struct\s+([A-Za-z_]\w*)/u.exec(text);
+    if (structMatch?.[1] && language === "c") {
+      symbols.push({
+        kind: "struct",
+        name: structMatch[1],
+        exported: true,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, ""),
+        path: rel,
+        language,
+      });
+      exports.push(structMatch[1]);
+      return;
+    }
+
+    // Top-level function: return-type name(
+    if (/^(?:template\s*<[^>]*>\s*)?(?:[\w:<>*&]+(?:\s+|\s*[*&]\s*))+([A-Za-z_]\w*)\s*\(/u.test(text) &&
+      !/^\s*(?:if|for|while|switch|return|else)\b/u.test(text) &&
+      !text.includes("=")) {
+      const fn =
+        /^(?:template\s*<[^>]*>\s*)?(?:[\w:<>*&]+(?:\s+|\s*[*&]\s*))+([A-Za-z_]\w*)\s*\(/u.exec(
+          text,
+        );
+      if (fn?.[1] && !["if", "for", "while", "switch", "return"].includes(fn[1])) {
+        // Skip constructors named after known class patterns when indented.
+        if (/^\s+/u.test(raw)) {
+          symbols.push({
+            kind: "method",
+            name: fn[1],
+            exported: false,
+            startLine: line,
+            endLine: line,
+            signature: text.replace(/\s*\{\s*$/u, "").replace(/;\s*$/u, ""),
+            path: rel,
+            language,
+          });
+        } else {
+          symbols.push({
+            kind: "function",
+            name: fn[1],
+            exported: true,
+            startLine: line,
+            endLine: line,
+            signature: text.replace(/\s*\{\s*$/u, "").replace(/;\s*$/u, ""),
+            path: rel,
+            language,
+          });
+          exports.push(fn[1]);
+        }
+      }
+    }
+  });
+
+  return {
+    path: rel,
+    language,
+    fingerprint,
+    symbols,
+    imports,
+    exports: [...new Set(exports)].sort(),
+  };
+}
+
+function extractCppFile(
+  root: string,
+  rel: string,
+  source: string,
+  fingerprint: FileFingerprint,
+): FileSymbolRecord {
+  return extractCppLikeFile(root, rel, source, fingerprint, "cpp");
+}
+
+function extractCFile(
+  root: string,
+  rel: string,
+  source: string,
+  fingerprint: FileFingerprint,
+): FileSymbolRecord {
+  return extractCppLikeFile(root, rel, source, fingerprint, "c");
+}
+
+function extractCSharpFile(
+  root: string,
+  rel: string,
+  source: string,
+  fingerprint: FileFingerprint,
+): FileSymbolRecord {
+  const lines = source.split(/\r?\n/u);
+  const symbols: CodeSymbol[] = [];
+  const imports: ImportRecord[] = [];
+  const exports: string[] = [];
+
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    const text = raw.trim();
+    if (!text || text.startsWith("//")) return;
+
+    const usingMatch = /^using\s+(?:static\s+)?([A-Za-z_][\w.]*)\s*;/u.exec(text);
+    if (usingMatch?.[1]) {
+      const specifier = usingMatch[1];
+      const record: ImportRecord = { specifier };
+      const simple = specifier.split(".").pop();
+      if (simple && /^[A-Z]/u.test(simple)) {
+        const resolved =
+          findSourceByBasename(root, `${simple}.cs`) ??
+          resolveSpecifier(root, rel, `./${simple}`);
+        if (resolved) record.resolvedPath = resolved;
+      }
+      imports.push(record);
+      return;
+    }
+
+    const typeMatch =
+      /^(?:(?:public|internal|protected|private|abstract|sealed|static|partial|readonly)\s+)*(class|interface|struct|enum|record)\s+([A-Za-z_]\w*)/u.exec(
+        text,
+      );
+    if (typeMatch?.[1] && typeMatch[2]) {
+      const rawKind = typeMatch[1];
+      const name = typeMatch[2];
+      const kind: SymbolKind =
+        rawKind === "interface"
+          ? "interface"
+          : rawKind === "struct"
+            ? "struct"
+            : rawKind === "enum" || rawKind === "record"
+              ? "type"
+              : "class";
+      const exported = /\bpublic\b/u.test(text);
+      const bases = /:\s*([^{]+)/u.exec(text)?.[1];
+      const symbol: CodeSymbol = {
+        kind,
+        name,
+        exported,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, ""),
+        path: rel,
+        language: "csharp",
+      };
+      if (bases) {
+        const names = bases
+          .split(",")
+          .map((part) => part.trim().split("<")[0]!.split(".").pop()!)
+          .filter(Boolean);
+        if (kind === "interface") symbol.extendsNames = names;
+        else if (names.length > 0) {
+          symbol.extendsNames = [names[0]!];
+          if (names.length > 1) symbol.implementsNames = names.slice(1);
+        }
+      }
+      symbols.push(symbol);
+      if (exported) exports.push(name);
+      return;
+    }
+
+    const methodMatch =
+      /^(?:(?:public|private|protected|internal|static|virtual|override|async|sealed|extern)\s+)+[\w.<>,\[\]?]+\s+([A-Za-z_]\w*)\s*\(/u.exec(
+        text,
+      );
+    if (methodMatch?.[1]) {
+      const name = methodMatch[1];
+      if (["if", "for", "while", "switch", "catch", "return", "using"].includes(name)) {
+        return;
+      }
+      const exported = /\bpublic\b/u.test(text);
+      symbols.push({
+        kind: "method",
+        name,
+        exported,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, "").replace(/;\s*$/u, ""),
+        path: rel,
+        language: "csharp",
+      });
+      if (exported) exports.push(name);
+    }
+  });
+
+  return {
+    path: rel,
+    language: "csharp",
+    fingerprint,
+    symbols,
+    imports,
+    exports: [...new Set(exports)].sort(),
+  };
+}
+
+function extractPhpFile(
+  root: string,
+  rel: string,
+  source: string,
+  fingerprint: FileFingerprint,
+): FileSymbolRecord {
+  const lines = source.split(/\r?\n/u);
+  const symbols: CodeSymbol[] = [];
+  const imports: ImportRecord[] = [];
+  const exports: string[] = [];
+
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    const text = raw.trim();
+    if (!text || text.startsWith("//") || text.startsWith("#") || text.startsWith("*")) {
+      return;
+    }
+
+    const useMatch = /^use\s+(function\s+|const\s+)?([^;]+);/u.exec(text);
+    if (useMatch?.[2]) {
+      const specifier = useMatch[2].trim().split(/\s+as\s+/iu)[0]!.trim();
+      const record: ImportRecord = { specifier };
+      const simple = specifier.split("\\").pop();
+      if (simple && /^[A-Z]/u.test(simple)) {
+        const resolved =
+          findSourceByBasename(root, `${simple}.php`) ??
+          resolveSpecifier(root, rel, `./${simple}`);
+        if (resolved) record.resolvedPath = resolved;
+      }
+      imports.push(record);
+      return;
+    }
+
+    const requireMatch =
+      /^(?:require|include)(?:_once)?\s*\(?\s*['"]([^'"]+)['"]/u.exec(text);
+    if (requireMatch?.[1]) {
+      const specifier = requireMatch[1];
+      const record: ImportRecord = { specifier };
+      const resolved = resolveSpecifier(root, rel, specifier.startsWith(".") ? specifier : `./${specifier}`);
+      if (resolved) record.resolvedPath = resolved;
+      imports.push(record);
+      return;
+    }
+
+    const typeMatch =
+      /^(?:(?:abstract|final|readonly)\s+)*(class|interface|trait|enum)\s+([A-Za-z_]\w*)/u.exec(
+        text,
+      );
+    if (typeMatch?.[1] && typeMatch[2]) {
+      const rawKind = typeMatch[1];
+      const name = typeMatch[2];
+      const kind: SymbolKind =
+        rawKind === "interface" || rawKind === "trait"
+          ? "interface"
+          : rawKind === "enum"
+            ? "type"
+            : "class";
+      const extendsMatch = /\bextends\s+([A-Za-z_\\]\w*)/u.exec(text);
+      const implementsMatch = /\bimplements\s+([^{]+)/u.exec(text);
+      const symbol: CodeSymbol = {
+        kind,
+        name,
+        exported: true,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, ""),
+        path: rel,
+        language: "php",
+      };
+      if (extendsMatch?.[1]) {
+        symbol.extendsNames = [extendsMatch[1].split("\\").pop()!];
+      }
+      if (implementsMatch?.[1]) {
+        symbol.implementsNames = implementsMatch[1]
+          .split(",")
+          .map((part) => part.trim().split("\\").pop()!)
+          .filter(Boolean);
+      }
+      symbols.push(symbol);
+      exports.push(name);
+      return;
+    }
+
+    const fnMatch =
+      /^(?:(?:public|protected|private|static|final|abstract)\s+)*function\s+&?([A-Za-z_]\w*)/u.exec(
+        text,
+      );
+    if (fnMatch?.[1] && !fnMatch[1].startsWith("__")) {
+      const name = fnMatch[1];
+      const isMethod = /(?:public|protected|private|static)\s+/.test(text);
+      const exported = !/\bprivate\b|\bprotected\b/u.test(text);
+      symbols.push({
+        kind: isMethod ? "method" : "function",
+        name,
+        exported,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, "").replace(/;\s*$/u, ""),
+        path: rel,
+        language: "php",
+      });
+      if (exported) exports.push(name);
+    }
+  });
+
+  return {
+    path: rel,
+    language: "php",
+    fingerprint,
+    symbols,
+    imports,
+    exports: [...new Set(exports)].sort(),
+  };
+}
+
+function extractSwiftFile(
+  root: string,
+  rel: string,
+  source: string,
+  fingerprint: FileFingerprint,
+): FileSymbolRecord {
+  const lines = source.split(/\r?\n/u);
+  const symbols: CodeSymbol[] = [];
+  const imports: ImportRecord[] = [];
+  const exports: string[] = [];
+
+  lines.forEach((raw, index) => {
+    const line = index + 1;
+    const text = raw.trim();
+    if (!text || text.startsWith("//")) return;
+
+    const importMatch = /^import\s+(?:(?:class|struct|enum|protocol|func|var)\s+)?([A-Za-z_][\w.]*)/u.exec(
+      text,
+    );
+    if (importMatch?.[1]) {
+      const specifier = importMatch[1];
+      const record: ImportRecord = { specifier };
+      const simple = specifier.split(".").pop();
+      if (simple) {
+        const resolved =
+          findSourceByBasename(root, `${simple}.swift`) ??
+          resolveSpecifier(root, rel, `./${simple}`);
+        if (resolved) record.resolvedPath = resolved;
+      }
+      imports.push(record);
+      return;
+    }
+
+    const typeMatch =
+      /^(?:(?:public|open|internal|fileprivate|private|final)\s+)*(class|struct|enum|protocol|actor)\s+([A-Za-z_]\w*)/u.exec(
+        text,
+      );
+    if (typeMatch?.[1] && typeMatch[2]) {
+      const rawKind = typeMatch[1];
+      const name = typeMatch[2];
+      const kind: SymbolKind =
+        rawKind === "protocol"
+          ? "interface"
+          : rawKind === "struct"
+            ? "struct"
+            : rawKind === "enum"
+              ? "type"
+              : "class";
+      const exported = /^(?:public|open)\b/u.test(text) || !/^(?:private|fileprivate)\b/u.test(text);
+      const bases = /:\s*([^{]+)/u.exec(text)?.[1];
+      const symbol: CodeSymbol = {
+        kind,
+        name,
+        exported,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, ""),
+        path: rel,
+        language: "swift",
+      };
+      if (bases) {
+        const names = bases
+          .split(",")
+          .map((part) => part.trim().split("<")[0]!.split(".").pop()!)
+          .filter(Boolean);
+        if (rawKind === "protocol") symbol.extendsNames = names;
+        else if (names.length > 0) {
+          symbol.extendsNames = [names[0]!];
+          if (names.length > 1) symbol.implementsNames = names.slice(1);
+        }
+      }
+      symbols.push(symbol);
+      if (exported) exports.push(name);
+      return;
+    }
+
+    const fnMatch =
+      /^(?:(?:public|open|internal|fileprivate|private|static|class|mutating|override)\s+)*func\s+([A-Za-z_]\w*)/u.exec(
+        text,
+      );
+    if (fnMatch?.[1]) {
+      const name = fnMatch[1];
+      const exported = /^(?:public|open)\b/u.test(text) || !/^(?:private|fileprivate)\b/u.test(text);
+      const indented = /^\s+/u.test(raw);
+      symbols.push({
+        kind: indented ? "method" : "function",
+        name,
+        exported: exported && !indented,
+        startLine: line,
+        endLine: line,
+        signature: text.replace(/\s*\{\s*$/u, ""),
+        path: rel,
+        language: "swift",
+      });
+      if (exported && !indented) exports.push(name);
+    }
+  });
+
+  return {
+    path: rel,
+    language: "swift",
     fingerprint,
     symbols,
     imports,

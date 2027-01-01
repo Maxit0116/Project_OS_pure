@@ -57,6 +57,49 @@ export interface CargoBootstrap {
   hasWorkspace: boolean;
 }
 
+export interface JavaBootstrap {
+  path: string;
+  buildSystem: "maven" | "gradle";
+  wrapper?: string;
+  buildCommands: string[];
+  testCommands: string[];
+  typecheckCommands: string[];
+}
+
+export interface CmakeBootstrap {
+  path: string;
+  languages: Array<"c" | "cpp">;
+  buildCommands: string[];
+  testCommands: string[];
+  typecheckCommands: string[];
+}
+
+export interface DotnetBootstrap {
+  path: string;
+  kind: "csproj" | "sln";
+  name?: string;
+  buildCommands: string[];
+  testCommands: string[];
+  typecheckCommands: string[];
+}
+
+export interface ComposerBootstrap {
+  path: string;
+  name?: string;
+  scripts: string[];
+  buildCommands: string[];
+  testCommands: string[];
+  typecheckCommands: string[];
+}
+
+export interface SwiftPackageBootstrap {
+  path: string;
+  name?: string;
+  buildCommands: string[];
+  testCommands: string[];
+  typecheckCommands: string[];
+}
+
 export interface CiWorkflowCommand {
   workflow: string;
   job?: string;
@@ -74,6 +117,11 @@ export interface RepoBootstrapResult {
   pyproject?: PyProjectBootstrap;
   goMod?: GoModBootstrap;
   cargo?: CargoBootstrap;
+  java?: JavaBootstrap;
+  cmake?: CmakeBootstrap;
+  dotnet?: DotnetBootstrap;
+  composer?: ComposerBootstrap;
+  swiftPackage?: SwiftPackageBootstrap;
   ciCommands: CiWorkflowCommand[];
   discoveredAt: string;
 }
@@ -341,11 +389,172 @@ function discoverCargo(root: string): CargoBootstrap | undefined {
   return result;
 }
 
+function discoverJava(root: string): JavaBootstrap | undefined {
+  const hasPom = existsSync(join(root, "pom.xml"));
+  const hasGradle =
+    existsSync(join(root, "build.gradle")) ||
+    existsSync(join(root, "build.gradle.kts"));
+  if (!hasPom && !hasGradle) return undefined;
+  const hasMvnw = existsSync(join(root, "mvnw"));
+  const hasGradlew = existsSync(join(root, "gradlew"));
+  if (hasPom) {
+    const mvn = hasMvnw ? "./mvnw" : "mvn";
+    const result: JavaBootstrap = {
+      path: "pom.xml",
+      buildSystem: "maven",
+      buildCommands: [`${mvn} -q -DskipTests package`],
+      testCommands: [`${mvn} test`],
+      typecheckCommands: [`${mvn} -q -DskipTests compile`, "javac"],
+    };
+    if (hasMvnw) result.wrapper = "./mvnw";
+    return result;
+  }
+  const gradle = hasGradlew ? "./gradlew" : "gradle";
+  const gradleFile = existsSync(join(root, "build.gradle.kts"))
+    ? "build.gradle.kts"
+    : "build.gradle";
+  const result: JavaBootstrap = {
+    path: gradleFile,
+    buildSystem: "gradle",
+    buildCommands: [`${gradle} build -x test`],
+    testCommands: [`${gradle} test`],
+    typecheckCommands: [`${gradle} classes`, "javac"],
+  };
+  if (hasGradlew) result.wrapper = "./gradlew";
+  return result;
+}
+
+function discoverCmake(root: string): CmakeBootstrap | undefined {
+  const absolute = join(root, "CMakeLists.txt");
+  const body = readTextIfExists(absolute);
+  const hasMeson = existsSync(join(root, "meson.build"));
+  if (!body && !hasMeson) return undefined;
+  const languages: Array<"c" | "cpp"> = [];
+  const haystack = body ?? readTextIfExists(join(root, "meson.build")) ?? "";
+  if (/\bCXX\b|\.cpp\b|\.cc\b|\.cxx\b|cplusplus/iu.test(haystack)) {
+    languages.push("cpp");
+  }
+  if (/\bC\b|\.c\b/u.test(haystack) || languages.length === 0) {
+    languages.push("c");
+  }
+  // Prefer cpp when both markers exist and C++ appears first-class.
+  const unique = [...new Set(languages)];
+  if (body) {
+    return {
+      path: "CMakeLists.txt",
+      languages: unique,
+      buildCommands: ["cmake --build build", "make"],
+      testCommands: ["ctest --test-dir build", "make test"],
+      typecheckCommands: [
+        unique.includes("cpp") ? "clang++ -fsyntax-only" : "clang -fsyntax-only",
+        "cmake --build build",
+      ],
+    };
+  }
+  return {
+    path: "meson.build",
+    languages: unique,
+    buildCommands: ["meson compile -C build"],
+    testCommands: ["meson test -C build"],
+    typecheckCommands: [
+      unique.includes("cpp") ? "clang++ -fsyntax-only" : "clang -fsyntax-only",
+    ],
+  };
+}
+
+function discoverDotnet(root: string): DotnetBootstrap | undefined {
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(root);
+  } catch {
+    return undefined;
+  }
+  const sln = entries
+    .filter((name) => name.endsWith(".sln"))
+    .sort((a, b) => a.localeCompare(b))[0];
+  const csproj = entries
+    .filter((name) => name.endsWith(".csproj"))
+    .sort((a, b) => a.localeCompare(b))[0];
+  const path = sln ?? csproj;
+  if (!path) return undefined;
+  const name = path.replace(/\.(sln|csproj)$/u, "");
+  return {
+    path,
+    kind: sln ? "sln" : "csproj",
+    name,
+    buildCommands: ["dotnet build"],
+    testCommands: ["dotnet test"],
+    typecheckCommands: ["dotnet build --no-restore"],
+  };
+}
+
+function discoverComposer(root: string): ComposerBootstrap | undefined {
+  const absolute = join(root, "composer.json");
+  const raw = readTextIfExists(absolute);
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as {
+      name?: string;
+      scripts?: Record<string, string>;
+    };
+    const scripts = Object.keys(parsed.scripts ?? {}).sort((a, b) =>
+      a.localeCompare(b),
+    );
+    const hasTestScript = scripts.some((name) => /^test\b/iu.test(name));
+    const result: ComposerBootstrap = {
+      path: "composer.json",
+      scripts,
+      buildCommands: ["composer install"],
+      testCommands: hasTestScript
+        ? ["composer test", "vendor/bin/phpunit", "phpunit"]
+        : ["phpunit", "vendor/bin/phpunit"],
+      typecheckCommands: ["php -l"],
+    };
+    if (typeof parsed.name === "string") result.name = parsed.name;
+    return result;
+  } catch {
+    return {
+      path: "composer.json",
+      scripts: [],
+      buildCommands: ["composer install"],
+      testCommands: ["phpunit"],
+      typecheckCommands: ["php -l"],
+    };
+  }
+}
+
+function discoverSwiftPackage(root: string): SwiftPackageBootstrap | undefined {
+  const absolute = join(root, "Package.swift");
+  const body = readTextIfExists(absolute);
+  if (!body) return undefined;
+  const nameMatch = /name:\s*"([^"]+)"/u.exec(body);
+  const result: SwiftPackageBootstrap = {
+    path: "Package.swift",
+    buildCommands: ["swift build"],
+    testCommands: ["swift test"],
+    typecheckCommands: ["swift build"],
+  };
+  if (nameMatch?.[1]) result.name = nameMatch[1];
+  return result;
+}
+
 function classifyCiCommand(command: string): CiWorkflowCommand["kind"] {
   const c = command.toLowerCase();
-  if (/\b(typecheck|tsc|ty|mypy|pyright)\b/u.test(c)) return "typecheck";
-  if (/\b(eslint|lint|ruff|clippy|golangci-lint)\b/u.test(c)) return "lint";
-  if (/\b(vitest|jest|pytest|go test|cargo test|npm test|pnpm test|yarn test|mocha)\b/u.test(c)) {
+  if (
+    /\b(typecheck|tsc|ty|mypy|pyright|javac|dotnet build|swift build|php -l|cmake --build)\b/u.test(
+      c,
+    )
+  ) {
+    return "typecheck";
+  }
+  if (/\b(eslint|lint|ruff|clippy|golangci-lint|clang-tidy|swiftlint)\b/u.test(c)) {
+    return "lint";
+  }
+  if (
+    /\b(vitest|jest|pytest|go test|cargo test|npm test|pnpm test|yarn test|mocha|mvn test|gradle(?:w)? test|dotnet test|phpunit|composer test|swift test|ctest|make test)\b/u.test(
+      c,
+    )
+  ) {
     return "test";
   }
   if (/\bbuild\b/u.test(c)) return "build";
@@ -481,6 +690,16 @@ export function discoverRepoBootstrap(
   if (goMod) result.goMod = goMod;
   const cargo = discoverCargo(root);
   if (cargo) result.cargo = cargo;
+  const java = discoverJava(root);
+  if (java) result.java = java;
+  const cmake = discoverCmake(root);
+  if (cmake) result.cmake = cmake;
+  const dotnet = discoverDotnet(root);
+  if (dotnet) result.dotnet = dotnet;
+  const composer = discoverComposer(root);
+  if (composer) result.composer = composer;
+  const swiftPackage = discoverSwiftPackage(root);
+  if (swiftPackage) result.swiftPackage = swiftPackage;
   return result;
 }
 
@@ -620,6 +839,76 @@ export function formatRepoBootstrapBlock(
     if (!pushCapped(lines, chunk, cap)) return finalize(lines, true);
   }
 
+  if (result.java) {
+    const java = result.java;
+    const chunk = [
+      "",
+      `### Java (${java.buildSystem})`,
+      "",
+      `- manifest: \`${java.path}\``,
+      ...java.testCommands.map((cmd) => `- \`${cmd}\``),
+      ...java.buildCommands.map((cmd) => `- build: \`${cmd}\``),
+      ...java.typecheckCommands.map((cmd) => `- typecheck: \`${cmd}\``),
+    ].join("\n");
+    if (!pushCapped(lines, chunk, cap)) return finalize(lines, true);
+  }
+
+  if (result.cmake) {
+    const cmake = result.cmake;
+    const chunk = [
+      "",
+      `### C/C++ (${cmake.path})`,
+      "",
+      `- languages: ${cmake.languages.join(", ")}`,
+      ...cmake.testCommands.map((cmd) => `- \`${cmd}\``),
+      ...cmake.buildCommands.map((cmd) => `- build: \`${cmd}\``),
+      ...cmake.typecheckCommands.map((cmd) => `- typecheck: \`${cmd}\``),
+    ].join("\n");
+    if (!pushCapped(lines, chunk, cap)) return finalize(lines, true);
+  }
+
+  if (result.dotnet) {
+    const dotnet = result.dotnet;
+    const chunk = [
+      "",
+      "### .NET (C#)",
+      "",
+      `- project: \`${dotnet.path}\``,
+      ...dotnet.testCommands.map((cmd) => `- \`${cmd}\``),
+      ...dotnet.buildCommands.map((cmd) => `- build: \`${cmd}\``),
+      ...dotnet.typecheckCommands.map((cmd) => `- typecheck: \`${cmd}\``),
+    ].join("\n");
+    if (!pushCapped(lines, chunk, cap)) return finalize(lines, true);
+  }
+
+  if (result.composer) {
+    const composer = result.composer;
+    const chunk = [
+      "",
+      "### PHP (Composer)",
+      "",
+      ...(composer.name ? [`- name: \`${composer.name}\``] : []),
+      ...composer.testCommands.map((cmd) => `- \`${cmd}\``),
+      ...composer.typecheckCommands.map((cmd) => `- typecheck: \`${cmd}\``),
+      ...composer.buildCommands.map((cmd) => `- build: \`${cmd}\``),
+    ].join("\n");
+    if (!pushCapped(lines, chunk, cap)) return finalize(lines, true);
+  }
+
+  if (result.swiftPackage) {
+    const swift = result.swiftPackage;
+    const chunk = [
+      "",
+      "### Swift (SwiftPM)",
+      "",
+      ...(swift.name ? [`- package: \`${swift.name}\``] : []),
+      ...swift.testCommands.map((cmd) => `- \`${cmd}\``),
+      ...swift.buildCommands.map((cmd) => `- build: \`${cmd}\``),
+      ...swift.typecheckCommands.map((cmd) => `- typecheck: \`${cmd}\``),
+    ].join("\n");
+    if (!pushCapped(lines, chunk, cap)) return finalize(lines, true);
+  }
+
   if (result.ciCommands.length > 0) {
     const header = ["", "### CI commands (from workflows)", ""];
     if (!pushCapped(lines, header.join("\n"), cap)) return finalize(lines, true);
@@ -648,6 +937,11 @@ export function formatRepoBootstrapBlock(
     !result.pyproject &&
     !result.goMod &&
     !result.cargo &&
+    !result.java &&
+    !result.cmake &&
+    !result.dotnet &&
+    !result.composer &&
+    !result.swiftPackage &&
     result.ciCommands.length === 0
   ) {
     lines.push("", "_No instruction files, package manifests, or CI workflows found._");

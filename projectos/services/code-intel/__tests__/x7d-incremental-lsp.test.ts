@@ -391,13 +391,13 @@ describe("X7-D SymbolGraph incremental updates", () => {
 });
 
 describe("X7-D bounded multi-language warm LSP pool", () => {
-  it("exposes language server specs for TS/Python/Go/Rust", () => {
-    expect(LANGUAGE_SERVER_SPECS.map((spec) => spec.language)).toEqual([
-      "typescript",
-      "python",
-      "go",
-      "rust",
-    ]);
+  it("exposes language server specs for TS/Python/Go/Rust (+ X8-D languages)", () => {
+    expect(LANGUAGE_SERVER_SPECS.map((spec) => spec.language)).toEqual(
+      expect.arrayContaining(["typescript", "python", "go", "rust"]),
+    );
+    expect(LANGUAGE_SERVER_SPECS.map((spec) => spec.language)).toEqual(
+      expect.arrayContaining(["java", "cpp", "csharp", "php", "swift"]),
+    );
     expect(
       LANGUAGE_SERVER_SPECS.every(
         (spec) => spec.command.length > 0 && Array.isArray(spec.args),

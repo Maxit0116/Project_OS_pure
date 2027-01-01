@@ -144,6 +144,34 @@ const SOFT_SAFE_BINARIES = new Set([
   "rustc",
   "make",
   "cmake",
+  "meson",
+  "ninja",
+  "ctest",
+  // Java / JVM
+  "java",
+  "javac",
+  "jar",
+  "mvn",
+  "mvnw",
+  "gradle",
+  "gradlew",
+  // C / C++
+  "gcc",
+  "g++",
+  "clang",
+  "clang++",
+  "clang-tidy",
+  "clangd",
+  // .NET / C#
+  "dotnet",
+  // PHP
+  "php",
+  "phpunit",
+  "composer",
+  // Swift
+  "swift",
+  "swiftc",
+  "xcodebuild",
   "sh",
   "bash",
   "zsh",
@@ -364,7 +392,8 @@ function commandBaseName(command: string): string {
   return base.replace(/\.exe$/u, "");
 }
 
-function isSoftSafeBinary(command: string): boolean {
+/** Exported for X8-D allowlist assertions / soft-policy diagnostics. */
+export function isSoftSafeBinary(command: string): boolean {
   const base = commandBaseName(command);
   if (SOFT_SAFE_BINARIES.has(base)) return true;
   // Allow the current Node runtime path (verification tests use process.execPath).
