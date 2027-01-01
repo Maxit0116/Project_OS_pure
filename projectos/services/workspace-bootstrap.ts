@@ -671,7 +671,7 @@ export function buildHeuristicProjectGraph(input: {
     authored: false,
     architecture: {
       notation: "c4",
-      defaultLevel: "component",
+      defaultLevel: "context",
       layers: [
         {
           id: "experience",
@@ -904,7 +904,7 @@ export function sanitizeLegacyProjectGraph(
 
   const defaultArchitecture = {
     notation: "c4",
-    defaultLevel: "component",
+    defaultLevel: "context",
     layers: [
       {
         id: "experience",

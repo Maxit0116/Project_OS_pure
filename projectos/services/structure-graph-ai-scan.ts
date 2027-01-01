@@ -430,7 +430,7 @@ function softRepairStructureGraphJson(
   if (!root.architecture || typeof root.architecture !== "object") {
     root.architecture = {
       notation: "c4",
-      defaultLevel: "component",
+      defaultLevel: "context",
       layers: [
         {
           id: "experience",

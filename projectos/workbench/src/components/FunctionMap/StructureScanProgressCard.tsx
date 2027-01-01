@@ -30,24 +30,20 @@ function StepIcon({ status }: { status: StructureScanStep['status'] }) {
 export default function StructureScanProgressCard({ progress }: Props) {
   const { ts } = useI18n()
   const cancelStructureScan = useWorkbenchStore((s) => s.cancelStructureScan)
+  const dismissStructureScanProgress = useWorkbenchStore((s) => s.dismissStructureScanProgress)
   const running = progress.status === 'running'
   const failed = progress.status === 'failed'
-  const success = progress.status === 'success'
-  const cancelled = progress.status === 'cancelled'
 
-  if (progress.status === 'idle') return null
+  // Success/cancelled are cleared by the store — never park a sticky success card here.
+  if (progress.status === 'idle' || progress.status === 'success' || progress.status === 'cancelled') {
+    return null
+  }
 
-  const title = success
-    ? ts('map.structureScan.success')
-    : failed
-      ? ts('map.structureScan.failed')
-      : cancelled
-        ? ts('map.structureScan.cancelled')
-        : ts('map.structureScan.title')
+  const title = failed ? ts('map.structureScan.failed') : ts('map.structureScan.title')
 
   return (
     <div
-      className={`${styles.card} ${success ? styles.success : ''} ${failed ? styles.failed : ''} ${cancelled ? styles.cancelled : ''}`}
+      className={`${styles.card} ${failed ? styles.failed : ''}`}
       role="status"
       aria-live="polite"
       aria-busy={running}
@@ -68,6 +64,17 @@ export default function StructureScanProgressCard({ progress }: Props) {
                 {ts('map.structureScan.cancel')}
               </button>
             </>
+          ) : null}
+          {failed ? (
+            <button
+              type="button"
+              className={styles.cancelButton}
+              onClick={() => {
+                dismissStructureScanProgress()
+              }}
+            >
+              {ts('map.structureScan.dismiss')}
+            </button>
           ) : null}
         </div>
       </div>

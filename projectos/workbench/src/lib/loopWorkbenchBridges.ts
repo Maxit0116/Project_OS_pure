@@ -8,12 +8,14 @@ import { useProductLabStore } from '../state/productLabStore'
 /** Wire Loop runtime hooks to Notification Center + Product Lab (once per app). */
 export function installLoopWorkbenchBridges(): void {
   setLoopNotifyBridge((input) => {
+    // Missed-schedule catch-up is background noise — mailbox only, never a popup banner.
     useNotificationCenterStore.getState().pushNotification({
       kind: 'toast_info',
       title: input.title,
       body: input.body,
       destination: 'none',
       ephemeral: false,
+      silent: true,
     })
   })
   setLoopLabVerifyBridge((input) => {

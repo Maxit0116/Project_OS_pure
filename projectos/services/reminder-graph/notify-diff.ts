@@ -51,6 +51,9 @@ export function diffReminderNotifications(
   after: ReminderTimelineDocument | null | undefined,
 ): ReminderNotifyEvent[] {
   if (!after) return [];
+  // When `before` is null (first baseline on repo open), every current due/ready
+  // state looks "new". Callers pass `silent: true` for that establish so events
+  // land in the mailbox without popup banners.
   const prev = byId(before?.items ?? []);
   const events: ReminderNotifyEvent[] = [];
 
