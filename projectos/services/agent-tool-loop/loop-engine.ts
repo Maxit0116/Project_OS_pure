@@ -147,6 +147,24 @@ import {
   type PostGreenRestoreSnapshotFn,
 } from "./post-green-stop-guard.js";
 import {
+  createLastGreenRecoveryState,
+  evaluatePostGreenAdHocFailureNudge,
+  lastGreenRecoveryEvent,
+  maybeRestoreLastGreenOnTerminal,
+  observeDirtiedAfterGreen,
+  observeLastGreenVerification,
+} from "./last-green-recovery.js";
+import {
+  createMidLoopCoverageNudgeState,
+  evaluateMidLoopCoverageNudge,
+  midLoopCoverageNudgeEvent,
+} from "./mid-loop-coverage-nudge.js";
+import {
+  createMissingTypesPivotState,
+  evaluateMissingTypesPivot,
+  missingTypesPivotEvent,
+} from "./missing-types-pivot.js";
+import {
   createParallelReadTelemetry,
   executeToolCallsWithParallelReads,
 } from "./parallel-readonly-batch.js";
@@ -880,6 +898,26 @@ export class AgentToolLoopEngine {
       autoRestore: postGreenAutoRestore,
     });
     let pendingPostGreenHint: string | null = null;
+    /** X14: last-green snapshot recovery (independent of coverage latch). */
+    const lastGreenRecovery = createLastGreenRecoveryState({
+      // Default-on for builtin coding runs; mirrors post-green restore opt-in
+      // when callers explicitly configure postGreenStopGuard.autoRestore, and
+      // stays on otherwise so timeout/abort/max_turns can still recover.
+      autoRestore:
+        postGreenOpt === false
+          ? false
+          : typeof postGreenOpt === "object" &&
+              postGreenOpt.autoRestore === false
+            ? false
+            : true,
+    });
+    let pendingPostGreenAdhocHint: string | null = null;
+    /** X14: mid-loop coverage-gap nudge (capped 2; separate from end-of-run). */
+    const midLoopCoverageNudge = createMidLoopCoverageNudgeState();
+    let pendingMidLoopCoverageHint: string | null = null;
+    /** X14: TS2307 / TS2552 missing-types pivot. */
+    const missingTypesPivot = createMissingTypesPivotState();
+    let pendingMissingTypesHint: string | null = null;
     const defaultCaptureLastGreen: PostGreenCaptureSnapshotFn = ({
       workspaceRoot,
       label,
@@ -1428,6 +1466,12 @@ export class AgentToolLoopEngine {
           });
           break;
         }
+        // X14: refresh remaining wall-clock on the shared exec context so
+        // bash / run_shell can cap each command timeout.
+        execCtx.remainingBudgetMs = Math.max(
+          0,
+          maxWallClockMs - (Date.now() - startedMs),
+        );
         if (Date.now() - startedMs >= maxWallClockMs) {
           status = "budget_exhausted";
           stopReason = "wall_clock";
@@ -1578,6 +1622,33 @@ export class AgentToolLoopEngine {
             content: pendingPostGreenHint,
           });
           pendingPostGreenHint = null;
+        }
+
+        // X14: post-green ad-hoc failure wrap-up nudge.
+        if (pendingPostGreenAdhocHint) {
+          messages.push({
+            role: "user",
+            content: pendingPostGreenAdhocHint,
+          });
+          pendingPostGreenAdhocHint = null;
+        }
+
+        // X14: mid-loop coverage-gap hint (trailing user; KV prefix untouched).
+        if (pendingMidLoopCoverageHint) {
+          messages.push({
+            role: "user",
+            content: pendingMidLoopCoverageHint,
+          });
+          pendingMidLoopCoverageHint = null;
+        }
+
+        // X14: TS2307 / TS2552 missing-types pivot.
+        if (pendingMissingTypesHint) {
+          messages.push({
+            role: "user",
+            content: pendingMissingTypesHint,
+          });
+          pendingMissingTypesHint = null;
         }
 
         // X11-A: dependency-signature hint after import/symbol diagnostics.
@@ -2196,6 +2267,18 @@ export class AgentToolLoopEngine {
                       captureSnapshot: captureLastGreen,
                     });
                   }
+                  // X14: always record last-green snapshot on official exit 0
+                  // (independent of coverage latch) for terminal restore.
+                  if (includeBuiltins) {
+                    await observeLastGreenVerification({
+                      state: lastGreenRecovery,
+                      command: verifyCmd,
+                      exitCode: result.verification.exitCode ?? 0,
+                      turn,
+                      workspaceRoot: options.workspaceRoot,
+                      captureSnapshot: captureLastGreen,
+                    });
+                  }
                 }
               } else if (result.verification && result.verification.ok === false) {
                 const verifyCmd =
@@ -2253,6 +2336,52 @@ export class AgentToolLoopEngine {
                       state: editOscillationState,
                       ok: bashOk,
                     });
+                  }
+
+                  // X14: once official verification passed, nudge on subsequent
+                  // ad-hoc / probe failures or timeouts (wrap up, don't destabilize).
+                  if (
+                    includeBuiltins &&
+                    !pendingPostGreenAdhocHint &&
+                    lastGreenRecovery.hasPassedVerification
+                  ) {
+                    const hangKillsForAdhoc = Number(
+                      result.data?.testHangKills ?? 0,
+                    );
+                    const timedOutAdhoc =
+                      result.data?.testHangDetected === true ||
+                      hangKillsForAdhoc > 0 ||
+                      result.data?.timedOut === true;
+                    const adhocNudge = evaluatePostGreenAdHocFailureNudge({
+                      state: lastGreenRecovery,
+                      command: bashCmd,
+                      failedOrTimedOut:
+                        (!bashOk || timedOutAdhoc) &&
+                        !looksLikeVerificationCommand(bashCmd),
+                    });
+                    if (adhocNudge) {
+                      pendingPostGreenAdhocHint = adhocNudge;
+                    }
+                  }
+
+                  // X14: TS2307 / TS2552 pivot from verification / bash output.
+                  if (includeBuiltins && !pendingMissingTypesHint) {
+                    const pivot = evaluateMissingTypesPivot({
+                      state: missingTypesPivot,
+                      diagnosticText: String(result.content ?? ""),
+                    });
+                    if (pivot) {
+                      pendingMissingTypesHint = pivot.message;
+                      trajectory.emit(
+                        missingTypesPivotEvent({
+                          turn,
+                          timestamp: nowIso(),
+                          code: pivot.hit.code,
+                          target: pivot.hit.target,
+                          pivotIndex: missingTypesPivot.pivotsInjected,
+                        }),
+                      );
+                    }
                   }
 
                   // X8-A: hang-kill + non-mutating probe spin accounting.
@@ -2872,6 +3001,14 @@ export class AgentToolLoopEngine {
                 ) {
                   observePostGreenEdit(postGreenGuard);
                 }
+                if (
+                  includeBuiltins &&
+                  lastGreenRecovery.hasPassedVerification &&
+                  lastGreenRecovery.lastGreenTurn !== null &&
+                  turn > lastGreenRecovery.lastGreenTurn
+                ) {
+                  observeDirtiedAfterGreen(lastGreenRecovery);
+                }
               }
             }
           }
@@ -2889,6 +3026,27 @@ export class AgentToolLoopEngine {
                 isWorkspaceEditToolName(result.toolName)
               ) {
                 observePostGreenEdit(postGreenGuard);
+              }
+            }
+          }
+
+          // X14: mark workspace dirtied after last-green for terminal restore.
+          if (
+            includeBuiltins &&
+            lastGreenRecovery.hasPassedVerification &&
+            lastGreenRecovery.lastGreenTurn !== null &&
+            turn > lastGreenRecovery.lastGreenTurn
+          ) {
+            for (const result of turnToolResults) {
+              if (!result.ok) continue;
+              if (
+                (result.fileDiffs && result.fileDiffs.length > 0) ||
+                isWorkspaceEditToolName(result.toolName) ||
+                (Array.isArray(result.data?.mutatedFiles) &&
+                  (result.data.mutatedFiles as string[]).length > 0)
+              ) {
+                observeDirtiedAfterGreen(lastGreenRecovery);
+                break;
               }
             }
           }
@@ -2987,6 +3145,46 @@ export class AgentToolLoopEngine {
             }
           }
 
+          // X14: built-in TS2307 / TS2552 missing-types pivot on edit diagnostics.
+          if (includeBuiltins && !pendingMissingTypesHint) {
+            for (const result of turnToolResults) {
+              const toolLower = result.toolName.toLowerCase();
+              if (
+                toolLower !== "edit_file" &&
+                toolLower !== "write_file" &&
+                toolLower !== "edit_file_patch" &&
+                toolLower !== "edit_patch" &&
+                toolLower !== "bash" &&
+                toolLower !== "run_shell"
+              ) {
+                continue;
+              }
+              const diagText = [
+                String(result.content ?? ""),
+                ...(Array.isArray(result.data?.tsDiagnostics)
+                  ? (result.data.tsDiagnostics as string[])
+                  : []),
+              ].join("\n");
+              const pivot = evaluateMissingTypesPivot({
+                state: missingTypesPivot,
+                diagnosticText: diagText,
+              });
+              if (pivot) {
+                pendingMissingTypesHint = pivot.message;
+                trajectory.emit(
+                  missingTypesPivotEvent({
+                    turn,
+                    timestamp: nowIso(),
+                    code: pivot.hit.code,
+                    target: pivot.hit.target,
+                    pivotIndex: missingTypesPivot.pivotsInjected,
+                  }),
+                );
+                break;
+              }
+            }
+          }
+
           // X2-A: drain live steering after tool calls (urgent first) into a
           // trailing user message for the next turn — never mutates the prefix.
           if (x2TimeMachine.steering && x2TimeMachine.steering.size() > 0) {
@@ -3024,6 +3222,50 @@ export class AgentToolLoopEngine {
               pivot = appendSymbolGraphToPivot(pivot, impacted);
             }
             pendingMidRunPivotHint = pivot;
+          }
+
+          // X14: mid-loop coverage-gap nudge when pressure signals fire AND
+          // prompt-referenced existing files remain untouched (cap 2).
+          if (
+            includeBuiltins &&
+            !pendingMidLoopCoverageHint &&
+            !pendingRequirementCoverageHint
+          ) {
+            const pressureSignal =
+              Boolean(pendingDeadEndHint) ||
+              Boolean(pendingMidRunPivotHint) ||
+              midRunPivotState.consecutiveFailingVerificationTurns >= 4 ||
+              deadEndBreakerTriggers >= 1 ||
+              (editOscillationState?.oscillationBlocks ?? 0) >= 1;
+            if (pressureSignal) {
+              reconcileEditedFilesFromGit({
+                workspaceRoot: options.workspaceRoot,
+                editedFiles: zeroDiffState.filesEdited,
+              });
+              const coverageNudge = evaluateMidLoopCoverageNudge({
+                userPrompt: options.userPrompt,
+                workspaceRoot: options.workspaceRoot,
+                state: midLoopCoverageNudge,
+                editedFiles: zeroDiffState.filesEdited,
+                pressureSignal: true,
+                recentFailingOutput:
+                  midRunPivotState.lastFailingOutput ||
+                  hypothesisPivotState.lastFailingOutput ||
+                  "",
+                isCodingTask: includeBuiltins,
+              });
+              if (coverageNudge) {
+                pendingMidLoopCoverageHint = coverageNudge.message;
+                trajectory.emit(
+                  midLoopCoverageNudgeEvent({
+                    turn,
+                    timestamp: nowIso(),
+                    nudgeIndex: midLoopCoverageNudge.nudgesTriggered,
+                    missing: coverageNudge.missing,
+                  }),
+                );
+              }
+            }
           }
 
           // X8-A: Hang-to-Critic — after testHangKills≥1 and ≥2 consecutive
@@ -4163,6 +4405,31 @@ export class AgentToolLoopEngine {
       }
     }
 
+    // X14: on timeout / abort / max_turns, restore last-green snapshot when
+    // the workspace was dirtied after a successful official verification.
+    if (includeBuiltins && lastGreenRecovery.hasPassedVerification) {
+      try {
+        const restored = await maybeRestoreLastGreenOnTerminal({
+          state: lastGreenRecovery,
+          stopReason,
+          workspaceRoot: options.workspaceRoot,
+          restoreSnapshot: restoreLastGreen,
+        });
+        if (restored) {
+          trajectory.emit(
+            lastGreenRecoveryEvent({
+              turn: Math.max(1, trajectory.turns.length),
+              timestamp: nowIso(),
+              restored: true,
+              stopReason,
+            }),
+          );
+        }
+      } catch {
+        // Terminal restore is best-effort.
+      }
+    }
+
     // Optional rollback on failed / stuck / aborted coding runs.
     if (
       durability.gitSnapshotGuard &&
@@ -4350,6 +4617,21 @@ export class AgentToolLoopEngine {
         : {}),
       ...(importSymbolDiagnosticHints > 0
         ? { importSymbolDiagnosticHints }
+        : {}),
+      ...(midLoopCoverageNudge.nudgesTriggered > 0
+        ? { midLoopCoverageNudges: midLoopCoverageNudge.nudgesTriggered }
+        : {}),
+      ...(lastGreenRecovery.adhocNudgesTriggered > 0
+        ? { postGreenAdhocNudges: lastGreenRecovery.adhocNudgesTriggered }
+        : {}),
+      ...(lastGreenRecovery.terminalRestoresTriggered > 0
+        ? {
+            lastGreenTerminalRestores:
+              lastGreenRecovery.terminalRestoresTriggered,
+          }
+        : {}),
+      ...(missingTypesPivot.pivotsInjected > 0
+        ? { missingTypesPivots: missingTypesPivot.pivotsInjected }
         : {}),
       // X2-A adoption metrics (always present when builtins run so callers can
       // assert surgicalFuzzyEdits / syntaxCheckRejections / etc.).

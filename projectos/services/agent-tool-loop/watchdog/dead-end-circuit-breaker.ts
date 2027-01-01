@@ -508,10 +508,11 @@ function buildZeroEditExit0BlockContent(
 }
 
 /**
- * V27.1: True only for an official repo test runner command.
+ * V27.1 / X14: True only for an official repo test / build runner command.
  *
  * Allowed: `vitest`, `jest`, `pytest`, `go test`, `cargo test`,
- * `npm`/`pnpm`/`yarn`/`bun` `test`, and `node --test`.
+ * `npm`/`pnpm`/`yarn`/`bun` `test`, `node --test`, plus polyglot runners
+ * (`make test|check|build`, `mvn`, `gradle`/`gradlew`, `ctest`, `javac`/`java`).
  *
  * Explicitly rejects `/tmp/` scratch targets, `node`/`tsx` `-e`/`--eval`
  * inline scripts, and generic probe commands (`cat`/`ls`/`grep`/…).
@@ -540,7 +541,14 @@ export function looksLikeVerificationCommand(command: string): boolean {
     /\b(?:npx\s+|bunx\s+)?jest\b/.test(c) ||
     /\bpytest\b/.test(c) ||
     /\bgo\s+test\b/.test(c) ||
-    /\bcargo\s+test\b/.test(c)
+    /\bcargo\s+test\b/.test(c) ||
+    /\bctest\b/.test(c) ||
+    /\bmvn\b[^|\n]*\b(?:test|verify|package|install|compile)\b/.test(c) ||
+    /\b(?:gradle|gradlew)\b[^|\n]*\b(?:test|check|build|assemble)\b/.test(c) ||
+    /\bmake\b[^|\n]*\b(?:test|check|build|all)\b/.test(c) ||
+    /\bjavac\b/.test(c) ||
+    // Bare `java …` runners (exclude `javascript` false-positives via word boundary).
+    /(?:^|[\s;|&])java(?:\s|$)/.test(c)
   );
 }
 

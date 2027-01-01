@@ -294,6 +294,31 @@ export type AgentToolLoopEvent =
       timestamp: string;
       hintIndex: number;
       path?: string;
+    }
+  | {
+      /** X14: mid-loop requirement-coverage gap nudge. */
+      kind: "mid_loop_coverage_gap";
+      turn: number;
+      timestamp: string;
+      nudgeIndex: number;
+      missing: string[];
+    }
+  | {
+      /** X14: TS2307 / TS2552 missing-types pivot. */
+      kind: "missing_types_pivot";
+      turn: number;
+      timestamp: string;
+      code: "TS2307" | "TS2552";
+      target: string;
+      pivotIndex: number;
+    }
+  | {
+      /** X14: terminal last-green snapshot restore. */
+      kind: "last_green_recovery";
+      turn: number;
+      timestamp: string;
+      restored: boolean;
+      stopReason: string;
     };
 
 export interface AgentToolCallRequest {
@@ -403,6 +428,12 @@ export interface AgentToolExecutionContext {
    * refuse these with a `[PROTECTED_FILE]` error; bash auto-reverts them.
    */
   protectedPaths?: readonly string[];
+  /**
+   * X14: remaining wall-clock budget (ms) for this run. Bash / run_shell use
+   * this to cap each command timeout so a hung probe cannot burn the entire
+   * task deadline. Updated by AgentToolLoopEngine at the start of each turn.
+   */
+  remainingBudgetMs?: number;
 }
 
 export interface LspDiagnostic {
@@ -1230,6 +1261,22 @@ export interface AgentToolLoopResult {
    * X11-A: how many import/symbol diagnostic signature hints were injected.
    */
   importSymbolDiagnosticHints?: number;
+  /**
+   * X14: mid-loop requirement-coverage gap nudges (capped 2).
+   */
+  midLoopCoverageNudges?: number;
+  /**
+   * X14: post-green ad-hoc / probe failure wrap-up nudges.
+   */
+  postGreenAdhocNudges?: number;
+  /**
+   * X14: terminal last-green snapshot restores (timeout / abort / max_turns).
+   */
+  lastGreenTerminalRestores?: number;
+  /**
+   * X14: TS2307 / TS2552 missing-types pivot hints injected this run.
+   */
+  missingTypesPivots?: number;
   /**
    * X2-A: adoption metrics for X1 harness wiring (surgical edit, syntax
    * guard, output compression, prompt-cache stability, steering).
