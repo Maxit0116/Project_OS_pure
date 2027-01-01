@@ -3,6 +3,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import {
+  isLivePathIgnored,
+  parseIncludeIgnoredFlag,
+  resolveLiveIgnoreMatcher,
+  type WorkspaceIgnoreMatcher,
+} from "../file-safety.js";
+import {
   assertWorkspaceRelative,
   pathWithinAllowed,
   resolveWorkspaceFile,
@@ -73,6 +79,8 @@ function tryRipgrep(input: {
   scopePath?: string;
   restrictedToAcl: boolean;
   allowedReadPaths: readonly string[];
+  includeIgnored: boolean;
+  matcher: WorkspaceIgnoreMatcher;
 }): { hits: GrepHit[]; truncated: boolean } | null {
   const rg = resolveRgBinary();
   if (!rg) return null;
@@ -91,9 +99,14 @@ function tryRipgrep(input: {
     // Cap rg's own match stream slightly above our bound so we can mark truncated.
     "--max-count",
     String(Math.max(1, input.maxMatches)),
-    // Prefer workspace files over ignore rules that accidentally hide src/.
     "--no-messages",
   ];
+  // X13-A: when the model opts into ignored paths, disable rg's ignore rules.
+  // Otherwise leave rg's default gitignore behavior and still post-filter with
+  // our matcher (covers default secret patterns that may be absent from .gitignore).
+  if (input.includeIgnored) {
+    args.push("--no-ignore", "--hidden");
+  }
   if (input.caseInsensitive) args.push("-i");
   if (input.literal) args.push("-F");
   // Use -e so patterns starting with `-` cannot be parsed as flags, then an
@@ -129,6 +142,9 @@ function tryRipgrep(input: {
         return { ...hit, path: relative.replace(/^\.\//, "") };
       })
       .filter((hit) => {
+        if (isLivePathIgnored(input.matcher, hit.path, { isDirectory: false })) {
+          return false;
+        }
         if (!input.restrictedToAcl) return true;
         return pathWithinAllowed(hit.path, input.allowedReadPaths);
       });
@@ -150,6 +166,7 @@ function fallbackWalkSearch(input: {
   scopePath?: string;
   restrictedToAcl: boolean;
   allowedReadPaths: readonly string[];
+  matcher: WorkspaceIgnoreMatcher;
 }): { hits: GrepHit[]; truncated: boolean; error?: string } {
   let regex: RegExp;
   try {
@@ -170,6 +187,9 @@ function fallbackWalkSearch(input: {
     ...(input.scopePath ? { relativeDir: input.scopePath } : {}),
     maxEntries: 10_000,
   }).filter((file) => {
+    if (isLivePathIgnored(input.matcher, file, { isDirectory: false })) {
+      return false;
+    }
     if (!input.restrictedToAcl) return true;
     return pathWithinAllowed(file, input.allowedReadPaths);
   });
@@ -258,6 +278,10 @@ async function executeGrepSearch(
       : DEFAULT_MAX_MATCHES;
   const literal = args.literal === true;
   const caseInsensitive = args.caseInsensitive === true;
+  const includeIgnored = parseIncludeIgnoredFlag(args);
+  const matcher = resolveLiveIgnoreMatcher(ctx.workspaceRoot, {
+    includeIgnored,
+  });
 
   const searchInput = {
     workspaceRoot: ctx.workspaceRoot,
@@ -268,6 +292,8 @@ async function executeGrepSearch(
     ...(scopePath ? { scopePath } : {}),
     restrictedToAcl,
     allowedReadPaths: ctx.policy.allowedReadPaths,
+    includeIgnored,
+    matcher,
   };
 
   const rgResult = tryRipgrep(searchInput);
@@ -291,14 +317,23 @@ async function executeGrepSearch(
       truncated: result.truncated,
       restrictedToAcl,
       engine: usedRipgrep ? "ripgrep" : "walk",
+      includeIgnored,
     },
   };
 }
 
+const INCLUDE_IGNORED_PROP = {
+  type: "boolean",
+  description:
+    "Opt-out: include gitignored / .projectosignore / default-secret paths",
+} as const;
+
 export const grepSearchTool: AgentToolDefinition = {
   name: "grep_search",
   description:
-    "Search workspace contents (ripgrep-first; regex or literal; bounded line-numbered matches).",
+    "Search workspace contents (ripgrep-first; regex or literal; bounded " +
+    "line-numbered matches). Honors .gitignore, .projectosignore, and default " +
+    "secret exclusions; pass include_ignored=true to opt out.",
   readOnly: true,
   parameters: {
     type: "object",
@@ -322,6 +357,7 @@ export const grepSearchTool: AgentToolDefinition = {
         maximum: 500,
         description: `Match cap (default ${DEFAULT_MAX_MATCHES})`,
       },
+      include_ignored: INCLUDE_IGNORED_PROP,
     },
     required: ["pattern"],
     additionalProperties: false,
@@ -334,5 +370,6 @@ export const grepTool: AgentToolDefinition = {
   ...grepSearchTool,
   name: "grep",
   description:
-    "Fast content search (ripgrep-first; bounded line-numbered matches).",
+    "Fast content search (ripgrep-first; bounded line-numbered matches). " +
+    "Honors ignore/secret exclusions; pass include_ignored=true to opt out.",
 };

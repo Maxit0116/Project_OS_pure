@@ -56,7 +56,29 @@ export interface DiscoverMultiRulesOptions {
 export interface MergeMultiRulesOptions {
   /** Max characters for the merged markdown body (default unlimited). */
   maxChars?: number;
+  /**
+   * Markdown already present in the prompt (Turn-1 bootstrap previews or
+   * walked AGENTS.md / CLAUDE.md). Matching sections are dropped so the
+   * compatibility block does not repeat them.
+   */
+  alreadyInjectedMarkdown?: string;
 }
+
+export interface LoadMultiRulesCompatibilityOptions
+  extends DiscoverMultiRulesOptions,
+    MergeMultiRulesOptions {
+  /**
+   * Repo-relative paths already injected by another prompt section
+   * (lean Turn-1 AGENTS.md / CLAUDE.md). Those files are omitted entirely,
+   * including when their bootstrap preview was truncated.
+   */
+  suppressRelativePaths?: readonly string[];
+}
+
+/** Token cap for the compatibility addendum (chars/4). Keeps Turn-1 cache-hot. */
+export const DEFAULT_MULTI_RULES_MAX_TOKENS = 96;
+
+const MULTI_RULES_TRUNCATION_NOTICE = "(truncated: multi-rules budget exceeded)";
 
 export interface BuildHarnessInstructionsInput {
   /** Core system prompt for this mode / agent profile. */
@@ -429,9 +451,30 @@ function multiRulesPriority(file: MultiRulesFile): number {
 }
 
 /**
+ * Cap a compatibility block to `maxTokens` (chars/4). When over budget, keep
+ * the heading and the tail so nearer scopes (emitted last) survive.
+ * Byte-stable: no timestamps, no random cuts beyond the char budget.
+ */
+export function capMarkdownToTokens(markdown: string, maxTokens: number): string {
+  const trimmed = markdown.trim();
+  if (!trimmed || maxTokens <= 0) return "";
+  const maxChars = maxTokens * 4;
+  if (trimmed.length <= maxChars) return trimmed;
+  const heading = "## Multi-rules compatibility";
+  const prefix = trimmed.startsWith(heading)
+    ? `${heading}\n\n${MULTI_RULES_TRUNCATION_NOTICE}`
+    : MULTI_RULES_TRUNCATION_NOTICE;
+  const room = Math.max(0, maxChars - prefix.length - 2);
+  const tail = trimmed.slice(Math.max(0, trimmed.length - room)).trimStart();
+  const combined = `${prefix}\n\n${tail}`;
+  return combined.length <= maxChars ? combined : combined.slice(0, maxChars);
+}
+
+/**
  * Deterministically merge multi-rules files. Farther scopes appear first;
  * nearer scopes last. Duplicate sections (same heading + normalized body)
  * keep the higher-priority (nearer / PROJECTOS-first) occurrence.
+ * Sections already present in `alreadyInjectedMarkdown` are dropped.
  */
 export function mergeMultiRulesMarkdown(
   files: readonly MultiRulesFile[],
@@ -440,6 +483,11 @@ export function mergeMultiRulesMarkdown(
   if (files.length === 0) return "";
 
   const seenFingerprints = new Set<string>();
+  if (options.alreadyInjectedMarkdown?.trim()) {
+    for (const section of splitMarkdownSections(options.alreadyInjectedMarkdown)) {
+      seenFingerprints.add(section.fingerprint);
+    }
+  }
   const retainedByPriority: Array<{
     relativePath: string;
     body: string;
@@ -473,6 +521,7 @@ export function mergeMultiRulesMarkdown(
   retainedByPriority.sort(
     (a, b) => a.priority - b.priority || a.order - b.order,
   );
+  if (retainedByPriority.length === 0) return "";
 
   const pieces = retainedByPriority.map(
     (block) => `### ${block.relativePath}\n\n${block.body}`,
@@ -487,13 +536,29 @@ export function mergeMultiRulesMarkdown(
 /**
  * Discover + merge multi-rules compatibility files into a fenced markdown block.
  */
+function normalizeRuleRelativePath(path: string): string {
+  return path.replaceAll("\\", "/").replace(/^\.\//u, "");
+}
+
 export function loadMultiRulesCompatibilityMarkdown(
-  options: DiscoverMultiRulesOptions & MergeMultiRulesOptions,
+  options: LoadMultiRulesCompatibilityOptions,
 ): string {
   const files = discoverMultiRulesFiles(options);
-  return mergeMultiRulesMarkdown(files, {
+  const suppress = new Set(
+    (options.suppressRelativePaths ?? []).map(normalizeRuleRelativePath),
+  );
+  const filtered =
+    suppress.size === 0
+      ? files
+      : files.filter(
+          (file) => !suppress.has(normalizeRuleRelativePath(file.relativePath)),
+        );
+  return mergeMultiRulesMarkdown(filtered, {
     ...(typeof options.maxChars === "number"
       ? { maxChars: options.maxChars }
+      : {}),
+    ...(options.alreadyInjectedMarkdown
+      ? { alreadyInjectedMarkdown: options.alreadyInjectedMarkdown }
       : {}),
   });
 }

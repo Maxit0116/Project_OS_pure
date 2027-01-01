@@ -13,6 +13,10 @@ import {
 } from "node:http";
 
 import {
+  bootstrapRuntimeHygiene,
+  type RuntimeHygieneHandle,
+} from "../runtime-hygiene/index.js";
+import {
   registerHarnessDispatchRoutes,
   type HarnessDispatchRouteDeps,
   type LocalApiRouteRegistrar,
@@ -21,6 +25,10 @@ import {
   registerNextGenBotRoutes,
   type NextGenBotRouteDeps,
 } from "./next-gen-bot-routes.js";
+import {
+  registerDevtoolDxRoutes,
+  type DevtoolDxRouteDeps,
+} from "../devtool-dx/local-api-routes.js";
 
 export { registerNextGenBotRoutes } from "./next-gen-bot-routes.js";
 export type { NextGenBotRouteDeps, NextGenBotRouteState } from "./next-gen-bot-routes.js";
@@ -135,6 +143,13 @@ export type LocalApiHttpServerOptions = {
    * Set false to register manually via {@link registerNextGenBotRoutes}.
    */
   registerNextGenRoutes?: boolean;
+  /** X13-D Doctor / spend / git-etiquette JSON routes. */
+  devtoolDx?: DevtoolDxRouteDeps;
+  /**
+   * When true (default), register devtool DX routes on create.
+   * Set false to register manually via {@link registerDevtoolDxRoutes}.
+   */
+  registerDevtoolDxRoutes?: boolean;
 };
 
 export type LocalApiHttpServerHandle = {
@@ -143,6 +158,8 @@ export type LocalApiHttpServerHandle = {
   url: string;
   router: LocalApiHttpRouter;
   server: Server;
+  /** X13-C hygiene coordinator (shared process singleton). */
+  runtimeHygiene: RuntimeHygieneHandle;
   stop: () => Promise<void>;
 };
 
@@ -165,9 +182,32 @@ export async function createLocalApiHttpServer(
     registerNextGenBotRoutes(router, options.nextGenBot ?? {});
   }
 
+  if (options.registerDevtoolDxRoutes !== false) {
+    registerDevtoolDxRoutes(router, options.devtoolDx ?? {});
+  }
+
   const server = createServer((req, res) => {
     void router.handle(req, res);
   });
+
+  // Milestone X13-C: process hygiene for the HTTP local-api entry (best-effort).
+  const runtimeHygiene = bootstrapRuntimeHygiene({
+    shutdownHooks: [
+      {
+        name: "local-api-http-close",
+        run: async () => {
+          await new Promise<void>((resolve) => {
+            if (!server.listening) {
+              resolve();
+              return;
+            }
+            server.close(() => resolve());
+          });
+        },
+      },
+    ],
+  });
+  runtimeHygiene.scheduleStartupHygiene();
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -187,9 +227,20 @@ export async function createLocalApiHttpServer(
     url: `http://${host}:${boundPort}`,
     router,
     server,
-    stop: () =>
-      new Promise<void>((resolve, reject) => {
+    runtimeHygiene,
+    stop: async () => {
+      try {
+        await runtimeHygiene.shutdown.shutdown("http-server-stop");
+      } catch {
+        /* best-effort */
+      }
+      await new Promise<void>((resolve, reject) => {
+        if (!server.listening) {
+          resolve();
+          return;
+        }
         server.close((err) => (err ? reject(err) : resolve()));
-      }),
+      });
+    },
   };
 }

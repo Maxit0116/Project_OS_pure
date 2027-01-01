@@ -1,13 +1,21 @@
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 
 import { evaluateToolCall } from "../../harness/tool-policy.js";
+import {
+  isLivePathIgnored,
+  parseIncludeIgnoredFlag,
+  resolveLiveIgnoreMatcher,
+} from "../file-safety.js";
 import { assertWorkspaceRelative, resolveWorkspaceFile } from "../path-safety.js";
 import { policyErrorContent } from "../policy.js";
 import type { AgentToolDefinition } from "../types.js";
 
 export const listDirTool: AgentToolDefinition = {
   name: "list_dir",
-  description: "List a workspace directory (files + subdirs).",
+  description:
+    "List a workspace directory (files + subdirs). Honors .gitignore, " +
+    ".projectosignore, and default secret exclusions; pass include_ignored=true " +
+    "to opt out.",
   readOnly: true,
   parameters: {
     type: "object",
@@ -21,6 +29,11 @@ export const listDirTool: AgentToolDefinition = {
         minimum: 1,
         maximum: 5_000,
         description: "Entry cap (default 500)",
+      },
+      include_ignored: {
+        type: "boolean",
+        description:
+          "Opt-out: include gitignored / .projectosignore / default-secret paths",
       },
     },
     additionalProperties: false,
@@ -54,6 +67,11 @@ export const listDirTool: AgentToolDefinition = {
       };
     }
 
+    const includeIgnored = parseIncludeIgnoredFlag(args);
+    const matcher = resolveLiveIgnoreMatcher(ctx.workspaceRoot, {
+      includeIgnored,
+    });
+
     try {
       const root = realpathSync(ctx.workspaceRoot);
       const absolute = relativeDir
@@ -81,7 +99,13 @@ export const listDirTool: AgentToolDefinition = {
       const all = readdirSync(absolute, { withFileTypes: true }).filter(
         (entry) => entry.name !== "." && entry.name !== "..",
       );
-      const entries = all
+      const visible = all.filter((entry) => {
+        const name = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
+        return !isLivePathIgnored(matcher, name, {
+          isDirectory: entry.isDirectory(),
+        });
+      });
+      const entries = visible
         .slice(0, maxEntries)
         .map((entry) => {
           const name = relativeDir ? `${relativeDir}/${entry.name}` : entry.name;
@@ -94,7 +118,8 @@ export const listDirTool: AgentToolDefinition = {
         data: {
           path: relativeDir || ".",
           count: entries.length,
-          truncated: all.length > maxEntries,
+          truncated: visible.length > maxEntries,
+          includeIgnored,
         },
       };
     } catch (error) {

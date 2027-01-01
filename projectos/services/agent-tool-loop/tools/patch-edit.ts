@@ -1,4 +1,8 @@
 import {
+  gateLiveLockfileMutation,
+  parseAllowLockfileMutation,
+} from "../file-safety.js";
+import {
   applyWorkspacePatch,
   type PatchHunk,
 } from "../patch-editor.js";
@@ -146,6 +150,11 @@ export const editFilePatchTool: AgentToolDefinition = {
           additionalProperties: false,
         },
       },
+      allowLockfileMutation: {
+        type: "boolean",
+        description:
+          "Opt-in override to hand-edit lockfiles / generated artifacts",
+      },
     },
     required: ["path"],
     additionalProperties: false,
@@ -160,6 +169,18 @@ export const editFilePatchTool: AgentToolDefinition = {
         ok: false,
         isError: true,
         content: error instanceof Error ? error.message : String(error),
+      };
+    }
+
+    const lockGate = gateLiveLockfileMutation(relativePath, {
+      allowLockfileMutation: parseAllowLockfileMutation(args),
+    });
+    if (!lockGate.ok) {
+      return {
+        ok: false,
+        isError: true,
+        content: lockGate.error,
+        data: { lockfileGuarded: true, path: relativePath },
       };
     }
 
