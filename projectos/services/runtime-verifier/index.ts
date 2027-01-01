@@ -1,6 +1,7 @@
 /**
- * Milestone X2-B public entry: runtime self-check engine
- * (PTY lifecycle + headless browser/HTTP verifier + orchestrator).
+ * Milestone X7-C public entry: runtime self-check engine
+ * (PTY lifecycle + headless browser/HTTP verifier + orchestrator +
+ * server-entrypoint SSE abort/drain verification).
  */
 
 export {
@@ -22,13 +23,24 @@ export {
 } from "./pty-runner.js";
 
 export {
+  BROWSER_FAILURE_DIAGNOSTIC_MAX_TOKENS,
+  createHttpTransport,
+  createPlaywrightTransport,
   drainStreamingBody,
+  estimateBrowserDiagnosticTokens,
+  expectNoConsoleErrors,
+  expectNoFailedRequests,
+  expectSelector,
+  expectText,
+  formatBrowserFailureDiagnostic,
   verifyBrowserEndpoint,
   writeScreenshotPlaceholder,
   type BrowserFallbackMode,
+  type BrowserVerifierTransport,
   type BrowserVerifyRequest,
   type BrowserVerifyResult,
   type ConsoleMessage,
+  type DeclarativeAssertion,
   type DomAssertion,
   type HttpBodyAssertion,
   type NetworkFailure,
@@ -43,11 +55,16 @@ export {
   RuntimeCheckOrchestrator,
   estimateRuntimeDiagnosticTokens,
   formatRuntimeFailureDiagnostic,
+  inferNodeEntrypointCommand,
   runRuntimeSelfCheck,
+  verifyServerEntrypoint,
+  verifySseAbortDrain,
   type RuntimeCheckEndpoint,
   type RuntimeCheckOrchestratorOptions,
   type RuntimeEndpointResult,
   type RuntimeVerificationReport,
+  type ServerEntrypointVerification,
+  type VerifyServerEntrypointOptions,
 } from "./runtime-check-orchestrator.js";
 
 export {

@@ -1,10 +1,11 @@
 /**
- * X2-B — Headless browser / HTTP runtime verifier.
+ * X7-C — Production headless browser / HTTP runtime verifier.
  *
  * Prefer Playwright (dynamically imported when installed) to capture console
  * errors, pageerror, failed network requests, DOM assertions, and optional
- * screenshots. Fall back to a zero-extra-dependency HTTP/HTML verifier when
- * Playwright is unavailable or `fallbackMode: "http"` is forced.
+ * screenshots. Fall back to a zero-extra-dependency HTTP/HTML/JS smoke
+ * verifier when Playwright is unavailable or `fallbackMode: "http"` is forced.
+ * Never crashes CI when a browser binary is missing.
  */
 
 import { writeFile } from "node:fs/promises";
@@ -23,6 +24,21 @@ export interface DomAssertion {
   /** When true, assert the selector is absent. */
   absent?: boolean;
 }
+
+/**
+ * Declarative assertion DSL for AgentToolLoop / orchestrator callers.
+ * Prefer these helpers over hand-rolled `domAssertions` when possible.
+ */
+export type DeclarativeAssertion =
+  | { kind: "expectText"; text: string; selector?: string }
+  | {
+      kind: "expectSelector";
+      selector: string;
+      textIncludes?: string;
+      absent?: boolean;
+    }
+  | { kind: "expectNoConsoleErrors" }
+  | { kind: "expectNoFailedRequests" };
 
 export interface HttpBodyAssertion {
   /** Exact status code expected (default: any 2xx when omitted for HTTP mode). */
@@ -66,16 +82,28 @@ export interface BrowserVerifyRequest {
   fallbackMode?: BrowserFallbackMode;
   /** DOM assertions (Playwright path). HTTP path maps selector text via body. */
   domAssertions?: DomAssertion[];
+  /**
+   * Declarative assertion DSL (`expectText`, `expectSelector`,
+   * `expectNoConsoleErrors`, `expectNoFailedRequests`).
+   */
+  assertions?: DeclarativeAssertion[];
   /** HTTP/body assertions (always applied on HTTP path; status also on Playwright). */
   httpAssertions?: HttpBodyAssertion;
   /** Optional screenshot path (Playwright only; ignored on HTTP fallback). */
   screenshotPath?: string;
   /** Collect console / pageerror / network failures (Playwright). Default true. */
   collectRuntimeErrors?: boolean;
+  /**
+   * When true (default), fail Playwright results that captured console.error /
+   * pageerror / 4xx–5xx network failures even without declarative assertions.
+   */
+  failOnRuntimeErrors?: boolean;
   /** Injectable Playwright loader for tests. */
   loadPlaywright?: () => Promise<PlaywrightModule | null>;
   /** Injectable fetch for HTTP fallback tests. */
   fetchImpl?: typeof fetch;
+  /** Injectable transport (highest priority — bypasses Playwright/HTTP selection). */
+  transport?: BrowserVerifierTransport;
 }
 
 export interface NetworkFailure {
@@ -101,6 +129,8 @@ export interface BrowserVerifyResult {
   pageErrors: string[];
   networkFailures: NetworkFailure[];
   assertionErrors: string[];
+  /** Assertions that could not be observed in the active transport (HTTP smoke). */
+  skippedAssertions?: string[];
   screenshotPath?: string;
   error?: string;
 }
@@ -149,12 +179,24 @@ export interface PlaywrightModule {
   };
 }
 
+/**
+ * Mockable transport layer — Playwright/CDP or lightweight HTTP smoke.
+ * Callers (and unit tests) can inject a custom transport without touching
+ * Playwright loaders.
+ */
+export interface BrowserVerifierTransport {
+  readonly kind: "playwright" | "http";
+  verify(request: BrowserVerifyRequest): Promise<BrowserVerifyResult>;
+}
+
 // ---------------------------------------------------------------------------
 // Constants / helpers
 // ---------------------------------------------------------------------------
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 const BODY_PREVIEW_MAX = 800;
+/** Soft token budget for AgentToolLoop failure pivots (≈ chars/4). */
+export const BROWSER_FAILURE_DIAGNOSTIC_MAX_TOKENS = 200;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -163,6 +205,105 @@ function sleep(ms: number): Promise<void> {
 function previewBody(text: string): string {
   if (text.length <= BODY_PREVIEW_MAX) return text;
   return text.slice(0, BODY_PREVIEW_MAX) + "…";
+}
+
+function truncate(text: string, max: number): string {
+  if (text.length <= max) return text;
+  return text.slice(0, Math.max(0, max - 1)) + "…";
+}
+
+/** Rough tokens ≈ ceil(chars / 4). */
+export function estimateBrowserDiagnosticTokens(text: string): number {
+  if (!text) return 0;
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+function truncateToTokens(text: string, maxTokens: number): string {
+  const cap =
+    typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
+      ? Math.floor(maxTokens)
+      : BROWSER_FAILURE_DIAGNOSTIC_MAX_TOKENS;
+  if (estimateBrowserDiagnosticTokens(text) <= cap) return text;
+  const maxChars = Math.max(1, cap * 4);
+  return truncate(text, maxChars);
+}
+
+// ---------------------------------------------------------------------------
+// Declarative assertion helpers
+// ---------------------------------------------------------------------------
+
+export function expectText(
+  text: string,
+  selector?: string,
+): DeclarativeAssertion {
+  return selector
+    ? { kind: "expectText", text, selector }
+    : { kind: "expectText", text };
+}
+
+export function expectSelector(
+  selector: string,
+  options?: { textIncludes?: string; absent?: boolean },
+): DeclarativeAssertion {
+  return {
+    kind: "expectSelector",
+    selector,
+    ...(options?.textIncludes !== undefined
+      ? { textIncludes: options.textIncludes }
+      : {}),
+    ...(options?.absent !== undefined ? { absent: options.absent } : {}),
+  };
+}
+
+export function expectNoConsoleErrors(): DeclarativeAssertion {
+  return { kind: "expectNoConsoleErrors" };
+}
+
+export function expectNoFailedRequests(): DeclarativeAssertion {
+  return { kind: "expectNoFailedRequests" };
+}
+
+function expandDeclarativeAssertions(
+  assertions: DeclarativeAssertion[] | undefined,
+): {
+  dom: DomAssertion[];
+  requireNoConsoleErrors: boolean;
+  requireNoFailedRequests: boolean;
+} {
+  const dom: DomAssertion[] = [];
+  let requireNoConsoleErrors = false;
+  let requireNoFailedRequests = false;
+  for (const a of assertions ?? []) {
+    if (a.kind === "expectText") {
+      if (a.selector) {
+        dom.push({ selector: a.selector, textIncludes: a.text });
+      } else {
+        // Body-wide text check via a synthetic "body" selector hint.
+        dom.push({ selector: "body", textIncludes: a.text });
+      }
+    } else if (a.kind === "expectSelector") {
+      dom.push({
+        selector: a.selector,
+        ...(a.textIncludes !== undefined
+          ? { textIncludes: a.textIncludes }
+          : {}),
+        ...(a.absent !== undefined ? { absent: a.absent } : {}),
+      });
+    } else if (a.kind === "expectNoConsoleErrors") {
+      requireNoConsoleErrors = true;
+    } else if (a.kind === "expectNoFailedRequests") {
+      requireNoFailedRequests = true;
+    }
+  }
+  return { dom, requireNoConsoleErrors, requireNoFailedRequests };
+}
+
+function mergeDomAssertions(
+  base: DomAssertion[] | undefined,
+  extra: DomAssertion[],
+): DomAssertion[] | undefined {
+  if ((!base || base.length === 0) && extra.length === 0) return undefined;
+  return [...(base ?? []), ...extra];
 }
 
 function isJsonSubset(
@@ -220,9 +361,7 @@ function applyHeaderAssertions(
   if (!assertion?.expectHeaders) return [];
   const errors: string[] = [];
   const lookup =
-    headers instanceof Map
-      ? headers
-      : headerMapFromResponse(headers);
+    headers instanceof Map ? headers : headerMapFromResponse(headers);
   for (const [name, want] of Object.entries(assertion.expectHeaders)) {
     const got = lookup.get(name.toLowerCase());
     if (got === undefined) {
@@ -288,9 +427,7 @@ function applyHttpAssertions(
   const errors: string[] = [];
 
   if (assertion.expectStatus !== undefined && status !== assertion.expectStatus) {
-    errors.push(
-      `expected status ${assertion.expectStatus}, got ${status}`,
-    );
+    errors.push(`expected status ${assertion.expectStatus}, got ${status}`);
   }
   if (
     assertion.maxResponseTimeMs !== undefined &&
@@ -348,7 +485,7 @@ function applyHttpAssertions(
  * Drain a potentially endless SSE/stream body until:
  * - all `untilIncludes` substrings appear, or
  * - maxBytes / remaining timeout is hit, or
- * - the upstream closes.
+ * - the upstream closes / AbortSignal fires.
  */
 export async function drainStreamingBody(
   res: Response,
@@ -357,6 +494,7 @@ export async function drainStreamingBody(
     maxBytes?: number;
     untilIncludes?: readonly string[];
     startedAt?: number;
+    signal?: AbortSignal;
   },
 ): Promise<string> {
   const maxBytes = options.maxBytes ?? 64 * 1024;
@@ -373,6 +511,14 @@ export async function drainStreamingBody(
   let text = "";
   try {
     while (text.length < maxBytes) {
+      if (options.signal?.aborted) {
+        try {
+          await reader.cancel("sse-client-abort");
+        } catch {
+          // ignore
+        }
+        break;
+      }
       const remaining = options.timeoutMs - (Date.now() - startedAt);
       if (remaining <= 0) break;
       const readPromise = reader.read();
@@ -383,16 +529,29 @@ export async function drainStreamingBody(
           timer = setTimeout(() => resolve({ kind: "timeout" }), remaining);
           timer.unref?.();
         }),
+        options.signal
+          ? new Promise<{ kind: "abort" }>((resolve) => {
+              if (options.signal!.aborted) {
+                resolve({ kind: "abort" });
+                return;
+              }
+              const onAbort = () => resolve({ kind: "abort" });
+              options.signal!.addEventListener("abort", onAbort, { once: true });
+            })
+          : new Promise<{ kind: "never" }>(() => {}),
       ]);
       if (timer) clearTimeout(timer);
-      if (timed.kind === "timeout") {
+      if (timed.kind === "timeout" || timed.kind === "abort") {
         try {
-          await reader.cancel("sse-drain-timeout");
+          await reader.cancel(
+            timed.kind === "abort" ? "sse-client-abort" : "sse-drain-timeout",
+          );
         } catch {
           // ignore
         }
         break;
       }
+      if (timed.kind === "never") break;
       const { done, value } = timed.chunk;
       if (done) break;
       if (value && value.byteLength > 0) {
@@ -446,13 +605,17 @@ function applyDomAssertionsAsBody(
   for (const a of assertions) {
     // HTTP fallback: treat selector as a coarse HTML substring marker and
     // textIncludes as a body substring (no real DOM).
-    const hasSelectorHint = bodyText.includes(
-      a.selector.replace(/^[#.]/, ""),
-    ) || bodyText.includes(a.selector);
+    const hasSelectorHint =
+      bodyText.includes(a.selector.replace(/^[#.]/, "")) ||
+      bodyText.includes(a.selector);
     if (a.absent) {
       if (a.textIncludes && bodyText.includes(a.textIncludes)) {
         errors.push(
           `expected absent text ${JSON.stringify(a.textIncludes)} for ${a.selector}`,
+        );
+      } else if (!a.textIncludes && hasSelectorHint) {
+        errors.push(
+          `expected absent selector hint ${JSON.stringify(a.selector)} (HTTP fallback)`,
         );
       }
       continue;
@@ -470,6 +633,28 @@ function applyDomAssertionsAsBody(
     }
   }
   return errors;
+}
+
+/**
+ * Lightweight HTML/JS smoke heuristics for HTTP mode when Playwright is absent.
+ * Detects obvious inline throw / console.error markers without executing JS.
+ */
+function smokeScanHtmlForRuntimeErrors(bodyText: string): {
+  consoleErrors: ConsoleMessage[];
+  pageErrors: string[];
+} {
+  const consoleErrors: ConsoleMessage[] = [];
+  const pageErrors: string[] = [];
+  const consoleErrorRe = /console\.error\s*\(\s*["'`]([^"'`]{1,200})/giu;
+  let match: RegExpExecArray | null;
+  while ((match = consoleErrorRe.exec(bodyText)) !== null) {
+    consoleErrors.push({ type: "error", text: match[1] ?? "console.error" });
+  }
+  const throwRe = /throw\s+new\s+Error\s*\(\s*["'`]([^"'`]{1,200})/giu;
+  while ((match = throwRe.exec(bodyText)) !== null) {
+    pageErrors.push(match[1] ?? "throw Error");
+  }
+  return { consoleErrors, pageErrors };
 }
 
 async function tryLoadPlaywright(
@@ -491,6 +676,84 @@ async function tryLoadPlaywright(
   }
 }
 
+function applyRuntimeAssertions(
+  result: Pick<
+    BrowserVerifyResult,
+    "consoleErrors" | "pageErrors" | "networkFailures" | "status"
+  >,
+  flags: {
+    requireNoConsoleErrors: boolean;
+    requireNoFailedRequests: boolean;
+    failOnRuntimeErrors: boolean;
+    mode: "playwright" | "http";
+    collect: boolean;
+  },
+): { assertionErrors: string[]; skippedAssertions: string[] } {
+  const assertionErrors: string[] = [];
+  const skippedAssertions: string[] = [];
+
+  const hasConsoleOrPage =
+    result.pageErrors.length > 0 ||
+    result.consoleErrors.some((c) => c.type === "error");
+  const hasNetwork = result.networkFailures.length > 0;
+
+  if (flags.requireNoConsoleErrors) {
+    if (!flags.collect && flags.mode === "playwright") {
+      skippedAssertions.push("expectNoConsoleErrors (collection disabled)");
+    } else if (hasConsoleOrPage) {
+      const detail =
+        result.pageErrors[0] ??
+        result.consoleErrors.find((c) => c.type === "error")?.text ??
+        "console/page error";
+      assertionErrors.push(`expectNoConsoleErrors: ${detail}`);
+    }
+  }
+
+  if (flags.requireNoFailedRequests) {
+    if (flags.mode === "http") {
+      // Primary request is the only observable network signal in HTTP smoke.
+      if (
+        result.status !== undefined &&
+        (result.status >= 400 || result.status < 200)
+      ) {
+        assertionErrors.push(
+          `expectNoFailedRequests: primary status ${result.status}`,
+        );
+      }
+    } else if (hasNetwork) {
+      const n = result.networkFailures[0]!;
+      assertionErrors.push(
+        `expectNoFailedRequests: ${n.status ?? "fail"} ${n.url}`,
+      );
+    }
+  }
+
+  if (
+    flags.failOnRuntimeErrors &&
+    flags.collect &&
+    flags.mode === "playwright" &&
+    (hasConsoleOrPage || hasNetwork)
+  ) {
+    if (!flags.requireNoConsoleErrors && hasConsoleOrPage) {
+      assertionErrors.push(
+        `runtime console/pageerror: ${
+          result.pageErrors[0] ??
+          result.consoleErrors.find((c) => c.type === "error")?.text ??
+          "error"
+        }`,
+      );
+    }
+    if (!flags.requireNoFailedRequests && hasNetwork) {
+      const n = result.networkFailures[0]!;
+      assertionErrors.push(
+        `runtime network failure: ${n.status ?? "fail"} ${n.url}`,
+      );
+    }
+  }
+
+  return { assertionErrors, skippedAssertions };
+}
+
 // ---------------------------------------------------------------------------
 // HTTP fallback verifier
 // ---------------------------------------------------------------------------
@@ -502,6 +765,11 @@ async function verifyViaHttp(
   const fetchImpl = request.fetchImpl ?? fetch;
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const method = request.method ?? "GET";
+  const expanded = expandDeclarativeAssertions(request.assertions);
+  const domAssertions = mergeDomAssertions(
+    request.domAssertions,
+    expanded.dom,
+  );
 
   try {
     const init: RequestInit = {
@@ -536,7 +804,7 @@ async function verifyViaHttp(
         request.httpAssertions,
         res.headers,
       ),
-      ...applyDomAssertionsAsBody(bodyText, request.domAssertions),
+      ...applyDomAssertionsAsBody(bodyText, domAssertions),
     ];
 
     // Default: require 2xx when no explicit expectStatus.
@@ -547,6 +815,36 @@ async function verifyViaHttp(
       assertionErrors.push(`unexpected HTTP status ${res.status}`);
     }
 
+    const smoke = smokeScanHtmlForRuntimeErrors(bodyText);
+    const networkFailures: NetworkFailure[] =
+      res.status >= 400
+        ? [
+            {
+              url: request.url,
+              method,
+              status: res.status,
+            },
+          ]
+        : [];
+
+    const runtime = applyRuntimeAssertions(
+      {
+        consoleErrors: smoke.consoleErrors,
+        pageErrors: smoke.pageErrors,
+        networkFailures,
+        status: res.status,
+      },
+      {
+        requireNoConsoleErrors: expanded.requireNoConsoleErrors,
+        requireNoFailedRequests: expanded.requireNoFailedRequests,
+        // HTTP smoke does not fail on heuristic console markers unless asked.
+        failOnRuntimeErrors: false,
+        mode: "http",
+        collect: true,
+      },
+    );
+    assertionErrors.push(...runtime.assertionErrors);
+
     const result: BrowserVerifyResult = {
       passed: assertionErrors.length === 0,
       mode: "http",
@@ -554,11 +852,14 @@ async function verifyViaHttp(
       status: res.status,
       responseTimeMs,
       bodyPreview: previewBody(bodyText),
-      consoleErrors: [],
-      pageErrors: [],
-      networkFailures: [],
+      consoleErrors: smoke.consoleErrors,
+      pageErrors: smoke.pageErrors,
+      networkFailures,
       assertionErrors,
     };
+    if (runtime.skippedAssertions.length > 0) {
+      result.skippedAssertions = runtime.skippedAssertions;
+    }
     return result;
   } catch (error) {
     const result: BrowserVerifyResult = {
@@ -587,6 +888,12 @@ async function verifyViaPlaywright(
   const started = Date.now();
   const timeoutMs = request.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const collect = request.collectRuntimeErrors !== false;
+  const failOnRuntimeErrors = request.failOnRuntimeErrors !== false;
+  const expanded = expandDeclarativeAssertions(request.assertions);
+  const domAssertions = mergeDomAssertions(
+    request.domAssertions,
+    expanded.dom,
+  );
 
   const consoleErrors: ConsoleMessage[] = [];
   const pageErrors: string[] = [];
@@ -639,6 +946,8 @@ async function verifyViaPlaywright(
       const httpResult = await verifyViaHttp({
         ...request,
         fallbackMode: "http",
+        // Avoid recursive declarative expansion side-effects on transport.
+        transport: undefined,
       });
       status = httpResult.status;
       bodyPreview = httpResult.bodyPreview;
@@ -692,7 +1001,7 @@ async function verifyViaPlaywright(
       assertionErrors.push(`unexpected HTTP status ${status}`);
     }
 
-    for (const a of request.domAssertions ?? []) {
+    for (const a of domAssertions ?? []) {
       const loc = page.locator(a.selector);
       const count = await loc.count();
       if (a.absent) {
@@ -704,9 +1013,7 @@ async function verifyViaPlaywright(
         continue;
       }
       if (count === 0) {
-        assertionErrors.push(
-          `missing selector ${JSON.stringify(a.selector)}`,
-        );
+        assertionErrors.push(`missing selector ${JSON.stringify(a.selector)}`);
         continue;
       }
       if (a.textIncludes !== undefined) {
@@ -729,14 +1036,25 @@ async function verifyViaPlaywright(
 
     await page.close();
 
-    const runtimeFailed =
-      collect &&
-      (pageErrors.length > 0 ||
-        consoleErrors.some((c) => c.type === "error") ||
-        networkFailures.length > 0);
+    const runtime = applyRuntimeAssertions(
+      {
+        consoleErrors,
+        pageErrors,
+        networkFailures,
+        status,
+      },
+      {
+        requireNoConsoleErrors: expanded.requireNoConsoleErrors,
+        requireNoFailedRequests: expanded.requireNoFailedRequests,
+        failOnRuntimeErrors,
+        mode: "playwright",
+        collect,
+      },
+    );
+    assertionErrors.push(...runtime.assertionErrors);
 
     const result: BrowserVerifyResult = {
-      passed: assertionErrors.length === 0 && !runtimeFailed,
+      passed: assertionErrors.length === 0,
       mode: "playwright",
       url: request.url,
       responseTimeMs: Date.now() - started,
@@ -748,8 +1066,17 @@ async function verifyViaPlaywright(
     if (status !== undefined) result.status = status;
     if (bodyPreview !== undefined) result.bodyPreview = bodyPreview;
     if (screenshotPath !== undefined) result.screenshotPath = screenshotPath;
-    if (runtimeFailed && assertionErrors.length === 0) {
-      result.error = "Playwright captured runtime errors (console/page/network)";
+    if (runtime.skippedAssertions.length > 0) {
+      result.skippedAssertions = runtime.skippedAssertions;
+    }
+    if (!result.passed && assertionErrors.length > 0 && !result.error) {
+      const runtimeOnly =
+        runtime.assertionErrors.length > 0 &&
+        assertionErrors.every((e) => runtime.assertionErrors.includes(e));
+      if (runtimeOnly) {
+        result.error =
+          "Playwright captured runtime errors (console/page/network)";
+      }
     }
     return result;
   } catch (error) {
@@ -778,40 +1105,144 @@ async function verifyViaPlaywright(
 }
 
 // ---------------------------------------------------------------------------
+// Transport factories
+// ---------------------------------------------------------------------------
+
+export function createHttpTransport(
+  fetchImpl?: typeof fetch,
+): BrowserVerifierTransport {
+  return {
+    kind: "http",
+    verify(request) {
+      return verifyViaHttp({
+        ...request,
+        fallbackMode: "http",
+        ...(fetchImpl ? { fetchImpl } : {}),
+        transport: undefined,
+      });
+    },
+  };
+}
+
+export function createPlaywrightTransport(
+  pw: PlaywrightModule,
+): BrowserVerifierTransport {
+  return {
+    kind: "playwright",
+    verify(request) {
+      return verifyViaPlaywright(
+        { ...request, transport: undefined },
+        pw,
+      );
+    },
+  };
+}
+
+/**
+ * Concise structured failure diagnostic for AgentToolLoop mid-run repair.
+ * Always ≤ `maxTokens` (default 200). Pass results return a tiny OK line.
+ */
+export function formatBrowserFailureDiagnostic(
+  result: BrowserVerifyResult,
+  maxTokens: number = BROWSER_FAILURE_DIAGNOSTIC_MAX_TOKENS,
+): string {
+  if (result.passed) {
+    return truncateToTokens(
+      `PASS browser ${result.mode} status=${result.status ?? "n/a"} ${result.responseTimeMs}ms`,
+      maxTokens,
+    );
+  }
+
+  const lines: string[] = [];
+  lines.push(
+    `FAIL browser mode=${result.mode} status=${result.status ?? "?"} ${result.responseTimeMs}ms`,
+  );
+  lines.push(`url: ${truncate(result.url, 120)}`);
+  if (result.error) {
+    lines.push(`err: ${truncate(result.error.replace(/\s+/gu, " "), 140)}`);
+  }
+  for (const a of result.assertionErrors.slice(0, 4)) {
+    lines.push(`assert: ${truncate(a.replace(/\s+/gu, " "), 140)}`);
+  }
+  for (const p of result.pageErrors.slice(0, 2)) {
+    lines.push(`pageerror: ${truncate(p.replace(/\s+/gu, " "), 120)}`);
+  }
+  for (const c of result.consoleErrors
+    .filter((m) => m.type === "error")
+    .slice(0, 2)) {
+    lines.push(`console: ${truncate(c.text.replace(/\s+/gu, " "), 120)}`);
+  }
+  for (const n of result.networkFailures.slice(0, 3)) {
+    lines.push(
+      `net: ${n.status ?? "fail"} ${truncate(n.url, 100)}${
+        n.errorText ? ` (${truncate(n.errorText, 60)})` : ""
+      }`,
+    );
+  }
+  if (result.bodyPreview) {
+    lines.push(
+      `body: ${truncate(result.bodyPreview.replace(/\s+/gu, " "), 100)}`,
+    );
+  }
+  return truncateToTokens(lines.join("\n"), maxTokens);
+}
+
+// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
 /**
  * Verify a running web/API endpoint via Playwright (when available) or HTTP.
+ * Gracefully degrades when Playwright/CDP is not installed — never throws for
+ * missing browser binaries.
  */
 export async function verifyBrowserEndpoint(
   request: BrowserVerifyRequest,
 ): Promise<BrowserVerifyResult> {
-  const mode = request.fallbackMode ?? "auto";
-
-  if (mode === "http") {
-    return verifyViaHttp(request);
-  }
-
-  const pw = await tryLoadPlaywright(request.loadPlaywright);
-  if (!pw) {
-    if (mode === "playwright") {
-      return {
-        passed: false,
-        mode: "playwright",
-        url: request.url,
-        responseTimeMs: 0,
-        consoleErrors: [],
-        pageErrors: [],
-        networkFailures: [],
-        assertionErrors: [],
-        error: "Playwright is not installed in this environment",
-      };
+  try {
+    if (request.transport) {
+      return await request.transport.verify(request);
     }
-    return verifyViaHttp(request);
-  }
 
-  return verifyViaPlaywright(request, pw);
+    const mode = request.fallbackMode ?? "auto";
+
+    if (mode === "http") {
+      return await verifyViaHttp(request);
+    }
+
+    const pw = await tryLoadPlaywright(request.loadPlaywright);
+    if (!pw) {
+      if (mode === "playwright") {
+        return {
+          passed: false,
+          mode: "playwright",
+          url: request.url,
+          responseTimeMs: 0,
+          consoleErrors: [],
+          pageErrors: [],
+          networkFailures: [],
+          assertionErrors: [],
+          error: "Playwright is not installed in this environment",
+        };
+      }
+      return await verifyViaHttp(request);
+    }
+
+    return await verifyViaPlaywright(request, pw);
+  } catch (error) {
+    // Absolute last-resort guard so CI never crashes on unexpected throws.
+    return {
+      passed: false,
+      mode: request.fallbackMode === "playwright" ? "playwright" : "http",
+      url: request.url,
+      responseTimeMs: 0,
+      consoleErrors: [],
+      pageErrors: [],
+      networkFailures: [],
+      assertionErrors: [],
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 /**
