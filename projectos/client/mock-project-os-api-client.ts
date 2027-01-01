@@ -310,7 +310,10 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
 
   override async askAgent(request: AgentAskRequest): Promise<AgentAnswerResult> {
     const parsed = AgentAskRequestSchema.parse(request);
-    if (await this.mockHasConfiguredModel(parsed.projectId)) {
+    if (
+      parsed.executorSelection?.kind === "runtime" ||
+      (await this.mockHasConfiguredModel(parsed.projectId))
+    ) {
       return super.askAgent(parsed);
     }
     const graph = await this.getProjectGraph(parsed.projectId);
@@ -359,7 +362,10 @@ export class MockProjectOSApiClient extends ProjectOSLocalApi {
   override async extractRequestIntent(
     request: ExtractRequestIntentRequest,
   ): Promise<RequestIntent> {
-    if (await this.mockHasConfiguredModel(request.projectId)) {
+    if (
+      request.executorSelection?.kind === "runtime" ||
+      (await this.mockHasConfiguredModel(request.projectId))
+    ) {
       return super.extractRequestIntent(request);
     }
     const graph = await this.getProjectGraph(request.projectId);

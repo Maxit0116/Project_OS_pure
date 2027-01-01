@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyReminderTimeline } from "../../contracts/reminder-graph.js";
 import {
   acceptReminderEditOffer,
@@ -21,7 +21,15 @@ const TZ = "Asia/Shanghai";
 describe("reminder prompt authoring", () => {
   const roots: string[] = [];
 
+  beforeEach(() => {
+    // Timeline writes normalize snooze expiry against the wall clock. Pin Date
+    // to the fixture NOW so "延后到明天" stays snoozed after the fixture date.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(NOW));
+  });
+
   afterEach(() => {
+    vi.useRealTimers();
     for (const root of roots.splice(0)) {
       rmSync(root, { recursive: true, force: true });
     }
