@@ -358,9 +358,9 @@ export interface AgentToolExecutionContext {
    */
   x2Adoption?: X2AdoptionCounters;
   /**
-   * X4-A: protected / do-not-modify paths resolved from the task prompt and
-   * optional `AgentToolLoopOptions.protectedPaths`. edit_file / write_file
-   * refuse these with a `[PROTECTED_FILE]` error.
+   * X4-A / X5-A: protected / do-not-modify paths resolved from the task prompt
+   * and optional `AgentToolLoopOptions.protectedPaths`. edit_file / write_file
+   * refuse these with a `[PROTECTED_FILE]` error; bash auto-reverts them.
    */
   protectedPaths?: readonly string[];
 }
@@ -634,9 +634,9 @@ export interface AgentToolLoopOptions {
    */
   enableCodeIntel?: boolean;
   /**
-   * V19/V20/V24: dead-end circuit breaker (identical/no-op edit hard-block +
+   * V19/V20/V24/X5-A: dead-end circuit breaker (identical/no-op edit hard-block +
    * repetitive failing / exit-0 no-edit bash pivot + hard-block +
-   * command-agnostic zero-edit exit-0 spin guard).
+   * command-agnostic zero-edit exit-0 spin guard + failing-test anti-thrash).
    * Default-on when builtins are included; set false to disable.
    */
   deadEndCircuitBreaker?: boolean | {
@@ -649,6 +649,20 @@ export interface AgentToolLoopOptions {
     zeroEditExit0SoftThreshold?: number;
     /** V24: hard-block zero-edit exit-0 bash at streak (default 5). */
     zeroEditExit0HardThreshold?: number;
+    /**
+     * X5-A: consecutive identical failing test commands (no intervening
+     * source edit) before hard-blocking the next retry (default 2).
+     */
+    failingCommandHardBlockThreshold?: number;
+    /**
+     * X5-A: consecutive identical failing-test signatures before
+     * hard-blocking the next retry (default 3).
+     */
+    failingSignatureHardBlockThreshold?: number;
+    /**
+     * X5-A: max failing-test thrash escalations per run (default 3).
+     */
+    maxFailingTestEscalations?: number;
   };
   /**
    * V24 Path #3: git-native dead-end rollback checkpoint.
@@ -850,11 +864,18 @@ export interface AgentToolLoopOptions {
    */
   routeSignals?: AgentToolLoopRouteSignals;
   /**
-   * X4-A: optional explicit protected / do-not-modify paths (merged with
+   * X4-A / X5-A: optional explicit protected / do-not-modify paths (merged with
    * paths extracted from `userPrompt`, e.g. "do not modify package.json").
-   * edit_file / write_file refuse these with `[PROTECTED_FILE]`.
+   * edit_file / write_file refuse these with `[PROTECTED_FILE]`; bash
+   * mutations are auto-reverted with a `[PROTECTED_FILE] Reverted…` notice.
    */
   protectedPaths?: readonly string[];
+  /**
+   * X5-A: optional override for the external apply-backups scratch root
+   * (default `os.tmpdir()/projectos-apply-backups/<repo-hash>`). Keeps
+   * `.projectos/apply-backups` out of the target git working tree.
+   */
+  applyBackupsRoot?: string;
 }
 
 /**

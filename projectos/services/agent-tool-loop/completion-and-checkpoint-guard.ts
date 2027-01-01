@@ -21,7 +21,11 @@ import {
   isCanonicalRepoTestCommand,
 } from "./watchdog/dead-end-rollback.js";
 import { looksLikeVerificationCommand } from "./watchdog/dead-end-circuit-breaker.js";
-import { extractProtectedPathsFromPrompt } from "./protected-files.js";
+import {
+  extractProtectedPathsFromPrompt,
+  normalizeProtectedPath,
+  resolveProtectedPaths,
+} from "./protected-files.js";
 
 export { isCanonicalRepoTestCommand };
 
@@ -220,19 +224,37 @@ export function listActualWorkspaceDiffPaths(workspaceRoot: string): string[] {
  * Extract prompt-named source paths (exist OR not — required creations count).
  * Unlike the harness helper, missing-on-disk paths are still returned so the
  * pre-finish gate can reject when the model never created them.
+ *
+ * X5-A: optional explicit `protectedPaths` are merged with prompt-extracted
+ * forbidden paths and excluded from the required set.
  */
-export function extractPromptNamedRequiredPaths(userPrompt: string): string[] {
+export function extractPromptNamedRequiredPaths(
+  userPrompt: string,
+  protectedPathsOverride?: readonly string[],
+): string[] {
   const found = new Set<string>();
-  const protectedPaths = new Set(extractProtectedPathsFromPrompt(userPrompt));
+  const protectedPaths = new Set(
+    resolveProtectedPaths({
+      userPrompt,
+      ...(protectedPathsOverride
+        ? { protectedPaths: protectedPathsOverride }
+        : {}),
+    }).map((p) => normalizeProtectedPath(p)),
+  );
+  // Also keep raw prompt-extracted entries for basename matching.
+  for (const p of extractProtectedPathsFromPrompt(userPrompt)) {
+    protectedPaths.add(normalizeProtectedPath(p));
+  }
   const add = (rel: string): void => {
     const p = rel.replace(/\\/g, "/").trim();
     if (!p || isNoisePath(p)) return;
     if (!isSourceLikePath(p)) return;
-    // Paths the prompt forbids editing are not finish requirements.
-    if (protectedPaths.has(p)) return;
-    const base = p.includes("/") ? p.slice(p.lastIndexOf("/") + 1) : p;
-    if (![...protectedPaths].some((prot) => prot === p || prot === base)) {
-      found.add(p);
+    // Paths the prompt / options forbid editing are not finish requirements.
+    const norm = normalizeProtectedPath(p) || p;
+    if (protectedPaths.has(norm)) return;
+    const base = norm.includes("/") ? norm.slice(norm.lastIndexOf("/") + 1) : norm;
+    if (![...protectedPaths].some((prot) => prot === norm || prot === base)) {
+      found.add(norm);
     }
   };
 
@@ -288,6 +310,9 @@ export function createActualDiffRequiredPathGateState(): ActualDiffRequiredPathG
 /**
  * Pre-finish gate: prompt-named required source paths must appear in the
  * *actual* workspace diff. Rejects at most once per run.
+ *
+ * X5-A: also accepts explicit `protectedPaths` so caller-provided
+ * mustNotTouchPaths never become finish requirements.
  */
 export function evaluateActualDiffRequiredPathGate(input: {
   userPrompt: string;
@@ -295,17 +320,33 @@ export function evaluateActualDiffRequiredPathGate(input: {
   state: ActualDiffRequiredPathGateState;
   maxRejections?: number;
   isCodingTask?: boolean;
+  protectedPaths?: readonly string[];
 }): ActualDiffRequiredPathRejection | null {
   if (input.isCodingTask === false) return null;
   const max =
     input.maxRejections ?? ACTUAL_DIFF_REQUIRED_PATH_MAX_REJECTIONS;
   if (input.state.rejections >= max) return null;
 
-  const named = extractPromptNamedRequiredPaths(input.userPrompt);
+  const named = extractPromptNamedRequiredPaths(
+    input.userPrompt,
+    input.protectedPaths,
+  );
   if (named.length === 0) return null;
 
   const actual = new Set(listActualWorkspaceDiffPaths(input.workspaceRoot));
-  const missing = named.filter((p) => !actual.has(p));
+  // Exclude protected paths from the actual-diff membership check as well.
+  const protectedSet = new Set(
+    resolveProtectedPaths({
+      userPrompt: input.userPrompt,
+      ...(input.protectedPaths
+        ? { protectedPaths: input.protectedPaths }
+        : {}),
+    }),
+  );
+  const missing = named.filter((p) => {
+    if (protectedSet.has(p)) return false;
+    return !actual.has(p);
+  });
   if (missing.length === 0) return null;
 
   input.state.rejections += 1;

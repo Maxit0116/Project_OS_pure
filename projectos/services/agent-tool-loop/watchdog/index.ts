@@ -23,6 +23,7 @@ export {
   DeadEndCircuitBreaker,
   createDeadEndCircuitBreaker,
   normalizeEditSignature,
+  normalizeBashCommand,
   normalizeProbeOutput,
   fingerprintBashProbe,
   hasSoftFailureSignal,
