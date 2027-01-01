@@ -14,6 +14,7 @@ import {
 
 import {
   bootstrapRuntimeHygiene,
+  resetRuntimeHygieneBootstrapForTests,
   type RuntimeHygieneHandle,
 } from "../runtime-hygiene/index.js";
 import {
@@ -241,6 +242,12 @@ export async function createLocalApiHttpServer(
         }
         server.close((err) => (err ? reject(err) : resolve()));
       });
+      // Under Vitest, drop the process-wide hygiene singleton so later files in
+      // the same worker are not stuck with a spent GracefulShutdown (open
+      // handles / no-op scheduleStartupHygiene). Production keeps the singleton.
+      if (process.env.VITEST) {
+        resetRuntimeHygieneBootstrapForTests();
+      }
     },
   };
 }

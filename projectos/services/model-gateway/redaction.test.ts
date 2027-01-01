@@ -45,6 +45,13 @@ describe("redactText", () => {
     expect(redactText(`${secret} /Users/alice/project/file.ts`, "local_paths_only"))
       .toBe(`${secret} [PATH]`);
   });
+
+  it("X13-B: redacts Stripe keys via SecretRedactionMiddleware coverage", () => {
+    const stripe = `rk_live_${"Z".repeat(24)}`;
+    expect(redactText(`key=${stripe}`, "secrets_and_paths")).toBe(
+      "key=[REDACTED]",
+    );
+  });
 });
 
 describe("ModelGateway redaction boundary", () => {

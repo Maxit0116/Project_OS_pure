@@ -4,6 +4,7 @@ import {
   normalizeModelProfile,
   normalizeModelProfiles,
 } from "../../contracts/settings.js";
+import { resetProviderProxyDispatcherCacheForTests } from "../runtime-hygiene/provider-proxy-dispatch.js";
 import {
   anthropicMessagesUrl,
   anthropicThinkingBudget,
@@ -24,6 +25,9 @@ import {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  // ProxyAgent caches keep sockets alive; close them so Vitest workers can exit.
+  resetProviderProxyDispatcherCacheForTests();
 });
 
 describe("normalizeModelProfile", () => {
@@ -715,7 +719,6 @@ describe("provider network failures", () => {
       | [unknown, { dispatcher?: unknown }?]
       | undefined;
     expect(firstCall?.[1]?.dispatcher).toBeDefined();
-    vi.unstubAllEnvs();
   });
 
   it("tells a refused connection from a missing network", async () => {

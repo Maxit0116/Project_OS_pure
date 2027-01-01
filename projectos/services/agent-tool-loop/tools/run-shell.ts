@@ -1,5 +1,12 @@
 import { ProjectOSError } from "../../../errors.js";
 import { runHarnessShell } from "../../harness/run-shell.js";
+import {
+  enforceLiveDestructiveCommand,
+  formatLiveCommandSummary,
+  redactLivePathText,
+  redactLivePathValue,
+  recordLivePathAuditEvent,
+} from "../../harness/security/live-path.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { capTimeoutToRemainingBudget } from "../remaining-budget-timeout.js";
 import type { AgentToolDefinition, AgentToolExecutionContext } from "../types.js";
@@ -70,6 +77,46 @@ export const runShellTool: AgentToolDefinition = {
       args.policyTool === "run_verification" ? "run_verification" : "shell";
 
     try {
+      // X13-B: DestructiveCommandGuard on the live run_shell path (default ON).
+      const destructive = enforceLiveDestructiveCommand({
+        command,
+        args: argv,
+        workspaceRoot: ctx.workspaceRoot,
+        ...(cwd ? { cwd } : {}),
+        approvalsResolved: Boolean(
+          ctx.sandboxApprovalResolved || ctx.policyAskResolved,
+        ),
+      });
+      if (destructive.blocked) {
+        const message =
+          destructive.message ??
+          `destructive_command_blocked: ${destructive.verdict.reason}`;
+        recordLivePathAuditEvent({
+          workspaceRoot: ctx.workspaceRoot,
+          ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
+          ...(ctx.projectOSRoot ? { projectOSRoot: ctx.projectOSRoot } : {}),
+          runId: ctx.runId,
+          action: "guard",
+          summary: message,
+          meta: {
+            tool: "run_shell",
+            decision: destructive.verdict.decision,
+            category: destructive.verdict.category,
+            command: formatLiveCommandSummary(command, argv),
+          },
+        });
+        return {
+          ok: false,
+          isError: true,
+          content: message,
+          data: {
+            ok: false,
+            blocked: true,
+            destructiveGuard: destructive.verdict,
+          },
+        };
+      }
+
       // When CommandSandbox is armed without watchdog, still enforce classify
       // before falling through to the harness soft-sandbox runner.
       if (ctx.durability?.commandSandbox && !ctx.durability.subprocessWatchdog?.enabled) {
@@ -87,10 +134,23 @@ export const runShellTool: AgentToolDefinition = {
           const reason =
             verdict.blockReason ??
             `command_sandbox_${verdict.decision.decision}: ${verdict.decision.reasons.join("; ")}`;
+          recordLivePathAuditEvent({
+            workspaceRoot: ctx.workspaceRoot,
+            ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
+            ...(ctx.projectOSRoot ? { projectOSRoot: ctx.projectOSRoot } : {}),
+            runId: ctx.runId,
+            action: "guard",
+            summary: reason,
+            meta: {
+              tool: "run_shell",
+              commandSandbox: verdict.decision,
+              command: formatLiveCommandSummary(command, argv),
+            },
+          });
           return {
             ok: false,
             isError: true,
-            content: reason,
+            content: redactLivePathText(reason, ctx.workspaceRoot),
             data: {
               ok: false,
               blocked: true,
@@ -137,24 +197,41 @@ export const runShellTool: AgentToolDefinition = {
             .filter(Boolean)
             .join("\n\n");
         const ok = result.status === "passed" && !result.blocked;
-        const payload = {
-          ok,
+        const payload = redactLivePathValue(
+          {
+            ok,
+            exitCode: result.exitCode,
+            durationMs: result.durationMs,
+            timedOut: result.timedOut,
+            ...(result.idleTimedOut ? { idleTimedOut: true } : {}),
+            blocked: Boolean(result.blocked),
+            sandbox: result.sandbox,
+            stdout: redactLivePathText(stdout, ctx.workspaceRoot),
+            stderr: redactLivePathText(stderr, ctx.workspaceRoot),
+            output: redactLivePathText(combined, ctx.workspaceRoot),
+            ...(result.watchdogReason
+              ? { watchdogReason: result.watchdogReason }
+              : {}),
+            ...(result.processCleanup
+              ? { processCleanup: result.processCleanup }
+              : {}),
+          },
+          ctx.workspaceRoot,
+        );
+        recordLivePathAuditEvent({
+          workspaceRoot: ctx.workspaceRoot,
+          ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
+          ...(ctx.projectOSRoot ? { projectOSRoot: ctx.projectOSRoot } : {}),
+          runId: ctx.runId,
+          action: "command",
+          summary: formatLiveCommandSummary(command, argv),
           exitCode: result.exitCode,
-          durationMs: result.durationMs,
-          timedOut: result.timedOut,
-          ...(result.idleTimedOut ? { idleTimedOut: true } : {}),
-          blocked: Boolean(result.blocked),
-          sandbox: result.sandbox,
-          stdout,
-          stderr,
-          output: combined,
-          ...(result.watchdogReason
-            ? { watchdogReason: result.watchdogReason }
-            : {}),
-          ...(result.processCleanup
-            ? { processCleanup: result.processCleanup }
-            : {}),
-        };
+          meta: {
+            tool: "run_shell",
+            ok,
+            blocked: Boolean(result.blocked),
+          },
+        });
         return {
           ok,
           isError: !ok,
@@ -173,8 +250,8 @@ export const runShellTool: AgentToolDefinition = {
                     : `Command failed (exit ${result.exitCode})`,
             exitCode: result.exitCode,
             durationMs: result.durationMs,
-            stdout,
-            stderr,
+            stdout: String(payload.stdout ?? ""),
+            stderr: String(payload.stderr ?? ""),
           },
         };
       }
@@ -208,17 +285,34 @@ export const runShellTool: AgentToolDefinition = {
           .filter(Boolean)
           .join("\n\n");
       const ok = result.status === "passed" && !result.blocked;
-      const payload = {
-        ok,
+      const payload = redactLivePathValue(
+        {
+          ok,
+          exitCode: result.exitCode,
+          durationMs: result.durationMs,
+          timedOut: result.timedOut,
+          blocked: Boolean(result.blocked),
+          sandbox: result.sandbox,
+          stdout: redactLivePathText(stdout, ctx.workspaceRoot),
+          stderr: redactLivePathText(stderr, ctx.workspaceRoot),
+          output: redactLivePathText(combined, ctx.workspaceRoot),
+        },
+        ctx.workspaceRoot,
+      );
+      recordLivePathAuditEvent({
+        workspaceRoot: ctx.workspaceRoot,
+        ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
+        ...(ctx.projectOSRoot ? { projectOSRoot: ctx.projectOSRoot } : {}),
+        runId: ctx.runId,
+        action: "command",
+        summary: formatLiveCommandSummary(command, argv),
         exitCode: result.exitCode,
-        durationMs: result.durationMs,
-        timedOut: result.timedOut,
-        blocked: Boolean(result.blocked),
-        sandbox: result.sandbox,
-        stdout,
-        stderr,
-        output: combined,
-      };
+        meta: {
+          tool: "run_shell",
+          ok,
+          blocked: Boolean(result.blocked),
+        },
+      });
       return {
         ok,
         isError: !ok,
@@ -233,8 +327,8 @@ export const runShellTool: AgentToolDefinition = {
               : `Command failed (exit ${result.exitCode})`,
           exitCode: result.exitCode,
           durationMs: result.durationMs,
-          stdout,
-          stderr,
+          stdout: String(payload.stdout ?? ""),
+          stderr: String(payload.stderr ?? ""),
         },
       };
     } catch (error) {

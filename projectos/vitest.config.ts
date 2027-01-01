@@ -4,6 +4,8 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     globalSetup: ['./test-support/sample-fixture-global-setup.ts'],
+    // Close ProxyAgent / hygiene / debug-log singletons so workers exit cleanly.
+    setupFiles: ['./test-support/vitest-worker-cleanup.ts'],
     // Playwright Electron E2E lives under e2e/ and must not be collected by vitest.
     exclude: [
       '**/node_modules/**',

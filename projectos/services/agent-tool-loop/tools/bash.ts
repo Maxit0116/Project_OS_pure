@@ -38,6 +38,13 @@ import {
   formatTsDiagnosticsBlock,
   isTsEditPath,
 } from "../../harness/ts-language-service.js";
+import {
+  enforceLiveDestructiveCommand,
+  formatLiveCommandSummary,
+  redactLivePathText,
+  redactLivePathValue,
+  recordLivePathAuditEvent,
+} from "../../harness/security/live-path.js";
 import { runShellWithDurability } from "../durability/shell-runner.js";
 import { revertProtectedBashMutations } from "../protected-files.js";
 import { capTimeoutToRemainingBudget } from "../remaining-budget-timeout.js";
@@ -464,6 +471,49 @@ export const bashTool: AgentToolDefinition = {
     const argv = shellArgv(command);
     const policyTool = "shell" as const;
 
+    // X13-B: DestructiveCommandGuard on the live bash path (default ON).
+    // Confirm-tier refuses with a clear message unless approvals are resolved;
+    // hard block always refuses. Never hangs waiting for interactive approval.
+    const destructive = enforceLiveDestructiveCommand({
+      command: argv.command,
+      args: argv.args,
+      raw: rawCommand,
+      workspaceRoot: ctx.workspaceRoot,
+      ...(cwd ? { cwd } : {}),
+      approvalsResolved: Boolean(
+        ctx.sandboxApprovalResolved || ctx.policyAskResolved,
+      ),
+    });
+    if (destructive.blocked) {
+      const message =
+        destructive.message ??
+        `destructive_command_blocked: ${destructive.verdict.reason}`;
+      recordLivePathAuditEvent({
+        workspaceRoot: ctx.workspaceRoot,
+        ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
+        ...(ctx.projectOSRoot ? { projectOSRoot: ctx.projectOSRoot } : {}),
+        runId: ctx.runId,
+        action: "guard",
+        summary: message,
+        meta: {
+          tool: "bash",
+          decision: destructive.verdict.decision,
+          category: destructive.verdict.category,
+          command: formatLiveCommandSummary(argv.command, argv.args),
+        },
+      });
+      return {
+        ok: false,
+        isError: true,
+        content: message,
+        data: {
+          ok: false,
+          blocked: true,
+          destructiveGuard: destructive.verdict,
+        },
+      };
+    }
+
     // V30 Track B: lightweight git snapshot so bash-bypassed edits are visible.
     const beforeSnap = await snapshotWorkspaceGit(ctx.workspaceRoot);
     // X4-A: pre-command porcelain so we only count *newly* dirty source paths.
@@ -607,14 +657,41 @@ export const bashTool: AgentToolDefinition = {
           ? input.verificationSummary
           : `Command failed (exit ${input.exitCode ?? "unknown"})`;
 
+      // X13-B: redact secrets in tool output + best-effort command audit.
+      const redactedPayload = redactLivePathValue(payload, ctx.workspaceRoot);
+      const content = redactLivePathText(
+        prependBashTsDiagnostics(
+          ctx.workspaceRoot,
+          JSON.stringify(redactedPayload, null, 2),
+        ),
+        ctx.workspaceRoot,
+      );
+      recordLivePathAuditEvent({
+        workspaceRoot: ctx.workspaceRoot,
+        ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
+        ...(ctx.projectOSRoot ? { projectOSRoot: ctx.projectOSRoot } : {}),
+        runId: ctx.runId,
+        action: "command",
+        summary: formatLiveCommandSummary(argv.command, argv.args),
+        exitCode: input.exitCode,
+        meta: {
+          tool: "bash",
+          ok,
+          blocked: Boolean(payload.blocked),
+          ...(enriched.mutatedFiles.length > 0
+            ? { mutatedFiles: enriched.mutatedFiles.slice(0, 32) }
+            : {}),
+        },
+        ...(enriched.mutatedFiles.length > 0
+          ? { paths: enriched.mutatedFiles.slice(0, 32) }
+          : {}),
+      });
+
       return {
         ok,
         isError: !ok,
-        content: prependBashTsDiagnostics(
-          ctx.workspaceRoot,
-          JSON.stringify(payload, null, 2),
-        ),
-        data: payload,
+        content,
+        data: redactedPayload,
         verification: {
           ok,
           summary: verificationSummary,
@@ -622,8 +699,8 @@ export const bashTool: AgentToolDefinition = {
           ...(input.durationMs !== undefined
             ? { durationMs: input.durationMs }
             : {}),
-          stdout: input.stdout,
-          stderr: input.stderr,
+          stdout: redactLivePathText(input.stdout, ctx.workspaceRoot),
+          stderr: redactLivePathText(input.stderr, ctx.workspaceRoot),
         },
       };
     };
@@ -647,10 +724,23 @@ export const bashTool: AgentToolDefinition = {
           const reason =
             verdict.blockReason ??
             `command_sandbox_${verdict.decision.decision}: ${verdict.decision.reasons.join("; ")}`;
+          recordLivePathAuditEvent({
+            workspaceRoot: ctx.workspaceRoot,
+            ...(ctx.auditDirectory ? { auditDirectory: ctx.auditDirectory } : {}),
+            ...(ctx.projectOSRoot ? { projectOSRoot: ctx.projectOSRoot } : {}),
+            runId: ctx.runId,
+            action: "guard",
+            summary: reason,
+            meta: {
+              tool: "bash",
+              commandSandbox: verdict.decision,
+              command: formatLiveCommandSummary(argv.command, argv.args),
+            },
+          });
           return {
             ok: false,
             isError: true,
-            content: reason,
+            content: redactLivePathText(reason, ctx.workspaceRoot),
             data: {
               ok: false,
               blocked: true,

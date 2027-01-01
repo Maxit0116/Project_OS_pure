@@ -51,9 +51,16 @@ const EXIT_DRAIN_MS = 150;
 export const SOFT_RUN_CONCURRENCY_LIMIT = 4;
 
 /**
- * X12-B DestructiveCommandGuard is **opt-in**. Enable per call via
- * `destructiveGuard: true`, or set `PROJECTOS_DESTRUCTIVE_COMMAND_GUARD=1`.
- * When enabled, high-risk patterns map to sandbox `ask` / `deny` before spawn.
+ * Soft shell-sandbox DestructiveCommandGuard remains **opt-in** here so
+ * existing soft-policy classifications stay stable.
+ *
+ * X13-B: the live AgentToolLoop bash / run_shell path enforces the guard by
+ * default via `enforceLiveDestructiveCommand` (opt out with env `=0`),
+ * independent of this soft-sandbox flag.
+ *
+ * Enable soft-sandbox mapping per call via `destructiveGuard: true`, or set
+ * `PROJECTOS_DESTRUCTIVE_COMMAND_GUARD=1`. When enabled, high-risk patterns map
+ * to sandbox `ask` / `deny` before spawn.
  */
 export function isDestructiveCommandGuardEnabled(
   flag?: boolean,

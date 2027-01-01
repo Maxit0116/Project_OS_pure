@@ -53,12 +53,17 @@ export function getProviderProxyDispatcher(
 
 /** Test helper — drop cached agents between cases. */
 export function resetProviderProxyDispatcherCacheForTests(): void {
-  for (const agent of agentByProxyUrl.values()) {
+  const agents = [...agentByProxyUrl.values()];
+  agentByProxyUrl.clear();
+  for (const agent of agents) {
     try {
-      void (agent as { close?: () => void }).close?.();
+      // undici Dispatcher.close() is async; do not also destroy() (can deadlock).
+      const result = (agent as { close?: () => void | Promise<void> }).close?.();
+      if (result && typeof (result as Promise<void>).then === "function") {
+        void (result as Promise<void>).catch(() => undefined);
+      }
     } catch {
       /* best-effort */
     }
   }
-  agentByProxyUrl.clear();
 }
