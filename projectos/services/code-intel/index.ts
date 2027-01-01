@@ -52,6 +52,23 @@ export {
 
 export {
   LANGUAGE_SERVER_SPECS,
+  LSP_POOL_LANGUAGES,
   LspPool,
   lspLanguageForPath,
 } from "./lsp-pool.js";
+
+export {
+  ALL_SOURCE_EXTENSIONS,
+  LANGUAGE_REGISTRY,
+  X8D_NEW_LANGUAGES,
+  detectLanguagesFromFilenames,
+  languageForExtension,
+  languageForSourcePath,
+  languageRegistryEntry,
+  languageServerSpecsFromRegistry,
+  lspLanguageForSupported,
+  recommendCommandsForMarkers,
+  type LanguageCommandHints,
+  type LanguageRegistryEntry,
+  type LspBinaryCandidate,
+} from "./language-registry.js";

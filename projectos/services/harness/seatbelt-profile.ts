@@ -15,6 +15,7 @@ import type {
   ShellSandboxConfig,
   ShellSandboxIsolationMode,
 } from "../../contracts/shell-sandbox.js";
+import { discoverToolchainCacheRoots } from "./sandbox-toolchain-caches.js";
 import {
   buildSandboxToolchainEnv,
   discoverToolchainBinDirs,
@@ -50,6 +51,11 @@ export const SYSTEM_READ_PREFIXES = [
   "/etc",
   "/dev",
   "/Applications",
+  // X8-D: language SDKs frequently install under these roots.
+  "/usr/lib/jvm",
+  "/usr/local",
+  "/usr/share",
+  "/Library/Developer",
 ] as const;
 
 /**
@@ -333,16 +339,17 @@ export function generateSeatbeltProfile(input: SeatbeltProfileInput): string {
   // Include common macOS temp aliases when any temp root is present.
   const withTempAliases = expandMacTempAliases(writable);
 
+  const homeDir = input.homeDir ?? homedir();
   const label = input.label ?? "projectos-shell";
   const readPrefixes = dedupeAbsolutePaths([
     ...SYSTEM_READ_PREFIXES,
     workspace,
     ...withTempAliases,
+    ...discoverToolchainCacheRoots({ homeDir }),
     ...(input.extraReadOnlyRoots ?? []).map((root) => resolve(root)),
   ]);
 
   const networkBlock = seatbeltNetworkRules(input.network);
-  const homeDir = input.homeDir ?? homedir();
   const credentialDeny = sensitiveDenyBlock(homeDir);
 
   // Keep rule order stable for digesting / caching.
@@ -858,6 +865,13 @@ export function buildBwrapArgv(input: BuildBwrapArgvInput): {
   for (const dir of toolchainDirsNeedingRoBind(binDirs)) {
     // Explicit RO bind for host toolchain dirs outside system prefixes.
     args.push("--ro-bind", dir, dir);
+  }
+
+  // X8-D: read-only language toolchain caches (Maven/Gradle/.NET/Composer/Swift…)
+  // Never bind these writable — workspace write lockdown stays intact.
+  for (const cacheRoot of discoverToolchainCacheRoots({ homeDir: home })) {
+    if (isPathUnder(workspace, cacheRoot)) continue;
+    args.push("--ro-bind", cacheRoot, cacheRoot);
   }
 
   for (const suffix of SENSITIVE_HOME_SUFFIXES) {

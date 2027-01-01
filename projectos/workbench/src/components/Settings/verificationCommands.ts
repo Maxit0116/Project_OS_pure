@@ -213,6 +213,18 @@ export function detectOtherEcosystemSuggestions(names: ReadonlySet<string>): Ver
     add('typecheck', 'dotnet build', 300)
     add('test', 'dotnet test', 300)
   }
+  if (names.has('CMakeLists.txt')) {
+    add('typecheck', 'cmake --build build', 300)
+    add('test', 'ctest --test-dir build', 300)
+  }
+  if (names.has('composer.json')) {
+    add('typecheck', 'php -l', 120)
+    add('test', names.has('phpunit.xml') || names.has('phpunit.xml.dist') ? 'phpunit' : 'composer test', 300)
+  }
+  if (names.has('Package.swift')) {
+    add('typecheck', 'swift build', 300)
+    add('test', 'swift test', 300)
+  }
   if (names.has('Gemfile')) {
     add('test', names.has('.rspec') ? 'bundle exec rspec' : 'bundle exec rake test', 300)
   }

@@ -451,6 +451,48 @@ describe("discoverRepoBootstrap + formatRepoBootstrapBlock", () => {
     expect(block).toContain("pytest");
   });
 
+  it("discovers X8-D Java / CMake / .NET / Composer / Swift manifests", () => {
+    const root = tempRoot();
+    writeFileSync(
+      join(root, "pom.xml"),
+      "<project><modelVersion>4.0.0</modelVersion></project>\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "CMakeLists.txt"),
+      "cmake_minimum_required(VERSION 3.20)\nproject(demo CXX)\n",
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "Demo.csproj"),
+      '<Project Sdk="Microsoft.NET.Sdk"></Project>\n',
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "composer.json"),
+      JSON.stringify({ name: "demo/app", scripts: { test: "phpunit" } }),
+      "utf8",
+    );
+    writeFileSync(
+      join(root, "Package.swift"),
+      '// swift-tools-version: 5.9\nimport PackageDescription\nlet package = Package(name: "Demo")\n',
+      "utf8",
+    );
+
+    const discovered = discoverRepoBootstrap(root);
+    expect(discovered.java?.buildSystem).toBe("maven");
+    expect(discovered.cmake?.languages).toContain("cpp");
+    expect(discovered.dotnet?.kind).toBe("csproj");
+    expect(discovered.composer?.name).toBe("demo/app");
+    expect(discovered.swiftPackage?.name).toBe("Demo");
+
+    const block = formatRepoBootstrapBlock(discovered, 900);
+    expect(block).toContain("mvn test");
+    expect(block).toContain("dotnet test");
+    expect(block).toContain("swift test");
+    expect(block).toContain("php -l");
+  });
+
   it("caps bootstrap block cleanly under maxTokens", () => {
     const root = tempRoot();
     writeFileSync(

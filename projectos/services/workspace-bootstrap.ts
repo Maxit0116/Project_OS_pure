@@ -313,6 +313,30 @@ function technologyForContainer(
   const absolute = join(workspaceRoot, relativeRoot);
   if (existsSync(join(absolute, "package.json"))) return "JavaScript/TypeScript";
   if (existsSync(join(absolute, "go.mod"))) return "Go";
+  if (existsSync(join(absolute, "Cargo.toml"))) return "Rust";
+  if (
+    existsSync(join(absolute, "pom.xml")) ||
+    existsSync(join(absolute, "build.gradle")) ||
+    existsSync(join(absolute, "build.gradle.kts"))
+  ) {
+    return "Java";
+  }
+  if (
+    existsSync(join(absolute, "CMakeLists.txt")) ||
+    existsSync(join(absolute, "meson.build"))
+  ) {
+    return "C/C++";
+  }
+  try {
+    const entries = readdirSync(absolute);
+    if (entries.some((name) => name.endsWith(".csproj") || name.endsWith(".sln"))) {
+      return "C#";
+    }
+  } catch {
+    // ignore
+  }
+  if (existsSync(join(absolute, "composer.json"))) return "PHP";
+  if (existsSync(join(absolute, "Package.swift"))) return "Swift";
   if (
     existsSync(join(absolute, "requirements.txt")) ||
     existsSync(join(absolute, "pyproject.toml")) ||
@@ -339,11 +363,27 @@ function listManifestContainerRoots(workspaceRoot: string): string[] {
   for (const rel of candidates) {
     const absolute = rel ? join(workspaceRoot, rel) : workspaceRoot;
     if (!existsSync(absolute)) continue;
+    let hasDotnetManifest = false;
+    try {
+      hasDotnetManifest = readdirSync(absolute).some(
+        (name) => name.endsWith(".csproj") || name.endsWith(".sln"),
+      );
+    } catch {
+      hasDotnetManifest = false;
+    }
     const hasManifest =
       existsSync(join(absolute, "package.json")) ||
       existsSync(join(absolute, "go.mod")) ||
+      existsSync(join(absolute, "Cargo.toml")) ||
       existsSync(join(absolute, "pyproject.toml")) ||
       existsSync(join(absolute, "requirements.txt")) ||
+      existsSync(join(absolute, "pom.xml")) ||
+      existsSync(join(absolute, "build.gradle")) ||
+      existsSync(join(absolute, "build.gradle.kts")) ||
+      existsSync(join(absolute, "CMakeLists.txt")) ||
+      existsSync(join(absolute, "composer.json")) ||
+      existsSync(join(absolute, "Package.swift")) ||
+      hasDotnetManifest ||
       existsSync(join(absolute, "Dockerfile")) ||
       existsSync(join(absolute, "dockerfile"));
     if (!hasManifest) continue;

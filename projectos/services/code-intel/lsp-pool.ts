@@ -10,6 +10,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 
+import {
+  languageServerSpecsFromRegistry,
+  lspLanguageForSupported,
+} from "./language-registry.js";
 import { SymbolGraph, languageForPath, normalizeRel } from "./symbol-graph.js";
 import type {
   LspDiagnostic,
@@ -20,7 +24,6 @@ import type {
   LspQueryResult,
   LspServerSpec,
   LspServerStatus,
-  SupportedLanguage,
 } from "./types.js";
 
 interface PendingRequest {
@@ -54,26 +57,47 @@ const DEFAULT_CRASH_BACKOFF_MS = 1_000;
 const MAX_CRASH_BACKOFF_MS = 30_000;
 
 /** Canonical language-server specs for warm-start / status reporting. */
-export const LANGUAGE_SERVER_SPECS: readonly LspServerSpec[] = [
-  {
-    language: "typescript",
-    command: "typescript-language-server",
-    args: ["--stdio"],
-  },
-  { language: "python", command: "pyright-langserver", args: ["--stdio"] },
-  { language: "go", command: "gopls", args: ["serve"] },
-  { language: "rust", command: "rust-analyzer", args: [] },
-] as const;
+export const LANGUAGE_SERVER_SPECS: readonly LspServerSpec[] =
+  languageServerSpecsFromRegistry().map((spec) => {
+    const entry: LspServerSpec = {
+      language: spec.language,
+      command: spec.command,
+      args: spec.args,
+    };
+    if (spec.alternateCommands.length > 0) {
+      entry.alternateCommands = spec.alternateCommands;
+    }
+    return entry;
+  });
 
 const LANGUAGE_BINARIES: Record<
   LspLanguageId,
-  { command: string; args: string[] }
-> = {
-  typescript: { command: "typescript-language-server", args: ["--stdio"] },
-  python: { command: "pyright-langserver", args: ["--stdio"] },
-  go: { command: "gopls", args: ["serve"] },
-  rust: { command: "rust-analyzer", args: [] },
-};
+  {
+    command: string;
+    args: string[];
+    alternateCommands: readonly { command: string; args: string[] }[];
+  }
+> = Object.fromEntries(
+  LANGUAGE_SERVER_SPECS.map((spec) => [
+    spec.language,
+    {
+      command: spec.command,
+      args: spec.args,
+      alternateCommands: spec.alternateCommands ?? [],
+    },
+  ]),
+) as Record<
+  LspLanguageId,
+  {
+    command: string;
+    args: string[];
+    alternateCommands: readonly { command: string; args: string[] }[];
+  }
+>;
+
+/** Ordered LSP language ids for status / warm-start. */
+export const LSP_POOL_LANGUAGES: readonly LspLanguageId[] =
+  LANGUAGE_SERVER_SPECS.map((spec) => spec.language);
 
 export class LspPool {
   readonly workspaceRoot: string;
@@ -122,7 +146,13 @@ export class LspPool {
       options.resolveBinary ??
       ((language) => {
         const spec = LANGUAGE_BINARIES[language];
-        return whichSync(spec.command);
+        const primary = whichSync(spec.command);
+        if (primary) return primary;
+        for (const alt of spec.alternateCommands) {
+          const found = whichSync(alt.command);
+          if (found) return found;
+        }
+        return null;
       });
 
     this.reapTimer = setInterval(
@@ -134,7 +164,7 @@ export class LspPool {
   }
 
   getPoolStatus(): LspPoolStatus {
-    const languages: LspLanguageId[] = ["typescript", "python", "go", "rust"];
+    const languages: LspLanguageId[] = [...LSP_POOL_LANGUAGES];
     const servers: LspServerStatus[] = languages.map((language) => {
       const managed = this.servers.get(language);
       const binary =
@@ -435,10 +465,17 @@ export class LspPool {
 
     managed.initializing = (async () => {
       const spec = LANGUAGE_BINARIES[language];
+      const argsForBinary = (() => {
+        if (basenameCommand(binary) === spec.command) return spec.args;
+        for (const alt of spec.alternateCommands) {
+          if (basenameCommand(binary) === alt.command) return alt.args;
+        }
+        return spec.args;
+      })();
       const child = this.spawnServer(
         language,
         binary,
-        spec.args,
+        [...argsForBinary],
         this.workspaceRoot,
       );
       if (!child || !child.stdin || !child.stdout) {
@@ -751,22 +788,40 @@ export class LspPool {
 
 export function lspLanguageForPath(path: string): LspLanguageId | null {
   const language = languageForPath(path);
-  return supportedToLsp(language);
-}
-
-function supportedToLsp(language: SupportedLanguage): LspLanguageId | null {
-  if (language === "typescript" || language === "javascript") return "typescript";
-  if (language === "python") return "python";
-  if (language === "go") return "go";
-  if (language === "rust") return "rust";
-  return null;
+  return lspLanguageForSupported(language);
 }
 
 function lspLanguageIdToTextDocument(language: LspLanguageId): string {
-  if (language === "typescript") return "typescript";
-  if (language === "python") return "python";
-  if (language === "go") return "go";
-  return "rust";
+  switch (language) {
+    case "typescript":
+      return "typescript";
+    case "python":
+      return "python";
+    case "go":
+      return "go";
+    case "rust":
+      return "rust";
+    case "java":
+      return "java";
+    case "cpp":
+      return "cpp";
+    case "csharp":
+      return "csharp";
+    case "php":
+      return "php";
+    case "swift":
+      return "swift";
+    default: {
+      const _exhaustive: never = language;
+      return _exhaustive;
+    }
+  }
+}
+
+function basenameCommand(command: string): string {
+  const normalized = command.replace(/\\/g, "/");
+  const parts = normalized.split("/");
+  return parts[parts.length - 1] ?? command;
 }
 
 function pathToUri(root: string, relOrAbs: string): string {
