@@ -72,3 +72,15 @@ export {
   type LanguageRegistryEntry,
   type LspBinaryCandidate,
 } from "./language-registry.js";
+
+export {
+  formatDiagnosticsSummary,
+  normalizeDiagnosticFilePath,
+  parseVerificationDiagnostics,
+  stripAnsi,
+  type DiagnosticSeverity,
+  type DiagnosticsSummary,
+  type ParseVerificationDiagnosticsOptions,
+  type StructuredDiagnostic,
+  type SupportedLanguageId,
+} from "./verification-diagnostics.js";
