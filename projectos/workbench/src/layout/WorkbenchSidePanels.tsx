@@ -81,17 +81,30 @@ interface Props {
   terminalDocked?: boolean
   /** Code/Diff + Agent Flow — tree uses full-height column like chat (no terminal yield on panel). */
   centerSideInset?: boolean
+  /**
+   * When false, the outer left SidePanel (shell, resize handle, LeftPanel) must
+   * be fully absent — views own their native left rail.
+   */
+  leftAvailable?: boolean
 }
 
 /** Overlay side panels — positioned within workbenchBody (below top bar). */
-export default function WorkbenchSidePanels({ left, right, bottomDockOpen, terminalDocked, centerSideInset }: Props) {
+export default function WorkbenchSidePanels({
+  left,
+  right,
+  bottomDockOpen,
+  terminalDocked,
+  centerSideInset,
+  leftAvailable = true,
+}: Props) {
   const dockOpen = bottomDockOpen ?? terminalDocked ?? false
   const setLeftPanelOpen = useWorkbenchStore((s) => s.setLeftPanelOpen)
   const setRightPanelOpen = useWorkbenchStore((s) => s.setRightPanelOpen)
+  const showLeftSidePanel = leftAvailable && left.mounted
 
   return (
     <>
-      {left.mounted && (
+      {showLeftSidePanel && (
         <SidePanel
           side="left"
           yieldTerminal={dockOpen && !centerSideInset}

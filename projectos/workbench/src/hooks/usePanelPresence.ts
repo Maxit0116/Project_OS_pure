@@ -8,6 +8,25 @@ export interface PanelPresence {
   onAnimationEnd: (event: AnimationEvent<HTMLElement>) => void
 }
 
+/** Fully absent — no exit drawer shell, resize handle, or animated unmount. */
+export const UNMOUNTED_PANEL_PRESENCE: PanelPresence = {
+  mounted: false,
+  phase: 'idle',
+  onAnimationEnd: () => undefined,
+}
+
+/**
+ * When a center tab has no outer left rail, skip preference exit animation and
+ * drop the panel from the DOM immediately (native in-view sidebars own the rail).
+ */
+export function resolveLeftPanelPresence(
+  leftSidebarAvailable: boolean,
+  preferencePresence: PanelPresence,
+): PanelPresence {
+  if (!leftSidebarAvailable) return UNMOUNTED_PANEL_PRESENCE
+  return preferencePresence
+}
+
 function prefersReducedMotion() {
   return (
     typeof window !== 'undefined' &&

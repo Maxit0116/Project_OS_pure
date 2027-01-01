@@ -97,4 +97,28 @@ describe('left sidebar visibility gating', () => {
       ['code', 'function-map', 'organization', 'sessions', 'spatial-captures'].sort(),
     )
   })
+
+  it('hard-unmounts presence for sidebar-less tabs instead of CSS-hiding an exit shell', async () => {
+    const { resolveLeftPanelPresence, UNMOUNTED_PANEL_PRESENCE } = await import(
+      '../hooks/usePanelPresence'
+    )
+    const midExit = {
+      mounted: true,
+      phase: 'exit' as const,
+      onAnimationEnd: () => undefined,
+    }
+    for (const tab of [
+      'github-graph',
+      'reminder-graph',
+      'diagram-graph',
+      'agent-flow',
+      'marketplace',
+      'browser',
+      'settings',
+    ] as const) {
+      expect(centerTabHasLeftSidebar(tab)).toBe(false)
+      expect(effectiveLeftPanelOpen(true, tab)).toBe(false)
+      expect(resolveLeftPanelPresence(false, midExit)).toBe(UNMOUNTED_PANEL_PRESENCE)
+    }
+  })
 })

@@ -33,6 +33,7 @@ describe('LeftPanel browser sidebar ownership', () => {
     expect(leftPanelSource).toContain('return null')
     expect(leftPanelSource).not.toContain('unavailableForTab')
     expect(leftPanelSource).not.toContain('sidebarUnavailable')
+    expect(leftPanelSource).not.toContain('tree.unavailableForTab')
 
     for (const tab of ALL_CENTER_TABS) {
       if (centerTabHasLeftSidebar(tab)) {

@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
-import { usePanelPresence } from '../hooks/usePanelPresence'
+import { resolveLeftPanelPresence, usePanelPresence } from '../hooks/usePanelPresence'
 import ThreeZoneLayout from './ThreeZoneLayout'
 import WorkbenchTopBar from './WorkbenchTopBar'
 import WorkbenchStageRail from './WorkbenchStageRail'
@@ -65,7 +65,9 @@ export default function AppShell() {
   const leftSidebarAvailable = centerTabHasLeftSidebar(centerTab)
   const effectiveLeftPanelOpen = deriveEffectiveLeftPanelOpen(leftPanelOpen, centerTab)
 
-  const leftPresence = usePanelPresence(effectiveLeftPanelOpen, PANEL_EXIT_MS)
+  // Preference toggles may animate closed; tab availability hard-cuts with zero exit shell.
+  const leftPreferencePresence = usePanelPresence(effectiveLeftPanelOpen, PANEL_EXIT_MS)
+  const leftPresence = resolveLeftPanelPresence(leftSidebarAvailable, leftPreferencePresence)
   const rightPresence = usePanelPresence(rightPanelOpen, PANEL_EXIT_MS)
   const bottomDockPresence = usePanelPresence(bottomDockOpen, TERMINAL_EXIT_MS)
 
@@ -198,6 +200,7 @@ export default function AppShell() {
               right={rightPresence}
               bottomDockOpen={bottomDockOpen}
               centerSideInset={centerSideInset}
+              leftAvailable={leftSidebarAvailable}
             />
             <BottomDockPanel centerSideInset={centerSideInset} presence={bottomDockPresence} />
           </CaptureFolderDnDProvider>
