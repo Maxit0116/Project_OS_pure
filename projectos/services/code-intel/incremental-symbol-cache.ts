@@ -1,9 +1,12 @@
 /**
- * Milestone X10-B #7 — Git `diff-tree` Persistent Incremental Symbol Index.
+ * Milestone X10-B #7 / X11-C — Git `diff-tree` Persistent Incremental Symbol Index.
  *
  * Persists SymbolGraph snapshots under `.projectos/cache/symbol-graph.v1.json`
  * keyed by `headSha` + per-file mtime/size fingerprints. On reload, computes
  * dirty files via `git diff-tree` (mtime fallback) and updates only those paths.
+ *
+ * X11-C: first-class dirty-file discovery across all 10 X8-D languages and
+ * fast warm-cache reload that hydrates without re-parsing clean files.
  */
 
 import { spawnSync } from "node:child_process";
@@ -332,10 +335,17 @@ export class IncrementalSymbolCache {
     }
 
     // Uncommitted new files: walk via graph index targets by probing previous keys' dirs is hard;
-    // discoverUntrackedSources handles post-pass. Also check git status porcelain.
+    // discoverUntrackedSources handles post-pass. Also check git status porcelain across
+    // all 10 X8-D languages (TS/JS, Python, Go, Rust, Java, C++, C#, C, PHP, Swift).
     const added: string[] = [];
     const status = this.runGit(
-      ["status", "--porcelain", "-u", "--", "*.ts", "*.tsx", "*.js", "*.jsx", "*.py", "*.go", "*.rs", "*.java"],
+      [
+        "status",
+        "--porcelain",
+        "-u",
+        "--",
+        ...SOURCE_STATUS_GLOBS,
+      ],
       this.root,
     );
     if (status.ok) {
@@ -412,12 +422,61 @@ function fileStatFingerprint(
   }
 }
 
+/** Globs passed to `git status` so dirty discovery covers every X8-D language. */
+const SOURCE_STATUS_GLOBS = [
+  "*.ts",
+  "*.tsx",
+  "*.mts",
+  "*.cts",
+  "*.js",
+  "*.jsx",
+  "*.mjs",
+  "*.cjs",
+  "*.py",
+  "*.go",
+  "*.rs",
+  "*.java",
+  "*.cpp",
+  "*.cc",
+  "*.cxx",
+  "*.hpp",
+  "*.hh",
+  "*.hxx",
+  "*.c",
+  "*.h",
+  "*.cs",
+  "*.php",
+  "*.swift",
+] as const;
+
 function isLikelySourcePath(path: string): boolean {
   const rel = normalizeRel(path).toLowerCase();
   if (!rel || rel.startsWith(".projectos/")) return false;
-  return /\.(?:[cm]?[jt]sx?|mjs|cjs|py|go|rs|java|cs|cpp|cc|cxx|c|h|hpp|php|swift)$/u.test(
+  return /\.(?:[cm]?[jt]sx?|mjs|cjs|py|go|rs|java|cs|cpp|cc|cxx|c|h|hpp|hh|hxx|php|swift)$/u.test(
     rel,
   );
+}
+
+/**
+ * Fast warm reload: hydrate a SymbolGraph from an on-disk cache without a full
+ * workspace walk. Returns null when the cache is missing/invalid.
+ */
+export function warmReloadSymbolGraph(options: {
+  root: string;
+  cachePath?: string;
+  symbolGraph?: SymbolGraph;
+}): { graph: SymbolGraph; cache: PersistedSymbolGraphCache } | null {
+  const cacheOptions: IncrementalSymbolCacheOptions = { root: options.root };
+  if (options.cachePath !== undefined) cacheOptions.cachePath = options.cachePath;
+  if (options.symbolGraph !== undefined) {
+    cacheOptions.symbolGraph = options.symbolGraph;
+  }
+  const cache = new IncrementalSymbolCache(cacheOptions);
+  const payload = cache.readCacheFile();
+  if (!payload) return null;
+  const graph = cache.getSymbolGraph();
+  graph.hydrateSnapshot(payload.snapshot);
+  return { graph, cache: payload };
 }
 
 function unique(values: string[]): string[] {

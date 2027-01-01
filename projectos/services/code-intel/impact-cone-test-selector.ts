@@ -1,13 +1,21 @@
 /**
- * Milestone X10-B #1 — Impact Cone Minimal Test Selector.
+ * Milestone X10-B / X11-C — Impact Cone Minimal Test Selector.
  *
  * Given changed file paths and a SymbolGraph (or reverse-import adjacency map),
  * walk reverse dependencies up to a configurable hop depth and return the
  * minimal set of impacted test files, ranked by distance + symbol overlap.
+ *
+ * X11-C adds first-class 10-language test discovery, cycle-safe BFS with a
+ * hard max-node guard, and monorepo alias–aware reverse edge enrichment.
  */
 
 import { basename, dirname, extname } from "node:path";
 
+import {
+  loadMonorepoAliasIndex,
+  resolveMonorepoAlias,
+  type MonorepoAliasIndex,
+} from "./monorepo-path-aliases.js";
 import { SymbolGraph, normalizeRel } from "./symbol-graph.js";
 
 export interface ReverseAdjacencyMap {
@@ -17,9 +25,16 @@ export interface ReverseAdjacencyMap {
     | {
         symbols?: readonly { name: string; exported?: boolean }[];
         exports?: readonly string[];
+        imports?: readonly {
+          specifier: string;
+          resolvedPath?: string;
+        }[];
       }
     | undefined;
-  listFiles?(): readonly { path: string }[];
+  listFiles?(): readonly {
+    path: string;
+    imports?: readonly { specifier: string; resolvedPath?: string }[];
+  }[];
   findSymbolDefinitions?(name: string): readonly { path: string }[];
 }
 
@@ -29,12 +44,26 @@ export interface ImpactConeOptions {
   /** Hard cap on returned tests (default 32). */
   maxTests?: number;
   /**
+   * Hard cap on unique nodes visited during reverse BFS (default 10_000).
+   * Prevents cyclic / pathological graphs from stalling or blowing memory.
+   */
+  maxNodes?: number;
+  /**
    * Optional explicit reverse adjacency. When omitted, `graph.getImporters`
    * is used (SymbolGraph also contributes reexport / type edges).
    */
   reverseAdjacency?: ReverseAdjacencyMap;
   /** Include the changed files themselves when they are tests (default true). */
   includeChangedTests?: boolean;
+  /**
+   * Workspace root used to load tsconfig / go.mod / Cargo.toml aliases when
+   * enriching unresolved import edges. Defaults to SymbolGraph.root.
+   */
+  workspaceRoot?: string;
+  /** Precomputed monorepo alias index (tests / callers may inject). */
+  aliasIndex?: MonorepoAliasIndex;
+  /** Disable alias enrichment (default false = enabled when a root is known). */
+  resolveAliases?: boolean;
 }
 
 export interface ImpactedTestFile {
@@ -54,15 +83,53 @@ export interface ImpactConeResult {
   /** Unique files visited during reverse BFS (including seeds). */
   scannedFiles: string[];
   maxDepth: number;
+  /** True when BFS stopped early due to the maxNodes guard. */
+  truncated?: boolean;
+  /** Nodes visited before truncation / completion. */
+  visitedCount?: number;
 }
 
 const DEFAULT_MAX_DEPTH = 3;
 const DEFAULT_MAX_TESTS = 32;
+const DEFAULT_MAX_NODES = 10_000;
+
+/** Source extensions treated as first-class across the X8-D language set. */
+const SOURCE_EXTS = new Set([
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".py",
+  ".go",
+  ".rs",
+  ".java",
+  ".cs",
+  ".cpp",
+  ".cc",
+  ".cxx",
+  ".c",
+  ".php",
+  ".swift",
+]);
 
 /**
- * Heuristic: identify unit/integration test files across common languages.
- * Covers TS/JS `.test`/`.spec`, Python `test_*.py` / `*_test.py`, Go
- * `*_test.go`, Rust `tests/` + `*_test.rs`, Java `*Test.java`, etc.
+ * Heuristic: identify unit/integration test files across all 10 X8-D languages.
+ *
+ * Examples covered:
+ * - TypeScript/JS: `*.test.ts`, `*.spec.tsx`
+ * - Python: `test_*.py`, `*_test.py`
+ * - Go: `*_test.go`
+ * - Rust: `*_test.rs`, `tests/*.rs`
+ * - Java: `*Test.java`, `*Tests.java`, `*IT.java`
+ * - C++: `*_test.cpp`, `*_test.cc`
+ * - C: `test_*.c`, `*_test.c`
+ * - C#: `*Tests.cs`, `*Test.cs`
+ * - PHP: `*Test.php`
+ * - Swift: `*Tests.swift`, `*Test.swift`
  */
 export function isTestFile(path: string): boolean {
   const rel = normalizeRel(path);
@@ -72,53 +139,62 @@ export function isTestFile(path: string): boolean {
   const lower = rel.toLowerCase();
   const parts = lower.split("/");
 
-  if (parts.includes("__tests__") || parts.includes("__test__")) return true;
+  if (parts.includes("__tests__") || parts.includes("__test__")) {
+    return SOURCE_EXTS.has(ext);
+  }
+
   if (parts.includes("tests") || parts.includes("test") || parts.includes("spec")) {
-    // Directory named tests/test/spec — only count source-like leaves.
-    if (
-      [
-        ".ts",
-        ".tsx",
-        ".mts",
-        ".cts",
-        ".js",
-        ".jsx",
-        ".mjs",
-        ".cjs",
-        ".py",
-        ".go",
-        ".rs",
-        ".java",
-        ".cs",
-        ".cpp",
-        ".cc",
-        ".cxx",
-        ".c",
-        ".php",
-        ".swift",
-      ].includes(ext)
-    ) {
+    if (SOURCE_EXTS.has(ext)) {
       // Avoid treating production `src/test/helpers.ts` style as definitive;
       // still accept when filename also looks like a test, or path is */tests/*.
       if (parts.includes("tests") || /\.(?:test|spec)\./iu.test(base)) return true;
       if (/^test_/iu.test(base) || /_test$/iu.test(nameNoExt)) return true;
       if (/Test$/u.test(nameNoExt) || /Tests$/u.test(nameNoExt)) return true;
+      if (/IT$/u.test(nameNoExt) || /Spec$/u.test(nameNoExt)) return true;
       if (parts[parts.length - 2] === "tests") return true;
     }
   }
 
+  // TypeScript / JavaScript
   if (/\.(?:test|spec)\.(?:[cm]?[jt]sx?|mjs|cjs)$/iu.test(base)) return true;
+
+  // Python
   if (ext === ".py" && (/^test_/iu.test(base) || /_test\.py$/iu.test(base))) {
     return true;
   }
+
+  // Go
   if (ext === ".go" && /_test\.go$/iu.test(base)) return true;
+
+  // Rust
   if (ext === ".rs" && (/_test\.rs$/iu.test(base) || parts.includes("tests"))) {
     return true;
   }
+
+  // Java
   if (ext === ".java" && /(?:Test|Tests|IT|Spec)$/u.test(nameNoExt)) return true;
+
+  // C#
   if (ext === ".cs" && /(?:Test|Tests|Spec)$/u.test(nameNoExt)) return true;
-  if (ext === ".php" && /(?:Test|Spec)$/u.test(nameNoExt)) return true;
+
+  // PHP
+  if (ext === ".php" && /(?:Test|Tests|Spec)$/u.test(nameNoExt)) return true;
+
+  // Swift
   if (ext === ".swift" && /(?:Test|Tests|Spec)$/u.test(nameNoExt)) return true;
+
+  // C++ — `*_test.cpp` / `*_test.cc` / `*_test.cxx`
+  if (
+    [".cpp", ".cc", ".cxx"].includes(ext) &&
+    (/_test$/iu.test(nameNoExt) || /^test_/iu.test(base))
+  ) {
+    return true;
+  }
+
+  // C — `test_*.c` / `*_test.c`
+  if (ext === ".c" && (/^test_/iu.test(base) || /_test$/iu.test(nameNoExt))) {
+    return true;
+  }
 
   return false;
 }
@@ -133,6 +209,7 @@ export function selectImpactedTests(
 ): ImpactConeResult {
   const maxDepth = Math.max(0, options.maxDepth ?? DEFAULT_MAX_DEPTH);
   const maxTests = Math.max(1, options.maxTests ?? DEFAULT_MAX_TESTS);
+  const maxNodes = Math.max(1, options.maxNodes ?? DEFAULT_MAX_NODES);
   const includeChangedTests = options.includeChangedTests !== false;
   const adjacency = options.reverseAdjacency ?? graph;
 
@@ -144,13 +221,20 @@ export function selectImpactedTests(
       fallbackReason: "no-changed-files",
       scannedFiles: [],
       maxDepth,
+      truncated: false,
+      visitedCount: 0,
     };
   }
 
+  const aliasIndex = resolveAliasIndex(graph, options);
+  const aliasImporters = buildAliasReverseEdges(graph, aliasIndex);
+
   const changedExports = collectExportNames(seeds, graph);
+  /** Visited-set + shortest distance; also drives cycle safety. */
   const distance = new Map<string, number>();
   const reasons = new Map<string, string[]>();
   const queue: string[] = [];
+  let truncated = false;
 
   for (const seed of seeds) {
     distance.set(seed, 0);
@@ -163,24 +247,41 @@ export function selectImpactedTests(
     const depth = distance.get(current) ?? 0;
     if (depth >= maxDepth) continue;
 
-    for (const importer of listImporters(adjacency, graph, current)) {
+    const importers = [
+      ...listImporters(adjacency, graph, current),
+      ...(aliasImporters.get(current) ?? []),
+    ];
+
+    for (const importer of importers) {
       const next = normalizeRel(importer);
       if (!next || next === current) continue;
       const nextDepth = depth + 1;
       const existing = distance.get(next);
-      if (existing !== undefined && existing <= nextDepth) {
-        const list = reasons.get(next) ?? [];
-        const reason = `imports:${current}`;
-        if (!list.includes(reason)) {
-          list.push(reason);
-          reasons.set(next, list);
+
+      if (existing !== undefined) {
+        // Already visited — cycle-safe: never re-enqueue. Still record reason.
+        if (existing <= nextDepth) {
+          const list = reasons.get(next) ?? [];
+          const reason = `imports:${current}`;
+          if (!list.includes(reason)) {
+            list.push(reason);
+            reasons.set(next, list);
+          }
         }
         continue;
       }
+
+      if (distance.size >= maxNodes) {
+        truncated = true;
+        break;
+      }
+
       distance.set(next, nextDepth);
       reasons.set(next, [`imports:${current}`]);
       queue.push(next);
     }
+
+    if (truncated) break;
   }
 
   const scannedFiles = [...distance.keys()].sort();
@@ -206,6 +307,8 @@ export function selectImpactedTests(
       fallback: false,
       scannedFiles,
       maxDepth,
+      truncated,
+      visitedCount: distance.size,
     };
   }
 
@@ -220,7 +323,68 @@ export function selectImpactedTests(
         : "no-tests-found",
     scannedFiles,
     maxDepth,
+    truncated,
+    visitedCount: distance.size,
   };
+}
+
+function resolveAliasIndex(
+  graph: SymbolGraph | ReverseAdjacencyMap,
+  options: ImpactConeOptions,
+): MonorepoAliasIndex | null {
+  if (options.resolveAliases === false) return null;
+  if (options.aliasIndex) return options.aliasIndex;
+  const root =
+    options.workspaceRoot ??
+    (graph instanceof SymbolGraph ? graph.root : undefined);
+  if (!root) return null;
+  try {
+    return graph instanceof SymbolGraph
+      ? graph.getAliasIndex()
+      : loadMonorepoAliasIndex(root);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Enrich reverse adjacency for files whose imports still carry unresolved
+ * monorepo alias specifiers (e.g. hydrated snapshots taken before alias fix).
+ */
+function buildAliasReverseEdges(
+  graph: SymbolGraph | ReverseAdjacencyMap,
+  aliasIndex: MonorepoAliasIndex | null,
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  if (!aliasIndex) return out;
+
+  const files =
+    graph instanceof SymbolGraph
+      ? graph.listFiles()
+      : (graph.listFiles?.() ?? []);
+
+  for (const file of files) {
+    const imports =
+      "imports" in file && Array.isArray(file.imports)
+        ? file.imports
+        : graph instanceof SymbolGraph
+          ? (graph.getFile(file.path)?.imports ?? [])
+          : (graph.getFile?.(file.path)?.imports ?? []);
+
+    for (const edge of imports) {
+      if (edge.resolvedPath) continue;
+      const resolved = resolveMonorepoAlias(
+        aliasIndex,
+        edge.specifier,
+        file.path,
+      );
+      if (!resolved) continue;
+      const list = out.get(resolved) ?? [];
+      if (!list.includes(file.path)) list.push(file.path);
+      out.set(resolved, list);
+    }
+  }
+  return out;
 }
 
 function compareImpacted(a: ImpactedTestFile, b: ImpactedTestFile): number {
