@@ -35,6 +35,10 @@ export interface CodeSymbol {
   language: SupportedLanguage;
   /** Leading doc comment when present. */
   docComment?: string;
+  /** Base types / classes this symbol extends (unresolved names). */
+  extendsNames?: string[];
+  /** Interfaces / traits this symbol implements (unresolved names). */
+  implementsNames?: string[];
 }
 
 export interface ImportRecord {
@@ -42,6 +46,44 @@ export interface ImportRecord {
   specifier: string;
   /** Repo-relative resolved path when resolvable inside the workspace. */
   resolvedPath?: string;
+  /** True for `export … from` / star re-export edges. */
+  isReexport?: boolean;
+  /** True specifically for `export * from "…"`. */
+  isStarExport?: boolean;
+  /** Named symbols forwarded by `export { a, b } from "…"`. */
+  exportedNames?: string[];
+}
+
+/** Cross-file type / re-export relation used by impact ranking. */
+export type SymbolRelationKind =
+  | "extends"
+  | "implements"
+  | "type_ref"
+  | "reexport";
+
+export interface SymbolRelationEdge {
+  fromPath: string;
+  fromName: string;
+  toName: string;
+  /** Repo-relative definition path when resolved inside the workspace. */
+  toPath?: string;
+  kind: SymbolRelationKind;
+}
+
+export interface RankedImpactOptions {
+  /** Hard cap on returned files (default 12). */
+  maxFiles?: number;
+  /** Soft token budget across returned file summaries (default 800). */
+  maxTokens?: number;
+}
+
+export interface RankedImpactedFile {
+  path: string;
+  /** Call-graph / dependency hop distance from the target (0 = self). */
+  distance: number;
+  role: "self" | "caller" | "callee" | "type" | "reexport";
+  tokenEstimate: number;
+  reasons: string[];
 }
 
 export interface FileFingerprint {
@@ -194,6 +236,16 @@ export interface LspPoolStatus {
   servers: LspServerStatus[];
   idleTimeoutMs: number;
   requestTimeoutMs: number;
+  /** Hard cap on simultaneously ready/starting language servers. */
+  maxConcurrentServers: number;
+  /** Currently ready or starting servers. */
+  activeCount: number;
+}
+
+export interface LspServerSpec {
+  language: LspLanguageId;
+  command: string;
+  args: string[];
 }
 
 export interface LspPoolOptions {
@@ -201,6 +253,16 @@ export interface LspPoolOptions {
   symbolGraph?: import("./symbol-graph.js").SymbolGraph;
   idleTimeoutMs?: number;
   requestTimeoutMs?: number;
+  /**
+   * Maximum simultaneously ready/starting servers (LRU eviction when exceeded).
+   * Default 2.
+   */
+  maxConcurrentServers?: number;
+  /**
+   * Base crash backoff in ms (doubles per consecutive crash, capped).
+   * Default 1000.
+   */
+  crashBackoffMs?: number;
   /**
    * Injected spawn for tests. When omitted, uses `child_process.spawn`.
    * Return `null` to simulate a missing binary.

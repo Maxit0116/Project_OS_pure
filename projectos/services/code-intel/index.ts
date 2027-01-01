@@ -18,7 +18,10 @@ export type {
   LspPosition,
   LspQueryResult,
   LspRange,
+  LspServerSpec,
   LspServerStatus,
+  RankedImpactOptions,
+  RankedImpactedFile,
   RagChunk,
   RagHit,
   RagQueryOptions,
@@ -27,6 +30,8 @@ export type {
   SymbolGraphIndexStats,
   SymbolKind,
   SymbolReference,
+  SymbolRelationEdge,
+  SymbolRelationKind,
   TreeSitterAdapter,
 } from "./types.js";
 
@@ -45,4 +50,8 @@ export {
   type HybridRagIndexOptions,
 } from "./hybrid-rag-index.js";
 
-export { LspPool, lspLanguageForPath } from "./lsp-pool.js";
+export {
+  LANGUAGE_SERVER_SPECS,
+  LspPool,
+  lspLanguageForPath,
+} from "./lsp-pool.js";

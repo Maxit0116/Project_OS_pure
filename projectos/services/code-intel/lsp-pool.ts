@@ -1,8 +1,9 @@
 /**
  * Lazy multi-language LSP pool (JSON-RPC 2.0 over stdio).
  *
- * Spawns language servers on demand, reaps idle processes, enforces request
- * timeouts, and falls back to SymbolGraph when a binary is missing.
+ * Spawns language servers on demand with a strict max-concurrent cap, LRU idle
+ * eviction, crash backoff, request timeouts, and SymbolGraph fallback when a
+ * binary is missing. `disposeAll()` guarantees child-process teardown.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
@@ -17,6 +18,7 @@ import type {
   LspPoolOptions,
   LspPoolStatus,
   LspQueryResult,
+  LspServerSpec,
   LspServerStatus,
   SupportedLanguage,
 } from "./types.js";
@@ -39,12 +41,34 @@ interface ManagedServer {
   pending: Map<number, PendingRequest>;
   buffer: Buffer;
   initializing: Promise<void> | null;
+  crashCount: number;
+  backoffUntil: number;
+  /** True while we are intentionally stopping the process (not a crash). */
+  intentionalStop: boolean;
 }
 
 const DEFAULT_IDLE_MS = 60_000;
 const DEFAULT_REQUEST_MS = 8_000;
+const DEFAULT_MAX_CONCURRENT = 2;
+const DEFAULT_CRASH_BACKOFF_MS = 1_000;
+const MAX_CRASH_BACKOFF_MS = 30_000;
 
-const LANGUAGE_BINARIES: Record<LspLanguageId, { command: string; args: string[] }> = {
+/** Canonical language-server specs for warm-start / status reporting. */
+export const LANGUAGE_SERVER_SPECS: readonly LspServerSpec[] = [
+  {
+    language: "typescript",
+    command: "typescript-language-server",
+    args: ["--stdio"],
+  },
+  { language: "python", command: "pyright-langserver", args: ["--stdio"] },
+  { language: "go", command: "gopls", args: ["serve"] },
+  { language: "rust", command: "rust-analyzer", args: [] },
+] as const;
+
+const LANGUAGE_BINARIES: Record<
+  LspLanguageId,
+  { command: string; args: string[] }
+> = {
   typescript: { command: "typescript-language-server", args: ["--stdio"] },
   python: { command: "pyright-langserver", args: ["--stdio"] },
   go: { command: "gopls", args: ["serve"] },
@@ -56,11 +80,15 @@ export class LspPool {
   private readonly graph: SymbolGraph;
   private readonly idleTimeoutMs: number;
   private readonly requestTimeoutMs: number;
+  private readonly maxConcurrentServers: number;
+  private readonly crashBackoffMs: number;
   private readonly spawnServer: NonNullable<LspPoolOptions["spawnServer"]>;
   private readonly resolveBinary: NonNullable<LspPoolOptions["resolveBinary"]>;
   private readonly servers = new Map<LspLanguageId, ManagedServer>();
   private reapTimer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
+  /** Live child PIDs (or mock handles) for leak assertions. */
+  private readonly liveChildren = new Set<ChildProcess>();
 
   constructor(options: LspPoolOptions) {
     this.workspaceRoot = resolve(options.workspaceRoot);
@@ -68,6 +96,14 @@ export class LspPool {
       options.symbolGraph ?? new SymbolGraph({ root: this.workspaceRoot });
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_MS;
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_MS;
+    this.maxConcurrentServers = Math.max(
+      1,
+      options.maxConcurrentServers ?? DEFAULT_MAX_CONCURRENT,
+    );
+    this.crashBackoffMs = Math.max(
+      50,
+      options.crashBackoffMs ?? DEFAULT_CRASH_BACKOFF_MS,
+    );
     this.spawnServer =
       options.spawnServer ??
       ((language, command, args, cwd) => {
@@ -77,7 +113,7 @@ export class LspPool {
             stdio: ["pipe", "pipe", "pipe"],
             env: process.env,
           });
-        } catch (error) {
+        } catch {
           void language;
           return null;
         }
@@ -89,7 +125,10 @@ export class LspPool {
         return whichSync(spec.command);
       });
 
-    this.reapTimer = setInterval(() => this.reapIdle(), Math.min(5_000, this.idleTimeoutMs));
+    this.reapTimer = setInterval(
+      () => this.reapIdle(),
+      Math.min(5_000, this.idleTimeoutMs),
+    );
     // Allow process to exit naturally in tests/CI.
     if (typeof this.reapTimer.unref === "function") this.reapTimer.unref();
   }
@@ -126,7 +165,29 @@ export class LspPool {
       servers,
       idleTimeoutMs: this.idleTimeoutMs,
       requestTimeoutMs: this.requestTimeoutMs,
+      maxConcurrentServers: this.maxConcurrentServers,
+      activeCount: this.countActiveServers(),
     };
+  }
+
+  /** Number of child processes still tracked as live (tests / leak checks). */
+  getLiveChildCount(): number {
+    return this.liveChildren.size;
+  }
+
+  /**
+   * Lazily warm-start language servers up to the concurrency cap.
+   * Missing binaries are skipped without throwing.
+   */
+  async warmStart(languages?: readonly LspLanguageId[]): Promise<void> {
+    if (this.disposed) return;
+    const order = languages?.length
+      ? [...languages]
+      : LANGUAGE_SERVER_SPECS.map((spec) => spec.language);
+    for (const language of order) {
+      if (this.countActiveServers() >= this.maxConcurrentServers) break;
+      await this.ensureServer(language);
+    }
   }
 
   async getDefinition(
@@ -148,7 +209,10 @@ export class LspPool {
         await this.ensureOpened(server, file);
         const raw = await this.request(server, "textDocument/definition", {
           textDocument: { uri },
-          position: { line: Math.max(0, line - 1), character: Math.max(0, col - 1) },
+          position: {
+            line: Math.max(0, line - 1),
+            character: Math.max(0, col - 1),
+          },
         });
         return {
           ok: true,
@@ -187,7 +251,10 @@ export class LspPool {
         await this.ensureOpened(server, file);
         const raw = await this.request(server, "textDocument/references", {
           textDocument: { uri },
-          position: { line: Math.max(0, line - 1), character: Math.max(0, col - 1) },
+          position: {
+            line: Math.max(0, line - 1),
+            character: Math.max(0, col - 1),
+          },
           context: { includeDeclaration: true },
         });
         return {
@@ -254,11 +321,33 @@ export class LspPool {
     const languages = [...this.servers.keys()];
     await Promise.all(languages.map((language) => this.stopServer(language)));
     this.servers.clear();
+    // Hard guarantee: kill anything still tracked.
+    for (const child of [...this.liveChildren]) {
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      this.liveChildren.delete(child);
+    }
   }
 
   /** Force idle reaping (tests). */
   reapIdleNow(): void {
     this.reapIdle();
+  }
+
+  /** Force LRU eviction down to maxConcurrentServers (tests). */
+  enforceConcurrencyNow(): void {
+    this.evictLruUntilUnderCap();
+  }
+
+  private countActiveServers(): number {
+    let count = 0;
+    for (const server of this.servers.values()) {
+      if (server.state === "ready" || server.state === "starting") count += 1;
+    }
+    return count;
   }
 
   private async withLanguage<T>(
@@ -304,18 +393,27 @@ export class LspPool {
       return existing.state === "ready" ? existing : null;
     }
 
+    const now = Date.now();
+    if (existing && existing.backoffUntil > now) {
+      existing.lastError = `crash backoff until ${new Date(existing.backoffUntil).toISOString()}`;
+      return null;
+    }
+
     const binary = this.resolveBinary(language);
     const managed: ManagedServer = existing ?? {
       language,
       binary: binary ?? LANGUAGE_BINARIES[language].command,
       child: null,
-      state: binary ? "starting" : "missing",
+      state: "idle",
       lastUsedAt: Date.now(),
       requestCount: 0,
       nextId: 1,
       pending: new Map(),
       buffer: Buffer.alloc(0),
       initializing: null,
+      crashCount: 0,
+      backoffUntil: 0,
+      intentionalStop: false,
     };
     if (!binary) {
       managed.state = "missing";
@@ -323,8 +421,16 @@ export class LspPool {
       this.servers.set(language, managed);
       return null;
     }
+
+    // Cap concurrent ready/starting servers via LRU eviction before we become
+    // an active starter ourselves.
+    if (this.countActiveServers() >= this.maxConcurrentServers) {
+      this.evictLruUntilUnderCap(language);
+    }
+
     managed.binary = binary;
     managed.state = "starting";
+    managed.intentionalStop = false;
     this.servers.set(language, managed);
 
     managed.initializing = (async () => {
@@ -342,15 +448,29 @@ export class LspPool {
         return;
       }
       managed.child = child;
+      this.liveChildren.add(child);
       child.stdout.on("data", (chunk: Buffer) => this.onStdout(managed, chunk));
       child.on("exit", () => {
-        managed.state = "idle";
+        this.liveChildren.delete(child);
         managed.child = null;
         for (const [, pending] of managed.pending) {
           clearTimeout(pending.timer);
           pending.reject(new Error("LSP server exited"));
         }
         managed.pending.clear();
+        if (managed.intentionalStop || this.disposed) {
+          managed.state = "idle";
+          return;
+        }
+        // Unexpected crash → exponential backoff.
+        managed.crashCount += 1;
+        const delay = Math.min(
+          MAX_CRASH_BACKOFF_MS,
+          this.crashBackoffMs * 2 ** Math.max(0, managed.crashCount - 1),
+        );
+        managed.backoffUntil = Date.now() + delay;
+        managed.state = "error";
+        managed.lastError = `crashed; backing off ${delay}ms`;
       });
       child.on("error", (error) => {
         managed.state = "error";
@@ -379,6 +499,8 @@ export class LspPool {
         await this.notify(managed, "initialized", {});
         managed.state = "ready";
         managed.lastUsedAt = Date.now();
+        managed.crashCount = 0;
+        managed.backoffUntil = 0;
       } catch (error) {
         managed.state = "error";
         managed.lastError =
@@ -395,7 +517,26 @@ export class LspPool {
     return state === "ready" ? managed : null;
   }
 
-  private async ensureOpened(server: ManagedServer, file: string): Promise<void> {
+  private evictLruUntilUnderCap(reserveLanguage?: LspLanguageId): void {
+    while (this.countActiveServers() >= this.maxConcurrentServers) {
+      let victim: ManagedServer | null = null;
+      for (const server of this.servers.values()) {
+        if (server.language === reserveLanguage) continue;
+        if (server.state !== "ready" && server.state !== "starting") continue;
+        if (server.pending.size > 0) continue;
+        if (!victim || server.lastUsedAt < victim.lastUsedAt) victim = server;
+      }
+      if (!victim) break;
+      void this.stopServer(victim.language);
+      // stopServer is async but mutates state synchronously enough for counting.
+      victim.state = "idle";
+    }
+  }
+
+  private async ensureOpened(
+    server: ManagedServer,
+    file: string,
+  ): Promise<void> {
     const abs = resolve(this.workspaceRoot, file);
     const uri = pathToUri(this.workspaceRoot, file);
     let text = "";
@@ -479,7 +620,9 @@ export class LspPool {
       const length = Number(match[1]);
       const bodyStart = headerEnd + 4;
       if (server.buffer.length < bodyStart + length) return;
-      const body = server.buffer.slice(bodyStart, bodyStart + length).toString("utf8");
+      const body = server.buffer
+        .slice(bodyStart, bodyStart + length)
+        .toString("utf8");
       server.buffer = server.buffer.slice(bodyStart + length);
       try {
         const message = JSON.parse(body) as {
@@ -518,6 +661,7 @@ export class LspPool {
   private async stopServer(language: LspLanguageId): Promise<void> {
     const server = this.servers.get(language);
     if (!server) return;
+    server.intentionalStop = true;
     server.state = "stopping";
     for (const [, pending] of server.pending) {
       clearTimeout(pending.timer);
@@ -553,6 +697,7 @@ export class LspPool {
     } catch {
       // ignore
     }
+    if (child) this.liveChildren.delete(child);
     server.state = "idle";
   }
 
@@ -658,14 +803,25 @@ function normalizeLocations(root: string, raw: unknown): LspLocation[] {
     const obj = item as {
       uri?: string;
       targetUri?: string;
-      range?: { start?: { line?: number; character?: number }; end?: { line?: number; character?: number } };
-      targetRange?: { start?: { line?: number; character?: number }; end?: { line?: number; character?: number } };
-      targetSelectionRange?: { start?: { line?: number; character?: number }; end?: { line?: number; character?: number } };
+      range?: {
+        start?: { line?: number; character?: number };
+        end?: { line?: number; character?: number };
+      };
+      targetRange?: {
+        start?: { line?: number; character?: number };
+        end?: { line?: number; character?: number };
+      };
+      targetSelectionRange?: {
+        start?: { line?: number; character?: number };
+        end?: { line?: number; character?: number };
+      };
     };
     const uri = obj.uri ?? obj.targetUri;
     if (!uri) continue;
     const range =
-      obj.range ?? obj.targetSelectionRange ?? obj.targetRange ?? {
+      obj.range ??
+      obj.targetSelectionRange ??
+      obj.targetRange ?? {
         start: { line: 0, character: 0 },
         end: { line: 0, character: 0 },
       };
@@ -696,7 +852,7 @@ function normalizeDiagnostics(
     typeof raw === "object" &&
     raw !== null &&
     Array.isArray((raw as { items?: unknown }).items)
-      ? ((raw as { items: unknown[] }).items)
+      ? (raw as { items: unknown[] }).items
       : Array.isArray(raw)
         ? raw
         : [];
