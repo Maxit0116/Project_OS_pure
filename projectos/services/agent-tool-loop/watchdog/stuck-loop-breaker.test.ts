@@ -165,6 +165,66 @@ describe("StuckLoopBreaker adversarial repeated failures", () => {
     expect(breaker.observe(failingShell({ turn: 5 })).kind).toBe("none");
     expect(breaker.observe(failingShell({ turn: 6 })).kind).toBe("reflect");
   });
+
+  it("X8-A: schema-validation framing errors never escalate to stuck_loop halt", () => {
+    const breaker = new StuckLoopBreaker({
+      consecutiveFailureThreshold: 2,
+      escalationBudget: 0,
+    });
+    for (let i = 0; i < 6; i += 1) {
+      const intervention = breaker.observe({
+        turn: i + 1,
+        toolName: "bash",
+        arguments: {},
+        ok: false,
+        isError: true,
+        content: "[SCHEMA_VALIDATION_ERROR] missing required field `command`",
+        schemaValidationError: true,
+      });
+      expect(intervention.kind).toBe("none");
+    }
+    // A subsequent green verification clears cleanly and must not halt.
+    expect(
+      breaker.observe({
+        turn: 10,
+        toolName: "bash",
+        arguments: { command: "node --test" },
+        ok: true,
+        content: "ok",
+        testProgress: true,
+      }).kind,
+    ).toBe("none");
+  });
+
+  it("X8-A: real success after schema framing clears any prior execution streak", () => {
+    const breaker = new StuckLoopBreaker({ consecutiveFailureThreshold: 3 });
+    breaker.observe(failingShell({ turn: 1 }));
+    breaker.observe(failingShell({ turn: 2 }));
+    // Schema framing noise in between must not count toward halt.
+    breaker.observe({
+      turn: 3,
+      toolName: "bash",
+      arguments: {},
+      ok: false,
+      isError: true,
+      content: "[SCHEMA_VALIDATION_ERROR] missing command",
+      schemaValidationError: true,
+    });
+    expect(
+      breaker.observe({
+        turn: 4,
+        toolName: "bash",
+        arguments: { command: "node --test test.ts" },
+        ok: true,
+        content: '{"ok":true,"exitCode":0}',
+        testProgress: true,
+      }).kind,
+    ).toBe("none");
+    // Need a full new streak of real failures to escalate.
+    expect(breaker.observe(failingShell({ turn: 5 })).kind).toBe("none");
+    expect(breaker.observe(failingShell({ turn: 6 })).kind).toBe("none");
+    expect(breaker.observe(failingShell({ turn: 7 })).kind).toBe("reflect");
+  });
 });
 
 describe("StuckLoopBreaker oscillating edits", () => {

@@ -109,6 +109,18 @@ import {
   type CleanContextMidRunCriticDeps,
 } from "./clean-context-mid-run-critic.js";
 import {
+  buildHangAntiPatterns,
+  buildHangCriticFailingOutput,
+  createHangToCriticState,
+  isNonMutatingBashProbe,
+  markHangCriticFired,
+  noteHangKill,
+  noteNonMutatingBashProbe,
+  noteSourceEditForHangEscalation,
+  shouldEscalateHangToCleanContextCritic,
+} from "./hang-to-critic-escalation.js";
+import { isSchemaValidationToolFailure } from "./tool-schema-validate.js";
+import {
   createEditOscillationState,
   observeEditOscillationTests,
   observeSuccessfulEditHash,
@@ -849,6 +861,8 @@ export class AgentToolLoopEngine {
     });
     const cleanContextCriticState = createCleanContextMidRunCriticState();
     let pendingCleanContextCriticHint: string | null = null;
+    /** X8-A: hang-kill → non-mutating probe spin → critic escalation. */
+    const hangToCriticState = createHangToCriticState();
     /** X2-A: drained live-steering directives for the next model turn. */
     let pendingSteeringHint: string | null = null;
     /** V28 Track B: clean-context diagnosis after dead-end rollback. */
@@ -1878,6 +1892,16 @@ export class AgentToolLoopEngine {
                 deadEndRollback?.observeSourceEdit();
                 // X4-A: a real source edit breaks the bash-fail tunnel streak.
                 resetMidRunPivotStreakOnSourceEdit(midRunPivotState);
+                // X8-A: source edit resets hang probe-spin streak.
+                noteSourceEditForHangEscalation({
+                  state: hangToCriticState,
+                  paths: [
+                    ...(result.fileDiffs?.map((d) => d.path) ?? []),
+                    ...(typeof result.data?.path === "string"
+                      ? [result.data.path]
+                      : []),
+                  ],
+                });
                 const touchedPaths: string[] = [];
                 if (result.fileDiffs) {
                   for (const d of result.fileDiffs) touchedPaths.push(d.path);
@@ -2000,6 +2024,60 @@ export class AgentToolLoopEngine {
                       state: editOscillationState,
                       ok: bashOk,
                     });
+                  }
+
+                  // X8-A: hang-kill + non-mutating probe spin accounting.
+                  // The hang-killed test command itself is NOT a probe — only
+                  // subsequent non-mutating bash turns after the kill count.
+                  const hangKills = Number(result.data?.testHangKills ?? 0);
+                  const hangDetected =
+                    result.data?.testHangDetected === true || hangKills > 0;
+                  if (hangDetected) {
+                    noteHangKill({
+                      state: hangToCriticState,
+                      command: bashCmd,
+                      excerpt: String(
+                        result.data?.hangDiagnostic ??
+                          result.content ??
+                          "",
+                      ),
+                      kills: hangKills > 0 ? hangKills : 1,
+                    });
+                  } else {
+                    const mutatedFiles = Array.isArray(
+                      result.data?.mutatedFiles,
+                    )
+                      ? (result.data.mutatedFiles as string[])
+                      : [];
+                    if (
+                      result.data?.bashEditDetected === true ||
+                      mutatedFiles.some((p) =>
+                        /\.(?:[cm]?[jt]sx?|mjs|cjs)$/i.test(p),
+                      )
+                    ) {
+                      noteSourceEditForHangEscalation({
+                        state: hangToCriticState,
+                        paths: mutatedFiles,
+                      });
+                    } else if (
+                      isNonMutatingBashProbe({
+                        toolName: result.toolName,
+                        command: bashCmd,
+                        ok: bashOk,
+                        ...(result.data?.bashEditDetected === true
+                          ? { bashEditDetected: true }
+                          : {}),
+                        mutatedFiles,
+                        ...(isSchemaValidationToolFailure({
+                          content: result.content,
+                          data: result.data ?? null,
+                        })
+                          ? { schemaValidationError: true }
+                          : {}),
+                      })
+                    ) {
+                      noteNonMutatingBashProbe({ state: hangToCriticState });
+                    }
                   }
                 }
               }
@@ -2347,6 +2425,10 @@ export class AgentToolLoopEngine {
               }
 
               if (durability.stuckLoop) {
+                const schemaFailure = isSchemaValidationToolFailure({
+                  content: result.content,
+                  data: result.data ?? null,
+                });
                 const intervention = durability.stuckLoop.observe({
                   turn,
                   toolName: result.toolName,
@@ -2362,7 +2444,24 @@ export class AgentToolLoopEngine {
                         modifiedFiles: result.fileDiffs.map((d) => d.path),
                       }
                     : {}),
+                  ...(schemaFailure ? { schemaValidationError: true } : {}),
                 });
+                // X8-A: green test/build or any successful real tool call clears
+                // the breaker streak so transient schema framing cannot poison
+                // a later recovered run into stuck_loop halt.
+                if (
+                  !schemaFailure &&
+                  result.ok &&
+                  !result.isError &&
+                  (result.verification?.ok === true ||
+                    looksLikeVerificationCommand(
+                      typeof call?.arguments?.command === "string"
+                        ? call.arguments.command
+                        : "",
+                    ))
+                ) {
+                  durability.stuckLoop.reset();
+                }
                 if (intervention.kind !== "none") {
                   trajectory.emit({
                     kind: "stuck_loop",
@@ -2467,6 +2566,63 @@ export class AgentToolLoopEngine {
               pivot = appendSymbolGraphToPivot(pivot, impacted);
             }
             pendingMidRunPivotHint = pivot;
+          }
+
+          // X8-A: Hang-to-Critic — after testHangKills≥1 and ≥2 consecutive
+          // non-mutating bash probes with no source edit, escalate immediately
+          // (bypasses turn-floor / oscillation thresholds). Shared once-per-run
+          // critic budget; never mutates the system prompt prefix.
+          if (
+            cleanContextCriticOpt.enabled &&
+            !pendingCleanContextCriticHint &&
+            shouldEscalateHangToCleanContextCritic({
+              state: hangToCriticState,
+              cleanContextCriticUsed: cleanContextCriticState.used,
+            })
+          ) {
+            const failingFile =
+              hangToCriticState.modifiedSourceFiles.at(-1) ??
+              editOscillationState?.tunnelPath ??
+              [...(routeSignals?.touchedSourceFiles ?? [])].at(-1) ??
+              trajectory.fileDiffs.at(-1)?.path ??
+              "src/";
+            const source = readFailingSourceSlice({
+              workspaceRoot: options.workspaceRoot,
+              relativePath: failingFile,
+            });
+            const criticResult = await runCleanContextMidRunCritic(
+              {
+                failingAssertionOutput: buildHangCriticFailingOutput(
+                  hangToCriticState,
+                ),
+                sourceFilePath: source.path || failingFile,
+                sourceSlice: source.slice,
+                antiPatterns: buildHangAntiPatterns(hangToCriticState),
+                hangContext: {
+                  hungCommand: hangToCriticState.lastHangCommand,
+                  hangExcerpt: hangToCriticState.lastHangExcerpt,
+                  modifiedFiles: hangToCriticState.modifiedSourceFiles,
+                },
+                ...(options.signal ? { signal: options.signal } : {}),
+              },
+              {
+                model: options.model,
+                ...(cleanContextCriticOpt.critic
+                  ? { critic: cleanContextCriticOpt.critic }
+                  : {}),
+                ...(cleanContextCriticOpt.timeoutMs !== undefined
+                  ? { timeoutMs: cleanContextCriticOpt.timeoutMs }
+                  : {}),
+              },
+            );
+            const injection = commitCleanContextCriticInjection({
+              state: cleanContextCriticState,
+              result: criticResult,
+            });
+            markHangCriticFired(hangToCriticState);
+            if (injection) {
+              pendingCleanContextCriticHint = injection;
+            }
           }
 
           // X7-A: Clean-Context Mid-Run Root-Cause Critic — at most once when

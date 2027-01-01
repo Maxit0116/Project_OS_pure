@@ -21,6 +21,13 @@ export interface ToolCallObservation {
   testProgress?: boolean;
   /** Paths touched by an edit tool (used for A→B→A oscillation detection). */
   modifiedFiles?: readonly string[];
+  /**
+   * X8-A: pre-execution JSON-schema validation failure (empty `{}` / missing
+   * required field). These are non-executing framing errors — they must not
+   * permanently poison the stuck_loop halt path the way genuine infinite
+   * execution loops do.
+   */
+  schemaValidationError?: boolean;
 }
 
 export type StuckLoopReason =
