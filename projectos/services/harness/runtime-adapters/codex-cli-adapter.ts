@@ -1,4 +1,13 @@
 import { buildSanitizedCliEnv } from "./cli-env.js";
+import {
+  boundaryErrorResult,
+  createMutationSummaryTracker,
+  denyEscapingPermissionInput,
+  emitIoChunk,
+  prepareNativeCliRun,
+  runNativeCliWithRecovery,
+  stallErrorMessage,
+} from "./native-cli-helpers.js";
 import { normalizeCodexEvent } from "./normalize.js";
 import {
   CODEX_COMMAND,
@@ -15,17 +24,15 @@ import {
   ensureDoneEvent,
   resolveApproval,
 } from "./session-helpers.js";
-import {
-  persistCompletedSession,
-  resolvePersistedSessionId,
-} from "./session-store.js";
+import { resolvePersistedSessionId } from "./session-store.js";
 import { StreamEventParser } from "./stream-event-parser.js";
 import { buildCliTimeoutDiagnostics } from "./timeout-diagnostics.js";
+import { WorktreeBoundaryError } from "./worktree-boundary.js";
 import {
   CODEX_RUNTIME_ID,
+  DEFAULT_IDLE_STALL_TIMEOUT_MS,
   DEFAULT_PERMISSION_TIMEOUT_MS,
   resolveResumeSessionId,
-  resolveWorktreeBinding,
   toRuntimeRunInput,
   type ApprovalRequest,
   type CodingRuntimeRunInput,
@@ -60,6 +67,10 @@ export interface CodexCliAdapterOptions {
   killGraceMs?: number;
   /** Default permission-hook timeout (safe deny on expiry). */
   permissionTimeoutMs?: number;
+  /** Default idle-stall watchdog (0 disables). */
+  defaultIdleStallTimeoutMs?: number;
+  /** Default bounded disconnect retries. */
+  defaultMaxDisconnectRetries?: number;
 }
 
 /**
@@ -69,6 +80,7 @@ export interface CodexCliAdapterOptions {
  * `codex exec resume --json <thread_id> …`) with an argv array (no shell),
  * parses NDJSON incrementally, and emits normalized events including
  * `session_id` from `thread.started`.
+ * X8-B adds idle-stall watchdog, worktree boundary checks, and disconnect resume.
  */
 export class CodexCliAdapter implements RuntimeAdapter {
   readonly id = CODEX_RUNTIME_ID;
@@ -82,6 +94,8 @@ export class CodexCliAdapter implements RuntimeAdapter {
   private readonly persistSessions: boolean;
   private readonly killGraceMs: number | undefined;
   private readonly permissionTimeoutMs: number;
+  private readonly defaultIdleStallTimeoutMs: number;
+  private readonly defaultMaxDisconnectRetries: number | undefined;
 
   constructor(options: CodexCliAdapterOptions = {}) {
     this.command = options.command ?? CODEX_COMMAND;
@@ -95,6 +109,9 @@ export class CodexCliAdapter implements RuntimeAdapter {
     this.killGraceMs = options.killGraceMs;
     this.permissionTimeoutMs =
       options.permissionTimeoutMs ?? DEFAULT_PERMISSION_TIMEOUT_MS;
+    this.defaultIdleStallTimeoutMs =
+      options.defaultIdleStallTimeoutMs ?? DEFAULT_IDLE_STALL_TIMEOUT_MS;
+    this.defaultMaxDisconnectRetries = options.defaultMaxDisconnectRetries;
   }
 
   get engineId(): typeof CODEX_RUNTIME_ID {
@@ -122,6 +139,45 @@ export class CodexCliAdapter implements RuntimeAdapter {
   }
 
   async run(input: RuntimeRunInput): Promise<RuntimeRunResult> {
+    let prepared;
+    try {
+      prepared = prepareNativeCliRun(input, {
+        defaultIdleStallTimeoutMs: this.defaultIdleStallTimeoutMs,
+        ...(this.defaultMaxDisconnectRetries !== undefined
+          ? { defaultMaxDisconnectRetries: this.defaultMaxDisconnectRetries }
+          : {}),
+      });
+    } catch (error) {
+      if (error instanceof WorktreeBoundaryError) {
+        return boundaryErrorResult(error, input.onEvent);
+      }
+      throw error;
+    }
+
+    const maxDisconnectRetries = this.ephemeral
+      ? 0
+      : prepared.maxDisconnectRetries;
+
+    return runNativeCliWithRecovery({
+      runInput: {
+        ...input,
+        cwd: prepared.worktree.cwd,
+        worktree: prepared.worktree,
+        workspaceRoot: prepared.workspaceRoot,
+      },
+      workspaceRoot: prepared.workspaceRoot,
+      adapter: CODEX_RUNTIME_ID,
+      persistSessions: this.persistSessions,
+      maxDisconnectRetries,
+      ...(input.onEvent ? { onEvent: input.onEvent } : {}),
+      runOnce: (attemptInput) => this.runOnce(attemptInput, prepared),
+    });
+  }
+
+  private async runOnce(
+    input: RuntimeRunInput,
+    prepared: ReturnType<typeof prepareNativeCliRun>,
+  ): Promise<RuntimeRunResult> {
     const probe = await this.probe();
     if (!probe.available) {
       const message = probe.detail ?? `Codex CLI '${this.command}' is unavailable`;
@@ -137,8 +193,7 @@ export class CodexCliAdapter implements RuntimeAdapter {
       };
     }
 
-    const worktree = resolveWorktreeBinding(input);
-    const workspaceRoot = worktree.cwd;
+    const workspaceRoot = prepared.worktree.cwd;
     const requestedSessionId = resolveResumeSessionId(input);
     const canonicalSessionId = resolvePersistedSessionId({
       workspaceRoot,
@@ -154,8 +209,13 @@ export class CodexCliAdapter implements RuntimeAdapter {
       ...(canonicalSessionId ? { sessionId: canonicalSessionId } : {}),
     });
     const events: RuntimeStreamEvent[] = [];
+    const mutations = createMutationSummaryTracker((event) => {
+      events.push(event);
+      input.onEvent?.(event);
+    });
     const emit = (event: RuntimeStreamEvent): void => {
       events.push(event);
+      mutations.observe(event);
       input.onEvent?.(event);
     };
     if (canonicalSessionId) {
@@ -173,6 +233,10 @@ export class CodexCliAdapter implements RuntimeAdapter {
     const sessionAllow = new Set<string>();
 
     const handleApproval = (request: ApprovalRequest): void => {
+      const escapeMessage = denyEscapingPermissionInput(
+        prepared.workspaceRoot,
+        request.input,
+      );
       emit({
         type: "approval_request",
         requestId: request.requestId,
@@ -180,6 +244,20 @@ export class CodexCliAdapter implements RuntimeAdapter {
         ...(request.input !== undefined ? { input: request.input } : {}),
         ...(request.reason ? { reason: request.reason } : {}),
       });
+      if (escapeMessage) {
+        emit({
+          type: "error",
+          message: `Approval denied for ${request.toolName}: ${escapeMessage}`,
+          fatal: true,
+        });
+        emit({
+          type: "diagnostic",
+          message: escapeMessage,
+          code: "path_escape",
+          severity: "error",
+        });
+        return;
+      }
       pendingApprovals.push(
         (async () => {
           if (sessionAllow.has(request.toolName)) return;
@@ -223,6 +301,7 @@ export class CodexCliAdapter implements RuntimeAdapter {
     };
 
     const ingest = (chunk: string): void => {
+      emitIoChunk(emit, "stdout", chunk, prepared.emitIoChunks);
       for (const event of parser.push(chunk)) ingestNormalized(event);
     };
 
@@ -231,6 +310,9 @@ export class CodexCliAdapter implements RuntimeAdapter {
       args,
       cwd: workspaceRoot,
       timeoutMs,
+      idleStallTimeoutMs: prepared.idleStallTimeoutMs,
+      heartbeatIntervalMs: prepared.heartbeatIntervalMs,
+      onHeartbeat: (event) => emit(event),
       env: buildSanitizedCliEnv({
         ...(input.env ? { overrides: input.env } : {}),
       }),
@@ -240,6 +322,9 @@ export class CodexCliAdapter implements RuntimeAdapter {
         ? { killGraceMs: this.killGraceMs }
         : {}),
       onStdout: ingest,
+      onStderr: (chunk) => {
+        emitIoChunk(emit, "stderr", chunk, prepared.emitIoChunks);
+      },
     });
 
     for (const event of parser.flush()) ingestNormalized(event);
@@ -251,6 +336,24 @@ export class CodexCliAdapter implements RuntimeAdapter {
       if (!events.some((event) => event.type === "error")) {
         emit({ type: "error", message, fatal: true });
       }
+    } else if (processResult.stalled) {
+      const idleMs = processResult.stallIdleMs ?? prepared.idleStallTimeoutMs;
+      const message = stallErrorMessage("Codex CLI", idleMs);
+      hangDiagnostics = buildCliTimeoutDiagnostics({
+        label: "Codex CLI",
+        command: probe.command,
+        args,
+        stdout: processResult.stdout,
+        stderr: processResult.stderr,
+        elapsedMs: idleMs,
+      }).hangDiagnostics;
+      emit({ type: "error", message, fatal: true });
+      emit({
+        type: "diagnostic",
+        message,
+        code: "idle_stall",
+        severity: "error",
+      });
     } else if (processResult.timedOut) {
       const timeout = buildCliTimeoutDiagnostics({
         label: "Codex CLI",
@@ -291,33 +394,23 @@ export class CodexCliAdapter implements RuntimeAdapter {
       canonicalSessionId ??
       events.find((e) => e.type === "session_id")?.sessionId;
 
+    mutations.flush();
     ensureDoneEvent(events, emit, {
       exitCode: processResult.exitCode,
       ...(resultText !== undefined ? { resultText } : {}),
       ...(metaSession ? { sessionId: metaSession } : {}),
     });
 
-    const result = buildRunResult({
+    return buildRunResult({
       events,
       cancelled: processResult.cancelled,
       timedOut: processResult.timedOut,
+      stalled: processResult.stalled,
       exitCode: processResult.exitCode,
       ...(resultText !== undefined ? { resultTextOverride: resultText } : {}),
       ...(processResult.spawnError ? { spawnError: processResult.spawnError } : {}),
       ...(hangDiagnostics ? { hangDiagnostics } : {}),
     });
-    persistCompletedSession({
-      workspaceRoot,
-      adapter: CODEX_RUNTIME_ID,
-      ...(result.sessionId !== undefined
-        ? { sessionId: result.sessionId }
-        : {}),
-      ok: result.ok,
-      cancelled: result.cancelled,
-      timedOut: result.timedOut,
-      persistSessions: this.persistSessions,
-    });
-    return result;
   }
 
   async resumeSession(

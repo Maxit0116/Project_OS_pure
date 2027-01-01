@@ -4,6 +4,9 @@ import {
   type SpawnOptions,
 } from "node:child_process";
 
+import { createStallWatchdog } from "./stall-watchdog.js";
+import type { RuntimeStreamEvent } from "./types.js";
+
 export type SpawnImpl = (
   command: string,
   args: readonly string[],
@@ -43,6 +46,17 @@ export interface RunCliProcessInput {
   }) => void;
   /** Grace period between SIGTERM and SIGKILL (default 1000ms). */
   killGraceMs?: number;
+  /**
+   * X8-B idle-stall watchdog: kill when no stdout/stderr arrives for this
+   * many ms. `0` / omitted disables (wall-clock `timeoutMs` still applies).
+   */
+  idleStallTimeoutMs?: number;
+  /** Optional heartbeat cadence while the child is alive. */
+  heartbeatIntervalMs?: number;
+  /** Forward watchdog heartbeats to the caller. */
+  onHeartbeat?: (
+    event: Extract<RuntimeStreamEvent, { type: "heartbeat" }>,
+  ) => void;
 }
 
 export interface RunCliProcessResult {
@@ -50,9 +64,16 @@ export interface RunCliProcessResult {
   signal: NodeJS.Signals | null;
   timedOut: boolean;
   cancelled: boolean;
+  /**
+   * True when the idle-stall watchdog terminated the child (no I/O for
+   * `idleStallTimeoutMs`). Distinct from wall-clock `timedOut`.
+   */
+  stalled: boolean;
   stdout: string;
   stderr: string;
   spawnError?: string;
+  /** Idle ms observed when the stall watchdog fired (if any). */
+  stallIdleMs?: number;
 }
 
 const DEFAULT_KILL_GRACE_MS = 1_000;
@@ -60,8 +81,9 @@ const STDOUT_CAP = 8 * 1024 * 1024;
 
 /**
  * Spawn a CLI with an argv array (`shell: false`), stream stdout/stderr, and
- * enforce AbortSignal + wall-clock timeout with SIGTERM → SIGKILL cleanup
- * against the POSIX process group (when detached) so orphan children die too.
+ * enforce AbortSignal + wall-clock timeout (+ optional idle-stall watchdog)
+ * with SIGTERM → SIGKILL cleanup against the POSIX process group (when
+ * detached) so orphan children die too.
  */
 export function runCliProcess(
   input: RunCliProcessInput,
@@ -70,11 +92,25 @@ export function runCliProcess(
   const spawnImpl = input.spawnImpl ?? (spawn as SpawnImpl);
   const killGraceMs = input.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const stdinMode = input.pipeStdin ? "pipe" : "ignore";
+  const idleStallTimeoutMs =
+    typeof input.idleStallTimeoutMs === "number" &&
+    Number.isFinite(input.idleStallTimeoutMs) &&
+    input.idleStallTimeoutMs > 0
+      ? Math.floor(input.idleStallTimeoutMs)
+      : 0;
+  const heartbeatIntervalMs =
+    typeof input.heartbeatIntervalMs === "number" &&
+    Number.isFinite(input.heartbeatIntervalMs) &&
+    input.heartbeatIntervalMs > 0
+      ? Math.floor(input.heartbeatIntervalMs)
+      : 0;
 
   return new Promise((resolvePromise) => {
     let settled = false;
     let timedOut = false;
     let cancelled = false;
+    let stalled = false;
+    let stallIdleMs: number | undefined;
     let stdout = "";
     let stderr = "";
     let forceKillTimer: ReturnType<typeof setTimeout> | undefined;
@@ -122,24 +158,6 @@ export function runCliProcess(
       pid: child.pid,
     });
 
-    const append = (bucket: "stdout" | "stderr", chunk: Buffer | string): void => {
-      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      if (bucket === "stdout") {
-        input.onStdout?.(text);
-        if (stdout.length < STDOUT_CAP) {
-          stdout = (stdout + text).slice(0, STDOUT_CAP);
-        }
-      } else {
-        input.onStderr?.(text);
-        if (stderr.length < STDOUT_CAP) {
-          stderr = (stderr + text).slice(0, STDOUT_CAP);
-        }
-      }
-    };
-
-    child.stdout?.on("data", (chunk: Buffer) => append("stdout", chunk));
-    child.stderr?.on("data", (chunk: Buffer) => append("stderr", chunk));
-
     const stopChild = (signalName: NodeJS.Signals): void => {
       closeStdin();
       const pid = child.pid;
@@ -171,17 +189,51 @@ export function runCliProcess(
       }
     };
 
+    const watchdog = createStallWatchdog({
+      idleStallTimeoutMs,
+      heartbeatIntervalMs,
+      ...(input.onHeartbeat ? { onHeartbeat: input.onHeartbeat } : {}),
+      onStall: ({ idleMs }) => {
+        if (settled || stalled || timedOut || cancelled) return;
+        stalled = true;
+        stallIdleMs = idleMs;
+        stopChild("SIGTERM");
+        forceKillTimer = setTimeout(() => stopChild("SIGKILL"), killGraceMs);
+      },
+    });
+
+    const append = (bucket: "stdout" | "stderr", chunk: Buffer | string): void => {
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      watchdog.touch();
+      if (bucket === "stdout") {
+        input.onStdout?.(text);
+        if (stdout.length < STDOUT_CAP) {
+          stdout = (stdout + text).slice(0, STDOUT_CAP);
+        }
+      } else {
+        input.onStderr?.(text);
+        if (stderr.length < STDOUT_CAP) {
+          stderr = (stderr + text).slice(0, STDOUT_CAP);
+        }
+      }
+    };
+
+    child.stdout?.on("data", (chunk: Buffer) => append("stdout", chunk));
+    child.stderr?.on("data", (chunk: Buffer) => append("stderr", chunk));
+
     const timeout = setTimeout(() => {
-      if (settled) return;
+      if (settled || stalled) return;
       timedOut = true;
+      watchdog.stop();
       stopChild("SIGTERM");
       forceKillTimer = setTimeout(() => stopChild("SIGKILL"), killGraceMs);
     }, input.timeoutMs);
 
     const onAbort = (): void => {
-      if (settled || cancelled || timedOut) return;
+      if (settled || cancelled || timedOut || stalled) return;
       cancelled = true;
       clearTimeout(timeout);
+      watchdog.stop();
       stopChild("SIGTERM");
       forceKillTimer = setTimeout(() => stopChild("SIGKILL"), killGraceMs);
     };
@@ -198,6 +250,7 @@ export function runCliProcess(
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      watchdog.stop();
       if (forceKillTimer) clearTimeout(forceKillTimer);
       input.signal?.removeEventListener("abort", onAbort);
       child.stdout?.destroy();
@@ -212,8 +265,10 @@ export function runCliProcess(
         signal,
         timedOut,
         cancelled,
+        stalled,
         stdout,
         stderr,
+        ...(stallIdleMs !== undefined ? { stallIdleMs } : {}),
         ...(spawnError ? { spawnError } : {}),
       });
     };
