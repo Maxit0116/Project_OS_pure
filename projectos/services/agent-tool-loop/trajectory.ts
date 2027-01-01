@@ -157,6 +157,10 @@ export class TrajectoryRecorder {
     bestCheckpointRestores?: number;
     zeroEditGuardTriggers?: number;
     preFinishGateTriggers?: number;
+    /** X9-A: requirement coverage gap-check nudges. */
+    requirementCoverageNudges?: number;
+    /** X9-A: assertion-diff Hypothesis Pivot injections. */
+    hypothesisPivots?: number;
     x2Adoption?: AgentToolLoopResult["x2Adoption"];
     adaptiveComped?: number;
     adaptiveCharsSaved?: number;
@@ -241,6 +245,12 @@ export class TrajectoryRecorder {
         : {}),
       ...(input.preFinishGateTriggers !== undefined
         ? { preFinishGateTriggers: input.preFinishGateTriggers }
+        : {}),
+      ...(input.requirementCoverageNudges !== undefined
+        ? { requirementCoverageNudges: input.requirementCoverageNudges }
+        : {}),
+      ...(input.hypothesisPivots !== undefined
+        ? { hypothesisPivots: input.hypothesisPivots }
         : {}),
       ...(input.x2Adoption ? { x2Adoption: input.x2Adoption } : {}),
       ...(input.adaptiveComped !== undefined
