@@ -1,0 +1,45 @@
+{
+  "version": "0.2.0",
+  "head": {
+    "id": "chat_atlas_checkout",
+    "title": "Harden Atlas checkout promo stacking",
+    "createdAt": "2026-11-01T09:00:00.000Z",
+    "lastUpdatedAt": "2026-12-15T10:00:00.000Z",
+    "chatMode": "change",
+    "isArchived": false,
+    "status": "idle",
+    "subtitle": "Pricing + checkout",
+    "titleSource": "manual",
+    "graphId": "graph_atlas_checkout",
+    "classification": "topic",
+    "classificationSource": "manual",
+    "responsibility": "Make VIP stacking visible in checkout totals",
+    "messageCount": 2,
+    "previewStrip": [
+      {
+        "id": "strip_1",
+        "kind": "intent",
+        "title": "Stack VIP15 with cart quote",
+        "ts": "2026-12-15T10:00:00.000Z",
+        "messageId": "m_user_1",
+        "chatMode": "change"
+      }
+    ]
+  },
+  "messages": [
+    {
+      "id": "m_user_1",
+      "role": "user",
+      "content": "Update checkout so VIP15 stacking is reflected in the total before place order.",
+      "format": "markdown",
+      "timestamp": "2026-12-14T16:00:00.000Z"
+    },
+    {
+      "id": "m_asst_1",
+      "role": "assistant",
+      "content": "Plan: reuse `applyBundleDiscount` in `CheckoutForm`, then emit confirmation via `handleCreateOrder`.",
+      "format": "markdown",
+      "timestamp": "2026-12-14T16:01:00.000Z"
+    }
+  ]
+}

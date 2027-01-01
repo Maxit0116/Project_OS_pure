@@ -1,0 +1,14 @@
+{
+  "version": "0.1.0",
+  "heads": [
+    {
+      "id": "pin_checkout_total",
+      "projectId": "sample-ui-workbench",
+      "url": "spatial://workspace/src%2Fcheckout%2FCheckoutForm.tsx",
+      "status": "draft",
+      "mode": "change",
+      "title": "Checkout total should reflect stacked VIP promo",
+      "updatedAt": "2026-12-15T10:00:00.000Z"
+    }
+  ]
+}

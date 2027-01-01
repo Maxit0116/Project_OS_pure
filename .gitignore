@@ -9,6 +9,9 @@ projectos/desktop/release/
 .env.local
 .DS_Store
 .projectos/
+# Committed sample Workbench project (Open Project → sample-ui-workbench)
+!sample-ui-workbench/.projectos/
+!sample-ui-workbench/.projectos/**
 .codegraph/
 .codegraph-*/
 projectos/desktop/codegraph-runtime-staging/

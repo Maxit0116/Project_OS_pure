@@ -1,0 +1,28 @@
+{
+  "version": "0.1.0",
+  "entries": [
+    {
+      "id": "fte_1",
+      "filePath": "src/checkout/CheckoutForm.tsx",
+      "timestamp": "2026-12-14T16:10:00.000Z",
+      "kind": "manual_save",
+      "label": "Promo field + total preview"
+    },
+    {
+      "id": "fte_2",
+      "filePath": "src/pricing/priceCalculator.ts",
+      "timestamp": "2026-12-14T16:40:00.000Z",
+      "kind": "agent_proposed",
+      "runId": "run_atlas_checkout_pricing",
+      "label": "Bundle discount helper"
+    },
+    {
+      "id": "fte_3",
+      "filePath": "src/api/orders.ts",
+      "timestamp": "2026-12-14T17:05:00.000Z",
+      "kind": "agent_applied",
+      "runId": "run_atlas_checkout_pricing",
+      "label": "Order confirmed notification"
+    }
+  ]
+}

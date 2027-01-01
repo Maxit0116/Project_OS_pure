@@ -1,0 +1,61 @@
+{
+  "version": "0.1.0",
+  "projectId": "sample-ui-workbench",
+  "artifacts": [
+    {
+      "id": "art_atlas_vision",
+      "type": "note",
+      "scope": "project",
+      "position": {
+        "x": 24,
+        "y": -180
+      },
+      "size": {
+        "width": 320,
+        "height": 160
+      },
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z",
+      "note": {
+        "title": "Atlas Commerce vision",
+        "body": "A zero-backend sample storefront so every Stage Radial view can open rich UI offline."
+      }
+    },
+    {
+      "id": "art_checkout_plan",
+      "type": "plan",
+      "scope": "node",
+      "nodeId": "feat_checkout",
+      "position": {
+        "x": 360,
+        "y": -40
+      },
+      "size": {
+        "width": 280,
+        "height": 140
+      },
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z",
+      "plan": {
+        "title": "Checkout hardening",
+        "items": [
+          {
+            "id": "plan_promo",
+            "text": "Validate promo stacking",
+            "done": true
+          },
+          {
+            "id": "plan_pay",
+            "text": "Confirm payment intent",
+            "done": false
+          },
+          {
+            "id": "plan_notify",
+            "text": "Emit order_confirmed notification",
+            "done": true
+          }
+        ]
+      }
+    }
+  ]
+}

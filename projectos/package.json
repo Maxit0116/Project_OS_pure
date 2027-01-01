@@ -41,8 +41,7 @@
     "test:features": "vitest run contracts/features.test.ts contracts/features-cli.integration.test.ts services/first-principles/fp-extensions.test.ts",
     "test:e2e": "npm --prefix ./e2e run test",
     "test:e2e:typecheck": "npm --prefix ./e2e run typecheck",
-    "ensure:codegraph": "node scripts/ensure-codegraph-runtime.mjs",
-    "dev:sandbox": "npm --prefix ./workbench run dev:sandbox"
+    "ensure:codegraph": "node scripts/ensure-codegraph-runtime.mjs"
   },
   "dependencies": {
     "@colbymchenry/codegraph": "1.6.7",

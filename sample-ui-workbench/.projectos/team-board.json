@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "cards": [
+    {
+      "id": "card_promo",
+      "title": "Promo stacking live",
+      "summary": "VIP15 stacks; ATLAS10 exclusive",
+      "why": "Retention vs margin",
+      "impact": "Checkout quote path",
+      "nextStep": "Add UI hint on PromoBanner",
+      "relatedRefs": [
+        "feat_pricing",
+        "decision_promo_stack"
+      ],
+      "category": "decision",
+      "status": "focus",
+      "priority": "high",
+      "signals": [],
+      "comments": [],
+      "archived": false,
+      "createdAt": "2026-12-15T10:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "card_stock",
+      "title": "Typed insufficient-stock errors",
+      "summary": "Replace thrown Error with domain error",
+      "category": "bug",
+      "status": "planned",
+      "priority": "medium",
+      "relatedRefs": [
+        "feat_inventory"
+      ],
+      "signals": [],
+      "comments": [],
+      "archived": false,
+      "createdAt": "2026-12-15T10:00:00.000Z",
+      "updatedAt": "2026-12-15T10:00:00.000Z"
+    }
+  ],
+  "proposals": [],
+  "schedule": {
+    "enabled": true,
+    "timeOfDay": "18:00",
+    "weekdaysOnly": true,
+    "dmEnabledByDefault": false,
+    "defaultHideExcerpts": false,
+    "defaultAnonymousDm": true,
+    "expireAfterDays": 3
+  },
+  "cursors": {},
+  "threadPolicies": {},
+  "lastRunLocalDate": null,
+  "lastRunSummary": null,
+  "updatedAt": "2026-12-15T10:00:00.000Z"
+}

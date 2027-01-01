@@ -1,0 +1,1582 @@
+{
+  "version": "0.2.0",
+  "projectId": "sample-ui-workbench",
+  "projectName": "Atlas Commerce",
+  "projectType": "node",
+  "analyzedAt": "2026-12-15T10:00:00.000Z",
+  "analysisStatus": "complete",
+  "architecture": {
+    "notation": "c4",
+    "defaultLevel": "context",
+    "layers": [
+      {
+        "id": "experience",
+        "label": "\u7528\u6237\u5165\u53e3",
+        "order": 0,
+        "description": "\u7528\u6237\u4ee5\u53ca\u4ed6\u4eec\u80fd\u76f4\u63a5\u770b\u5230\u548c\u64cd\u4f5c\u7684\u4ea7\u54c1\u5165\u53e3"
+      },
+      {
+        "id": "interface",
+        "label": "\u63a5\u53e3\u5c42",
+        "order": 1,
+        "description": "\u63a5\u6536\u9875\u9762\u64cd\u4f5c\u4e0e API \u8bf7\u6c42\u7684\u8fb9\u754c"
+      },
+      {
+        "id": "application",
+        "label": "\u6838\u5fc3\u529f\u80fd",
+        "order": 2,
+        "description": "\u627f\u8f7d\u4ea7\u54c1\u4e1a\u52a1\u529f\u80fd\u4e0e\u6d41\u7a0b"
+      },
+      {
+        "id": "infrastructure",
+        "label": "\u6280\u672f\u652f\u6491",
+        "order": 3,
+        "description": "\u6846\u67b6\u3001\u5de5\u5177\u548c\u6570\u636e\u5e93\u8bbf\u95ee\u80fd\u529b"
+      },
+      {
+        "id": "data",
+        "label": "\u6570\u636e\u5b58\u50a8",
+        "order": 4,
+        "description": "\u957f\u671f\u4fdd\u5b58\u7684\u7528\u6237\u4e0e\u4e1a\u52a1\u6570\u636e"
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "id": "actor_visitor",
+      "type": "capability",
+      "name": "\u8bbf\u5ba2",
+      "nameEn": "Visitor",
+      "status": "active",
+      "description": "\u5c1a\u672a\u767b\u5f55\u3001\u6b63\u5728\u4e86\u89e3\u4ea7\u54c1\u7684\u6f5c\u5728\u7528\u6237\u3002",
+      "summary": "\u6d4f\u89c8\u516c\u5f00\u9875\u9762\u5e76\u8fdb\u5165\u767b\u5f55\u6d41\u7a0b\u3002",
+      "responsibility": "\u6d4f\u89c8\u4ea7\u54c1\u5185\u5bb9\uff0c\u5e76\u5728\u9700\u8981\u65f6\u5f00\u59cb\u767b\u5f55\u3002",
+      "elementType": "person",
+      "level": "context",
+      "layer": "experience",
+      "technology": "\u7f51\u9875\u6d4f\u89c8\u5668",
+      "linkedFiles": [],
+      "upstream": [],
+      "downstream": [
+        "system_saas_starter"
+      ],
+      "confidence": 1,
+      "tags": [
+        "actor"
+      ],
+      "parentId": null,
+      "children": [],
+      "refs": [],
+      "depth": 0
+    },
+    {
+      "id": "actor_member",
+      "type": "capability",
+      "name": "\u4f1a\u5458",
+      "nameEn": "Member",
+      "status": "active",
+      "description": "\u5df2\u7ecf\u767b\u5f55\u5e76\u4f7f\u7528\u4ea7\u54c1\u670d\u52a1\u7684\u7528\u6237\u3002",
+      "summary": "\u7ba1\u7406\u8d26\u6237\u3001\u901a\u77e5\u4e0e\u8ba2\u9605\u3002",
+      "responsibility": "\u4f7f\u7528\u767b\u5f55\u540e\u7684\u4ea7\u54c1\u529f\u80fd\uff0c\u5e76\u7ba1\u7406\u81ea\u5df1\u7684\u8ba2\u9605\u3002",
+      "elementType": "person",
+      "level": "context",
+      "layer": "experience",
+      "technology": "\u7f51\u9875\u6d4f\u89c8\u5668",
+      "linkedFiles": [],
+      "upstream": [],
+      "downstream": [
+        "system_saas_starter"
+      ],
+      "confidence": 1,
+      "tags": [
+        "actor"
+      ],
+      "parentId": null,
+      "children": [],
+      "refs": [],
+      "depth": 0
+    },
+    {
+      "id": "actor_administrator",
+      "type": "capability",
+      "name": "\u7ba1\u7406\u5458",
+      "nameEn": "Administrator",
+      "status": "active",
+      "description": "\u8d1f\u8d23\u7528\u6237\u7ba1\u7406\u548c\u8fd0\u8425\u5206\u6790\u7684\u7ba1\u7406\u4eba\u5458\u3002",
+      "summary": "\u7ba1\u7406\u7528\u6237\u5e76\u67e5\u770b\u4ea7\u54c1\u8fd0\u8425\u6570\u636e\u3002",
+      "responsibility": "\u6267\u884c\u540e\u53f0\u7ba1\u7406\u6d41\u7a0b\uff0c\u5e76\u67e5\u770b\u4ea7\u54c1\u5206\u6790\u7ed3\u679c\u3002",
+      "elementType": "person",
+      "level": "context",
+      "layer": "experience",
+      "technology": "\u7f51\u9875\u6d4f\u89c8\u5668",
+      "linkedFiles": [],
+      "upstream": [],
+      "downstream": [
+        "system_saas_starter"
+      ],
+      "confidence": 1,
+      "tags": [
+        "actor"
+      ],
+      "parentId": null,
+      "children": [],
+      "refs": [],
+      "depth": 0
+    },
+    {
+      "id": "system_saas_starter",
+      "type": "capability",
+      "name": "Atlas Commerce",
+      "nameEn": "Atlas Commerce",
+      "status": "active",
+      "description": "Atlas Commerce sample system used by sample-ui-workbench.",
+      "summary": "Commerce control plane sample for Workbench UI.",
+      "responsibility": "\u5411\u7528\u6237\u63d0\u4f9b\u7aef\u5230\u7aef\u7684 SaaS \u4ea7\u54c1\u4f53\u9a8c\u3002",
+      "elementType": "software_system",
+      "level": "context",
+      "layer": "application",
+      "technology": "Next.js",
+      "linkedFiles": [
+        {
+          "path": "src/App.tsx",
+          "role": "primary",
+          "summary": "\u8fd0\u884c\u73af\u5883\u4e0e\u6846\u67b6\u5b9a\u4e49"
+        }
+      ],
+      "upstream": [
+        "actor_visitor",
+        "actor_member",
+        "actor_administrator"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "system"
+      ],
+      "parentId": null,
+      "children": [
+        "container_next_web",
+        "container_saas_database"
+      ],
+      "refs": [],
+      "depth": 0
+    },
+    {
+      "id": "container_next_web",
+      "type": "capability",
+      "name": "Next.js Web \u5e94\u7528",
+      "nameEn": "Next.js Web Application",
+      "status": "active",
+      "description": "\u8d1f\u8d23\u9875\u9762\u3001\u63a5\u53e3\u4e0e\u670d\u52a1\u7aef\u903b\u8f91\u7684\u53ef\u8fd0\u884c Web \u5e94\u7528\u3002",
+      "summary": "\u6e32\u67d3\u6d4f\u89c8\u5668\u754c\u9762\u5e76\u6267\u884c\u670d\u52a1\u7aef\u4e1a\u52a1\u903b\u8f91\u3002",
+      "responsibility": "\u63d0\u4f9b React \u9875\u9762\u3001API \u8def\u7531\u548c\u5e94\u7528\u529f\u80fd\u6a21\u5757\u3002",
+      "elementType": "container",
+      "level": "container",
+      "layer": "application",
+      "technology": "Next.js / React / Node.js",
+      "linkedFiles": [
+        {
+          "path": "src/api/inventory.ts",
+          "role": "primary"
+        },
+        {
+          "path": "src/api/orders.ts",
+          "role": "config"
+        }
+      ],
+      "upstream": [],
+      "downstream": [
+        "container_saas_database"
+      ],
+      "confidence": 1,
+      "tags": [
+        "container",
+        "web"
+      ],
+      "parentId": "system_saas_starter",
+      "children": [
+        "feat_home",
+        "component_route_api",
+        "feat_dashboard",
+        "component_projectos_design_host",
+        "feat_projects",
+        "feat_team",
+        "feat_login",
+        "feat_profile",
+        "feat_settings",
+        "feat_checkout",
+        "feat_blog",
+        "feat_notifications",
+        "feat_admin",
+        "feat_database"
+      ],
+      "refs": [],
+      "depth": 1
+    },
+    {
+      "id": "container_saas_database",
+      "type": "capability",
+      "name": "SaaS \u6570\u636e\u5e93",
+      "nameEn": "SaaS Database",
+      "status": "active",
+      "description": "\u7528\u4e8e\u957f\u671f\u4fdd\u5b58\u4ea7\u54c1\u72b6\u6001\u7684\u4e1a\u52a1\u6570\u636e\u5e93\u3002",
+      "summary": "\u4fdd\u5b58\u56e2\u961f\u3001\u6210\u5458\u3001\u9879\u76ee\u3001\u4efb\u52a1\u3001\u6d3b\u52a8\u3001\u8ba2\u9605\u3001\u6587\u7ae0\u548c\u901a\u77e5\u3002",
+      "responsibility": "\u6301\u4e45\u4fdd\u5b58\u56e2\u961f\u5de5\u4f5c\u7a7a\u95f4\u7684\u4e1a\u52a1\u5173\u7cfb\u3001\u751f\u547d\u5468\u671f\u4e0e\u5185\u5bb9\u6570\u636e\u3002",
+      "elementType": "data_store",
+      "level": "container",
+      "layer": "data",
+      "technology": "SQLite / Prisma schema",
+      "linkedFiles": [
+        {
+          "path": "src/api/pricing.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [
+        "container_next_web"
+      ],
+      "downstream": [],
+      "confidence": 1,
+      "tags": [
+        "container",
+        "database"
+      ],
+      "parentId": "system_saas_starter",
+      "children": [],
+      "refs": [],
+      "depth": 1
+    },
+    {
+      "id": "component_route_api",
+      "type": "capability",
+      "name": "\u8def\u7531\u5904\u7406 API",
+      "nameEn": "Route Handler API",
+      "status": "active",
+      "description": "\u63a5\u6536\u5e94\u7528\u64cd\u4f5c\u4e0e\u67e5\u8be2\u8bf7\u6c42\u7684 HTTP \u8fb9\u754c\u3002",
+      "summary": "\u9a8c\u8bc1\u8bf7\u6c42\u8eab\u4efd\u4e0e\u8f93\u5165\uff0c\u5e76\u628a\u64cd\u4f5c\u5206\u53d1\u7ed9\u5bf9\u5e94\u529f\u80fd\u3002",
+      "responsibility": "\u5411\u4ea7\u54c1\u754c\u9762\u63d0\u4f9b\u7ed3\u6784\u6e05\u6670\u7684 JSON API\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "interface",
+      "technology": "Next.js Route Handlers / JSON",
+      "linkedFiles": [
+        {
+          "path": "src/checkout/CheckoutForm.tsx",
+          "role": "primary",
+          "summary": "\u660e\u786e\u8fdb\u5165\u6216\u9000\u51fa\u56fa\u5b9a\u6f14\u793a\u8eab\u4efd\uff0c\u4e0d\u63a5\u6536\u5bc6\u7801\u6216\u5ba3\u79f0\u751f\u4ea7\u8ba4\u8bc1\u3002"
+        },
+        {
+          "path": "src/checkout/paymentIntent.ts",
+          "role": "primary",
+          "summary": "\u63a5\u6536\u5957\u9910\u9009\u62e9\u8bf7\u6c42\uff0c\u5e76\u4ee5\u670d\u52a1\u7aef\u5de5\u4f5c\u7a7a\u95f4\u8eab\u4efd\u66f4\u65b0\u56e2\u961f\u8ba2\u9605\u3002"
+        },
+        {
+          "path": "src/components/OrderSummary.tsx",
+          "role": "primary",
+          "summary": "\u6309\u670d\u52a1\u7aef\u5de5\u4f5c\u7a7a\u95f4\u8eab\u4efd\u8bfb\u53d6\u901a\u77e5\u5e76\u6807\u8bb0\u5f53\u524d\u4f1a\u5458\u901a\u77e5\u4e3a\u5df2\u8bfb\u3002"
+        }
+      ],
+      "upstream": [
+        "feat_home"
+      ],
+      "downstream": [
+        "feat_login",
+        "feat_settings",
+        "feat_checkout",
+        "feat_blog",
+        "feat_notifications",
+        "feat_admin",
+        "feat_search"
+      ],
+      "confidence": 1,
+      "tags": [
+        "component",
+        "api"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_about",
+      "type": "capability",
+      "name": "\u5173\u4e8e",
+      "nameEn": "About",
+      "status": "active",
+      "description": "\u5173\u4e8e (About)",
+      "summary": "\u5305\u542b 1 \u4e2a\u6587\u4ef6\uff0c1 \u6761\u8def\u7531",
+      "linkedFiles": [
+        {
+          "path": "src/components/PromoBanner.tsx",
+          "role": "primary"
+        }
+      ],
+      "upstream": [],
+      "downstream": [],
+      "preview": {
+        "route": "/about",
+        "thumbnail": null
+      },
+      "confidence": 0.65,
+      "tags": [
+        "page"
+      ],
+      "parentId": null,
+      "standalone": true,
+      "children": [],
+      "refs": [],
+      "depth": 0
+    },
+    {
+      "id": "feat_admin",
+      "type": "capability",
+      "name": "\u7ba1\u7406\u4e0e\u5206\u6790",
+      "nameEn": "Admin & Analytics",
+      "status": "active",
+      "description": "\u9762\u5411\u6f14\u793a\u7ba1\u7406\u5458\u7684\u53ea\u8bfb\u7528\u6237\u76ee\u5f55\u4e0e\u6570\u636e\u5e93\u8ba1\u6570\u3002",
+      "summary": "\u6c47\u603b\u771f\u5b9e\u7528\u6237\u3001\u6587\u7ae0\u4e0e\u5957\u9910\u9009\u62e9\uff0c\u4e0d\u865a\u6784\u8d8b\u52bf\u6216\u6536\u5165\u3002",
+      "responsibility": "\u63d0\u4f9b\u53ea\u8bfb\u6f14\u793a\u7ba1\u7406\u89c6\u56fe\uff0c\u5e76\u660e\u786e\u9759\u6001\u76ee\u5f55\u91d1\u989d\u4e0d\u662f\u6536\u5165\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / React",
+      "linkedFiles": [
+        {
+          "path": "src/components/StockBadge.tsx",
+          "role": "supporting",
+          "summary": "\u4fdd\u62a4\u7ba1\u7406\u540e\u53f0\uff0c\u5e76\u63d0\u4f9b\u7ba1\u7406\u5458\u9875\u9762\u5e03\u5c40\u3002"
+        },
+        {
+          "path": "src/index.ts",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u6570\u636e\u5e93\u7528\u6237\u3001\u6587\u7ae0\u4e0e\u6d3b\u52a8\u5957\u9910\u9009\u62e9\u6570\u91cf\u3002"
+        },
+        {
+          "path": "src/inventory/reservations.ts",
+          "role": "primary",
+          "summary": "\u4ee5 UTC \u65e5\u671f\u5c55\u793a\u53ea\u8bfb\u7528\u6237\u76ee\u5f55\u3002"
+        }
+      ],
+      "upstream": [
+        "component_route_api"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/admin",
+        "thumbnail": null
+      },
+      "confidence": 0.8,
+      "tags": [
+        "page"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_blog",
+      "type": "capability",
+      "name": "\u5185\u5bb9\u4e0e\u641c\u7d22",
+      "nameEn": "Content & Search",
+      "status": "active",
+      "description": "\u8d1f\u8d23\u516c\u5f00\u6587\u7ae0\u7684\u53ea\u8bfb\u6d4f\u89c8\u4e0e\u6807\u9898\u641c\u7d22\u3002",
+      "summary": "\u5c55\u793a\u6570\u636e\u5e93\u6587\u7ae0\uff0c\u5e76\u8fd4\u56de\u9650\u91cf\u4e14\u51c0\u5316\u7684\u6807\u9898\u641c\u7d22\u7ed3\u679c\u3002",
+      "responsibility": "\u63d0\u4f9b\u516c\u5f00\u5185\u5bb9\u8bfb\u53d6\u4f53\u9a8c\uff0c\u4e0d\u66b4\u9732\u7528\u6237\u76ee\u5f55\u6216\u6587\u7ae0\u5199\u5165\u80fd\u529b\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / Prisma",
+      "linkedFiles": [
+        {
+          "path": "src/inventory/stockLedger.ts",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u6587\u7ae0\u5217\u8868\u5e76\u8bfb\u53d6\u6700\u65b0\u5185\u5bb9\u3002"
+        },
+        {
+          "path": "src/lib/ids.ts",
+          "role": "primary",
+          "summary": "\u6839\u636e\u6587\u7ae0\u5730\u5740\u5c55\u793a\u5355\u7bc7\u5185\u5bb9\u3002"
+        },
+        {
+          "path": "src/lib/money.ts",
+          "role": "primary",
+          "summary": "\u63a5\u6536\u7528\u6237\u5173\u952e\u8bcd\u5e76\u5c55\u793a\u641c\u7d22\u7ed3\u679c\u3002"
+        }
+      ],
+      "upstream": [
+        "component_route_api"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/blog",
+        "thumbnail": null
+      },
+      "confidence": 0.7,
+      "tags": [
+        "page"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_checkout",
+      "type": "capability",
+      "name": "\u8d26\u5355\u4e0e\u8ba2\u9605",
+      "nameEn": "Billing & Subscription",
+      "status": "active",
+      "description": "\u8bfb\u53d6\u6d3b\u52a8\u56e2\u961f\u7684\u771f\u5b9e\u8ba2\u9605\u72b6\u6001\uff0c\u5e76\u5b89\u5168\u7ba1\u7406\u9759\u6001\u5957\u9910\u9009\u62e9\u4e0e\u53d6\u6d88\u751f\u547d\u5468\u671f\u3002",
+      "summary": "\u4ece\u670d\u52a1\u7aef\u4f1a\u8bdd\u89e3\u6790\u6d3b\u52a8\u56e2\u961f\uff0c\u5728\u4e32\u884c\u4e8b\u52a1\u4e2d\u590d\u6838\u5b9e\u65f6\u89d2\u8272\u3001\u66f4\u65b0\u8ba2\u9605\u5e76\u5199\u5165\u6d3b\u52a8\u8bb0\u5f55\u3002",
+      "responsibility": "\u63d0\u4f9b\u6570\u636e\u5e93\u652f\u6301\u7684\u56e2\u961f\u8ba2\u9605\u7ba1\u7406\uff0c\u540c\u65f6\u660e\u786e\u9759\u6001\u4ef7\u683c\u4e0d\u6536\u8d39\u3001\u6743\u76ca\u4e0d\u6267\u884c\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / TypeScript",
+      "linkedFiles": [
+        {
+          "path": "src/main.tsx",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u6d3b\u52a8\u56e2\u961f\u7684\u771f\u5b9e\u8ba2\u9605\u72b6\u6001\u3001\u9759\u6001\u5957\u9910\u76ee\u5f55\u548c\u4ed8\u6b3e\u8bda\u5b9e\u8bf4\u660e\u3002"
+        },
+        {
+          "path": "src/notifications/notificationService.ts",
+          "role": "supporting",
+          "summary": "\u4e25\u683c\u89e3\u6790\u8868\u5355\u5b57\u6bb5\uff0c\u5e76\u8fd4\u56de\u670d\u52a1\u7aef\u786e\u8ba4\u7684\u5957\u9910\u9009\u62e9\u6216\u53d6\u6d88\u7ed3\u679c\u3002"
+        },
+        {
+          "path": "src/notifications/notificationTypes.ts",
+          "role": "supporting",
+          "summary": "\u5f3a\u5236\u52a8\u6001\u6e32\u67d3\u53d7\u4fdd\u62a4\u7684\u56e2\u961f\u8d26\u5355\u9875\u9762\u5e76\u590d\u7528\u5de5\u4f5c\u533a\u5bfc\u822a\u3002"
+        }
+      ],
+      "upstream": [
+        "component_route_api"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/billing",
+        "thumbnail": null
+      },
+      "confidence": 1,
+      "tags": [
+        "page",
+        "api",
+        "server-action"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_contact",
+      "type": "capability",
+      "name": "\u8054\u7cfb\u6211\u4eec",
+      "nameEn": "Contact",
+      "status": "active",
+      "description": "\u516c\u5f00\u8bf4\u660e\u672c\u5730\u6837\u4f8b\u672a\u914d\u7f6e\u8054\u7cfb\u6295\u9012\u3002",
+      "summary": "\u5c55\u793a\u8bda\u5b9e\u7684\u4e0d\u53ef\u53d1\u9001\u72b6\u6001\uff0c\u4e0d\u4f2a\u9020\u90ae\u4ef6\u6216\u652f\u6301\u8bf7\u6c42\u3002",
+      "linkedFiles": [
+        {
+          "path": "src/orders/orderService.ts",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u8054\u7cfb\u9875\u9762\u4e0e\u672a\u914d\u7f6e\u6295\u9012\u7684\u660e\u786e\u8bf4\u660e\u3002"
+        },
+        {
+          "path": "src/orders/orderTypes.ts",
+          "role": "supporting",
+          "summary": "\u5448\u73b0\u4e0d\u53ef\u53d1\u9001\u72b6\u6001\uff0c\u4e0d\u8c03\u7528\u4e0d\u5b58\u5728\u7684\u8054\u7cfb\u63a5\u53e3\u3002"
+        }
+      ],
+      "upstream": [],
+      "downstream": [],
+      "preview": {
+        "route": "/contact",
+        "thumbnail": null
+      },
+      "confidence": 0.65,
+      "tags": [
+        "page"
+      ],
+      "parentId": null,
+      "standalone": true,
+      "children": [],
+      "refs": [],
+      "depth": 0
+    },
+    {
+      "id": "feat_dashboard",
+      "type": "capability",
+      "name": "\u4eea\u8868\u76d8",
+      "nameEn": "Dashboard",
+      "status": "active",
+      "description": "\u4ece\u63d0\u4ea4\u7684\u533a\u5757\u6587\u6863\u751f\u6210\u6d3b\u52a8\u56e2\u961f\u7684\u771f\u5b9e\u6307\u6807\u3001\u8fd1\u671f\u6d3b\u52a8\u4e0e\u53ef\u6392\u5e8f\u5b9e\u4f8b\u3002",
+      "summary": "\u4ee5\u533a\u5757\u4e3a\u552f\u4e00\u89c6\u89c9\u6765\u6e90\uff0c\u7ecf\u7c7b\u578b\u5316\u52a0\u8f7d\u5668\u8bfb\u53d6 SQLite \u6570\u636e\u5e76\u751f\u6210\u53d7\u7ba1 React \u9875\u9762\u3002",
+      "responsibility": "\u7ef4\u62a4\u4eea\u8868\u76d8\u533a\u5757\u6811\u3001\u751f\u6210\u8f93\u51fa\u4e0e\u9884\u89c8\u9a8c\u8bc1\uff1b\u5e03\u5c40\u62e5\u6709\u7684\u4fa7\u8fb9\u680f\u4ecd\u7531\u6e90\u7801\u7ba1\u7406\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / React / Prisma",
+      "linkedFiles": [
+        {
+          "path": "src/pricing/priceCalculator.ts",
+          "role": "primary",
+          "summary": "\u7531 ProjectOS \u533a\u5757\u751f\u6210\u5668\u7ef4\u62a4\u7684\u4eea\u8868\u76d8\u8def\u7531\u5165\u53e3\u3002"
+        },
+        {
+          "path": "src/pricing/promotions.ts",
+          "role": "supporting",
+          "summary": "\u4ece\u89c4\u8303\u533a\u5757\u6811\u786e\u5b9a\u6027\u751f\u6210\u4eea\u8868\u76d8 intrinsic \u8bed\u4e49\u7ed3\u6784\u4e0e\u516d\u4e2a\u9875\u9762\u5b9e\u4f8b\u3002"
+        },
+        {
+          "path": "src/App.tsx",
+          "role": "supporting",
+          "summary": "\u627f\u8f7d\u751f\u6210\u533a\u5757\u7684\u5e03\u5c40\u4e0e\u7ed8\u5236\u6837\u5f0f\uff0c\u7c7b\u540d\u4e0e\u533a\u5757 id \u7a33\u5b9a\u5bf9\u5e94\u3002"
+        }
+      ],
+      "upstream": [
+        "feat_login"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/dashboard",
+        "thumbnail": null
+      },
+      "confidence": 0.7,
+      "tags": [
+        "page"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "component_projectos_design_host",
+      "type": "capability",
+      "name": "ProjectOS \u8bbe\u8ba1\u753b\u5e03\u652f\u6301",
+      "nameEn": "ProjectOS Design Canvas Support",
+      "status": "active",
+      "description": "\u4e3a ProjectOS \u5de5\u4f5c\u53f0\u63d0\u4f9b\u5f00\u53d1/\u9a8c\u8bc1\u7528\u7684\u4eea\u8868\u76d8 design-host \u5165\u53e3,\u8ba9\u753b\u5e03\u5728\u771f\u5b9e Next \u5e03\u5c40\u6bb5\u5185\u52a0\u8f7d\u4f46\u4e0d\u6210\u4e3a\u4ea7\u54c1\u529f\u80fd\u3002",
+      "summary": "\u53ea\u5728\u5f00\u53d1\u9884\u89c8\u4e2d\u627f\u8f7d\u53ea\u8bfb\u533a\u5757\u753b\u5e03;\u751f\u4ea7\u73af\u5883\u8fd4\u56de 404\u3002",
+      "responsibility": "\u9694\u79bb ProjectOS \u8bbe\u8ba1\u753b\u5e03\u5165\u53e3\u3001\u7cbe\u786e\u5339\u914d\u53d7\u7ba1\u8def\u7531\u53c2\u6570,\u5e76\u590d\u7528\u4eea\u8868\u76d8\u751f\u6210\u89c6\u56fe\u4f5c\u4e3a\u53ea\u8bfb\u9a8c\u8bc1\u8868\u9762\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "infrastructure",
+      "technology": "ProjectOS Design Preview / Next.js App Router",
+      "linkedFiles": [
+        {
+          "path": "src/api/inventory.ts",
+          "role": "primary",
+          "summary": "ProjectOS \u7ba1\u7406\u7684\u5f00\u53d1/\u9a8c\u8bc1\u52a8\u6001\u8def\u7531,\u5728\u771f\u5b9e\u4eea\u8868\u76d8\u5e03\u5c40\u4e0b\u53ea\u5141\u8bb8 /dashboard/__projectos-design-host \u627f\u8f7d\u53ea\u8bfb\u533a\u5757\u753b\u5e03;\u751f\u4ea7\u73af\u5883\u8fd4\u56de 404,\u4e0d\u662f\u4ea7\u54c1\u529f\u80fd\u3002"
+        },
+        {
+          "path": "src/api/orders.ts",
+          "role": "supporting",
+          "summary": "\u63a5\u6536 main \u4e0b\u53d1\u7684\u53ea\u8bfb\u533a\u5757 snapshot \u5e76\u5728\u6d4f\u89c8\u5668\u4e2d\u6e32\u67d3 design-host \u753b\u5e03\u3002"
+        }
+      ],
+      "upstream": [],
+      "downstream": [],
+      "preview": {
+        "route": null,
+        "thumbnail": null
+      },
+      "confidence": 1,
+      "tags": [
+        "projectos",
+        "design-host",
+        "tooling"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_projects",
+      "type": "capability",
+      "name": "\u56e2\u961f\u9879\u76ee",
+      "nameEn": "Team Projects",
+      "status": "active",
+      "description": "\u6309\u6d3b\u52a8\u56e2\u961f\u6d4f\u89c8\u5e76\u7ba1\u7406\u9879\u76ee\u4e0e\u5f53\u524d\u4efb\u52a1\u3002",
+      "summary": "\u63d0\u4f9b\u9879\u76ee\u5217\u8868\u3001\u8be6\u60c5\u3001\u4efb\u52a1\u5206\u6d3e\u3001\u72b6\u6001\u6d41\u8f6c\u4e0e\u4fdd\u7559\u5386\u53f2\u7684\u5f52\u6863\u6d41\u7a0b\u3002",
+      "responsibility": "\u4ece\u670d\u52a1\u7aef\u4f1a\u8bdd\u89e3\u6790\u5de5\u4f5c\u7a7a\u95f4\u6743\u9650\uff0c\u5e76\u4ee5\u4e8b\u52a1\u4fdd\u5b58\u9879\u76ee\u3001\u4efb\u52a1\u4e0e\u6d3b\u52a8\u8bb0\u5f55\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / React Server Actions / Prisma",
+      "linkedFiles": [
+        {
+          "path": "src/api/pricing.ts",
+          "role": "primary",
+          "summary": "\u6309\u6d3b\u52a8\u56e2\u961f\u5c55\u793a\u672a\u5f52\u6863\u9879\u76ee\u3001\u5f53\u524d\u4efb\u52a1\u6570\u91cf\u4e0e\u521b\u5efa\u8868\u5355\u3002"
+        },
+        {
+          "path": "src/checkout/CheckoutForm.tsx",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u56e2\u961f\u8303\u56f4\u5185\u7684\u9879\u76ee\u8be6\u60c5\u3001\u5f53\u524d\u4efb\u52a1\u4ee5\u53ca\u5206\u6d3e\u3001\u72b6\u6001\u548c\u5f52\u6863\u64cd\u4f5c\u3002"
+        },
+        {
+          "path": "src/checkout/paymentIntent.ts",
+          "role": "supporting",
+          "summary": "\u4e3a\u9879\u76ee\u5217\u8868\u4e0e\u8be6\u60c5\u63d0\u4f9b\u5de5\u4f5c\u533a\u4fa7\u8fb9\u5bfc\u822a\u548c\u4e3b\u5185\u5bb9\u5e03\u5c40\u3002"
+        }
+      ],
+      "upstream": [
+        "feat_login"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/projects",
+        "thumbnail": null
+      },
+      "confidence": 1,
+      "tags": [
+        "page",
+        "server-action"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_team",
+      "type": "capability",
+      "name": "\u56e2\u961f\u4e0e\u804c\u8d23",
+      "nameEn": "Team & Roles",
+      "status": "active",
+      "description": "\u6309\u6d3b\u52a8\u56e2\u961f\u67e5\u770b\u6210\u5458\u3001\u5f00\u653e\u5de5\u4f5c\u91cf\u4e0e\u804c\u8d23\u3002",
+      "summary": "\u5c55\u793a\u771f\u5b9e\u6210\u5458\u5de5\u4f5c\u91cf\uff0c\u5e76\u7531\u56e2\u961f\u6240\u6709\u8005\u5b89\u5168\u8c03\u6574\u804c\u8d23\u3002",
+      "responsibility": "\u4ece\u670d\u52a1\u7aef\u4f1a\u8bdd\u786e\u5b9a\u56e2\u961f\u8303\u56f4\uff0c\u4e32\u884c\u590d\u6838\u6240\u6709\u8005\u6743\u9650\u5e76\u539f\u5b50\u8bb0\u5f55\u804c\u8d23\u53d8\u5316\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / React Server Actions / Prisma",
+      "linkedFiles": [
+        {
+          "path": "src/components/OrderSummary.tsx",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u6d3b\u52a8\u56e2\u961f\u6210\u5458\u3001\u771f\u5b9e\u5f00\u653e\u4efb\u52a1\u5de5\u4f5c\u91cf\u4e0e\u804c\u8d23\u7ba1\u7406\u72b6\u6001\u3002"
+        },
+        {
+          "path": "src/components/PromoBanner.tsx",
+          "role": "supporting",
+          "summary": "\u628a\u6210\u5458\u804c\u8d23\u8868\u5355\u4ea4\u7ed9\u670d\u52a1\u7aef\u9886\u57df\u51fd\u6570\uff0c\u5e76\u8fd4\u56de\u7c7b\u578b\u5316\u9519\u8bef\u4e0e\u5237\u65b0\u76f8\u5173\u9875\u9762\u3002"
+        },
+        {
+          "path": "src/components/StockBadge.tsx",
+          "role": "supporting",
+          "summary": "\u4e3a\u56e2\u961f\u9875\u9762\u63d0\u4f9b\u5de5\u4f5c\u533a\u5bfc\u822a\u4e0e\u52a8\u6001\u670d\u52a1\u7aef\u5e03\u5c40\u3002"
+        }
+      ],
+      "upstream": [
+        "feat_login"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/team",
+        "thumbnail": null
+      },
+      "confidence": 1,
+      "tags": [
+        "page",
+        "server-action"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_login",
+      "type": "capability",
+      "name": "\u8eab\u4efd\u4e0e\u8bbf\u95ee",
+      "nameEn": "Identity & Access",
+      "status": "active",
+      "description": "\u660e\u786e\u63d0\u4f9b\u56fa\u5b9a\u6f14\u793a\u8eab\u4efd\uff0c\u5e76\u4fdd\u62a4\u6f14\u793a\u9875\u9762\u8bbf\u95ee\u3002",
+      "summary": "\u8fdb\u5165\u6216\u9000\u51fa\u56fa\u5b9a\u6f14\u793a\u6a21\u5f0f\uff0c\u4e0d\u63a5\u6536\u5bc6\u7801\u6216\u5ba3\u79f0\u751f\u4ea7\u8ba4\u8bc1\u3002",
+      "responsibility": "\u8ba9\u6837\u4f8b\u8bbf\u95ee\u8fb9\u754c\u53ef\u6d4b\u8bd5\uff0c\u540c\u65f6\u6e05\u695a\u6807\u793a\u5b83\u4e0d\u662f\u751f\u4ea7\u8ba4\u8bc1\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / TypeScript",
+      "linkedFiles": [
+        {
+          "path": "src/index.ts",
+          "role": "primary",
+          "summary": "\u8bf4\u660e\u56fa\u5b9a\u6f14\u793a\u8eab\u4efd\uff0c\u5e76\u63d0\u4f9b\u5355\u4e00\u8fdb\u5165\u64cd\u4f5c\u3002"
+        },
+        {
+          "path": "src/inventory/reservations.ts",
+          "role": "supporting",
+          "summary": "\u63d0\u4ea4\u56fa\u5b9a\u6f14\u793a\u6a21\u5f0f\u8bf7\u6c42\u5e76\u5904\u7406\u7b49\u5f85\u4e0e\u5931\u8d25\u72b6\u6001\u3002"
+        },
+        {
+          "path": "src/inventory/stockLedger.ts",
+          "role": "primary",
+          "summary": "\u8bbe\u7f6e\u8fdb\u5165\u6216\u9000\u51fa\u6f14\u793a\u6a21\u5f0f\u7684 HttpOnly Cookie\u3002"
+        }
+      ],
+      "upstream": [
+        "component_route_api"
+      ],
+      "downstream": [],
+      "preview": {
+        "route": "/login",
+        "thumbnail": null
+      },
+      "confidence": 0.65,
+      "tags": [
+        "page"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_notifications",
+      "type": "capability",
+      "name": "\u901a\u77e5\u4e0e\u504f\u597d",
+      "nameEn": "Notifications & Preferences",
+      "status": "active",
+      "description": "\u6309\u670d\u52a1\u7aef\u5de5\u4f5c\u7a7a\u95f4\u8eab\u4efd\u8bfb\u53d6\u5e76\u66f4\u65b0\u5f53\u524d\u4f1a\u5458\u901a\u77e5\u3002",
+      "summary": "\u5c55\u793a\u6570\u636e\u5e93\u901a\u77e5\uff0c\u5e76\u628a\u5f53\u524d\u4f1a\u5458\u7684\u672a\u8bfb\u8bb0\u5f55\u6807\u8bb0\u4e3a\u5df2\u8bfb\u3002",
+      "responsibility": "\u9694\u79bb\u5176\u4ed6\u4f1a\u5458\u901a\u77e5\uff0c\u5e76\u63d0\u4f9b\u52a0\u8f7d\u3001\u5931\u8d25\u3001\u7a7a\u6001\u4e0e\u5df2\u8bfb\u72b6\u6001\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / Prisma",
+      "linkedFiles": [
+        {
+          "path": "src/lib/ids.ts",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u4f1a\u5458\u7684\u901a\u77e5\u5217\u8868\u3002"
+        },
+        {
+          "path": "src/lib/money.ts",
+          "role": "supporting",
+          "summary": "\u52a0\u8f7d\u5b89\u5168\u901a\u77e5\u6458\u8981\u5e76\u5904\u7406\u7a7a\u6001\u3001\u9519\u8bef\u4e0e\u5168\u90e8\u5df2\u8bfb\u64cd\u4f5c\u3002"
+        },
+        {
+          "path": "src/main.tsx",
+          "role": "primary",
+          "summary": "\u6309\u5f53\u524d\u5de5\u4f5c\u7a7a\u95f4\u4f1a\u5458\u8bfb\u53d6\u901a\u77e5\u5e76\u4ec5\u66f4\u65b0\u8be5\u4f1a\u5458\u8bb0\u5f55\u3002"
+        }
+      ],
+      "upstream": [
+        "component_route_api"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/notifications",
+        "thumbnail": null
+      },
+      "confidence": 0.7,
+      "tags": [
+        "page",
+        "api"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_home",
+      "type": "capability",
+      "name": "Web \u4f53\u9a8c",
+      "nameEn": "Web Experience",
+      "status": "active",
+      "description": "\u7528\u6237\u5728\u6d4f\u89c8\u5668\u91cc\u76f4\u63a5\u770b\u5230\u548c\u64cd\u4f5c\u7684\u4ea7\u54c1\u4f53\u9a8c\u3002",
+      "summary": "\u5448\u73b0\u516c\u5f00\u9875\u9762\u4e0e\u767b\u5f55\u540e\u6d41\u7a0b\uff0c\u5e76\u63d0\u4ea4\u7528\u6237\u64cd\u4f5c\u3002",
+      "responsibility": "\u5c55\u793a\u4ea7\u54c1\u6d41\u7a0b\uff0c\u5e76\u628a\u7528\u6237\u64cd\u4f5c\u53d1\u9001\u7ed9\u8def\u7531\u5904\u7406 API\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "experience",
+      "technology": "React / Next.js App Router",
+      "linkedFiles": [
+        {
+          "path": "src/notifications/notificationService.ts",
+          "role": "supporting",
+          "summary": "\u4e3a\u6240\u6709\u516c\u5f00\u9875\u9762\u63d0\u4f9b\u7edf\u4e00\u7684\u9875\u9762\u5916\u58f3\u3002"
+        },
+        {
+          "path": "src/notifications/notificationTypes.ts",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u4ea7\u54c1\u9996\u9875\uff0c\u5e76\u6839\u636e\u767b\u5f55\u72b6\u6001\u5f15\u5bfc\u7528\u6237\u3002"
+        },
+        {
+          "path": "src/orders/orderService.ts",
+          "role": "supporting",
+          "summary": "\u4ecb\u7ecd\u4ea7\u54c1\u5b9a\u4f4d\u4e0e\u4ef7\u503c\u3002"
+        }
+      ],
+      "upstream": [],
+      "downstream": [
+        "component_route_api"
+      ],
+      "preview": {
+        "route": "/",
+        "thumbnail": null
+      },
+      "confidence": 0.75,
+      "tags": [
+        "page"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_pricing",
+      "type": "capability",
+      "name": "\u5b9a\u4ef7",
+      "nameEn": "Pricing",
+      "status": "active",
+      "description": "\u5b9a\u4ef7 (Pricing)",
+      "summary": "\u5305\u542b 1 \u4e2a\u6587\u4ef6\uff0c1 \u6761\u8def\u7531",
+      "linkedFiles": [
+        {
+          "path": "src/orders/orderTypes.ts",
+          "role": "primary"
+        }
+      ],
+      "upstream": [],
+      "downstream": [],
+      "preview": {
+        "route": "/pricing",
+        "thumbnail": null
+      },
+      "confidence": 0.65,
+      "tags": [
+        "page"
+      ],
+      "parentId": null,
+      "standalone": true,
+      "children": [],
+      "refs": [],
+      "depth": 0
+    },
+    {
+      "id": "feat_profile",
+      "type": "capability",
+      "name": "\u8d26\u6237\u7ba1\u7406",
+      "nameEn": "Account Management",
+      "status": "active",
+      "description": "\u53ea\u8bfb\u5c55\u793a\u56fa\u5b9a\u6f14\u793a\u4f1a\u5458\u7684\u6570\u636e\u5e93\u8d44\u6599\u3002",
+      "summary": "\u8bfb\u53d6\u5e76\u5c55\u793a\u4f1a\u5458\u8d44\u6599\uff0c\u5e76\u5f15\u5bfc\u5230\u771f\u5b9e\u53ef\u4fdd\u5b58\u7684\u4e2a\u4eba\u504f\u597d\u3002",
+      "responsibility": "\u4fdd\u7559\u517c\u5bb9\u8d44\u6599\u9875\u9762\uff0c\u4f46\u4e0d\u4f2a\u9020\u8d44\u6599\u66f4\u65b0\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js / React",
+      "linkedFiles": [
+        {
+          "path": "src/pricing/priceCalculator.ts",
+          "role": "primary",
+          "summary": "\u8bfb\u53d6\u5e76\u5c55\u793a\u4f1a\u5458\u4e2a\u4eba\u8d44\u6599\u3002"
+        },
+        {
+          "path": "src/pricing/promotions.ts",
+          "role": "supporting",
+          "summary": "\u4ee5\u53ea\u8bfb\u5b57\u6bb5\u5c55\u793a\u8d44\u6599\u5e76\u94fe\u63a5\u5230\u771f\u5b9e\u4e2a\u4eba\u504f\u597d\u3002"
+        },
+        {
+          "path": "src/App.tsx",
+          "role": "supporting",
+          "summary": "\u786e\u8ba4\u5f53\u524d\u4f1a\u5458\u8eab\u4efd\u548c\u4f1a\u8bdd\u3002"
+        }
+      ],
+      "upstream": [
+        "feat_login"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/profile",
+        "thumbnail": null
+      },
+      "confidence": 0.65,
+      "tags": [
+        "page"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_search",
+      "type": "capability",
+      "name": "\u641c\u7d22",
+      "nameEn": "Search",
+      "status": "active",
+      "description": "\u6309\u6807\u9898\u641c\u7d22\u6570\u636e\u5e93\u4e2d\u7684\u516c\u5f00\u6587\u7ae0\u3002",
+      "summary": "\u8981\u6c42\u81f3\u5c11\u4e24\u4e2a\u5b57\u7b26\uff0c\u8fd4\u56de\u6700\u591a\u5341\u7bc7\u5b89\u5168\u6587\u7ae0\u6458\u8981\u3002",
+      "linkedFiles": [
+        {
+          "path": "src/api/inventory.ts",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u6587\u7ae0\u6807\u9898\u641c\u7d22\u8f93\u5165\u4e0e\u7ed3\u679c\u72b6\u6001\u3002"
+        },
+        {
+          "path": "src/api/orders.ts",
+          "role": "supporting",
+          "summary": "\u5448\u73b0\u52a0\u8f7d\u3001\u5931\u8d25\u3001\u7a7a\u6001\u4e0e\u9650\u91cf\u6587\u7ae0\u7ed3\u679c\u3002"
+        },
+        {
+          "path": "src/api/pricing.ts",
+          "role": "supporting",
+          "summary": "\u51c0\u5316\u5173\u952e\u8bcd\u5e76\u4ec5\u8fd4\u56de\u516c\u5f00\u6587\u7ae0\u6458\u8981\u5b57\u6bb5\u3002"
+        }
+      ],
+      "upstream": [
+        "component_route_api"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/search",
+        "thumbnail": null
+      },
+      "confidence": 0.7,
+      "tags": [
+        "page",
+        "api"
+      ],
+      "parentId": null,
+      "standalone": true,
+      "children": [],
+      "refs": [],
+      "depth": 0
+    },
+    {
+      "id": "feat_settings",
+      "type": "capability",
+      "name": "\u4e2a\u4eba\u504f\u597d",
+      "nameEn": "Personal Preferences",
+      "status": "active",
+      "description": "\u4e3a\u5f53\u524d\u767b\u5f55\u4f1a\u5458\u8bfb\u53d6\u5e76\u4fdd\u5b58\u4e2a\u4eba\u901a\u77e5\u4e0e\u4e3b\u9898\u504f\u597d\u3002",
+      "summary": "\u4ee5\u670d\u52a1\u7aef\u4f1a\u8bdd\u6240\u6709\u6743\u4fdd\u5b58\u4e2a\u4eba\u504f\u597d\uff0c\u5e76\u8bb0\u5f55\u4e0d\u6cc4\u9732\u504f\u597d\u503c\u7684\u6d3b\u52a8\u3002",
+      "responsibility": "\u9a8c\u8bc1\u4e2a\u4eba\u504f\u597d\u8f93\u5165\u3001\u590d\u6838\u6d3b\u52a8\u56e2\u961f\u6210\u5458\u5173\u7cfb\uff0c\u5e76\u539f\u5b50\u4fdd\u5b58\u8bbe\u7f6e\u4e0e\u6d3b\u52a8\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "application",
+      "technology": "Next.js Server Actions / Prisma",
+      "linkedFiles": [
+        {
+          "path": "src/checkout/CheckoutForm.tsx",
+          "role": "primary",
+          "summary": "\u5c55\u793a\u5f53\u524d\u4f1a\u5458\u771f\u5b9e\u4fdd\u5b58\u7684\u504f\u597d\u53ca\u7f3a\u5931\u6216\u4e0d\u652f\u6301\u72b6\u6001\u3002"
+        },
+        {
+          "path": "src/checkout/paymentIntent.ts",
+          "role": "supporting",
+          "summary": "\u63d0\u4f9b\u7ecf\u8fc7\u8eab\u4efd\u5339\u914d\u548c\u5b57\u6bb5\u767d\u540d\u5355\u9a8c\u8bc1\u7684\u517c\u5bb9\u8bbe\u7f6e\u63a5\u53e3\u3002"
+        },
+        {
+          "path": "src/components/OrderSummary.tsx",
+          "role": "supporting",
+          "summary": "\u4e25\u683c\u89e3\u6790\u4e2a\u4eba\u504f\u597d\u8868\u5355\uff0c\u5e76\u8fd4\u56de\u670d\u52a1\u7aef\u786e\u8ba4\u7ed3\u679c\u4e0e\u5237\u65b0\u8def\u5f84\u3002"
+        }
+      ],
+      "upstream": [
+        "component_route_api",
+        "feat_login"
+      ],
+      "downstream": [
+        "feat_database"
+      ],
+      "preview": {
+        "route": "/settings",
+        "thumbnail": null
+      },
+      "confidence": 1,
+      "tags": [
+        "page",
+        "server-action"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    },
+    {
+      "id": "feat_database",
+      "type": "capability",
+      "name": "Prisma \u6570\u636e\u8bbf\u95ee",
+      "nameEn": "Prisma Data Access",
+      "status": "active",
+      "description": "\u5e94\u7528\u8bbf\u95ee\u6570\u636e\u5e93\u65f6\u4f7f\u7528\u7684\u7edf\u4e00\u6570\u636e\u9002\u914d\u5c42\u3002",
+      "summary": "\u63d0\u4f9b\u56e2\u961f\u3001\u6210\u5458\u3001\u9879\u76ee\u3001\u4efb\u52a1\u3001\u6d3b\u52a8\u3001\u8ba2\u9605\u548c\u4e2a\u4eba\u504f\u597d\u7684\u7c7b\u578b\u5b89\u5168\u6570\u636e\u8bbf\u95ee\u3002",
+      "responsibility": "\u5c01\u88c5 Prisma \u67e5\u8be2\u3001\u5de5\u4f5c\u7a7a\u95f4\u6743\u9650\u590d\u6838\u4e0e\u53ef\u590d\u73b0\u6570\u636e\u5e93\u51c6\u5907\u3002",
+      "elementType": "component",
+      "level": "component",
+      "layer": "infrastructure",
+      "technology": "Prisma Client",
+      "linkedFiles": [
+        {
+          "path": "src/components/PromoBanner.tsx",
+          "role": "config",
+          "summary": "\u5b9a\u4e49\u56e2\u961f\u3001\u6210\u5458\u3001\u9879\u76ee\u3001\u4efb\u52a1\u3001\u6d3b\u52a8\u3001\u56e2\u961f\u8ba2\u9605\u53ca\u517c\u5bb9\u6a21\u578b\u3002"
+        },
+        {
+          "path": "src/components/StockBadge.tsx",
+          "role": "config",
+          "summary": "\u9501\u5b9a Prisma \u8fc1\u79fb\u4f7f\u7528 SQLite \u6570\u636e\u5e93\u63d0\u4f9b\u65b9\u3002"
+        },
+        {
+          "path": "src/index.ts",
+          "role": "config",
+          "summary": "\u521b\u5efa\u4eea\u8868\u76d8\u7528\u6237\u8ba1\u6570\u6240\u9700\u7684 User \u8868\u548c\u90ae\u7bb1\u552f\u4e00\u7d22\u5f15\u3002"
+        }
+      ],
+      "upstream": [
+        "feat_profile",
+        "feat_checkout",
+        "feat_blog",
+        "feat_notifications",
+        "feat_admin",
+        "feat_search",
+        "feat_dashboard",
+        "feat_projects",
+        "feat_team",
+        "feat_settings"
+      ],
+      "downstream": [],
+      "preview": null,
+      "confidence": 0.8,
+      "tags": [
+        "database",
+        "infrastructure"
+      ],
+      "parentId": "container_next_web",
+      "children": [],
+      "refs": [],
+      "depth": 2
+    }
+  ],
+  "edges": [
+    {
+      "id": "arch_context_visitor",
+      "source": "actor_visitor",
+      "target": "system_saas_starter",
+      "relation": "uses",
+      "label": "\u6d4f\u89c8\u4ea7\u54c1\u5e76\u8fdb\u5165\u767b\u5f55",
+      "technology": "HTTPS",
+      "confidence": 1,
+      "evidence": "app/page.tsx; app/login/page.tsx"
+    },
+    {
+      "id": "arch_context_member",
+      "source": "actor_member",
+      "target": "system_saas_starter",
+      "relation": "uses",
+      "label": "\u4f7f\u7528\u767b\u5f55\u540e\u7684\u4ea7\u54c1\u529f\u80fd",
+      "technology": "HTTPS",
+      "confidence": 1,
+      "evidence": "app/profile/page.tsx; app/notifications/page.tsx; app/checkout/page.tsx"
+    },
+    {
+      "id": "arch_context_admin",
+      "source": "actor_administrator",
+      "target": "system_saas_starter",
+      "relation": "uses",
+      "label": "\u7ba1\u7406\u7528\u6237\u5e76\u67e5\u770b\u8fd0\u8425\u6570\u636e",
+      "technology": "HTTPS",
+      "confidence": 1,
+      "evidence": "app/admin/users/page.tsx; app/admin/analytics/page.tsx"
+    },
+    {
+      "id": "arch_container_database",
+      "source": "container_next_web",
+      "target": "container_saas_database",
+      "relation": "writes_to",
+      "label": "\u4fdd\u5b58\u4ea7\u54c1\u4e0e\u4e1a\u52a1\u6570\u636e",
+      "technology": "Prisma / SQLite",
+      "confidence": 1,
+      "evidence": "lib/db.ts; prisma/schema.prisma"
+    },
+    {
+      "id": "arch_component_web_api",
+      "source": "feat_home",
+      "target": "component_route_api",
+      "relation": "calls",
+      "label": "\u53d1\u9001\u64cd\u4f5c\u4e0e\u67e5\u8be2\u8bf7\u6c42",
+      "technology": "HTTPS / JSON",
+      "confidence": 1,
+      "evidence": "app/**/*.tsx -> app/api/**/route.ts"
+    },
+    {
+      "id": "arch_component_api_identity",
+      "source": "component_route_api",
+      "target": "feat_login",
+      "relation": "calls",
+      "label": "\u8fdb\u5165\u6216\u9000\u51fa\u56fa\u5b9a\u6f14\u793a\u6a21\u5f0f",
+      "technology": "TypeScript",
+      "confidence": 1,
+      "evidence": "components/LoginForm.tsx -> app/api/auth/route.ts -> lib/auth.ts; lib/request-auth.ts"
+    },
+    {
+      "id": "arch_component_api_account",
+      "source": "component_route_api",
+      "target": "feat_settings",
+      "relation": "calls",
+      "label": "\u9a8c\u8bc1\u5e76\u5206\u53d1\u4e2a\u4eba\u504f\u597d\u8bf7\u6c42",
+      "technology": "TypeScript",
+      "confidence": 1,
+      "evidence": "app/api/settings/route.ts -> lib/settings.ts"
+    },
+    {
+      "id": "arch_component_api_subscription",
+      "source": "component_route_api",
+      "target": "feat_checkout",
+      "relation": "calls",
+      "label": "\u9009\u62e9\u5957\u9910\u5e76\u66f4\u65b0\u56e2\u961f\u8ba2\u9605",
+      "technology": "TypeScript",
+      "confidence": 1,
+      "evidence": "app/api/checkout/route.ts -> lib/payments.ts"
+    },
+    {
+      "id": "arch_component_api_content",
+      "source": "component_route_api",
+      "target": "feat_blog",
+      "relation": "calls",
+      "label": "\u8bfb\u53d6\u516c\u5f00\u6587\u7ae0\u6458\u8981",
+      "technology": "TypeScript",
+      "confidence": 1,
+      "evidence": "app/api/posts/route.ts"
+    },
+    {
+      "id": "arch_component_api_search",
+      "source": "component_route_api",
+      "target": "feat_search",
+      "relation": "calls",
+      "label": "\u67e5\u8be2\u516c\u5f00\u6587\u7ae0\u6807\u9898",
+      "technology": "TypeScript",
+      "confidence": 1,
+      "evidence": "components/SearchResults.tsx -> app/api/search/route.ts"
+    },
+    {
+      "id": "arch_component_api_notifications",
+      "source": "component_route_api",
+      "target": "feat_notifications",
+      "relation": "calls",
+      "label": "\u8bfb\u53d6\u5e76\u66f4\u65b0\u901a\u77e5",
+      "technology": "TypeScript",
+      "confidence": 1,
+      "evidence": "app/api/notifications/route.ts"
+    },
+    {
+      "id": "arch_component_api_admin",
+      "source": "component_route_api",
+      "target": "feat_admin",
+      "relation": "calls",
+      "label": "\u8bfb\u53d6\u540e\u53f0\u7ba1\u7406\u6570\u636e",
+      "technology": "TypeScript",
+      "confidence": 0.9,
+      "evidence": "app/api/users/route.ts; app/admin/**/page.tsx"
+    },
+    {
+      "id": "arch_component_identity_dashboard",
+      "source": "feat_login",
+      "target": "feat_dashboard",
+      "relation": "depends_on",
+      "label": "\u4ee5\u56fa\u5b9a\u6f14\u793a\u4f1a\u8bdd\u4fdd\u62a4\u5de5\u4f5c\u533a\u6982\u89c8",
+      "technology": "Next.js Middleware / TypeScript",
+      "confidence": 1,
+      "evidence": "middleware.ts; app/dashboard/page.tsx -> lib/auth.ts"
+    },
+    {
+      "id": "arch_component_identity_profile",
+      "source": "feat_login",
+      "target": "feat_profile",
+      "relation": "depends_on",
+      "label": "\u4ee5\u56fa\u5b9a\u6f14\u793a\u4f1a\u8bdd\u4fdd\u62a4\u53ea\u8bfb\u8d44\u6599",
+      "technology": "Next.js Middleware / TypeScript",
+      "confidence": 1,
+      "evidence": "middleware.ts; app/profile/page.tsx -> lib/auth.ts"
+    },
+    {
+      "id": "arch_component_account_data",
+      "source": "feat_profile",
+      "target": "feat_database",
+      "relation": "reads_from",
+      "label": "\u8bfb\u53d6\u4f1a\u5458\u4e2a\u4eba\u8d44\u6599",
+      "technology": "Prisma Client",
+      "confidence": 0.9,
+      "evidence": "app/profile/page.tsx -> lib/db.ts"
+    },
+    {
+      "id": "arch_component_subscription_data",
+      "source": "feat_checkout",
+      "target": "feat_database",
+      "relation": "writes_to",
+      "label": "\u590d\u6838\u56e2\u961f\u6210\u5458\u5e76\u5199\u5165\u8ba2\u9605\u4e0e\u6d3b\u52a8",
+      "technology": "Prisma Client",
+      "confidence": 1,
+      "evidence": "lib/payments.ts:57-101,103-167,169-235 -> lib/db.ts:6; lib/payments.ts:60,110-114,173-177 -> lib/workspace-context.ts:42-63"
+    },
+    {
+      "id": "arch_component_content_data",
+      "source": "feat_blog",
+      "target": "feat_database",
+      "relation": "reads_from",
+      "label": "\u8bfb\u53d6\u516c\u5f00\u6587\u7ae0\u5185\u5bb9",
+      "technology": "Prisma Client",
+      "confidence": 1,
+      "evidence": "app/blog/page.tsx -> lib/data.ts; app/api/posts/route.ts -> lib/db.ts"
+    },
+    {
+      "id": "arch_component_search_data",
+      "source": "feat_search",
+      "target": "feat_database",
+      "relation": "reads_from",
+      "label": "\u8bfb\u53d6\u9650\u91cf\u6587\u7ae0\u641c\u7d22\u7ed3\u679c",
+      "technology": "Prisma Client",
+      "confidence": 1,
+      "evidence": "app/api/search/route.ts -> lib/db.ts"
+    },
+    {
+      "id": "arch_component_notifications_data",
+      "source": "feat_notifications",
+      "target": "feat_database",
+      "relation": "writes_to",
+      "label": "\u8bfb\u53d6\u901a\u77e5\u5e76\u5199\u5165\u5f53\u524d\u4f1a\u5458\u5df2\u8bfb\u72b6\u6001",
+      "technology": "Prisma Client",
+      "confidence": 1,
+      "evidence": "app/api/notifications/route.ts -> lib/db.ts"
+    },
+    {
+      "id": "arch_component_admin_data",
+      "source": "feat_admin",
+      "target": "feat_database",
+      "relation": "reads_from",
+      "label": "\u8bfb\u53d6\u7528\u6237\u3001\u6587\u7ae0\u4e0e\u5957\u9910\u9009\u62e9\u8ba1\u6570",
+      "technology": "Prisma Client",
+      "confidence": 1,
+      "evidence": "app/admin/**/page.tsx -> lib/admin-analytics.ts -> lib/db.ts; app/api/users/route.ts -> lib/db.ts"
+    },
+    {
+      "id": "arch_component_dashboard_data",
+      "source": "feat_dashboard",
+      "target": "feat_database",
+      "relation": "reads_from",
+      "label": "\u8bfb\u53d6\u6d3b\u52a8\u56e2\u961f\u4efb\u52a1\u6570\u91cf",
+      "technology": "Prisma Client / SQLite",
+      "confidence": 1,
+      "evidence": "projectos-blocks/loaders/dashboard.ts:8-11 -> lib/data.ts:3-33 -> lib/db.ts:5 -> prisma/schema.prisma:70-89"
+    },
+    {
+      "id": "arch_component_projects_data",
+      "source": "feat_projects",
+      "target": "feat_database",
+      "relation": "writes_to",
+      "label": "\u590d\u6838\u56e2\u961f\u6743\u9650\u5e76\u5199\u5165\u9879\u76ee\u3001\u4efb\u52a1\u4e0e\u6d3b\u52a8",
+      "technology": "React Server Actions / Prisma Client / SQLite",
+      "confidence": 1,
+      "evidence": "app/projects/actions.ts -> lib/projects.ts, lib/tasks.ts -> lib/workspace-context.ts, lib/db.ts -> prisma/schema.prisma"
+    },
+    {
+      "id": "arch_component_team_data",
+      "source": "feat_team",
+      "target": "feat_database",
+      "relation": "writes_to",
+      "label": "\u8bfb\u53d6\u5f00\u653e\u5de5\u4f5c\u91cf\u5e76\u539f\u5b50\u5199\u5165\u6210\u5458\u804c\u8d23\u4e0e\u6d3b\u52a8",
+      "technology": "React Server Actions / Prisma Client / SQLite",
+      "confidence": 1,
+      "evidence": "app/team/actions.ts -> lib/team.ts -> lib/workspace-context.ts, lib/db.ts -> prisma/schema.prisma"
+    },
+    {
+      "id": "arch_component_settings_data",
+      "source": "feat_settings",
+      "target": "feat_database",
+      "relation": "writes_to",
+      "label": "\u590d\u6838\u5f53\u524d\u4f1a\u5458\u5e76\u539f\u5b50\u4fdd\u5b58\u504f\u597d\u4e0e\u6d3b\u52a8",
+      "technology": "React Server Actions / Prisma Client / SQLite",
+      "confidence": 1,
+      "evidence": "app/settings/actions.ts, app/api/settings/route.ts -> lib/settings.ts -> lib/workspace-context.ts, lib/db.ts -> prisma/schema.prisma"
+    }
+  ],
+  "fileRelations": [],
+  "fileIndex": [
+    {
+      "path": "package.json",
+      "type": "config",
+      "nodeIds": [
+        "actor_visitor"
+      ],
+      "imports": [],
+      "exports": []
+    },
+    {
+      "path": "src/App.tsx",
+      "type": "component",
+      "nodeIds": [
+        "actor_visitor"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 763,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/api/inventory.ts",
+      "type": "api",
+      "nodeIds": [
+        "actor_member"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 497,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/api/orders.ts",
+      "type": "api",
+      "nodeIds": [
+        "actor_administrator"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 1115,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/api/pricing.ts",
+      "type": "api",
+      "nodeIds": [
+        "system_saas_starter"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 495,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/checkout/CheckoutForm.tsx",
+      "type": "component",
+      "nodeIds": [
+        "container_next_web"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 1799,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/checkout/paymentIntent.ts",
+      "type": "other",
+      "nodeIds": [
+        "container_saas_database"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 666,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/components/OrderSummary.tsx",
+      "type": "component",
+      "nodeIds": [
+        "component_route_api"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 538,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/components/PromoBanner.tsx",
+      "type": "component",
+      "nodeIds": [
+        "feat_about"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 274,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/components/StockBadge.tsx",
+      "type": "component",
+      "nodeIds": [
+        "feat_admin"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 256,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/index.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_blog"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 272,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/inventory/reservations.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_checkout"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 437,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/inventory/stockLedger.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_contact"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 1135,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/lib/ids.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_dashboard"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 145,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/lib/money.ts",
+      "type": "lib",
+      "nodeIds": [
+        "component_projectos_design_host"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 580,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/main.tsx",
+      "type": "component",
+      "nodeIds": [
+        "feat_projects"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 165,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/notifications/notificationService.ts",
+      "type": "other",
+      "nodeIds": [
+        "feat_team"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 1190,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/notifications/notificationTypes.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_login"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 372,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/orders/orderService.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_notifications"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 1576,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/orders/orderTypes.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_home"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 421,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/pricing/priceCalculator.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_pricing"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 1898,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "path": "src/pricing/promotions.ts",
+      "type": "lib",
+      "nodeIds": [
+        "feat_profile"
+      ],
+      "imports": [],
+      "exports": [],
+      "size": 838,
+      "lastModified": "2026-12-15T10:00:00.000Z"
+    }
+  ],
+  "topology": {
+    "rootIds": [
+      "actor_visitor",
+      "actor_member",
+      "actor_administrator",
+      "system_saas_starter",
+      "feat_about",
+      "feat_contact",
+      "feat_pricing",
+      "feat_search"
+    ],
+    "maxDepth": 2,
+    "totalNodes": 24
+  },
+  "analysisError": null
+}

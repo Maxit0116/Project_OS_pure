@@ -184,7 +184,6 @@ import {
 } from './sessionGraphNestedLayout'
 import { nestedGapKey } from './sessionGraphNested'
 import { SAMPLE_GRAPH, sessionGraphSampleLayoutKey } from './sample/sessionGraphSampleData'
-import SessionGraphSampleGuide from './sample/SessionGraphSampleGuide'
 import { useSessionGraphSampleStore } from './sample/sessionGraphSampleStore'
 import { fitSessionGraphSampleViewport } from './sample/sessionGraphSampleViewport'
 import styles from './SessionGraphOverlay.module.css'
@@ -1677,33 +1676,6 @@ export default function SessionGraphOverlay() {
               sampleEnabled && activeGraphId === SAMPLE_GRAPH.checkout
                 ? sampleInitialFocusId
                 : null
-            }
-            renderSampleGuide={
-              sampleEnabled
-                ? (focus, navigate) => (
-                    <SessionGraphSampleGuide
-                      focus={focus}
-                      activeGraphId={activeGraphId}
-                      onNavigate={(target) => {
-                        setFilterQuery('')
-                        if (activeGraphId === SAMPLE_GRAPH.checkout) {
-                          navigate(target)
-                          return
-                        }
-                        const scope = sidebarScope(SAMPLE_GRAPH.checkout)
-                        setPreferredGraphId(SAMPLE_GRAPH.checkout)
-                        setNestedLocate(null)
-                        setNestedCreatedBranch(null)
-                        setSidebarNavigation({
-                          scope,
-                          target,
-                          nonce: ++sidebarNavigationNonce.current,
-                        })
-                        setNestedLocation({ scope, focus: target })
-                      }}
-                    />
-                  )
-                : undefined
             }
             onBlankCanvas={() => void activateBlankCanvasSession()}
             onOpenChat={(id) => void openSessionAtMessage(id)}

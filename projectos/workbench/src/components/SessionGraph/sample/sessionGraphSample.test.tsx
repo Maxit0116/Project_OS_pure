@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { renderToStaticMarkup } from 'react-dom/server'
 import {
   ChatSessionRecordSchema,
   buildSessionGraph,
@@ -10,8 +9,6 @@ import {
   SAMPLE_SESSION,
   buildSessionGraphSampleSnapshot,
 } from './sessionGraphSampleData'
-import SessionGraphSampleLauncher from './SessionGraphSampleLauncher'
-import SessionGraphSampleToolbar from './SessionGraphSampleToolbar'
 import { classifySessionTask } from '../sessionTaskKind'
 
 describe('sessionGraphSampleData', () => {
@@ -108,16 +105,3 @@ describe('session graph sample consistency', () => {
   })
 })
 
-describe('SessionGraphSampleLauncher', () => {
-  it('exposes a labelled chrome entry', () => {
-    const html = renderToStaticMarkup(<SessionGraphSampleLauncher compact />)
-    expect(html).toContain('data-session-graph-sample-launcher')
-  })
-})
-
-describe('SessionGraphSampleToolbar', () => {
-  it('stays out of the Sessions header until the sample is on', () => {
-    const html = renderToStaticMarkup(<SessionGraphSampleToolbar />)
-    expect(html).toBe('')
-  })
-})

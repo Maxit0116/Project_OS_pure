@@ -1,8 +1,9 @@
 /**
  * DEV-ONLY Session Graph sample store.
- * Delete with `sample/` before shipping.
+ * Also enabled for sample-ui-workbench via SampleWorkspaceHydrator.
  */
 import { create } from 'zustand'
+import { isSampleWorkspaceHydrationActive } from '../../../sampleWorkspace/sampleWorkspaceActive'
 import { useChatSessionStore } from '../../../state/chatSessionStore'
 import {
   clearSampleSessions,
@@ -269,7 +270,10 @@ export const useSessionGraphSampleStore = create<SessionGraphSampleState>((set, 
 }))
 
 export function sessionGraphSampleEnabled(): boolean {
-  return Boolean(import.meta.env.DEV) && useSessionGraphSampleStore.getState().enabled
+  return (
+    (Boolean(import.meta.env.DEV) || isSampleWorkspaceHydrationActive()) &&
+    useSessionGraphSampleStore.getState().enabled
+  )
 }
 
 export function sessionGraphSampleFocusGraphId(): string {

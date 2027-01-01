@@ -16,11 +16,6 @@ const nodeProcessBrowserShim = path.resolve(__dirname, 'src/data/nodeProcessBrow
 const nodeStreamBrowserShim = path.resolve(__dirname, 'src/data/nodeStreamBrowserShim.ts')
 const picomatchEsmShim = path.resolve(__dirname, 'src/shims/picomatchEsm.ts')
 const mockWorkbenchClient = path.resolve(__dirname, 'src/data/createWorkbenchClient.ts')
-const sandboxWorkbenchClient = path.resolve(
-  __dirname,
-  'src/sandbox/createSandboxWorkbenchClient.ts',
-)
-const isSandbox = process.env.PROJECTOS_SANDBOX === '1'
 
 function mockWorkbenchClientPlugin() {
   return {
@@ -29,10 +24,9 @@ function mockWorkbenchClientPlugin() {
     resolveId(id: string) {
       if (
         /(^|\/)workbenchClient(\.ts)?$/.test(id) &&
-        !id.includes('createWorkbenchClient') &&
-        !id.includes('createSandboxWorkbenchClient')
+        !id.includes('createWorkbenchClient')
       ) {
-        return isSandbox ? sandboxWorkbenchClient : mockWorkbenchClient
+        return mockWorkbenchClient
       }
       return null
     },

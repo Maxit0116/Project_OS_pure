@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "styleProfileChosen": true,
+  "styleProfile": "project-os-tech",
+  "artifacts": [
+    {
+      "id": "diag_checkout_seq",
+      "title": "Checkout sequence",
+      "visualType": "sequence",
+      "prompt": "Sequence for Atlas checkout \u2192 inventory \u2192 notification",
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "htmlRelPath": "diag_checkout_seq.html",
+      "styleProfile": "project-os-tech",
+      "hasNotes": true,
+      "notesUpdatedAt": "2026-12-15T10:00:00.000Z",
+      "isFallbackMock": true,
+      "fallbackReason": "sample-ui-workbench"
+    }
+  ]
+}

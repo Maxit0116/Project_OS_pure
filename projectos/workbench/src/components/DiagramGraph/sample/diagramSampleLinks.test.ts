@@ -14,9 +14,12 @@ import {
   isDiagramSampleArtifactId,
 } from './diagramSampleLinks'
 
-const sandboxMode = vi.hoisted(() => ({ enabled: false }))
-vi.mock('../../../data/sandboxMode', () => ({
-  isSandboxMode: () => sandboxMode.enabled,
+const sampleWorkspace = vi.hoisted(() => ({ active: false }))
+vi.mock('../../../sampleWorkspace/sampleWorkspaceActive', () => ({
+  isSampleWorkspaceHydrationActive: () => sampleWorkspace.active,
+  setSampleWorkspaceHydrationActive: (active: boolean) => {
+    sampleWorkspace.active = active
+  },
 }))
 
 function refsOf(record: ReturnType<typeof buildDiagramSampleSessions>[number]): DiagramRef[] {
@@ -133,19 +136,19 @@ describe('sample sessions stay in memory', () => {
 
 describe('jumping to a sample diagram', () => {
   afterEach(() => {
-    sandboxMode.enabled = false
+    sampleWorkspace.active = false
   })
 
-  it('does not auto-enable sample mode outside the Frontend UI Sandbox', async () => {
-    sandboxMode.enabled = false
+  it('does not auto-enable sample mode outside sample-ui-workbench hydration', async () => {
+    sampleWorkspace.active = false
     expect(useDiagramGraphSampleStore.getState().enabled).toBe(false)
     const opened = await openDiagramById('diag_sample_sequence', { from: 'agent-flow' })
     expect(opened).toBe(false)
     expect(useDiagramGraphSampleStore.getState().enabled).toBe(false)
   })
 
-  it('loads the sample diagrams on demand inside the Frontend UI Sandbox', async () => {
-    sandboxMode.enabled = true
+  it('loads the sample diagrams on demand while sample-ui-workbench is hydrated', async () => {
+    sampleWorkspace.active = true
     expect(useDiagramGraphSampleStore.getState().enabled).toBe(false)
     const opened = await openDiagramById('diag_sample_sequence', { from: 'agent-flow' })
     expect(opened).toBe(true)

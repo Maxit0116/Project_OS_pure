@@ -1,0 +1,239 @@
+{
+  "version": 1,
+  "projectId": "sample-ui-workbench",
+  "activePersonId": "person_me",
+  "roster": [
+    {
+      "id": "person_me",
+      "displayName": "You",
+      "emails": [
+        "you@atlas.test"
+      ],
+      "gitAuthors": [
+        "You <you@atlas.test>"
+      ],
+      "roleTags": [
+        "frontend"
+      ],
+      "isSelf": true
+    },
+    {
+      "id": "person_ava",
+      "displayName": "Ava Chen",
+      "emails": [
+        "ava@atlas.test"
+      ],
+      "gitAuthors": [
+        "Ava Chen <ava@atlas.test>"
+      ],
+      "roleTags": [
+        "frontend"
+      ],
+      "githubLogin": "ava-atlas"
+    },
+    {
+      "id": "person_ben",
+      "displayName": "Ben Ortiz",
+      "emails": [
+        "ben@atlas.test"
+      ],
+      "gitAuthors": [
+        "Ben Ortiz <ben@atlas.test>"
+      ],
+      "roleTags": [
+        "backend"
+      ],
+      "githubLogin": "ben-atlas"
+    },
+    {
+      "id": "person_cara",
+      "displayName": "Cara Nguyen",
+      "emails": [
+        "cara@atlas.test"
+      ],
+      "gitAuthors": [
+        "Cara Nguyen <cara@atlas.test>"
+      ],
+      "roleTags": [
+        "design",
+        "manager"
+      ],
+      "githubLogin": "cara-atlas"
+    },
+    {
+      "id": "person_agent",
+      "displayName": "Atlas Agent",
+      "emails": [],
+      "gitAuthors": [],
+      "roleTags": [
+        "agent"
+      ],
+      "isAgent": true
+    }
+  ],
+  "collab": [
+    {
+      "nodeId": "feat_checkout",
+      "ownerPersonId": "person_ava",
+      "collabStatus": "in_progress",
+      "relatedArtifactIds": [
+        "art_checkout_plan"
+      ],
+      "relatedDecisionIds": [
+        "decision_promo_stack"
+      ]
+    },
+    {
+      "nodeId": "feat_inventory",
+      "ownerPersonId": "person_ben",
+      "collabStatus": "ai_review",
+      "relatedArtifactIds": [],
+      "relatedDecisionIds": []
+    },
+    {
+      "nodeId": "feat_notifications",
+      "ownerPersonId": "person_agent",
+      "collabStatus": "planned",
+      "relatedArtifactIds": [],
+      "relatedDecisionIds": []
+    }
+  ],
+  "handoffs": [
+    {
+      "id": "handoff_checkout_to_ben",
+      "fromPersonId": "person_ava",
+      "toPersonId": "person_ben",
+      "createdAt": "2026-12-10T18:00:00.000Z",
+      "currentWorkSnapshot": {
+        "focus": "feat_checkout"
+      },
+      "completedNodeIds": [],
+      "currentSummary": "Checkout form ready; needs inventory edge-case review.",
+      "blocked": [
+        {
+          "detail": "Low-stock path still throws raw Error"
+        }
+      ],
+      "nextSteps": [
+        "Add typed insufficient-stock error",
+        "Cover with unit test"
+      ],
+      "importantContext": "Promo stacking decision is locked.",
+      "uncommittedPaths": [
+        "src/checkout/CheckoutForm.tsx"
+      ],
+      "suggestedOwnerPersonId": "person_ben"
+    }
+  ],
+  "decisions": [
+    {
+      "id": "decision_promo_stack",
+      "title": "Allow VIP promos to stack with ATLAS10",
+      "date": "2026-12-01T16:00:00.000Z",
+      "participantPersonIds": [
+        "person_ava",
+        "person_cara"
+      ],
+      "choice": "VIP15 is stackable; ATLAS10 is not",
+      "reasons": [
+        "VIP retention",
+        "Keep headline promo exclusive"
+      ],
+      "alternativesConsidered": [
+        "No stacking",
+        "All stackable"
+      ],
+      "rejectedBecause": "All-stackable erodes margin on bundles",
+      "relatedNodeIds": [
+        "feat_pricing",
+        "feat_checkout"
+      ]
+    },
+    {
+      "id": "decision_reserve_on_create",
+      "title": "Reserve inventory when order is created",
+      "date": "2026-12-02T11:00:00.000Z",
+      "participantPersonIds": [
+        "person_ben",
+        "person_ava"
+      ],
+      "choice": "Reserve at createOrder, release on cancel",
+      "reasons": [
+        "Prevent oversell during payment"
+      ],
+      "alternativesConsidered": [
+        "Reserve after payment"
+      ],
+      "relatedNodeIds": [
+        "feat_orders",
+        "feat_inventory"
+      ]
+    }
+  ],
+  "acceptances": [
+    {
+      "id": "acc_checkout",
+      "nodeId": "feat_checkout",
+      "requestedBy": "person_ava",
+      "status": "open",
+      "checklist": [
+        {
+          "id": "chk_1",
+          "requirement": "Promo code applies to quote total",
+          "result": "satisfied",
+          "evidence": [
+            "src/checkout/CheckoutForm.tsx"
+          ],
+          "must": true
+        },
+        {
+          "id": "chk_2",
+          "requirement": "Payment intent created before place order",
+          "result": "unverifiable",
+          "evidence": [],
+          "must": true
+        }
+      ],
+      "createdAt": "2026-12-12T12:00:00.000Z"
+    }
+  ],
+  "ideas": [
+    {
+      "id": "idea_gift_note",
+      "rawText": "Allow gift notes on checkout",
+      "problem": "Shoppers cannot leave a gift message",
+      "proposedSolution": "Optional note field on CheckoutForm",
+      "potentialBenefit": "Higher conversion for gift purchases",
+      "relatedNodeIds": [
+        "feat_checkout"
+      ],
+      "suggestedImplementation": "Add note?: string to Order and render in OrderSummary",
+      "createdBy": "person_cara",
+      "createdAt": "2026-12-05T09:30:00.000Z"
+    }
+  ],
+  "meetings": [
+    {
+      "id": "meeting_sprint_review",
+      "title": "Atlas sprint review",
+      "rawTranscript": "Discussed promo stacking and inventory reservation timing.",
+      "proposedDecisions": [
+        {
+          "tempRef": "tmp_dec_1",
+          "title": "Ship VIP stacking",
+          "choice": "Ship VIP15 stackable",
+          "reasons": [
+            "Retention"
+          ],
+          "relatedNodeIds": [
+            "feat_pricing"
+          ]
+        }
+      ],
+      "proposedNodes": [],
+      "status": "applied",
+      "createdAt": "2026-12-01T15:00:00.000Z"
+    }
+  ],
+  "updatedAt": "2026-12-15T10:00:00.000Z"
+}

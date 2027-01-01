@@ -1,0 +1,35 @@
+{
+  "version": "0.2.0",
+  "pinnedIds": [
+    "chat_atlas_checkout"
+  ],
+  "lastActiveId": "chat_atlas_checkout",
+  "heads": [
+    {
+      "id": "chat_atlas_checkout",
+      "title": "Harden Atlas checkout promo stacking",
+      "createdAt": "2026-11-01T09:00:00.000Z",
+      "lastUpdatedAt": "2026-12-15T10:00:00.000Z",
+      "chatMode": "change",
+      "isArchived": false,
+      "status": "idle",
+      "subtitle": "Pricing + checkout",
+      "titleSource": "manual",
+      "graphId": "graph_atlas_checkout",
+      "classification": "topic",
+      "classificationSource": "manual",
+      "responsibility": "Make VIP stacking visible in checkout totals",
+      "messageCount": 2,
+      "previewStrip": [
+        {
+          "id": "strip_1",
+          "kind": "intent",
+          "title": "Stack VIP15 with cart quote",
+          "ts": "2026-12-15T10:00:00.000Z",
+          "messageId": "m_user_1",
+          "chatMode": "change"
+        }
+      ]
+    }
+  ]
+}

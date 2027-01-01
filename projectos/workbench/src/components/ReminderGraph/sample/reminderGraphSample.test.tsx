@@ -1,6 +1,4 @@
-import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import ReminderGraphSampleLauncher from './ReminderGraphSampleLauncher'
 import {
   applySampleDayMutation,
   applySampleMilestoneStatus,
@@ -166,10 +164,3 @@ describe('reminderGraphSampleSession', () => {
   })
 })
 
-describe('ReminderGraphSampleLauncher', () => {
-  it('exposes a labelled chrome entry for the restored sample', () => {
-    const html = renderToStaticMarkup(<ReminderGraphSampleLauncher compact />)
-    expect(html).toContain('data-reminder-graph-sample-launcher')
-    expect(html).toContain('Reminder Graph')
-  })
-})

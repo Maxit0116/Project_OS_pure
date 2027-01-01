@@ -1,0 +1,331 @@
+{
+  "version": "0.1.0",
+  "manifest": {
+    "repo": "sample-ui-workbench",
+    "generated_at": "2026-12-15T10:00:00.000Z",
+    "generator": "projectos@sample-ui-workbench",
+    "lang": "en-US"
+  },
+  "epics": [
+    {
+      "id": "epic_buy",
+      "name": "Buy path",
+      "summary": "Browse to paid order",
+      "tags": [
+        "checkout",
+        "orders"
+      ],
+      "order": 0,
+      "importance": "core"
+    },
+    {
+      "id": "epic_ops",
+      "name": "Ops path",
+      "summary": "Inventory and notifications",
+      "tags": [
+        "inventory",
+        "notify"
+      ],
+      "order": 1,
+      "importance": "core"
+    }
+  ],
+  "features": [
+    {
+      "id": "f_feat_checkout",
+      "name": "Checkout",
+      "summary": "Checkout form and payment intent",
+      "epicId": "epic_buy",
+      "nodeId": "feat_checkout",
+      "status": "implemented",
+      "steps": [
+        {
+          "id": "step_feat_checkout_1",
+          "name": "Review CheckoutForm.tsx",
+          "role": "inspect",
+          "refs": [
+            {
+              "file": "src/checkout/CheckoutForm.tsx"
+            }
+          ]
+        },
+        {
+          "id": "step_feat_checkout_2",
+          "name": "Exercise checkout flow",
+          "role": "verify",
+          "refs": [
+            {
+              "file": "src/checkout/CheckoutForm.tsx"
+            },
+            {
+              "file": "src/checkout/paymentIntent.ts"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "atlas"
+      ],
+      "updated_at": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "f_feat_pricing",
+      "name": "Pricing",
+      "summary": "Quotes, tax, and promotions",
+      "epicId": "epic_buy",
+      "nodeId": "feat_pricing",
+      "status": "implemented",
+      "steps": [
+        {
+          "id": "step_feat_pricing_1",
+          "name": "Review priceCalculator.ts",
+          "role": "inspect",
+          "refs": [
+            {
+              "file": "src/pricing/priceCalculator.ts"
+            }
+          ]
+        },
+        {
+          "id": "step_feat_pricing_2",
+          "name": "Exercise pricing flow",
+          "role": "verify",
+          "refs": [
+            {
+              "file": "src/pricing/priceCalculator.ts"
+            },
+            {
+              "file": "src/pricing/promotions.ts"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "atlas"
+      ],
+      "updated_at": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "f_feat_inventory",
+      "name": "Inventory",
+      "summary": "Stock ledger and reservations",
+      "epicId": "epic_buy",
+      "nodeId": "feat_inventory",
+      "status": "implemented",
+      "steps": [
+        {
+          "id": "step_feat_inventory_1",
+          "name": "Review stockLedger.ts",
+          "role": "inspect",
+          "refs": [
+            {
+              "file": "src/inventory/stockLedger.ts"
+            }
+          ]
+        },
+        {
+          "id": "step_feat_inventory_2",
+          "name": "Exercise inventory flow",
+          "role": "verify",
+          "refs": [
+            {
+              "file": "src/inventory/stockLedger.ts"
+            },
+            {
+              "file": "src/inventory/reservations.ts"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "atlas"
+      ],
+      "updated_at": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "f_feat_orders",
+      "name": "Orders",
+      "summary": "Order lifecycle service",
+      "epicId": "epic_buy",
+      "nodeId": "feat_orders",
+      "status": "implemented",
+      "steps": [
+        {
+          "id": "step_feat_orders_1",
+          "name": "Review orderService.ts",
+          "role": "inspect",
+          "refs": [
+            {
+              "file": "src/orders/orderService.ts"
+            }
+          ]
+        },
+        {
+          "id": "step_feat_orders_2",
+          "name": "Exercise orders flow",
+          "role": "verify",
+          "refs": [
+            {
+              "file": "src/orders/orderService.ts"
+            },
+            {
+              "file": "src/orders/orderTypes.ts"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "atlas"
+      ],
+      "updated_at": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "f_feat_notifications",
+      "name": "Notifications",
+      "summary": "Customer notification fan-out",
+      "epicId": "epic_ops",
+      "nodeId": "feat_notifications",
+      "status": "implemented",
+      "steps": [
+        {
+          "id": "step_feat_notifications_1",
+          "name": "Review notificationService.ts",
+          "role": "inspect",
+          "refs": [
+            {
+              "file": "src/notifications/notificationService.ts"
+            }
+          ]
+        },
+        {
+          "id": "step_feat_notifications_2",
+          "name": "Exercise notifications flow",
+          "role": "verify",
+          "refs": [
+            {
+              "file": "src/notifications/notificationService.ts"
+            },
+            {
+              "file": "src/notifications/notificationTypes.ts"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "atlas"
+      ],
+      "updated_at": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "f_feat_api",
+      "name": "HTTP API",
+      "summary": "Route handlers for commerce ops",
+      "epicId": "epic_ops",
+      "nodeId": "feat_api",
+      "status": "implemented",
+      "steps": [
+        {
+          "id": "step_feat_api_1",
+          "name": "Review orders.ts",
+          "role": "inspect",
+          "refs": [
+            {
+              "file": "src/api/orders.ts"
+            }
+          ]
+        },
+        {
+          "id": "step_feat_api_2",
+          "name": "Exercise http api flow",
+          "role": "verify",
+          "refs": [
+            {
+              "file": "src/api/orders.ts"
+            },
+            {
+              "file": "src/api/inventory.ts"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "atlas"
+      ],
+      "updated_at": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "f_feat_ui",
+      "name": "Storefront UI",
+      "summary": "Shared React components and app shell",
+      "epicId": "epic_ops",
+      "nodeId": "feat_ui",
+      "status": "implemented",
+      "steps": [
+        {
+          "id": "step_feat_ui_1",
+          "name": "Review App.tsx",
+          "role": "inspect",
+          "refs": [
+            {
+              "file": "src/App.tsx"
+            }
+          ]
+        },
+        {
+          "id": "step_feat_ui_2",
+          "name": "Exercise storefront ui flow",
+          "role": "verify",
+          "refs": [
+            {
+              "file": "src/App.tsx"
+            },
+            {
+              "file": "src/components/OrderSummary.tsx"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "atlas"
+      ],
+      "updated_at": "2026-12-15T10:00:00.000Z"
+    },
+    {
+      "id": "f_feat_lib",
+      "name": "Shared Lib",
+      "summary": "Money and id helpers",
+      "epicId": "epic_ops",
+      "nodeId": "feat_lib",
+      "status": "implemented",
+      "steps": [
+        {
+          "id": "step_feat_lib_1",
+          "name": "Review money.ts",
+          "role": "inspect",
+          "refs": [
+            {
+              "file": "src/lib/money.ts"
+            }
+          ]
+        },
+        {
+          "id": "step_feat_lib_2",
+          "name": "Exercise shared lib flow",
+          "role": "verify",
+          "refs": [
+            {
+              "file": "src/lib/money.ts"
+            },
+            {
+              "file": "src/lib/ids.ts"
+            }
+          ]
+        }
+      ],
+      "tags": [
+        "atlas"
+      ],
+      "updated_at": "2026-12-15T10:00:00.000Z"
+    }
+  ]
+}
