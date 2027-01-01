@@ -71,13 +71,24 @@ export default function AppShell() {
   useTerminalShortcuts()
   useEditorShortcuts()
   useKeepAwakeSync()
-  useReminderDigestScheduler()
-  useChatBoardDigestScheduler()
+  // Digest schedulers idle-defer their first tick so they never contend with map interaction.
+  useReminderDigestScheduler({ idleDeferMs: 1_200 })
+  useChatBoardDigestScheduler({ idleDeferMs: 1_600 })
 
   useEffect(() => {
-    if (phase === 'ready') {
-      preloadLocalWhisper()
-      preloadMonacoEditor()
+    if (phase !== 'ready') return
+    let cancelled = false
+    let handle: { cancel: () => void } | null = null
+    void import('../utils/idleSchedule').then(({ scheduleStaggeredIdleTasks }) => {
+      if (cancelled) return
+      handle = scheduleStaggeredIdleTasks(
+        [() => preloadMonacoEditor(), () => preloadLocalWhisper()],
+        { gapMs: 220, timeoutMs: 3_000 },
+      )
+    })
+    return () => {
+      cancelled = true
+      handle?.cancel()
     }
   }, [phase])
 

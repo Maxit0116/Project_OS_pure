@@ -31,7 +31,7 @@ import C4FlowNode from './c4/C4FlowNode'
 import C4BoundaryFlowNode from './c4/C4BoundaryFlowNode'
 import { buildDiagram } from './c4/buildDiagram'
 import { layoutFromC4Diagram } from './c4/layoutFromC4Diagram'
-import { applyElkLayoutToDiagram } from './c4/layoutWithElk'
+import { applyElkLayoutToDiagram, peekElkLayoutCache } from './c4/layoutWithElk'
 import {
   applyOverlayToPositions,
   clearC4LayoutOverlayForView,
@@ -1190,20 +1190,41 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     fileRelations,
     locale,
   ])
-  const [c4Diagram, setC4Diagram] = useState<C4Diagram | null>(c4DiagramBase)
+  const [c4Diagram, setC4Diagram] = useState<C4Diagram | null>(() => {
+    if (!c4DiagramBase) return null
+    return peekElkLayoutCache(c4DiagramBase) ?? c4DiagramBase
+  })
+  const [layoutReady, setLayoutReady] = useState(() =>
+    Boolean(c4DiagramBase && peekElkLayoutCache(c4DiagramBase)),
+  )
   // Layout must not fit the pre-ELK grid. The first camera is the laid-out
   // diagram only; fitting both is the double zoom jump seen on mount.
   const c4LayoutGenerationRef = useRef(0)
   const c4LaidOutGenerationRef = useRef(-1)
   const c4DiagramBaseRef = useRef(c4DiagramBase)
   c4DiagramBaseRef.current = c4DiagramBase
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!c4DiagramBase) {
       c4LaidOutGenerationRef.current = c4LayoutGenerationRef.current
       setC4Diagram(null)
+      setLayoutReady(false)
       return
     }
     const generation = ++c4LayoutGenerationRef.current
+    const cached = peekElkLayoutCache(c4DiagramBase)
+    if (cached) {
+      c4LaidOutGenerationRef.current = generation
+      setC4Diagram(cached)
+      setLayoutReady(true)
+    } else {
+      setLayoutReady(false)
+      setC4Diagram(c4DiagramBase)
+    }
+  }, [c4DiagramBase])
+  useEffect(() => {
+    if (!c4DiagramBase) return
+    if (peekElkLayoutCache(c4DiagramBase)) return
+    const generation = c4LayoutGenerationRef.current
     let cancelled = false
     void applyElkLayoutToDiagram(c4DiagramBase).then((laidOut) => {
       if (cancelled) return
@@ -1358,7 +1379,6 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   const [layoutVersion, setLayoutVersion] = useState(0)
   const layoutVersionRef = useRef(layoutVersion)
   layoutVersionRef.current = layoutVersion
-  const [layoutReady, setLayoutReady] = useState(false)
   const [flowHostReady, setFlowHostReady] = useState(false)
   const c4LivePositionsRef = useRef<Record<string, { x: number; y: number }>>({})
   const c4DirtyNodeIdsRef = useRef<Set<string>>(new Set())
@@ -4536,6 +4556,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         zIndexMode="manual"
         colorMode={resolvedTheme}
         proOptions={{ hideAttribution: true }}
+        onlyRenderVisibleElements
         style={{ background: 'transparent' }}
       >
         <CanvasControls fitViewOptions={fitOptions} />

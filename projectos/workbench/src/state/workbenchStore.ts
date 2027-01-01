@@ -1777,6 +1777,51 @@ const marketplaceCatalogInitialState = {
   marketplaceCatalogStatus: 'idle' as const,
 }
 
+async function fetchWorkspaceOpenSnapshot(
+  client: ProjectOSApi,
+  projectId: string,
+): Promise<{
+  graph: Awaited<ReturnType<ProjectOSApi['getProjectGraph']>>
+  tree: Awaited<ReturnType<ProjectOSApi['getSemanticTree']>>
+  mapContent: Awaited<ReturnType<ProjectOSApi['getMapContent']>>
+  currentWork: Awaited<ReturnType<ProjectOSApi['getCurrentWork']>>
+  projectDescription: Awaited<ReturnType<ProjectOSApi['getProjectDescription']>>
+  directoryEntries: Awaited<ReturnType<ProjectOSApi['listWorkspaceDirectory']>> | null
+}> {
+  if (typeof client.getWorkspaceSnapshot === 'function') {
+    try {
+      const snapshot = await client.getWorkspaceSnapshot(projectId)
+      return {
+        graph: snapshot.graph,
+        tree: snapshot.semanticTree,
+        mapContent: snapshot.mapContent,
+        currentWork: snapshot.currentWork,
+        projectDescription: snapshot.projectDescription,
+        directoryEntries: snapshot.directoryEntries,
+      }
+    } catch {
+      /* fall through to legacy six-call hydrate for partial mocks */
+    }
+  }
+  const [graph, tree, mapContent, currentWork, projectDescription, directoryEntries] =
+    await Promise.all([
+      client.getProjectGraph(projectId),
+      client.getSemanticTree(projectId),
+      client.getMapContent(projectId),
+      client.getCurrentWork(projectId),
+      client.getProjectDescription(projectId),
+      client.listWorkspaceDirectory(projectId, '').catch(() => null),
+    ])
+  return {
+    graph,
+    tree,
+    mapContent,
+    currentWork,
+    projectDescription,
+    directoryEntries,
+  }
+}
+
 async function loadWorkspaceIntoStore(
   project: ProjectOSProject,
   client: ProjectOSApi,
@@ -1795,62 +1840,10 @@ async function loadWorkspaceIntoStore(
   useChatSessionStore.getState().clear()
   const { useLoopGraphStore } = await import('./loopGraphStore')
   useLoopGraphStore.getState().clear()
-  const [graph, tree, mapContent, currentWork, projectDescription, directoryEntries] = await Promise.all([
-    client.getProjectGraph(project.projectId),
-    client.getSemanticTree(project.projectId),
-    client.getMapContent(project.projectId),
-    client.getCurrentWork(project.projectId),
-    client.getProjectDescription(project.projectId),
-    client.listWorkspaceDirectory(project.projectId, '').catch(() => null),
-  ])
+  const { graph, tree, mapContent, currentWork, projectDescription, directoryEntries } =
+    await fetchWorkspaceOpenSnapshot(client, project.projectId)
   const features = null
   const featuresLayout = null
-  let teamSnapshot = null as Awaited<ReturnType<ProjectOSApi['getTeamSnapshot']>> | null
-  try {
-    teamSnapshot = await client.getTeamSnapshot(project.projectId)
-  } catch {
-    teamSnapshot = null
-  }
-  try {
-    const directory = await client.getCollaborationDirectory(project.projectId)
-    const { hydrateCollaborationDirectory } = await import(
-      '../notifications/collaborationDirectory'
-    )
-    hydrateCollaborationDirectory({
-      people: directory.people.map((person) => ({
-        id: person.id,
-        displayName: person.displayName,
-        roleTags: person.roleTags ?? [],
-        departmentId: person.departmentId,
-        managerId: person.managerId,
-        githubLogin: person.githubLogin,
-        isSelf: person.isSelf,
-        isAgent: person.isAgent,
-      })),
-      agents: directory.agents,
-      departments: directory.departments,
-      repos: directory.repos,
-      channels: directory.channels,
-      selfPersonId: directory.selfPersonId,
-    })
-    const { useCollaborationChatStore } = await import('./collaborationChatStore')
-    await useCollaborationChatStore.getState().hydrateFromWorkspace()
-  } catch {
-    /* directory / chat hydrate is best-effort */
-  }
-  let settings: ProjectOSSettings | null = null
-  try {
-    settings = await client.getSettings(project.projectId)
-    const seeded = await seedDeepSeekDevProfile(client, project.projectId)
-    if (seeded) {
-      settings = seeded
-    }
-  } catch {
-    settings = null
-  }
-  const defaultModelProfileId =
-    settings?.execution.defaultModelProfileId ??
-    null
   let shouldStartOnboarding = options.shouldStartOnboarding ?? false
   if (options.shouldStartOnboarding === undefined) {
     try {
@@ -1859,6 +1852,7 @@ async function loadWorkspaceIntoStore(
       /* ignore */
     }
   }
+  // First paint: mount Workbench before team/chat/settings hydrate.
   set({
     phase: 'ready',
     loadingMessage: null,
@@ -1877,8 +1871,8 @@ async function loadWorkspaceIntoStore(
     mapLayer: 'architecture' as MapLayerMode,
     storyViewLevel: 'overview' as StoryViewLevel,
     storyFocusedFeatureId: null,
-    settings,
-    selectedModelProfileId: defaultModelProfileId,
+    settings: null,
+    selectedModelProfileId: null,
     executorOptions: [] as ExecutorOption[],
     selectedRuntimeId: null as string | null,
     modelSelectionPending: false,
@@ -1893,15 +1887,112 @@ async function loadWorkspaceIntoStore(
     },
     currentWork,
     projectDescription,
-    teamSnapshot,
+    teamSnapshot: null,
     dailyBrief: null,
     projectDescriptionSaving: false,
     shouldStartOnboarding,
     terminalLines: [],
   })
   rememberRecentWorkspace(project)
-  // Warm marketplace as soon as the workspace is ready — do not wait on chat/terminal/diagnostics.
-  void get().prefetchMarketplaceCatalogs()
+  const openGeneration = project.projectId
+  const workspaceRoot = project.workspaceRoot
+  const mapArtifacts = mapContent.artifacts
+
+  const stillCurrentWorkspace = () => get().project?.projectId === openGeneration
+
+  // Secondary hydrate after ready — parallel, with stale-workspace guard.
+  // Apply each result as it settles so a hung collab/directory call cannot
+  // block settings/team from landing.
+  void client
+    .getTeamSnapshot(project.projectId)
+    .then((teamSnapshot) => {
+      if (!stillCurrentWorkspace()) return
+      set({ teamSnapshot })
+    })
+    .catch(() => {
+      if (!stillCurrentWorkspace()) return
+      set({ teamSnapshot: null })
+    })
+
+  void (async () => {
+    try {
+      let settings = await client.getSettings(project.projectId)
+      if (!stillCurrentWorkspace()) return
+      const seeded = await seedDeepSeekDevProfile(client, project.projectId)
+      if (seeded) settings = seeded
+      if (!stillCurrentWorkspace()) return
+      set({
+        settings,
+        selectedModelProfileId: settings?.execution.defaultModelProfileId ?? null,
+      })
+    } catch {
+      if (!stillCurrentWorkspace()) return
+      set({ settings: null, selectedModelProfileId: null })
+    }
+  })()
+
+  void (async () => {
+    try {
+      const directory = await client.getCollaborationDirectory(project.projectId)
+      if (!stillCurrentWorkspace()) return
+      const { hydrateCollaborationDirectory } = await import(
+        '../notifications/collaborationDirectory'
+      )
+      hydrateCollaborationDirectory({
+        people: directory.people.map((person) => ({
+          id: person.id,
+          displayName: person.displayName,
+          roleTags: person.roleTags ?? [],
+          departmentId: person.departmentId,
+          managerId: person.managerId,
+          githubLogin: person.githubLogin,
+          isSelf: person.isSelf,
+          isAgent: person.isAgent,
+        })),
+        agents: directory.agents,
+        departments: directory.departments,
+        repos: directory.repos,
+        channels: directory.channels,
+        selfPersonId: directory.selfPersonId,
+      })
+      const { useCollaborationChatStore } = await import('./collaborationChatStore')
+      await useCollaborationChatStore.getState().hydrateFromWorkspace()
+    } catch {
+      /* directory / chat hydrate is best-effort */
+    }
+  })()
+
+  // Marketplace + chat/terminal/diagnostics: idle-staggered so they never contend
+  // with first user interaction on the map.
+  const { scheduleStaggeredIdleTasks } = await import('../utils/idleSchedule')
+  scheduleStaggeredIdleTasks(
+    [
+      () => {
+        if (!stillCurrentWorkspace()) return
+        void get().prefetchMarketplaceCatalogs()
+      },
+      () => {
+        if (!stillCurrentWorkspace()) return
+        void (async () => {
+          try {
+            await useChatSessionStore.getState().loadForWorkspace()
+            if (!stillCurrentWorkspace()) return
+            await useTerminalStore.getState().syncMapSessions(mapArtifacts)
+            if (!stillCurrentWorkspace()) return
+            await useDiagnosticsStore.getState().init(workspaceRoot)
+            if (!stillCurrentWorkspace()) return
+            const { useProductLabStore } = await import('./productLabStore')
+            void useProductLabStore.getState().loadForWorkspace()
+            void useLoopGraphStore.getState().hydrateOfflineAutoSettleSummary()
+          } catch (err) {
+            console.error('[workbench] post-ready workspace hydrate failed', err)
+          }
+        })()
+      },
+    ],
+    { gapMs: 160, timeoutMs: 2_500 },
+  )
+
   if (graph.analysisStatus === 'partial') {
     const message = getStoreMessage(locale, 'map.heuristicHint')
     const notifications = useNotificationCenterStore.getState()
@@ -1918,27 +2009,11 @@ async function loadWorkspaceIntoStore(
       })
     }
   }
-  attachStructureScanSubscription(project.projectId, client, locale, get, set)
-  // Do not await post-ready hydrate on the open path — it blocked the main thread
-  // so the Stage Manager rail could not receive hover for a long time. Yield one
-  // frame for shell paint, then continue chat/terminal/diagnostics in background.
-  const workspaceRoot = project.workspaceRoot
-  const mapArtifacts = mapContent.artifacts
-  requestAnimationFrame(() => {
-    void (async () => {
-      try {
-        await useChatSessionStore.getState().loadForWorkspace()
-        await useTerminalStore.getState().syncMapSessions(mapArtifacts)
-        await useDiagnosticsStore.getState().init(workspaceRoot)
-        const { useProductLabStore } = await import('./productLabStore')
-        void useProductLabStore.getState().loadForWorkspace()
-        // Loops offline auto-settle summary (silent on success; bar on failure).
-        void useLoopGraphStore.getState().hydrateOfflineAutoSettleSummary()
-      } catch (err) {
-        console.error('[workbench] post-ready workspace hydrate failed', err)
-      }
-    })()
-  })
+  try {
+    attachStructureScanSubscription(project.projectId, client, locale, get, set)
+  } catch (err) {
+    console.error('[workbench] structure scan subscription failed', err)
+  }
 }
 
 const initialTransientState = {

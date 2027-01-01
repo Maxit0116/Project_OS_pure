@@ -124,6 +124,10 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.cancelAsk(projectId);
   }
 
+  getWorkspaceSnapshot(projectId: string) {
+    return this.transport.getWorkspaceSnapshot!(projectId);
+  }
+
   getProjectGraph(projectId: string): Promise<ProjectGraph> {
     return this.transport.getProjectGraph(projectId);
   }

@@ -36,9 +36,12 @@ export {
 } from "./notify-diff.js";
 export {
   applyBindingWatch,
+  applyBindingWatchAsync,
+  listGitTags,
   watchAndPersistBindings,
   bindingSatisfied,
   buildBindingWatchContext,
+  buildBindingWatchContextAsync,
   readLoopStatuses,
   isChecklistHeadingComplete,
   checklistKey,

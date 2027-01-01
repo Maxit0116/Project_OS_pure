@@ -85,6 +85,12 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async getWorkspaceSnapshot(
+    _projectId: string,
+  ): Promise<import("../../contracts/api.js").WorkspaceOpenSnapshot> {
+    return transportNotConnected();
+  }
+
   async getProjectGraph(_projectId: string): Promise<ProjectGraph> {
     return transportNotConnected();
   }

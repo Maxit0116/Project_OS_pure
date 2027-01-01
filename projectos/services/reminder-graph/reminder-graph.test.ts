@@ -8,8 +8,10 @@ import {
 } from "../../contracts/reminder-graph.js";
 import {
   applyBindingWatch,
+  applyBindingWatchAsync,
   buildDemoReminderTimeline,
   diffReminderNotifications,
+  listGitTags,
   proposeOrApplyReorder,
   renderReminderCommitmentsMarkdown,
   setReminderMilestoneStatus,
@@ -120,7 +122,10 @@ describe("reminder-graph", () => {
       `# Sample\n\nMVP 验收后再开发 Capability Marketplace。\n`,
       "utf8",
     );
-    const synced = syncReminderTimelineFromDocs(root, "2026-11-05T00:00:00.000Z");
+    const synced = await syncReminderTimelineFromDocs(
+      root,
+      "2026-11-05T00:00:00.000Z",
+    );
     expect(synced.items.some((item) => item.kind === "reminder")).toBe(true);
     expect(synced.items.some((item) => /mvp/i.test(item.title))).toBe(true);
 
@@ -149,7 +154,10 @@ describe("reminder-graph", () => {
       `# Sample\n\n现在立刻开发 Capability Marketplace。\n`,
       "utf8",
     );
-    const again = syncReminderTimelineFromDocs(root, "2026-11-05T01:00:00.000Z");
+    const again = await syncReminderTimelineFromDocs(
+      root,
+      "2026-11-05T01:00:00.000Z",
+    );
     const afterPin = again.items.find((item) => item.id === reminder!.id);
     expect(afterPin?.phaseIndex).toBe(0);
   });
@@ -287,6 +295,49 @@ describe("reminder-graph", () => {
     expect(next.items.find((item) => item.id === "m_check")?.milestoneStatus).toBe(
       "passed",
     );
+  });
+
+  it("lists git tags asynchronously (Promise, not sync spawn)", async () => {
+    const root = mkdtempSync(join(tmpdir(), "reminder-git-tags-"));
+    mkdirSync(join(root, ".git"), { recursive: true });
+    const pending = listGitTags(root);
+    expect(pending).toBeInstanceOf(Promise);
+    const tags = await pending;
+    expect(Array.isArray(tags)).toBe(true);
+  });
+
+  it("applyBindingWatchAsync resolves git_tag bindings without sync git spawn", async () => {
+    const root = mkdtempSync(join(tmpdir(), "reminder-async-bind-"));
+    const now = "2026-11-05T00:00:00.000Z";
+    const doc = {
+      ...emptyReminderTimeline(),
+      items: [
+        {
+          id: "m_tag",
+          kind: "milestone" as const,
+          title: "Tagged",
+          phaseIndex: 0,
+          manualOrder: 0,
+          milestoneStatus: "upcoming" as const,
+          dependsOn: [],
+          binding: { type: "git_tag" as const, tagPattern: "v1.*" },
+          sourceRefs: [],
+          supersededSources: [],
+          userPinned: false,
+          locked: false,
+          featureIds: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    };
+    const next = await applyBindingWatchAsync(doc, root, now, {
+      tags: ["v1.2.3"],
+    });
+    expect(next.items[0]?.milestoneStatus).toBe("passed");
+    // Sync path without tags must not invent a git_tag pass.
+    const syncPath = applyBindingWatch(doc, root, now);
+    expect(syncPath.items[0]?.milestoneStatus).toBe("upcoming");
   });
 
   it("renders commitments for harness injection", () => {

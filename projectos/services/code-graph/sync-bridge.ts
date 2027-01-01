@@ -62,10 +62,52 @@ export class CodeGraphSyncBridge {
     Atomics.store(this.lock, 0, 0);
     this.port.postMessage({ type: "start" });
     const message = this.waitForMessage(timeoutMs);
+    return this.applyReadyMessage(message, timeoutMs);
+  }
+
+  /** Ready handshake without blocking the main thread on Atomics.wait (open path). */
+  startAsync(timeoutMs = 8_000): Promise<boolean> {
+    Atomics.store(this.lock, 0, 0);
+    this.port.postMessage({ type: "start" });
+    return new Promise((resolve) => {
+      const deadline = Date.now() + timeoutMs;
+      const onMessage = (message: Record<string, unknown>) => {
+        cleanup();
+        resolve(this.applyReadyMessage(message, timeoutMs));
+      };
+      const onTimeout = () => {
+        cleanup();
+        this.lastError = "sidecar failed to start";
+        this.ready = false;
+        resolve(false);
+      };
+      let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(
+        onTimeout,
+        Math.max(1, deadline - Date.now()),
+      );
+      const cleanup = () => {
+        this.port.off("message", onMessage);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        Atomics.store(this.lock, 0, 0);
+      };
+      // Event-based receive requires start(); remove listener before sync call() path.
+      this.port.on("message", onMessage);
+      this.port.start();
+    });
+  }
+
+  private applyReadyMessage(
+    message: Record<string, unknown> | null,
+    _timeoutMs: number,
+  ): boolean {
     if (!message || message.type !== "ready" || message.ok === false) {
-      this.lastError = (message && "error" in message && typeof message.error === "string"
-        ? message.error
-        : null) ?? "sidecar failed to start";
+      this.lastError =
+        (message && "error" in message && typeof message.error === "string"
+          ? message.error
+          : null) ?? "sidecar failed to start";
       this.ready = false;
       return false;
     }

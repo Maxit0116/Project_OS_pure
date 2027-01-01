@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, beforeEach } from 'vitest'
 import {
   applyElkLayoutToDiagram,
+  clearElkLayoutCacheForTests,
   expandIfCramped,
   layoutWithElk,
+  peekElkLayoutCache,
+  resetElkLayoutWorkerClientForTests,
   separateNodesForLabels,
 } from './layoutWithElk'
 import { horizontalGap } from './edgeLabelFit'
@@ -91,6 +94,11 @@ function sampleDiagram(): C4Diagram {
 }
 
 describe('layoutWithElk', () => {
+  beforeEach(() => {
+    clearElkLayoutCacheForTests()
+    resetElkLayoutWorkerClientForTests()
+  })
+
   it('repositions nodes and resizes the system boundary', async () => {
     const laidOut = await layoutWithElk(sampleDiagram())
     expect(laidOut.nodes).toHaveLength(4)
@@ -266,5 +274,22 @@ describe('layoutWithElk', () => {
     // label fits without covering either node.
     expect(beforeH).toBe(50)
     expect(afterH).toBeGreaterThan(beforeH)
+  })
+
+  it('returns cached coordinates on repeat layout without recomputing ELK', async () => {
+    const diagram = sampleDiagram()
+    const first = await applyElkLayoutToDiagram(diagram)
+    const syncedPeek = peekElkLayoutCache(diagram)
+    expect(syncedPeek).not.toBeNull()
+    expect(syncedPeek!.nodes.map((node) => ({ id: node.id, position: node.position }))).toEqual(
+      first.nodes.map((node) => ({ id: node.id, position: node.position })),
+    )
+    const t0 = performance.now()
+    const second = await applyElkLayoutToDiagram(diagram)
+    const elapsed = performance.now() - t0
+    expect(second.nodes.map((node) => node.position)).toEqual(
+      first.nodes.map((node) => node.position),
+    )
+    expect(elapsed).toBeLessThan(20)
   })
 })

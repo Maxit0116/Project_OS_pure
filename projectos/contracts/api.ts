@@ -254,6 +254,17 @@ export type LoopOfflineAutoSettleSummary = {
   trigger: "startup" | "reopen" | "manual";
 };
 
+/** First-paint workspace hydrate payload (single IPC round-trip). */
+export interface WorkspaceOpenSnapshot {
+  graph: ProjectGraph;
+  semanticTree: SemanticTree;
+  mapContent: MapContentDocument;
+  currentWork: CurrentWorkState;
+  projectDescription: ProjectDescription;
+  /** Root listing; null when the directory read fails. */
+  directoryEntries: WorkspaceDirectoryEntry[] | null;
+}
+
 export interface ProjectOSApi {
   openSampleWorkspace(): Promise<ProjectOSProject>;
   openWorkspace(path: string): Promise<ProjectOSProject>;
@@ -277,6 +288,11 @@ export interface ProjectOSApi {
    * Renderer Stop cannot pass AbortSignal across IPC; this is the durable cancel path.
    */
   cancelAsk(projectId: string): Promise<boolean>;
+  /**
+   * Consolidated first-paint hydrate for openWorkspace.
+   * Optional on partial test mocks — workbench falls back to the six individual getters.
+   */
+  getWorkspaceSnapshot?(projectId: string): Promise<WorkspaceOpenSnapshot>;
   getProjectGraph(projectId: string): Promise<ProjectGraph>;
   getSemanticTree(projectId: string): Promise<SemanticTree>;
   listWorkspaceDirectory(

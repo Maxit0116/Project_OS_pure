@@ -7,7 +7,7 @@ import {
   type ReminderTimelineItem,
 } from "../../contracts/reminder-graph.js";
 import { reminderDocsGlobRoots } from "./paths.js";
-import { applyBindingWatch } from "./binding-watch.js";
+import { applyBindingWatchAsync } from "./binding-watch.js";
 import { applyDueMilestoneStatuses } from "./notify-diff.js";
 import { normalizeTimeline, readReminderTimeline, writeReminderTimeline } from "./timeline-store.js";
 
@@ -144,10 +144,10 @@ function findMilestoneIdByTitle(
  * Heuristic Temporal Sync — extracts gates from docs/features Markdown.
  * Respects userPinned / locked; marks conflicts when newer docs disagree.
  */
-export function syncReminderTimelineFromDocs(
+export async function syncReminderTimelineFromDocs(
   workspaceRoot: string,
   nowIso = new Date().toISOString(),
-): ReminderTimelineDocument {
+): Promise<ReminderTimelineDocument> {
   const current = readReminderTimeline(workspaceRoot);
   const byId = new Map(current.items.map((item) => [item.id, item]));
   const changelog: string[] = [];
@@ -341,7 +341,7 @@ export function syncReminderTimelineFromDocs(
   });
 
   next = applyDueMilestoneStatuses(next, Date.parse(nowIso));
-  next = applyBindingWatch(next, workspaceRoot, nowIso);
+  next = await applyBindingWatchAsync(next, workspaceRoot, nowIso);
 
   return writeReminderTimeline(workspaceRoot, next);
 }

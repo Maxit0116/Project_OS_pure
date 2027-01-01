@@ -523,7 +523,6 @@ import {
   rebuildCodeGraphWorkspace,
   setCodeGraphWorkspaceEnabled,
   shouldAutoStartCodeGraph,
-  startCodeGraphWorkspace,
   startCodeGraphWorkspaceAsync,
   stopCodeGraphWorkspace,
 } from "./code-graph/lifecycle.js";
