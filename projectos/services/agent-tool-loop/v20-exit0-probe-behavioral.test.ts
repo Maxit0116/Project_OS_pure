@@ -448,6 +448,9 @@ describe("V20 JS/runtime DiffVerifier behavioral gate", () => {
       codingDiscipline: false,
       sandboxApprovalResolved: true,
       policyAskResolved: true,
+      // Isolate DiffVerifier behavioral nudge from X6/X7 RuntimeVerifier boot.
+      capabilityBridge: false,
+      cleanContextMidRunCritic: false,
       budget: { maxTurns: 8, maxWallClockMs: 30_000 },
       postEditVerifier: {
         enabled: true,

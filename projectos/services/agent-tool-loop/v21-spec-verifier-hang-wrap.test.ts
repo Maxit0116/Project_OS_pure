@@ -374,6 +374,9 @@ describe("V21 SPEC/contract verifier in the tool loop", () => {
       codingDiscipline: false,
       sandboxApprovalResolved: true,
       policyAskResolved: true,
+      // Isolate behavioral-nudge telemetry from X6/X7 RuntimeVerifier boot.
+      capabilityBridge: false,
+      cleanContextMidRunCritic: false,
       budget: { maxTurns: 8, maxWallClockMs: 30_000 },
       postEditVerifier: {
         enabled: true,

@@ -165,6 +165,7 @@ export class TrajectoryRecorder {
     symbolGraphPivots?: number;
     oscillationBlocks?: number;
     tunnelVisionNudges?: number;
+    cleanContextCriticTriggers?: number;
   }): AgentToolLoopResult {
     const started = Date.parse(input.startedAt);
     const completed = Date.parse(input.completedAt);
@@ -262,6 +263,9 @@ export class TrajectoryRecorder {
         : {}),
       ...(input.tunnelVisionNudges !== undefined
         ? { tunnelVisionNudges: input.tunnelVisionNudges }
+        : {}),
+      ...(input.cleanContextCriticTriggers !== undefined
+        ? { cleanContextCriticTriggers: input.cleanContextCriticTriggers }
         : {}),
     };
   }

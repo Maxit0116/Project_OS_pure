@@ -42,6 +42,10 @@ import type {
   CleanContextDiagnosisInput,
   CleanContextDiagnosisResult,
 } from "./verifier/clean-context-diagnostician.js";
+import type {
+  CleanContextMidRunCriticInput,
+  CleanContextMidRunCriticResult,
+} from "./clean-context-mid-run-critic.js";
 import type { AgentToolProfile } from "./tool-profile.js";
 import {
   FULL_BUILTIN_TOOL_NAMES,
@@ -699,6 +703,33 @@ export interface AgentToolLoopOptions {
           | CleanContextDiagnosisResult;
       };
   /**
+   * X7-A: Clean-Context Mid-Run Root-Cause Critic. Default-on for builtin
+   * coding runs. Fires at most once when oscillation/breaker pressure is
+   * high, turn ≥ 12, and tests still fail. Object form supports injectable
+   * `critic` + threshold overrides for unit / loop tests.
+   */
+  cleanContextMidRunCritic?:
+    | boolean
+    | {
+        enabled?: boolean;
+        timeoutMs?: number;
+        /** Override turn floor (default 12). */
+        turnFloor?: number;
+        /** Override oscillationBlocks threshold (default 2). */
+        oscillationThreshold?: number;
+        /** Override deadEndBreakerTriggers threshold (default 3). */
+        breakerThreshold?: number;
+        /**
+         * Injectable critic (unit / loop tests). When omitted, the loop's
+         * model is used with a clean messages array (zero prior turns).
+         */
+        critic?: (
+          input: CleanContextMidRunCriticInput,
+        ) =>
+          | Promise<CleanContextMidRunCriticResult>
+          | CleanContextMidRunCriticResult;
+      };
+  /**
    * Prior conversation messages to continue on this session (multi-turn
    * follow-ups). When set, the loop seeds from these messages and appends
    * `userPrompt` instead of starting a cold system+user transcript.
@@ -1103,6 +1134,11 @@ export interface AgentToolLoopResult {
    * X6-A: how many single-file tunnel-vision reminders were injected.
    */
   tunnelVisionNudges?: number;
+  /**
+   * X7-A: how many Clean-Context Mid-Run Root-Cause Critic injections ran
+   * (hard-capped at 1 per run).
+   */
+  cleanContextCriticTriggers?: number;
 }
 
 export type {
