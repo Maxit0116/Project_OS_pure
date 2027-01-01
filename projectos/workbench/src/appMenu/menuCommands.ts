@@ -6,6 +6,7 @@ import { isDesktopApp } from '../data/clientMode'
 import { useBottomDockStore } from '../state/bottomDockStore'
 import { useTerminalStore } from '../state/terminalStore'
 import { useChatSessionStore } from '../state/chatSessionStore'
+import { centerTabHasLeftSidebar } from '../state/centerTabs'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { dispatchCommandPalette } from './commandPaletteController'
 import { setKeyboardShortcutsOpen } from './keyboardShortcutsController'
@@ -113,7 +114,9 @@ export function executeAppMenuCommand(command: AppMenuCommand): void {
       return
     case 'toggle-left-panel': {
       if (!workspaceReady()) return
-      const { leftPanelOpen, setLeftPanelOpen } = useWorkbenchStore.getState()
+      const { centerTab, leftPanelOpen, setLeftPanelOpen } = useWorkbenchStore.getState()
+      // No-op on tabs without a left rail — preserve stored preference.
+      if (!centerTabHasLeftSidebar(centerTab)) return
       setLeftPanelOpen(!leftPanelOpen)
       return
     }

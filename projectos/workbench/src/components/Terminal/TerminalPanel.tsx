@@ -10,6 +10,7 @@ import {
 } from '../../layout/panelLayout'
 import TerminalPaneView from './TerminalPaneView'
 import { isDesktopApp } from '../../data/clientMode'
+import { effectiveLeftPanelOpen } from '../../state/centerTabs'
 import styles from './TerminalPanel.module.css'
 
 interface Props {
@@ -23,6 +24,7 @@ export default function TerminalPanel({ centerSideInset, presence }: Props) {
   const initIpcListeners = useTerminalStore((s) => s.initIpcListeners)
   const closePanel = useTerminalStore((s) => s.closePanel)
   const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
+  const centerTab = useWorkbenchStore((s) => s.centerTab)
   const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const settingsOpen = useWorkbenchStore((s) => s.settingsOpen)
@@ -60,7 +62,7 @@ export default function TerminalPanel({ centerSideInset, presence }: Props) {
 
   return (
     <div
-      className={`${styles.shell} ${styles.expanded} ${phase === 'exit' ? styles.shellExiting : ''} ${centerSideInset && leftPanelOpen ? styles.yieldLeftPanel : ''} ${rightPanelOpen ? styles.yieldRightPanel : ''} ${panelResizing ? styles.shellResizing : ''}`}
+      className={`${styles.shell} ${styles.expanded} ${phase === 'exit' ? styles.shellExiting : ''} ${centerSideInset && effectiveLeftPanelOpen(leftPanelOpen, centerTab) ? styles.yieldLeftPanel : ''} ${rightPanelOpen ? styles.yieldRightPanel : ''} ${panelResizing ? styles.shellResizing : ''}`}
       data-terminal-dock
     >
       <div className={`${styles.shellMotion} ${motionClass}`} onAnimationEnd={onAnimationEnd}>

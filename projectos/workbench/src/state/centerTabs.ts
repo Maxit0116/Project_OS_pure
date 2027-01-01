@@ -56,6 +56,27 @@ export const ALL_CENTER_TABS: readonly CenterTab[] = [
   'settings',
 ]
 
+/**
+ * Center tabs that own meaningful left-sidebar content.
+ * All other tabs must not reserve left-rail space or show left chrome toggles.
+ */
+export const CENTER_TABS_WITH_LEFT_SIDEBAR: readonly CenterTab[] = [
+  'code',
+  'function-map',
+  'spatial-captures',
+  'sessions',
+  'organization',
+]
+
+export function centerTabHasLeftSidebar(tab: CenterTab): boolean {
+  return (CENTER_TABS_WITH_LEFT_SIDEBAR as readonly string[]).includes(tab)
+}
+
+/** Preference ∩ availability — never mutates `leftPanelOpen`. */
+export function effectiveLeftPanelOpen(leftPanelOpen: boolean, tab: CenterTab): boolean {
+  return leftPanelOpen && centerTabHasLeftSidebar(tab)
+}
+
 export function isPinnedCenterTab(tab: CenterTab): boolean {
   return tab === 'function-map' || tab === 'code'
 }

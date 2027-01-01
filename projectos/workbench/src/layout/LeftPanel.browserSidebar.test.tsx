@@ -1,6 +1,15 @@
-import { renderToStaticMarkup } from 'react-dom/server'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
 import LeftPanel from './LeftPanel'
+import { ALL_CENTER_TABS, centerTabHasLeftSidebar } from '../state/centerTabs'
+
+const leftPanelSource = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), 'LeftPanel.tsx'),
+  'utf8',
+)
 
 describe('LeftPanel browser sidebar ownership', () => {
   it('does not host BrowserSidebar for the center-tab rail', () => {
@@ -14,5 +23,25 @@ describe('LeftPanel browser sidebar ownership', () => {
     expect(html).toContain('data-testid="function-map-inspector"')
     expect(html).not.toContain('c4-node-detail-drawer')
     expect(html).not.toContain('Architecture node details')
+  })
+
+  it('guards sidebar-less tabs before any unavailable fallback', () => {
+    // renderToStaticMarkup uses Zustand getServerSnapshot (initial state), so
+    // live centerTab writes are invisible across static renders. Assert the
+    // source-of-truth gate + that the fake fallback was removed.
+    expect(leftPanelSource).toContain('centerTabHasLeftSidebar(centerTab)')
+    expect(leftPanelSource).toContain('return null')
+    expect(leftPanelSource).not.toContain('unavailableForTab')
+    expect(leftPanelSource).not.toContain('sidebarUnavailable')
+
+    for (const tab of ALL_CENTER_TABS) {
+      if (centerTabHasLeftSidebar(tab)) {
+        expect(['code', 'function-map', 'spatial-captures', 'sessions', 'organization']).toContain(
+          tab,
+        )
+      } else {
+        expect(centerTabHasLeftSidebar(tab)).toBe(false)
+      }
+    }
   })
 })

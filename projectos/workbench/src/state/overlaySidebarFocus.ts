@@ -6,16 +6,16 @@
  * Leaving to `none` restores the snapshot — unless a center-tab switch asked
  * to suppress restore (tab policy then owns the sidebar).
  *
- * Center-tab policy:
- * - function-map / code / sessions / organization → force open left panel
- * - spatial-captures → leave left panel as-is
+ * Center-tab policy (see `centerTabHasLeftSidebar`):
+ * - Preference `leftPanelOpen` is preserved across tab switches.
+ * - Visibility is derived: `effectiveLeftPanelOpen = leftPanelOpen && hasSidebar`.
+ * - chromePatchForCenterTab only dismisses overlays; it never mutates leftPanelOpen.
  *
  * Sessions docks WorkingSessionRail into the left sidebar (not the canvas).
  * Organization docks LoopGraphRail into the left sidebar the same way.
- * Browser is an overlay and follows the collapse/restore rule above.
  */
 
-import type { CenterTab } from './workbenchStore'
+import type { CenterTab } from './centerTabs'
 
 export type CanvasOverlayKind =
   | 'none'
@@ -64,13 +64,12 @@ export function markSuppressOverlaySidebarRestore(): void {
   suppressRestoreOnce = true
 }
 
-export function shouldForceOpenLeftPanelOnTab(tab: CenterTab): boolean {
-  return (
-    tab === 'function-map' ||
-    tab === 'code' ||
-    tab === 'sessions' ||
-    tab === 'organization'
-  )
+/**
+ * @deprecated Force-open on tab switch was removed. Prefer
+ * `centerTabHasLeftSidebar` + derived `effectiveLeftPanelOpen`.
+ */
+export function shouldForceOpenLeftPanelOnTab(_tab: CenterTab): boolean {
+  return false
 }
 
 export function isOverlaySidebarFocusActive(): boolean {
@@ -131,11 +130,12 @@ export function syncLeftPanelWithOverlayTransition(
 }
 
 /**
- * Dismiss any open canvas overlay without restoring the sidebar snapshot,
- * then return the left-panel patch for the destination center tab.
+ * Dismiss any open canvas overlay without restoring the sidebar snapshot.
+ * Left-panel preference is intentionally not patched — visibility is derived
+ * from `centerTabHasLeftSidebar(tab)` at render time.
  */
 export function chromePatchForCenterTab(
-  tab: CenterTab,
+  _tab: CenterTab,
   dismissOverlay: () => void,
   isOverlayOpen: () => boolean,
 ): { leftPanelOpen?: boolean } {
@@ -148,9 +148,6 @@ export function chromePatchForCenterTab(
     leftPanelSnapshot = null
   }
 
-  if (shouldForceOpenLeftPanelOnTab(tab)) {
-    return { leftPanelOpen: true }
-  }
   return {}
 }
 

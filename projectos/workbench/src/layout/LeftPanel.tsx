@@ -16,6 +16,7 @@ import OutlinePanel from '../components/LeftSidebar/OutlinePanel'
 import TimelinePanel from '../components/LeftSidebar/TimelinePanel'
 import { getActiveEditorFilePath } from '../components/CodeEditor/editorPaneHelpers'
 import type { PanelMotionPhase } from '../hooks/usePanelPresence'
+import { centerTabHasLeftSidebar } from '../state/centerTabs'
 import styles from './LeftPanel.module.css'
 
 interface Props {
@@ -54,11 +55,11 @@ export default function LeftPanel({
     focusedEditorPaneId,
     editorSplitDirection,
   })
-  const showCodeTree = centerTab === 'code'
   const showCaptureMisc = centerTab === 'spatial-captures'
   const showMapNodeDetail = centerTab === 'function-map'
   const showSessionsRail = centerTab === 'sessions'
   const showOrganizationRail = centerTab === 'organization'
+  const leftSidebarAvailable = centerTabHasLeftSidebar(centerTab)
 
   const sessionsRailHostRef = useCallback((node: HTMLDivElement | null) => {
     registerSessionsWorkingRailHost(node)
@@ -85,6 +86,12 @@ export default function LeftPanel({
       registerOrganizationLoopRailHost(null)
     }
   }, [showOrganizationRail])
+
+  // Tabs without a left rail must never paint the fake "语义文件树" fallback,
+  // including during exit animations or direct renders outside AppShell gating.
+  if (!leftSidebarAvailable) {
+    return null
+  }
 
   const tabs = [
     { id: 'semantic', label: ts('tree.semantic') },
@@ -185,7 +192,7 @@ export default function LeftPanel({
               />
             </div>
           </>
-        ) : showCodeTree ? (
+        ) : (
           <>
             <div className={styles.header}>
               <div className={styles.headerTop}>
@@ -224,22 +231,6 @@ export default function LeftPanel({
                   <TimelinePanel filePath={activeEditorFile} />
                 </LeftSidebarSection>
               </div>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className={styles.header}>
-              <div className={styles.headerTop}>
-                <span className={styles.title}>{ts('tree.title')}</span>
-                {drawer && onClose && (
-                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
-                    ×
-                  </Button>
-                )}
-              </div>
-            </div>
-            <div className={styles.body}>
-              <div className={styles.sidebarUnavailable}>{ts('tree.unavailableForTab')}</div>
             </div>
           </>
         )}

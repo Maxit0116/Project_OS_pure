@@ -8,6 +8,7 @@ import { useState } from 'react'
 import { isDesktopApp } from '../data/clientMode'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useProductLabStore } from '../state/productLabStore'
+import { centerTabHasLeftSidebar } from '../state/centerTabs'
 import { useI18n } from '../i18n'
 import AccountMenu from './AccountMenu'
 import { invokeMainPrompt } from '../components/MainPrompt/invokeMainPrompt'
@@ -22,8 +23,10 @@ interface Props {
 export default function WorkbenchChromeActions({ onOpenSettings, compact = false }: Props) {
   const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
   const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
+  const centerTab = useWorkbenchStore((s) => s.centerTab)
   const setLeftPanelOpen = useWorkbenchStore((s) => s.setLeftPanelOpen)
   const setRightPanelOpen = useWorkbenchStore((s) => s.setRightPanelOpen)
+  const leftSidebarAvailable = centerTabHasLeftSidebar(centerTab)
   const labActiveSessionId = useProductLabStore((s) => s.document.activeSessionId)
   const labActiveStatus = useProductLabStore((s) => {
     const id = s.document.activeSessionId
@@ -87,16 +90,19 @@ export default function WorkbenchChromeActions({ onOpenSettings, compact = false
             </span>
           </button>
         ) : null}
-        <button
-          type="button"
-          className={`${styles.panelToggle} ${leftPanelOpen ? styles.panelToggleActive : ''}`}
-          onClick={() => setLeftPanelOpen(!leftPanelOpen)}
-          aria-label={ts('topBar.toggleTree')}
-          aria-pressed={leftPanelOpen}
-          title={ts('tree.title')}
-        >
-          <PanelLeft size={iconSize} strokeWidth={1.75} aria-hidden />
-        </button>
+        {leftSidebarAvailable ? (
+          <button
+            type="button"
+            className={`${styles.panelToggle} ${leftPanelOpen ? styles.panelToggleActive : ''}`}
+            data-left-panel-toggle=""
+            onClick={() => setLeftPanelOpen(!leftPanelOpen)}
+            aria-label={ts('topBar.toggleTree')}
+            aria-pressed={leftPanelOpen}
+            title={ts('tree.title')}
+          >
+            <PanelLeft size={iconSize} strokeWidth={1.75} aria-hidden />
+          </button>
+        ) : null}
         <button
           type="button"
           className={`${styles.panelToggle} ${labActive ? styles.panelToggleActive : ''}`}

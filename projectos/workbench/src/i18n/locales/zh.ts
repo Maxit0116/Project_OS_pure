@@ -4034,7 +4034,6 @@ const zh = {
     directoryLoading: '正在读取文件夹…',
     directoryError: '无法读取这个文件夹。',
     folderEmpty: '空文件夹',
-    unavailableForTab: '文件树仅在 Code / Diff 中可用。',
   },
   outline: {
     title: '大纲',
