@@ -19,6 +19,7 @@ export const EVAL_SUITE_IDS: readonly EvalSuiteId[] = [
   "runtime-fullstack",
   "hard-engineering",
   "tier3-engineering",
+  "x5b-hard-regressions",
   "multi-lang-commit-replay",
   "stress",
   "all",

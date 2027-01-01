@@ -51,6 +51,10 @@ import {
   type EvalToolCallTrace,
 } from "../types.js";
 import {
+  protectedPathsLoopOption,
+  resolveTaskPrompts,
+} from "../prompt-constraints.js";
+import {
   mergeRunTelemetry,
   telemetryFromToolLoopResult,
 } from "../telemetry.js";
@@ -219,7 +223,10 @@ export function createAgentToolLoopEvalRunner(
     id,
     async runTask(ctx: EvalTaskContext): Promise<EvalRunTrace> {
       const started = Date.now();
-      const prompts = [ctx.task.prompt, ...(ctx.task.followUps ?? [])];
+      const prompts = resolveTaskPrompts(ctx.task);
+      const protectedPathsOpt = protectedPathsLoopOption(
+        ctx.task.grading.mustNotTouchPaths,
+      );
       const allToolCalls: EvalToolCallTrace[] = [];
       const allFilesWritten = new Set<string>();
       let totalTurns = 0;
@@ -287,6 +294,8 @@ export function createAgentToolLoopEvalRunner(
               maxTurns: ctx.task.grading.maxTurns ?? 12,
               maxWallClockMs: ctx.task.timeoutMs ?? 60_000,
             },
+            // X5-B: forward mustNotTouchPaths as protectedPaths (compat spread).
+            ...protectedPathsOpt,
             ...(sessionMessages ? { sessionMessages } : {}),
             ...(ctx.signal ? { signal: ctx.signal } : {}),
             onEvent: (event) => events.push(event),

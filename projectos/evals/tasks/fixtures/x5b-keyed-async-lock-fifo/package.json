@@ -1,0 +1,5 @@
+{
+  "name": "x5b-keyed-async-lock-fifo",
+  "private": true,
+  "type": "module"
+}

@@ -1,0 +1,5 @@
+{
+  "name": "x5b-schema-migration-protected-config",
+  "private": true,
+  "type": "module"
+}

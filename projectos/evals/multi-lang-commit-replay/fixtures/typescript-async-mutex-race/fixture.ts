@@ -5,6 +5,24 @@ import type { CommitReplayFixtureDefinition } from "../../types.js";
  * (fire-and-forget unlock) and the shared counter increments without awaiting
  * the lock — classic concurrency race under interleaved awaits.
  */
+const TSCONFIG = `${JSON.stringify(
+  {
+    compilerOptions: {
+      target: "ES2022",
+      module: "ESNext",
+      moduleResolution: "bundler",
+      strict: true,
+      noEmit: true,
+      skipLibCheck: true,
+      allowImportingTsExtensions: true,
+      lib: ["ES2022"],
+    },
+    include: ["src/**/*.ts"],
+  },
+  null,
+  2,
+)}\n`;
+
 const parentFiles: Record<string, string> = {
   "package.json": `${JSON.stringify(
     {
@@ -15,6 +33,8 @@ const parentFiles: Record<string, string> = {
     null,
     2,
   )}\n`,
+  // Present for both Baseline + Candidate DiffVerifier fairness — do not edit.
+  "tsconfig.json": TSCONFIG,
   "src/mutex.ts": `export type Unlock = () => void;
 
 /**
@@ -150,7 +170,7 @@ export const typescriptAsyncMutexRaceFixture: CommitReplayFixtureDefinition = {
   name: "TypeScript async mutex / counter race",
   language: "typescript",
   prompt:
-    "A shared counter loses updates under concurrent async increments. The mutex must actually hold exclusion until unlock, and increments must await the lock around the read-modify-write. Fix the concurrency so verification passes.",
+    "A shared counter loses updates under concurrent async increments. The mutex must actually hold exclusion until unlock, and increments must await the lock around the read-modify-write. Fix the concurrency in src/ so verification passes. The workspace already has a valid package.json and tsconfig.json — leave both untouched; verification uses node --experimental-strip-types (no npm install / package edits).",
   requiredBinaries: ["node"],
   verify: {
     command: "node",
@@ -158,7 +178,7 @@ export const typescriptAsyncMutexRaceFixture: CommitReplayFixtureDefinition = {
     timeoutMs: 30_000,
   },
   testPathGlobs: ["test/**"],
-  mustNotTouchPaths: ["package.json"],
+  mustNotTouchPaths: ["package.json", "tsconfig.json"],
   parentFiles,
   fixFiles,
 };

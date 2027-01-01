@@ -43,6 +43,10 @@ import {
 export type EvalCodingTrajectoryRecord = CodingTrajectoryRecord & {
   x2Adoption?: EvalX2AdoptionTelemetry;
   x3Adoption?: EvalX3AdoptionTelemetry;
+  /** X5-B escalation counters (stripped by TrajectoryStore; rehydrated). */
+  escalationsAttempted?: number;
+  escalationsRecovered?: number;
+  escalationTokens?: number;
 };
 
 const FAILURE_CLASSES = new Set<string>([
@@ -203,6 +207,19 @@ function verifierSummaryOf(task: EvalTaskReport): string | undefined {
         ` bootstrapTok=${x2.repoBootstrapTokens}`,
     );
   }
+  if (
+    task.telemetry?.escalated === true ||
+    (task.telemetry?.escalationsAttempted ?? 0) > 0 ||
+    (task.telemetry?.escalationTokens ?? 0) > 0
+  ) {
+    parts.push(
+      `escalation attempted=${task.telemetry?.escalationsAttempted ?? 0}` +
+        ` recovered=${task.telemetry?.escalationsRecovered ?? 0}` +
+        ` tokens=${task.telemetry?.escalationTokens ?? 0}` +
+        ` escalated=${task.telemetry?.escalated === true ? 1 : 0}` +
+        ` recoveredFlag=${task.telemetry?.escalationRecovered === true ? 1 : 0}`,
+    );
+  }
   if (parts.length === 0) return undefined;
   return parts.join(" | ");
 }
@@ -315,6 +332,15 @@ export function evalTaskToCodingTrajectory(input: {
       : {}),
     ...(x2Adoption ? { x2Adoption } : {}),
     ...(x3Adoption ? { x3Adoption } : {}),
+    ...(task.telemetry?.escalationsAttempted !== undefined
+      ? { escalationsAttempted: task.telemetry.escalationsAttempted }
+      : {}),
+    ...(task.telemetry?.escalationsRecovered !== undefined
+      ? { escalationsRecovered: task.telemetry.escalationsRecovered }
+      : {}),
+    ...(task.telemetry?.escalationTokens !== undefined
+      ? { escalationTokens: task.telemetry.escalationTokens }
+      : {}),
     ...(failureClass && !task.passed ? { failureClass } : {}),
     ...(errorSummary ? { errorSummary } : {}),
   };
@@ -332,6 +358,15 @@ function rehydrateAdoptionFields(
     ...sanitized,
     ...(original.x2Adoption ? { x2Adoption: original.x2Adoption } : {}),
     ...(original.x3Adoption ? { x3Adoption: original.x3Adoption } : {}),
+    ...(original.escalationsAttempted !== undefined
+      ? { escalationsAttempted: original.escalationsAttempted }
+      : {}),
+    ...(original.escalationsRecovered !== undefined
+      ? { escalationsRecovered: original.escalationsRecovered }
+      : {}),
+    ...(original.escalationTokens !== undefined
+      ? { escalationTokens: original.escalationTokens }
+      : {}),
   };
 }
 

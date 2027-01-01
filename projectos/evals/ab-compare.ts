@@ -108,6 +108,22 @@ export interface AbCompareReport {
      * x2Adoption so older artifacts stay readable).
      */
     x2Adoption: AbX2AdoptionPair;
+    /**
+     * X5-B escalation counters for `--escalate-on-fail` A/B scorecards
+     * (zeros when reports omit them).
+     */
+    escalation: {
+      baseline: {
+        escalationsAttempted: number;
+        escalationsRecovered: number;
+        escalationTokens: number;
+      };
+      candidate: {
+        escalationsAttempted: number;
+        escalationsRecovered: number;
+        escalationTokens: number;
+      };
+    };
   };
   mcnemar: AbMcNemarSummary;
   tasks: readonly AbTaskRow[];
@@ -160,6 +176,20 @@ export function x2AdoptionTotalsOf(report: EvalReport): EvalX2AdoptionTotals {
   const raw = report.telemetryTotals?.x2Adoption;
   if (!raw) return emptyX2AdoptionTotals();
   return { ...raw };
+}
+
+/** Extract X5-B escalation totals from a report (zeros when absent). */
+export function escalationTotalsOf(report: EvalReport): {
+  escalationsAttempted: number;
+  escalationsRecovered: number;
+  escalationTokens: number;
+} {
+  const t = report.telemetryTotals;
+  return {
+    escalationsAttempted: t?.escalationsAttempted ?? 0,
+    escalationsRecovered: t?.escalationsRecovered ?? 0,
+    escalationTokens: t?.escalationTokens ?? 0,
+  };
 }
 
 function failureCategoryOf(task: EvalTaskReport): FailureTaxonomy | null {
@@ -292,6 +322,10 @@ export function compareAbReports(
         baseline: x2AdoptionTotalsOf(baseline),
         candidate: x2AdoptionTotalsOf(candidate),
       },
+      escalation: {
+        baseline: escalationTotalsOf(baseline),
+        candidate: escalationTotalsOf(candidate),
+      },
     },
     mcnemar: computeMcNemarSummary(rows),
     tasks: rows,
@@ -370,6 +404,21 @@ export function renderAbCompareMarkdown(report: AbCompareReport): string {
   lines.push(formatV30CeilingTelemetryLine(h.v30Ceiling.candidate, {
     label: "Candidate V30 ceiling",
   }));
+  lines.push("");
+  lines.push(`## Escalation telemetry (X5-B)`);
+  lines.push("");
+  const esc = h.escalation;
+  lines.push(`| Metric | Baseline | Candidate | Δ |`);
+  lines.push(`|---|---:|---:|---:|`);
+  lines.push(
+    `| escalationsAttempted | ${fmtNum(esc.baseline.escalationsAttempted, 0)} | ${fmtNum(esc.candidate.escalationsAttempted, 0)} | ${fmtNum(esc.candidate.escalationsAttempted - esc.baseline.escalationsAttempted, 0)} |`,
+  );
+  lines.push(
+    `| escalationsRecovered | ${fmtNum(esc.baseline.escalationsRecovered, 0)} | ${fmtNum(esc.candidate.escalationsRecovered, 0)} | ${fmtNum(esc.candidate.escalationsRecovered - esc.baseline.escalationsRecovered, 0)} |`,
+  );
+  lines.push(
+    `| escalationTokens | ${fmtNum(esc.baseline.escalationTokens, 0)} | ${fmtNum(esc.candidate.escalationTokens, 0)} | ${fmtPct(pctDelta(esc.baseline.escalationTokens, esc.candidate.escalationTokens))} |`,
+  );
   lines.push("");
   lines.push(`## X2 adoption telemetry`);
   lines.push("");

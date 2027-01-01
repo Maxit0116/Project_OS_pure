@@ -76,6 +76,9 @@ export function buildReport(input: {
   let cacheReadTokens = 0;
   let escalatedTasks = 0;
   let escalationRecoveredTasks = 0;
+  let escalationsAttempted = 0;
+  let escalationsRecovered = 0;
+  let escalationTokens = 0;
   let exploreCalls = 0;
   let subagentTokens = 0;
   let zeroDiffNudgesTriggered = 0;
@@ -119,6 +122,9 @@ export function buildReport(input: {
     if (t.telemetry.escalationRecovered === true) {
       escalationRecoveredTasks += 1;
     }
+    escalationsAttempted += t.telemetry.escalationsAttempted ?? 0;
+    escalationsRecovered += t.telemetry.escalationsRecovered ?? 0;
+    escalationTokens += t.telemetry.escalationTokens ?? 0;
     if (
       t.telemetry.exploreCalls !== undefined ||
       t.telemetry.subagentTokens !== undefined
@@ -270,8 +276,18 @@ export function buildReport(input: {
               ? { x2Adoption: { ...x2AdoptionTotals } }
               : {}),
             ...(x3AdoptionTotals ? { x3Adoption: { ...x3AdoptionTotals } } : {}),
-            ...(escalatedTasks > 0 || escalationRecoveredTasks > 0
-              ? { escalatedTasks, escalationRecoveredTasks }
+            ...(escalatedTasks > 0 ||
+            escalationRecoveredTasks > 0 ||
+            escalationsAttempted > 0 ||
+            escalationsRecovered > 0 ||
+            escalationTokens > 0
+              ? {
+                  escalatedTasks,
+                  escalationRecoveredTasks,
+                  escalationsAttempted,
+                  escalationsRecovered,
+                  escalationTokens,
+                }
               : {}),
           },
         }
@@ -310,11 +326,16 @@ export function renderMarkdownReport(report: EvalReport): string {
     );
     if (
       (tel.escalatedTasks ?? 0) > 0 ||
-      (tel.escalationRecoveredTasks ?? 0) > 0
+      (tel.escalationRecoveredTasks ?? 0) > 0 ||
+      (tel.escalationsAttempted ?? 0) > 0 ||
+      (tel.escalationTokens ?? 0) > 0
     ) {
       lines.push(
         `- **Escalation**: escalated=${tel.escalatedTasks ?? 0},` +
-          ` recovered=${tel.escalationRecoveredTasks ?? 0}`,
+          ` recovered=${tel.escalationRecoveredTasks ?? 0},` +
+          ` attempted=${tel.escalationsAttempted ?? 0},` +
+          ` recoveredCount=${tel.escalationsRecovered ?? 0},` +
+          ` tokens=${tel.escalationTokens ?? 0}`,
       );
     }
     const vm = tel.verifierMetrics;

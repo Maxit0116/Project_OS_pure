@@ -42,6 +42,7 @@ export type EvalTaskSuite =
   | "runtime-fullstack"
   | "hard-engineering"
   | "tier3-engineering"
+  | "x5b-hard-regressions"
   | "multi-lang-commit-replay";
 
 /**
@@ -330,6 +331,20 @@ export interface EvalRunTelemetry {
    * (winner promoted and post-escalation verify passed).
    */
   escalationRecovered?: boolean;
+  /**
+   * X5-B: number of Best-of-N escalation candidates attempted (capped at N=2).
+   * 0 when escalation was not armed / not invoked.
+   */
+  escalationsAttempted?: number;
+  /**
+   * X5-B: count of escalation recoveries for this task (0 or 1).
+   */
+  escalationsRecovered?: number;
+  /**
+   * X5-B: tokens spent inside the failure-escalation pipeline (failure brief
+   * + candidate runs), subject to the eval-side token budget cap.
+   */
+  escalationTokens?: number;
 }
 
 /**
@@ -459,6 +474,12 @@ export interface EvalReportTelemetryTotals {
   escalatedTasks?: number;
   /** X4-B: tasks recovered by failure escalation. */
   escalationRecoveredTasks?: number;
+  /** X5-B: suite sum of escalation candidates attempted. */
+  escalationsAttempted?: number;
+  /** X5-B: suite sum of escalation recoveries. */
+  escalationsRecovered?: number;
+  /** X5-B: suite sum of escalation pipeline tokens. */
+  escalationTokens?: number;
   /** Suite-level DiffVerifier counters. */
   verifierMetrics: EvalVerifierMetrics;
   /** Suite-level `explore_codebase` call count (Path C V14-1). */
