@@ -26,6 +26,7 @@ import {
   clampHubPoint,
   defaultStageRadialAnchor,
   defaultStageRadialAnchorRatios,
+  describeArcSectorSelectFrame,
   describeRoundedArcSector,
   hitPrimarySector,
   hitSecondaryAction,
@@ -131,7 +132,23 @@ function buildStaticSectorPaths(): string[] {
   })
 }
 
+function buildStaticSectorFrames(): string[] {
+  return Array.from({ length: STAGE_RADIAL_SECTOR_COUNT }, (_, index) => {
+    const { start, end } = sectorAngleRange(index)
+    return describeArcSectorSelectFrame(
+      DIAL_CENTER,
+      DIAL_CENTER,
+      STAGE_RADIAL_R_PRIMARY_INNER,
+      STAGE_RADIAL_R_PRIMARY_OUTER,
+      start,
+      end,
+      8,
+    )
+  })
+}
+
 const STATIC_SECTOR_PATHS = buildStaticSectorPaths()
+const STATIC_SECTOR_FRAMES = buildStaticSectorFrames()
 
 export default function StageRadialMenu() {
   const { ts } = useI18n()
@@ -175,6 +192,8 @@ export default function StageRadialMenu() {
   const [bloomSector, setBloomSector] = useState<number | null>(null)
   const [hoverSector, setHoverSector] = useState<number | null>(null)
   const [hoverSecondary, setHoverSecondary] = useState<number | null>(null)
+  const [pressedSector, setPressedSector] = useState<number | null>(null)
+  const [pressedSecondary, setPressedSecondary] = useState<number | null>(null)
   const [dragging, setDragging] = useState(false)
 
   const collapseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -231,6 +250,8 @@ export default function StageRadialMenu() {
     setBloomSector(null)
     setHoverSector(null)
     setHoverSecondary(null)
+    setPressedSector(null)
+    setPressedSecondary(null)
     lockedSectorRef.current = null
   }, [clearCollapseTimer])
 
@@ -667,6 +688,9 @@ export default function StageRadialMenu() {
                     (STAGE_RADIAL_R_PRIMARY_INNER + STAGE_RADIAL_R_PRIMARY_OUTER) / 2
                   const iconPos = polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR, mid)
                   const path = STATIC_SECTOR_PATHS[index] ?? ''
+                  const frame = STATIC_SECTOR_FRAMES[index] ?? ''
+                  const selected = pressedSector === index && pressedSecondary == null
+                  const sectorScale = active || bloomed ? 1.045 : 1
                   return (
                     <g key={sector.id}>
                       <motion.path
@@ -691,17 +715,41 @@ export default function StageRadialMenu() {
                                   ? 'agent-flow'
                                   : undefined
                         }
+                        onPointerDown={(event) => {
+                          event.stopPropagation()
+                          setPressedSector(index)
+                          setPressedSecondary(null)
+                        }}
+                        onFocus={() => {
+                          setPressedSector(index)
+                          setPressedSecondary(null)
+                        }}
                         onClick={(event) => {
                           event.stopPropagation()
                           commitSector(sector)
                         }}
                         animate={
-                          reduceMotion
-                            ? undefined
-                            : { scale: active || bloomed ? 1.045 : 1 }
+                          reduceMotion ? undefined : { scale: sectorScale }
                         }
                         transition={softTransition}
                         style={{ transformOrigin: `${DIAL_CENTER}px ${DIAL_CENTER}px` }}
+                      />
+                      <motion.path
+                        d={frame}
+                        className={`${styles.sectorSelectFrame}${
+                          selected ? ` ${styles.sectorSelectFrameVisible}` : ''
+                        }`}
+                        aria-hidden
+                        data-stage-radial-select-frame="sector"
+                        data-stage-radial-select-sector={sector.id}
+                        animate={
+                          reduceMotion ? undefined : { scale: sectorScale }
+                        }
+                        transition={softTransition}
+                        style={{
+                          transformOrigin: `${DIAL_CENTER}px ${DIAL_CENTER}px`,
+                          pointerEvents: 'none',
+                        }}
                       />
                       <foreignObject
                         x={iconPos.x - 14}
@@ -739,11 +787,22 @@ export default function StageRadialMenu() {
                         range.end,
                         6,
                       )
+                      const frame = describeArcSectorSelectFrame(
+                        DIAL_CENTER,
+                        DIAL_CENTER,
+                        STAGE_RADIAL_R_SECONDARY_INNER,
+                        STAGE_RADIAL_R_SECONDARY_OUTER,
+                        range.start,
+                        range.end,
+                        6,
+                      )
                       const angle = secondaryActionAngle(bloomSector, actionIndex, count)
                       const iconR =
                         (STAGE_RADIAL_R_SECONDARY_INNER + STAGE_RADIAL_R_SECONDARY_OUTER) / 2
                       const iconPos = polarToCartesian(DIAL_CENTER, DIAL_CENTER, iconR, angle)
                       const active = hoverSecondary === actionIndex
+                      const selected = pressedSecondary === actionIndex
+                      const secondaryScale = active ? 1.03 : 1
                       const toolAttr =
                         action.id === 'diagram-graph'
                           ? 'diagram-graph'
@@ -777,7 +836,7 @@ export default function StageRadialMenu() {
                                 ? { opacity: 0 }
                                 : { opacity: 0, scale: 0.92 }
                             }
-                            animate={{ opacity: 1, scale: active ? 1.03 : 1 }}
+                            animate={{ opacity: 1, scale: secondaryScale }}
                             exit={
                               reduceMotion
                                 ? { opacity: 0 }
@@ -785,6 +844,15 @@ export default function StageRadialMenu() {
                             }
                             transition={softTransition}
                             style={{ transformOrigin: `${DIAL_CENTER}px ${DIAL_CENTER}px` }}
+                            onPointerDown={(event) => {
+                              event.stopPropagation()
+                              setPressedSector(bloomSector)
+                              setPressedSecondary(actionIndex)
+                            }}
+                            onFocus={() => {
+                              setPressedSector(bloomSector)
+                              setPressedSecondary(actionIndex)
+                            }}
                             onClick={(event) => {
                               event.stopPropagation()
                               commitSecondary(sectors[bloomSector]!, actionIndex)
@@ -794,6 +862,29 @@ export default function StageRadialMenu() {
                               setHoverSecondary((prev) =>
                                 prev === actionIndex ? prev : actionIndex,
                               )
+                            }}
+                          />
+                          <motion.path
+                            d={frame}
+                            className={`${styles.secondarySelectFrame}${
+                              selected ? ` ${styles.secondarySelectFrameVisible}` : ''
+                            }`}
+                            aria-hidden
+                            data-stage-radial-select-frame="ring"
+                            data-stage-radial-select-secondary={action.id}
+                            initial={
+                              reduceMotion ? undefined : { scale: 0.92 }
+                            }
+                            animate={
+                              reduceMotion ? undefined : { scale: secondaryScale }
+                            }
+                            exit={
+                              reduceMotion ? undefined : { scale: 0.94 }
+                            }
+                            transition={softTransition}
+                            style={{
+                              transformOrigin: `${DIAL_CENTER}px ${DIAL_CENTER}px`,
+                              pointerEvents: 'none',
                             }}
                           />
                           <foreignObject

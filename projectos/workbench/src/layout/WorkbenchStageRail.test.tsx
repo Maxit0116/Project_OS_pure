@@ -486,4 +486,26 @@ describe('WorkbenchStageRail', () => {
     expect(css).toContain('.secondaryArc')
     expect(css).not.toContain('.secondaryPill')
   })
+
+  it('uses sector and ring shaped select frames instead of rectangular SVG outlines', () => {
+    expect(radialStyles.sectorSelectFrame).toBeTruthy()
+    expect(radialStyles.secondarySelectFrame).toBeTruthy()
+    const cssPath = join(
+      dirname(fileURLToPath(import.meta.url)),
+      'stageRadial/StageRadialMenu.module.css',
+    )
+    const css = readFileSync(cssPath, 'utf8')
+    const menuPath = join(
+      dirname(fileURLToPath(import.meta.url)),
+      'stageRadial/StageRadialMenu.tsx',
+    )
+    const source = readFileSync(menuPath, 'utf8')
+    expect(css).toMatch(/\.sectorPath:focus[\s\S]*outline:\s*none/s)
+    expect(css).toMatch(/\.secondaryArc:focus[\s\S]*outline:\s*none/s)
+    expect(css).toContain('.sectorSelectFrame')
+    expect(css).toContain('.secondarySelectFrame')
+    expect(source).toContain('describeArcSectorSelectFrame')
+    expect(source).toContain('data-stage-radial-select-frame="sector"')
+    expect(source).toContain('data-stage-radial-select-frame="ring"')
+  })
 })

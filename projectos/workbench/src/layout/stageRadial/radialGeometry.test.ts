@@ -6,6 +6,7 @@ import {
   clampExpandedDialCenter,
   clampHubPoint,
   defaultStageRadialAnchor,
+  describeArcSectorSelectFrame,
   describeRoundedArcSector,
   hitPrimarySector,
   hitSecondaryAction,
@@ -24,6 +25,7 @@ import {
   STAGE_RADIAL_R_PRIMARY_OUTER,
   STAGE_RADIAL_R_SECONDARY_INNER,
   STAGE_RADIAL_R_SECONDARY_OUTER,
+  STAGE_RADIAL_SELECT_OUTSET_PX,
   STAGE_RADIAL_SECONDARY_GAP_HALF_DEG,
   STAGE_RADIAL_SECONDARY_MID_R,
   STAGE_RADIAL_SECTOR_COUNT,
@@ -61,6 +63,21 @@ describe('radialGeometry', () => {
     expect(path.includes('A ')).toBe(true)
     expect(path.endsWith('Z')).toBe(true)
     expect(path.length).toBeGreaterThan(40)
+  })
+
+  it('builds a wrapping select frame outside the sector / ring path', () => {
+    expect(STAGE_RADIAL_SELECT_OUTSET_PX).toBeGreaterThan(0)
+    const sector = describeRoundedArcSector(160, 160, 60, 114, 350, 40, 8)
+    const frame = describeArcSectorSelectFrame(160, 160, 60, 114, 350, 40, 8)
+    expect(frame.startsWith('M ')).toBe(true)
+    expect(frame.endsWith('Z')).toBe(true)
+    expect(frame).not.toBe(sector)
+
+    const ring = describeRoundedArcSector(160, 160, 122, 162, 10, 40, 6)
+    const ringFrame = describeArcSectorSelectFrame(160, 160, 122, 162, 10, 40, 6)
+    expect(ringFrame.startsWith('M ')).toBe(true)
+    expect(ringFrame.endsWith('Z')).toBe(true)
+    expect(ringFrame).not.toBe(ring)
   })
 
   it('enforces a single unified STAGE_RADIAL_GAP_PX across all four boundaries', () => {

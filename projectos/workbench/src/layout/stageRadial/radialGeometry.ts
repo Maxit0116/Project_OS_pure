@@ -211,6 +211,38 @@ export function describeRoundedArcSector(
   ].join(' ')
 }
 
+/** Outset (px) of the click/focus selection frame around a sector or ring. */
+export const STAGE_RADIAL_SELECT_OUTSET_PX = 3
+
+/**
+ * Selection frame that wraps a rounded annular sector.
+ * Radii grow outward and the angular span expands so the stroke sits
+ * outside the sector / ring instead of using the SVG bounding box.
+ */
+export function describeArcSectorSelectFrame(
+  cx: number,
+  cy: number,
+  rInner: number,
+  rOuter: number,
+  startAngle: number,
+  endAngle: number,
+  cornerRadius = 8,
+  outsetPx = STAGE_RADIAL_SELECT_OUTSET_PX,
+): string {
+  const outset = Math.max(0, outsetPx)
+  const mid = Math.max(1, (rInner + rOuter) / 2)
+  const angPad = (outset / mid) * (180 / Math.PI)
+  return describeRoundedArcSector(
+    cx,
+    cy,
+    Math.max(1, rInner - outset),
+    rOuter + outset,
+    startAngle - angPad,
+    endAngle + angPad,
+    cornerRadius + outset,
+  )
+}
+
 export function hitZoneForRadius(
   r: number,
   radii: {

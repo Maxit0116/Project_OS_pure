@@ -180,12 +180,34 @@
   stroke-width: 1.25;
   cursor: pointer;
   pointer-events: auto;
+  outline: none;
   transition: fill 100ms var(--ease-out, ease-out), stroke 100ms var(--ease-out, ease-out);
+}
+
+.sectorPath:focus,
+.sectorPath:focus-visible {
+  outline: none;
 }
 
 .sectorPathActive {
   fill: var(--tech-text-primary);
   stroke: var(--tech-text-primary);
+}
+
+.sectorSelectFrame {
+  fill: none;
+  stroke: var(--tech-text-primary);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  opacity: 0;
+  pointer-events: none;
+  outline: none;
+  transition: opacity 100ms var(--ease-out, ease-out);
+}
+
+.sectorPath:focus + .sectorSelectFrame,
+.sectorSelectFrameVisible {
+  opacity: 1;
 }
 
 .sectorIcon {
@@ -277,12 +299,34 @@
   stroke-width: 1.25;
   cursor: pointer;
   pointer-events: auto;
+  outline: none;
   transition: fill 100ms var(--ease-out, ease-out), stroke 100ms var(--ease-out, ease-out);
+}
+
+.secondaryArc:focus,
+.secondaryArc:focus-visible {
+  outline: none;
 }
 
 .secondaryArcActive {
   fill: var(--tech-text-primary);
   stroke: var(--tech-text-primary);
+}
+
+.secondarySelectFrame {
+  fill: none;
+  stroke: var(--tech-text-primary);
+  stroke-width: 1.75;
+  stroke-linejoin: round;
+  opacity: 0;
+  pointer-events: none;
+  outline: none;
+  transition: opacity 100ms var(--ease-out, ease-out);
+}
+
+.secondaryArc:focus + .secondarySelectFrame,
+.secondarySelectFrameVisible {
+  opacity: 1;
 }
 
 .secondaryArcIcon {
@@ -315,8 +359,10 @@
 @media (prefers-reduced-motion: reduce) {
   .sectorPath,
   .sectorIcon,
+  .sectorSelectFrame,
   .secondaryArc,
   .secondaryArcIcon,
+  .secondarySelectFrame,
   .pill {
     transition: none;
   }
