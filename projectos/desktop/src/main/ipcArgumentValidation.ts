@@ -13,6 +13,7 @@ const PROJECTOS_IPC_SIGNATURES = {
   getStructureScanProgress: ['string'],
   cancelStructureScan: ['string'],
   cancelAsk: ['string'],
+  getWorkspaceSnapshot: ['string'],
   getProjectGraph: ['string'],
   getSemanticTree: ['string'],
   listWorkspaceDirectory: ['string', 'string'],

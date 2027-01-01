@@ -251,6 +251,18 @@ export function seedSampleWireframePack(
     };
   }
 
+  // Skip rewrite when a valid draft sample already exists on disk — open path
+  // was rewriting HTML on every workspace open.
+  if (existing?.status === "draft" && isValidSampleDraft(existing)) {
+    return {
+      pack: existing,
+      created: false,
+      gapsSeeded: false,
+      skipped: true,
+      reason: "Sample draft already present",
+    };
+  }
+
   const sample = buildSampleTeamBoardPack(
     existing?.createdAt ?? new Date().toISOString(),
   );
@@ -262,6 +274,14 @@ export function seedSampleWireframePack(
     gapsSeeded,
     skipped: false,
   };
+}
+
+function isValidSampleDraft(pack: WireframePack): boolean {
+  if (pack.id !== SAMPLE_WIREFRAME_PACK_ID) return false;
+  if (!Array.isArray(pack.screens) || pack.screens.length === 0) return false;
+  const requiredScreenIds = ["scr_list", "scr_detail", "scr_empty", "scr_error"];
+  const ids = new Set(pack.screens.map((screen) => screen.id));
+  return requiredScreenIds.every((id) => ids.has(id));
 }
 
 function seedSampleGaps(workspaceRoot: string, pack: WireframePack): boolean {

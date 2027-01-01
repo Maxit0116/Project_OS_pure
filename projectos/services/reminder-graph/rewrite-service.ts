@@ -114,9 +114,9 @@ export function getOrSeedReminderTimeline(
   return writeReminderTimeline(workspaceRoot, demo);
 }
 
-export function refreshReminderBindings(
+export async function refreshReminderBindings(
   workspaceRoot: string,
-): ReminderTimelineDocument {
+): Promise<ReminderTimelineDocument> {
   const current = getOrSeedReminderTimeline(workspaceRoot);
   return watchAndPersistBindings(workspaceRoot, current);
 }

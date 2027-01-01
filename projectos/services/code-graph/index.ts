@@ -6,6 +6,7 @@ export {
   setCodeGraphWorkspaceEnabled,
   shouldAutoStartCodeGraph,
   startCodeGraphWorkspace,
+  startCodeGraphWorkspaceAsync,
   stopAllCodeGraphWorkspaces,
   stopCodeGraphWorkspace,
   hookCodeGraphProcessExit,

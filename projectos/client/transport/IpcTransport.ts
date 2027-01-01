@@ -257,6 +257,12 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("cancelAsk", projectId);
   }
 
+  getWorkspaceSnapshot(
+    projectId: string,
+  ): Promise<import("../../contracts/api.js").WorkspaceOpenSnapshot> {
+    return this.invoke("getWorkspaceSnapshot", projectId);
+  }
+
   getProjectGraph(projectId: string): Promise<ProjectGraph> {
     return this.invoke("getProjectGraph", projectId);
   }

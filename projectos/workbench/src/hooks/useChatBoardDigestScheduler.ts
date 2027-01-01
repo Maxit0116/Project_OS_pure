@@ -6,7 +6,8 @@ import { useWorkbenchStore } from '../state/workbenchStore'
 /** Poll every 2 minutes to match the configured local HH:mm window with catch-up. */
 const CHAT_DIGEST_POLL_MS = 2 * 60 * 1000
 
-export function useChatBoardDigestScheduler() {
+export function useChatBoardDigestScheduler(options?: { idleDeferMs?: number }) {
+  const idleDeferMs = options?.idleDeferMs ?? 0
   const phase = useWorkbenchStore((s) => s.phase)
   const projectId = useWorkbenchStore((s) => s.project?.projectId ?? null)
   const loadForWorkspace = useTeamBoardStore((s) => s.loadForWorkspace)
@@ -17,6 +18,8 @@ export function useChatBoardDigestScheduler() {
     if (phase !== 'ready' || !projectId) return undefined
 
     let cancelled = false
+    let idleHandle: { cancel: () => void } | null = null
+    let timer: number | null = null
     const checkAndRun = async () => {
       if (runningRef.current || cancelled) return
       runningRef.current = true
@@ -41,14 +44,26 @@ export function useChatBoardDigestScheduler() {
       }
     }
 
-    void checkAndRun()
-    const timer = window.setInterval(() => {
+    const arm = () => {
+      if (cancelled) return
       void checkAndRun()
-    }, CHAT_DIGEST_POLL_MS)
+      timer = window.setInterval(() => {
+        void checkAndRun()
+      }, CHAT_DIGEST_POLL_MS)
+    }
+    if (idleDeferMs > 0) {
+      void import('../utils/idleSchedule').then(({ scheduleIdleTask }) => {
+        if (cancelled) return
+        idleHandle = scheduleIdleTask(arm, { delayMs: idleDeferMs, timeoutMs: idleDeferMs + 1_500 })
+      })
+    } else {
+      arm()
+    }
 
     return () => {
       cancelled = true
-      window.clearInterval(timer)
+      idleHandle?.cancel()
+      if (timer !== null) window.clearInterval(timer)
     }
-  }, [phase, projectId, loadForWorkspace, runDigestNow])
+  }, [phase, projectId, loadForWorkspace, runDigestNow, idleDeferMs])
 }

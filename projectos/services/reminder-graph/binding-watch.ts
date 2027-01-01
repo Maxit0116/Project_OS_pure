@@ -1,12 +1,15 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type {
   MilestoneBinding,
   ReminderTimelineDocument,
   ReminderTimelineItem,
 } from "../../contracts/reminder-graph.js";
 import { normalizeTimeline, writeReminderTimeline } from "./timeline-store.js";
+
+const execFileAsync = promisify(execFile);
 
 export type BindingWatchContext = {
   tags: string[];
@@ -17,15 +20,16 @@ export type BindingWatchContext = {
   checklists: Map<string, boolean>;
 };
 
-function listGitTags(workspaceRoot: string): string[] {
+/** Non-blocking git tag listing (never parks the Electron main thread). */
+export async function listGitTags(workspaceRoot: string): Promise<string[]> {
   try {
-    const out = execFileSync("git", ["tag", "--list"], {
+    const { stdout } = await execFileAsync("git", ["tag", "--list"], {
       cwd: workspaceRoot,
       encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
       timeout: 5_000,
+      maxBuffer: 2 * 1024 * 1024,
     });
-    return out
+    return String(stdout)
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
@@ -181,16 +185,27 @@ export function readChecklistStatuses(
 export function buildBindingWatchContext(
   workspaceRoot: string,
   document?: ReminderTimelineDocument,
+  options?: Partial<Pick<BindingWatchContext, "tags">>,
 ): BindingWatchContext {
   const checklistBindings = (document?.items ?? [])
     .map((item) => item.binding)
     .filter((binding): binding is MilestoneBinding => Boolean(binding));
   return {
-    tags: listGitTags(workspaceRoot),
+    // Git tags are async — callers that need git_tag bindings must pass tags
+    // (see buildBindingWatchContextAsync / syncReminderTimelineFromDocs).
+    tags: options?.tags ?? [],
     features: readFeatureStatuses(workspaceRoot),
     loopStatuses: readLoopStatuses(workspaceRoot),
     checklists: readChecklistStatuses(workspaceRoot, checklistBindings),
   };
+}
+
+export async function buildBindingWatchContextAsync(
+  workspaceRoot: string,
+  document?: ReminderTimelineDocument,
+): Promise<BindingWatchContext> {
+  const tags = await listGitTags(workspaceRoot);
+  return buildBindingWatchContext(workspaceRoot, document, { tags });
 }
 
 function loopStatusMatchesRequired(
@@ -243,7 +258,9 @@ export function applyBindingWatch(
   nowIso = new Date().toISOString(),
   options?: Partial<BindingWatchContext>,
 ): ReminderTimelineDocument {
-  const base = buildBindingWatchContext(workspaceRoot, document);
+  const base = buildBindingWatchContext(workspaceRoot, document, {
+    tags: options?.tags,
+  });
   const ctx: BindingWatchContext = {
     tags: options?.tags ?? base.tags,
     features: options?.features ?? base.features,
@@ -285,12 +302,25 @@ export function applyBindingWatch(
   return normalizeTimeline({ ...document, items }, nowIso);
 }
 
-export function watchAndPersistBindings(
+export async function applyBindingWatchAsync(
+  document: ReminderTimelineDocument,
+  workspaceRoot: string,
+  nowIso = new Date().toISOString(),
+  options?: Partial<Omit<BindingWatchContext, "tags">> & { tags?: string[] },
+): Promise<ReminderTimelineDocument> {
+  const tags = options?.tags ?? (await listGitTags(workspaceRoot));
+  return applyBindingWatch(document, workspaceRoot, nowIso, {
+    ...options,
+    tags,
+  });
+}
+
+export async function watchAndPersistBindings(
   workspaceRoot: string,
   document: ReminderTimelineDocument,
   nowIso = new Date().toISOString(),
-): ReminderTimelineDocument {
-  const next = applyBindingWatch(document, workspaceRoot, nowIso);
+): Promise<ReminderTimelineDocument> {
+  const next = await applyBindingWatchAsync(document, workspaceRoot, nowIso);
   if (next === document) return document;
   return writeReminderTimeline(workspaceRoot, next);
 }

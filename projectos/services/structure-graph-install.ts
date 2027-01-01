@@ -2,7 +2,13 @@
  * Install structure-graph AI scan prompts into a workspace `.projectos/prompts/`.
  */
 
-import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -40,10 +46,26 @@ export function installStructureGraphScaffolding(
     const targetExists = existsSync(target) && readdirSync(target).length > 0;
     mkdirSync(target, { recursive: true });
     // Only copy structure-scan files so we do not wipe unrelated prompts.
+    // Skip rewrite when on-disk content already matches the package prompt.
     for (const name of ["structure-scan.md", "_schema.md", "_rules.md"]) {
       const from = join(promptSource, name);
       if (!existsSync(from)) continue;
-      cpSync(from, join(target, name));
+      const to = join(target, name);
+      if (existsSync(to)) {
+        try {
+          const fromBytes = readFileSync(from);
+          const toBytes = readFileSync(to);
+          if (
+            fromBytes.length === toBytes.length &&
+            fromBytes.equals(toBytes)
+          ) {
+            continue;
+          }
+        } catch {
+          /* fall through to copy */
+        }
+      }
+      cpSync(from, to);
     }
     if (!targetExists || force) {
       created.push(target);

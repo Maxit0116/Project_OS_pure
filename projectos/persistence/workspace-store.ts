@@ -68,8 +68,15 @@ import {
   type DemoReset,
   type DemoScenario,
   type FixtureValidationError,
+  type FixtureValidationResult,
+  type ValidateWorkspaceFixturesOptions,
   validateWorkspaceFixtures,
 } from "../validation/index.js";
+
+export interface LoadWorkspaceOptions {
+  validationMode?: ValidateWorkspaceFixturesOptions["mode"];
+  prevalidated?: FixtureValidationResult;
+}
 
 export interface LoadedProjectOSWorkspace {
   workspaceRoot: string;
@@ -111,9 +118,16 @@ export class ProjectOSWorkspaceStore {
     this.persistencePrimitives = createDurableFilePersistencePrimitives(primitives);
   }
 
-  loadWorkspace(workspaceRoot: string): LoadedProjectOSWorkspace {
+  loadWorkspace(
+    workspaceRoot: string,
+    options?: LoadWorkspaceOptions,
+  ): LoadedProjectOSWorkspace {
     const resolvedWorkspaceRoot = validateWorkspacePath(workspaceRoot);
-    let validation = validateWorkspaceFixtures(resolvedWorkspaceRoot);
+    const validationOptions: ValidateWorkspaceFixturesOptions | undefined =
+      options?.validationMode ? { mode: options.validationMode } : undefined;
+    let validation =
+      options?.prevalidated ??
+      validateWorkspaceFixtures(resolvedWorkspaceRoot, validationOptions);
     if (!validation.ok) {
       const repaired = tryRepairDanglingGraphEdges(
         resolvedWorkspaceRoot,
@@ -121,7 +135,7 @@ export class ProjectOSWorkspaceStore {
         this.persistencePrimitives,
       );
       if (repaired) {
-        validation = validateWorkspaceFixtures(resolvedWorkspaceRoot);
+        validation = validateWorkspaceFixtures(resolvedWorkspaceRoot, validationOptions);
       }
     }
     const blockingErrors = blockingWorkspaceOpenErrors(validation.errors);

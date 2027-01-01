@@ -21,7 +21,8 @@ const DUE_POLL_MS = 30 * 1000
  * refresh bindings via sync, then emit a digest notification if there is
  * actionable Reminder Graph work.
  */
-export function useReminderDigestScheduler() {
+export function useReminderDigestScheduler(options?: { idleDeferMs?: number }) {
+  const idleDeferMs = options?.idleDeferMs ?? 0
   const phase = useWorkbenchStore((s) => s.phase)
   const projectId = useWorkbenchStore((s) => s.project?.projectId ?? null)
   const notifyReminderEvents = useWorkbenchStore((s) => s.notifyReminderEvents)
@@ -55,19 +56,58 @@ export function useReminderDigestScheduler() {
       }
     }
 
-    void run()
-    const timer = window.setInterval(() => {
+    let idleHandle: { cancel: () => void } | null = null
+    let intervalId: number | null = null
+    let cancelled = false
+    const arm = () => {
+      if (cancelled) return
       void run()
-    }, DIGEST_POLL_MS)
-    return () => window.clearInterval(timer)
-  }, [phase, projectId, notifyReminderEvents, syncNow])
+      intervalId = window.setInterval(() => {
+        void run()
+      }, DIGEST_POLL_MS)
+    }
+    if (idleDeferMs > 0) {
+      void import('../utils/idleSchedule').then(({ scheduleIdleTask }) => {
+        if (cancelled) return
+        idleHandle = scheduleIdleTask(arm, { delayMs: idleDeferMs, timeoutMs: idleDeferMs + 1_500 })
+      })
+    } else {
+      arm()
+    }
+    return () => {
+      cancelled = true
+      idleHandle?.cancel()
+      if (intervalId !== null) window.clearInterval(intervalId)
+    }
+  }, [phase, projectId, notifyReminderEvents, syncNow, idleDeferMs])
 
   useEffect(() => {
     if (phase !== 'ready' || !projectId) return undefined
-    void scanDueReminders()
-    const timer = window.setInterval(() => {
+    let idleHandle: { cancel: () => void } | null = null
+    let intervalId: number | null = null
+    let cancelled = false
+    const arm = () => {
+      if (cancelled) return
       void scanDueReminders()
-    }, DUE_POLL_MS)
-    return () => window.clearInterval(timer)
-  }, [phase, projectId, scanDueReminders, windowFocused])
+      intervalId = window.setInterval(() => {
+        void scanDueReminders()
+      }, DUE_POLL_MS)
+    }
+    if (idleDeferMs > 0) {
+      void import('../utils/idleSchedule').then(({ scheduleIdleTask }) => {
+        if (cancelled) return
+        idleHandle = scheduleIdleTask(arm, {
+          delayMs: Math.max(0, idleDeferMs - 400),
+          timeoutMs: idleDeferMs + 1_000,
+        })
+      })
+    } else {
+      arm()
+    }
+    return () => {
+      cancelled = true
+      idleHandle?.cancel()
+      if (intervalId !== null) window.clearInterval(intervalId)
+    }
+  }, [phase, projectId, scanDueReminders, windowFocused, idleDeferMs])
 }

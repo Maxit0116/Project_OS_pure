@@ -31,7 +31,8 @@ describe("seedSampleWireframePack", () => {
 
     const second = seedSampleWireframePack(root);
     expect(second.created).toBe(false);
-    expect(second.skipped).toBe(false);
+    expect(second.skipped).toBe(true);
+    expect(second.reason).toMatch(/already present/i);
     expect(getWireframePack(root, SAMPLE_WIREFRAME_PACK_ID)?.title).toContain("Team Board");
     expect(getWireframePack(root, SAMPLE_WIREFRAME_PACK_ID)?.title).toContain("[DEV]");
   });

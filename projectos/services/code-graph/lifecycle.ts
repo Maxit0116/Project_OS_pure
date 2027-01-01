@@ -63,6 +63,33 @@ export function startCodeGraphWorkspace(input: {
   return launchSession(input.workspaceRoot, existing?.restarts ?? 0);
 }
 
+export async function startCodeGraphWorkspaceAsync(input: {
+  workspaceRoot: string;
+  enabled?: boolean;
+}): Promise<CodeGraphStatus> {
+  if (isMockWorkspace(input.workspaceRoot)) {
+    return emptyCodeGraphStatus("mock workspace");
+  }
+  const enabled = input.enabled !== false && !codeGraphDisabledByEnv();
+  const existing = sessions.get(input.workspaceRoot);
+  if (existing?.bridge?.ready) {
+    existing.enabled = enabled;
+    return refreshStatus(existing);
+  }
+  if (!enabled) {
+    const status = { ...emptyCodeGraphStatus("disabled"), enabled: false };
+    sessions.set(input.workspaceRoot, {
+      workspaceRoot: input.workspaceRoot,
+      bridge: null,
+      status,
+      enabled: false,
+      restarts: 0,
+    });
+    return status;
+  }
+  return launchSessionAsync(input.workspaceRoot, existing?.restarts ?? 0);
+}
+
 export function stopCodeGraphWorkspace(workspaceRoot: string): void {
   const session = sessions.get(workspaceRoot);
   if (!session) return;
@@ -189,6 +216,82 @@ function launchSession(workspaceRoot: string, restarts: number): CodeGraphStatus
     }),
   });
   if (!bridge.start()) {
+    bridge.stop();
+    const status = emptyCodeGraphStatus(bridge.lastError ?? "sidecar failed to start");
+    sessions.set(workspaceRoot, {
+      workspaceRoot,
+      bridge: null,
+      status,
+      enabled: true,
+      restarts,
+    });
+    return status;
+  }
+  const session: Session = {
+    workspaceRoot,
+    bridge,
+    status: {
+      ...emptyCodeGraphStatus(null),
+      enabled: true,
+      indexState: "indexing",
+      engineVersion: "1.6.7",
+    },
+    enabled: true,
+    restarts,
+  };
+  sessions.set(workspaceRoot, session);
+  return refreshStatus(session);
+}
+
+async function launchSessionAsync(
+  workspaceRoot: string,
+  restarts: number,
+): Promise<CodeGraphStatus> {
+  const runtime = resolveCodeGraphRuntime();
+  const sidecar = resolveSidecarScript();
+  const worker = resolveSyncBridgeWorker();
+  if (!runtime || !sidecar || !worker) {
+    const status = emptyCodeGraphStatus("CodeGraph runtime is not installed");
+    sessions.set(workspaceRoot, {
+      workspaceRoot,
+      bridge: null,
+      status,
+      enabled: true,
+      restarts,
+    });
+    return status;
+  }
+
+  const nodePath = pickNodePath(runtime.nodePath);
+  if (!nodePath) {
+    const status = emptyCodeGraphStatus("CodeGraph runtime could not start");
+    sessions.set(workspaceRoot, {
+      workspaceRoot,
+      bridge: null,
+      status,
+      enabled: true,
+      restarts,
+    });
+    return status;
+  }
+
+  const bridge = new CodeGraphSyncBridge({
+    workerPath: worker,
+    command: nodePath,
+    args: [
+      "--liftoff-only",
+      "--disable-warning=ExperimentalWarning",
+      "--max-semi-space-size=16",
+      sidecar,
+    ],
+    cwd: workspaceRoot,
+    env: codeGraphSidecarEnv({
+      ...process.env,
+      PROJECTOS_CODEGRAPH_ROOT: workspaceRoot,
+      PROJECTOS_CODEGRAPH_LIB: runtime.libraryPath,
+    }),
+  });
+  if (!(await bridge.startAsync())) {
     bridge.stop();
     const status = emptyCodeGraphStatus(bridge.lastError ?? "sidecar failed to start");
     sessions.set(workspaceRoot, {
