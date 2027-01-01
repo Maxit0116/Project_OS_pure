@@ -22,6 +22,7 @@ export {
 } from "./pty-runner.js";
 
 export {
+  drainStreamingBody,
   verifyBrowserEndpoint,
   writeScreenshotPlaceholder,
   type BrowserFallbackMode,
@@ -37,10 +38,22 @@ export {
 } from "./browser-verifier.js";
 
 export {
+  RUNTIME_FAILURE_DIAGNOSTIC_MAX_TOKENS,
   RUNTIME_REPORT_SUMMARY_MAX_CHARS,
+  RuntimeCheckOrchestrator,
+  estimateRuntimeDiagnosticTokens,
+  formatRuntimeFailureDiagnostic,
   runRuntimeSelfCheck,
   type RuntimeCheckEndpoint,
   type RuntimeCheckOrchestratorOptions,
   type RuntimeEndpointResult,
   type RuntimeVerificationReport,
 } from "./runtime-check-orchestrator.js";
+
+export {
+  DEFAULT_RUNTIME_ENTRYPOINT_PATTERNS,
+  isRuntimeEntrypointPath,
+  matchGlobish,
+  selectRuntimeEntrypointPaths,
+  shouldVerifyRuntimeForChanges,
+} from "./runtime-applicability.js";

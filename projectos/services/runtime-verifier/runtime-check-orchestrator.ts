@@ -27,6 +27,8 @@ import {
 // ---------------------------------------------------------------------------
 
 export const RUNTIME_REPORT_SUMMARY_MAX_CHARS = 2500;
+/** Soft token budget for bridge / repair-loop failure pivots (≈ chars/4). */
+export const RUNTIME_FAILURE_DIAGNOSTIC_MAX_TOKENS = 200;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -120,6 +122,73 @@ export interface RuntimeVerificationReport {
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text;
   return text.slice(0, Math.max(0, max - 1)) + "…";
+}
+
+/** Rough tokens ≈ ceil(chars / 4), matching experience-compounding convention. */
+export function estimateRuntimeDiagnosticTokens(text: string): number {
+  if (!text) return 0;
+  return Math.max(1, Math.ceil(text.length / 4));
+}
+
+function truncateToTokens(text: string, maxTokens: number): string {
+  const cap =
+    typeof maxTokens === "number" && Number.isFinite(maxTokens) && maxTokens > 0
+      ? Math.floor(maxTokens)
+      : RUNTIME_FAILURE_DIAGNOSTIC_MAX_TOKENS;
+  if (estimateRuntimeDiagnosticTokens(text) <= cap) return text;
+  const maxChars = Math.max(1, cap * 4);
+  return truncate(text, maxChars);
+}
+
+/**
+ * Concise structured failure diagnostic for mid-run repair pivots.
+ * Always ≤ `maxTokens` (default 200). Pass reports return a tiny OK line.
+ */
+export function formatRuntimeFailureDiagnostic(
+  report: RuntimeVerificationReport,
+  maxTokens: number = RUNTIME_FAILURE_DIAGNOSTIC_MAX_TOKENS,
+): string {
+  if (report.passed) {
+    return truncateToTokens(
+      `PASS ${report.id} port=${report.port ?? "n/a"} ${report.totalMs}ms`,
+      maxTokens,
+    );
+  }
+
+  const lines: string[] = [];
+  lines.push(`FAIL ${report.id} ${report.totalMs}ms`);
+  if (report.port !== null) lines.push(`port=${report.port}`);
+  for (const err of report.errors.slice(0, 4)) {
+    lines.push(`err: ${err}`);
+  }
+  for (const url of report.failingUrls.slice(0, 3)) {
+    lines.push(`url: ${url}`);
+  }
+  for (const ep of report.endpoints.filter((e) => !e.passed).slice(0, 3)) {
+    const detail =
+      ep.result.assertionErrors[0] ??
+      ep.result.error ??
+      ep.result.pageErrors[0] ??
+      "failed";
+    lines.push(`ep:${ep.name}: ${detail}`);
+  }
+  const stderr = report.logTail.stderr.trim();
+  if (stderr) {
+    lines.push(`stderr: ${truncate(stderr.replace(/\s+/gu, " "), 160)}`);
+  }
+  return truncateToTokens(lines.join("\n"), maxTokens);
+}
+
+/**
+ * Class facade over {@link runRuntimeSelfCheck} so callers can hold a bounded
+ * orchestrator instance (X5-C bridge wiring).
+ */
+export class RuntimeCheckOrchestrator {
+  constructor(private readonly options: RuntimeCheckOrchestratorOptions) {}
+
+  run(): Promise<RuntimeVerificationReport> {
+    return runRuntimeSelfCheck(this.options);
+  }
 }
 
 function sleep(ms: number): Promise<void> {

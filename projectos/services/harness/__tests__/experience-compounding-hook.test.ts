@@ -5,6 +5,9 @@
  * top-3 recall ranking, and ≤200-token Turn-1 injection budget.
  * Uses only synthetic dummy secrets (FAKE_TEST_TOKEN_DO_NOT_USE).
  */
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -17,7 +20,9 @@ import {
   createRepoLessonExperienceStore,
   estimateRepoLessonTokens,
   formatRepoLessonInjection,
+  getTurnOneRepoExperience,
   recallRepoLessons,
+  recordRunExperience,
   recordVerifiedRunLesson,
   repoLessonToAdrRecord,
   REPO_LESSON_KIND_TAG,
@@ -476,5 +481,35 @@ describe("recallRepoLessons ranking + token budget", () => {
     expect(recalled.lessons).toEqual([]);
     expect(recalled.injection).toContain("## Repo Lessons");
     expect(recalled.tokenEstimate).toBeLessThanOrEqual(200);
+  });
+});
+
+describe("workspace-scoped Turn-1 / recordRunExperience helpers", () => {
+  it("persists and recalls ≤120-token Turn-1 injections from disk", () => {
+    const root = mkdtempSync(join(tmpdir(), "pos-x4c-ws-"));
+    try {
+      const recorded = recordRunExperience(root, {
+        verified: true,
+        passed: true,
+        touchedPaths: ["server.mjs"],
+        failureGotchas: ["Drain SSE frames before asserting body substrings"],
+        commitSha: "abc123",
+        now: "2026-12-31T12:00:00.000Z",
+      });
+      expect(recorded.persisted).toBe(true);
+      expect(existsSync(recorded.storePath)).toBe(true);
+
+      const turnOne = getTurnOneRepoExperience({
+        workspaceRoot: root,
+        taskPrompt: "debug SSE drain on server.mjs",
+        maxTokens: 120,
+        changedFiles: [],
+        now: "2026-12-31T12:00:00.000Z",
+      });
+      expect(turnOne.tokenEstimate).toBeLessThanOrEqual(120);
+      expect(turnOne.injection).toMatch(/Repo Lessons|Drain SSE/i);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
