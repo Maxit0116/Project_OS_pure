@@ -67,6 +67,7 @@ export {
 export { loadProjectRules, loadProjectRulesMarkdown } from "./rules.js";
 export {
   classifyShellInvocation,
+  isDestructiveCommandGuardEnabled,
   loadShellSandboxConfig,
   PROTECTED_PATH_SUFFIXES,
   runSandboxedCommand,
@@ -75,6 +76,36 @@ export type {
   RunSandboxedCommandInput,
   RunSandboxedCommandResult,
 } from "./shell-sandbox.js";
+export {
+  AuditTrail,
+  createAuditTrail,
+  createDestructiveCommandGuard,
+  createSecretRedactionMiddleware,
+  classifyDestructiveCommand,
+  DestructiveCommandGuard,
+  getSharedSecretRedactionMiddleware,
+  isInsideProjectOsDir,
+  purgeLocalPrivacyData,
+  redactObject,
+  redactText,
+  resolveProjectOsBase,
+  SecretRedactionMiddleware,
+} from "./security/index.js";
+export type {
+  AuditTrailActionType,
+  AuditTrailAppendInput,
+  AuditTrailOptions,
+  AuditTrailRecord,
+  ClassifyDestructiveCommandInput,
+  DestructiveCommandCategory,
+  DestructiveCommandDecision,
+  DestructiveCommandVerdict,
+  PrivacyPurgeTarget,
+  PurgeLocalPrivacyDataOptions,
+  PurgeLocalPrivacyDataResult,
+  SecretRedactionMiddlewareOptions,
+  SecretRedactionType,
+} from "./security/index.js";
 export {
   DEFAULT_NODE_TEST_TIMEOUT_MS,
   prepareCommandWithNodeTestTimeout,
