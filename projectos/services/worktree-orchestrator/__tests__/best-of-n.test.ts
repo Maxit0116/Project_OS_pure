@@ -19,7 +19,9 @@ import {
   shouldEscalateBestOfN,
   type CandidateVerification,
 } from "../best-of-n.js";
+import { ANTI_PATTERN_BRIEF_MAX_TOKENS } from "../anti-pattern-brief.js";
 import { runGit } from "../git-utils.js";
+import { estimateTokens } from "../scout-subagent.js";
 
 const tempRoots: string[] = [];
 
@@ -202,12 +204,22 @@ describe("FailureTriggeredBestOfNRunner — real git worktrees", () => {
         message: "tests red",
         verification: redVerify("expected 2"),
       }),
-      runCandidate: async ({ index, workspaceDir, strategy, failureBrief }) => {
+      runCandidate: async ({
+        index,
+        workspaceDir,
+        strategy,
+        failureBrief,
+        antiPatternBrief,
+      }) => {
         candidateDirs.push(workspaceDir);
         expect(existsSync(join(workspaceDir, ".git")) || existsSync(workspaceDir)).toBe(
           true,
         );
         expect(failureBrief).toContain("verification_failed");
+        expect(estimateTokens(failureBrief)).toBeLessThanOrEqual(
+          ANTI_PATTERN_BRIEF_MAX_TOKENS,
+        );
+        expect(antiPatternBrief.text).toBe(failureBrief);
         expect(strategy.seed).toBeTypeOf("number");
         // Candidate 0 writes a worse large diff; candidate 1 writes the minimal fix.
         if (index === 0) {
@@ -247,6 +259,10 @@ describe("FailureTriggeredBestOfNRunner — real git worktrees", () => {
     expect(result.candidates).toHaveLength(2);
     expect(result.winnerIndex).toBeGreaterThanOrEqual(0);
     expect(result.promoted).toBe(true);
+    expect(result.cleanedWorktrees).toBe(true);
+    expect(result.antiPatternBrief?.tokenEstimate).toBeLessThanOrEqual(
+      ANTI_PATTERN_BRIEF_MAX_TOKENS,
+    );
     expect(readFileSync(join(root, "src/app.ts"), "utf8")).toBe(
       "export const n = 2;\n",
     );
