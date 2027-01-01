@@ -63,6 +63,7 @@
     "@colbymchenry/codegraph": "1.6.7",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "diff": "^7.0.0",
+    "undici": "^7.30.5",
     "zod": "^3.23.8"
   },
   "devDependencies": {

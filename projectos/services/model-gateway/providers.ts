@@ -11,6 +11,16 @@ import { normalizeModelProfile } from "../../contracts/settings.js";
 import { ProjectOSError } from "../../errors.js";
 import { sanitizeErrorMessage } from "../../utils/sanitize-error-message.js";
 import type { SecretStore } from "../../persistence/secret-store.js";
+import {
+  ProviderHttpError,
+  ProviderRetryAbortedError,
+  getProviderProxyDispatcher,
+  isRetryableHttpStatus,
+  isTransientProviderError,
+  toActionableError,
+  withProviderRetry,
+  type ActionableError,
+} from "../runtime-hygiene/index.js";
 import type {
   OutboundBudgetGate,
   OutboundReservationAuditMeta,
@@ -208,9 +218,16 @@ const OllamaModelsResponseSchema = z.object({
 
 export async function readResponseText(response: Response, signal?: AbortSignal): Promise<string> {
   if (!response.ok) {
-    throw new ProjectOSError(
-      "model_connection_failed",
-      `Model provider request failed (HTTP ${response.status})`,
+    throw withActionableDetails(
+      new ProjectOSError(
+        "model_connection_failed",
+        `Model provider request failed (HTTP ${response.status})`,
+        {
+          details: { httpStatus: response.status },
+          cause: new ProviderHttpError(response.status),
+        },
+      ),
+      new ProviderHttpError(response.status),
     );
   }
   const declaredLength = response.headers.get("content-length");
@@ -311,7 +328,11 @@ function parseProviderJson<Schema extends z.ZodTypeAny>(
 }
 
 const PROVIDER_FETCH_TIMEOUT_MS = 120_000;
-const PROVIDER_FETCH_TRANSIENT_RETRIES = 2;
+/** Total HTTP attempts including the first try (matches prior 1 + 2 transient retries). */
+const PROVIDER_FETCH_MAX_ATTEMPTS = 3;
+/** Cap Retry-After so eval / offline runs cannot hang on large provider values. */
+const PROVIDER_FETCH_MAX_RETRY_AFTER_MS = 5_000;
+const PROVIDER_FETCH_MAX_BACKOFF_MS = 2_000;
 
 function isTransientProviderFetchError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
@@ -332,6 +353,57 @@ function isTransientProviderFetchError(error: unknown): boolean {
     haystack.includes("econnrefused") ||
     haystack.includes("socket") ||
     haystack.includes("und_err_socket")
+  );
+}
+
+function isProviderTransportRetryable(error: unknown): boolean {
+  if (error instanceof ProviderRetryAbortedError) return false;
+  if (error instanceof ProviderHttpError) return error.retryable;
+  if (error instanceof ProjectOSError) {
+    if (error.code === "model_timeout") return false;
+  }
+  if (error instanceof Error && error.message === "Model request cancelled") {
+    return false;
+  }
+  return isTransientProviderFetchError(error) || isTransientProviderError(error);
+}
+
+function headerMapFromResponse(response: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  response.headers.forEach((value, key) => {
+    headers[key] = value;
+  });
+  return headers;
+}
+
+function withActionableDetails(
+  error: ProjectOSError,
+  source: unknown = error,
+): ProjectOSError {
+  const actionable: ActionableError = toActionableError(source);
+  return new ProjectOSError(error.code, error.message, {
+    ...(error.cause !== undefined ? { cause: error.cause } : {}),
+    ...(error.validationErrors
+      ? { validationErrors: error.validationErrors }
+      : {}),
+    details: {
+      ...(error.details ?? {}),
+      actionable,
+    },
+  });
+}
+
+function projectOsErrorFromProviderHttp(error: ProviderHttpError): ProjectOSError {
+  return withActionableDetails(
+    new ProjectOSError(
+      "model_connection_failed",
+      `Model provider request failed (HTTP ${error.status})`,
+      {
+        cause: error,
+        details: { httpStatus: error.status },
+      },
+    ),
+    error,
   );
 }
 
@@ -367,10 +439,13 @@ function unreachableError(url: string, error: unknown): Error {
   if (!kind) return error instanceof Error ? error : new Error("Model request failed");
   let host = "the model provider";
   try { host = new URL(url).host; } catch { /* keep the generic name */ }
-  return new ProjectOSError(
-    "model_unreachable",
-    `Model provider unreachable (${kind}): ${host}`,
-    { cause: error, details: { kind, host } },
+  return withActionableDetails(
+    new ProjectOSError(
+      "model_unreachable",
+      `Model provider unreachable (${kind}): ${host}`,
+      { cause: error, details: { kind, host } },
+    ),
+    error,
   );
 }
 
@@ -432,69 +507,118 @@ async function fetchWithTimeout(
   budget?: OutboundBudgetGate,
   budgetMeta?: OutboundReservationAuditMeta,
 ): Promise<FetchWithBudgetResult> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= PROVIDER_FETCH_TRANSIENT_RETRIES; attempt += 1) {
-    if (signal?.aborted) {
+  try {
+    return await withProviderRetry(
+      async () => {
+        if (signal?.aborted) {
+          throw new Error("Model request cancelled");
+        }
+        // One durable reservation per HTTP attempt (including transient retries).
+        const reservationId = budget
+          ? budget.reserve(budgetMeta).reservationId
+          : undefined;
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+        const abort = () => controller.abort();
+        signal?.addEventListener("abort", abort, { once: true });
+        try {
+          const dispatcher = getProviderProxyDispatcher(url);
+          const response = await fetch(url, {
+            ...init,
+            signal: controller.signal,
+            ...(dispatcher ? { dispatcher } : {}),
+          } as RequestInit);
+
+          if (!response.ok) {
+            const providerHttp = new ProviderHttpError(
+              response.status,
+              `HTTP ${response.status}`,
+              headerMapFromResponse(response),
+            );
+            if (budget && reservationId) {
+              try {
+                budget.settle(reservationId, {
+                  status: isRetryableHttpStatus(response.status) ? "failed" : "ok",
+                  usageStatus: "missing",
+                  inputTokens: 0,
+                  outputTokens: 0,
+                });
+              } catch {
+                /* settle must not mask the HTTP error */
+              }
+            }
+            throw providerHttp;
+          }
+
+          if (budget && reservationId) {
+            budget.settle(reservationId, {
+              status: "ok",
+              usageStatus: "missing",
+              inputTokens: 0,
+              outputTokens: 0,
+            });
+          }
+          return { response, ...(reservationId ? { reservationId } : {}) };
+        } catch (error) {
+          if (error instanceof ProviderHttpError) {
+            throw error;
+          }
+          const cancelled = Boolean(signal?.aborted);
+          if (budget && reservationId) {
+            try {
+              budget.settle(reservationId, {
+                status: cancelled ? "cancelled" : "failed",
+                usageStatus: "missing",
+                inputTokens: 0,
+                outputTokens: 0,
+              });
+            } catch {
+              /* settle must not mask the transport error */
+            }
+          }
+          if (error instanceof Error && error.name === "AbortError") {
+            if (signal?.aborted) throw new Error("Model request cancelled");
+            throw withActionableDetails(
+              new ProjectOSError(
+                "model_timeout",
+                `Model request timed out after ${timeoutMs / 1000}s`,
+                { details: { seconds: timeoutMs / 1000 } },
+              ),
+            );
+          }
+          // Caller abort must never burn further retry slots as "transient".
+          if (signal?.aborted) {
+            throw new Error("Model request cancelled");
+          }
+          throw error;
+        } finally {
+          clearTimeout(timeoutId);
+          signal?.removeEventListener("abort", abort);
+        }
+      },
+      {
+        maxAttempts: PROVIDER_FETCH_MAX_ATTEMPTS,
+        baseDelayMs: 200,
+        maxDelayMs: PROVIDER_FETCH_MAX_BACKOFF_MS,
+        maxRetryAfterMs: PROVIDER_FETCH_MAX_RETRY_AFTER_MS,
+        ...(signal ? { signal } : {}),
+        isRetryable: isProviderTransportRetryable,
+      },
+    );
+  } catch (error) {
+    if (error instanceof ProviderHttpError) {
+      throw projectOsErrorFromProviderHttp(error);
+    }
+    if (error instanceof ProviderRetryAbortedError || signal?.aborted) {
       throw new Error("Model request cancelled");
     }
-    // One durable reservation per HTTP attempt (including transient retries).
-    const reservationId = budget
-      ? budget.reserve(budgetMeta).reservationId
-      : undefined;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-    const abort = () => controller.abort();
-    signal?.addEventListener("abort", abort, { once: true });
-    try {
-      const response = await fetch(url, { ...init, signal: controller.signal });
-      if (budget && reservationId) {
-        budget.settle(reservationId, {
-          status: "ok",
-          usageStatus: "missing",
-          inputTokens: 0,
-          outputTokens: 0,
-        });
-      }
-      return { response, ...(reservationId ? { reservationId } : {}) };
-    } catch (error) {
-      const cancelled = Boolean(signal?.aborted);
-      if (budget && reservationId) {
-        try {
-          budget.settle(reservationId, {
-            status: cancelled ? "cancelled" : "failed",
-            usageStatus: "missing",
-            inputTokens: 0,
-            outputTokens: 0,
-          });
-        } catch {
-          /* settle must not mask the transport error */
-        }
-      }
-      if (error instanceof Error && error.name === "AbortError") {
-        if (signal?.aborted) throw new Error("Model request cancelled");
-        throw new ProjectOSError(
-          "model_timeout",
-          `Model request timed out after ${timeoutMs / 1000}s`,
-          { details: { seconds: timeoutMs / 1000 } },
-        );
-      }
-      lastError = error;
-      // Caller abort must never burn further retry slots as "transient".
-      if (signal?.aborted) {
-        throw new Error("Model request cancelled");
-      }
-      if (
-        !isTransientProviderFetchError(error) ||
-        attempt === PROVIDER_FETCH_TRANSIENT_RETRIES
-      ) {
-        throw unreachableError(url, error);
-      }
-    } finally {
-      clearTimeout(timeoutId);
-      signal?.removeEventListener("abort", abort);
+    if (error instanceof ProjectOSError) {
+      throw error.details && "actionable" in error.details
+        ? error
+        : withActionableDetails(error);
     }
+    throw unreachableError(url, error);
   }
-  throw lastError instanceof Error ? lastError : new Error("Model request failed");
 }
 
 function providerUsage(usage: {

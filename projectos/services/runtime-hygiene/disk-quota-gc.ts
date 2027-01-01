@@ -7,9 +7,9 @@
 
 import {
   existsSync,
+  lstatSync,
   readdirSync,
   rmSync,
-  statSync,
 } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 
@@ -83,7 +83,9 @@ function collectFiles(dir: string, out: DiskQuotaGcEntry[]): void {
     const abs = join(dir, name);
     let st;
     try {
-      st = statSync(abs);
+      // bigint lstatSync: symlink-aware (statSync omits isSymbolicLink in
+      // workbench node-compat.d.ts) and exposes mtimeNs for age GC.
+      st = lstatSync(abs, { bigint: true });
     } catch {
       continue;
     }
@@ -94,8 +96,8 @@ function collectFiles(dir: string, out: DiskQuotaGcEntry[]): void {
     if (st.isFile() || st.isSymbolicLink()) {
       out.push({
         path: abs,
-        bytes: st.size,
-        mtimeMs: st.mtimeMs,
+        bytes: Number(st.size),
+        mtimeMs: Number(st.mtimeNs / 1_000_000n),
       });
     }
   }

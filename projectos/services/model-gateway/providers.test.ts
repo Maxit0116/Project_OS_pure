@@ -653,6 +653,69 @@ describe("provider network failures", () => {
     expect((failure as Error).message).toMatch(/^Model provider unreachable \(dns\)/u);
     // The transient retries still happen before giving up.
     expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
+    expect(failure).toMatchObject({
+      details: {
+        actionable: {
+          code: "NETWORK_DNS",
+          retryable: true,
+        },
+      },
+    });
+  });
+
+  it("retries HTTP 503 with Retry-After then succeeds without changing the happy path shape", async () => {
+    const openAiProfile = normalizeModelProfile({
+      id: "retry-openai",
+      name: "OpenAI",
+      provider: "openai",
+      model: "gpt-test",
+      apiKeyRef: "retry-openai-key",
+    });
+    const validReply = () => new Response(JSON.stringify({
+      choices: [{ message: { content: "hello" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    }), { status: 200 });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("busy", {
+        status: 503,
+        headers: { "Retry-After": "0" },
+      }))
+      .mockImplementation(async () => validReply());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      createProviderAdapter("openai_chat").complete(openAiProfile, "secret", {
+        userPrompt: "generate",
+      }),
+    ).resolves.toMatchObject({ output: "hello" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("attaches a ProxyAgent dispatcher when HTTPS_PROXY applies", async () => {
+    vi.stubEnv("HTTPS_PROXY", "http://127.0.0.1:9");
+    vi.stubEnv("NO_PROXY", "localhost");
+    const openAiProfile = normalizeModelProfile({
+      id: "proxy-openai",
+      name: "OpenAI",
+      provider: "openai",
+      model: "gpt-test",
+      apiKeyRef: "proxy-openai-key",
+    });
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      choices: [{ message: { content: "proxied" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1, completion_tokens: 1 },
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createProviderAdapter("openai_chat").complete(openAiProfile, "secret", {
+      userPrompt: "hi",
+    });
+
+    const firstCall = fetchMock.mock.calls[0] as
+      | [unknown, { dispatcher?: unknown }?]
+      | undefined;
+    expect(firstCall?.[1]?.dispatcher).toBeDefined();
+    vi.unstubAllEnvs();
   });
 
   it("tells a refused connection from a missing network", async () => {
@@ -919,15 +982,29 @@ describe("provider HTTP contract matrix (openai_chat + anthropic_messages)", () 
       });
 
       it("maps HTTP 429 rate limit without leaking body", async () => {
-        vi.stubGlobal("fetch", vi.fn(async () => new Response("rate-limit-body", { status: 429 })));
+        const fetchMock = vi.fn(async () => new Response("rate-limit-body", {
+          status: 429,
+          headers: { "Retry-After": "0" },
+        }));
+        vi.stubGlobal("fetch", fetchMock);
         const failure = await createProviderAdapter(entry.format)
           .complete(entry.profile, "secret", { userPrompt: "hi" })
           .catch((error: unknown) => error);
+        // X13-C: retryable 429 burns the bounded provider retry budget.
+        expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
         expect(failure).toMatchObject({
           code: "model_connection_failed",
           message: "Model provider request failed (HTTP 429)",
         });
         expect((failure as Error).message).not.toContain("rate-limit-body");
+        expect(failure).toMatchObject({
+          details: {
+            actionable: {
+              code: "RATE_LIMITED",
+              retryable: true,
+            },
+          },
+        });
       });
 
       it("rejects malformed JSON success", async () => {
