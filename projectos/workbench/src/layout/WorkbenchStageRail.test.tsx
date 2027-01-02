@@ -244,7 +244,7 @@ describe('WorkbenchStageRail', () => {
       labelKey: 'centerTabs.functionMap',
     })
     expect(resolveActiveStageHub({ ...base, centerTab: 'code' })).toMatchObject({
-      sectorId: 'code',
+      sectorId: 'tools',
       labelKey: 'centerTabs.codeDiff',
     })
     expect(
@@ -285,11 +285,11 @@ describe('WorkbenchStageRail', () => {
     expect(sectors).toHaveLength(8)
     expect(sectors.map((s) => s.id)).toEqual([
       'function-map',
-      'code',
+      'plan-board',
       'sessions',
       'organization',
       'graphs',
-      'reminders',
+      'inbox-chat',
       'agent-flow',
       'tools',
     ])
@@ -301,8 +301,11 @@ describe('WorkbenchStageRail', () => {
       'spatial-captures',
     ])
 
-    const reminders = sectors.find((s) => s.id === 'reminders')!
-    expect(reminders.secondary.map((a) => a.id)).toEqual(['notifications', 'reminder-graph'])
+    const planBoard = sectors.find((s) => s.id === 'plan-board')!
+    expect(planBoard.secondary.map((a) => a.id)).toEqual(['schedule', 'teamboard'])
+
+    const inboxChat = sectors.find((s) => s.id === 'inbox-chat')!
+    expect(inboxChat.secondary.map((a) => a.id)).toEqual(['mailbox', 'chat'])
 
     const agentFlow = sectors.find((s) => s.id === 'agent-flow')!
     expect(agentFlow.secondary.map((a) => a.id)).toEqual(['agent-timeline', 'agent-pool'])
@@ -312,7 +315,10 @@ describe('WorkbenchStageRail', () => {
     ])
 
     const tools = sectors.find((s) => s.id === 'tools')!
-    expect(tools.secondary.some((a) => a.id === 'marketplace')).toBe(true)
+    expect(tools.secondary.map((a) => a.id)).toEqual(
+      expect.arrayContaining(['code', 'marketplace']),
+    )
+    expect(tools.secondary.some((a) => a.id === 'diff-review')).toBe(false)
   })
 
   it('enforces strict icon uniqueness across primaries and multi-secondary groups', () => {
@@ -320,9 +326,9 @@ describe('WorkbenchStageRail', () => {
 
     const sectors = buildStageRadialSectors()
     const multi = sectors.filter((s) => s.secondary.length > 1)
-    // Agent Flow / code / graphs / reminders always bloom; tools blooms when Browser is present.
+    // plan-board / graphs / inbox-chat / agent-flow always bloom; tools blooms with code (+ browser on desktop).
     expect(multi.map((s) => s.id)).toEqual(
-      expect.arrayContaining(['agent-flow', 'code', 'graphs', 'reminders']),
+      expect.arrayContaining(['agent-flow', 'plan-board', 'graphs', 'inbox-chat', 'tools']),
     )
 
     for (const sector of multi) {
@@ -353,10 +359,9 @@ describe('WorkbenchStageRail', () => {
     try {
       const sectors = buildStageRadialSectors()
       const tools = sectors.find((s) => s.id === 'tools')!
-      // Parent tools icon must not reuse browser / marketplace secondary icons.
+      // Parent tools icon must not reuse browser / marketplace / code secondary icons.
       expect(tools.icon).toBe('view.tools')
-      expect(tools.secondary.map((a) => a.id)).toContain('browser')
-      expect(tools.secondary.map((a) => a.id)).toContain('marketplace')
+      expect(tools.secondary.map((a) => a.id)).toEqual(['code', 'browser', 'marketplace'])
       expect(tools.secondary.map((a) => a.icon)).not.toContain(tools.icon)
     } finally {
       if (previousWindow) vi.stubGlobal('window', previousWindow)
@@ -402,7 +407,44 @@ describe('WorkbenchStageRail', () => {
         agentFlowOpen: false,
         spatialCaptureOpen: false,
       }).sectorId,
-    ).toBe('code')
+    ).toBe('tools')
+
+    expect(
+      resolveActiveStageHub({
+        centerTab: 'reminder-graph',
+        browserOverlayOpen: false,
+        githubGraphOpen: false,
+        diagramGraphOpen: false,
+        reminderGraphOpen: true,
+        marketplaceOpen: false,
+        agentFlowOpen: false,
+        spatialCaptureOpen: false,
+        reminderGraphPage: 'board',
+      }),
+    ).toMatchObject({
+      sectorId: 'plan-board',
+      icon: 'view.teamboard',
+      labelKey: 'chat.reminderGraph.page.board',
+    })
+
+    expect(
+      resolveActiveStageHub({
+        centerTab: 'reminder-graph',
+        browserOverlayOpen: false,
+        githubGraphOpen: false,
+        diagramGraphOpen: false,
+        reminderGraphOpen: true,
+        marketplaceOpen: false,
+        agentFlowOpen: false,
+        spatialCaptureOpen: false,
+        reminderGraphPage: 'notifications',
+        collaborationChatMode: 'chat',
+      }),
+    ).toMatchObject({
+      sectorId: 'inbox-chat',
+      icon: 'view.chat',
+      labelKey: 'notificationCenter.mode.chat',
+    })
   })
 
   it('never mutates hubPoint on expand/collapse in StageRadialMenu source', () => {
@@ -447,6 +489,8 @@ describe('WorkbenchStageRail', () => {
   it('clicking a secondary sub-arc navigates to that real sub-page', async () => {
     const { useWorkbenchStore } = await import('../state/workbenchStore')
     const { useChatSessionStore } = await import('../state/chatSessionStore')
+    const { useReminderGraphStore } = await import('../state/reminderGraphStore')
+    const { useCollaborationChatStore } = await import('../state/collaborationChatStore')
     const sectors = buildStageRadialSectors()
 
     const graphs = sectors.find((s) => s.id === 'graphs')!
@@ -456,13 +500,37 @@ describe('WorkbenchStageRail', () => {
     graphs.secondary.find((a) => a.id === 'spatial-captures')!.run()
     expect(useWorkbenchStore.getState().centerTab).toBe('spatial-captures')
 
-    const reminders = sectors.find((s) => s.id === 'reminders')!
-    reminders.secondary.find((a) => a.id === 'reminder-graph')!.run()
-    expect(useChatSessionStore.getState().reminderGraphOpen).toBe(true)
+    const planBoard = sectors.find((s) => s.id === 'plan-board')!
+    planBoard.secondary.find((a) => a.id === 'schedule')!.run()
+    await vi.waitFor(() => {
+      expect(useChatSessionStore.getState().reminderGraphOpen).toBe(true)
+      expect(useReminderGraphStore.getState().page).toBe('timeline')
+    })
+
+    planBoard.secondary.find((a) => a.id === 'teamboard')!.run()
+    await vi.waitFor(() => {
+      expect(useReminderGraphStore.getState().page).toBe('board')
+    })
+
+    const inboxChat = sectors.find((s) => s.id === 'inbox-chat')!
+    inboxChat.secondary.find((a) => a.id === 'mailbox')!.run()
+    await vi.waitFor(() => {
+      expect(useReminderGraphStore.getState().page).toBe('notifications')
+      expect(useCollaborationChatStore.getState().mode).toBe('mailbox')
+    })
+
+    inboxChat.secondary.find((a) => a.id === 'chat')!.run()
+    await vi.waitFor(() => {
+      expect(useCollaborationChatStore.getState().mode).toBe('chat')
+    })
 
     const tools = sectors.find((s) => s.id === 'tools')!
     tools.secondary.find((a) => a.id === 'marketplace')!.run()
     expect(useChatSessionStore.getState().marketplaceOpen).toBe(true)
+
+    tools.secondary.find((a) => a.id === 'code')!.run()
+    expect(useWorkbenchStore.getState().centerTab).toBe('code')
+    expect(useWorkbenchStore.getState().codeSubTab).toBe('editor')
 
     const agentFlow = sectors.find((s) => s.id === 'agent-flow')!
     agentFlow.secondary.find((a) => a.id === 'agent-timeline')!.run()
@@ -472,15 +540,6 @@ describe('WorkbenchStageRail', () => {
     agentFlow.secondary.find((a) => a.id === 'agent-pool')!.run()
     expect(useChatSessionStore.getState().agentFlowOpen).toBe(true)
     expect(useWorkbenchStore.getState().agentFlowViewMode).toBe('pool')
-
-    const code = sectors.find((s) => s.id === 'code')!
-    code.secondary.find((a) => a.id === 'diff-review')!.run()
-    expect(useWorkbenchStore.getState().centerTab).toBe('code')
-    expect(useWorkbenchStore.getState().codeSubTab).toBe('diff')
-
-    code.secondary.find((a) => a.id === 'code')!.run()
-    expect(useWorkbenchStore.getState().centerTab).toBe('code')
-    expect(useWorkbenchStore.getState().codeSubTab).toBe('editor')
   })
 
   it('renders secondary arc styles (not floating pills) for the outer ring', () => {

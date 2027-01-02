@@ -83,6 +83,8 @@ export default function DiffReadyBanner({ title, body, destination, onReview, on
       className={`${styles.banner} ${dismissing ? styles.dismissing : ''} glass-overlay-enter`}
       style={{ transform: `translateX(${dragOffset}px)` }}
       role="status"
+      data-diff-ready-banner=""
+      data-diff-ready-destination={destination}
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}

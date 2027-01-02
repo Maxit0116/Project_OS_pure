@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import NotificationStack from './NotificationStack'
 import NotificationStorageCenter from './NotificationStorageCenter'
 import ToastContainer from '../ui/ToastContainer'
+import DiffReadyBannerHost from '../DiffReadyBanner/DiffReadyBannerHost'
 import { useNotificationStorageShortcut } from '../../hooks/useNotificationStorageShortcut'
 import { registerNotificationSwipeInteraction } from '../../notifications/notificationSwipeInteraction'
 import {
@@ -61,6 +62,7 @@ export default function NotificationHost({ showStack = true }: { showStack?: boo
           onClick={guardChatClick}
         >
           {showStack ? <NotificationStack /> : null}
+          {showStack ? <DiffReadyBannerHost /> : null}
           <ToastContainer />
         </div>
       ) : null}

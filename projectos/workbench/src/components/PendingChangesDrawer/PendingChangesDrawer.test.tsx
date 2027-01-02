@@ -39,7 +39,7 @@ describe('PendingChangesDrawer', () => {
     expect(html).toContain('route.ts')
     expect(html).toContain('db.ts')
     expect(html).toContain('lib')
-    expect(html).toContain('审阅')
+    expect(html).toContain('查看 Diff')
     expect(html).toContain('全部撤销')
   })
 

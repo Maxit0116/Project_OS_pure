@@ -2,10 +2,15 @@ import type { IconName } from '../../components/ui/iconRegistry'
 import { isDesktopApp } from '../../data/clientMode'
 import {
   countUnreadNotifications,
-  openReminderNotifications,
+  openReminderChat,
+  openReminderMailbox,
+  openReminderSchedule,
+  openReminderTeamboard,
 } from '../../notifications/openReminderNotifications'
 import { useChatSessionStore } from '../../state/chatSessionStore'
+import { useCollaborationChatStore } from '../../state/collaborationChatStore'
 import { useNotificationCenterStore } from '../../state/notificationCenterStore'
+import { useReminderGraphStore, type ReminderGraphPage } from '../../state/reminderGraphStore'
 import { useWorkbenchStore, type CenterTab } from '../../state/workbenchStore'
 
 /**
@@ -15,22 +20,22 @@ import { useWorkbenchStore, type CenterTab } from '../../state/workbenchStore'
  */
 export const STAGE_RADIAL_PRIMARY_ICONS = [
   'view.functionMap',
-  'view.code',
+  'view.planBoard',
   'view.sessions',
   'view.organization',
   'view.graphs',
-  'view.reminders',
+  'view.inboxChat',
   'view.agentFlow',
   'view.tools',
 ] as const satisfies readonly IconName[]
 
 export type StageRadialSectorId =
   | 'function-map'
-  | 'code'
+  | 'plan-board'
   | 'sessions'
   | 'organization'
   | 'graphs'
-  | 'reminders'
+  | 'inbox-chat'
   | 'agent-flow'
   | 'tools'
 
@@ -42,6 +47,11 @@ export type StageRadialActionId =
   | 'github-graph'
   | 'notifications'
   | 'reminder-graph'
+  | 'schedule'
+  | 'teamboard'
+  | 'mailbox'
+  | 'chat'
+  | 'code'
   | 'browser'
   | 'marketplace'
   | 'agent-timeline'
@@ -79,12 +89,6 @@ function openCodeEditor(): void {
   wb.setCodeSubTab('editor')
 }
 
-function openDiffReview(): void {
-  const wb = useWorkbenchStore.getState()
-  wb.openCenterTab('code')
-  wb.setCodeSubTab('diff')
-}
-
 function chat() {
   return useChatSessionStore.getState()
 }
@@ -94,24 +98,47 @@ function openAgentFlowView(mode: 'timeline' | 'pool'): void {
   useWorkbenchStore.getState().setAgentFlowViewMode(mode)
 }
 
-function openRemindersPrimary(): void {
+function openInboxChatPrimary(): void {
   const reminderOpen = chat().reminderGraphOpen
+  const page = useReminderGraphStore.getState().page
+  const mode = useCollaborationChatStore.getState().mode
   const unread = countUnreadNotifications(useNotificationCenterStore.getState().items)
   if (!reminderOpen && unread > 0) {
-    void openReminderNotifications()
-  } else {
-    chat().toggleReminderGraph()
+    void openReminderMailbox()
+    return
   }
+  if (reminderOpen && page === 'notifications' && mode === 'chat') {
+    void openReminderChat()
+    return
+  }
+  void openReminderMailbox()
+}
+
+function openPlanBoardPrimary(): void {
+  const reminderOpen = chat().reminderGraphOpen
+  const page = useReminderGraphStore.getState().page
+  if (reminderOpen && page === 'board') {
+    void openReminderTeamboard()
+    return
+  }
+  void openReminderSchedule()
 }
 
 /**
  * Eight primary sectors + secondary bloom actions.
- * Preserves every CenterTab / canvasOverlay entry point from the former stage rail.
+ * Diff Review is intentionally omitted — use DiffReadyBanner / ChatPanel / Code→Diff.
  */
 export function buildStageRadialSectors(): StageRadialSector[] {
   const desktop = isDesktopApp()
 
-  const toolsSecondary: StageRadialSecondaryAction[] = []
+  const toolsSecondary: StageRadialSecondaryAction[] = [
+    {
+      id: 'code',
+      icon: 'view.codeFiles',
+      labelKey: 'centerTabs.codeDiff',
+      run: openCodeEditor,
+    },
+  ]
   if (desktop) {
     toolsSecondary.push({
       id: 'browser',
@@ -144,23 +171,27 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       ],
     },
     {
-      id: 'code',
-      icon: 'view.code',
-      labelKey: 'centerTabs.codeDiff',
-      previewKey: 'topBar.stageRadial.preview.diff',
-      run: openCodeEditor,
+      id: 'plan-board',
+      icon: 'view.planBoard',
+      labelKey: 'topBar.stageRadial.sectors.planBoard',
+      previewKey: 'topBar.stageRadial.preview.planBoard',
+      run: openPlanBoardPrimary,
       secondary: [
         {
-          id: 'code',
-          icon: 'view.codeFiles',
-          labelKey: 'centerTabs.codeDiff',
-          run: openCodeEditor,
+          id: 'schedule',
+          icon: 'view.schedule',
+          labelKey: 'chat.reminderGraph.page.timeline',
+          run: () => {
+            void openReminderSchedule()
+          },
         },
         {
-          id: 'diff-review',
-          icon: 'view.diffReview',
-          labelKey: 'topBar.stageRadial.actions.diffReview',
-          run: openDiffReview,
+          id: 'teamboard',
+          icon: 'view.teamboard',
+          labelKey: 'chat.reminderGraph.page.board',
+          run: () => {
+            void openReminderTeamboard()
+          },
         },
       ],
     },
@@ -219,25 +250,27 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       ],
     },
     {
-      id: 'reminders',
-      icon: 'view.reminders',
-      labelKey: 'topBar.stageRadial.sectors.reminders',
-      previewKey: 'topBar.stageRadial.preview.reminders',
-      run: openRemindersPrimary,
+      id: 'inbox-chat',
+      icon: 'view.inboxChat',
+      labelKey: 'topBar.stageRadial.sectors.inboxChat',
+      previewKey: 'topBar.stageRadial.preview.inboxChat',
+      run: openInboxChatPrimary,
       secondary: [
         {
-          id: 'notifications',
-          icon: 'view.notifications',
-          labelKey: 'topBar.stageRadial.actions.notifications',
+          id: 'mailbox',
+          icon: 'view.mailbox',
+          labelKey: 'notificationCenter.mode.mailbox',
           run: () => {
-            void openReminderNotifications()
+            void openReminderMailbox()
           },
         },
         {
-          id: 'reminder-graph',
-          icon: 'view.reminderGraph',
-          labelKey: 'chat.reminderGraph.title',
-          run: () => openCenterTab('reminder-graph'),
+          id: 'chat',
+          icon: 'view.chat',
+          labelKey: 'notificationCenter.mode.chat',
+          run: () => {
+            void openReminderChat()
+          },
         },
       ],
     },
@@ -267,8 +300,7 @@ export function buildStageRadialSectors(): StageRadialSector[] {
       icon: 'view.tools',
       labelKey: 'topBar.stageRadial.sectors.tools',
       run: () => {
-        if (desktop) openCenterTab('browser')
-        else openCenterTab('marketplace')
+        openCodeEditor()
       },
       secondary: toolsSecondary,
     },
@@ -302,6 +334,39 @@ export function assertStageRadialIconUniqueness(
   }
 }
 
+function resolveReminderSubView(state: {
+  reminderGraphPage?: ReminderGraphPage
+  collaborationChatMode?: 'mailbox' | 'chat'
+}): { icon: IconName; labelKey: string; sectorId: StageRadialSectorId } {
+  const page = state.reminderGraphPage ?? 'timeline'
+  if (page === 'board') {
+    return {
+      icon: 'view.teamboard',
+      labelKey: 'chat.reminderGraph.page.board',
+      sectorId: 'plan-board',
+    }
+  }
+  if (page === 'notifications') {
+    if (state.collaborationChatMode === 'chat') {
+      return {
+        icon: 'view.chat',
+        labelKey: 'notificationCenter.mode.chat',
+        sectorId: 'inbox-chat',
+      }
+    }
+    return {
+      icon: 'view.mailbox',
+      labelKey: 'notificationCenter.mode.mailbox',
+      sectorId: 'inbox-chat',
+    }
+  }
+  return {
+    icon: 'view.schedule',
+    labelKey: 'chat.reminderGraph.page.timeline',
+    sectorId: 'plan-board',
+  }
+}
+
 /** Active hub icon / label from open overlay or center tab. */
 export function resolveActiveStageHub(state: {
   centerTab: CenterTab
@@ -313,6 +378,9 @@ export function resolveActiveStageHub(state: {
   agentFlowOpen: boolean
   spatialCaptureOpen: boolean
   agentFlowViewMode?: 'timeline' | 'pool'
+  codeSubTab?: 'editor' | 'diff'
+  reminderGraphPage?: ReminderGraphPage
+  collaborationChatMode?: 'mailbox' | 'chat'
 }): { icon: IconName; labelKey: string; sectorId: StageRadialSectorId } {
   if (state.browserOverlayOpen) {
     return { icon: 'view.browser', labelKey: 'centerTabs.browser', sectorId: 'tools' }
@@ -327,7 +395,7 @@ export function resolveActiveStageHub(state: {
     return { icon: 'view.githubGraph', labelKey: 'chat.githubGraph.title', sectorId: 'graphs' }
   }
   if (state.reminderGraphOpen) {
-    return { icon: 'view.reminderGraph', labelKey: 'chat.reminderGraph.title', sectorId: 'reminders' }
+    return resolveReminderSubView(state)
   }
   if (state.agentFlowOpen) {
     if (state.agentFlowViewMode === 'pool') {
@@ -351,7 +419,14 @@ export function resolveActiveStageHub(state: {
   }
   switch (state.centerTab) {
     case 'code':
-      return { icon: 'view.code', labelKey: 'centerTabs.codeDiff', sectorId: 'code' }
+      return {
+        icon: state.codeSubTab === 'diff' ? 'view.diffReview' : 'view.code',
+        labelKey:
+          state.codeSubTab === 'diff'
+            ? 'topBar.stageRadial.actions.diffReview'
+            : 'centerTabs.codeDiff',
+        sectorId: 'tools',
+      }
     case 'sessions':
       return { icon: 'view.sessions', labelKey: 'centerTabs.sessions', sectorId: 'sessions' }
     case 'organization':
@@ -369,11 +444,7 @@ export function resolveActiveStageHub(state: {
     case 'github-graph':
       return { icon: 'view.githubGraph', labelKey: 'chat.githubGraph.title', sectorId: 'graphs' }
     case 'reminder-graph':
-      return {
-        icon: 'view.reminderGraph',
-        labelKey: 'chat.reminderGraph.title',
-        sectorId: 'reminders',
-      }
+      return resolveReminderSubView(state)
     case 'agent-flow':
       return { icon: 'view.agentFlow', labelKey: 'agentFlow.title', sectorId: 'agent-flow' }
     case 'settings':

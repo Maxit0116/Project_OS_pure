@@ -5,10 +5,12 @@ import ActiveCustomModeIcon from './ActiveCustomModeIcon'
 import { canSubmitAgentPrompt, useWorkbenchStore } from '../../state/workbenchStore'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import {
+  selectDiffReviewAttention,
   selectPendingChangesDrawerUndoMode,
   selectPendingChangesDrawerVisible,
 } from '../../state/pendingChangesDrawer'
 import PendingChangesDrawer from '../PendingChangesDrawer/PendingChangesDrawer'
+import AgentEditSummaryBar from './AgentEditSummaryBar'
 import { useI18n } from '../../i18n'
 import { modelProfileLabel } from '@contracts/index'
 import PromptRefinementCard from './PromptRefinementCard'
@@ -207,6 +209,24 @@ export default function ChatPanel() {
   const undoLoading = useWorkbenchStore((s) => s.undoLoading)
   const pendingChangesDrawerVisible = useWorkbenchStore(selectPendingChangesDrawerVisible)
   const pendingChangesUndoMode = useWorkbenchStore(selectPendingChangesDrawerUndoMode)
+  const diffReviewAttention = useWorkbenchStore(selectDiffReviewAttention)
+  const editSummaryTotals = useMemo(
+    () =>
+      diffFileStats.reduce(
+        (totals, file) => ({
+          added: totals.added + file.added,
+          removed: totals.removed + file.removed,
+        }),
+        { added: 0, removed: 0 },
+      ),
+    [diffFileStats],
+  )
+  const latestAssistantMessageId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'assistant') return messages[i]!.id
+    }
+    return null
+  }, [messages])
   const { ts } = useI18n()
   const debugFixPending = isDebugFixPending(debugSession?.phase, flowStatus)
   // Cleaning up before the fix is applied strands it (it was prepared against the instrumented
@@ -656,6 +676,17 @@ export default function ChatPanel() {
                     ))}
                   <ChatMessageContent message={msg} />
                 </div>
+                {msg.role === 'assistant' &&
+                msg.id === latestAssistantMessageId &&
+                diffReviewAttention &&
+                diffFileStats.length > 0 ? (
+                  <AgentEditSummaryBar
+                    fileCount={diffFileStats.length}
+                    added={editSummaryTotals.added}
+                    removed={editSummaryTotals.removed}
+                    onReview={() => void navigateToDiffReviewFile()}
+                  />
+                ) : null}
                 {msg.diagramRefs?.map((diagramRef) => (
                   <DiagramRefCard key={diagramRef.refId} diagramRef={diagramRef} from="chat" />
                 ))}
