@@ -6582,6 +6582,86 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return this.getOrganizationV2Facade(projectId).getOrganization();
   }
 
+  async getOrganizationV2Snapshot(
+    projectId: string,
+  ): Promise<
+    import("./organization-v2/snapshot-projection.js").OrganizationV2FrontendSnapshot
+  > {
+    return this.getOrganizationV2Facade(projectId).getSnapshot();
+  }
+
+  async previewOrganizationV2Clone(request: {
+    projectId: string;
+    blueprintId: import("../contracts/organization-v2.js").BlueprintId;
+    podId: import("../contracts/organization-v2.js").PodId;
+    missionPrompt: string;
+    ruleDiff?: import("../contracts/organization-v2.js").CharterRule[];
+  }) {
+    return this.getOrganizationV2Facade(
+      request.projectId,
+    ).previewCloneFromPrompt({
+      blueprintId: request.blueprintId,
+      podId: request.podId,
+      missionPrompt: request.missionPrompt,
+      ...(request.ruleDiff ? { ruleDiff: request.ruleDiff } : {}),
+    });
+  }
+
+  async launchOrganizationV2CloneFromPreview(request: {
+    projectId: string;
+    blueprintId: import("../contracts/organization-v2.js").BlueprintId;
+    podId: import("../contracts/organization-v2.js").PodId;
+    missionPrompt: string;
+    ruleDiff?: import("../contracts/organization-v2.js").CharterRule[];
+    allowConflicts?: boolean;
+    worktree?: import("../contracts/organization-v2.js").WorktreeBinding;
+  }) {
+    return this.getOrganizationV2Facade(
+      request.projectId,
+    ).launchCloneFromPreview({
+      blueprintId: request.blueprintId,
+      podId: request.podId,
+      missionPrompt: request.missionPrompt,
+      ...(request.ruleDiff ? { ruleDiff: request.ruleDiff } : {}),
+      ...(request.allowConflicts !== undefined
+        ? { allowConflicts: request.allowConflicts }
+        : {}),
+      ...(request.worktree ? { worktree: request.worktree } : {}),
+    });
+  }
+
+  async proposeOrganizationV2RulePromotion(request: {
+    projectId: string;
+    ruleId: import("../contracts/organization-v2.js").RuleId;
+    cloneId: import("../contracts/organization-v2.js").CloneId;
+    targetTier?: "org" | "pod" | "blueprint";
+  }): Promise<import("../contracts/organization-v2.js").DecisionCard> {
+    return this.getOrganizationV2Facade(request.projectId).proposeRulePromotion(
+      request.ruleId,
+      request.targetTier ?? "blueprint",
+      request.cloneId,
+    );
+  }
+
+  async completeOrganizationV2CloneVerified(request: {
+    projectId: string;
+    cloneId: import("../contracts/organization-v2.js").CloneId;
+    approachSummary: string;
+    passAt1?: boolean;
+    objectiveSignals?: Record<string, boolean>;
+  }) {
+    return this.getOrganizationV2Facade(
+      request.projectId,
+    ).completeCloneVerified({
+      cloneId: request.cloneId,
+      approachSummary: request.approachSummary,
+      ...(request.passAt1 !== undefined ? { passAt1: request.passAt1 } : {}),
+      ...(request.objectiveSignals
+        ? { objectiveSignals: request.objectiveSignals }
+        : {}),
+    });
+  }
+
   async listOrganizationV2Pods(
     projectId: string,
   ): Promise<import("../contracts/organization-v2.js").DepartmentPod[]> {

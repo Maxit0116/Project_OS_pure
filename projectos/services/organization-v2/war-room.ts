@@ -4,6 +4,9 @@
  * create on-demand multi-bot room → capture structured resolution & spawned
  * clone references → auto-archive upon completion / TTL.
  */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 import {
   createBlackboardEntryId,
   createWarRoomId,
@@ -141,9 +144,28 @@ export class WarRoomLifecycle {
     });
     this.emit(summarizing);
 
-    const artifactUri =
+    const artifactRel =
       input.summaryArtifactUri ??
       `.projectos/organization-v2/war-rooms/${existing.id}.summary.json`;
+    const artifactUri = artifactRel;
+    const artifactAbs = join(this.store.workspaceRoot, artifactRel);
+    mkdirSync(dirname(artifactAbs), { recursive: true });
+    writeFileSync(
+      artifactAbs,
+      `${JSON.stringify(
+        {
+          warRoomId: existing.id,
+          title: existing.title,
+          summary: input.summary,
+          spawnedCloneIds: input.spawnedCloneIds ?? [],
+          resolution: input.resolution ?? {},
+          archivedAt: timestamp,
+        },
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
 
     let blackboardEntry: BlackboardEntry | undefined;
     const entryValue = {

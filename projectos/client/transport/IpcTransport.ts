@@ -1297,6 +1297,10 @@ export class IpcTransport implements ApiTransport {
     >;
   }
 
+  getOrganizationV2Snapshot(projectId: string): Promise<unknown> {
+    return this.invoke("getOrganizationV2Snapshot", projectId);
+  }
+
   listOrganizationV2Pods(
     projectId: string,
   ): Promise<import("../../contracts/organization-v2.js").DepartmentPod[]> {
@@ -1329,12 +1333,41 @@ export class IpcTransport implements ApiTransport {
     >;
   }
 
+  previewOrganizationV2Clone(
+    request: Parameters<ProjectOSApi["previewOrganizationV2Clone"]>[0],
+  ): Promise<unknown> {
+    return this.invoke("previewOrganizationV2Clone", request);
+  }
+
+  launchOrganizationV2CloneFromPreview(
+    request: Parameters<ProjectOSApi["launchOrganizationV2CloneFromPreview"]>[0],
+  ): ReturnType<ProjectOSApi["launchOrganizationV2CloneFromPreview"]> {
+    return this.invoke(
+      "launchOrganizationV2CloneFromPreview",
+      request,
+    ) as ReturnType<ProjectOSApi["launchOrganizationV2CloneFromPreview"]>;
+  }
+
   forkOrganizationV2Clone(
     request: Parameters<ProjectOSApi["forkOrganizationV2Clone"]>[0],
   ): Promise<import("../../contracts/organization-v2.js").MissionClone> {
     return this.invoke("forkOrganizationV2Clone", request) as Promise<
       import("../../contracts/organization-v2.js").MissionClone
     >;
+  }
+
+  proposeOrganizationV2RulePromotion(
+    request: Parameters<ProjectOSApi["proposeOrganizationV2RulePromotion"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").DecisionCard> {
+    return this.invoke("proposeOrganizationV2RulePromotion", request) as Promise<
+      import("../../contracts/organization-v2.js").DecisionCard
+    >;
+  }
+
+  completeOrganizationV2CloneVerified(
+    request: Parameters<ProjectOSApi["completeOrganizationV2CloneVerified"]>[0],
+  ): Promise<unknown> {
+    return this.invoke("completeOrganizationV2CloneVerified", request);
   }
 
   resolveOrganizationV2Charter(

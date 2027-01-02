@@ -768,6 +768,101 @@ export class OrganizationV2Store {
     return normalized;
   }
 
+  listPlaybookLoops(filter?: { podId?: PodId }): PlaybookLoop[] {
+    return listJsonFiles(join(this.root, "playbooks"))
+      .map((path) =>
+        readJsonFile(path, (raw) => PlaybookLoopSchema.parse(raw)),
+      )
+      .filter((v): v is PlaybookLoop => v !== null)
+      .filter((loop) =>
+        filter?.podId ? loop.podId === filter.podId : true,
+      );
+  }
+
+  /**
+   * Persist a clean decision-thread message for a clone (no shared worker chat).
+   */
+  appendDecisionThreadMessage(
+    cloneId: CloneId,
+    message: {
+      id?: string;
+      role: "human" | "coordinator" | "system";
+      text: string;
+      steeringClass?: string;
+      decisionCardId?: DecisionCardId;
+    },
+  ): {
+    id: string;
+    role: "human" | "coordinator" | "system";
+    text: string;
+    createdAt: IsoTimestamp;
+    steeringClass?: string;
+    decisionCardId?: DecisionCardId;
+  } {
+    const dir = join(this.root, "decision-threads");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, `${cloneId}.jsonl`);
+    const entry = {
+      id: message.id ?? `msg_${Date.now().toString(36)}`,
+      role: message.role,
+      text: message.text,
+      createdAt: this.now(),
+      ...(message.steeringClass
+        ? { steeringClass: message.steeringClass }
+        : {}),
+      ...(message.decisionCardId
+        ? { decisionCardId: message.decisionCardId }
+        : {}),
+    };
+    appendFileSync(path, `${JSON.stringify(entry)}\n`, "utf8");
+    return entry;
+  }
+
+  listDecisionThreadMessages(cloneId: CloneId): Array<{
+    id: string;
+    role: "human" | "coordinator" | "system";
+    text: string;
+    createdAt: IsoTimestamp;
+    steeringClass?: string;
+    decisionCardId?: DecisionCardId;
+  }> {
+    const path = join(this.root, "decision-threads", `${cloneId}.jsonl`);
+    if (!existsSync(path)) return [];
+    try {
+      return readFileSync(path, "utf8")
+        .split("\n")
+        .filter((line) => line.trim().length > 0)
+        .map((line) => {
+          try {
+            return JSON.parse(line) as {
+              id: string;
+              role: "human" | "coordinator" | "system";
+              text: string;
+              createdAt: IsoTimestamp;
+              steeringClass?: string;
+              decisionCardId?: DecisionCardId;
+            };
+          } catch {
+            return null;
+          }
+        })
+        .filter(
+          (
+            v,
+          ): v is {
+            id: string;
+            role: "human" | "coordinator" | "system";
+            text: string;
+            createdAt: IsoTimestamp;
+            steeringClass?: string;
+            decisionCardId?: DecisionCardId;
+          } => v !== null,
+        );
+    } catch {
+      return [];
+    }
+  }
+
   blackboardPath(id: BlackboardEntryId): string {
     return join(this.root, "blackboard", `${id}.json`);
   }

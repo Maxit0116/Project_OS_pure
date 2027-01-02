@@ -53,6 +53,32 @@ function normativeForceScore(statement: string): number {
   return score;
 }
 
+function statementTokens(statement: string): Set<string> {
+  return new Set(
+    statement
+      .trim()
+      .toLowerCase()
+      .split(/[^a-z0-9\u4e00-\u9fff]+/u)
+      .filter((token) => token.length >= 2),
+  );
+}
+
+/** Subject overlap used to decide refine-vs-append for same-kind rules. */
+export function rulesSubjectOverlap(
+  parent: CharterRule,
+  child: CharterRule,
+): number {
+  if (parent.kind !== child.kind) return 0;
+  const parentTokens = statementTokens(parent.statement);
+  const childTokens = statementTokens(child.statement);
+  if (parentTokens.size === 0 || childTokens.size === 0) return 0;
+  let shared = 0;
+  for (const token of childTokens) {
+    if (parentTokens.has(token)) shared += 1;
+  }
+  return shared / Math.max(1, Math.min(parentTokens.size, childTokens.size));
+}
+
 /**
  * True when child statement conflicts with parent (different normative direction
  * or clear contradiction), not merely a compatible refinement.
@@ -68,35 +94,45 @@ export function rulesConflict(parent: CharterRule, child: CharterRule): boolean 
   if (parentNorm === childNorm) return false;
 
   const parentNeg =
-    /\b(must not|forbid|never|禁止|不得)\b/u.test(parentNorm);
+    /\b(must\s+not|forbid|never|禁止|不得)\b/u.test(parentNorm);
   const childNeg =
-    /\b(must not|forbid|never|禁止|不得)\b/u.test(childNorm);
+    /\b(must\s+not|forbid|never|禁止|不得)\b/u.test(childNorm);
+  // Strip negative phrases before testing positive polarity so
+  // "must not …" does not also count as positive "must".
+  const parentPosHay = parentNorm.replace(/\bmust\s+not\b/gu, " ");
+  const childPosHay = childNorm.replace(/\bmust\s+not\b/gu, " ");
   const parentPos =
-    /\b(must|required|shall|必须|要求|allow|允许)\b/u.test(parentNorm);
+    /\b(must|required|shall|必须|要求|allow|允许)\b/u.test(parentPosHay);
   const childPos =
-    /\b(must|required|shall|必须|要求|allow|允许)\b/u.test(childNorm);
+    /\b(must|required|shall|必须|要求|allow|允许)\b/u.test(childPosHay);
 
-  if (parentNeg !== childNeg && (parentPos || childPos || parentNeg || childNeg)) {
+  // Opposite polarity with normative language is a real conflict.
+  // Require both sides to carry normative force; unrelated statements
+  // (no pos/neg markers) must not soft-match as conflicts.
+  if (
+    parentNeg !== childNeg &&
+    (parentNeg || parentPos) &&
+    (childNeg || childPos)
+  ) {
     return true;
   }
 
-  // Same polarity but clearly different object tokens → treat as conflict for forbid_override.
-  const parentTokens = new Set(parentNorm.split(/[^a-z0-9\u4e00-\u9fff]+/u).filter(Boolean));
-  const childTokens = new Set(childNorm.split(/[^a-z0-9\u4e00-\u9fff]+/u).filter(Boolean));
-  let shared = 0;
-  for (const t of childTokens) {
-    if (parentTokens.has(t)) shared += 1;
-  }
-  const overlap =
-    shared / Math.max(1, Math.min(parentTokens.size, childTokens.size));
-  return overlap >= 0.35 && parentNorm !== childNorm;
+  // Same polarity + overlapping subject is a compatible refine candidate, not a conflict.
+  // Distinct subjects (low overlap) are orthogonal appends, also not conflicts.
+  return false;
 }
 
 /**
  * True when child weakens parent's normative force (inherit policy).
+ * Requires subject overlap so orthogonal same-kind rules are not treated
+ * as weakenings of unrelated parents.
  */
 export function weakensParent(parent: CharterRule, child: CharterRule): boolean {
+  if (parent.kind !== child.kind) return false;
   if (!rulesConflict(parent, child) && charterRuleFingerprint(parent) === charterRuleFingerprint(child)) {
+    return false;
+  }
+  if (rulesSubjectOverlap(parent, child) < 0.35 && !rulesConflict(parent, child)) {
     return false;
   }
   const parentScore = normativeForceScore(parent.statement);
@@ -115,7 +151,10 @@ function isCompatibleRefine(parent: CharterRule, child: CharterRule): boolean {
   if (rulesConflict(parent, child)) return false;
   if (weakensParent(parent, child)) return false;
   // Stronger or equal force with overlapping subject → refine.
-  return normativeForceScore(child.statement) >= normativeForceScore(parent.statement);
+  if (rulesSubjectOverlap(parent, child) < 0.35) return false;
+  return (
+    normativeForceScore(child.statement) >= normativeForceScore(parent.statement)
+  );
 }
 
 /**
@@ -144,15 +183,22 @@ export function resolveCharter(input: ResolveCharterInput): ResolvedCharter {
       const existing = byKey.get(key);
 
       if (!existing) {
-        // Also check soft-key conflicts against same-kind rules with overlapping subject.
+        // Soft-key: same-kind overlapping subject may conflict, weaken, or refine.
         let blocked = false;
         for (const [otherKey, other] of byKey) {
           if (other.rule.kind !== rule.kind) continue;
           if (otherKey === key) continue;
-          if (!rulesConflict(other.rule, rule) && !weakensParent(other.rule, rule)) {
+          const overlaps = rulesSubjectOverlap(other.rule, rule) >= 0.35;
+          const conflictsWith = rulesConflict(other.rule, rule);
+          const weakens = weakensParent(other.rule, rule);
+          const refines = isCompatibleRefine(other.rule, rule);
+          if (!overlaps && !conflictsWith && !weakens && !refines) {
             continue;
           }
-          if (other.rule.overridePolicy === "forbid_override") {
+          if (
+            other.rule.overridePolicy === "forbid_override" &&
+            (conflictsWith || weakens)
+          ) {
             conflicts.push({
               ruleId: rule.id,
               reason: `forbid_override: child ${rule.id} conflicts with protected parent ${other.rule.id} (${other.tier})`,
@@ -163,7 +209,7 @@ export function resolveCharter(input: ResolveCharterInput): ResolvedCharter {
           }
           if (
             other.rule.overridePolicy === "inherit" &&
-            weakensParent(other.rule, rule)
+            weakens
           ) {
             conflicts.push({
               ruleId: rule.id,
@@ -175,7 +221,7 @@ export function resolveCharter(input: ResolveCharterInput): ResolvedCharter {
           }
           if (
             other.rule.overridePolicy === "allow_override" ||
-            isCompatibleRefine(other.rule, rule)
+            refines
           ) {
             byKey.delete(otherKey);
             delete winners[other.rule.id];
@@ -188,15 +234,18 @@ export function resolveCharter(input: ResolveCharterInput): ResolvedCharter {
       }
 
       const parent = existing.rule;
+      // Exact same fingerprint under forbid_override → keep parent, no conflict.
       if (
         parent.overridePolicy === "forbid_override" &&
-        (rulesConflict(parent, rule) ||
-          charterRuleFingerprint(parent) !== charterRuleFingerprint(rule))
+        charterRuleFingerprint(parent) === charterRuleFingerprint(rule)
       ) {
-        // Exact same fingerprint with forbid_override → keep parent, no conflict.
-        if (charterRuleFingerprint(parent) === charterRuleFingerprint(rule)) {
-          continue;
-        }
+        continue;
+      }
+
+      if (
+        parent.overridePolicy === "forbid_override" &&
+        (rulesConflict(parent, rule) || weakensParent(parent, rule))
+      ) {
         conflicts.push({
           ruleId: rule.id,
           reason: `forbid_override: child ${rule.id} conflicts with protected parent ${parent.id} (${existing.tier})`,
@@ -217,6 +266,7 @@ export function resolveCharter(input: ResolveCharterInput): ResolvedCharter {
         continue;
       }
 
+      // Compatible refine may win even under forbid_override (same polarity tighten).
       if (
         parent.overridePolicy === "allow_override" ||
         isCompatibleRefine(parent, rule)
@@ -261,12 +311,16 @@ export function diffCharterPatch(input: {
     const key = charterRuleFingerprint(rule);
     const parent = baseByFp.get(key);
 
-    // Soft-match conflicting parents of same kind
+    // Soft-match overlapping / conflicting parents of same kind
     let softParent: CharterRule | undefined;
     if (!parent) {
       for (const candidate of input.base.rules) {
         if (candidate.kind !== rule.kind) continue;
-        if (rulesConflict(candidate, rule) || weakensParent(candidate, rule)) {
+        if (
+          rulesConflict(candidate, rule) ||
+          weakensParent(candidate, rule) ||
+          isCompatibleRefine(candidate, rule)
+        ) {
           softParent = candidate;
           break;
         }
@@ -279,14 +333,15 @@ export function diffCharterPatch(input: {
       continue;
     }
 
+    if (charterRuleFingerprint(effectiveParent) === key) {
+      // Identical statement — no-op under any policy.
+      continue;
+    }
+
     if (
       effectiveParent.overridePolicy === "forbid_override" &&
-      (rulesConflict(effectiveParent, rule) ||
-        charterRuleFingerprint(effectiveParent) !== key)
+      (rulesConflict(effectiveParent, rule) || weakensParent(effectiveParent, rule))
     ) {
-      if (charterRuleFingerprint(effectiveParent) === key) {
-        continue;
-      }
       const reason = `forbid_override blocks patch ${rule.id} against ${effectiveParent.id}`;
       rejected.push({ rule, reason });
       conflicts.push({

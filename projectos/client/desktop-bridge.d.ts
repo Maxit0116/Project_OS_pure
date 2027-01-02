@@ -55,6 +55,42 @@ export interface ProjectOSBridge {
   ): Disposable;
   organizationV2EventsSubscribe(projectId: string): Promise<void>;
   organizationV2EventsUnsubscribe(projectId: string): Promise<void>;
+  /**
+   * Graph-track Organization v2 client adapter (Wave 3).
+   * Call `setProjectId` after workspace load.
+   */
+  organizationV2: {
+    _projectId: string | null;
+    setProjectId(projectId: string): void;
+    requireProjectId(): string;
+    getSnapshot(): Promise<unknown>;
+    listDecisionCards(filter?: { status?: string }): Promise<unknown>;
+    resolveDecisionCard(input: {
+      id: string;
+      action: string;
+      note?: string;
+    }): Promise<unknown>;
+    steerClone(input: {
+      cloneId: string;
+      text: string;
+      snapshot?: unknown;
+    }): Promise<unknown>;
+    previewCloneFromPrompt(input: {
+      blueprintId: string;
+      podId: string;
+      missionPrompt: string;
+      snapshot?: unknown;
+    }): Promise<unknown>;
+    launchCloneFromPreview(input: {
+      preview: unknown;
+      snapshot?: unknown;
+    }): Promise<unknown>;
+    proposeRulePromotion(input: {
+      cloneId: string;
+      ruleId: string;
+      snapshot?: unknown;
+    }): Promise<unknown>;
+  };
   consumeFallbackNotice(projectId: string): Promise<string | undefined>;
   shell: {
     pickWorkspaceFolder(): Promise<string | null>;
