@@ -117,7 +117,8 @@ export const useMainPromptStore = create<MainPromptState>((set, get) => ({
 
   invoke: (labels) => {
     if (hasBlockingModal()) return false
-    if (useVoiceAssistantStore.getState().overlayOpen) return false
+    // Voice Assistant and Main Prompt share one stacked composer — opening
+    // the shell while a VA session is live is intentional (PR B unification).
     dispatchCommandPalette('close')
 
     if (get().open) {
@@ -161,6 +162,11 @@ export const useMainPromptStore = create<MainPromptState>((set, get) => ({
         },
         text,
       )
+    }
+    // Fold Voice Assistant conversation into the same dismiss — no orphan overlay.
+    const voice = useVoiceAssistantStore.getState()
+    if (voice.overlayOpen) {
+      voice.closeOverlay()
     }
     set({
       open: false,

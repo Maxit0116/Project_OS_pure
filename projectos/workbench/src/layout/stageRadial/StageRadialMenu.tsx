@@ -56,7 +56,11 @@ import {
   STAGE_RADIAL_COLLAPSE_DELAY_MS,
   STAGE_RADIAL_DRAG_THRESHOLD_PX,
   STAGE_RADIAL_POST_DRAG_SUPPRESS_MS,
+  resolveCollapsedPillRelease,
 } from './stageRadialInteraction'
+import { invokeMainPrompt } from '../../components/MainPrompt/invokeMainPrompt'
+import { useMainPromptStore } from '../../state/mainPromptStore'
+import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
 import styles from './StageRadialMenu.module.css'
 
 const STAGE_RADIAL_ANCHOR_STORAGE_KEY = 'projectos_stage_radial_anchor'
@@ -204,7 +208,14 @@ export default function StageRadialMenu() {
     originX: number
     originY: number
     moved: boolean
+    /** True when the press began on the collapsed pill (not dial hub). */
+    fromCollapsedPill: boolean
   } | null>(null)
+
+  const mainPromptOpen = useMainPromptStore((s) => s.open)
+  const voiceListeningStatus = useVoiceAssistantStore((s) => s.listeningStatus)
+  const voiceAlwaysOn = useVoiceAssistantStore((s) => s.prefs.alwaysOnListening)
+  const voiceOverlayOpen = useVoiceAssistantStore((s) => s.overlayOpen)
   const shellRef = useRef<HTMLDivElement | null>(null)
   const dialRef = useRef<HTMLDivElement | null>(null)
   const lockedSectorRef = useRef<number | null>(null)
@@ -523,6 +534,16 @@ export default function StageRadialMenu() {
     }
     draggingRef.current = false
     setDragging(false)
+
+    // Click (no drag travel) on the collapsed capsule → morph open the universal prompt.
+    if (
+      drag.fromCollapsedPill &&
+      resolveCollapsedPillRelease(drag) === 'click' &&
+      !useMainPromptStore.getState().open
+    ) {
+      collapseDial()
+      invokeMainPrompt()
+    }
   }
 
   const beginDrag = useCallback(
@@ -532,6 +553,9 @@ export default function StageRadialMenu() {
       event.stopPropagation()
 
       const origin = hubPointRef.current
+      const fromCollapsedPill = Boolean(
+        (event.currentTarget as HTMLElement).dataset.stageRadialCollapsedPill !== undefined,
+      )
       dragRef.current = {
         pointerId: event.pointerId,
         startX: event.clientX,
@@ -539,6 +563,7 @@ export default function StageRadialMenu() {
         originX: origin.x,
         originY: origin.y,
         moved: false,
+        fromCollapsedPill,
       }
       clearCollapseTimer()
 
@@ -580,16 +605,29 @@ export default function StageRadialMenu() {
     }
   }, [stableWindowDragEnd, stableWindowDragMove])
 
+  useEffect(() => {
+    if (!mainPromptOpen) return
+    collapseDial()
+  }, [collapseDial, mainPromptOpen])
+
   const motionTransition = reduceMotion ? { duration: 0.1 } : springExpand
   const softTransition = reduceMotion ? { duration: 0.08 } : springSoft
 
   const showBadge = unreadNotifications > 0
   const showLive = !showBadge && (diffReviewAttention || agentFlowLive)
+  const voiceBreathing =
+    !mainPromptOpen &&
+    !voiceOverlayOpen &&
+    voiceAlwaysOn &&
+    (voiceListeningStatus === 'listening' ||
+      voiceListeningStatus === 'preparing' ||
+      voiceListeningStatus === 'muted')
 
   const activePageName = ts(activeHub.labelKey)
   // Pill stays mounted and centered; hide only while the expanded dial is up
   // (not during drag — drag collapses the dial and the pill is the live handle).
-  const pillHidden = expanded && !dragging
+  // Also hide while the stacked prompt composer owns the morph surface.
+  const pillHidden = (expanded && !dragging) || mainPromptOpen
 
   const tree = (
     <div className={styles.overlayHost} data-stage-radial-overlay="">
@@ -617,9 +655,12 @@ export default function StageRadialMenu() {
         */}
         <button
           type="button"
-          className={`${styles.pill}${pillHidden ? ` ${styles.pillHidden}` : ''}`}
+          className={`${styles.pill}${pillHidden ? ` ${styles.pillHidden}` : ''}${
+            voiceBreathing ? ` ${styles.pillVoiceBreathing}` : ''
+          }`}
           data-stage-radial-collapsed-pill=""
           data-stage-radial-page-label={activePageName}
+          data-voice-breathing={voiceBreathing ? 'true' : 'false'}
           aria-label={`${ts('topBar.stageRadial.label')}: ${activePageName}`}
           aria-expanded={expanded}
           aria-haspopup="menu"
@@ -633,7 +674,16 @@ export default function StageRadialMenu() {
         >
           <span className={styles.pillIconWrap}>
             <Icon name={activeHub.icon} size="md" />
-            {showLive ? <span className={styles.liveDot} aria-hidden /> : null}
+            {voiceBreathing ? (
+              <span
+                className={`${styles.voiceBreathDot}${
+                  voiceListeningStatus === 'muted' ? ` ${styles.voiceBreathDotMuted}` : ''
+                }`}
+                aria-hidden
+              />
+            ) : showLive ? (
+              <span className={styles.liveDot} aria-hidden />
+            ) : null}
           </span>
           <span className={styles.pillLabel}>{activePageName}</span>
           {showBadge ? (

@@ -123,6 +123,54 @@
   pointer-events: none;
 }
 
+/* Folded VoiceListeningBadge — subtle breathing on the collapsed capsule. */
+.pillVoiceBreathing {
+  box-shadow:
+    var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.22)),
+    0 0 0 1px color-mix(in srgb, var(--tech-text-primary) 8%, transparent),
+    0 0 0 0 color-mix(in srgb, var(--color-success, #3a9a58) 0%, transparent);
+  animation: stageRadialVoiceBreath 2.4s var(--ease-in-out, ease-in-out) infinite;
+}
+
+.voiceBreathDot {
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--color-success, #3a9a58);
+  pointer-events: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success, #3a9a58) 28%, transparent);
+}
+
+.voiceBreathDotMuted {
+  background: var(--color-warning, #c99214);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-warning, #c99214) 24%, transparent);
+}
+
+@keyframes stageRadialVoiceBreath {
+  0%,
+  100% {
+    box-shadow:
+      var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.22)),
+      0 0 0 1px color-mix(in srgb, var(--tech-text-primary) 8%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--color-success, #3a9a58) 0%, transparent);
+  }
+  50% {
+    box-shadow:
+      var(--tech-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.22)),
+      0 0 0 1px color-mix(in srgb, var(--tech-text-primary) 8%, transparent),
+      0 0 0 6px color-mix(in srgb, var(--color-success, #3a9a58) 18%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pillVoiceBreathing {
+    animation: none;
+  }
+}
+
 .unreadBadge {
   display: inline-flex;
   align-items: center;

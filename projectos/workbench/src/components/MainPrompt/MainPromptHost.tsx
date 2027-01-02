@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { useI18n } from '../../i18n'
 import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useMainPromptStore } from '../../state/mainPromptStore'
+import { useVoiceAssistantStore } from '../../state/voiceAssistantStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import {
   overlayPromptSurface,
@@ -98,11 +99,18 @@ export default function MainPromptHost() {
     if (!open) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      const voice = useVoiceAssistantStore.getState()
+      const voiceActive =
+        voice.overlayOpen &&
+        (voice.dictationPhase === 'listening' ||
+          voice.dictationPhase === 'starting' ||
+          voice.dictationPhase === 'unavailable')
       const action = consumeMainPromptEscape({
         composerOpen: true,
-        menuOpen: false,
-        voiceActive: false,
+        menuOpen: Boolean(document.querySelector('[data-main-prompt] [role="listbox"]')),
+        voiceActive,
       })
+      // Let the composer cancel dictation / close menus first (D18 ladder).
       if (action !== 'close') return
       const handled = handleTopmostOverlayEscape(event, overlayToken, () => close())
       if (!handled) {
@@ -116,17 +124,8 @@ export default function MainPromptHost() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [close, open])
 
-  useEffect(() => {
-    if (!open) return
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target
-      if (!(target instanceof Element)) return
-      if (target.closest('[data-main-prompt]')) return
-      close()
-    }
-    window.addEventListener('pointerdown', onPointerDown, true)
-    return () => window.removeEventListener('pointerdown', onPointerDown, true)
-  }, [close, open])
+  // Outside dismiss is owned by the composer's ambient scrim (PR B). Avoid a
+  // second capture-phase pointerdown closer that raced radial / voice controls.
 
   if (typeof document === 'undefined') return null
   return createPortal(
