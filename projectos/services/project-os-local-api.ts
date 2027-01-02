@@ -154,6 +154,7 @@ import {
   resolveSpecialistProposal as resolveSpecialistProposalOnDisk,
   updateSpecialistSettings as applySpecialistSettings,
 } from "./domain-playbook/index.js";
+import { createOrganizationV2ApiFacade } from "./organization-v2/api-facade.js";
 import {
   createWorkforceAgent as createWorkforceAgentOnDisk,
   ensureAgentPoolRun as ensureAgentPoolRunOnDisk,
@@ -1235,6 +1236,11 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   private readonly executors: ExecutorRegistry;
   /** X13-C runtime hygiene handle (GC / migrate / graceful shutdown). */
   private readonly runtimeHygiene: RuntimeHygieneHandle;
+  /** Organization v2 API facades keyed by projectId (lazy). */
+  private readonly organizationV2ByProjectId = new Map<
+    string,
+    import("./organization-v2/api-facade.js").OrganizationV2ApiFacade
+  >();
 
   constructor(options: ProjectOSLocalApiOptions = {}) {
     this.executors = options.executors ?? new ExecutorRegistry();
@@ -6554,6 +6560,273 @@ export class ProjectOSLocalApi implements ProjectOSApi {
   ): Promise<import("../contracts/agent-workforce.js").ListWorkforceAgentsResult> {
     const workspace = this.requireLoadedWorkspace(request.projectId);
     return { agents: listWorkforceAgentsOnDisk(workspace.projectOSRoot) };
+  }
+
+  private getOrganizationV2Facade(
+    projectId: string,
+  ): import("./organization-v2/api-facade.js").OrganizationV2ApiFacade {
+    const workspace = this.requireLoadedWorkspace(projectId);
+    let facade = this.organizationV2ByProjectId.get(projectId);
+    if (!facade) {
+      facade = createOrganizationV2ApiFacade({
+        workspaceRoot: workspace.workspaceRoot,
+      });
+      this.organizationV2ByProjectId.set(projectId, facade);
+    }
+    return facade;
+  }
+
+  async getOrganizationV2(
+    projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").Organization> {
+    return this.getOrganizationV2Facade(projectId).getOrganization();
+  }
+
+  async listOrganizationV2Pods(
+    projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").DepartmentPod[]> {
+    return this.getOrganizationV2Facade(projectId).listPods();
+  }
+
+  async listOrganizationV2Blueprints(
+    projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").NextGenBotBlueprint[]> {
+    return this.getOrganizationV2Facade(projectId).listBlueprints();
+  }
+
+  async listOrganizationV2Clones(request: {
+    projectId: string;
+    podId?: import("../contracts/organization-v2.js").PodId;
+    status?:
+      | import("../contracts/organization-v2.js").MissionCloneStatus
+      | import("../contracts/organization-v2.js").MissionCloneStatus[];
+  }): Promise<import("../contracts/organization-v2.js").MissionClone[]> {
+    return this.getOrganizationV2Facade(request.projectId).listClones({
+      ...(request.podId ? { podId: request.podId } : {}),
+      ...(request.status ? { status: request.status } : {}),
+    });
+  }
+
+  async createOrganizationV2Clone(request: {
+    projectId: string;
+    blueprintId: import("../contracts/organization-v2.js").BlueprintId;
+    missionPrompt: string;
+    podId: import("../contracts/organization-v2.js").PodId;
+    worktree?: import("../contracts/organization-v2.js").WorktreeBinding;
+    ruleDiff?: import("../contracts/organization-v2.js").CharterRule[];
+  }): Promise<{
+    clone: import("../contracts/organization-v2.js").MissionClone;
+    ruleDiffCardId?: import("../contracts/organization-v2.js").DecisionCardId;
+  }> {
+    return this.getOrganizationV2Facade(request.projectId).createCloneFromPrompt({
+      blueprintId: request.blueprintId,
+      missionPrompt: request.missionPrompt,
+      podId: request.podId,
+      ...(request.worktree ? { worktree: request.worktree } : {}),
+      ...(request.ruleDiff ? { ruleDiff: request.ruleDiff } : {}),
+    });
+  }
+
+  async forkOrganizationV2Clone(request: {
+    projectId: string;
+    parentCloneId: import("../contracts/organization-v2.js").CloneId;
+    missionPrompt: string;
+    ruleDiff?: import("../contracts/organization-v2.js").CharterRule[];
+  }): Promise<import("../contracts/organization-v2.js").MissionClone> {
+    return this.getOrganizationV2Facade(request.projectId).forkClone({
+      parentCloneId: request.parentCloneId,
+      missionPrompt: request.missionPrompt,
+      ...(request.ruleDiff ? { ruleDiff: request.ruleDiff } : {}),
+    });
+  }
+
+  async resolveOrganizationV2Charter(
+    projectId: string,
+    cloneId: import("../contracts/organization-v2.js").CloneId,
+  ): Promise<import("../contracts/organization-v2.js").ResolvedCharter> {
+    return this.getOrganizationV2Facade(projectId).resolveCharter(cloneId);
+  }
+
+  async steerOrganizationV2Clone(request: {
+    projectId: string;
+    cloneId: import("../contracts/organization-v2.js").CloneId;
+    text: string;
+    eventId?: string;
+  }): Promise<import("../contracts/organization-v2.js").SteeringAck> {
+    const result = await this.getOrganizationV2Facade(
+      request.projectId,
+    ).steerClone({
+      cloneId: request.cloneId,
+      text: request.text,
+      ...(request.eventId ? { eventId: request.eventId } : {}),
+    });
+    return {
+      accepted: result.accepted,
+      event: result.event,
+      ...(result.decisionCard ? { decisionCard: result.decisionCard } : {}),
+      ...(result.forkedClone ? { forkedClone: result.forkedClone } : {}),
+      latencyMs: result.latencyMs,
+    };
+  }
+
+  async listOrganizationV2DecisionCards(request: {
+    projectId: string;
+    status?: import("../contracts/organization-v2.js").DecisionCard["status"];
+  }): Promise<import("../contracts/organization-v2.js").DecisionCard[]> {
+    return this.getOrganizationV2Facade(request.projectId).listDecisionCards(
+      request.status ? { status: request.status } : undefined,
+    );
+  }
+
+  async resolveOrganizationV2DecisionCard(request: {
+    projectId: string;
+    id: import("../contracts/organization-v2.js").DecisionCardId;
+    action: import("../contracts/organization-v2.js").DecisionResolveAction;
+    note?: string;
+  }): Promise<import("../contracts/organization-v2.js").DecisionCard> {
+    return this.getOrganizationV2Facade(
+      request.projectId,
+    ).resolveDecisionCard({
+      id: request.id,
+      action: request.action,
+      ...(request.note ? { note: request.note } : {}),
+    });
+  }
+
+  async publishOrganizationV2Blackboard(request: {
+    projectId: string;
+    entry: Omit<
+      import("../contracts/organization-v2.js").BlackboardEntry,
+      "id" | "createdAt" | "updatedAt" | "schemaVersion"
+    > & {
+      id?: import("../contracts/organization-v2.js").BlackboardEntryId;
+    };
+  }): Promise<import("../contracts/organization-v2.js").BlackboardEntry> {
+    return this.getOrganizationV2Facade(request.projectId).publishBlackboard(
+      request.entry as never,
+    );
+  }
+
+  async deliverOrganizationV2Artifact(request: {
+    projectId: string;
+    contractId: import("../contracts/organization-v2.js").ContractId;
+    artifactUri: string;
+  }): Promise<{ ok: boolean; failedChecks: string[] }> {
+    const result = await this.getOrganizationV2Facade(
+      request.projectId,
+    ).deliverArtifact(request.contractId, request.artifactUri);
+    return { ok: result.ok, failedChecks: result.failedChecks };
+  }
+
+  async runOrganizationV2VerificationGate(request: {
+    projectId: string;
+    gateId: import("../contracts/organization-v2.js").GateId;
+    forcePass?: boolean;
+    architecturalScopeBreach?: boolean;
+  }): Promise<import("../contracts/organization-v2.js").VerificationGate> {
+    const result = await this.getOrganizationV2Facade(
+      request.projectId,
+    ).runVerificationGate(request.gateId, {
+      ...(request.forcePass !== undefined
+        ? { forcePass: request.forcePass }
+        : {}),
+      ...(request.architecturalScopeBreach !== undefined
+        ? { architecturalScopeBreach: request.architecturalScopeBreach }
+        : {}),
+    });
+    return result.gate;
+  }
+
+  async createOrganizationV2WarRoom(request: {
+    projectId: string;
+    podId: import("../contracts/organization-v2.js").PodId;
+    title: string;
+    participantCloneIds?: import("../contracts/organization-v2.js").CloneId[];
+    autoArchiveAt?: string;
+  }): Promise<import("../contracts/organization-v2.js").EphemeralWarRoom> {
+    return this.getOrganizationV2Facade(request.projectId).createWarRoom({
+      podId: request.podId,
+      title: request.title,
+      ...(request.participantCloneIds
+        ? { participantCloneIds: request.participantCloneIds }
+        : {}),
+      ...(request.autoArchiveAt
+        ? { autoArchiveAt: request.autoArchiveAt }
+        : {}),
+    });
+  }
+
+  async archiveOrganizationV2WarRoom(request: {
+    projectId: string;
+    warRoomId: import("../contracts/organization-v2.js").WarRoomId;
+    summary?: string;
+  }): Promise<import("../contracts/organization-v2.js").EphemeralWarRoom> {
+    return this.getOrganizationV2Facade(request.projectId).archiveWarRoom(
+      request.warRoomId,
+      request.summary,
+    );
+  }
+
+  async recordOrganizationV2BudgetUsage(request: {
+    projectId: string;
+    cloneId: import("../contracts/organization-v2.js").CloneId;
+    input?: number;
+    output?: number;
+    total?: number;
+    costUsdEstimate?: number;
+  }): Promise<{
+    level: string;
+    paused: boolean;
+    clone: import("../contracts/organization-v2.js").MissionClone;
+    decisionCard?: import("../contracts/organization-v2.js").DecisionCard;
+  }> {
+    const observation = await this.getOrganizationV2Facade(
+      request.projectId,
+    ).recordCloneUsage(request.cloneId, {
+      ...(request.input !== undefined ? { input: request.input } : {}),
+      ...(request.output !== undefined ? { output: request.output } : {}),
+      ...(request.total !== undefined ? { total: request.total } : {}),
+      ...(request.costUsdEstimate !== undefined
+        ? { costUsdEstimate: request.costUsdEstimate }
+        : {}),
+    });
+    return {
+      level: observation.level,
+      paused: observation.paused,
+      clone: observation.clone,
+      ...(observation.decisionCard
+        ? { decisionCard: observation.decisionCard }
+        : {}),
+    };
+  }
+
+  async getOrganizationV2ExecutiveBriefing(request: {
+    projectId: string;
+    podId?: import("../contracts/organization-v2.js").PodId;
+  }): Promise<{
+    summary: import("../contracts/organization-v2.js").LocalizedText;
+    activeCloneCount: number;
+    openDecisionCount: number;
+    cards: import("../contracts/organization-v2.js").DecisionCard[];
+  }> {
+    const briefing = await this.getOrganizationV2Facade(
+      request.projectId,
+    ).getExecutiveBriefing(request.podId);
+    return {
+      summary: briefing.summary,
+      activeCloneCount: briefing.activeCloneCount,
+      openDecisionCount: briefing.openDecisionCount,
+      cards: briefing.cards,
+    };
+  }
+
+  streamOrganizationV2Events(
+    projectId: string,
+    cb: (event: import("../contracts/organization-v2.js").OrgV2PushEvent) => void,
+  ): Disposable {
+    const facade = this.getOrganizationV2Facade(projectId);
+    const unsubscribe = facade.subscribe(cb);
+    return { dispose: unsubscribe };
   }
 
   async draftWorkforceAgent(

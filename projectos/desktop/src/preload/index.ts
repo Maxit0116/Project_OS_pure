@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { AgentRunEvent, AgentTransientTrace } from '../../../contracts/events.js'
 import type { StreamingDeltaEvent } from '../../../contracts/run-state.js'
 import type { StructureScanProgressEvent } from '../../../contracts/structure-scan-progress.js'
+import type { OrgV2PushEvent } from '../../../contracts/organization-v2.js'
 import type { Disposable } from '../../../contracts/api.js'
 import type {
   AgentAnswerResult,
@@ -55,6 +56,10 @@ type StructureScanEventListener = (
   projectId: string,
   event: StructureScanProgressEvent,
 ) => void
+type OrganizationV2EventListener = (
+  projectId: string,
+  event: OrgV2PushEvent,
+) => void
 type TerminalDataListener = (terminalId: string, data: string) => void
 type TerminalExitListener = (terminalId: string, exitCode: number) => void
 type ServicesChangedListener = (ports: ServicePort[]) => void
@@ -68,6 +73,7 @@ type DiffReadyActivatedListener = (payload: {
 const runEventListeners = new Set<RunEventListener>()
 const runTransientTraceListeners = new Set<RunTransientTraceListener>()
 const structureScanEventListeners = new Set<StructureScanEventListener>()
+const organizationV2EventListeners = new Set<OrganizationV2EventListener>()
 const terminalDataListeners = new Set<TerminalDataListener>()
 const terminalExitListeners = new Set<TerminalExitListener>()
 const servicesChangedListeners = new Set<ServicesChangedListener>()
@@ -95,6 +101,15 @@ ipcRenderer.on(
   (_event, projectId: string, scanEvent: StructureScanProgressEvent) => {
     for (const listener of structureScanEventListeners) {
       listener(projectId, scanEvent)
+    }
+  },
+)
+
+ipcRenderer.on(
+  'projectos:organizationV2Event',
+  (_event, projectId: string, orgEvent: OrgV2PushEvent) => {
+    for (const listener of organizationV2EventListeners) {
+      listener(projectId, orgEvent)
     }
   },
 )
@@ -248,6 +263,24 @@ const api = {
   structureScanUnsubscribe(projectId: string): Promise<void> {
     return ipcRenderer
       .invoke('projectos:structureScanUnsubscribe', projectId)
+      .then(() => undefined)
+  },
+  onOrganizationV2Event(listener: OrganizationV2EventListener): Disposable {
+    organizationV2EventListeners.add(listener)
+    return {
+      dispose() {
+        organizationV2EventListeners.delete(listener)
+      },
+    }
+  },
+  organizationV2EventsSubscribe(projectId: string): Promise<void> {
+    return ipcRenderer
+      .invoke('projectos:organizationV2EventsSubscribe', projectId)
+      .then(() => undefined)
+  },
+  organizationV2EventsUnsubscribe(projectId: string): Promise<void> {
+    return ipcRenderer
+      .invoke('projectos:organizationV2EventsUnsubscribe', projectId)
       .then(() => undefined)
   },
   consumeFallbackNotice(projectId: string): Promise<string | undefined> {

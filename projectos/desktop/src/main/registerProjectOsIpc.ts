@@ -21,6 +21,7 @@ function subscriptionKey(webContentsId: number, id: string): string {
 
 const installedStreamSubscriptions = new Set<StreamSubscriptions>()
 const installedStructureScanSubscriptions = new Set<StreamSubscriptions>()
+const installedOrganizationV2Subscriptions = new Set<StreamSubscriptions>()
 
 export function registerProjectOsIpc(): void {
   installProjectOsProductionIpc(getProjectOsService())
@@ -36,10 +37,12 @@ export function installProjectOsProductionIpc(
 ): () => void {
   const streamSubscriptions: StreamSubscriptions = new Map()
   const structureScanSubscriptions: StreamSubscriptions = new Map()
+  const organizationV2Subscriptions: StreamSubscriptions = new Map()
   const installedChannels: string[] = []
   let disposed = false
   installedStreamSubscriptions.add(streamSubscriptions)
   installedStructureScanSubscriptions.add(structureScanSubscriptions)
+  installedOrganizationV2Subscriptions.add(organizationV2Subscriptions)
 
   const install = (
     channel: string,
@@ -62,6 +65,7 @@ export function installProjectOsProductionIpc(
     }
     installedStreamSubscriptions.delete(streamSubscriptions)
     installedStructureScanSubscriptions.delete(structureScanSubscriptions)
+    installedOrganizationV2Subscriptions.delete(organizationV2Subscriptions)
     try {
       disposeSubscriptions(streamSubscriptions)
     } catch (error) {
@@ -69,6 +73,11 @@ export function installProjectOsProductionIpc(
     }
     try {
       disposeSubscriptions(structureScanSubscriptions)
+    } catch (error) {
+      firstError ??= error
+    }
+    try {
+      disposeSubscriptions(organizationV2Subscriptions)
     } catch (error) {
       firstError ??= error
     }
@@ -165,6 +174,38 @@ export function installProjectOsProductionIpc(
         ),
       )
     })
+
+    install('projectos:organizationV2EventsSubscribe', (event, projectId: unknown) => {
+      assertTrustedHostRenderer(event)
+      const parsedProjectId = assertIpcString(projectId, 'Project id')
+      const wc = event.sender
+      const key = subscriptionKey(wc.id, `orgv2:${parsedProjectId}`)
+
+      disposeSubscription(organizationV2Subscriptions, key)
+
+      const disposable = projectOs.streamOrganizationV2Events(
+        parsedProjectId,
+        (orgEvent) => {
+          if (!wc.isDestroyed()) {
+            wc.send('projectos:organizationV2Event', parsedProjectId, orgEvent)
+          }
+        },
+      )
+
+      organizationV2Subscriptions.set(key, disposable)
+      return key
+    })
+
+    install('projectos:organizationV2EventsUnsubscribe', (event, projectId: unknown) => {
+      assertTrustedHostRenderer(event)
+      disposeSubscription(
+        organizationV2Subscriptions,
+        subscriptionKey(
+          event.sender.id,
+          `orgv2:${assertIpcString(projectId, 'Project id')}`,
+        ),
+      )
+    })
   } catch (error) {
     try {
       dispose()
@@ -185,6 +226,7 @@ export function disposeStreamSubscriptionsForWebContents(
   for (const subscriptions of [
     ...installedStreamSubscriptions,
     ...installedStructureScanSubscriptions,
+    ...installedOrganizationV2Subscriptions,
   ]) {
     try {
       disposeSubscriptions(subscriptions, prefix)
