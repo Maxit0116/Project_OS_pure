@@ -137,6 +137,17 @@ export function moveDragSession(
   }
 }
 
+/**
+ * Collapsed-pill pointer release without travel → open the universal prompt
+ * composer (click). With travel → treat as a completed drag. Dial hover-bloom
+ * is unchanged; callers must only fire this when the press began on the pill.
+ */
+export function resolveCollapsedPillRelease(
+  drag: DragSession,
+): 'click' | 'drag' {
+  return drag.moved ? 'drag' : 'click'
+}
+
 /** Pointer up after a drag — persist ratios and return to the visible collapsed pill. */
 export function endDragSession(
   state: StageRadialUiState,

@@ -1,55 +1,158 @@
+/* Layered stacked universal Prompt Composer (Devin-inspired grammar).
+ * Solid tech surfaces on the tray/card; isolation blur is a separate halo layer. */
+
 .anchor {
   position: fixed;
   left: 50%;
   top: 65vh;
   transform: translate(-50%, -100%);
-  width: min(600px, calc(100vw - 32px));
-  z-index: 1600;
+  width: min(640px, calc(100vw - 32px));
+  z-index: 1900;
   pointer-events: none;
 }
 
-.shell {
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1890;
+  pointer-events: auto;
+  background: rgba(0, 0, 0, 0.16);
+  border: 0;
+  padding: 0;
+  cursor: default;
+  animation: mainPromptScrimIn 160ms var(--ease-out, ease-out);
+}
+
+.featherHalo {
+  position: absolute;
+  /* Extends ~120px beyond the composer bounds */
+  inset: -120px;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: 48px;
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  mask-image: radial-gradient(ellipse at center, black 42%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse at center, black 42%, transparent 100%);
+}
+
+.stack {
+  position: relative;
+  z-index: 1;
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  border-radius: 8px;
-  background: var(--tech-float-surface);
-  box-shadow: var(--tech-float-shadow);
-  color: var(--tech-text-primary);
-  --tech-bg-muted: var(--tech-float-inset);
-  animation: mainPromptIn 180ms var(--ease-out, ease-out);
+  width: 100%;
+  transform-origin: 50% 100%;
+  animation: mainPromptMorphIn 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.shell:focus-within {
-  box-shadow: var(--tech-float-shadow-focus);
-}
-
-.header {
+/* Outer darker nested tray — tonal strip beneath the inner card (~34px). */
+.tray {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 8px 10px 0;
-}
-
-.surfaceChip,
-.refChip {
-  max-width: 46%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  border: 0;
-  border-radius: 6px;
-  background: var(--tech-float-inset);
-  color: var(--tech-text-secondary);
-  font-size: 11px;
-  line-height: 18px;
-  padding: 2px 8px;
-}
-
-.surfaceChip {
+  flex-direction: column;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--tech-bg-base) 88%, #000 12%);
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.45),
+    0 8px 24px rgba(0, 0, 0, 0.28),
+    0 0 0 1px color-mix(in srgb, var(--tech-text-primary) 6%, transparent);
   color: var(--tech-text-primary);
-  font-weight: 600;
+  overflow: hidden;
+}
+
+:global([data-theme='light']) .tray,
+:global(html:not([data-theme='dark'])) .tray {
+  background: color-mix(in srgb, var(--tech-bg-muted) 70%, var(--tech-bg-elevated));
+  box-shadow:
+    0 24px 64px rgba(0, 0, 0, 0.14),
+    0 8px 24px rgba(0, 0, 0, 0.08),
+    0 0 0 1px color-mix(in srgb, var(--tech-text-primary) 8%, transparent);
+}
+
+.upperDrawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 0;
+  max-height: 220px;
+  overflow: auto;
+  animation: mainPromptDrawerIn 200ms var(--ease-out, ease-out);
+}
+
+.turns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.turn {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--tech-text-secondary);
+  background: color-mix(in srgb, var(--tech-float-inset) 70%, transparent);
+}
+
+.turnUser {
+  color: var(--tech-text-primary);
+}
+
+.turnSystem {
+  opacity: 0.85;
+  font-style: italic;
+}
+
+.organize,
+.pending {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tech-float-inset) 85%, transparent);
+}
+
+.organizeSummary,
+.organizeText,
+.pendingText {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--tech-text-primary);
+}
+
+.organizeChecklist {
+  margin: 0 0 8px;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--tech-text-secondary);
+}
+
+.pendingActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Inner elevated card — lighter surface + 1px top specular rim. */
+.innerCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin: 8px 8px 0;
+  border-radius: 14px;
+  background: var(--tech-float-surface);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 14%, transparent),
+    0 1px 0 color-mix(in srgb, #000 18%, transparent);
+  --tech-bg-muted: var(--tech-float-inset);
+}
+
+.innerCard:focus-within {
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #fff 18%, transparent),
+    var(--tech-float-shadow-focus);
 }
 
 .body {
@@ -61,10 +164,10 @@
   width: 100%;
   resize: none;
   box-sizing: border-box;
-  min-height: 44px;
+  min-height: 48px;
   max-height: 188px;
   overflow-y: auto;
-  padding: 10px 12px 4px;
+  padding: 12px 14px 4px;
   font-size: var(--font-size-md);
   line-height: 20px;
   font-family: inherit;
@@ -83,18 +186,18 @@
   color: var(--tech-text-secondary);
 }
 
-.footer {
+.innerFooter {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 2px 6px 6px 8px;
+  padding: 4px 8px 8px 10px;
 }
 
 .leftCluster,
 .rightCluster {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -107,33 +210,200 @@
   gap: 2px;
 }
 
-.modeSelect {
-  max-width: 140px;
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.iconBtn:hover:not(:disabled) {
+  background: var(--tech-float-inset);
+  color: var(--tech-text-primary);
+}
+
+.iconBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.iconBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.iconBtnActive {
+  background: var(--tech-float-inset);
+  color: var(--tech-accent);
+}
+
+.modeChip,
+.routeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 148px;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
   background: var(--tech-float-inset);
   color: var(--tech-text-secondary);
   font-size: 11px;
-  padding: 4px 6px;
+  font-weight: 560;
+  line-height: 18px;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
-.hint,
-.error {
-  padding: 0 12px 8px;
+.modeChip:hover,
+.routeChip:hover {
+  color: var(--tech-text-primary);
+}
+
+.modeChipLabel,
+.routeChipLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menuWrap {
+  position: relative;
+}
+
+.menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  min-width: 148px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.35));
+  border: 1px solid var(--tech-border);
+}
+
+.menuRight {
+  left: auto;
+  right: 0;
+}
+
+.menuItem {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font-size: 12px;
+  line-height: 18px;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+
+.menuItem:hover,
+.menuItemActive {
+  background: var(--tech-float-inset);
+}
+
+.sendPill {
+  display: inline-flex;
+  align-items: stretch;
+  height: 28px;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--tech-accent);
+  color: var(--tech-accent-foreground);
+  cursor: pointer;
+  box-shadow: 0 1px 0 color-mix(in srgb, #fff 18%, transparent) inset;
+}
+
+.sendPill:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.sendPill:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.sendPillMain {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: inherit;
+}
+
+.sendPillDivider {
+  width: 1px;
+  align-self: stretch;
+  margin: 6px 0;
+  background: color-mix(in srgb, var(--tech-accent-foreground) 28%, transparent);
+}
+
+.sendPillChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  opacity: 0.85;
+  cursor: inherit;
+}
+
+.stopPill {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+  box-shadow: none;
+  border: 1px solid var(--tech-border-strong);
+}
+
+.imDoneBtn {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tech-float-inset);
+  color: var(--tech-text-primary);
   font-size: 11px;
-  line-height: 16px;
+  font-weight: 560;
+  cursor: pointer;
 }
 
-.hint {
-  color: var(--tech-text-muted);
+.imDoneBtn:hover:not(:disabled) {
+  color: var(--tech-accent);
 }
 
-.error {
-  color: var(--tech-error);
+.imDoneBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .routeHint {
-  padding: 0 12px 8px;
+  padding: 0 14px 8px;
   font-size: 11px;
   line-height: 16px;
   color: var(--tech-text-secondary);
@@ -146,8 +416,7 @@
   gap: 6px;
 }
 
-.choiceButton,
-.returnButton {
+.choiceButton {
   border: 0;
   border-radius: 6px;
   background: var(--tech-float-inset);
@@ -156,6 +425,104 @@
   line-height: 18px;
   padding: 2px 8px;
   cursor: pointer;
+}
+
+.error {
+  padding: 0 14px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--tech-error);
+}
+
+/* Outer tray context strip — tonal, no hard divider. */
+.trayStrip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 12px 2px;
+}
+
+.trayLeft,
+.trayRight {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.trayLeft {
+  flex: 1;
+}
+
+.trayRight {
+  flex-shrink: 0;
+}
+
+.surfaceBadge {
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 18px;
+  padding: 2px 2px;
+}
+
+.refChip {
+  max-width: 28%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tech-float-inset) 55%, transparent);
+  color: var(--tech-text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  padding: 2px 8px;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--tech-text-secondary);
+  background: color-mix(in srgb, var(--tech-float-inset) 45%, transparent);
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--tech-text-muted);
+  flex-shrink: 0;
+}
+
+.statusDotListening {
+  background: var(--color-success, #3a9a58);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success, #3a9a58) 28%, transparent);
+}
+
+.statusDotMuted {
+  background: var(--color-warning, #c99214);
+}
+
+.statusDotOff {
+  background: var(--tech-text-muted);
 }
 
 .returnBar {
@@ -176,10 +543,41 @@
   font-size: 12px;
 }
 
-@keyframes mainPromptIn {
+.returnButton {
+  border: 0;
+  border-radius: 6px;
+  background: var(--tech-float-inset);
+  color: var(--tech-text-primary);
+  font-size: 11px;
+  line-height: 18px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+@keyframes mainPromptMorphIn {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(12px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes mainPromptScrimIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mainPromptDrawerIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -188,8 +586,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell {
+  .stack,
+  .scrim,
+  .upperDrawer {
     animation: mainPromptFade 120ms linear;
+  }
+
+  .featherHalo {
+    display: none;
   }
 
   @keyframes mainPromptFade {
@@ -199,5 +603,15 @@
     to {
       opacity: 1;
     }
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .featherHalo {
+    display: none;
+  }
+
+  .scrim {
+    background: rgba(0, 0, 0, 0.28);
   }
 }

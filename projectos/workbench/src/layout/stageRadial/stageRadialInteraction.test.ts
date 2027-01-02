@@ -16,6 +16,7 @@ import {
   hubPointUnchangedOnPhaseToggle,
   isCollapsedPillVisible,
   moveDragSession,
+  resolveCollapsedPillRelease,
   settleCollapseAfterDelay,
   shouldSuppressExpand,
 } from './stageRadialInteraction'
@@ -181,5 +182,19 @@ describe('stageRadialInteraction', () => {
     expect(dragged.drag.moved).toBe(true)
     expect(dragged.state.hubPoint).not.toEqual(origin)
     expect(dragged.state.hubPoint.x).toBeGreaterThan(origin.x)
+  })
+
+  it('treats a no-travel pill release as click (composer morph), travel as drag', () => {
+    const clickDrag = beginDragSession(hub, 640, 56)
+    expect(resolveCollapsedPillRelease(clickDrag)).toBe('click')
+
+    const moved = moveDragSession(
+      createStageRadialUiState(hub),
+      clickDrag,
+      640 + STAGE_RADIAL_DRAG_THRESHOLD_PX + 4,
+      56,
+      viewport,
+    )
+    expect(resolveCollapsedPillRelease(moved.drag)).toBe('drag')
   })
 })

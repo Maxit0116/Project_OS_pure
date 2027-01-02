@@ -313,9 +313,15 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
         pendingOrganize: null,
         awaitingSendOrOrganize: false,
       })
+      void import('../components/MainPrompt/unifyVoiceMainPrompt').then((mod) => {
+        mod.syncVoiceDraftIntoComposer(text)
+      })
       return
     }
     set({ composerDraft: text })
+    void import('../components/MainPrompt/unifyVoiceMainPrompt').then((mod) => {
+      mod.syncVoiceDraftIntoComposer(text)
+    })
   },
 
   setDictationPhase: (phase) => set({ dictationPhase: phase }),
@@ -329,6 +335,10 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     if (get().pendingOrganize) {
       set({ pendingOrganize: null })
     }
+    // Keep the unified Main Prompt textarea in sync (lazy import avoids cycles).
+    void import('../components/MainPrompt/unifyVoiceMainPrompt').then((mod) => {
+      mod.syncVoiceDraftIntoComposer(text)
+    })
   },
 
   finishDictationUtterance: (text) => {
@@ -366,7 +376,10 @@ export const useVoiceAssistantStore = create<VoiceAssistantStore>((set, get) => 
     // submit so the user can keep speaking — only auto-submit legacy seed when
     // organize is off AND we intentionally want residual handled (browser wake).
     // Product: do not auto-submit after speech; seed residual stays editable.
-    void seed
+    // Open the unified stacked composer — VoiceAssistantOverlay no longer hosts UI.
+    void import('../components/MainPrompt/unifyVoiceMainPrompt').then((mod) => {
+      mod.ensureComposerOpenForVoice(seed || undefined)
+    })
   },
 
   closeOverlay: () => {
