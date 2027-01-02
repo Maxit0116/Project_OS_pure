@@ -1061,6 +1061,10 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async getOrganizationV2Snapshot(_projectId: string): Promise<unknown> {
+    return transportNotConnected();
+  }
+
   async listOrganizationV2Pods(
     _projectId: string,
   ): Promise<import("../../contracts/organization-v2.js").DepartmentPod[]> {
@@ -1085,9 +1089,33 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async previewOrganizationV2Clone(
+    _request: Parameters<ProjectOSApi["previewOrganizationV2Clone"]>[0],
+  ): Promise<unknown> {
+    return transportNotConnected();
+  }
+
+  async launchOrganizationV2CloneFromPreview(
+    _request: Parameters<ProjectOSApi["launchOrganizationV2CloneFromPreview"]>[0],
+  ): ReturnType<ProjectOSApi["launchOrganizationV2CloneFromPreview"]> {
+    return transportNotConnected();
+  }
+
   async forkOrganizationV2Clone(
     _request: Parameters<ProjectOSApi["forkOrganizationV2Clone"]>[0],
   ): Promise<import("../../contracts/organization-v2.js").MissionClone> {
+    return transportNotConnected();
+  }
+
+  async proposeOrganizationV2RulePromotion(
+    _request: Parameters<ProjectOSApi["proposeOrganizationV2RulePromotion"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").DecisionCard> {
+    return transportNotConnected();
+  }
+
+  async completeOrganizationV2CloneVerified(
+    _request: Parameters<ProjectOSApi["completeOrganizationV2CloneVerified"]>[0],
+  ): Promise<unknown> {
     return transportNotConnected();
   }
 

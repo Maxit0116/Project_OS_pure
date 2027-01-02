@@ -1,7 +1,8 @@
 /**
- * Organization v2 — backend Wave 1+2 barrel (Phases A1–A4).
+ * Organization v2 — backend Wave 1–3 barrel (Phases A1–A4 + Wave 3 audit).
  *
- * Frontend workbench UI is intentionally out of scope (graph track).
+ * Frontend workbench UI components remain on the graph track; this barrel
+ * exposes backend contracts, engines, HTTP/IPC facades, and snapshot adapters.
  */
 
 export {
@@ -21,9 +22,17 @@ export {
   diffCharterPatch,
   resolveCharter,
   rulesConflict,
+  rulesSubjectOverlap,
   weakensParent,
   type ResolveCharterInput,
 } from "./charter-resolve.js";
+
+export {
+  projectOrganizationSnapshot,
+  projectSteerAckForFrontend,
+  type OrganizationV2FrontendSnapshot,
+  type OrgV2FrontendCharterRule,
+} from "./snapshot-projection.js";
 
 export {
   OrganizationNextGenBridge,
@@ -139,9 +148,12 @@ export {
   ORG_V2_BUDGET_USAGE_PATH,
   ORG_V2_CHARTER_PROMOTE_PATH,
   ORG_V2_CHARTER_RESOLVE_PATH,
+  ORG_V2_CLONES_COMPLETE_PATH,
   ORG_V2_CLONES_CREATE_PATH,
   ORG_V2_CLONES_FORK_PATH,
+  ORG_V2_CLONES_LAUNCH_PATH,
   ORG_V2_CLONES_PATH,
+  ORG_V2_CLONES_PREVIEW_PATH,
   ORG_V2_DECISIONS_PATH,
   ORG_V2_DECISIONS_RESOLVE_PATH,
   ORG_V2_EVENTS_RECENT_PATH,
@@ -149,6 +161,7 @@ export {
   ORG_V2_GATES_UPSERT_PATH,
   ORG_V2_ORGANIZATION_PATH,
   ORG_V2_PODS_PATH,
+  ORG_V2_SNAPSHOT_PATH,
   ORG_V2_STEER_PATH,
   ORG_V2_WAR_ROOMS_ARCHIVE_PATH,
   ORG_V2_WAR_ROOMS_PATH,

@@ -1088,6 +1088,10 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.getOrganizationV2(projectId);
   }
 
+  getOrganizationV2Snapshot(projectId: string): Promise<unknown> {
+    return this.transport.getOrganizationV2Snapshot(projectId);
+  }
+
   listOrganizationV2Pods(
     projectId: string,
   ): Promise<import("../contracts/organization-v2.js").DepartmentPod[]> {
@@ -1112,10 +1116,34 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.createOrganizationV2Clone(request);
   }
 
+  previewOrganizationV2Clone(
+    request: Parameters<ProjectOSApi["previewOrganizationV2Clone"]>[0],
+  ): Promise<unknown> {
+    return this.transport.previewOrganizationV2Clone(request);
+  }
+
+  launchOrganizationV2CloneFromPreview(
+    request: Parameters<ProjectOSApi["launchOrganizationV2CloneFromPreview"]>[0],
+  ): ReturnType<ProjectOSApi["launchOrganizationV2CloneFromPreview"]> {
+    return this.transport.launchOrganizationV2CloneFromPreview(request);
+  }
+
   forkOrganizationV2Clone(
     request: Parameters<ProjectOSApi["forkOrganizationV2Clone"]>[0],
   ): Promise<import("../contracts/organization-v2.js").MissionClone> {
     return this.transport.forkOrganizationV2Clone(request);
+  }
+
+  proposeOrganizationV2RulePromotion(
+    request: Parameters<ProjectOSApi["proposeOrganizationV2RulePromotion"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").DecisionCard> {
+    return this.transport.proposeOrganizationV2RulePromotion(request);
+  }
+
+  completeOrganizationV2CloneVerified(
+    request: Parameters<ProjectOSApi["completeOrganizationV2CloneVerified"]>[0],
+  ): Promise<unknown> {
+    return this.transport.completeOrganizationV2CloneVerified(request);
   }
 
   resolveOrganizationV2Charter(

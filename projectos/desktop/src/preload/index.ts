@@ -283,6 +283,159 @@ const api = {
       .invoke('projectos:organizationV2EventsUnsubscribe', projectId)
       .then(() => undefined)
   },
+  /**
+   * Graph-track organizationV2Client adapter.
+   * Bind projectId once after workspace load; methods mirror the frontend client.
+   */
+  organizationV2: {
+    _projectId: null as string | null,
+    setProjectId(projectId: string): void {
+      api.organizationV2._projectId = projectId
+    },
+    requireProjectId(): string {
+      if (!api.organizationV2._projectId) {
+        throw new Error(
+          'organizationV2.setProjectId(projectId) must be called before Org v2 client methods',
+        )
+      }
+      return api.organizationV2._projectId
+    },
+    getSnapshot(): Promise<unknown> {
+      return api.invoke(
+        'getOrganizationV2Snapshot',
+        api.organizationV2.requireProjectId(),
+      )
+    },
+    listDecisionCards(filter?: { status?: string }): Promise<unknown> {
+      return api.invoke('listOrganizationV2DecisionCards', {
+        projectId: api.organizationV2.requireProjectId(),
+        ...(filter?.status ? { status: filter.status } : {}),
+      })
+    },
+    resolveDecisionCard(input: {
+      id: string
+      action: string
+      note?: string
+    }): Promise<unknown> {
+      return api.invoke('resolveOrganizationV2DecisionCard', {
+        projectId: api.organizationV2.requireProjectId(),
+        id: input.id,
+        action: input.action,
+        ...(input.note ? { note: input.note } : {}),
+      })
+    },
+    steerClone(input: {
+      cloneId: string
+      text: string
+      snapshot?: unknown
+    }): Promise<unknown> {
+      return api
+        .invoke('steerOrganizationV2Clone', {
+          projectId: api.organizationV2.requireProjectId(),
+          cloneId: input.cloneId,
+          text: input.text,
+        })
+        .then((ack: unknown) => {
+          const event =
+            ack && typeof ack === 'object' && 'event' in ack
+              ? (ack as { event?: { id?: string; class?: string; badge?: string } })
+                  .event
+              : undefined
+          const className = event?.class ?? 'append'
+          const ackLabel =
+            className === 'conflict_gate'
+              ? 'conflict'
+              : className === 'auto_fork'
+                ? 'forked_parallel'
+                : className === 'live_steer'
+                  ? 'hot_injected'
+                  : 'queued_next'
+          const forkedClone =
+            ack && typeof ack === 'object' && 'forkedClone' in ack
+              ? (ack as { forkedClone?: unknown }).forkedClone
+              : undefined
+          const decisionCard =
+            ack && typeof ack === 'object' && 'decisionCard' in ack
+              ? (ack as { decisionCard?: unknown }).decisionCard
+              : undefined
+          return {
+            class: className,
+            eventId: event?.id ?? `steer_${Date.now().toString(36)}`,
+            ackLabel,
+            ...(forkedClone ? { forkedClone } : {}),
+            ...(decisionCard ? { decisionCard } : {}),
+          }
+        })
+    },
+    previewCloneFromPrompt(input: {
+      blueprintId: string
+      podId: string
+      missionPrompt: string
+      snapshot?: unknown
+    }): Promise<unknown> {
+      return api.invoke('previewOrganizationV2Clone', {
+        projectId: api.organizationV2.requireProjectId(),
+        blueprintId: input.blueprintId,
+        podId: input.podId,
+        missionPrompt: input.missionPrompt,
+      })
+    },
+    launchCloneFromPreview(input: {
+      preview: {
+        blueprintId: string
+        podId: string
+        missionPrompt: string
+        rows?: Array<{
+          patchStatement: string | null
+          conflict: boolean
+          keepParent: boolean
+          fingerprint: string
+          statement: string
+        }>
+      }
+      snapshot?: unknown
+    }): Promise<unknown> {
+      const ruleDiff = (input.preview.rows ?? [])
+        .filter((row) => row.patchStatement && (!row.conflict || !row.keepParent))
+        .map((row, index) => ({
+          schemaVersion: 1,
+          id: `rule_clone_launch_${index}`,
+          tier: 'clone_patch',
+          scopeId: 'clone_pending_launch',
+          kind: 'constraint',
+          statement: row.patchStatement as string,
+          overridePolicy: 'allow_override',
+          enabled: true,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }))
+      return api
+        .invoke('launchOrganizationV2CloneFromPreview', {
+          projectId: api.organizationV2.requireProjectId(),
+          blueprintId: input.preview.blueprintId,
+          podId: input.preview.podId,
+          missionPrompt: input.preview.missionPrompt,
+          ruleDiff,
+        })
+        .then((result: unknown) =>
+          result && typeof result === 'object' && 'clone' in result
+            ? (result as { clone: unknown }).clone
+            : result,
+        )
+    },
+    proposeRulePromotion(input: {
+      cloneId: string
+      ruleId: string
+      snapshot?: unknown
+    }): Promise<unknown> {
+      return api.invoke('proposeOrganizationV2RulePromotion', {
+        projectId: api.organizationV2.requireProjectId(),
+        cloneId: input.cloneId,
+        ruleId: input.ruleId,
+        targetTier: 'blueprint',
+      })
+    },
+  },
   consumeFallbackNotice(projectId: string): Promise<string | undefined> {
     return ipcRenderer.invoke('projectos:consumeFallbackNotice', projectId)
   },
@@ -897,5 +1050,9 @@ const api = {
 }
 
 contextBridge.exposeInMainWorld('projectOS', api)
+// Alias expected by graph-track organizationV2Client (`window.projectosDesktop`).
+contextBridge.exposeInMainWorld('projectosDesktop', {
+  organizationV2: api.organizationV2,
+})
 
 export type ProjectOSBridge = typeof api

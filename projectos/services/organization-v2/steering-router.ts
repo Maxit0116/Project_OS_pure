@@ -66,9 +66,11 @@ const LIVE_STEER_RE =
 const APPEND_RE =
   /(?:做完这个再|下一步|追加|然后|afterwards|after\s+(?:this|that)|next\s+(?:step|please)|once\s+(?:done|finished)|follow[\s-]?up)/iu;
 const FORK_RE =
-  /(?:同时|另开一个|并行|另外开|parallel|at\s+the\s+same\s+time|also\s+spin\s+up|fork\s+a|separate\s+(?:clone|track)|on\s+the\s+\w+\s+branch)/iu;
+  /(?:同时|另开一个|另开并行|并行|另外开|分身|顺便.*(?:给|开)|开一个.*分身|parallel|at\s+the\s+same\s+time|also\s+spin\s+up|fork\s+a|separate\s+(?:clone|track)|on\s+the\s+\w+\s+branch|sibling)/iu;
 const CONFLICT_RE =
-  /(?:force[\s-]?push|无视|违反|contradict|override\s+the\s+forbid|ignore\s+(?:the\s+)?(?:charter|budget|gate))/iu;
+  /(?:force[\s-]?push|无视|违反|contradict|override\s+the\s+forbid|ignore\s+(?:the\s+)?(?:charter|budget|gate)|废弃当前|推翻进度|forbid_override|hard\s*budget|硬顶|硬停|discard\s+current|break\s+the\s+charter)/iu;
+const ABANDON_SWITCH_RE =
+  /(?:废弃当前|立刻改成|马上改成|abandon(?:\s+and)?\s+switch|discard\s+current)/iu;
 
 function textContradictsForbidOverride(
   text: string,
@@ -106,6 +108,7 @@ function textContradictsForbidOverride(
 }
 
 function hasOpenConflictCards(input: SteerClassifyInput): boolean {
+  // Caller must pass only conflict-variant card ids (not soft budget advisories).
   return input.openDecisionCardIds.length > 0;
 }
 
@@ -121,7 +124,29 @@ export function classifySteering(input: SteerClassifyInput): ClassifyResult {
     input.resolvedCharter,
   );
 
+  // Hard budget / paused clones must not silently receive live injections.
+  if (
+    input.cloneStatus === "paused" &&
+    (LIVE_STEER_RE.test(text) || APPEND_RE.test(text))
+  ) {
+    return {
+      class: "conflict_gate",
+      reason: "clone paused (hard budget / deadline) — refuse inject until DecisionCard resolve",
+      priority: "urgent",
+    };
+  }
+
   if (contradictRule || CONFLICT_RE.test(text)) {
+    // Explicit abandon/switch phrasing after a conflict is a resolution signal,
+    // not a fresh contradiction — allow live_steer so UI can complete the path.
+    if (ABANDON_SWITCH_RE.test(text) && hasOpenConflictCards(input)) {
+      return {
+        class: "live_steer",
+        reason: "abandon_and_switch resolution of open conflict card",
+        priority: "urgent",
+        badge: "hot_injected",
+      };
+    }
     return {
       class: "conflict_gate",
       reason: contradictRule
@@ -142,7 +167,12 @@ export function classifySteering(input: SteerClassifyInput): ClassifyResult {
     };
   }
 
-  if (hasOpenConflictCards(input) && LIVE_STEER_RE.test(text)) {
+  if (
+    hasOpenConflictCards(input) &&
+    LIVE_STEER_RE.test(text) &&
+    !ABANDON_SWITCH_RE.test(text) &&
+    !FORK_RE.test(text)
+  ) {
     return {
       class: "conflict_gate",
       reason: "open conflict decision card blocks silent live_steer",
@@ -258,6 +288,14 @@ function buildConflictDecisionCard(input: {
       {
         id: "ask_more",
         label: { en: "Ask more", zh: "追问" },
+      },
+      {
+        id: "abandon_and_switch",
+        label: { en: "Abandon & switch", zh: "废弃并切换" },
+      },
+      {
+        id: "keep_and_fork",
+        label: { en: "Keep & fork", zh: "保留并分身" },
       },
     ],
     sourceRefs: ["steering-router"],

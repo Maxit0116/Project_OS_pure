@@ -19,6 +19,7 @@ import {
 } from "../../contracts/organization-v2.js";
 import {
   buildPromotionCandidate,
+  charterRuleFingerprint,
   diffCharterPatch,
   resolveCharter,
 } from "./charter-resolve.js";
@@ -116,27 +117,35 @@ export class CloneProvisioner {
       clonePatchRules: [],
     });
 
-    const patchRules = (input.ruleDiff ?? []).map((rule) =>
-      this.store.writeClonePatchRule({
-        ...rule,
-        id: rule.id?.startsWith("rule_") ? rule.id : this.newRuleId(),
-        tier: "clone_patch",
-        scopeId: cloneId,
-        createdAt: rule.createdAt ?? timestamp,
-        updatedAt: timestamp,
-        schemaVersion: 1,
-        enabled: rule.enabled ?? true,
-      }),
-    );
+    // Stage patches in-memory first so rejected forbid_override rows never
+    // pollute durable clone charter files, and so forks can mint new rule ids
+    // without rewriting the parent clone's rule documents.
+    const stagedPatchRules: CharterRule[] = (input.ruleDiff ?? []).map((rule) => ({
+      ...rule,
+      id: rule.id?.startsWith("rule_") ? rule.id : this.newRuleId(),
+      tier: "clone_patch" as const,
+      scopeId: cloneId,
+      createdAt: rule.createdAt ?? timestamp,
+      updatedAt: timestamp,
+      schemaVersion: 1 as const,
+      enabled: rule.enabled ?? true,
+    }));
 
     const diff = diffCharterPatch({
       base: baseResolved,
-      patchRules,
+      patchRules: stagedPatchRules,
     });
     const applied = [
       ...diff.added,
       ...diff.replaced.map((entry) => entry.next),
-    ];
+    ].map((rule) =>
+      this.store.writeClonePatchRule({
+        ...rule,
+        tier: "clone_patch",
+        scopeId: cloneId,
+        updatedAt: timestamp,
+      }),
+    );
     const rejected = diff.rejected.map((entry) => entry.rule);
 
     let conflictDecisionCard: DecisionCard | undefined;
@@ -166,6 +175,14 @@ export class CloneProvisioner {
           { id: "accept", label: { en: "Accept", zh: "采纳" } },
           { id: "reject", label: { en: "Reject", zh: "驳回" } },
           { id: "ask_more", label: { en: "Ask more", zh: "追问" } },
+          {
+            id: "abandon_and_switch",
+            label: { en: "Abandon & switch", zh: "废弃并切换" },
+          },
+          {
+            id: "keep_and_fork",
+            label: { en: "Keep & fork", zh: "保留并分身" },
+          },
         ],
         sourceRefs: diff.conflicts.map((c) => c.ruleId),
         status: "open",
@@ -231,13 +248,31 @@ export class CloneProvisioner {
     const parentPatches = this.store.readClonePatchRules(
       parent.clonePatchRuleIds,
     );
+    // Snapshot inheritance: mint NEW rule ids so parent charter files stay intact.
+    const inheritedPatches: CharterRule[] = (
+      input.ruleDiff ?? parentPatches
+    ).map((rule) => ({
+      ...rule,
+      id: this.newRuleId(),
+      tier: "clone_patch",
+      // scopeId is rewritten to the sibling inside provision()
+      scopeId: parent.id,
+      promotedFromRuleId: rule.promotedFromRuleId ?? rule.id,
+      updatedAt: this.now(),
+    }));
+
+    const branchSlug = input.missionPrompt
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fff]+/giu, "-")
+      .replace(/^-+|-+$/gu, "")
+      .slice(0, 28);
     const worktree =
       input.worktree ??
       (parent.worktree
         ? {
             ...parent.worktree,
             worktreeId: `wt_fork_${createCloneId().replace(/^clone_/u, "")}`,
-            branchName: parent.worktree.branchName,
+            branchName: `${parent.worktree.branchName}-fork-${branchSlug || "sibling"}`,
           }
         : undefined);
 
@@ -247,12 +282,133 @@ export class CloneProvisioner {
       missionPrompt: input.missionPrompt,
       title: input.title ?? `Fork of ${parent.title}`,
       ...(worktree ? { worktree } : {}),
-      ruleDiff: input.ruleDiff ?? parentPatches,
+      ruleDiff: inheritedPatches,
       parentCloneId: parent.id,
       budgetPolicy: parent.budgetPolicy,
       bindNextGenInstance: Boolean(this.bridge),
       status: "provisioning",
     });
+  }
+
+  /**
+   * Build a Rule Diff preview for Prompt→Clone without writing durable state.
+   * Unresolved forbid_override conflicts mark readyToLaunch=false.
+   */
+  previewRuleDiff(input: {
+    blueprintId: BlueprintId;
+    podId: PodId;
+    missionPrompt: string;
+    ruleDiff?: CharterRule[];
+  }): {
+    id: string;
+    blueprintId: BlueprintId;
+    podId: PodId;
+    missionPrompt: string;
+    inheritedCollapsed: true;
+    rows: Array<{
+      fingerprint: string;
+      statement: string;
+      baselineTier: CharterRule["tier"];
+      baselineStatement: string;
+      patchStatement: string | null;
+      conflict: boolean;
+      keepParent: boolean;
+    }>;
+    readyToLaunch: boolean;
+    rejected: CharterRule[];
+    applied: CharterRule[];
+  } {
+    const blueprint = this.store.readBlueprint(input.blueprintId);
+    if (!blueprint) {
+      throw new Error(`Unknown blueprint: ${input.blueprintId}`);
+    }
+    const pod = this.store.readPod(input.podId);
+    if (!pod) {
+      throw new Error(`Unknown pod: ${input.podId}`);
+    }
+    const baseResolved = resolveCharter({
+      orgRules: this.store.readOrgRules(),
+      podRules: this.store.readPodRules(pod.id),
+      blueprintRules: this.store.readBlueprintRules(blueprint.id),
+      clonePatchRules: [],
+    });
+    const staged = (input.ruleDiff ?? []).map((rule) => ({
+      ...rule,
+      id: rule.id?.startsWith("rule_") ? rule.id : this.newRuleId(),
+      tier: "clone_patch" as const,
+      scopeId: "clone_preview_tmp" as CloneId,
+      schemaVersion: 1 as const,
+      enabled: rule.enabled ?? true,
+      createdAt: rule.createdAt ?? this.now(),
+      updatedAt: this.now(),
+    }));
+    const diff = diffCharterPatch({
+      base: baseResolved,
+      patchRules: staged,
+    });
+    const rows = [
+      ...baseResolved.rules.map((rule) => {
+        const replaced = diff.replaced.find(
+          (entry) => entry.previous.id === rule.id,
+        );
+        const rejectedAgainst = diff.rejected.find((entry) =>
+          entry.reason.includes(rule.id),
+        );
+        const conflict = Boolean(rejectedAgainst);
+        return {
+          fingerprint: charterRuleFingerprint(rule),
+          statement: rule.statement,
+          baselineTier: rule.tier,
+          baselineStatement: rule.statement,
+          patchStatement:
+            replaced?.next.statement ??
+            rejectedAgainst?.rule.statement ??
+            null,
+          conflict,
+          // Unresolved forbid_override rows start as keepParent=true so the
+          // human can confirm; readyToLaunch still requires no conflict rows
+          // OR an explicit keep/take-patch choice (see below).
+          keepParent: conflict,
+        };
+      }),
+      ...diff.added.map((rule) => ({
+        fingerprint: charterRuleFingerprint(rule),
+        statement: rule.statement,
+        baselineTier: "blueprint" as const,
+        baselineStatement: "—",
+        patchStatement: rule.statement,
+        conflict: false,
+        keepParent: false,
+      })),
+      // Surface rejected patches as unresolved conflict rows that block launch
+      // until the human keeps parent (or the caller passes allowConflicts).
+      ...diff.rejected.map((entry) => ({
+        fingerprint: charterRuleFingerprint(entry.rule),
+        statement: entry.rule.statement,
+        baselineTier: "clone_patch" as const,
+        baselineStatement: "—",
+        patchStatement: entry.rule.statement,
+        conflict: true,
+        keepParent: false,
+      })),
+    ];
+    const readyToLaunch =
+      diff.conflicts.length === 0 &&
+      rows.every((row) => !row.conflict || row.keepParent);
+    return {
+      id: `rdiff_${this.newRuleId().replace(/^rule_/u, "")}`,
+      blueprintId: input.blueprintId,
+      podId: input.podId,
+      missionPrompt: input.missionPrompt,
+      inheritedCollapsed: true,
+      rows,
+      readyToLaunch,
+      rejected: diff.rejected.map((entry) => entry.rule),
+      applied: [
+        ...diff.added,
+        ...diff.replaced.map((entry) => entry.next),
+      ],
+    };
   }
 
   /**

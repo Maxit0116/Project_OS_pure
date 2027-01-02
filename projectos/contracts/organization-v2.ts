@@ -844,13 +844,22 @@ export const DecisionResolveActionSchema = z.enum([
   "reject",
   "ask_more",
   "follow_up",
+  "abandon_and_switch",
+  "keep_and_fork",
 ]);
 export type DecisionResolveAction = z.infer<typeof DecisionResolveActionSchema>;
 
-/** Normalize Wave-2 alias `follow_up` onto frozen-spec `ask_more`. */
+export const CONFLICT_GATE_RESOLVE_ACTIONS = [
+  "abandon_and_switch",
+  "keep_and_fork",
+] as const;
+export type ConflictGateResolveAction =
+  (typeof CONFLICT_GATE_RESOLVE_ACTIONS)[number];
+
+/** Normalize Wave-2 aliases onto frozen-spec decision actions. */
 export function normalizeDecisionResolveAction(
   action: DecisionResolveAction,
-): "accept" | "reject" | "ask_more" {
+): "accept" | "reject" | "ask_more" | "abandon_and_switch" | "keep_and_fork" {
   if (action === "follow_up") return "ask_more";
   return action;
 }

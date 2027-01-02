@@ -836,6 +836,9 @@ export interface ProjectOSApi {
   getOrganizationV2(
     projectId: string,
   ): Promise<import("./organization-v2.js").Organization>;
+  getOrganizationV2Snapshot(
+    projectId: string,
+  ): Promise<unknown>;
   listOrganizationV2Pods(
     projectId: string,
   ): Promise<import("./organization-v2.js").DepartmentPod[]>;
@@ -864,6 +867,29 @@ export interface ProjectOSApi {
     clone: import("./organization-v2.js").MissionClone;
     ruleDiffCardId?: import("./organization-v2.js").DecisionCardId;
   }>;
+  previewOrganizationV2Clone(
+    request: {
+      projectId: string;
+      blueprintId: import("./organization-v2.js").BlueprintId;
+      podId: import("./organization-v2.js").PodId;
+      missionPrompt: string;
+      ruleDiff?: import("./organization-v2.js").CharterRule[];
+    },
+  ): Promise<unknown>;
+  launchOrganizationV2CloneFromPreview(
+    request: {
+      projectId: string;
+      blueprintId: import("./organization-v2.js").BlueprintId;
+      podId: import("./organization-v2.js").PodId;
+      missionPrompt: string;
+      ruleDiff?: import("./organization-v2.js").CharterRule[];
+      allowConflicts?: boolean;
+      worktree?: import("./organization-v2.js").WorktreeBinding;
+    },
+  ): Promise<{
+    clone: import("./organization-v2.js").MissionClone;
+    ruleDiffCardId?: import("./organization-v2.js").DecisionCardId;
+  }>;
   forkOrganizationV2Clone(
     request: {
       projectId: string;
@@ -876,6 +902,23 @@ export interface ProjectOSApi {
     projectId: string,
     cloneId: import("./organization-v2.js").CloneId,
   ): Promise<import("./organization-v2.js").ResolvedCharter>;
+  proposeOrganizationV2RulePromotion(
+    request: {
+      projectId: string;
+      ruleId: import("./organization-v2.js").RuleId;
+      cloneId: import("./organization-v2.js").CloneId;
+      targetTier?: "org" | "pod" | "blueprint";
+    },
+  ): Promise<import("./organization-v2.js").DecisionCard>;
+  completeOrganizationV2CloneVerified(
+    request: {
+      projectId: string;
+      cloneId: import("./organization-v2.js").CloneId;
+      approachSummary: string;
+      passAt1?: boolean;
+      objectiveSignals?: Record<string, boolean>;
+    },
+  ): Promise<unknown>;
   steerOrganizationV2Clone(
     request: {
       projectId: string;

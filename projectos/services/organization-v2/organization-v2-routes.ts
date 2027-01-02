@@ -67,13 +67,24 @@ export const ORG_V2_EVENTS_RECENT_PATH = "/api/organization-v2/events/recent";
 
 export const ORG_V2_CHARTER_PROMOTE_PATH =
   "/api/organization-v2/charter/promote";
+export const ORG_V2_SNAPSHOT_PATH = "/api/organization-v2/snapshot";
+export const ORG_V2_CLONES_PREVIEW_PATH =
+  "/api/organization-v2/clones/preview";
+export const ORG_V2_CLONES_LAUNCH_PATH =
+  "/api/organization-v2/clones/launch";
+export const ORG_V2_CLONES_COMPLETE_PATH =
+  "/api/organization-v2/clones/complete";
 
 export const ORGANIZATION_V2_ROUTE_PATHS = [
   ORG_V2_ORGANIZATION_PATH,
+  ORG_V2_SNAPSHOT_PATH,
   ORG_V2_PODS_PATH,
   ORG_V2_BLUEPRINTS_PATH,
   ORG_V2_CLONES_PATH,
   ORG_V2_CLONES_CREATE_PATH,
+  ORG_V2_CLONES_PREVIEW_PATH,
+  ORG_V2_CLONES_LAUNCH_PATH,
+  ORG_V2_CLONES_COMPLETE_PATH,
   ORG_V2_CLONES_FORK_PATH,
   ORG_V2_CHARTER_RESOLVE_PATH,
   ORG_V2_CHARTER_PROMOTE_PATH,
@@ -366,6 +377,28 @@ const PromoteRuleBodySchema = z
   })
   .strict();
 
+const PreviewCloneBodySchema = z
+  .object({
+    blueprintId: BlueprintIdSchema,
+    podId: PodIdSchema,
+    missionPrompt: z.string().trim().min(1).max(12_000),
+    ruleDiff: z.array(CharterRuleSchema).optional(),
+  })
+  .strict();
+
+const LaunchCloneBodySchema = CreateCloneBodySchema.extend({
+  allowConflicts: z.boolean().optional(),
+}).strict();
+
+const CompleteCloneBodySchema = z
+  .object({
+    cloneId: CloneIdSchema,
+    approachSummary: z.string().trim().min(1).max(2_000),
+    passAt1: z.boolean().optional(),
+    objectiveSignals: z.record(z.string(), z.boolean()).optional(),
+  })
+  .strict();
+
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
@@ -376,6 +409,14 @@ async function handleGetOrganization(
   facade: OrganizationV2ApiFacade,
 ): Promise<void> {
   sendJson(res, 200, { organization: await facade.getOrganization() });
+}
+
+async function handleGetSnapshot(
+  _req: IncomingMessage,
+  res: ServerResponse,
+  facade: OrganizationV2ApiFacade,
+): Promise<void> {
+  sendJson(res, 200, { snapshot: await facade.getSnapshot() });
 }
 
 async function handlePatchOrganization(
@@ -922,6 +963,98 @@ async function handlePromoteRule(
   }
 }
 
+async function handlePreviewClone(
+  req: IncomingMessage,
+  res: ServerResponse,
+  facade: OrganizationV2ApiFacade,
+  maxBody: number,
+): Promise<void> {
+  const body = await requireBody(req, res, maxBody);
+  if (body === null) return;
+  const parsed = PreviewCloneBodySchema.safeParse(body);
+  if (!parsed.success) {
+    sendJson(res, 400, {
+      error: "Invalid preview clone body",
+      code: "invalid_body",
+      issues: parsed.error.issues,
+    });
+    return;
+  }
+  try {
+    sendJson(res, 200, {
+      preview: await facade.previewCloneFromPrompt(
+        compactUndefined(parsed.data as Record<string, unknown>) as never,
+      ),
+    });
+  } catch (error) {
+    sendJson(res, 400, {
+      error: error instanceof Error ? error.message : String(error),
+      code: "preview_failed",
+    });
+  }
+}
+
+async function handleLaunchClone(
+  req: IncomingMessage,
+  res: ServerResponse,
+  facade: OrganizationV2ApiFacade,
+  maxBody: number,
+): Promise<void> {
+  const body = await requireBody(req, res, maxBody);
+  if (body === null) return;
+  const parsed = LaunchCloneBodySchema.safeParse(body);
+  if (!parsed.success) {
+    sendJson(res, 400, {
+      error: "Invalid launch clone body",
+      code: "invalid_body",
+      issues: parsed.error.issues,
+    });
+    return;
+  }
+  try {
+    const result = await facade.launchCloneFromPreview(
+      compactUndefined(parsed.data as Record<string, unknown>) as never,
+    );
+    sendJson(res, 201, result);
+  } catch (error) {
+    sendJson(res, 400, {
+      error: error instanceof Error ? error.message : String(error),
+      code: "launch_failed",
+    });
+  }
+}
+
+async function handleCompleteClone(
+  req: IncomingMessage,
+  res: ServerResponse,
+  facade: OrganizationV2ApiFacade,
+  maxBody: number,
+): Promise<void> {
+  const body = await requireBody(req, res, maxBody);
+  if (body === null) return;
+  const parsed = CompleteCloneBodySchema.safeParse(body);
+  if (!parsed.success) {
+    sendJson(res, 400, {
+      error: "Invalid complete clone body",
+      code: "invalid_body",
+      issues: parsed.error.issues,
+    });
+    return;
+  }
+  try {
+    sendJson(res, 200, {
+      result: await facade.completeCloneVerified(
+        compactUndefined(parsed.data as Record<string, unknown>) as never,
+      ),
+    });
+  } catch (error) {
+    sendJson(res, 400, {
+      error: error instanceof Error ? error.message : String(error),
+      code: "complete_failed",
+    });
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Registration
 // ---------------------------------------------------------------------------
@@ -944,6 +1077,9 @@ export function registerOrganizationV2Routes(
   router.register("POST", ORG_V2_ORGANIZATION_PATH, (req, res) =>
     handlePatchOrganization(req, res, facade, maxBody),
   );
+  router.register("GET", ORG_V2_SNAPSHOT_PATH, (req, res) =>
+    handleGetSnapshot(req, res, facade),
+  );
   router.register("GET", ORG_V2_PODS_PATH, (req, res) =>
     handleListPods(req, res, facade),
   );
@@ -961,6 +1097,15 @@ export function registerOrganizationV2Routes(
   );
   router.register("POST", ORG_V2_CLONES_CREATE_PATH, (req, res) =>
     handleCreateClone(req, res, facade, maxBody),
+  );
+  router.register("POST", ORG_V2_CLONES_PREVIEW_PATH, (req, res) =>
+    handlePreviewClone(req, res, facade, maxBody),
+  );
+  router.register("POST", ORG_V2_CLONES_LAUNCH_PATH, (req, res) =>
+    handleLaunchClone(req, res, facade, maxBody),
+  );
+  router.register("POST", ORG_V2_CLONES_COMPLETE_PATH, (req, res) =>
+    handleCompleteClone(req, res, facade, maxBody),
   );
   router.register("POST", ORG_V2_CLONES_FORK_PATH, (req, res) =>
     handleForkClone(req, res, facade, maxBody),

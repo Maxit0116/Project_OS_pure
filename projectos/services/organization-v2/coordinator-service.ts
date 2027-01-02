@@ -61,7 +61,12 @@ export type SteerCloneResult = SteeringAck & {
 
 export type ResolveDecisionInput = {
   id: DecisionCard["id"];
-  action: "accept" | "reject" | "ask_more";
+  action:
+    | "accept"
+    | "reject"
+    | "ask_more"
+    | "abandon_and_switch"
+    | "keep_and_fork";
   note?: string;
 };
 
@@ -148,10 +153,13 @@ export class CoordinatorService {
     }
     const org = this.store.requireOrganization();
     const resolvedCharter = this.resolveCharterForClone(clone.id);
-    const openCards = this.store
+    // Only conflict-variant cards block silent live_steer (soft budget advisories do not).
+    const openConflictCards = this.store
       .listDecisions({ status: "open" })
-      .filter((card) => card.cloneId === clone.id)
-      .map((card) => card.id);
+      .filter(
+        (card) => card.cloneId === clone.id && card.variant === "conflict",
+      );
+    const openCards = openConflictCards.map((card) => card.id);
 
     // Ensure queue exists for live_steer/append path before classify/apply.
     this.getOrCreateQueue(clone.id);
@@ -173,6 +181,28 @@ export class CoordinatorService {
     let forkedClone: MissionClone | undefined;
     let decisionCard = applied.decisionCard;
 
+    // Abandon/switch resolution language auto-closes open conflict cards so
+    // the subsequent live_steer can inject without leaving stale gates open.
+    if (
+      applied.classification.class === "live_steer" &&
+      openConflictCards.length > 0 &&
+      /(?:废弃当前|立刻改成|abandon)/iu.test(input.text)
+    ) {
+      const ts = this.now();
+      for (const card of openConflictCards) {
+        this.store.writeDecision({
+          ...card,
+          status: "accepted",
+          resolvedAt: ts,
+          resolvedBy: "human",
+          sourceRefs: [
+            ...(card.sourceRefs ?? []),
+            "conflict_action:abandon_and_switch",
+          ],
+        });
+      }
+    }
+
     if (applied.shouldFork) {
       const forked = this.provisioner.fork({
         parentCloneId: clone.id,
@@ -184,6 +214,22 @@ export class CoordinatorService {
         forkedCloneId: forked.clone.id,
         badge: "forked_parallel",
       };
+      // keep_and_fork UI path: close open conflict cards when a sibling forks.
+      if (openConflictCards.length > 0) {
+        const ts = this.now();
+        for (const card of openConflictCards) {
+          this.store.writeDecision({
+            ...card,
+            status: "accepted",
+            resolvedAt: ts,
+            resolvedBy: "human",
+            sourceRefs: [
+              ...(card.sourceRefs ?? []),
+              "conflict_action:keep_and_fork",
+            ],
+          });
+        }
+      }
     }
 
     if (decisionCard) {
@@ -216,6 +262,8 @@ export class CoordinatorService {
   async resolveDecisionCard(
     input: ResolveDecisionInput,
   ): Promise<DecisionCard> {
+    // Keep Wave-1 coordinator path behavior for direct callers/tests, including
+    // durable promotion writes and conflict resume.
     const existing = this.store.readDecision(input.id);
     if (!existing) {
       throw new Error(`Unknown decision card: ${input.id}`);
@@ -226,7 +274,13 @@ export class CoordinatorService {
 
     const timestamp = this.now();
     let nextStatus: DecisionCard["status"] = "deferred";
-    if (input.action === "accept") nextStatus = "accepted";
+    if (
+      input.action === "accept" ||
+      input.action === "abandon_and_switch" ||
+      input.action === "keep_and_fork"
+    ) {
+      nextStatus = "accepted";
+    }
     if (input.action === "reject") nextStatus = "rejected";
     if (input.action === "ask_more") nextStatus = "open";
 
@@ -235,31 +289,66 @@ export class CoordinatorService {
       status: nextStatus,
       resolvedAt: input.action === "ask_more" ? undefined : timestamp,
       resolvedBy: input.action === "ask_more" ? undefined : "human",
-      body:
-        input.note && input.action !== "ask_more"
-          ? {
-              en: `${existing.body.en}\n\nNote: ${input.note}`,
-              zh: `${existing.body.zh}\n\n备注：${input.note}`,
-            }
-          : existing.body,
+      body: input.note
+        ? {
+            en: `${existing.body.en}\n\nNote: ${input.note}`,
+            zh: `${existing.body.zh}\n\n备注：${input.note}`,
+          }
+        : existing.body,
+      sourceRefs: [
+        ...(existing.sourceRefs ?? []),
+        ...(input.action === "abandon_and_switch" ||
+        input.action === "keep_and_fork"
+          ? [`conflict_action:${input.action}`]
+          : []),
+      ],
     });
 
-    if (input.action === "accept" && updated.variant === "org_expansion") {
+    if (
+      (input.action === "accept" ||
+        input.action === "abandon_and_switch" ||
+        input.action === "keep_and_fork") &&
+      updated.variant === "org_expansion"
+    ) {
       this.provisioner.applyAcceptedPromotion(updated);
     }
 
-    if (
-      input.action === "accept" &&
-      updated.cloneId &&
-      updated.variant === "conflict"
-    ) {
+    if (updated.cloneId && updated.variant === "conflict") {
       const clone = this.store.readClone(updated.cloneId);
-      if (clone && clone.status === "awaiting_human") {
-        this.store.writeClone({
-          ...clone,
-          status: "running",
-          updatedAt: timestamp,
-        });
+      if (clone) {
+        if (
+          (input.action === "accept" || input.action === "reject") &&
+          clone.status === "awaiting_human"
+        ) {
+          this.store.writeClone({
+            ...clone,
+            status: "running",
+            updatedAt: timestamp,
+          });
+        }
+        if (input.action === "abandon_and_switch") {
+          this.store.writeClone({
+            ...clone,
+            status: "cancelled",
+            closedAt: timestamp,
+            updatedAt: timestamp,
+          });
+        }
+        if (input.action === "keep_and_fork") {
+          if (clone.status === "awaiting_human") {
+            this.store.writeClone({
+              ...clone,
+              status: "running",
+              updatedAt: timestamp,
+            });
+          }
+          this.provisioner.fork({
+            parentCloneId: clone.id,
+            missionPrompt:
+              input.note?.trim() ||
+              `Parallel fork from conflict on ${clone.id}`,
+          });
+        }
       }
     }
 

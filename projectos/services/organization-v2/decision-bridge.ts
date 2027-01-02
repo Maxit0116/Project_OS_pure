@@ -12,6 +12,7 @@ import {
   type DecisionCard,
   type DecisionResolveAction,
   type IsoTimestamp,
+  type MissionClone,
   type PodId,
 } from "../../contracts/organization-v2.js";
 import {
@@ -21,6 +22,7 @@ import {
   type ProactiveAdvisoryEngine,
   type SurfacedAdvisory,
 } from "../next-gen-bot/proactive-advisory-engine.js";
+import type { CloneProvisioner } from "./clone-provisioner.js";
 import type { OrganizationV2Store } from "./store.js";
 import type { OrgV2EventBus } from "./ws-events.js";
 import type { BudgetDeadlineGovernor } from "./budget-governor.js";
@@ -57,11 +59,20 @@ export type DecisionBridgeOptions = {
   store: OrganizationV2Store;
   advisoryEngine?: ProactiveAdvisoryEngine;
   budgetGovernor?: BudgetDeadlineGovernor;
+  /** When set, accepting org_expansion cards persists upward charter writes. */
+  provisioner?: CloneProvisioner;
   events?: OrgV2EventBus;
   now?: () => IsoTimestamp;
   createDecisionId?: () => DecisionCard["id"];
   /** Default triage emphasis budget (advisor maxCardsPerInflection). */
   maxCardsPerInflection?: number;
+};
+
+export type ResolveDecisionResult = {
+  card: DecisionCard;
+  forkedClone?: MissionClone;
+  resumedClone?: MissionClone;
+  cancelledClone?: MissionClone;
 };
 
 function mapSeverity(
@@ -126,6 +137,7 @@ export class DecisionBridge {
   readonly advisoryEngine: ProactiveAdvisoryEngine;
   private readonly store: OrganizationV2Store;
   private readonly budgetGovernor: BudgetDeadlineGovernor | undefined;
+  private readonly provisioner: CloneProvisioner | undefined;
   private readonly events: OrgV2EventBus | undefined;
   private readonly now: () => IsoTimestamp;
   private readonly newDecisionId: () => DecisionCard["id"];
@@ -134,6 +146,7 @@ export class DecisionBridge {
   constructor(options: DecisionBridgeOptions) {
     this.store = options.store;
     this.budgetGovernor = options.budgetGovernor;
+    this.provisioner = options.provisioner;
     this.events = options.events;
     this.now = options.now ?? (() => new Date().toISOString());
     this.newDecisionId =
@@ -196,37 +209,60 @@ export class DecisionBridge {
   }
 
   /**
-   * Resolve a DecisionCard with accept / reject / ask_more (follow_up alias).
+   * Resolve a DecisionCard with accept / reject / ask_more (follow_up alias)
+   * plus conflict_gate controls (abandon_and_switch / keep_and_fork).
    * For advisory cards, also records the decision on ProactiveAdvisoryEngine.
+   * Side effects (promotion persist, budget resume/cancel, conflict resume/fork)
+   * run on the production facade path.
    */
   resolveDecision(input: ResolveAdvisoryDecisionInput): DecisionCard {
+    return this.resolveDecisionWithEffects(input).card;
+  }
+
+  resolveDecisionWithEffects(
+    input: ResolveAdvisoryDecisionInput,
+  ): ResolveDecisionResult {
     const existing = this.store.readDecision(input.id);
     if (!existing) {
       throw new Error(`Unknown decision card: ${input.id}`);
     }
     if (existing.status !== "open") {
-      return existing;
+      return { card: existing };
     }
 
     const action = normalizeDecisionResolveAction(input.action);
     const timestamp = this.now();
     let nextStatus: DecisionCard["status"] = "deferred";
-    if (action === "accept") nextStatus = "accepted";
+    if (
+      action === "accept" ||
+      action === "abandon_and_switch" ||
+      action === "keep_and_fork"
+    ) {
+      nextStatus = "accepted";
+    }
     if (action === "reject") nextStatus = "rejected";
     if (action === "ask_more") nextStatus = "open";
+
+    const noteBody =
+      input.note
+        ? {
+            en: `${existing.body.en}\n\nNote: ${input.note}`,
+            zh: `${existing.body.zh}\n\n备注：${input.note}`,
+          }
+        : existing.body;
 
     const updated = this.store.writeDecision({
       ...existing,
       status: nextStatus,
       resolvedAt: action === "ask_more" ? undefined : timestamp,
       resolvedBy: action === "ask_more" ? undefined : "human",
-      body:
-        input.note && action !== "ask_more"
-          ? {
-              en: `${existing.body.en}\n\nNote: ${input.note}`,
-              zh: `${existing.body.zh}\n\n备注：${input.note}`,
-            }
-          : existing.body,
+      body: noteBody,
+      sourceRefs: [
+        ...(existing.sourceRefs ?? []),
+        ...(action === "abandon_and_switch" || action === "keep_and_fork"
+          ? [`conflict_action:${action}`]
+          : []),
+      ],
     });
 
     if (existing.variant === "advisory") {
@@ -256,36 +292,114 @@ export class DecisionBridge {
       }
     }
 
+    let resumedClone: MissionClone | undefined;
+    let cancelledClone: MissionClone | undefined;
+    let forkedClone: MissionClone | undefined;
+
     if (
       action === "accept" &&
-      existing.variant === "budget" &&
-      existing.cloneId
+      existing.variant === "org_expansion"
     ) {
+      this.provisioner?.applyAcceptedPromotion(updated);
+    }
+
+    if (existing.variant === "budget" && existing.cloneId) {
       const clone = this.store.readClone(existing.cloneId);
-      if (clone && clone.status === "paused") {
-        const resumed = this.store.writeClone({
-          ...clone,
-          status: "running",
-          // Soft raise: bump hard limit by 25% so work can continue.
-          budgetPolicy: {
-            ...clone.budgetPolicy,
-            softTokenLimit: Math.max(
-              clone.budgetPolicy.softTokenLimit,
-              (clone.tokenUsage?.total ?? 0) + 1,
-            ),
-            hardTokenLimit: Math.max(
-              clone.budgetPolicy.hardTokenLimit,
-              Math.ceil(clone.budgetPolicy.hardTokenLimit * 1.25),
-            ),
-          },
-          updatedAt: timestamp,
-        });
-        this.events?.publish({
-          type: "clone.status",
-          cloneId: resumed.id,
-          status: "running",
-          ts: timestamp,
-        });
+      if (clone) {
+        if (action === "accept" && clone.status === "paused") {
+          resumedClone = this.store.writeClone({
+            ...clone,
+            status: "running",
+            budgetPolicy: {
+              ...clone.budgetPolicy,
+              softTokenLimit: Math.max(
+                clone.budgetPolicy.softTokenLimit,
+                (clone.tokenUsage?.total ?? 0) + 1,
+              ),
+              hardTokenLimit: Math.max(
+                clone.budgetPolicy.hardTokenLimit,
+                Math.ceil(clone.budgetPolicy.hardTokenLimit * 1.25),
+              ),
+            },
+            updatedAt: timestamp,
+          });
+          this.events?.publish({
+            type: "clone.status",
+            cloneId: resumedClone.id,
+            status: "running",
+            ts: timestamp,
+          });
+        }
+        if (action === "reject") {
+          cancelledClone = this.store.writeClone({
+            ...clone,
+            status: "cancelled",
+            closedAt: timestamp,
+            updatedAt: timestamp,
+          });
+          this.events?.publish({
+            type: "clone.status",
+            cloneId: cancelledClone.id,
+            status: "cancelled",
+            ts: timestamp,
+          });
+        }
+      }
+    }
+
+    if (existing.variant === "conflict" && existing.cloneId) {
+      const clone = this.store.readClone(existing.cloneId);
+      if (clone) {
+        if (action === "accept" || action === "reject") {
+          if (clone.status === "awaiting_human") {
+            resumedClone = this.store.writeClone({
+              ...clone,
+              status: "running",
+              updatedAt: timestamp,
+            });
+            this.events?.publish({
+              type: "clone.status",
+              cloneId: resumedClone.id,
+              status: "running",
+              ts: timestamp,
+            });
+          }
+        }
+        if (action === "abandon_and_switch") {
+          cancelledClone = this.store.writeClone({
+            ...clone,
+            status: "cancelled",
+            closedAt: timestamp,
+            updatedAt: timestamp,
+          });
+          this.events?.publish({
+            type: "clone.status",
+            cloneId: cancelledClone.id,
+            status: "cancelled",
+            ts: timestamp,
+          });
+        }
+        if (action === "keep_and_fork" && this.provisioner) {
+          if (clone.status === "awaiting_human") {
+            resumedClone = this.store.writeClone({
+              ...clone,
+              status: "running",
+              updatedAt: timestamp,
+            });
+          }
+          const forked = this.provisioner.fork({
+            parentCloneId: clone.id,
+            missionPrompt:
+              input.note?.trim() ||
+              `Parallel fork from conflict on ${clone.id}`,
+          });
+          forkedClone = forked.clone;
+          this.events?.publish({
+            type: "clone.spawned",
+            clone: forkedClone,
+            ts: timestamp,
+          });
+        }
       }
     }
 
@@ -294,7 +408,12 @@ export class DecisionBridge {
       card: updated,
       ts: timestamp,
     });
-    return updated;
+    return {
+      card: updated,
+      ...(resumedClone ? { resumedClone } : {}),
+      ...(cancelledClone ? { cancelledClone } : {}),
+      ...(forkedClone ? { forkedClone } : {}),
+    };
   }
 
   /**
