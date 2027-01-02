@@ -46,7 +46,7 @@ describe('OrganizationV2Canvas', () => {
     ).toBe(true)
   })
 
-  it('opens Wave 2 placeholder hooks for blueprint and clone selection', () => {
+  it('opens Wave 2 drawer modes for blueprint and clone selection', () => {
     useOrganizationV2Store.getState().expandPod('pod_engineering')
     useOrganizationV2Store.getState().selectClone('clone_graph_ui')
     expect(useOrganizationV2Store.getState().focusDrawerMode).toBe('clean_clone')
@@ -55,5 +55,10 @@ describe('OrganizationV2Canvas', () => {
     useOrganizationV2Store.getState().selectBlueprint('nbp_project_os_engineer')
     expect(useOrganizationV2Store.getState().focusDrawerMode).toBe('blueprint_archive')
     expect(useOrganizationV2Store.getState().selectedBlueprintId).toBe('nbp_project_os_engineer')
+  })
+
+  it('renders executive triage strip on the canvas shell', () => {
+    const html = renderToStaticMarkup(<OrganizationV2Canvas />)
+    expect(html).toContain('data-executive-triage-strip')
   })
 })

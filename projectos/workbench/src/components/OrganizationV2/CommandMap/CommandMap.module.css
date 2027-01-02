@@ -342,6 +342,31 @@
   }
 }
 
+.botNode[data-spotlight-dimmed='true'],
+.pill[data-spotlight-dimmed='true'] {
+  opacity: 0.28;
+  filter: grayscale(0.35);
+}
+
+.botNode[data-spotlight-focused='true'],
+.pill[data-spotlight-focused='true'] {
+  opacity: 1;
+  filter: none;
+  box-shadow: 0 0 0 2px var(--tech-accent);
+  transform: scale(1.02);
+  z-index: 1;
+}
+
+.map[data-spotlight-active='true'] .pod[data-spotlight-dimmed='true'] {
+  opacity: 0.3;
+}
+
+.noMotion,
+.noMotion * {
+  transition: none !important;
+  animation: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pod,
   .podGrid,
@@ -350,5 +375,10 @@
   .pill {
     transition: none !important;
     animation: none !important;
+  }
+
+  .botNode[data-spotlight-focused='true'],
+  .pill[data-spotlight-focused='true'] {
+    transform: none;
   }
 }

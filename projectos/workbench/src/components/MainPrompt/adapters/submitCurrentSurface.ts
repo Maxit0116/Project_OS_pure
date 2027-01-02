@@ -131,6 +131,16 @@ export async function submitMainPromptToCurrentSurface(
 
     if (delivery === 'organization_v2') {
       const org = useOrganizationV2Store.getState()
+      const outcome = await org.ingestOrganizationPrompt(text)
+      if (outcome === 'rule_diff') {
+        // Keep Main Prompt open so Rule Diff Card can confirm in upperDrawer.
+        fillDraftIfEmpty(org.composerDraft, text, org.setComposerDraft)
+        return { ok: true, filled: true }
+      }
+      if (outcome === 'steered') {
+        useMainPromptStore.getState().close({ saveDraft: false })
+        return { ok: true, filled: true }
+      }
       fillDraftIfEmpty(org.composerDraft, text, org.setComposerDraft)
       useMainPromptStore.getState().close({ saveDraft: false })
       return { ok: true, filled: true }

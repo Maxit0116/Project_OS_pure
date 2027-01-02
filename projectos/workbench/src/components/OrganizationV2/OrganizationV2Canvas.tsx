@@ -3,6 +3,7 @@ import { useI18n } from '../../i18n'
 import PodMacroLayer from './CommandMap/PodMacroLayer'
 import FocusDrawer from './Drawer/FocusDrawer'
 import RosterCredentialsView from './Roster/RosterCredentialsView'
+import ExecutiveTriageStrip from './Triage/ExecutiveTriageStrip'
 import { useOrganizationV2Store } from './state/organizationV2Store'
 import styles from './OrganizationV2Canvas.module.css'
 
@@ -15,6 +16,8 @@ export default function OrganizationV2Canvas() {
   const setViewMode = useOrganizationV2Store((s) => s.setViewMode)
   const collapseToL1 = useOrganizationV2Store((s) => s.collapseToL1)
   const syncReducedMotion = useOrganizationV2Store((s) => s.syncReducedMotion)
+  const clearSpotlight = useOrganizationV2Store((s) => s.clearSpotlight)
+  const spotlight = useOrganizationV2Store((s) => s.spotlight)
 
   useEffect(() => {
     syncReducedMotion()
@@ -29,12 +32,16 @@ export default function OrganizationV2Canvas() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && zoom === 'L2') {
         event.preventDefault()
+        if (spotlight) {
+          clearSpotlight()
+          return
+        }
         collapseToL1()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [zoom, collapseToL1])
+  }, [zoom, collapseToL1, spotlight, clearSpotlight])
 
   return (
     <section
@@ -42,8 +49,11 @@ export default function OrganizationV2Canvas() {
       data-organization-v2-canvas=""
       data-view-mode={viewMode}
       data-zoom={zoom}
+      data-spotlight={spotlight ? 'true' : 'false'}
       aria-label={ts('centerTabs.organization')}
     >
+      <ExecutiveTriageStrip />
+
       <header className={styles.toolbar}>
         <div className={styles.brandBlock}>
           <div className={styles.brand}>{snapshot.name[lang]}</div>

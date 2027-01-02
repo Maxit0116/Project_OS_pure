@@ -26,6 +26,8 @@ import { requestMainPromptSend, chooseMainPromptTarget } from './adapters/dispat
 import { PROMPT_TARGET_LABELS, targetNeedsConfirm } from './adapters/targetCapabilities'
 import { routeMainPromptLocally } from '../../../../services/main-prompt-routing'
 import { finishVoiceDictationNow } from '../VoiceAssistant/useVoiceDictation'
+import RuleDiffCard from '../OrganizationV2/Diff/RuleDiffCard'
+import { useOrganizationV2Store } from '../OrganizationV2/state/organizationV2Store'
 import MainPromptVoiceDrawer from './MainPromptVoiceDrawer'
 import { syncComposerTextIntoVoiceDraft } from './unifyVoiceMainPrompt'
 import styles from './MainPromptComposer.module.css'
@@ -89,6 +91,7 @@ export default function MainPromptComposer() {
   const [menu, setMenu] = useState<MenuKind>(null)
   const reduceMotion = usePrefersReducedMotion()
   const whisperStatus = useLocalWhisperStatus()
+  const ruleDiffPreview = useOrganizationV2Store((s) => s.ruleDiffPreview)
 
   const composeVoice = useComposePromptVoice({
     locale,
@@ -323,6 +326,18 @@ export default function MainPromptComposer() {
             aria-label={ts('mainPrompt.ariaLabel')}
           >
             <MainPromptVoiceDrawer />
+            {ruleDiffPreview &&
+            (presentation.targetId === 'organization_v2' ||
+              snapshot.surfaceId === 'organization') ? (
+              <div className={styles.upperDrawer} data-main-prompt-rule-diff-drawer="">
+                <RuleDiffCard
+                  embedded
+                  onLaunched={() => {
+                    close({ saveDraft: false })
+                  }}
+                />
+              </div>
+            ) : null}
 
             <div className={styles.innerCard}>
               {composeVoice.voice.state.error ? (
