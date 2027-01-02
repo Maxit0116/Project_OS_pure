@@ -2597,7 +2597,7 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
     )
     const kind = kindForAgentDestination(mergedDestination)
 
-    const pushCenter = (deliveredViaSystem: boolean) => {
+    const pushCenter = (deliveredViaSystem: boolean, options?: { silent?: boolean }) => {
       useNotificationCenterStore.getState().pushNotification({
         kind,
         title,
@@ -2605,9 +2605,8 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
         destination: mergedDestination,
         runIds,
         deliveredViaSystem,
+        ...(options?.silent ? { silent: true } : {}),
       })
-      // Legacy field cleared — UI reads NotificationStack instead.
-      set({ diffReadyBanner: null })
     }
 
     if (channel === 'system') {
@@ -2619,18 +2618,34 @@ export const useWorkbenchStore = create<WorkbenchState>((set, get) => {
             destination: mergedDestination,
             runIds,
           })
-          .then(() => pushCenter(true))
+          .then(() => {
+            pushCenter(true)
+            set({ diffReadyBanner: null })
+          })
           .catch((error) => {
             console.error('[workbench] failed to show diff-ready system notification', error)
             pushCenter(false)
+            set({ diffReadyBanner: null })
           })
         return
       }
       pushCenter(false)
+      set({ diffReadyBanner: null })
       return
     }
 
-    pushCenter(false)
+    // Focused in-app path: contextual DiffReadyBanner + silent mailbox copy (no duplicate rail).
+    pushCenter(false, { silent: true })
+    set({
+      diffReadyBanner: {
+        visible: true,
+        channel,
+        title,
+        body,
+        destination: mergedDestination,
+        runIds,
+      },
+    })
   }
 
   const notifyPendingDecision = (

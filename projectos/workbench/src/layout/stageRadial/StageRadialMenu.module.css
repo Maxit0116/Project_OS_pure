@@ -140,6 +140,17 @@
   pointer-events: none;
 }
 
+.secondaryArcIcon .unreadBadge {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  font-size: 9px;
+  line-height: 14px;
+}
+
 /*
  * Expanded dial — independently centered on the same (0,0) hub point.
  * Size changes here cannot move the shell; centers stay mathematically locked.

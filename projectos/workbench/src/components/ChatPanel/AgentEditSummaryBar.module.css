@@ -1,0 +1,45 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+  padding: 6px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--tech-accent);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
+  color: var(--tech-text-secondary);
+}
+
+.stats {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.added {
+  color: var(--tech-success, #3f9d6a);
+}
+
+.removed {
+  color: var(--tech-danger, #d15b5b);
+}
+
+.review {
+  flex-shrink: 0;
+}

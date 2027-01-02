@@ -55,6 +55,18 @@ export default function PendingChangesDrawer({
           aria-expanded={expanded}
         >
           <span>{ts('pendingChanges.filesButton', { count: files.length })}</span>
+          {(() => {
+            const added = files.reduce((sum, file) => sum + file.added, 0)
+            const removed = files.reduce((sum, file) => sum + file.removed, 0)
+            if (added === 0 && removed === 0) return null
+            return (
+              <span className={styles.headerStats}>
+                {added > 0 ? <span className={styles.statsAdded}>+{added}</span> : null}
+                {added > 0 && removed > 0 ? ' ' : null}
+                {removed > 0 ? <span className={styles.statsRemoved}>-{removed}</span> : null}
+              </span>
+            )
+          })()}
           <span className={styles.chevron} aria-hidden>
             {expanded ? '▾' : '▴'}
           </span>

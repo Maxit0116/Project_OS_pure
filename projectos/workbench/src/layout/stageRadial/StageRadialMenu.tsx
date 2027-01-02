@@ -18,8 +18,10 @@ import Icon from '../../components/ui/Icon'
 import { useI18n } from '../../i18n'
 import { countUnreadNotifications } from '../../notifications/openReminderNotifications'
 import { useChatSessionStore } from '../../state/chatSessionStore'
+import { useCollaborationChatStore } from '../../state/collaborationChatStore'
 import { useNotificationCenterStore } from '../../state/notificationCenterStore'
 import { selectDiffReviewAttention } from '../../state/pendingChangesDrawer'
+import { useReminderGraphStore } from '../../state/reminderGraphStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import {
   cartesianToPolar,
@@ -156,6 +158,7 @@ export default function StageRadialMenu() {
   const sectors = useMemo(() => buildStageRadialSectors(), [])
 
   const centerTab = useWorkbenchStore((s) => s.centerTab)
+  const codeSubTab = useWorkbenchStore((s) => s.codeSubTab)
   const diffReviewAttention = useWorkbenchStore(selectDiffReviewAttention)
   const flowStatus = useWorkbenchStore((s) => s.flowStatus)
   const refineLoading = useWorkbenchStore((s) => s.refineLoading)
@@ -168,6 +171,8 @@ export default function StageRadialMenu() {
   const agentFlowOpen = useChatSessionStore((s) => s.agentFlowOpen)
   const spatialCaptureOpen = useChatSessionStore((s) => s.spatialCaptureOpen)
   const agentFlowViewMode = useWorkbenchStore((s) => s.agentFlowViewMode)
+  const reminderGraphPage = useReminderGraphStore((s) => s.page)
+  const collaborationChatMode = useCollaborationChatStore((s) => s.mode)
 
   const unreadNotifications = useNotificationCenterStore((s) =>
     countUnreadNotifications(s.items),
@@ -184,6 +189,9 @@ export default function StageRadialMenu() {
     agentFlowOpen,
     spatialCaptureOpen,
     agentFlowViewMode,
+    codeSubTab,
+    reminderGraphPage,
+    collaborationChatMode,
   })
 
   const [anchorRatios, setAnchorRatios] = useState<AnchorRatios | null>(() => readStoredAnchor())
@@ -324,9 +332,9 @@ export default function StageRadialMenu() {
       }
     }
 
-    if (sector.id === 'reminders') {
+    if (sector.id === 'inbox-chat') {
       return {
-        key: 'reminders',
+        key: 'inbox-chat',
         title: ts(sector.labelKey),
         detail:
           unreadNotifications > 0
@@ -334,9 +342,9 @@ export default function StageRadialMenu() {
             : ts('topBar.stageRadial.preview.noUnread'),
       }
     }
-    if (sector.id === 'code') {
+    if (sector.id === 'tools') {
       return {
-        key: 'code',
+        key: 'tools',
         title: ts(sector.labelKey),
         detail: diffReviewAttention
           ? ts('topBar.stageRadial.preview.diffReady')
@@ -705,15 +713,15 @@ export default function StageRadialMenu() {
                         data-chat-tool={
                           sector.id === 'graphs'
                             ? 'diagram-graph'
-                            : sector.id === 'reminders'
+                            : sector.id === 'plan-board'
                               ? 'reminder-graph'
-                              : sector.id === 'tools'
-                                ? sector.secondary.some((a) => a.id === 'browser')
-                                  ? 'browser'
-                                  : 'marketplace'
-                                : sector.id === 'agent-flow'
-                                  ? 'agent-flow'
-                                  : undefined
+                              : sector.id === 'inbox-chat'
+                                ? 'reminder-notifications'
+                                : sector.id === 'tools'
+                                  ? 'code'
+                                  : sector.id === 'agent-flow'
+                                    ? 'agent-flow'
+                                    : undefined
                         }
                         onPointerDown={(event) => {
                           event.stopPropagation()
@@ -808,17 +816,23 @@ export default function StageRadialMenu() {
                           ? 'diagram-graph'
                           : action.id === 'github-graph'
                             ? 'github-graph'
-                            : action.id === 'reminder-graph'
+                            : action.id === 'schedule' || action.id === 'teamboard'
                               ? 'reminder-graph'
-                              : action.id === 'marketplace'
-                                ? 'marketplace'
-                                : action.id === 'browser'
-                                  ? 'browser'
-                                  : action.id === 'agent-timeline'
-                                    ? 'agent-flow-timeline'
-                                    : action.id === 'agent-pool'
-                                      ? 'agent-flow-pool'
-                                      : undefined
+                              : action.id === 'mailbox'
+                                ? 'reminder-notifications'
+                                : action.id === 'chat'
+                                  ? 'reminder-chat'
+                                  : action.id === 'code'
+                                    ? 'code'
+                                    : action.id === 'marketplace'
+                                      ? 'marketplace'
+                                      : action.id === 'browser'
+                                        ? 'browser'
+                                        : action.id === 'agent-timeline'
+                                          ? 'agent-flow-timeline'
+                                          : action.id === 'agent-pool'
+                                            ? 'agent-flow-pool'
+                                            : undefined
                       return (
                         <g key={`${sectors[bloomSector]!.id}-${action.id}-${actionIndex}`}>
                           <motion.path
@@ -901,6 +915,11 @@ export default function StageRadialMenu() {
                               style={{ margin: 0, position: 'relative' }}
                             >
                               <Icon name={action.icon} size="sm" />
+                              {action.id === 'mailbox' && unreadNotifications > 0 ? (
+                                <span className={styles.unreadBadge} aria-hidden>
+                                  {unreadNotifications > 99 ? '99+' : unreadNotifications}
+                                </span>
+                              ) : null}
                             </div>
                           </foreignObject>
                         </g>
