@@ -4,6 +4,7 @@ import { useLoopGraphStore } from '../../../state/loopGraphStore'
 import { useMarketplaceComposeStore } from '../../../state/marketplaceComposeStore'
 import { useReminderGraphStore } from '../../../state/reminderGraphStore'
 import { useWireframePackStore } from '../../../state/wireframePackStore'
+import { useOrganizationV2Store } from '../../OrganizationV2/state/organizationV2Store'
 import { fillDraftIfEmpty } from './fillDraftIfEmpty'
 
 export function fillPromptTarget(target: PromptTargetId, prompt: string): boolean {
@@ -13,6 +14,10 @@ export function fillPromptTarget(target: PromptTargetId, prompt: string): boolea
   }
   if (target === 'loops') {
     const store = useLoopGraphStore.getState()
+    return fillDraftIfEmpty(store.composerDraft, prompt, store.setComposerDraft)
+  }
+  if (target === 'organization_v2') {
+    const store = useOrganizationV2Store.getState()
     return fillDraftIfEmpty(store.composerDraft, prompt, store.setComposerDraft)
   }
   if (target === 'wireframe') {

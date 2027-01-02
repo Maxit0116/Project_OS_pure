@@ -26,6 +26,7 @@ export const PROMPT_TARGET_LABELS: Record<PromptTargetId, { en: string; zh: stri
   wireframe: { en: 'Wireframe', zh: '线框' },
   reminder: { en: 'Reminder Graph', zh: 'Reminder Graph' },
   loops: { en: 'Loops', zh: 'Loops' },
+  organization_v2: { en: 'Organization', zh: '组织' },
   'session-graph': { en: 'Sessions', zh: '会话' },
   github: { en: 'GitHub', zh: 'GitHub' },
   browser: { en: 'Browser', zh: '浏览器' },

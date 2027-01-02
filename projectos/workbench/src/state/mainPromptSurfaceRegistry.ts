@@ -49,6 +49,7 @@ function centerSurfaceId(tab: string): PromptSurfaceId | null {
     case 'code':
     case 'spatial-captures':
     case 'organization':
+    case 'loops':
     case 'sessions':
     case 'browser':
     case 'marketplace':
@@ -223,6 +224,7 @@ export function capturePromptSnapshot(surfaceId: PromptSurfaceId): PromptContext
     }
   }
   if (surfaceId === 'organization') title = 'Organization'
+  if (surfaceId === 'loops') title = 'Loops'
   if (surfaceId === 'github') {
     title = 'GitHub'
     const branch = chat.githubGraphFocusBranch
@@ -293,14 +295,16 @@ export function presentationForSnapshot(
         : snapshot.surfaceId === 'reminder'
           ? 'reminder-authoring'
           : snapshot.surfaceId === 'organization'
-            ? 'loop-authoring'
-            : snapshot.surfaceId === 'marketplace'
-              ? 'marketplace-compose'
-              : snapshot.surfaceId === 'function-map' && snapshot.refs.some((ref) => ref.kind === 'node')
-                ? 'node-prompt'
-                : snapshot.surfaceId === 'chat' || snapshot.surfaceId === 'chat-history'
-                  ? 'chat'
-                  : 'fallback-chat'
+            ? 'organization-steer'
+            : snapshot.surfaceId === 'loops'
+              ? 'loop-authoring'
+              : snapshot.surfaceId === 'marketplace'
+                ? 'marketplace-compose'
+                : snapshot.surfaceId === 'function-map' && snapshot.refs.some((ref) => ref.kind === 'node')
+                  ? 'node-prompt'
+                  : snapshot.surfaceId === 'chat' || snapshot.surfaceId === 'chat-history'
+                    ? 'chat'
+                    : 'fallback-chat'
   return {
     surfaceId: snapshot.surfaceId,
     targetId,
@@ -316,7 +320,8 @@ export function targetForSurface(surfaceId: PromptSurfaceId): PromptTargetId {
   if (surfaceId === 'wireframe') return 'wireframe'
   if (surfaceId === 'chat' || surfaceId === 'chat-history') return 'chat'
   if (surfaceId === 'reminder') return 'reminder'
-  if (surfaceId === 'organization') return 'loops'
+  if (surfaceId === 'organization') return 'organization_v2'
+  if (surfaceId === 'loops') return 'loops'
   if (surfaceId === 'sessions') return 'session-graph'
   if (surfaceId === 'github') return 'github'
   if (surfaceId === 'browser') return 'browser'

@@ -94,7 +94,14 @@ describe('left sidebar visibility gating', () => {
   it('marks exactly five tabs as left-sidebar owners', () => {
     const owners = ALL_CENTER_TABS.filter(centerTabHasLeftSidebar)
     expect(owners.sort()).toEqual(
-      ['code', 'function-map', 'organization', 'sessions', 'spatial-captures'].sort(),
+      [
+        'code',
+        'function-map',
+        'loops',
+        'organization',
+        'sessions',
+        'spatial-captures',
+      ].sort(),
     )
   })
 

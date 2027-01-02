@@ -20,6 +20,7 @@ afterEach(() => {
     browserOverlayOpen: false,
     sessionGraphOpen: false,
     loopGraphOpen: false,
+    organizationOpen: false,
     spatialCaptureOpen: false,
     agentFlowOpen: false,
     githubGraphOpen: false,
@@ -51,20 +52,29 @@ describe('overlaySidebarFocus pure helpers', () => {
   it('shows embedded graphs only on their center tab', () => {
     expect(graphTabVisibility('organization', 'none')).toEqual({
       sessionGraphOpen: false,
+      loopGraphOpen: false,
+      organizationOpen: true,
+    })
+    expect(graphTabVisibility('loops', 'none')).toEqual({
+      sessionGraphOpen: false,
       loopGraphOpen: true,
+      organizationOpen: false,
     })
     expect(graphTabVisibility('sessions', 'none')).toEqual({
       sessionGraphOpen: true,
       loopGraphOpen: false,
+      organizationOpen: false,
     })
     // Floating overlays no longer cover center tabs.
-    expect(graphTabVisibility('organization', 'browser')).toEqual({
+    expect(graphTabVisibility('loops', 'browser')).toEqual({
       sessionGraphOpen: false,
       loopGraphOpen: true,
+      organizationOpen: false,
     })
     expect(graphTabVisibility('code', 'none')).toEqual({
       sessionGraphOpen: false,
       loopGraphOpen: false,
+      organizationOpen: false,
     })
   })
 
@@ -214,8 +224,9 @@ describe('overlay sidebar focus integration', () => {
     expect(useWorkbenchStore.getState().leftPanelOpen).toBe(true)
 
     useChatSessionStore.getState().setCanvasOverlay('loop')
-    expect(useWorkbenchStore.getState().centerTab).toBe('organization')
+    expect(useWorkbenchStore.getState().centerTab).toBe('loops')
     expect(useChatSessionStore.getState().loopGraphOpen).toBe(true)
+    expect(useChatSessionStore.getState().organizationOpen).toBe(false)
     expect(useChatSessionStore.getState().sessionGraphOpen).toBe(false)
 
     useWorkbenchStore.getState().setCenterTab('code')

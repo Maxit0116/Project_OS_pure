@@ -8,6 +8,7 @@ import FunctionMapNodeDetailSidebar from '../components/FunctionMap/FunctionMapN
 import LiveGraphAgentsHud from '../components/FunctionMap/LiveGraphAgentsHud'
 import { registerSessionsWorkingRailHost } from '../components/SessionGraph/sessionsWorkingRailHost'
 import { registerOrganizationLoopRailHost } from '../components/LoopGraph/organizationLoopRailHost'
+import OrganizationV2Rail from '../components/OrganizationV2/OrganizationV2Rail'
 import TabBar from '../components/ui/TabBar'
 import Button from '../components/ui/Button'
 import { GlassPanelShell } from '../components/Glass'
@@ -58,6 +59,7 @@ export default function LeftPanel({
   const showCaptureMisc = centerTab === 'spatial-captures'
   const showMapNodeDetail = centerTab === 'function-map'
   const showSessionsRail = centerTab === 'sessions'
+  const showLoopsRail = centerTab === 'loops'
   const showOrganizationRail = centerTab === 'organization'
   const leftSidebarAvailable = centerTabHasLeftSidebar(centerTab)
 
@@ -65,7 +67,7 @@ export default function LeftPanel({
     registerSessionsWorkingRailHost(node)
   }, [])
 
-  const organizationRailHostRef = useCallback((node: HTMLDivElement | null) => {
+  const loopsRailHostRef = useCallback((node: HTMLDivElement | null) => {
     registerOrganizationLoopRailHost(node)
   }, [])
 
@@ -82,10 +84,10 @@ export default function LeftPanel({
   }, [showSessionsRail])
 
   useEffect(() => {
-    if (!showOrganizationRail) {
+    if (!showLoopsRail) {
       registerOrganizationLoopRailHost(null)
     }
-  }, [showOrganizationRail])
+  }, [showLoopsRail])
 
   // Tabs without a left rail must never paint the fake "语义文件树" fallback,
   // including during exit animations or direct renders outside AppShell gating.
@@ -116,9 +118,11 @@ export default function LeftPanel({
       ? 'map-node-detail'
       : showSessionsRail
         ? 'sessions-rail'
-        : showOrganizationRail
-          ? 'organization-rail'
-          : 'file-tree'
+        : showLoopsRail
+          ? 'loops-rail'
+          : showOrganizationRail
+            ? 'organization-rail'
+            : 'file-tree'
 
   const panel = (
     <aside
@@ -172,7 +176,7 @@ export default function LeftPanel({
               />
             </div>
           </>
-        ) : showOrganizationRail ? (
+        ) : showLoopsRail ? (
           <>
             <div className={styles.header}>
               <div className={styles.headerTop}>
@@ -186,10 +190,31 @@ export default function LeftPanel({
             </div>
             <div className={styles.body}>
               <div
-                ref={organizationRailHostRef}
+                ref={loopsRailHostRef}
                 className={styles.graphRailHost}
                 data-organization-loop-rail-host=""
+                data-loops-rail-host=""
               />
+            </div>
+          </>
+        ) : showOrganizationRail ? (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('organizationV2.railTitle')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={styles.body}>
+              <div className={styles.graphRailHost} data-organization-v2-rail-host="">
+                {/* Thin pod list is rendered by OrganizationV2Canvas via portal in Wave 2;
+                    Wave 1 mounts a lightweight roster strip from the canvas store. */}
+                <OrganizationV2Rail />
+              </div>
             </div>
           </>
         ) : (

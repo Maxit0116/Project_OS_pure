@@ -1638,7 +1638,8 @@ export default function LoopGraphOverlay() {
     <section
       className={styles.embeddedSurface}
       role="region"
-      aria-label={ts('centerTabs.organization')}
+      aria-label={ts('centerTabs.loops')}
+      data-loops-canvas=""
       data-organization-canvas=""
     >
       {loopGraphRailPortal}

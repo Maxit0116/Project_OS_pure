@@ -35,7 +35,10 @@ describe('resolveMainPromptDelivery', () => {
     expect(resolveMainPromptDelivery(snapshot('marketplace'), 'marketplace-compose')).toBe(
       'marketplace',
     )
-    expect(resolveMainPromptDelivery(snapshot('organization'), 'loop-authoring')).toBe('loops')
+    expect(resolveMainPromptDelivery(snapshot('organization'), 'organization-steer')).toBe(
+      'organization_v2',
+    )
+    expect(resolveMainPromptDelivery(snapshot('loops'), 'loop-authoring')).toBe('loops')
   })
 
   it('falls back to chat with context on settings and code', () => {

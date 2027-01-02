@@ -3,7 +3,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FeaturesFileSchema } from '@contracts/features'
 import { ProjectGraphSchema } from '@contracts/graph'
-import { LoopGraphIndexSchema } from '@contracts/loop-graph'
 import { ProjectOSSettingsSchema } from '@contracts/settings'
 import { SpatialCaptureSessionIndexSchema } from '@contracts/spatial-capture-session'
 import {
@@ -32,20 +31,6 @@ function countSrcFiles(dir: string): number {
     else count += 1
   }
   return count
-}
-
-function loopGraphsNonEmpty(): boolean {
-  const indexPath = join(projectosRoot, 'loop-graphs', 'index.json')
-  if (!existsSync(indexPath)) return false
-  try {
-    const index = LoopGraphIndexSchema.parse(readJson(indexPath))
-    if (index.heads.length === 0) return false
-    const activeId = index.lastActiveId ?? index.heads[0]?.id
-    if (!activeId) return false
-    return existsSync(join(projectosRoot, 'loop-graphs', `${activeId}.json`))
-  } catch {
-    return false
-  }
 }
 
 function spatialCapturesNonEmpty(): boolean {
@@ -157,7 +142,8 @@ export function readCommittedSampleViewSignals(): {
     return {
       'function-map': graph.nodes.length > 0 && features.features.length > 0,
       code: srcCount > 0,
-      organization: loopGraphsNonEmpty(),
+      // Organization v2 ships interactive fixtures in-app; Loops remain reachable via graphs → Loops.
+      organization: true,
       'spatial-captures': spatialCapturesNonEmpty(),
       settings: Boolean(settings.projectId && settings.execution),
       wireframes: wireframes.ok,

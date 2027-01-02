@@ -218,10 +218,12 @@ interface ChatSessionStore {
    */
   sessionGraphOpen: boolean
   /**
-   * Organization center tab is current and no floating overlay covers it.
-   * The tab temporarily embeds the Loop graph.
+   * Loops center tab is current (Loop Graph product surface).
+   * Decoupled from Organization v2 — do not open `'organization'` for Loops.
    */
   loopGraphOpen: boolean
+  /** Organization v2 center tab is current. */
+  organizationOpen: boolean
   /** Derived: canvasOverlay === 'browser'. Desktop-only surface. */
   browserOverlayOpen: boolean
   spatialCaptureOpen: boolean
@@ -283,6 +285,8 @@ interface ChatSessionStore {
   toggleSessionGraph: () => void
   setLoopGraphOpen: (open: boolean) => void
   toggleLoopGraph: () => void
+  setOrganizationOpen: (open: boolean) => void
+  toggleOrganization: () => void
   setBrowserOverlayOpen: (open: boolean) => void
   toggleBrowserOverlay: () => void
   setSpatialCaptureOpen: (open: boolean) => void
@@ -661,6 +665,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   ...overlayState('none'),
   sessionGraphOpen: false,
   loopGraphOpen: false,
+  organizationOpen: false,
   githubGraphRefreshNonce: 0,
   githubGraphFocusBranch: null,
   githubGraphFocusPrNumber: null,
@@ -873,10 +878,18 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => ({
   },
 
   setLoopGraphOpen: (open) => {
-    openOrCloseCenterTab('organization', open)
+    openOrCloseCenterTab('loops', open)
   },
 
   toggleLoopGraph: () => {
+    toggleCenterTab('loops')
+  },
+
+  setOrganizationOpen: (open) => {
+    openOrCloseCenterTab('organization', open)
+  },
+
+  toggleOrganization: () => {
     toggleCenterTab('organization')
   },
 

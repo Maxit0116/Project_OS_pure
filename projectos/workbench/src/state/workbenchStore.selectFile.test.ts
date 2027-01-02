@@ -125,7 +125,13 @@ describe('workbenchStore.selectFile', () => {
     const getFileContext = vi.fn(async () => context)
     const getFileContent = vi.fn(async () => 'disk content')
 
-    for (const centerTab of ['function-map', 'spatial-captures', 'organization', 'sessions'] as const) {
+    for (const centerTab of [
+      'function-map',
+      'spatial-captures',
+      'organization',
+      'loops',
+      'sessions',
+    ] as const) {
       useWorkbenchStore.setState({
         client: { getFileContext, getFileContent } as unknown as ProjectOSApi,
         project: workspace.project,

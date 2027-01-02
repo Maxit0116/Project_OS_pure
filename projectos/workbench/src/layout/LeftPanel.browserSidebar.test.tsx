@@ -37,7 +37,14 @@ describe('LeftPanel browser sidebar ownership', () => {
 
     for (const tab of ALL_CENTER_TABS) {
       if (centerTabHasLeftSidebar(tab)) {
-        expect(['code', 'function-map', 'spatial-captures', 'sessions', 'organization']).toContain(
+        expect([
+          'code',
+          'function-map',
+          'spatial-captures',
+          'sessions',
+          'organization',
+          'loops',
+        ]).toContain(
           tab,
         )
       } else {

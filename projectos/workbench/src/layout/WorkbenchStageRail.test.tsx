@@ -298,6 +298,7 @@ describe('WorkbenchStageRail', () => {
     expect(graphs.secondary.map((a) => a.id)).toEqual([
       'diagram-graph',
       'github-graph',
+      'loops',
       'spatial-captures',
     ])
 
