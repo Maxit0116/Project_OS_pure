@@ -161,6 +161,8 @@ describe("ProjectOS production IPC installer", () => {
 
     expect([...electron.handlers.keys()].sort()).toEqual([
       ...PROJECTOS_IPC_METHODS.map((method) => `projectos:${method}`),
+      "projectos:organizationV2EventsSubscribe",
+      "projectos:organizationV2EventsUnsubscribe",
       "projectos:streamSubscribe",
       "projectos:streamUnsubscribe",
       "projectos:structureScanSubscribe",
