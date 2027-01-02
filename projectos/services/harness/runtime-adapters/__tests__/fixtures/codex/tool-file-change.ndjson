@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"thread_eval_1"}
+{"type":"item.started","item":{"id":"item_cmd","type":"command_execution","command":"node test.mjs","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_cmd","type":"command_execution","command":"node test.mjs","status":"completed","aggregated_output":"ok\n","exit_code":0}}
+{"type":"item.completed","item":{"id":"item_msg","type":"agent_message","text":"patched modules"}}
+{"type":"item.completed","item":{"id":"item_files","type":"file_change","status":"completed","changes":[{"path":"src/a.js","kind":"update"},{"path":"src/b.js","kind":"add"}]}}
+{"type":"turn.completed","usage":{"input_tokens":88,"output_tokens":22}}

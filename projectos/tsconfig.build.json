@@ -3,8 +3,14 @@
   "exclude": [
     "**/*.test.ts",
     "**/test-fixtures/**",
+    "test-support",
     "dist",
     "node_modules",
-    "workbench"
+    "desktop/release",
+    "workbench",
+    "validation/node-compat.d.ts",
+    "evals/tasks/fixtures",
+    "evals/tasks/expected",
+    "evals/suites/**/verify-cli.ts"
   ]
 }

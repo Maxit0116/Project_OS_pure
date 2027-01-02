@@ -1,17 +1,29 @@
 import { useCallback, useEffect, useState, useMemo, useRef } from 'react'
 import { Search, CornerDownLeft } from 'lucide-react'
+import { useChatSessionStore } from '../../state/chatSessionStore'
+import { useNotificationCenterStore } from '../../state/notificationCenterStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import { useMainPromptStore } from '../../state/mainPromptStore'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useTerminalStore } from '../../state/terminalStore'
 import { isDesktopApp } from '../../data/clientMode'
 import { useI18n } from '../../i18n'
-import { GlassLens } from '../Glass'
 import {
   handleTopmostOverlayEscape,
   registerOverlay,
 } from '../overlays/overlayStack'
 import { handleCommandPaletteNavigation } from './commandPaletteKeyboard'
+import { filterCommandPaletteEntries, COMMAND_PALETTE_FILE_GROUP } from './commandPaletteFilter'
+import { bindCommandPalette } from '../../appMenu/commandPaletteController'
+import { executeAppMenuCommand } from '../../appMenu/menuCommands'
 import type { SemanticTreeNode } from '@contracts/index'
+import {
+  exportC4MermaidBundle,
+  exportC4ViewSvgDocument,
+  exportC4Views,
+} from '../FunctionMap/c4/exportC4Views'
+import { lintStructureGraph } from '../../../../services/structure-graph-lint.js'
+import { impactStructureGraph } from '../../../../services/structure-graph-impact.js'
 import styles from './CommandPalette.module.css'
 
 function collectFiles(nodes: SemanticTreeNode[]): { path: string; label: string }[] {
@@ -33,17 +45,17 @@ interface Command {
 
 export default function CommandPalette() {
   const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<'all' | 'files'>('all')
   const [query, setQuery] = useState('')
   const [highlightedIndex, setHighlightedIndex] = useState(0)
   const overlayTokenRef = useRef(Symbol('command-palette'))
+  const inputRef = useRef<HTMLInputElement>(null)
   const phase = useWorkbenchStore((s) => s.phase)
   const runGoogleLoginScenario = useWorkbenchStore((s) => s.runGoogleLoginScenario)
   const triggerAuthError = useWorkbenchStore((s) => s.triggerAuthError)
   const resetDemo = useWorkbenchStore((s) => s.resetDemo)
   const togglePanel = useBottomDockStore((s) => s.togglePanel)
-  const openPanel = useBottomDockStore((s) => s.openPanel)
   const setActiveView = useBottomDockStore((s) => s.setActiveView)
-  const createTab = useTerminalStore((s) => s.createTab)
   const killActiveTab = useTerminalStore((s) => s.killActiveTab)
   const splitTerminal = useTerminalStore((s) => s.splitTerminal)
   const graph = useWorkbenchStore((s) => s.graph)
@@ -53,6 +65,8 @@ export default function CommandPalette() {
   const setCenterTab = useWorkbenchStore((s) => s.setCenterTab)
   const setLocale = useWorkbenchStore((s) => s.setLocale)
   const locale = useWorkbenchStore((s) => s.locale)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
+  const rescanStructureGraph = useWorkbenchStore((s) => s.rescanStructureGraph)
   const { ts } = useI18n()
 
   const closePalette = useCallback(() => {
@@ -63,21 +77,38 @@ export default function CommandPalette() {
 
   useEffect(() => {
     if (!open) return
+    useMainPromptStore.getState().close()
     return registerOverlay(overlayTokenRef.current)
   }, [open])
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault()
+    if (!open) return
+    const focusInput = () => inputRef.current?.focus()
+    focusInput()
+    const timer = window.setTimeout(focusInput, 0)
+    return () => window.clearTimeout(timer)
+  }, [open])
+
+  useEffect(() => {
+    return bindCommandPalette((action) => {
+      if (action === 'open-files') {
+        setMode('files')
+        setOpen(true)
+      } else if (action === 'close') {
+        setOpen(false)
+      } else {
+        setMode('all')
         setOpen((current) => !current)
-        setQuery('')
-        setHighlightedIndex(0)
-        return
       }
-      if (open) {
-        handleTopmostOverlayEscape(e, overlayTokenRef.current, closePalette)
-      }
+      setQuery('')
+      setHighlightedIndex(0)
+    })
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!open) return
+      handleTopmostOverlayEscape(e, overlayTokenRef.current, closePalette)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -85,6 +116,14 @@ export default function CommandPalette() {
 
   const commands = useMemo(() => {
     const cmds: Command[] = [
+      {
+        id: 'main-prompt',
+        label: ts('commandPalette.invokeMainPrompt'),
+        group: 'Navigation',
+        action: () => {
+          window.dispatchEvent(new Event('projectos:main-prompt-invoke'))
+        },
+      },
       {
         id: 'go-map',
         label: ts('commandPalette.goFunctionMap'),
@@ -95,7 +134,7 @@ export default function CommandPalette() {
         id: 'go-flow',
         label: ts('commandPalette.goAgentFlow'),
         group: 'Navigation',
-        action: () => setCenterTab('agent-flow'),
+        action: () => useChatSessionStore.getState().presentAgentFlow(),
       },
       {
         id: 'go-code',
@@ -104,12 +143,155 @@ export default function CommandPalette() {
         action: () => setCenterTab('code'),
       },
       {
+        id: 'go-reminder',
+        label: ts('commandPalette.openReminder'),
+        group: 'Navigation',
+        action: () => useChatSessionStore.getState().setReminderGraphOpen(true),
+      },
+      {
+        id: 'go-diagram',
+        label: ts('commandPalette.openDiagram'),
+        group: 'Navigation',
+        action: () => useChatSessionStore.getState().setDiagramGraphOpen(true),
+      },
+      {
+        id: 'go-loops',
+        label: ts('commandPalette.openLoops'),
+        group: 'Navigation',
+        action: () => useChatSessionStore.getState().setLoopGraphOpen(true),
+      },
+      {
+        id: 'go-settings',
+        label: ts('commandPalette.openSettings'),
+        group: 'Navigation',
+        action: () => useWorkbenchStore.getState().setSettingsOpen(true),
+      },
+      {
+        id: 'toggle-notification-center',
+        label: ts('commandPalette.toggleNotificationCenter'),
+        group: 'Navigation',
+        action: () => useNotificationCenterStore.getState().toggleStorageCenter(),
+      },
+      {
         id: 'lang',
         label: ts('commandPalette.switchLanguage'),
         group: 'Settings',
         action: () => setLocale(locale === 'zh' ? 'en' : 'zh'),
       },
     ]
+
+    if (graph && graph.architecture?.notation === 'c4') {
+      cmds.push(
+        {
+          id: 'export-c4-mermaid',
+          label: ts('map.exportMermaid'),
+          group: 'Map',
+          action: () => {
+            void navigator.clipboard
+              .writeText(exportC4MermaidBundle(graph))
+              .then(() => {
+                pushToast({ type: 'success', message: ts('map.exportCopied') })
+              })
+              .catch(() => {
+                pushToast({ type: 'warning', message: ts('map.exportFailed') })
+              })
+          },
+        },
+        {
+          id: 'export-c4-structurizr',
+          label: ts('map.exportStructurizrDsl'),
+          group: 'Map',
+          action: () => {
+            void navigator.clipboard
+              .writeText(exportC4Views(graph).structurizrDsl)
+              .then(() => {
+                pushToast({ type: 'success', message: ts('map.exportCopied') })
+              })
+              .catch(() => {
+                pushToast({ type: 'warning', message: ts('map.exportFailed') })
+              })
+          },
+        },
+        {
+          id: 'force-regenerate-structure',
+          label: ts('map.forceRegenerateStructure'),
+          group: 'Map',
+          action: () => {
+            void rescanStructureGraph({ mode: 'regenerate', force: true })
+          },
+        },
+        {
+          id: 'lint-structure-graph',
+          label: ts('map.lintStructure'),
+          group: 'Map',
+          action: () => {
+            const result = lintStructureGraph(graph)
+            if (result.ok) {
+              pushToast({ type: 'success', message: ts('map.lintStructureOk') })
+              return
+            }
+            pushToast({
+              type: 'warning',
+              message: ts('map.lintStructureFindings', {
+                count: String(result.findings.length),
+              }),
+            })
+            void navigator.clipboard.writeText(
+              JSON.stringify(result.findings, null, 2),
+            )
+          },
+        },
+        {
+          id: 'export-c4-svg',
+          label: ts('map.exportSvg'),
+          group: 'Map',
+          action: () => {
+            void navigator.clipboard
+              .writeText(exportC4ViewSvgDocument(graph))
+              .then(() => {
+                pushToast({ type: 'success', message: ts('map.exportCopied') })
+              })
+              .catch(() => {
+                pushToast({ type: 'warning', message: ts('map.exportFailed') })
+              })
+          },
+        },
+        {
+          id: 'prepare-refine-structure',
+          label: ts('map.prepareRefine'),
+          group: 'Map',
+          action: () => {
+            void rescanStructureGraph({ mode: 'prepareRefine' })
+          },
+        },
+        {
+          id: 'impact-selected-node',
+          label: ts('map.impactSelected'),
+          group: 'Map',
+          action: () => {
+            const selectedId = useWorkbenchStore.getState().selectedNodeId
+            if (!selectedId) {
+              pushToast({
+                type: 'warning',
+                message: ts('map.impactNeedsSelection'),
+              })
+              return
+            }
+            const impact = impactStructureGraph(graph, selectedId)
+            void navigator.clipboard
+              .writeText(JSON.stringify(impact, null, 2))
+              .then(() => {
+                pushToast({
+                  type: 'success',
+                  message: ts('map.impactCopied', {
+                    views: String(impact.views.length),
+                  }),
+                })
+              })
+          },
+        },
+      )
+    }
 
     if (phase === 'ready') {
       cmds.push(
@@ -124,8 +306,7 @@ export default function CommandPalette() {
           label: ts('terminal.newTab'),
           group: 'Terminal',
           action: () => {
-            openPanel('terminal')
-            void createTab()
+            executeAppMenuCommand({ id: 'terminal-new' })
           },
         },
         {
@@ -210,18 +391,16 @@ export default function CommandPalette() {
         cmds.push({
           id: `file-${f.path}`,
           label: f.path,
-          group: 'Files',
+          group: COMMAND_PALETTE_FILE_GROUP,
           action: () => void selectFile(f.path),
         })
       })
     }
 
     return cmds
-  }, [graph, tree, selectNode, selectFile, setCenterTab, setLocale, locale, ts, phase, runGoogleLoginScenario, triggerAuthError, resetDemo, togglePanel, openPanel, setActiveView, createTab, killActiveTab, splitTerminal])
+  }, [graph, tree, selectNode, selectFile, setCenterTab, setLocale, locale, ts, phase, runGoogleLoginScenario, triggerAuthError, resetDemo, togglePanel, setActiveView, killActiveTab, splitTerminal, pushToast, rescanStructureGraph])
 
-  const filtered = commands.filter((c) =>
-    c.label.toLowerCase().includes(query.toLowerCase()),
-  )
+  const filtered = filterCommandPaletteEntries(commands, query, mode)
 
   useEffect(() => {
     if (filtered.length === 0) {
@@ -248,9 +427,7 @@ export default function CommandPalette() {
 
   return (
     <div className={styles.overlay} onClick={closePalette}>
-      <GlassLens
-        radius={28}
-        tint="overlay"
+      <div
         className={`${styles.palette} glass-overlay-enter glass-slide-down`}
         style={{ width: '100%', maxWidth: 480 }}
       >
@@ -258,6 +435,7 @@ export default function CommandPalette() {
           <div className={styles.inputRow}>
             <Search className={styles.searchIcon} size={16} strokeWidth={1.75} aria-hidden />
             <input
+              ref={inputRef}
               className={styles.input}
               autoFocus
               role="combobox"
@@ -283,7 +461,9 @@ export default function CommandPalette() {
                   },
                 )
               }}
-              placeholder={ts('commandPalette.placeholder')}
+              placeholder={mode === 'files'
+                ? ts('commandPalette.goToFilePlaceholder')
+                : ts('commandPalette.placeholder')}
             />
           </div>
           <div
@@ -320,7 +500,7 @@ export default function CommandPalette() {
             </div>
           )}
         </div>
-      </GlassLens>
+      </div>
     </div>
   )
 }

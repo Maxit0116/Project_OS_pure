@@ -1,6 +1,7 @@
+import { WorkGroupIcon } from '../ui/iconRegistry'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { FileCode2, Layers2, MessageCircle } from 'lucide-react'
+import { FileCode2, MessageCircle } from 'lucide-react'
 import type { ArchitectureLevel, MapArtifactType } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { MAP_CREATE_ARTIFACT_ACTIONS } from './mapCreateActions'
@@ -211,7 +212,7 @@ export default function FunctionMapContextMenu({
           onClose()
         }}
       >
-        <Layers2 className={styles.menuItemIcon} size={14} strokeWidth={1.75} aria-hidden />
+        <WorkGroupIcon className={styles.menuItemIcon} size={14} strokeWidth={1.75} aria-hidden />
         {ts('map.workGroup.createWorkGroup')}
       </button>
     </div>,

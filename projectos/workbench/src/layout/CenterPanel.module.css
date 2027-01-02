@@ -6,6 +6,12 @@
   position: relative;
 }
 
+.labDock {
+  flex: 0 0 auto;
+  z-index: 2;
+  pointer-events: auto;
+}
+
 /* Pass clicks through to the bleed canvas; chrome uses data-zone-interactive. */
 .mapBleed.panel {
   pointer-events: none;
@@ -57,16 +63,11 @@
 }
 
 .tabPane[data-tour='function-map'] {
-  border-radius: var(--radius-glass-md) var(--radius-glass-md) 0 0;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
 }
 
-.browserHidden {
+.slotHidden {
   display: none !important;
-}
-
-.browserVisible {
-  flex: 1;
-  min-height: 0;
 }
 
 .codePanel {
@@ -80,10 +81,6 @@
   box-shadow: var(--window-rim-center);
   overflow: hidden;
   position: relative;
-}
-
-.browserPanel {
-  border-radius: 0;
 }
 
 .codePanelHidden {

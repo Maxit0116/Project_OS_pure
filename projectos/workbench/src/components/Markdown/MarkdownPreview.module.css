@@ -137,8 +137,26 @@
 }
 
 .preview li.task-list-item input[type='checkbox'] {
-  margin-top: 0.35em;
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  margin: 0.3em 0 0;
+  border: 1px solid var(--tech-border-strong, var(--color-border));
+  border-radius: 4px;
+  background-color: var(--tech-bg-muted, var(--color-bg-muted));
   pointer-events: none;
+  position: relative;
+}
+
+.preview li.task-list-item input[type='checkbox']:checked {
+  border-color: var(--tech-accent, var(--color-accent));
+  background-color: var(--tech-accent, var(--color-accent));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M2.5 6.2L4.8 8.5L9.5 3.5' stroke='%23141414' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 10px 10px;
 }
 
 .preview code {
@@ -156,7 +174,7 @@
   overflow-x: auto;
   margin: var(--markdown-preview-block-margin);
   padding: 16px;
-  border-radius: var(--radius-glass-sm);
+  border-radius: var(--radius-sm);
   background: var(--color-code-bg);
   font-family: var(--font-mono);
   font-size: var(--markdown-preview-code-block-size);
@@ -179,7 +197,7 @@
 
 .preview blockquote {
   padding: 0 1em;
-  border-left: 4px solid var(--markdown-preview-heading-border);
+  border-left: 2px solid var(--tech-border-strong, var(--markdown-preview-heading-border));
   color: var(--color-text-secondary);
 }
 
@@ -219,7 +237,7 @@
   max-width: 100%;
   height: auto;
   margin: 0.75em 0;
-  border-radius: var(--radius-glass-sm);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--glass-border-subtle);
 }
 
@@ -228,7 +246,7 @@
   display: inline-block;
   margin: 0.5em 0;
   padding: 8px 10px;
-  border-radius: var(--radius-glass-sm);
+  border-radius: var(--radius-sm);
   background: var(--color-bg-muted);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);

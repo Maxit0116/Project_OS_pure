@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  AgentCatalogListingSchema,
   AgentResponseLanguageSchema,
   AgentRunSchema,
   ApplyBackupManifestSchema,
@@ -291,10 +292,14 @@ describe("contracts schema hardening", () => {
   it("requires integer event durations and token counts", () => {
     const payload = {
       stage: "generate" as const,
+      requestId: "req_1",
+      requestKind: "change_generation" as const,
       provider: "provider",
       model: "model",
       durationMs: 10,
       status: "ok" as const,
+      backend: "model" as const,
+      usage: "reported" as const,
       tokenUsage: { input: 2, output: 3 },
     };
     expect(ModelRequestPayloadSchema.safeParse(payload).success).toBe(true);
@@ -573,12 +578,141 @@ describe("contracts schema hardening", () => {
     expect(ProjectOSSettingsSchema.safeParse({
       ...validSettings(),
       team: { activePersonId: "person_alice" },
-    }).success).toBe(true);
+    }).success).toBe(false);
     expect(ProjectOSSettingsSchema.safeParse(validSettings()).success).toBe(true);
     expect(ProjectOSSettingsSchema.safeParse({
       ...validSettings(),
-      team: { activePersonId: "person_alice", extra: true },
+      mcpServers: [{
+        id: "docs",
+        name: "Docs",
+        enabled: true,
+        transport: "stdio" as const,
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-everything"],
+      }],
+    }).success).toBe(true);
+    expect(ProjectOSSettingsSchema.safeParse({
+      ...validSettings(),
+      mcpServers: [{
+        id: "bad",
+        name: "Bad",
+        enabled: true,
+        transport: "http" as const,
+      }],
     }).success).toBe(false);
+    expect(ProjectOSSettingsSchema.safeParse({
+      ...validSettings(),
+      mcpServers: [{
+        id: "from_catalog",
+        name: "From catalog",
+        enabled: false,
+        transport: "stdio" as const,
+        command: "npx",
+        provenance: {
+          listingId: "curated.filesystem",
+          catalogVersion: "1",
+          trustTier: "curated" as const,
+          listingVersion: "1.0.0",
+          installedAt: "2026-10-29T00:00:00.000Z",
+          source: "catalog" as const,
+        },
+      }],
+      mcpMarketplace: {
+        catalogUrl: "https://catalog.example.test/mcp/catalog.json",
+        disabledListingIds: ["community.bad"],
+        reports: [{
+          listingId: "community.bad",
+          reportedAt: "2026-10-29T00:00:00.000Z",
+          note: "suspicious",
+        }],
+      },
+      skillMarketplace: {
+        catalogUrl: "https://catalog.example.test/skills/catalog.json",
+        disabledListingIds: ["community.skill"],
+      },
+      rulesMarketplace: {
+        catalogUrl: "https://catalog.example.test/rules/catalog.json",
+        disabledListingIds: ["community.verbose-explanations"],
+      },
+      agentMarketplace: {
+        catalogUrl: "https://catalog.example.test/agents/catalog.json",
+        disabledListingIds: ["community.prompt-engineer"],
+      },
+    }).success).toBe(true);
+  });
+
+  it("accepts Agent Template Profile fields and rejects unknown keys", () => {
+    const minimal = {
+      id: "curated.frontend-engineer",
+      name: "Frontend Engineer",
+      trustTier: "curated" as const,
+      version: "1.0.0",
+      instructions: "Follow the repo stack.",
+      skillIds: [] as string[],
+    };
+    expect(AgentCatalogListingSchema.safeParse(minimal).success).toBe(true);
+    expect(
+      AgentCatalogListingSchema.safeParse({
+        ...minimal,
+        department: "software_development",
+        tagline: "Web UI",
+        modelTierHint: "balanced",
+        suggestedLoopAgentRole: "coder",
+        specialistPool: false,
+        capabilityTags: ["React"],
+        permissionHints: ["read_repo", "propose_edits"],
+        responsibilities: ["Implement UI"],
+        boundaries: ["Do not invent a new framework"],
+      }).success,
+    ).toBe(true);
+    expect(
+      AgentCatalogListingSchema.safeParse({
+        ...minimal,
+        department: "not_a_real_department",
+      }).success,
+    ).toBe(false);
+    expect(
+      AgentCatalogListingSchema.safeParse({
+        ...minimal,
+        modelProfileId: "gpt-whatever",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts InstallAgentFromCatalogResult with dependency report", async () => {
+    const { InstallAgentFromCatalogResultSchema } = await import(
+      "./agent-marketplace.js"
+    );
+    expect(
+      InstallAgentFromCatalogResultSchema.safeParse({
+        definition: {
+          definitionId: "agent_mkt_curated.frontend-engineer",
+          createdAt: "2026-11-13T00:00:00.000Z",
+          updatedAt: "2026-11-13T00:00:00.000Z",
+          config: {
+            kind: "workforce",
+            displayName: "Frontend Engineer",
+            instructions: "Ship UI.",
+            modelProfileId: null,
+            skillIds: ["community.impeccable"],
+            mcpServerIds: ["mcp_playwright_abcd"],
+          },
+        },
+        dependencies: [
+          {
+            kind: "skill",
+            listingId: "community.impeccable",
+            status: "installed",
+          },
+          {
+            kind: "mcp",
+            listingId: "curated.playwright",
+            status: "already_installed",
+            serverId: "mcp_playwright_abcd",
+          },
+        ],
+      }).success,
+    ).toBe(true);
   });
 
   it("requires finite nonnegative integer model-gateway metrics", () => {

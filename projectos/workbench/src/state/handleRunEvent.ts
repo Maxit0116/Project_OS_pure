@@ -5,6 +5,7 @@ import type {
   AgentRunEvent,
   ApplyResult,
   CurrentWorkState,
+  ExecutionOverlay,
   HarnessRecord,
   ProjectGraph,
   ProjectOSApi,
@@ -12,13 +13,21 @@ import type {
   SemanticTree,
   VerificationRunResult,
 } from '@contracts/index'
+import {
+  applyAgentRunEventToOverlay,
+  emptyExecutionOverlay,
+} from '../../../services/live-graph/index.js'
 import type { Locale } from '../i18n/types'
 import type { ToastType } from '../components/ui/Toast'
 import { getStoreMessage } from '../i18n/storeMessages'
 import { sanitizeErrorMessage } from '../../../utils/sanitize-error-message'
+import { userFacingProviderText } from '../errors/userFacingError'
 import { truncateDiffReadySummary } from '../notifications/diffReadyNotification'
 import type { CenterTab, ChatMessage, CodeSubTab } from './workbenchStore'
 import { logRunEventToActivity } from './activityLogFromRunEvent'
+import { useChatSessionStore } from './chatSessionStore'
+import { shouldUnlockApplyOnParentBatchValid } from './parentBatchApplyAuthorization'
+import { parseUnmetRequirements, type UnmetRequirement } from './unmetRequirements'
 
 export interface FlowCorrection {
   id: string
@@ -27,7 +36,14 @@ export interface FlowCorrection {
   timestamp: string
 }
 
-export type FlowStatus = 'idle' | 'running' | 'complete' | 'awaiting_review' | 'error'
+export type FlowStatus =
+  | 'idle'
+  | 'running'
+  | 'complete'
+  | 'awaiting_review'
+  | 'error'
+  | 'cancelled'
+  | 'interrupted'
 
 export interface RunEventStoreSlice {
   client: ProjectOSApi
@@ -47,10 +63,22 @@ export interface RunEventStoreSlice {
   refinementConfirmed: boolean
   selectedNodeId: string | null
   highlightedFilePaths: string[]
+  /** Live Graph execution overlay; rebuilt from run events, not Chat text. */
+  executionOverlay: ExecutionOverlay | null
+  /** Workspace-level registry of Live Graph overlays keyed by root runId (survives session switch). */
+  liveOverlaysByRootRunId?: Record<string, ExecutionOverlay>
+  /** When true, step_started automatically moves selectedNodeId to relatedNodeIds[0]. */
+  liveGraphFollowAgent?: boolean
   diffReady: boolean
+  diffReviewOnlyReason?: string | null
+  /** Run ids whose Apply authorization was revoked (cancel / interrupt). */
+  revokedApplyRunIds?: string[]
+  diffUnmetRequirements?: UnmetRequirement[]
   messages: ChatMessage[]
+  conversationCheckpoints?: ConversationCheckpointDraft[]
   applyResult?: ApplyResult | null
   verificationResult?: VerificationRunResult | null
+  graph?: ProjectGraph | null
 }
 
 export interface RunEventWritable extends RunEventStoreSlice {
@@ -92,6 +120,27 @@ function upsertFlowStep(flowSteps: AgentFlowStep[], step: AgentFlowStep): AgentF
   return next
 }
 
+/** Stop/interrupt: open steps will never receive step_completed — mark them skipped. */
+export function settleOpenFlowSteps(flowSteps: AgentFlowStep[]): AgentFlowStep[] {
+  return flowSteps.map((step) =>
+    step.status === 'running' || step.status === 'pending'
+      ? { ...step, status: 'skipped' as const }
+      : step,
+  )
+}
+
+/**
+ * Diff proposal / verification must not yank the user off Sessions, Organization,
+ * Captures, or Function Map. Stage-rail live-dot + diff-ready notifications own
+ * discovery; `navigateToDiffReview*` is the intentional open path.
+ *
+ * When the user is already on Code, still switch the sub-tab to Diff so an
+ * in-progress review stays on the proposal.
+ */
+export function shouldRevealDiffPanel(centerTab: CenterTab): boolean {
+  return centerTab === 'code'
+}
+
 export function reduceRunEventState(
   state: RunEventStoreSlice,
   event: AgentRunEvent,
@@ -111,9 +160,22 @@ export function reduceRunEventState(
       : [...existing, event]
   }
 
+  const fileIndex = state.graph?.fileIndex ?? []
+  // Multi-agent: keep the session overlay across child/sibling runIds.
+  // Brand-new user runs clear executionOverlay in the store before streaming.
+  const overlayBase =
+    state.executionOverlay ?? emptyExecutionOverlay(event.runId, event.timestamp)
+  const nextOverlay = applyAgentRunEventToOverlay(overlayBase, event, fileIndex)
+  patch.executionOverlay = nextOverlay
+  if (state.liveOverlaysByRootRunId) {
+    patch.liveOverlaysByRootRunId = {
+      ...state.liveOverlaysByRootRunId,
+      [nextOverlay.runId]: nextOverlay,
+    }
+  }
+
   if (event.type === 'run_started') {
     patch.flowStatus = 'running'
-    patch.centerTab = 'agent-flow'
   }
 
   if (event.type === 'prompt_refined') {
@@ -127,7 +189,7 @@ export function reduceRunEventState(
       patch.highlightedFilePaths = relatedFiles
     }
     const relatedNodeIds = event.step.relatedNodeIds ?? []
-    if (relatedNodeIds.length > 0) {
+    if (relatedNodeIds.length > 0 && state.liveGraphFollowAgent === true) {
       patch.selectedNodeId = relatedNodeIds[0] ?? null
       patch.flashKey = state.flashKey + 1
     }
@@ -135,6 +197,21 @@ export function reduceRunEventState(
 
   if (event.type === 'step_completed' && event.step) {
     patch.flowSteps = upsertFlowStep(state.flowSteps, { ...event.step, status: 'complete' })
+  }
+
+  if (event.type === 'run_interrupted' || event.type === 'run_cancelled') {
+    // Stop/cancel is not an unexpected failure — keep Apply blocked.
+    // Interrupted (app closed/killed) is distinct from cancelled (user Stop).
+    patch.flowStatus = event.type === 'run_cancelled' ? 'cancelled' : 'interrupted'
+    patch.flowSteps = settleOpenFlowSteps(state.flowSteps)
+    const revoked = new Set(state.revokedApplyRunIds ?? [])
+    revoked.add(event.runId)
+    patch.revokedApplyRunIds = [...revoked]
+    // Sticky block: late parent batch `valid` must not unlock Apply after cancel.
+    patch.diffReviewOnlyReason = getStoreMessage(
+      state.locale,
+      'diff.applyBlockedAfterCancel',
+    )
   }
 
   if (event.type === 'step_failed') {
@@ -169,9 +246,58 @@ export function reduceRunEventState(
     }
   }
 
+  if (event.type === 'diff_proposed') {
+    // Mark the proposal review-only while validation runs. Do not force a center-tab
+    // jump — session restore and Sessions-canvas clicks replay these events and must
+    // stay put. Apply stays blocked until `diff_ready` clears the gate.
+    patch.diffReviewOnlyReason = getStoreMessage(
+      state.locale,
+      'diff.validatingProposal',
+    )
+    if (shouldRevealDiffPanel(state.centerTab)) {
+      patch.codeSubTab = 'diff'
+    }
+  }
+
   if (event.type === 'diff_ready') {
     patch.diffReady = true
     patch.flowStatus = 'awaiting_review'
+    const reviewOnly = event.payload as { reviewOnly?: unknown; reviewOnlyReason?: unknown; unmetRequirements?: unknown } | undefined
+    patch.diffUnmetRequirements = parseUnmetRequirements(reviewOnly?.unmetRequirements)
+    patch.diffReviewOnlyReason =
+      reviewOnly?.reviewOnly === true && typeof reviewOnly.reviewOnlyReason === 'string'
+        ? reviewOnly.reviewOnlyReason
+        : null
+  }
+
+  if (event.type === 'batch_validation_result') {
+    const verdict = (event.payload as { verdict?: unknown } | undefined)?.verdict
+    if (verdict === 'valid') {
+      if (
+        shouldUnlockApplyOnParentBatchValid({
+          runId: event.runId,
+          revokedApplyRunIds: state.revokedApplyRunIds,
+          flowStatus: state.flowStatus,
+        })
+      ) {
+        patch.diffReviewOnlyReason = null
+        patch.diffReady = true
+        patch.flowStatus = 'awaiting_review'
+      } else {
+        // Cancel/interrupt already revoked Apply for this run — keep blocked.
+        patch.diffReviewOnlyReason = getStoreMessage(
+          state.locale,
+          'diff.applyBlockedAfterCancel',
+        )
+        patch.diffReady = true // preview may still show; Apply stays gated
+      }
+    } else {
+      // Invalid / incomplete parent batch must not unlock Apply.
+      patch.diffReviewOnlyReason = getStoreMessage(
+        state.locale,
+        'diff.awaitingParentBatchValidation',
+      )
+    }
   }
 
   if (event.type === 'apply_result') {
@@ -198,23 +324,32 @@ export function reduceRunEventState(
         state.applyResult.runId === event.runId
       ) {
         const messageId = `automatic_apply_${event.runId}`
-        patch.centerTab = 'code'
-        patch.codeSubTab = 'diff'
+        if (shouldRevealDiffPanel(state.centerTab)) {
+          patch.codeSubTab = 'diff'
+        }
+        // Rewrite an earlier not_run / stale summary when verification later finishes.
+        const content = getStoreMessage(
+          state.locale,
+          status === 'passed'
+            ? 'chat.automaticApplyPassed'
+            : status === 'failed'
+              ? 'chat.automaticApplyFailed'
+              : 'chat.automaticApplyNotRun',
+          { count: state.applyResult.filesChanged.length },
+        )
+        const nextMessage = {
+          id: messageId,
+          role: 'assistant' as const,
+          // One sentence per outcome: "verified" must never be claimed for a run that was not checked.
+          content,
+          format: 'markdown' as const,
+          timestamp: event.timestamp,
+        }
         patch.messages = state.messages.some((message) => message.id === messageId)
-          ? state.messages
-          : [
-              ...state.messages,
-              {
-                id: messageId,
-                role: 'assistant',
-                content: getStoreMessage(state.locale, 'chat.automaticApplySummary', {
-                  count: state.applyResult.filesChanged.length,
-                  status,
-                }),
-                format: 'markdown',
-                timestamp: event.timestamp,
-              },
-            ]
+          ? state.messages.map((message) =>
+              message.id === messageId ? { ...message, ...nextMessage } : message,
+            )
+          : [...state.messages, nextMessage]
       }
     }
   }
@@ -224,15 +359,20 @@ export function reduceRunEventState(
 
 export function isAgentActionEvent(event: AgentRunEvent): event is AgentActionEvent {
   return event.type === 'context_assembled' ||
+    event.type === 'context_attached' ||
     event.type === 'file_read' ||
     event.type === 'model_request' ||
+    event.type === 'mcp_tool_call' ||
+    event.type === 'tool_policy_decision' ||
     event.type === 'edit_plan_created' ||
     event.type === 'proposal_validation_result' ||
     event.type === 'batch_validation_result' ||
     event.type === 'decision_summary' ||
     event.type === 'diff_proposed' ||
     event.type === 'apply_result' ||
-    event.type === 'verification_result'
+    event.type === 'verification_result' ||
+    event.type === 'initialization_tranche_progress' ||
+    event.type === 'memory_index_bound'
 }
 
 export function isAgentDelegationEvent(event: AgentRunEvent): event is AgentDelegationEvent {
@@ -259,6 +399,63 @@ export function applyRunEventsToState(
   return patch
 }
 
+export interface ConversationCheckpointDraft {
+  id: string
+  messageId: string
+  backupId: string
+  runId: string
+  createdAt: string
+  filesChanged: string[]
+}
+
+/**
+ * Conversation checkpoint for a successful apply that carries a backup.
+ * Skips when the same run+backup is already recorded (manual apply path).
+ */
+export function checkpointPatchForAppliedResult(
+  state: {
+    locale: Locale
+    messages: ChatMessage[]
+    conversationCheckpoints?: readonly ConversationCheckpointDraft[]
+  },
+  event: Extract<AgentActionEvent, { type: 'apply_result' }>,
+  ids?: { checkpointId?: string; messageId?: string; createdAt?: string },
+): { conversationCheckpoints: ConversationCheckpointDraft[]; messages: ChatMessage[] } | undefined {
+  if (event.payload.outcome !== 'applied' || !event.payload.backupId) return undefined
+  const existing = state.conversationCheckpoints ?? []
+  if (existing.some((item) => item.runId === event.runId && item.backupId === event.payload.backupId)) {
+    return undefined
+  }
+  const checkpointId = ids?.checkpointId ?? `ckpt_${event.eventId}`
+  const messageId = ids?.messageId ?? `ckpt_msg_${event.eventId}`
+  const checkpoint: ConversationCheckpointDraft = {
+    id: checkpointId,
+    messageId,
+    backupId: event.payload.backupId,
+    runId: event.runId,
+    createdAt: ids?.createdAt ?? event.timestamp,
+    filesChanged: event.payload.filesWritten,
+  }
+  const alreadyMessaged = state.messages.some((message) => message.id === messageId)
+  return {
+    conversationCheckpoints: [...existing, checkpoint],
+    messages: alreadyMessaged
+      ? state.messages
+      : [
+          ...state.messages,
+          {
+            id: messageId,
+            role: 'system',
+            content: getStoreMessage(state.locale, 'chat.checkpointCreated', {
+              count: event.payload.filesWritten.length,
+            }),
+            timestamp: checkpoint.createdAt,
+            checkpointId,
+          },
+        ],
+  }
+}
+
 export function handleRunEvent(
   event: AgentRunEvent,
   set: RunEventSet,
@@ -266,6 +463,9 @@ export function handleRunEvent(
 ) {
   logRunEventToActivity(event)
   set((s) => ({ ...s, ...reduceRunEventState(s, event) }))
+  if (event.type === 'run_started') {
+    useChatSessionStore.getState().openAgentFlowForRun(event.runId)
+  }
 
   if (event.type === 'step_failed') {
     const payload = event.payload ?? {}
@@ -273,7 +473,9 @@ export function handleRunEvent(
       event.step?.outputSummary ??
       (typeof payload.message === 'string' ? payload.message : undefined) ??
       getStoreMessage(get().locale, 'agentFlow.stepFailed')
-    const sanitizedMessage = sanitizeErrorMessage(message)
+    // A lost connection or a slow model gets its plain sentence here too, not the provider's raw text.
+    const sanitizedMessage =
+      userFacingProviderText(sanitizeErrorMessage(message), get().locale) ?? sanitizeErrorMessage(message)
     const systemMessageId = `failure_${event.eventId}`
     set((state) => ({
       messages: state.messages.some((item) => item.id === systemMessageId)
@@ -293,11 +495,17 @@ export function handleRunEvent(
     get().pushToast({ type: 'error', message: sanitizedMessage })
   }
 
-  if (event.type === 'diff_ready') {
+  if (event.type === 'diff_proposed' || event.type === 'diff_ready') {
+    // diff_proposed: preview under review-only. diff_ready: validated / applyable.
     void get().loadDiff(event.runId)
   }
 
   if (event.type === 'apply_result' && event.payload.outcome === 'applied') {
+    const checkpoint = checkpointPatchForAppliedResult(get(), event)
+    if (checkpoint) {
+      set(checkpoint)
+      useChatSessionStore.getState().schedulePersist()
+    }
     const { client, project, pushToast, locale } = get()
     pushToast({
       type: 'success',

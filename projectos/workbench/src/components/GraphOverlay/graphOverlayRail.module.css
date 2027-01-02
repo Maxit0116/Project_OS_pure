@@ -1,0 +1,902 @@
+/*
+ * Shared left-rail chrome for Session / Loop / Diagram graph overlays.
+ * Domain accent colors set `--rail-accent` via data-* on `.item`.
+ */
+
+.slot {
+  position: relative;
+  width: 40px;
+  flex-shrink: 0;
+  align-self: stretch;
+  /*
+   * Above composer bookmark tabs / sheet-open composer (z-index 6–12).
+   * Those tabs are position:absolute inside .main without their own stacking
+   * context, so a low slot z-index lets them paint over this Stage Manager
+   * rail when it expands across the prompt dock.
+   */
+  z-index: 14;
+}
+
+.rail {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+  box-sizing: border-box;
+  background: var(--tech-bg-side-panel);
+  border-right: 1px solid var(--tech-edge);
+  overflow: hidden;
+  transition:
+    width var(--duration-normal) var(--ease-out),
+    box-shadow var(--duration-normal) var(--ease-out),
+    padding var(--duration-normal) var(--ease-out);
+}
+
+.railExpanded {
+  width: 220px;
+  align-items: stretch;
+  padding: 8px 6px;
+  box-shadow: var(--tech-shadow-md);
+}
+
+/* Docked into workbench LeftPanel (Sessions / Organization) — fill width, no hover expand. */
+.slotSidebar {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+  z-index: 1;
+}
+
+.railSidebar,
+.railSidebar.railExpanded {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  align-items: stretch;
+  padding: 6px 8px 8px;
+  border-right: none;
+  box-shadow: none;
+  background: transparent;
+  transition: none;
+}
+
+.workspaceTree,
+.workspaceBranch {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 2px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.itemWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  transition:
+    transform var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+.railExpanded .itemWrap {
+  justify-content: stretch;
+  align-items: stretch;
+}
+
+.railExpanded .itemWrap > .item,
+.railExpanded .itemWrap > .folderHeader {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
+.itemLifted {
+  opacity: 0.28;
+  transform: scale(0.92);
+}
+
+.dropGap {
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border-radius: 6px;
+  border: 1px dashed var(--tech-accent);
+  background: color-mix(in srgb, var(--tech-accent) 12%, transparent);
+  flex-shrink: 0;
+  transition:
+    height var(--duration-fast) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+.railExpanded .dropGap {
+  width: 100%;
+  height: 36px;
+  min-height: 36px;
+}
+
+.deleteButton {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 999px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    background var(--duration-fast) var(--ease-out);
+}
+
+.itemWrap:hover .deleteButton,
+.itemWrap:focus-within .deleteButton {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Expanded rail: full-height close strip on the right of each tab. */
+.railExpanded .deleteButton {
+  position: static;
+  top: auto;
+  right: auto;
+  flex: 0 0 26px;
+  align-self: stretch;
+  width: 26px;
+  height: auto;
+  min-height: 100%;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--tech-text-muted);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.deleteButton:hover {
+  color: var(--tech-error);
+  background: var(--tech-bg-muted);
+}
+
+.railExpanded .deleteButton:hover {
+  background: var(--color-error-subtle, color-mix(in srgb, var(--tech-error) 16%, transparent));
+  color: var(--tech-error);
+}
+
+.deleteButton:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.railExpanded .list {
+  align-items: stretch;
+}
+
+.item,
+.create {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--rail-accent, var(--tech-text-secondary)) 16%, transparent);
+  color: var(--rail-accent, var(--tech-text-secondary));
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    width var(--duration-normal) var(--ease-out);
+}
+
+.create {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+}
+
+.railExpanded .item,
+.railExpanded .create {
+  width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding: 2px;
+  gap: 10px;
+  justify-content: flex-start;
+  background: transparent;
+  color: var(--tech-text-secondary);
+}
+
+.item:hover,
+.create:hover {
+  background: color-mix(in srgb, var(--rail-accent, var(--tech-text-secondary)) 24%, transparent);
+  color: var(--tech-text-primary);
+}
+
+.create:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.railExpanded .item:hover,
+.railExpanded .create:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.item:focus-visible,
+.create:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.itemActive {
+  background: color-mix(in srgb, var(--rail-accent, var(--tech-text-secondary)) 28%, transparent);
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
+.railExpanded .itemActive {
+  background: var(--tech-bg-muted);
+}
+
+/* Session task accents */
+.item[data-task='explore'] { --rail-accent: #0f766e; }
+.item[data-task='plan'] { --rail-accent: #4338ca; }
+.item[data-task='build'] { --rail-accent: #15803d; }
+.item[data-task='fix'] { --rail-accent: #c2410c; }
+.item[data-task='design'] { --rail-accent: #be185d; }
+.item[data-task='git'] { --rail-accent: #3d5270; }
+.item[data-task='setup'] { --rail-accent: #44403c; }
+
+:global([data-theme='dark']) .item[data-task='explore'] { --rail-accent: #5eead4; }
+:global([data-theme='dark']) .item[data-task='plan'] { --rail-accent: #a5b4fc; }
+:global([data-theme='dark']) .item[data-task='build'] { --rail-accent: #6ee7b7; }
+:global([data-theme='dark']) .item[data-task='fix'] { --rail-accent: #fdba74; }
+:global([data-theme='dark']) .item[data-task='design'] { --rail-accent: #f9a8d4; }
+:global([data-theme='dark']) .item[data-task='git'] { --rail-accent: #9bb0c7; }
+:global([data-theme='dark']) .item[data-task='setup'] { --rail-accent: #d6d3d1; }
+
+/* Loop status accents */
+.item[data-status='draft'] { --rail-accent: #64748b; }
+.item[data-status='compiled'] { --rail-accent: #a16207; }
+.item[data-status='approved'] { --rail-accent: #15803d; }
+.item[data-status='running'] { --rail-accent: #15803d; }
+.item[data-status='paused'] { --rail-accent: #a16207; }
+.item[data-status='complete'] { --rail-accent: #0f766e; }
+.item[data-status='error'] { --rail-accent: #c2410c; }
+
+:global([data-theme='dark']) .item[data-status='draft'] { --rail-accent: #94a3b8; }
+:global([data-theme='dark']) .item[data-status='compiled'] { --rail-accent: #fbbf24; }
+:global([data-theme='dark']) .item[data-status='approved'] { --rail-accent: #6ee7b7; }
+:global([data-theme='dark']) .item[data-status='running'] { --rail-accent: #6ee7b7; }
+:global([data-theme='dark']) .item[data-status='paused'] { --rail-accent: #fbbf24; }
+:global([data-theme='dark']) .item[data-status='complete'] { --rail-accent: #5eead4; }
+:global([data-theme='dark']) .item[data-status='error'] { --rail-accent: #fdba74; }
+
+/* Diagram visual-type accents */
+.item[data-visual-type='architecture'] { --rail-accent: #4338ca; }
+.item[data-visual-type='sequence'] { --rail-accent: #0f766e; }
+.item[data-visual-type='flowchart'] { --rail-accent: #15803d; }
+.item[data-visual-type='data-flow'] { --rail-accent: #be185d; }
+.item[data-visual-type='state'] { --rail-accent: #3d5270; }
+.item[data-visual-type='auto'] { --rail-accent: #64748b; }
+
+:global([data-theme='dark']) .item[data-visual-type='architecture'] { --rail-accent: #a5b4fc; }
+:global([data-theme='dark']) .item[data-visual-type='sequence'] { --rail-accent: #5eead4; }
+:global([data-theme='dark']) .item[data-visual-type='flowchart'] { --rail-accent: #6ee7b7; }
+:global([data-theme='dark']) .item[data-visual-type='data-flow'] { --rail-accent: #f9a8d4; }
+:global([data-theme='dark']) .item[data-visual-type='state'] { --rail-accent: #9bb0c7; }
+:global([data-theme='dark']) .item[data-visual-type='auto'] { --rail-accent: #94a3b8; }
+
+.icon,
+.createIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  flex-shrink: 0;
+  border-radius: 5px;
+  color: inherit;
+  background: transparent;
+}
+
+.railExpanded .icon,
+.railExpanded .createIcon {
+  width: 28px;
+  height: 28px;
+  color: var(--rail-accent, var(--tech-text-secondary));
+  background: color-mix(in srgb, var(--rail-accent, var(--tech-text-secondary)) 16%, transparent);
+}
+
+.railExpanded .createIcon {
+  color: var(--tech-text-secondary);
+  background: var(--tech-bg-muted);
+}
+
+.icon svg,
+.createIcon svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.railExpanded .icon svg,
+.railExpanded .createIcon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.label {
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.railExpanded .label,
+.railExpanded .createLabel {
+  display: flex;
+}
+
+.labelTitle {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--tech-text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.labelMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+  white-space: nowrap;
+}
+
+.statusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--tech-text-muted);
+  flex-shrink: 0;
+}
+
+.statusDotRunning {
+  background: var(--tech-accent);
+}
+
+.statusDotReview {
+  background: var(--tech-warning);
+}
+
+.statusDotError {
+  background: var(--tech-error);
+}
+
+.footer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-top: auto;
+  width: 100%;
+}
+
+.railExpanded .footer {
+  align-items: stretch;
+}
+
+.create {
+  flex-shrink: 0;
+}
+
+.createLabel {
+  display: none;
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.railDropTarget {
+  outline: 1px dashed var(--tech-accent);
+  outline-offset: -2px;
+}
+
+.itemDropTarget {
+  outline: 1px solid var(--tech-accent);
+  outline-offset: -1px;
+}
+
+.folderBadge {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--tech-bg-elevated);
+  border: 1px solid var(--tech-border-strong);
+  color: var(--tech-text-primary);
+  font-size: 9px;
+  line-height: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.folderBlock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  width: 100%;
+  border-radius: 6px;
+  transition: background-color 160ms var(--ease-out);
+}
+
+.railExpanded .folderBlock {
+  align-items: stretch;
+}
+
+.folderBlockRevealed {
+  background: color-mix(in srgb, var(--tech-bg-muted) 40%, transparent);
+}
+
+.folderHeader {
+  width: 100%;
+  position: relative;
+}
+
+.folderIcon {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 140ms var(--ease-out);
+}
+
+.folderIconOpen {
+  opacity: 1;
+}
+
+.folderIconHidden {
+  opacity: 0;
+}
+
+.folderHeader .icon {
+  position: relative;
+}
+
+.folderChildren {
+  display: grid;
+  grid-template-rows: 0fr;
+  width: 100%;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 200ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+
+.folderChildrenOpen {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.folderChildrenInner {
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 10px;
+}
+
+.folderChild {
+  width: 100%;
+}
+
+.folderEmpty {
+  padding: 6px 8px;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+}
+
+.renameForm {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.renameInput {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 7px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background-color: var(--tech-bg-muted);
+  background-image: none;
+  color: var(--tech-text-primary);
+  caret-color: var(--tech-text-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  outline: none;
+  box-shadow: none;
+}
+
+.renameInput:focus,
+.renameInput:focus-visible {
+  outline: none;
+  border-color: var(--tech-border-strong);
+  box-shadow: var(--tech-shadow-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail,
+  .item,
+  .create,
+  .itemWrap,
+  .dropGap,
+  .deleteButton,
+  .folderBlock,
+  .folderChildren,
+  .folderIcon {
+    transition: none;
+  }
+}
+
+/* Docked Sessions sidebar: folders → graphs → session branches. */
+.railTree .list {
+  gap: 2px;
+}
+
+.railTree .workspaceTree,
+.railTree .workspaceBranch {
+  gap: 1px;
+  min-width: 0;
+}
+
+.railTree .itemWrap {
+  min-width: 0;
+  border-radius: 4px;
+}
+
+.railTree .itemWrap:hover {
+  background: var(--tech-bg-muted);
+}
+
+.railTree.railExpanded .item {
+  min-height: 30px;
+  padding: 3px 6px 3px 2px;
+  gap: 6px;
+  border-radius: 4px;
+  border-color: transparent;
+}
+
+.railTree.railExpanded .icon {
+  width: 18px;
+  height: 20px;
+  background: transparent;
+}
+
+.railTree.railExpanded .icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.railTree .labelTitle {
+  font-weight: 500;
+}
+
+.railTree.railExpanded .itemActive {
+  background: var(--tech-bg-muted);
+  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
+}
+
+.railTree .itemActive .labelTitle {
+  font-weight: 600;
+}
+
+.railTree.railExpanded .treeContainsActive .labelTitle {
+  color: var(--tech-text-primary);
+  font-weight: 600;
+}
+
+.treeToggle,
+.treeTogglePlaceholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  min-height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+}
+
+.treeToggle {
+  cursor: pointer;
+}
+
+.treeToggle:hover {
+  color: var(--tech-text-primary);
+}
+
+.treeToggle:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.treeToggle:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.treeChevron {
+  transition: transform 150ms var(--ease-out);
+}
+
+.treeChevronOpen {
+  transform: rotate(90deg);
+}
+
+.treeMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.treeCount {
+  flex-shrink: 0;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.railTree.railExpanded .deleteButton {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  bottom: 3px;
+  width: 24px;
+  height: auto;
+  min-height: 0;
+  align-self: center;
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.railTree.railExpanded .itemWrap:hover > .deleteButton,
+.railTree.railExpanded .itemWrap:focus-within > .deleteButton {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.railTree .itemWrap:hover .treeMeta,
+.railTree .itemWrap:focus-within .treeMeta {
+  visibility: hidden;
+}
+
+.treeGraphChildren {
+  margin-left: 10px;
+  padding-left: 5px;
+  border-left: 1px solid var(--tech-border);
+  min-width: 0;
+}
+
+.treeWorkspaceRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 4px;
+}
+
+.treeWorkspaceActive {
+  background: var(--tech-bg-muted);
+  box-shadow: inset 0 0 0 1px var(--tech-border-strong);
+}
+
+.railTree.railExpanded .treeWorkspaceButton {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+}
+
+.treeWorkspaceChildren {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 6px;
+  padding-left: 3px;
+  border-left: 1px solid var(--tech-border);
+  min-width: 0;
+}
+
+.railTree .folderBlockRevealed {
+  background: transparent;
+}
+
+.railTree .folderChildrenInner {
+  gap: 1px;
+  margin-left: 10px;
+  padding-left: 5px;
+  border-left: 1px solid var(--tech-border);
+}
+
+.railTree .folderChildren:not(.folderChildrenOpen) {
+  visibility: hidden;
+  transition:
+    grid-template-rows 200ms var(--ease-out),
+    opacity 150ms var(--ease-out),
+    visibility 0s linear 200ms;
+}
+
+.treeSearch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 30px;
+  box-sizing: border-box;
+  margin-bottom: 6px;
+  padding: 0 6px 0 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+}
+
+.treeSearch:focus-within {
+  border-color: var(--tech-border-strong);
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.treeSearch input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  appearance: none;
+}
+
+.treeSearch input::placeholder {
+  color: var(--tech-text-secondary);
+}
+
+.treeSearch input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.treeSearch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.treeSearch button:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.treeEmpty {
+  padding: 12px 8px;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.railTree.railExpanded .footer {
+  flex-direction: row;
+  padding-top: 6px;
+}
+
+.railTree.railExpanded .create {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+  padding: 3px 6px;
+  gap: 6px;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.railTree.railExpanded .createIcon {
+  width: 16px;
+  height: 20px;
+  background: transparent;
+}
+
+.railTree.railExpanded .createIcon svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (hover: none) {
+  .railTree.railExpanded .deleteButton {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .treeChevron,
+  .railTree .folderChildren:not(.folderChildrenOpen) {
+    transition: none;
+  }
+}

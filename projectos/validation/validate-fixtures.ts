@@ -32,7 +32,10 @@ import {
   PromptRefinementSchema,
 } from "../contracts/prompt-refinement.js";
 import { ProjectOSProjectSchema } from "../contracts/project.js";
-import { ProjectOSSettingsSchema } from "../contracts/settings.js";
+import {
+  ProjectOSSettingsSchema,
+  migrateLegacyMcpExternalAgents,
+} from "../contracts/settings.js";
 import { SemanticTreeSchema } from "../contracts/semantic-tree.js";
 import type { SemanticTreeNode } from "../contracts/semantic-tree.js";
 import { composeProjectGraph } from "../services/graph-provenance.js";
@@ -197,10 +200,12 @@ export function validateWorkspaceFixtureData(
     tombstonedFilePaths.has(path) || fileExists(path);
   const nodeIds = new Set(graph?.nodes.map((node) => node.id) ?? []);
 
-  const project = parseArtifact(ProjectOSProjectSchema, data.project, "project.json", errors);
+  parseArtifact(ProjectOSProjectSchema, data.project, "project.json", errors);
   parseArtifact(
     ProjectOSSettingsSchema,
-    data.settings,
+    data.settings === undefined
+      ? undefined
+      : migrateLegacyMcpExternalAgents(data.settings),
     "settings.json",
     errors,
   );
@@ -439,7 +444,12 @@ function readJsonLinesArtifactsInDirectory(
   }
 
   for (const fileName of readdirSync(directory)
-    .filter((name) => name.endsWith(".jsonl"))
+    .filter((name) => {
+      if (!name.endsWith(".jsonl")) return false;
+      // Pool index under agent-runs is not an AgentRun event log.
+      if (relativeDirectory === "agent-runs" && name === "index.jsonl") return false;
+      return true;
+    })
     .sort()) {
     const artifact = join(relativeDirectory, fileName);
     let source: string;
@@ -456,22 +466,19 @@ function readJsonLinesArtifactsInDirectory(
     }
 
     const events: unknown[] = [];
-    let valid = true;
-    source.split(/\r?\n/u).forEach((line, lineIndex) => {
+    source.split(/\r?\n/u).forEach((line) => {
       if (!line.trim()) return;
       try {
         events.push(JSON.parse(line) as unknown);
-      } catch (error) {
-        valid = false;
-        errors.push({
-          code: "json_parse_error",
-          artifact,
-          path: `line.${lineIndex + 1}`,
-          message: error instanceof Error ? error.message : "Invalid JSONL event",
-        });
+      } catch {
+        // A crash can leave a partial last line. Session recovery skips it
+        // and reports the line; it must not make the workspace unreadable.
+        // Schema-invalid events that do parse are still reported by
+        // validateWorkspaceFixtureData, but loadWorkspace treats agent-run
+        // errors as non-blocking (see blockingWorkspaceOpenErrors).
       }
     });
-    if (valid) artifacts[fileName] = events;
+    artifacts[fileName] = events;
   }
 
   return artifacts;
@@ -568,7 +575,7 @@ function parseAgentRunEvents(
   return undefined;
 }
 
-function validateGraphReferences(
+export function validateGraphReferences(
   graph: ProjectGraph,
   fileExists: (path: string) => boolean,
   errors: FixtureValidationError[],

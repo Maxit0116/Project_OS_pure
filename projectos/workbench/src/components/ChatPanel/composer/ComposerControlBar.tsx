@@ -1,19 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ThinkingDepth } from '@contracts/index'
-import { modelProfileLabel } from '@contracts/index'
+import { Route } from 'lucide-react'
+import type { AgentDefinition } from '@contracts/index'
 import { useWorkbenchStore, type ChatMode } from '../../../state/workbenchStore'
 import { useI18n } from '../../../i18n'
-import { GlassLens } from '../../Glass'
-import Button from '../../ui/Button'
 import Chip from '../../ui/Chip'
 import { VoiceInputDock } from '../VoiceInputControls'
-import { CHAT_MODE_VISUALS, CHAT_MODES } from './chatModeVisuals'
+import ComposerModeSwitch from './ComposerModeSwitch'
+import ComposerModelThinkingMenu from './ComposerModelThinkingMenu'
+import ComposerSendStopButton from './ComposerSendStopButton'
+import ContextUsageRing from './ContextUsageRing'
+import type { ContextUsageMetrics } from './contextUsageMetrics'
 import styles from './ComposerControlBar.module.css'
-
-const THINKING_DEPTHS: ThinkingDepth[] = ['off', 'low', 'medium', 'high']
-const DEMO_THINKING_DEPTH: ThinkingDepth = 'medium'
-
-type OpenMenu = 'agentMode' | 'modelThinking' | null
 
 interface VoiceInputDockProps {
   isRecording: boolean
@@ -34,187 +31,205 @@ interface ComposerControlBarProps {
   chatMode: ChatMode
   onChatModeChange: (mode: ChatMode) => void
   submitDisabled: boolean
+  /** When true, show Stop instead of (or beside) Send. */
+  stopVisible?: boolean
+  onStop?: () => void
   voice: VoiceInputDockProps
+  usageMetrics: ContextUsageMetrics
+  usageOpen: boolean
+  onUsageToggle: () => void
+  /**
+   * Smart session route — match prompt to a session before the user sends.
+   * When `routeVisible`, the chip stays in the function bar (Settings master switch).
+   */
+  routeVisible?: boolean
+  routeDisabled?: boolean
+  routeBusy?: boolean
+  routeTitle?: string
+  onRoute?: () => void
 }
 
 export default function ComposerControlBar({
   chatMode,
   onChatModeChange,
   submitDisabled,
+  stopVisible = false,
+  onStop,
   voice,
+  usageMetrics,
+  usageOpen,
+  onUsageToggle,
+  routeVisible = false,
+  routeDisabled = true,
+  routeBusy = false,
+  routeTitle,
+  onRoute,
 }: ComposerControlBarProps) {
   const settings = useWorkbenchStore((s) => s.settings)
+  const modelSelectionPending = useWorkbenchStore((s) => s.modelSelectionPending)
   const selectedModelProfileId = useWorkbenchStore((s) => s.selectedModelProfileId)
   const selectChatModel = useWorkbenchStore((s) => s.selectChatModel)
   const setThinkingDepth = useWorkbenchStore((s) => s.setThinkingDepth)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
+  const client = useWorkbenchStore((s) => s.client)
+  const project = useWorkbenchStore((s) => s.project)
+  const activeAgentDefinitionId = useWorkbenchStore((s) => s.activeAgentDefinitionId)
+  const activeAgentDisplayName = useWorkbenchStore((s) => s.activeAgentDisplayName)
+  const createAgentComposerActive = useWorkbenchStore((s) => s.createAgentComposerActive)
+  const setActiveAgentDefinitionId = useWorkbenchStore((s) => s.setActiveAgentDefinitionId)
+  const beginCreateAgentComposer = useWorkbenchStore((s) => s.beginCreateAgentComposer)
+  const exportCapabilityPack = useWorkbenchStore((s) => s.exportCapabilityPack)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
+  const composerPin = useWorkbenchStore((s) => s.composerPin)
+  const setComposerPin = useWorkbenchStore((s) => s.setComposerPin)
+  // Registered agent runtimes (empty in a production build): an Agent request may run on one of them
+  // instead of a model profile.
+  const executorOptions = useWorkbenchStore((s) => s.executorOptions)
+  const selectedRuntimeId = useWorkbenchStore((s) => s.selectedRuntimeId)
+  const loadExecutorOptions = useWorkbenchStore((s) => s.loadExecutorOptions)
+  const selectRuntimeExecutor = useWorkbenchStore((s) => s.selectRuntimeExecutor)
   const { ts } = useI18n()
 
-  const [openMenu, setOpenMenu] = useState<OpenMenu>(null)
+  const [workforceAgents, setWorkforceAgents] = useState<AgentDefinition[]>([])
+  const [agentsLoading, setAgentsLoading] = useState(false)
+  const [agentsLoaded, setAgentsLoaded] = useState(false)
   const barRef = useRef<HTMLDivElement>(null)
+  const projectId = project?.projectId
 
   useEffect(() => {
-    if (!openMenu) return
-    const handleClick = (event: MouseEvent) => {
-      if (barRef.current && !barRef.current.contains(event.target as Node)) {
-        setOpenMenu(null)
-      }
-    }
-    document.addEventListener('mousedown', handleClick)
-    return () => document.removeEventListener('mousedown', handleClick)
-  }, [openMenu])
+    void loadExecutorOptions()
+  }, [projectId, loadExecutorOptions])
+
+  const loadWorkforceAgents = () => {
+    if (!client?.listWorkforceAgents || !project || agentsLoaded || agentsLoading) return
+    setAgentsLoading(true)
+    void client
+      .listWorkforceAgents({ projectId: project.projectId })
+      .then((result) => {
+        setWorkforceAgents(result.agents)
+        setAgentsLoaded(true)
+      })
+      .catch(() => {
+        setWorkforceAgents([])
+        setAgentsLoaded(true)
+      })
+      .finally(() => {
+        setAgentsLoading(false)
+      })
+  }
 
   const thinkingDepth = settings?.execution.thinkingDepth ?? 'medium'
   const modelProfiles = settings?.modelProfiles ?? []
-  const selectedModel = modelProfiles.find((profile) => profile.id === selectedModelProfileId)
   const presentationMode = settings?.presentationMode ?? false
-  const hasModels = modelProfiles.length > 0
-
-  const thinkingLabel = (depth: ThinkingDepth) => {
-    switch (depth) {
-      case 'off':
-        return ts('chat.thinkingOff')
-      case 'low':
-        return ts('chat.thinkingLow')
-      case 'medium':
-        return ts('chat.thinkingMedium')
-      case 'high':
-        return ts('chat.thinkingHigh')
-    }
-  }
-
-  const modelThinkingLabel = presentationMode
-    ? ts('chat.demoModelName')
-    : !hasModels
-      ? ts('chat.configureModel')
-      : selectedModel
-        ? modelProfileLabel(selectedModel)
-        : ts('chat.executionModel')
-
-  const currentModeVisual = CHAT_MODE_VISUALS[chatMode]
-  const CurrentModeIcon = currentModeVisual.icon
 
   return (
     <div className={styles.footer} ref={barRef}>
       <div className={styles.leftCluster}>
-        <div className={styles.menuWrap}>
-          <Chip
-            active={openMenu === 'agentMode'}
-            className={`${styles.chipTruncate} ${styles.chipMode} ${styles[currentModeVisual.toneClass]}`}
-            aria-expanded={openMenu === 'agentMode'}
-            aria-haspopup="listbox"
-            onClick={() =>
-              setOpenMenu((current) => (current === 'agentMode' ? null : 'agentMode'))}
-          >
-            <CurrentModeIcon size={14} strokeWidth={2} className={styles.chipModeIcon} aria-hidden />
-            <span className={styles.chipModeLabel}>
-              {ts(`chat.${chatMode}Mode` as 'chat.askMode')}
-            </span>
-            <span aria-hidden>▾</span>
-          </Chip>
-          {openMenu === 'agentMode' && (
-            <div className={styles.dropdownAnchor}>
-              <GlassLens
-                radius={16}
-                tint="overlay"
-                className={`${styles.dropdown} ${styles.dropdownModes} glass-overlay-enter`}
-              >
-                {CHAT_MODES.map((mode) => {
-                  const visual = CHAT_MODE_VISUALS[mode]
-                  const ModeIcon = visual.icon
-                  const isActive = mode === chatMode
-                  return (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={`${styles.menuItem} ${styles.modeMenuItem} ${styles[visual.toneClass]} ${isActive ? styles.modeMenuItemActive : ''}`}
-                      onClick={() => {
-                        onChatModeChange(mode)
-                        setOpenMenu(null)
-                      }}
-                    >
-                      <ModeIcon size={16} strokeWidth={2} className={styles.modeIcon} aria-hidden />
-                      <span className={styles.modeLabel}>
-                        {ts(`chat.${mode}Mode` as 'chat.askMode')}
-                      </span>
-                    </button>
-                  )
-                })}
-              </GlassLens>
-            </div>
-          )}
-        </div>
+        <ComposerModeSwitch
+          mode={chatMode}
+          agentDefinitionId={activeAgentDefinitionId}
+          agentDisplayName={activeAgentDisplayName}
+          createAgentActive={createAgentComposerActive}
+          composerPin={composerPin}
+          onComposerPinChange={setComposerPin}
+          showCreateAgent
+          showExportAgent
+          agents={workforceAgents}
+          agentsLoading={agentsLoading}
+          onAgentFlyoutOpen={loadWorkforceAgents}
+          onModeChange={(next) => onChatModeChange(next as ChatMode)}
+          onSelectGeneralAgent={() => setActiveAgentDefinitionId(null)}
+          onSelectAgent={(definitionId, displayName) => {
+            setActiveAgentDefinitionId(definitionId, displayName)
+          }}
+          onCreateAgent={() => beginCreateAgentComposer('chat')}
+          onExportAgent={(definitionId) => {
+            void (async () => {
+              const pack = await exportCapabilityPack({
+                kind: 'agent',
+                definitionId,
+              })
+              if (!pack) {
+                pushToast({
+                  type: 'warning',
+                  message: ts('workforce.exportAgentFailed'),
+                })
+                return
+              }
+              try {
+                await navigator.clipboard.writeText(pack.packJson)
+                pushToast({
+                  type: 'success',
+                  message: ts('workforce.exportAgentCopied'),
+                })
+              } catch {
+                pushToast({
+                  type: 'warning',
+                  message: ts('workforce.exportAgentFailed'),
+                })
+              }
+            })()
+          }}
+        />
 
-        {presentationMode ? (
-          <Chip asButton={false} className={`${styles.chipReadOnly} ${styles.chipTruncate}`}>
-            {modelThinkingLabel}
-            <span className={styles.chipMeta}> · {thinkingLabel(DEMO_THINKING_DEPTH)}</span>
+        <ComposerModelThinkingMenu
+          modelProfiles={modelProfiles}
+          selectedModelProfileId={selectedModelProfileId}
+          thinkingDepth={thinkingDepth}
+          presentationMode={presentationMode}
+          onSelectModel={(profileId) => {
+            selectRuntimeExecutor(null)
+            return selectChatModel(profileId)
+          }}
+          modelSelectionPending={modelSelectionPending}
+          runtimes={chatMode === 'change' ? executorOptions : []}
+          selectedRuntimeId={chatMode === 'change' ? selectedRuntimeId : null}
+          onSelectRuntime={selectRuntimeExecutor}
+          onSelectThinkingDepth={(depth) => {
+            void setThinkingDepth(depth)
+          }}
+          onConfigureModels={() => setSettingsOpen(true)}
+        />
+
+        {routeVisible ? (
+          <Chip
+            active={!routeDisabled && !routeBusy && !modelSelectionPending && Boolean(onRoute)}
+            className={styles.routeChip}
+            disabled={routeDisabled || routeBusy || modelSelectionPending || !onRoute}
+            aria-label={ts('chat.sessionRoute.button')}
+            title={
+              routeBusy
+                ? ts('chat.sessionRoute.matching')
+                : modelSelectionPending
+                  ? ts('chat.sessionRoute.disabledModelPending')
+                  : (routeTitle ?? ts('chat.sessionRoute.buttonTitle'))
+            }
+            onClick={() => onRoute?.()}
+          >
+            <span className={styles.chipMode}>
+              <Route size={14} strokeWidth={1.75} className={styles.routeChipIcon} aria-hidden />
+              <span className={styles.routeChipLabel}>
+                {routeBusy ? ts('chat.sessionRoute.matching') : ts('chat.sessionRoute.button')}
+              </span>
+            </span>
           </Chip>
-        ) : !hasModels ? (
-          <Chip className={styles.chipTruncate} onClick={() => setSettingsOpen(true)}>
-            {modelThinkingLabel}
-          </Chip>
-        ) : (
-          <div className={styles.menuWrap}>
-            <Chip
-              active={openMenu === 'modelThinking'}
-              className={styles.chipTruncate}
-              aria-expanded={openMenu === 'modelThinking'}
-              aria-haspopup="listbox"
-              onClick={() =>
-                setOpenMenu((current) => (current === 'modelThinking' ? null : 'modelThinking'))}
-            >
-              <span className={styles.chipLabel}>{modelThinkingLabel}</span>
-              <span className={styles.chipMeta}>· {thinkingLabel(thinkingDepth)}</span> ▾
-            </Chip>
-            {openMenu === 'modelThinking' && (
-              <div className={styles.dropdownAnchor}>
-                <GlassLens
-                radius={16}
-                tint="overlay"
-                className={`${styles.dropdown} ${styles.dropdownWide} glass-overlay-enter`}
-              >
-                <div className={styles.sectionLabel}>{ts('composer.modelSection')}</div>
-                {modelProfiles.map((profile) => (
-                  <button
-                    key={profile.id}
-                    type="button"
-                    className={`${styles.menuItem} ${profile.id === selectedModelProfileId ? styles.menuItemActive : ''}`}
-                    onClick={() => {
-                      void selectChatModel(profile.id)
-                      setOpenMenu(null)
-                    }}
-                  >
-                    {modelProfileLabel(profile)}
-                  </button>
-                ))}
-                <div className={styles.sectionDivider} />
-                <div className={styles.sectionLabel}>{ts('chat.thinkingDepth')}</div>
-                {THINKING_DEPTHS.map((depth) => (
-                  <button
-                    key={depth}
-                    type="button"
-                    className={`${styles.menuItem} ${depth === thinkingDepth ? styles.menuItemActive : ''}`}
-                    onClick={() => {
-                      void setThinkingDepth(depth)
-                      setOpenMenu(null)
-                    }}
-                  >
-                    {thinkingLabel(depth)}
-                  </button>
-                ))}
-              </GlassLens>
-              </div>
-            )}
-          </div>
-        )}
+        ) : null}
       </div>
 
       <div className={styles.rightCluster}>
+        <ContextUsageRing
+          metrics={usageMetrics}
+          active={usageOpen}
+          onClick={onUsageToggle}
+          label={ts('context.usageRingLabel', { percent: usageMetrics.percentFull })}
+        />
         <VoiceInputDock {...voice} inline />
-        <Button type="submit" size="sm" disabled={submitDisabled}>
-          {ts('common.send')}
-        </Button>
+        <ComposerSendStopButton
+          stopVisible={stopVisible}
+          onStop={onStop}
+          sendDisabled={submitDisabled || modelSelectionPending}
+          submitType="submit"
+        />
       </div>
     </div>
   )

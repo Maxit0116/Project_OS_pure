@@ -1,0 +1,5 @@
+{
+  "name": "tier3-event-sourcing-snapshot-migration",
+  "private": true,
+  "type": "module"
+}

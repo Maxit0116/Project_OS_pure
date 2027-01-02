@@ -15,6 +15,7 @@ export default function FunctionMapBleedLayer({ interactive = true }: { interact
       className={`${styles.layer} ${interactive ? '' : styles.layerPassive}`}
       data-function-map-backdrop
       data-map-layer="architecture"
+      data-prompt-surface="function-map"
     >
       <FunctionMapView bleed />
     </div>
@@ -45,6 +46,7 @@ export function FunctionMapBleedRoot({ children }: { children: ReactNode }) {
       fileIndex={graph.fileIndex}
       fileRelations={graph.fileRelations}
       architecture={graph.architecture}
+      architectureViews={graph.views}
       projectName={graph.projectName}
       mapContent={mapContent}
       selectedNodeId={selectedNodeId}

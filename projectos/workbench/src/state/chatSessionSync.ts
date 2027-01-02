@@ -4,6 +4,7 @@ import type {
   ChatSessionSnapshot,
   ChatSessionStatus,
   ComposerDraft,
+  DiagramRef,
 } from '@contracts/index'
 import {
   emptyComposerDraft,
@@ -11,6 +12,7 @@ import {
 } from '@contracts/index'
 import type { Locale } from '../i18n'
 import { getStoreMessage } from '../i18n/storeMessages'
+import { reconcileDiagramRefs } from './agentDiagramJobs'
 import type {
   AgentFlowSubject,
   ChatMessage,
@@ -22,6 +24,37 @@ import type {
 
 export { deriveChatSessionTitle } from '@contracts/index'
 
+/** Fields chat-session persist helpers actually read (tests may pass a Pick). */
+export type ChatSessionSyncState = Pick<
+  WorkbenchState,
+  | 'messages'
+  | 'chatMode'
+  | 'composerDraft'
+  | 'globalAgentActive'
+  | 'selectedFilePath'
+  | 'selectedNodeId'
+  | 'pendingFileOwnerChoice'
+  | 'fileScopeError'
+  | 'graph'
+  | 'flowStatus'
+  | 'pendingRefinement'
+  | 'refinementConfirmed'
+  | 'refineLoading'
+  | 'activeRunId'
+  | 'latestAskTrace'
+  | 'pendingIntent'
+  | 'pendingPlan'
+  | 'planConfirmed'
+  | 'latestPlanTrace'
+  | 'debugSession'
+  | 'agentFlowSubject'
+  | 'activeCustomModeSkillId'
+  | 'customModePreviousChatMode'
+  | 'activeAgentDefinitionId'
+  | 'conversationCheckpoints'
+  | 'latestContextAssembly'
+>
+
 export function resolvePersistedChatSessionTitle(
   existingHead: ChatSessionHead | undefined,
 ): string {
@@ -32,8 +65,16 @@ export function resolvePersistedChatSessionTitle(
   return existingHead.title.trim()
 }
 
-export function deriveChatSessionSubtitle(state: WorkbenchState): string | undefined {
-  if (state.globalAgentActive) return 'Global'
+export function deriveChatSessionSubtitle(state: ChatSessionSyncState): string | undefined {
+  if (
+    state.globalAgentActive ||
+    (!state.selectedNodeId &&
+      !state.selectedFilePath &&
+      !state.pendingFileOwnerChoice &&
+      !state.fileScopeError)
+  ) {
+    return 'Global'
+  }
   if (state.selectedFilePath) {
     const fileName = state.selectedFilePath.split('/').pop()
     return fileName ? `File: ${fileName}` : undefined
@@ -48,16 +89,19 @@ export function deriveChatSessionSubtitle(state: WorkbenchState): string | undef
   return summary.length <= 60 ? summary : `${summary.slice(0, 59)}…`
 }
 
-export function deriveChatSessionStatus(state: WorkbenchState): ChatSessionStatus {
+export function deriveChatSessionStatus(state: ChatSessionSyncState): ChatSessionStatus {
   if (state.flowStatus === 'awaiting_review') return 'awaiting_review'
+  if (state.pendingIntent?.status === 'draft') return 'awaiting_review'
   if (state.pendingRefinement && !state.refinementConfirmed) return 'awaiting_review'
   if (state.pendingPlan && !state.planConfirmed) return 'awaiting_review'
-  if (state.flowStatus === 'running' || state.refineLoading || state.activeRunId) return 'running'
-  if (state.flowStatus === 'error') return 'error'
+  // An active run id stays set after the run ends (the review and undo work from it), so it is not
+  // evidence that the run is going: a finished run was listed as running for good.
+  if (state.flowStatus === 'running' || state.refineLoading) return 'running'
+  if (state.flowStatus === 'error' || state.flowStatus === 'interrupted') return 'error'
   return 'idle'
 }
 
-export function buildChatSessionSnapshot(state: WorkbenchState): ChatSessionSnapshot {
+export function buildChatSessionSnapshot(state: ChatSessionSyncState): ChatSessionSnapshot {
   return {
     pendingRefinement: state.pendingRefinement,
     refinementConfirmed: state.refinementConfirmed,
@@ -71,32 +115,73 @@ export function buildChatSessionSnapshot(state: WorkbenchState): ChatSessionSnap
     activeRunId: state.activeRunId,
     hasPendingRefinement: Boolean(state.pendingRefinement && !state.refinementConfirmed),
     hasPendingPlan: Boolean(state.pendingPlan && !state.planConfirmed),
+    activeCustomModeSkillId: state.activeCustomModeSkillId,
+    customModePreviousChatMode: state.customModePreviousChatMode,
+    activeAgentDefinitionId: state.activeAgentDefinitionId,
+    conversationCheckpoints: state.conversationCheckpoints,
+    ...(state.latestContextAssembly
+      ? { latestContextAssembly: state.latestContextAssembly }
+      : {}),
+    // An intent card waiting for approval was dropped when the person left the conversation.
+    ...(state.pendingIntent?.status === 'draft' ? { pendingIntent: state.pendingIntent } : {}),
   }
 }
 
 export function buildChatSessionRecord(
-  state: WorkbenchState,
+  state: ChatSessionSyncState,
   sessionId: string,
   existingHead: ChatSessionHead | undefined,
+  options?: { touchActivity?: boolean },
 ): ChatSessionRecord {
   const now = new Date().toISOString()
+  const touchActivity = options?.touchActivity ?? true
+  // Leave-flush without new activity must not float the session above peers.
+  const lastUpdatedAt =
+    touchActivity || !existingHead?.lastUpdatedAt ? now : existingHead.lastUpdatedAt
   const title = resolvePersistedChatSessionTitle(existingHead)
   const head: ChatSessionHead = {
     id: sessionId,
     title,
     createdAt: existingHead?.createdAt ?? now,
-    lastUpdatedAt: now,
+    lastUpdatedAt,
     chatMode: state.chatMode,
     isArchived: existingHead?.isArchived ?? false,
     status: deriveChatSessionStatus(state),
     subtitle: deriveChatSessionSubtitle(state),
     ...(existingHead?.titleSource ? { titleSource: existingHead.titleSource } : {}),
     ...(existingHead?.titleGeneratedAt ? { titleGeneratedAt: existingHead.titleGeneratedAt } : {}),
+    ...(existingHead?.parentSessionId ? { parentSessionId: existingHead.parentSessionId } : {}),
+    ...(existingHead?.forkMessageId ? { forkMessageId: existingHead.forkMessageId } : {}),
+    ...(existingHead?.forkLayout ? { forkLayout: existingHead.forkLayout } : {}),
+    ...(existingHead?.forkDisplayMessageId !== undefined
+      ? { forkDisplayMessageId: existingHead.forkDisplayMessageId }
+      : {}),
+    ...(typeof existingHead?.forkAnchorOffsetY === 'number'
+      ? { forkAnchorOffsetY: existingHead.forkAnchorOffsetY }
+      : {}),
+    ...(existingHead?.graphId ? { graphId: existingHead.graphId } : {}),
+    ...(existingHead?.classification ? { classification: existingHead.classification } : {}),
+    ...(existingHead?.classificationSource
+      ? { classificationSource: existingHead.classificationSource }
+      : {}),
+    ...(existingHead?.responsibility ? { responsibility: existingHead.responsibility } : {}),
+    ...(existingHead?.previewStrip ? { previewStrip: existingHead.previewStrip } : {}),
+    ...(typeof existingHead?.messageCount === 'number'
+      ? { messageCount: existingHead.messageCount }
+      : {}),
   }
   return {
     version: '0.2.0',
     head,
-    messages: state.messages,
+    // Drop ephemeral streaming fields — ChatMessageSchema is strict and they are UI-only.
+    messages: state.messages.map((message) => {
+      const {
+        streaming: _streaming,
+        streamingReasoning: _streamingReasoning,
+        ...persisted
+      } = message
+      return persisted
+    }),
     draftComposer: state.composerDraft,
     snapshot: buildChatSessionSnapshot(state),
   }
@@ -138,23 +223,82 @@ export interface HydratedChatSessionState {
   agentFlowSubject: AgentFlowSubject
   flowStatus: WorkbenchState['flowStatus']
   activeRunId: string | null
+  activeCustomModeSkillId: string | null
+  customModePreviousChatMode: ChatMode | null
+  activeAgentDefinitionId: string | null
+  conversationCheckpoints: WorkbenchState['conversationCheckpoints']
+  latestContextAssembly: WorkbenchState['latestContextAssembly']
+  pendingIntent: WorkbenchState['pendingIntent']
+}
+
+/**
+ * Persistable session modes include `team_memory`; the workbench chat surface
+ * still treats that as Ask (existing hydrate policy). Do not invent a new rail
+ * mode here — report first if product wants a distinct team_memory UI.
+ */
+function toWorkbenchChatMode(
+  mode: ChatSessionRecord['head']['chatMode'] | ChatSessionRecord['messages'][number]['chatMode'],
+): ChatMode | undefined {
+  if (!mode || mode === 'team_memory') {
+    return mode === 'team_memory' ? 'ask' : undefined
+  }
+  return mode
+}
+
+function toWorkbenchChatMessage(
+  message: ChatSessionRecord['messages'][number],
+): ChatMessage {
+  const chatMode = toWorkbenchChatMode(message.chatMode)
+  return {
+    id: message.id,
+    role: message.role,
+    content: message.content,
+    timestamp: message.timestamp,
+    ...(message.format ? { format: message.format } : {}),
+    ...(message.notice ? { notice: message.notice } : {}),
+    ...(message.attachments ? { attachments: message.attachments } : {}),
+    ...(message.invokedSkillId ? { invokedSkillId: message.invokedSkillId } : {}),
+    ...(message.source ? { source: message.source } : {}),
+    ...(message.explorationTrace ? { explorationTrace: message.explorationTrace } : {}),
+    ...(message.retrievalSummary ? { retrievalSummary: message.retrievalSummary } : {}),
+    ...(message.diagramRefs?.length
+      ? { diagramRefs: reconcileDiagramRefs(message.diagramRefs) }
+      : {}),
+    ...(message.checkpointId ? { checkpointId: message.checkpointId } : {}),
+    ...(chatMode ? { chatMode } : {}),
+  }
+}
+
+/** A plan / debug session carries its own diagram refs; settle any left `generating` by a past process. */
+function withReconciledRefs<T extends { diagramRefs?: DiagramRef[] }>(value: T | null): T | null {
+  if (!value?.diagramRefs?.length) return value
+  return { ...value, diagramRefs: reconcileDiagramRefs(value.diagramRefs) }
 }
 
 export function hydrateChatSessionState(record: ChatSessionRecord): HydratedChatSessionState {
   const snapshot = record.snapshot
+  const previousMode = snapshot?.customModePreviousChatMode
+  const headMode = toWorkbenchChatMode(record.head.chatMode) ?? 'ask'
   return {
-    messages: record.messages,
+    messages: record.messages.map(toWorkbenchChatMessage),
     composerDraft: record.draftComposer ?? emptyComposerDraft(record.draftInput ?? ''),
-    chatMode: record.head.chatMode === 'team_memory' ? 'ask' : record.head.chatMode,
+    chatMode: headMode,
     pendingRefinement: snapshot?.pendingRefinement ?? null,
     refinementConfirmed: snapshot?.refinementConfirmed ?? false,
-    pendingPlan: snapshot?.pendingPlan ?? null,
+    pendingPlan: withReconciledRefs(snapshot?.pendingPlan ?? null),
     planConfirmed: snapshot?.planConfirmed ?? false,
-    debugSession: snapshot?.debugSession ?? null,
+    debugSession: withReconciledRefs(snapshot?.debugSession ?? null),
     latestAskTrace: snapshot?.latestAskTrace ?? null,
     latestPlanTrace: snapshot?.latestPlanTrace ?? null,
     agentFlowSubject: snapshot?.agentFlowSubject ?? 'run',
     flowStatus: snapshot?.flowStatus ?? record.head.status ?? 'idle',
     activeRunId: snapshot?.activeRunId ?? null,
+    activeCustomModeSkillId: snapshot?.activeCustomModeSkillId ?? null,
+    customModePreviousChatMode:
+      previousMode && previousMode !== 'team_memory' ? previousMode : null,
+    activeAgentDefinitionId: snapshot?.activeAgentDefinitionId ?? null,
+    conversationCheckpoints: snapshot?.conversationCheckpoints ?? [],
+    latestContextAssembly: snapshot?.latestContextAssembly ?? null,
+    pendingIntent: snapshot?.pendingIntent?.status === 'draft' ? snapshot.pendingIntent : null,
   }
 }

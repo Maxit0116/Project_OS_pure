@@ -1,11 +1,11 @@
 .drawerEnter {
-  animation: drawerSlideRight var(--duration-panel-enter) var(--ease-spring) both;
+  animation: drawerSlideRight var(--duration-panel-enter) var(--ease-out) both;
   height: 100%;
   min-height: 0;
 }
 
 .drawerExit {
-  animation: drawerSlideRightExit var(--duration-panel-enter) var(--ease-spring) both;
+  animation: drawerSlideRightExit var(--duration-panel-enter) var(--ease-out) both;
   height: 100%;
   min-height: 0;
   pointer-events: none;
@@ -41,13 +41,38 @@
 }
 
 .panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   height: 100%;
-  overflow: hidden;
-  transition: background var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out), transform var(--duration-normal) var(--ease-spring);
+  transition: background var(--duration-normal) var(--ease-out), box-shadow var(--duration-normal) var(--ease-out), transform var(--duration-normal) var(--ease-out);
+}
+
+/*
+ * Beat global `.glass-panel-edge-* { overflow: hidden }` so left-edge chrome
+ * (resize handle / host) is not the clip source. The nav capsule itself is
+ * portaled with position:fixed to escape remaining ancestors.
+ */
+.panel:global(.glass-panel-edge-left),
+.panel:global(.glass-panel-edge-left-drawer),
+.panel:global(.glass-panel-edge-right),
+.panel:global(.glass-panel-edge-right-drawer) {
+  overflow: visible;
+}
+
+/* Zero-size anchor at the sidebar’s right edge — used for fixed-position sync. */
+.navRailHost {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: auto;
+  width: 0;
+  height: 100%;
+  z-index: 30;
+  overflow: visible;
+  pointer-events: none;
 }
 
 .inner {
@@ -65,32 +90,31 @@
   -webkit-backdrop-filter: none;
 }
 
-.header {
+.sessionHeader {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-sm);
   padding: var(--space-sm) var(--space-md) var(--space-xs);
   flex-shrink: 0;
-  border-radius: 0;
-  overflow: hidden;
-  box-shadow: inset 0 -1px 0 var(--glass-border-subtle);
+  border-bottom: 1px solid var(--tech-edge);
 }
 
 .headerRight {
   display: flex;
   align-items: center;
   gap: var(--space-sm);
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .badge {
   font-size: 10px;
   font-weight: var(--font-weight-medium);
   padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--color-bg-muted);
-  border: 1px solid var(--glass-border-subtle);
-  color: var(--color-text-secondary);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  border: 1px solid var(--tech-border);
+  color: var(--tech-text-secondary);
 }
 
 .body {
@@ -109,22 +133,9 @@
   overflow: hidden;
 }
 
-.harnessPane {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-.harnessEmpty {
-  padding: var(--space-xl) var(--space-lg);
-  font-size: var(--font-size-md);
-  color: var(--color-text-secondary);
-  line-height: var(--line-height-relaxed, 1.6);
-}
-
 @media (prefers-reduced-transparency: reduce) {
   .panelBleed {
-    background: var(--color-bg-side-panel);
+    background: var(--tech-bg-chrome);
   }
 }
 

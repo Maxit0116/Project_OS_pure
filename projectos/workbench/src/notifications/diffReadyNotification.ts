@@ -1,6 +1,10 @@
 import type { Locale } from '../i18n/types'
 import { getStoreMessage } from '../i18n/storeMessages'
 import type { CenterTab, CodeSubTab, RightPanelTab } from '../state/workbenchStore'
+import {
+  NOTIFICATION_MIN_LINGER_MS,
+  NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX,
+} from './notificationCenterTypes'
 
 export type AgentCompletionKind = 'ask' | 'diff'
 
@@ -9,6 +13,7 @@ export type DiffReadyNotificationContext = {
   codeSubTab: CodeSubTab
   windowFocused: boolean
   rightPanelTab: RightPanelTab
+  agentFlowOpen: boolean
 }
 
 export type DiffReadyCompletion = {
@@ -30,16 +35,21 @@ export function captureDiffReadyNotificationContext(state: {
   codeSubTab: CodeSubTab
   windowFocused: boolean
   rightPanelTab: RightPanelTab
+  agentFlowOpen: boolean
 }): DiffReadyNotificationContext {
   return {
     centerTab: state.centerTab,
     codeSubTab: state.codeSubTab,
     windowFocused: state.windowFocused,
     rightPanelTab: state.rightPanelTab,
+    agentFlowOpen: state.agentFlowOpen,
   }
 }
-export const DIFF_READY_BANNER_AUTO_DISMISS_MS = 8000
-export const DIFF_READY_SWIPE_DISMISS_THRESHOLD_PX = 80
+
+/** @deprecated Auto-dismiss removed; linger gate is NOTIFICATION_MIN_LINGER_MS */
+export const DIFF_READY_BANNER_AUTO_DISMISS_MS = NOTIFICATION_MIN_LINGER_MS
+/** @deprecated Prefer NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX */
+export const DIFF_READY_SWIPE_DISMISS_THRESHOLD_PX = NOTIFICATION_SWIPE_DISMISS_THRESHOLD_PX
 
 export function shouldSuppressDiffReadyNotification(state: {
   enabled: boolean
@@ -47,7 +57,7 @@ export function shouldSuppressDiffReadyNotification(state: {
   context: DiffReadyNotificationContext
 }): boolean {
   if (!state.enabled) return true
-  const { centerTab, codeSubTab, windowFocused, rightPanelTab } = state.context
+  const { centerTab, codeSubTab, windowFocused, rightPanelTab, agentFlowOpen } = state.context
   // Only suppress when the user is already looking at the result *and* the
   // window is focused. Being on the diff tab while away (other Space / app)
   // must still deliver a system notification.
@@ -62,7 +72,7 @@ export function shouldSuppressDiffReadyNotification(state: {
   if (
     state.kind === 'ask' &&
     windowFocused &&
-    (centerTab === 'agent-flow' || rightPanelTab === 'chat')
+    (agentFlowOpen || rightPanelTab === 'chat')
   ) {
     return true
   }
@@ -105,13 +115,37 @@ export function resolveNotificationChannelForCompletions(
   })
 }
 
+/**
+ * Build runIds that always satisfy desktop `parseDiffReadyNotificationPayload`
+ * (non-empty, unique, bounded). Missing `runId` historically produced `[]` and
+ * made `notify:showDiffReady` throw "Notification payload is invalid".
+ */
+export function runIdsForDiffReadyCompletions(
+  items: DiffReadyCompletion[],
+): string[] {
+  const seen = new Set<string>()
+  return items.map((item, index) => {
+    const base =
+      item.runId && item.runId.trim() && !item.runId.includes('\0')
+        ? item.runId.trim().slice(0, 256)
+        : `${item.kind}:${item.completedAt}:${index}`
+    let candidate = base
+    let suffix = 0
+    while (seen.has(candidate)) {
+      suffix += 1
+      candidate = `${base}#${suffix}`.slice(0, 256)
+    }
+    seen.add(candidate)
+    return candidate
+  })
+}
+
 export function mergeDiffReadyCompletions(
   items: DiffReadyCompletion[],
   locale: Locale,
 ): { title: string; body: string; destination: AgentCompletionKind; runIds: string[] } {
-  const runIds = items.flatMap((item) => (item.runId ? [item.runId] : []))
+  const runIds = runIdsForDiffReadyCompletions(items)
   const title = getStoreMessage(locale, 'diffReadyNotify.title')
-  const destination = items.some((item) => item.kind === 'diff') ? 'diff' : 'ask'
 
   if (items.length === 1) {
     const item = items[0]!

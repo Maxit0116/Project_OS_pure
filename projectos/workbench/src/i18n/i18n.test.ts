@@ -23,7 +23,9 @@ function stringLeaves(tree: object, prefix = ''): Map<string, string> {
 }
 
 function placeholders(message: string): string[] {
-  return [...message.matchAll(/\{([^}]+)\}/g)]
+  // Only real i18n keys (`{count}`, `{message}`); ignore prose/JSON examples like
+  // `{ kind: "agent", listing }` that appear in marketplace help copy.
+  return [...message.matchAll(/\{([A-Za-z_][A-Za-z0-9_]*)\}/g)]
     .map((match) => match[1])
     .sort()
 }
@@ -70,5 +72,17 @@ describe('i18n messages', () => {
   it('interpolates every repeated placeholder in store messages', () => {
     expect(getStoreMessage('en', '{count} of {count}', { count: 3 }))
       .toBe('3 of 3')
+  })
+})
+
+describe('the language a first-time visitor gets', () => {
+  it('follows the system: Chinese for zh-*, English for any other language', async () => {
+    const { systemLocale } = await import('./storeMessages')
+    expect(systemLocale(['zh-CN', 'en'])).toBe('zh')
+    expect(systemLocale(['zh-TW'])).toBe('zh')
+    expect(systemLocale(['en-US', 'zh-CN'])).toBe('en')
+    expect(systemLocale(['fr-FR'])).toBe('en')
+    // No signal at all keeps the earlier default.
+    expect(systemLocale([])).toBe('zh')
   })
 })

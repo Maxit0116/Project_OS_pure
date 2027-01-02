@@ -1,0 +1,5 @@
+{
+  "name": "x5b-wal-checkpoint-torn-tail",
+  "private": true,
+  "type": "module"
+}

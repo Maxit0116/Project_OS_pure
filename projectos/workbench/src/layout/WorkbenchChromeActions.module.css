@@ -11,6 +11,7 @@
   height: 22px;
 }
 
+.compact .spatialPinBtn,
 .compact .settingsBtn {
   width: 28px;
   height: 28px;
@@ -23,6 +24,7 @@
 }
 
 .panelToggle {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -37,6 +39,24 @@
   transition: color var(--duration-fast) var(--ease-out);
 }
 
+.labBadge {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--tech-bg-muted, #222);
+  border: 1px solid var(--tech-border-strong, rgba(255, 255, 255, 0.16));
+  color: var(--tech-text-primary, rgba(255, 255, 255, 0.92));
+  font-size: 9px;
+  line-height: 12px;
+  font-weight: 600;
+  text-align: center;
+  pointer-events: none;
+}
+
 .panelToggle:hover {
   color: var(--color-text-primary);
 }
@@ -45,6 +65,7 @@
   color: var(--color-accent);
 }
 
+.spatialPinBtn,
 .settingsBtn {
   display: flex;
   align-items: center;
@@ -60,8 +81,37 @@
   transition: color var(--duration-fast) var(--ease-out);
 }
 
+.spatialPinBtn:hover,
+.settingsBtn:hover {
+  color: var(--color-text-primary);
+}
+
 .panelToggle:focus-visible,
+.spatialPinBtn:focus-visible,
 .settingsBtn:focus-visible {
   outline: none;
-  box-shadow: var(--glass-focus-ring);
+  box-shadow: var(--tech-shadow-focus, var(--glass-focus-ring));
+}
+
+.panelToggle[data-reminder-notifications] {
+  width: auto;
+  gap: 3px;
+  padding: 0 5px;
+}
+
+.notificationBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: var(--tech-accent);
+  color: var(--tech-bg-canvas);
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }

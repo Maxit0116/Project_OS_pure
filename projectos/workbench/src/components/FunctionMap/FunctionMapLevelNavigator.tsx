@@ -1,6 +1,7 @@
 import { Fragment } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { useI18n } from '../../i18n'
+import { useWorkbenchStore } from '../../state/workbenchStore'
 import { useFunctionMap } from './FunctionMapContext'
 import styles from './FunctionMap.module.css'
 
@@ -14,18 +15,26 @@ export default function FunctionMapLevelNavigator({ showScopeLabel = false }: Pr
     architectureLevels,
     setArchitectureLevel,
     architectureBreadcrumbs,
+    architectureViewsForLevel,
+    activeViewKey,
+    setActiveViewKey,
+    activeViewTitle,
     drillOut,
   } = useFunctionMap()
   const { ts } = useI18n()
+  // Plain words (Big picture, Parts, Features, Files) unless the person asked for the technical view.
+  const levelNames = useWorkbenchStore((s) => s.mapDetail) === 'simple' ? 'Plain' : ''
 
   if (architectureLevels.length === 0) return null
 
-  const guidedLevels = architectureLevels.filter(
-    (level) => level !== 'code' || architectureLevel === 'code',
-  )
+  // Always expose Code when available — classic C4 is a four-step zoom.
+  const guidedLevels = architectureLevels
   const activeStepLevel = architectureLevel
   const currentScope = architectureBreadcrumbs.at(-1)
-  const breadcrumbTitle = architectureBreadcrumbs.map((node) => node.name).join(' › ')
+  const breadcrumbTitle = [
+    ...architectureBreadcrumbs.map((node) => node.name),
+    ...(activeViewTitle ? [activeViewTitle] : []),
+  ].join(' › ')
 
   return (
     <div className={styles.levelNavigator} data-tour="architecture-levels" data-zone-interactive>
@@ -61,13 +70,33 @@ export default function FunctionMapLevelNavigator({ showScopeLabel = false }: Pr
               onClick={() => {
                 if (level !== architectureLevel) setArchitectureLevel(level)
               }}
-              title={ts(`map.levelDescriptions.${level}`)}
+              title={ts(`map.levelDescriptions${levelNames}.${level}`)}
             >
-              {ts(`map.levels.${level}`)}
+              {ts(`map.levels${levelNames}.${level}`)}
             </button>
           </Fragment>
         ))}
       </div>
+      {architectureViewsForLevel.length > 1 && (
+        <label className={styles.viewSelectLabel}>
+          <span className={styles.viewSelectCaption}>{ts('map.viewSwitcher')}</span>
+          <select
+            className={styles.viewSelect}
+            value={activeViewKey ?? architectureViewsForLevel[0]?.key ?? ''}
+            onChange={(event) => {
+              const key = event.target.value
+              setActiveViewKey(key || null)
+            }}
+            aria-label={ts('map.viewSwitcher')}
+          >
+            {architectureViewsForLevel.map((view) => (
+              <option key={view.key} value={view.key}>
+                {view.title}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
     </div>
   )
 }

@@ -8,11 +8,10 @@
 }
 
 .card {
-  padding: var(--space-md);
-  border: 1px solid var(--glass-border-subtle);
-  border-left: 3px solid var(--color-accent);
-  border-radius: var(--radius-glass-sm);
-  background: var(--color-bg-elevated);
+  padding: 4px 0 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .card h3 {
@@ -94,7 +93,9 @@
   font-size: var(--font-size-xs);
 }
 
-
 .error {
-  border-left-color: var(--color-error);
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-error) 28%, transparent);
+  border-radius: 6px;
+  background: var(--color-error-subtle);
 }

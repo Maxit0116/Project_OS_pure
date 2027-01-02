@@ -1,8 +1,7 @@
+import CanvasControls from '../ui/CanvasControls'
 import { useEffect, useLayoutEffect, useMemo, useCallback, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ReactFlow,
-  Controls,
-  MiniMap,
   useReactFlow,
   useNodesState,
   type Node,
@@ -15,18 +14,51 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import { useProductLabStore } from '../../state/productLabStore'
 import { useI18n } from '../../i18n'
 import { useFunctionMap } from './FunctionMapContext'
 import FeatureNode, { isPurposeFirstArchitectureLevel } from './FeatureNode'
+import { nodeCardBlurb } from './nodeCopy'
 import ArchitectureLayerNode from './ArchitectureLayerNode'
 import FloatingStraightEdge from './FloatingStraightEdge'
+import C4OrthogonalEdge from './c4/C4OrthogonalEdge'
+import { fitEdgeLabel } from './c4/edgeLabelFit'
+import { routeAllOrthogonalEdges, type OrthogonalRouteResult, type RouteRect, type RoutedEdgeSpec } from './c4/orthogonalRoute'
+import { liveRouteFrame } from './c4/liveEdgeRoutes'
+import { fitBoundaryToMembers, snapshotBoundaryMembers } from './c4/boundaryFit'
 import { mapArtifactNodeTypes } from './mapArtifactNodeTypes'
+import C4FlowNode from './c4/C4FlowNode'
+import C4BoundaryFlowNode from './c4/C4BoundaryFlowNode'
+import { buildDiagram } from './c4/buildDiagram'
+import { layoutFromC4Diagram } from './c4/layoutFromC4Diagram'
+import { applyElkLayoutToDiagram } from './c4/layoutWithElk'
+import {
+  applyOverlayToPositions,
+  clearC4LayoutOverlayForView,
+  loadC4LayoutOverlay,
+  pruneC4LayoutOverlayForView,
+  upsertC4LayoutPositions,
+} from './c4/c4LayoutOverlay'
+import type { C4Diagram } from './c4/types'
 import type {
   ArchitectureLayer,
+  FunctionalEdge,
   FunctionalNode,
   MapArtifact,
   MapArtifactType,
 } from '@contracts/index'
+import {
+  buildNodeHierarchy,
+  deriveExecutionEdges,
+  focusNodeIdSet,
+  rollupExecutionEdgesToVisible,
+  summarizeNodeLiveActivityRolledUp,
+} from '../../../../services/live-graph/index.js'
+import { useMergedLiveOverlay } from './useMergedLiveOverlay'
+import { agentColorVar } from './liveAgentColor'
+import LiveExecutionEdgePopover from './LiveExecutionEdgePopover'
+import { impactStructureGraph } from '../../../../services/structure-graph-impact.js'
+import type { LiveExecutionEdge } from '@contracts/index'
 import type { BoundsRect } from '@contracts/index'
 import {
   getActiveStackMember,
@@ -79,6 +111,8 @@ import styles from './FunctionMap.module.css'
 import FunctionMapContextMenu, {
   type FunctionMapContextMenuState,
 } from './FunctionMapContextMenu'
+import FunctionMapNodeComposer from './FunctionMapNodeComposer'
+import { useMapNodeComposerStore } from '../../state/mapNodeComposerStore'
 import MapArtifactHeaderContextMenu, {
   type MapArtifactHeaderContextMenuState,
 } from './MapArtifactHeaderContextMenu'
@@ -118,12 +152,16 @@ import {
   resolveRenderableLayerBands,
   sanitizeLayerBandsForNodes,
 } from './mergeFullLayerBands'
-import { EDGE_COLORS } from './edgePresentation'
+import { EDGE_COLORS, formatC4EdgeLabel } from './edgePresentation'
 import {
-  focusCodeNodeForMap,
   openCodeNodeFile,
+  openCodeNodeInEditor,
   resolveCodeNodeTarget,
 } from './codeNodeInteraction'
+import {
+  resolveMapBlankDoubleClickAction,
+  resolveMapNodeDoubleClickAction,
+} from './mapLayerNavigation'
 import {
   architectureScopeForSelection,
   computeOneHopLinkedIds,
@@ -179,19 +217,115 @@ interface ActiveLayerFocusTransition extends LayerFocusTransition {
 
 const ARTIFACT_LINK_EDGE_COLOR = 'var(--color-violet)'
 
-const STATUS_COLORS: Record<string, string> = {
-  active: 'var(--color-success)',
-  in_progress: 'var(--color-warning)',
-  error: 'var(--color-error)',
-  suggested: 'var(--color-text-muted)',
+const LIVE_EXEC_EDGE_COLORS: Record<LiveExecutionEdge['kind'], string> = {
+  read_context: 'var(--tech-text-muted)',
+  edit_create: 'var(--tech-warning)',
+  impact: 'var(--live-approval)',
+  delegation: 'var(--live-delegation)',
+}
+
+function toLiveExecutionFlowEdge(
+  edge: LiveExecutionEdge,
+  opts: {
+    resolveOpacity: (edgeId: string, sourceId: string, targetId: string) => number
+    hoveredEdgeId: string | null
+    agentLabel?: string
+  },
+): Edge {
+  const useAgentTint =
+    Boolean(opts.agentLabel) && (edge.kind === 'read_context' || edge.kind === 'delegation')
+  const color = useAgentTint ? agentColorVar(opts.agentLabel!) : LIVE_EXEC_EDGE_COLORS[edge.kind]
+  const isHovered = opts.hoveredEdgeId === edge.id
+  const anotherHovered = opts.hoveredEdgeId !== null && !isHovered
+  const baseOpacity = opts.resolveOpacity(edge.id, edge.sourceNodeId, edge.targetNodeId)
+  const kindOpacity = edge.kind === 'impact' ? 0.55 : 1
+  const opacity = isHovered ? 1 : anotherHovered ? Math.min(baseOpacity, 0.25) : baseOpacity * kindOpacity
+  const strokeDasharray =
+    edge.kind === 'impact' || edge.inferred
+      ? '2 4'
+      : edge.kind === 'read_context'
+        ? '6 4'
+        : edge.kind === 'delegation'
+          ? undefined
+          : '8 4'
+  return {
+    id: edge.id,
+    source: edge.sourceNodeId,
+    target: edge.targetNodeId,
+    type: 'floatingStraight' as const,
+    animated: edge.kind !== 'impact',
+    selectable: true,
+    focusable: true,
+    zIndex: isHovered ? 4 : 2,
+    data: {
+      liveExecution: true,
+      liveEdge: edge,
+      liveKind: edge.kind,
+      inferred: edge.inferred,
+      detailVisibility: 'always',
+      relationship: edge.label,
+    },
+    markerEnd: {
+      type: MarkerType.ArrowClosed,
+      width: 14,
+      height: 14,
+      color,
+    },
+    style: {
+      stroke: color,
+      strokeWidth: isHovered ? 2.8 : edge.kind === 'impact' ? 1.4 : 2,
+      strokeDasharray,
+      opacity,
+    },
+    label: edge.label,
+    labelStyle: { fill: 'var(--color-text-primary)', fontSize: 10, fontWeight: 600 },
+    labelBgStyle: {
+      fill: 'var(--color-bg-elevated)',
+      fillOpacity: 0.96,
+      stroke: color,
+      strokeOpacity: 0.35,
+    },
+    labelBgPadding: [6, 3] as [number, number],
+    labelBgBorderRadius: 6,
+    interactionWidth: 16,
+  }
+}
+
+/** Feature cards (legacy) and classic C4 shapes share selection/drill handlers. */
+function isArchitectureFlowNodeType(type: string | undefined): boolean {
+  return type === 'feature' || type === 'c4Shape'
 }
 
 const nodeTypes = {
   architectureLayer: ArchitectureLayerNode,
   feature: FeatureNode,
+  c4Shape: C4FlowNode,
+  c4Boundary: C4BoundaryFlowNode,
   ...mapArtifactNodeTypes,
 }
-const edgeTypes = { floatingStraight: FloatingStraightEdge }
+
+/** Dashed C4 system/container frame — below feature nodes. */
+const Z_C4_BOUNDARY = 1
+const edgeTypes = {
+  floatingStraight: FloatingStraightEdge,
+  c4Orthogonal: C4OrthogonalEdge,
+}
+
+function parallelEdgeIndex(
+  edges: Array<{ id: string; source: string; target: string }>,
+  edgeId: string,
+  source: string,
+  target: string,
+): { parallelIndex: number; parallelCount: number } {
+  const key = (a: string, b: string) => (a < b ? `${a}::${b}` : `${b}::${a}`)
+  const pair = key(source, target)
+  const siblings = edges.filter((edge) => key(edge.source, edge.target) === pair)
+  const parallelIndex = Math.max(
+    0,
+    siblings.findIndex((edge) => edge.id === edgeId),
+  )
+  return { parallelIndex, parallelCount: Math.max(1, siblings.length) }
+}
 
 // Allow nodes to grow past native size so the graph fills the panel instead of
 // sitting small in the middle. The edge-aware layout already matches the panel
@@ -199,7 +333,7 @@ const edgeTypes = { floatingStraight: FloatingStraightEdge }
 // panels are not capped before the grid actually fills the available area.
 const FIT_MAX_ZOOM = 2.2
 const DEFAULT_FIT_OPTIONS: FitViewOptions = { padding: 0.24, maxZoom: FIT_MAX_ZOOM }
-/** Breathing room kept between a node box and the zoom controls / minimap. */
+/** Breathing room kept between a node box and the zoom controls. */
 const CHROME_EXCLUSION_GAP = 12
 
 interface Props {
@@ -213,11 +347,16 @@ interface SafeRect {
   sw: number
   sh: number
   /**
-   * Rectangles (canvas-relative px) of overlay chrome — zoom controls and the
-   * minimap — that nodes must not sit under. The full viewport is usable except
-   * these corners.
+   * Rectangles (canvas-relative px) of overlay chrome (zoom controls) that
+   * nodes must not sit under. The full viewport is usable except those corners.
    */
   chromeRects: { x: number; y: number; w: number; h: number }[]
+  /**
+   * True when bleed mode had to use the full canvas because the chrome
+   * sentinel was not measurable yet. That rect is replaced a frame later
+   * and must not move the camera.
+   */
+  provisional?: boolean
 }
 
 interface LayoutEdgeInput {
@@ -294,6 +433,7 @@ function measureSafeRect(
   let safeTop: number
   let safeRight: number
   let safeBottom: number
+  let provisional = false
 
   if (bleed && viewportChromeEl) {
     const chromeRect = viewportChromeEl.getBoundingClientRect()
@@ -310,6 +450,7 @@ function measureSafeRect(
       safeBottom = window.innerHeight - chromeInsets.bottom
     } else {
       // Fall back to the full bleed canvas until chrome metrics are ready.
+      provisional = true
       safeLeft = flowRect.left
       safeTop = flowRect.top
       safeRight = flowRect.right
@@ -323,6 +464,7 @@ function measureSafeRect(
     safeRight = window.innerWidth - chromeInsets.right
     safeBottom = window.innerHeight - chromeInsets.bottom
   } else {
+    provisional = bleed
     safeLeft = flowRect.left
     safeTop = flowRect.top
     safeRight = flowRect.right
@@ -330,13 +472,11 @@ function measureSafeRect(
   }
 
   // We intentionally do NOT reserve the whole bottom band above the zoom
-  // controls (bottom-left) and minimap (bottom-right). Those widgets only sit in
-  // the two corners, so reserving a full-width strip wasted the bottom-center of
-  // the viewport. Instead we keep the full rect usable and export the exact
-  // widget rectangles as exclusion zones — the layout fills the space between
-  // the controls and minimap while leaving those corners empty.
+  // controls (bottom-left). That widget only sits in the corner, so reserving a
+  // full-width strip wasted the bottom of the viewport. Instead we keep the
+  // full rect usable and export the exact widget rectangle as an exclusion zone.
   const chromeRects: { x: number; y: number; w: number; h: number }[] = []
-  flowEl.querySelectorAll('.react-flow__controls, .react-flow__minimap').forEach((el) => {
+  flowEl.querySelectorAll('.react-flow__controls').forEach((el) => {
     const r = (el as HTMLElement).getBoundingClientRect()
     if (r.width < 1 || r.height < 1) return
     chromeRects.push({
@@ -357,6 +497,7 @@ function measureSafeRect(
     sw,
     sh,
     chromeRects,
+    provisional,
   }
 }
 
@@ -542,13 +683,25 @@ function collectForeignNodeObstaclesForWorkGroup(
       }
       continue
     }
-    if (node.type === 'feature') {
+    if (isArchitectureFlowNodeType(node.type)) {
+      const width =
+        typeof node.style?.width === 'number'
+          ? node.style.width
+          : typeof node.width === 'number'
+            ? node.width
+            : NODE_WIDTH
+      const height =
+        typeof node.style?.height === 'number'
+          ? node.style.height
+          : typeof node.height === 'number'
+            ? node.height
+            : NODE_HEIGHT
       obstacles.push({
         id: node.id,
         x: node.position.x,
         y: node.position.y,
-        width: NODE_WIDTH,
-        height: NODE_HEIGHT,
+        width,
+        height,
       })
     }
   }
@@ -564,7 +717,7 @@ function clearDragElevation(setFlowNodes: (updater: (current: Node[]) => Node[])
       if (node.type === 'map_artifact_stack') {
         return node.zIndex === Z_ARTIFACT ? node : { ...node, zIndex: Z_ARTIFACT }
       }
-      if (node.type === 'feature') {
+      if (isArchitectureFlowNodeType(node.type)) {
         return node.zIndex === Z_FEATURE ? node : { ...node, zIndex: Z_FEATURE }
       }
       return node
@@ -614,11 +767,9 @@ function mergeDerivedFlowNode(derived: Node, existing: Node): Node {
   const height = derivedHeight ?? existing.height ?? existing.measured?.height
 
   let measured = existing.measured
-  if (measured && (derivedWidth !== undefined || derivedHeight !== undefined)) {
-    const nextW = derivedWidth ?? measured.width
-    const nextH = derivedHeight ?? measured.height
-    if (nextW !== measured.width || nextH !== measured.height) {
-      measured = { width: nextW, height: nextH }
+  if (typeof width === 'number' && typeof height === 'number') {
+    if (!measured || measured.width !== width || measured.height !== height) {
+      measured = { width, height }
     }
   }
 
@@ -660,6 +811,41 @@ function joinFlowNodeVisualKey(parts: readonly unknown[]): string {
     .join('')
 }
 
+function liveSummaryVisualParts(raw: unknown): unknown[] {
+  const live = raw as
+    | {
+        primaryKind?: string
+        primaryStatus?: string
+        activeCount?: number
+        totalCount?: number
+        label?: string
+        agentLabels?: string[]
+        hasConflict?: boolean
+        conflictKind?: string
+        rolledUpFileCount?: number
+        completedEditCount?: number
+        totalEditCount?: number
+        verificationStatus?: string
+      }
+    | null
+    | undefined
+  if (!live) return ['none']
+  return [
+    live.primaryKind,
+    live.primaryStatus,
+    live.activeCount,
+    live.totalCount,
+    live.label,
+    live.agentLabels?.join(','),
+    live.hasConflict,
+    live.conflictKind,
+    live.rolledUpFileCount,
+    live.completedEditCount,
+    live.totalEditCount,
+    live.verificationStatus,
+  ]
+}
+
 function flowNodeDataVisualKey(node: Node): string {
   const data = (node.data ?? {}) as Record<string, unknown>
   if (node.type === 'feature') {
@@ -676,6 +862,30 @@ function flowNodeDataVisualKey(node: Node): string {
       data.dimmed,
       data.focusOpacity,
       data.flash,
+      ...liveSummaryVisualParts(data.liveSummary),
+    ])
+  }
+  if (node.type === 'c4Shape') {
+    const members = Array.isArray(data.members) ? data.members.join(',') : ''
+    return joinFlowNodeVisualKey([
+      data.shape,
+      data.label,
+      data.description,
+      data.technology,
+      data.stereotype,
+      members,
+      data.selected,
+      data.dimmed,
+      data.canOpenGraph,
+      data.openGraphLabel,
+      ...liveSummaryVisualParts(data.liveSummary),
+    ])
+  }
+  if (node.type === 'c4Boundary') {
+    return joinFlowNodeVisualKey([
+      data.label,
+      data.description,
+      data.collapsed ? 'collapsed' : 'expanded',
     ])
   }
   if (node.type === 'map_artifact_stack') {
@@ -777,7 +987,7 @@ function buildStackFlowNode(
 }
 
 function FunctionMapCanvasInner({ bleed }: Props) {
-  const { fitView, setViewport, screenToFlowPosition, getViewport } = useReactFlow()
+  const { fitView, setViewport, screenToFlowPosition, getViewport, getNodes } = useReactFlow()
   const {
     nodes,
     edges,
@@ -786,14 +996,21 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     fileIndex,
     fileRelations,
     architecture,
+    architectureViews,
     architectureLevel,
     architectureScopeId,
-    focusedCodeNodeId,
+    activeViewKey,
+    collapsedBoundaryIds,
+    toggleBoundaryCollapsed,
+    layoutResetToken,
+    confidencePerspective,
     showArtifacts,
     selectedNodeId,
     onSelectNode,
     onSelectFile,
     search,
+    mapSearchFocus,
+    clearMapSearchFocus,
     backdropRef,
     chromeInsetsRef,
     viewportChromeRef,
@@ -802,12 +1019,16 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     flowRef,
     clearPreviewTimer,
     schedulePreview,
+    lockPreviewForNodeDrag,
+    unlockPreviewAfterNodeDrag,
+    nudgePreviewDwell,
+    previewDragLockRef,
     moveHoverPreview,
     galaxyPointerRef,
     hoverPreviewRef,
     canDrillIntoNode,
     drillIntoNode,
-    focusCodeNode,
+    drillOut,
     isLayerFocusActive,
     clearLayerFocus,
   } = useFunctionMap()
@@ -816,6 +1037,41 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   isLayerFocusActiveRef.current = isLayerFocusActive
   const bouncingNodeIds = useWorkbenchStore((s) => s.bouncingNodeIds)
   const flashKey = useWorkbenchStore((s) => s.flashKey)
+  const executionOverlay = useMergedLiveOverlay(true)
+  const runDecisions = useWorkbenchStore((s) => s.runDecisions)
+  const liveGraphFocusTaskId = useWorkbenchStore((s) => s.liveGraphFocusTaskId)
+  const liveGraphFocusRunId = useWorkbenchStore((s) => s.liveGraphFocusRunId)
+  const liveGraphHoverRunId = useWorkbenchStore((s) => s.liveGraphHoverRunId)
+  const liveGraphLocateRequest = useWorkbenchStore((s) => s.liveGraphLocateRequest)
+  const setLiveGraphFocusTask = useWorkbenchStore((s) => s.setLiveGraphFocusTask)
+  const setLiveGraphFocusRun = useWorkbenchStore((s) => s.setLiveGraphFocusRun)
+  const liveGraphShowExecutionEdges = useWorkbenchStore((s) => s.liveGraphShowExecutionEdges)
+  const liveGraphShowReadEdges = useWorkbenchStore((s) => s.liveGraphShowReadEdges)
+  const liveGraphShowImpactEdges = useWorkbenchStore((s) => s.liveGraphShowImpactEdges)
+  const labNodeFindingCounts = useProductLabStore((s) => s.nodeFindingCounts)
+  const durableGraph = useWorkbenchStore((s) => s.graph)
+  const nodeHierarchy = useMemo(
+    () => buildNodeHierarchy(durableGraph?.nodes ?? []),
+    [durableGraph?.nodes],
+  )
+  const effectiveLiveRunId = liveGraphFocusRunId ?? liveGraphHoverRunId
+  const isHoverOnlyLiveFocus =
+    !liveGraphFocusTaskId && !liveGraphFocusRunId && Boolean(liveGraphHoverRunId)
+  const liveFocusNodeIds = useMemo(() => {
+    if (!liveGraphFocusTaskId && !effectiveLiveRunId) return null
+    const base = focusNodeIdSet(
+      executionOverlay,
+      liveGraphFocusTaskId,
+      effectiveLiveRunId,
+    )
+    const expanded = new Set<string>(base)
+    for (const id of base) {
+      for (const ancestorId of nodeHierarchy.getAncestorIds(id)) {
+        expanded.add(ancestorId)
+      }
+    }
+    return expanded
+  }, [executionOverlay, liveGraphFocusTaskId, effectiveLiveRunId, nodeHierarchy])
   const mapContent = useWorkbenchStore((s) => s.mapContent)
   const selectedArtifactId = useWorkbenchStore((s) => s.selectedArtifactId)
   const mapArtifactCreateFlow = useWorkbenchStore((s) => s.mapArtifactCreateFlow)
@@ -843,13 +1099,44 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   const teamSnapshot = useWorkbenchStore((s) => s.teamSnapshot)
   const resolvedTheme = useWorkbenchStore((s) => s.resolvedTheme)
   const openNodeAgentChat = useWorkbenchStore((s) => s.openNodeAgentChat)
-  const openGlobalAgentChat = useWorkbenchStore((s) => s.openGlobalAgentChat)
   const openFileAgentChat = useWorkbenchStore((s) => s.openFileAgentChat)
+  const setLeftPanelOpen = useWorkbenchStore((s) => s.setLeftPanelOpen)
+  const clearSelection = useWorkbenchStore((s) => s.clearSelection)
+  const openMapNodeComposer = useMapNodeComposerStore((s) => s.openForNode)
+  const closeMapNodeComposer = useMapNodeComposerStore((s) => s.close)
   const { ts, messages } = useI18n()
+  const simpleMap = useWorkbenchStore((s) => s.mapDetail) === 'simple'
   const [contextMenu, setContextMenu] = useState<FunctionMapContextMenuState | null>(null)
   const [headerContextMenu, setHeaderContextMenu] =
     useState<MapArtifactHeaderContextMenuState | null>(null)
   const [selectedWorkGroupId, setSelectedWorkGroupId] = useState<string | null>(null)
+  const [selectedLiveEdge, setSelectedLiveEdge] = useState<{
+    edge: LiveExecutionEdge
+    x: number
+    y: number
+  } | null>(null)
+  const [hoveredLiveEdgeId, setHoveredLiveEdgeId] = useState<string | null>(null)
+  const handleEdgeMouseEnter = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    if ((edge.data as { liveExecution?: boolean } | undefined)?.liveExecution) {
+      setHoveredLiveEdgeId(edge.id)
+    }
+  }, [])
+  const handleEdgeMouseLeave = useCallback((_event: React.MouseEvent, edge: Edge) => {
+    setHoveredLiveEdgeId((prev) => (prev === edge.id ? null : prev))
+  }, [])
+  const nodeNameById = useMemo(
+    () => new Map((durableGraph?.nodes ?? []).map((n) => [n.id, n.name])),
+    [durableGraph?.nodes],
+  )
+  const handleEdgeClick = useCallback((event: React.MouseEvent, edge: Edge) => {
+    const liveEdge = (edge.data as { liveEdge?: LiveExecutionEdge } | undefined)?.liveEdge
+    if (!liveEdge) {
+      setSelectedLiveEdge(null)
+      return
+    }
+    event.stopPropagation()
+    setSelectedLiveEdge({ edge: liveEdge, x: event.clientX, y: event.clientY })
+  }, [])
   const [snapGuides, setSnapGuides] = useState<SnapGuideLine[]>([])
   const lastPointerClientRef = useRef<{ x: number; y: number } | null>(null)
   const dragStartPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
@@ -877,6 +1164,73 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     [architectureScopeId],
   )
 
+  const c4DiagramBase = useMemo(() => {
+    if (architecture?.notation !== 'c4') return null
+    return buildDiagram({
+      level: architectureLevel,
+      nodes: graphNodes,
+      edges: graphEdges,
+      architecture,
+      scope: architectureScope,
+      views: architectureViews,
+      ...(activeViewKey ? { viewKey: activeViewKey } : {}),
+      fileIndex,
+      fileRelations,
+      language: locale,
+    })
+  }, [
+    architecture,
+    architectureViews,
+    architectureLevel,
+    architectureScope,
+    activeViewKey,
+    graphNodes,
+    graphEdges,
+    fileIndex,
+    fileRelations,
+    locale,
+  ])
+  const [c4Diagram, setC4Diagram] = useState<C4Diagram | null>(c4DiagramBase)
+  // Layout must not fit the pre-ELK grid. The first camera is the laid-out
+  // diagram only; fitting both is the double zoom jump seen on mount.
+  const c4LayoutGenerationRef = useRef(0)
+  const c4LaidOutGenerationRef = useRef(-1)
+  const c4DiagramBaseRef = useRef(c4DiagramBase)
+  c4DiagramBaseRef.current = c4DiagramBase
+  useEffect(() => {
+    if (!c4DiagramBase) {
+      c4LaidOutGenerationRef.current = c4LayoutGenerationRef.current
+      setC4Diagram(null)
+      return
+    }
+    const generation = ++c4LayoutGenerationRef.current
+    let cancelled = false
+    void applyElkLayoutToDiagram(c4DiagramBase).then((laidOut) => {
+      if (cancelled) return
+      c4LaidOutGenerationRef.current = generation
+      setC4Diagram(laidOut)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [c4DiagramBase])
+  const c4DiagramRef = useRef(c4Diagram)
+  c4DiagramRef.current = c4Diagram
+
+  const c4NodeById = useMemo(() => {
+    if (!c4Diagram) return null
+    return new Map(c4Diagram.nodes.map((node) => [node.id, node]))
+  }, [c4Diagram])
+  const c4NodeByIdRef = useRef(c4NodeById)
+  c4NodeByIdRef.current = c4NodeById
+
+  const boundaryMembership = useMemo(() => {
+    if (!c4Diagram) return {} as Record<string, string[]>
+    return snapshotBoundaryMembers(c4Diagram.boundaries, c4Diagram.nodes)
+  }, [c4Diagram])
+  const boundaryMembershipRef = useRef(boundaryMembership)
+  boundaryMembershipRef.current = boundaryMembership
+
   const fullLayerGraph = useMemo(
     () =>
       projectArchitectureView(
@@ -886,26 +1240,32 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         architectureScope,
         fileIndex,
         fileRelations,
+        {
+          views: architectureViews,
+          ...(activeViewKey ? { viewKey: activeViewKey } : {}),
+          language: locale,
+        },
       ),
     [
       graphNodes,
       graphEdges,
       architectureLevel,
       architectureScope,
+      architectureViews,
+      activeViewKey,
       fileIndex,
       fileRelations,
+      locale,
     ],
   )
 
   const layerFocusNodeId = useMemo(() => {
     if (!isLayerFocusActive) return null
-    if (architectureLevel === 'code' && focusedCodeNodeId) {
-      return focusedCodeNodeId
-    }
     const scope = architectureScopeForSelection(
       graphNodes,
       architectureLevel,
       selectedNodeId,
+      fileIndex,
     )
     if (
       scope.focusNodeId &&
@@ -917,10 +1277,10 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   }, [
     isLayerFocusActive,
     architectureLevel,
-    focusedCodeNodeId,
     graphNodes,
     selectedNodeId,
     architectureScopeId,
+    fileIndex,
   ])
 
   const isLayeredArchitectureMap = useMemo(
@@ -996,8 +1356,22 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   /** Node ids visually elevated for the active drag (WG frame + members, or one free node). */
   const elevatedDragIdsRef = useRef<Set<string>>(new Set())
   const [layoutVersion, setLayoutVersion] = useState(0)
+  const layoutVersionRef = useRef(layoutVersion)
+  layoutVersionRef.current = layoutVersion
   const [layoutReady, setLayoutReady] = useState(false)
   const [flowHostReady, setFlowHostReady] = useState(false)
+  const c4LivePositionsRef = useRef<Record<string, { x: number; y: number }>>({})
+  const c4DirtyNodeIdsRef = useRef<Set<string>>(new Set())
+  const c4RouteRafRef = useRef<number | null>(null)
+  const c4DragActiveRef = useRef(false)
+  const c4PreviousRoutesRef = useRef<Map<string, OrthogonalRouteResult> | null>(null)
+  const c4RoutingModelRef = useRef<{ nodes: RouteRect[]; edges: RoutedEdgeSpec[] } | null>(null)
+  const pendingClickRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingPaneClickRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [c4LiveFrame, setC4LiveFrame] = useState<{
+    positions: Record<string, { x: number; y: number }>
+    routes: Map<string, OrthogonalRouteResult>
+  } | null>(null)
   const hasLaidOutRef = useRef(false)
   const layoutRafRef = useRef<number | null>(null)
   const layoutGraphKeyOnSnapshotRef = useRef<string | null>(null)
@@ -1014,8 +1388,80 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   const prevLayerFocusNodeIdRef = useRef<string | null>(layerFocusNodeId)
   const isLayerFocusAnimating = layerFocusTransitionSample !== null
 
-  const displayFeatureNodes = isLayerFocusAnimating ? fullLayerGraph.nodes : nodes
-  const displayEdges = isLayerFocusAnimating ? fullLayerGraph.edges : edges
+  const useC4Visuals = Boolean(
+    !isLayerFocusAnimating && c4Diagram && c4Diagram.nodes.length > 0,
+  )
+
+  const collapsedMemberIds = useMemo(() => {
+    const hidden = new Set<string>()
+    if (!c4Diagram) return hidden
+    for (const boundary of c4Diagram.boundaries) {
+      if (!collapsedBoundaryIds.has(boundary.id)) continue
+      for (const memberId of boundaryMembership[boundary.id] ?? []) {
+        hidden.add(memberId)
+      }
+    }
+    return hidden
+  }, [c4Diagram, collapsedBoundaryIds, boundaryMembership])
+
+  const displayFeatureNodes = useMemo(() => {
+    if (isLayerFocusAnimating) return fullLayerGraph.nodes
+    if (!useC4Visuals || !c4Diagram) return nodes
+    const byId = new Map<string, FunctionalNode>()
+    for (const node of graphNodes) byId.set(node.id, node)
+    for (const node of nodes) byId.set(node.id, node)
+    return c4Diagram.nodes
+      .map((c4Node) => byId.get(c4Node.sourceNodeId) ?? byId.get(c4Node.id))
+      .filter((node): node is FunctionalNode => Boolean(node))
+      .filter((node) => !collapsedMemberIds.has(node.id))
+      .map((node) =>
+        confidencePerspective && node.confidence < 0.6
+          ? { ...node, tags: Array.from(new Set([...node.tags, 'perspective-dim'])) }
+          : node,
+      )
+  }, [
+    isLayerFocusAnimating,
+    fullLayerGraph.nodes,
+    useC4Visuals,
+    c4Diagram,
+    nodes,
+    graphNodes,
+    collapsedMemberIds,
+    confidencePerspective,
+  ])
+
+  const displayEdges = useMemo((): FunctionalEdge[] => {
+    if (isLayerFocusAnimating) return fullLayerGraph.edges
+    if (!useC4Visuals || !c4Diagram) return edges
+    const memberToBoundary = new Map<string, string>()
+    for (const [boundaryId, memberIds] of Object.entries(boundaryMembership)) {
+      if (!collapsedBoundaryIds.has(boundaryId)) continue
+      for (const memberId of memberIds) memberToBoundary.set(memberId, boundaryId)
+    }
+    return c4Diagram.edges.map((edge) => {
+      const source = memberToBoundary.get(edge.source) ?? edge.source
+      const target = memberToBoundary.get(edge.target) ?? edge.target
+      return {
+        id: edge.id,
+        source,
+        target,
+        relation: edge.relation as FunctionalEdge['relation'],
+        label: edge.label,
+        purpose: edge.purpose,
+        technology: edge.technology,
+        confidence: edge.confidence ?? 1,
+        evidence: undefined,
+      }
+    }).filter((edge) => edge.source !== edge.target)
+  }, [
+    isLayerFocusAnimating,
+    fullLayerGraph.edges,
+    useC4Visuals,
+    c4Diagram,
+    edges,
+    boundaryMembership,
+    collapsedBoundaryIds,
+  ])
 
   const viewportPersistenceGuardRef = useRef<ReturnType<
     typeof createViewportPersistenceGuard
@@ -1420,15 +1866,150 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     [architecture],
   )
 
+  const c4BoundaryFlowNodes: Node[] = useMemo(() => {
+    if (!useC4Visuals || !c4Diagram) return []
+    return c4Diagram.boundaries.map((boundary) => {
+      const memberIds = boundaryMembership[boundary.id] ?? []
+      const collapsed = collapsedBoundaryIds.has(boundary.id)
+      const livePositions = c4LiveFrame?.positions
+      const members = collapsed
+        ? []
+        : memberIds.flatMap((id) => {
+            const node = c4NodeById?.get(id)
+            if (!node) return []
+            const position = livePositions?.[id] ?? positionsById[id] ?? node.position
+            return [
+              {
+                x: position.x,
+                y: position.y,
+                width: node.width,
+                height: node.height,
+              },
+            ]
+          })
+      const fitted = collapsed
+        ? {
+            position: boundary.position,
+            width: Math.max(180, boundary.width * 0.45),
+            height: Math.max(72, boundary.height * 0.35),
+          }
+        : fitBoundaryToMembers(boundary, members)
+      return {
+        id: boundary.id,
+        type: 'c4Boundary',
+        position: fitted.position,
+        draggable: false,
+        selectable: false,
+        focusable: false,
+        zIndex: Z_C4_BOUNDARY,
+        width: fitted.width,
+        height: fitted.height,
+        initialWidth: fitted.width,
+        initialHeight: fitted.height,
+        // Keep measured in sync — RF otherwise caches a collapsed header height
+        // and the dashed rectangle never grows to the fitted box.
+        measured: { width: fitted.width, height: fitted.height },
+        style: {
+          width: fitted.width,
+          height: fitted.height,
+          pointerEvents: 'none' as const,
+        },
+        data: {
+          label: boundary.label,
+          // The plain view drops the bracketed technology tag ("[React]") the frame carries.
+          description: simpleMap && /^\[.*\]$/u.test(boundary.description?.trim() ?? '') ? undefined : boundary.description,
+          collapsed,
+          onToggleCollapsed: () => toggleBoundaryCollapsed(boundary.id),
+        },
+      }
+    })
+  }, [
+    useC4Visuals,
+    simpleMap,
+    c4Diagram,
+    boundaryMembership,
+    c4NodeById,
+    positionsById,
+    c4LiveFrame,
+    collapsedBoundaryIds,
+    toggleBoundaryCollapsed,
+  ])
+
+  useEffect(() => {
+    if (layoutResetToken === 0) return
+    const projectKey = useWorkbenchStore.getState().project?.projectId
+    if (!projectKey || architecture?.notation !== 'c4') return
+    clearC4LayoutOverlayForView(
+      projectKey,
+      architectureLevel,
+      architectureScopeId,
+      activeViewKey,
+    )
+  }, [
+    layoutResetToken,
+    architecture?.notation,
+    architectureLevel,
+    architectureScopeId,
+    activeViewKey,
+  ])
+
   const derivedNodes: Node[] = useMemo(
     () => [
-      ...layerBandFlowNodes,
+      ...(useC4Visuals ? [] : layerBandFlowNodes),
+      ...c4BoundaryFlowNodes,
       ...workGroupFlowNodes,
       ...displayFeatureNodes.map((n) => {
         const focusOpacity = layerFocusTransitionSample
           ? (layerFocusTransitionSample.nodeOpacityById[n.id] ?? 0)
           : 1
         const searchDimmed = matchingIds !== null && !matchingIds.has(n.id)
+        const focusDimmed =
+          liveFocusNodeIds !== null && liveFocusNodeIds.size > 0 && !liveFocusNodeIds.has(n.id)
+        const nodeDimmed = searchDimmed || focusDimmed
+        const c4Node = c4NodeById?.get(n.id)
+        const width = c4Node?.width ?? NODE_WIDTH
+        const height = c4Node?.height ?? NODE_HEIGHT
+        const openGraphLabel =
+          n.level === 'context'
+            ? messages.map.node.openSystemMap
+            : n.level === 'container'
+              ? messages.map.node.openModuleMap
+              : messages.map.node.openGraph
+
+        if (useC4Visuals && c4Node) {
+          return {
+            id: n.id,
+            type: 'c4Shape',
+            position: positionsById[n.id] ?? c4Node.position,
+            draggable: focusOpacity >= 0.01 && !searchDimmed,
+            zIndex: Z_FEATURE,
+            initialWidth: width,
+            initialHeight: height,
+            style: {
+              width,
+              height,
+              ...(focusOpacity < 0.01
+                ? { pointerEvents: 'none' as const, visibility: 'hidden' as const }
+                : {}),
+            },
+            data: {
+              shape: c4Node.shape,
+              label: c4Node.label || n.name,
+              description: c4Node.description ?? nodeCardBlurb(n),
+              technology: simpleMap ? undefined : (c4Node.technology ?? n.technology),
+              stereotype: simpleMap ? undefined : c4Node.stereotype,
+              members: c4Node.members,
+              files: c4Node.files,
+              selected: n.id === selectedNodeId,
+              dimmed: nodeDimmed,
+              liveSummary: summarizeNodeLiveActivityRolledUp(executionOverlay, n.id, nodeHierarchy, runDecisions),
+              canOpenGraph: canDrillIntoNode(n.id),
+              onOpenGraph: () => drillIntoNode(n.id),
+              openGraphLabel,
+            },
+          }
+        }
+
         return {
         id: n.id,
         type: 'feature',
@@ -1458,7 +2039,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
               (n.elementType ?? 'fallback') as keyof typeof messages.map.elementTypes
             ],
           layerLabel: n.layer ? layerLabelById.get(n.layer) : undefined,
-          responsibility: n.responsibility ?? n.summary,
+          responsibility: nodeCardBlurb(n),
           purposeFirst: isPurposeFirstArchitectureLevel(n.level),
           responsibilityLabel:
             n.elementType === 'code_element'
@@ -1470,12 +2051,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
           suggestedLabel: messages.map.node.suggested,
           responsibilityMissing: messages.map.node.responsibilityMissing,
           technologyMissing: messages.map.node.technologyMissing,
-          openGraphLabel:
-            n.level === 'context'
-              ? messages.map.node.openSystemMap
-              : n.level === 'container'
-                ? messages.map.node.openModuleMap
-                : messages.map.node.openGraph,
+          openGraphLabel,
           canOpenGraph: canDrillIntoNode(n.id),
           onOpenGraph: () => drillIntoNode(n.id),
           fileCount: n.linkedFiles.length,
@@ -1492,9 +2068,11 @@ function FunctionMapCanvasInner({ bleed }: Props) {
           })(),
           isSelected: n.id === selectedNodeId,
           isBouncing: bouncingNodeIds.includes(n.id),
-          dimmed: searchDimmed,
+          dimmed: nodeDimmed,
           focusOpacity,
           flash: n.id === selectedNodeId ? flashKey : 0,
+          liveSummary: summarizeNodeLiveActivityRolledUp(executionOverlay, n.id, nodeHierarchy, runDecisions),
+          labFindingCount: labNodeFindingCounts[n.id] ?? 0,
         },
       }}),
       ...artifactFlowNodes,
@@ -1502,18 +2080,27 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     [
       workGroupFlowNodes,
       layerBandFlowNodes,
+      c4BoundaryFlowNodes,
+      labNodeFindingCounts,
+      useC4Visuals,
+      c4NodeById,
       displayFeatureNodes,
       positionsById,
       selectedNodeId,
       bouncingNodeIds,
       matchingIds,
+      liveFocusNodeIds,
       flashKey,
+      executionOverlay,
+      nodeHierarchy,
+      runDecisions,
       layoutVersion,
       layerFocusTransitionSample,
       artifactFlowNodes,
       layerLabelById,
       locale,
       messages,
+      simpleMap,
       canDrillIntoNode,
       drillIntoNode,
       teamSnapshot,
@@ -1858,6 +2445,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
         if (change.dragging === true) {
           activeDragIdsRef.current.add(change.id)
+          if (!previewDragLockRef.current) lockPreviewForNodeDrag()
           if (!dragStartPositionsRef.current.has(change.id)) {
             dragStartPositionsRef.current.set(change.id, { ...change.position })
           }
@@ -1891,6 +2479,20 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         if (change.dragging === false) {
           activeDragIdsRef.current.delete(change.id)
           draggedIdsRef.current.add(change.id)
+          if (previewDragLockRef.current) {
+            unlockPreviewAfterNodeDrag()
+            const flowNode = flowNodesRef.current.find((node) => node.id === change.id)
+            const pointer = lastPointerClientRef.current
+            const sourceNode = graphNodes.find((node) => node.id === change.id)
+            if (
+              flowNode &&
+              isArchitectureFlowNodeType(flowNode.type) &&
+              sourceNode &&
+              pointer
+            ) {
+              schedulePreview(sourceNode, pointer.x, pointer.y)
+            }
+          }
 
           if (isMapWorkGroupNodeId(change.id)) {
             const memberNodeIds =
@@ -1942,12 +2544,13 @@ function FunctionMapCanvasInner({ bleed }: Props) {
               mapState?.artifacts ?? [],
               mapState?.workGroups ?? [],
             )
+            const c4Size = c4NodeByIdRef.current?.get(change.id)
             const moving: BoundsRect = {
               id: change.id,
               x: change.position.x,
               y: change.position.y,
-              width: NODE_WIDTH,
-              height: NODE_HEIGHT,
+              width: c4Size?.width ?? NODE_WIDTH,
+              height: c4Size?.height ?? NODE_HEIGHT,
             }
             const sep = separateFromObstacles(moving, frames)
             const resolved = {
@@ -1963,11 +2566,32 @@ function FunctionMapCanvasInner({ bleed }: Props) {
                 },
               }
             }
+            const projectKey = useWorkbenchStore.getState().project?.projectId
+            if (projectKey && architecture?.notation === 'c4') {
+              upsertC4LayoutPositions(
+                projectKey,
+                architectureLevel,
+                architectureScopeId,
+                { [change.id]: resolved },
+                activeViewKey,
+              )
+            }
             pendingDragEndPositionsRef.current.set(change.id, resolved)
             draggedIdsRef.current.delete(change.id)
             elevatedDragIdsRef.current.clear()
             clearDragElevation(setFlowNodes)
             dragStartPositionsRef.current.delete(change.id)
+            if (c4DragActiveRef.current || c4Size) {
+              c4DragActiveRef.current = false
+              if (c4RouteRafRef.current != null) {
+                cancelAnimationFrame(c4RouteRafRef.current)
+                c4RouteRafRef.current = null
+              }
+              c4LivePositionsRef.current = {}
+              c4DirtyNodeIdsRef.current.clear()
+              setC4LiveFrame(null)
+              setLayoutVersion((version) => version + 1)
+            }
             nextChanges.push({
               ...change,
               position: resolved,
@@ -1981,7 +2605,19 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
       onNodesChangeInternal(nextChanges)
     },
-    [handleArtifactDragEnd, handleWorkGroupDragEnd, onNodesChangeInternal, setFlowNodes],
+    [
+      architecture,
+      architectureLevel,
+      architectureScopeId,
+      handleArtifactDragEnd,
+      handleWorkGroupDragEnd,
+      onNodesChangeInternal,
+      setFlowNodes,
+      lockPreviewForNodeDrag,
+      unlockPreviewAfterNodeDrag,
+      schedulePreview,
+      graphNodes,
+    ],
   )
 
   const applyArtifactSnapDuringDrag = useCallback(
@@ -2033,8 +2669,134 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     [contactGapBetweenArtifacts, getSnapTargetBounds, getViewport, setFlowNodes],
   )
 
+  const fitLiveBoundaries = useCallback(
+    (positionOverrides: Record<string, { x: number; y: number }>) => {
+      const membership = boundaryMembershipRef.current
+      const sizes = c4NodeByIdRef.current
+      setFlowNodes((current) => {
+        let changed = false
+        const next = current.map((node) => {
+          if (node.type !== 'c4Boundary') return node
+          const memberIds = membership[node.id] ?? []
+          const members: Array<{ x: number; y: number; width: number; height: number }> = []
+          for (const id of memberIds) {
+            const sized = sizes?.get(id)
+            const flow = current.find((candidate) => candidate.id === id)
+            const override = positionOverrides[id]
+            const x = override?.x ?? flow?.position.x
+            const y = override?.y ?? flow?.position.y
+            if (x == null || y == null) continue
+            members.push({
+              x,
+              y,
+              width:
+                sized?.width ??
+                (typeof flow?.width === 'number' ? flow.width : NODE_WIDTH),
+              height:
+                sized?.height ??
+                (typeof flow?.height === 'number' ? flow.height : NODE_HEIGHT),
+            })
+          }
+          const width =
+            typeof node.style?.width === 'number'
+              ? node.style.width
+              : typeof node.width === 'number'
+                ? node.width
+                : 0
+          const height =
+            typeof node.style?.height === 'number'
+              ? node.style.height
+              : typeof node.height === 'number'
+                ? node.height
+                : 0
+          const fitted = fitBoundaryToMembers(
+            { position: node.position, width, height },
+            members,
+          )
+          if (
+            fitted.position.x === node.position.x &&
+            fitted.position.y === node.position.y &&
+            fitted.width === width &&
+            fitted.height === height
+          ) {
+            return node
+          }
+          changed = true
+          return {
+            ...node,
+            position: fitted.position,
+            width: fitted.width,
+            height: fitted.height,
+            initialWidth: fitted.width,
+            initialHeight: fitted.height,
+            measured: { width: fitted.width, height: fitted.height },
+            style: {
+              ...node.style,
+              width: fitted.width,
+              height: fitted.height,
+              pointerEvents: 'none' as const,
+            },
+          }
+        })
+        return changed ? next : current
+      })
+    },
+    [setFlowNodes],
+  )
+
+  const scheduleC4LiveRoute = useCallback(() => {
+    if (c4RouteRafRef.current != null) return
+    const run = () => {
+      c4RouteRafRef.current = null
+      if (!c4DragActiveRef.current) return
+      const model = c4RoutingModelRef.current
+      if (!model) return
+      const dirtyNodeIds = c4DirtyNodeIdsRef.current
+      c4DirtyNodeIdsRef.current = new Set()
+      const positions = c4LivePositionsRef.current
+      const nodes = model.nodes.map((node) => {
+        const live = positions[node.id]
+        return live ? { ...node, x: live.x, y: live.y } : node
+      })
+      const started = performance.now()
+      const routes = liveRouteFrame({
+        nodes,
+        edges: model.edges,
+        previous: c4PreviousRoutesRef.current,
+        dirtyNodeIds,
+        mode: 'incremental',
+        clearance: 36,
+      })
+      const slow = performance.now() - started > 16
+      const followUp = () => {
+        if (c4RouteRafRef.current != null) return
+        c4RouteRafRef.current = requestAnimationFrame(run)
+      }
+      if (!c4DragActiveRef.current) return
+      if (slow && c4DirtyNodeIdsRef.current.size > 0) {
+        followUp()
+        return
+      }
+      c4PreviousRoutesRef.current = routes
+      setC4LiveFrame({
+        positions: { ...positions },
+        routes,
+      })
+      if (c4DirtyNodeIdsRef.current.size > 0) followUp()
+    }
+    c4RouteRafRef.current = requestAnimationFrame(run)
+  }, [])
+
   const onNodeDragStart: OnNodeDrag = useCallback(
     (_event, node) => {
+      lockPreviewForNodeDrag()
+      if (node.type === 'c4Shape') {
+        c4DragActiveRef.current = true
+        if (pendingPaneClickRef.current) {
+          clearTimeout(pendingPaneClickRef.current)
+          pendingPaneClickRef.current = null
+        }
+      }
       const elevateIds = new Set<string>([node.id])
       if (isMapWorkGroupNodeId(node.id)) {
         const workGroups = useWorkbenchStore.getState().mapContent?.workGroups ?? []
@@ -2060,7 +2822,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         }),
       )
     },
-    [setFlowNodes],
+    [lockPreviewForNodeDrag, setFlowNodes],
   )
 
   const onNodeDrag: OnNodeDrag = useCallback(
@@ -2071,6 +2833,17 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
       if (isMapArtifactCanvasNodeId(node.id)) {
         applyArtifactSnapDuringDrag(node)
+        return
+      }
+
+      if (node.type === 'c4Shape') {
+        c4LivePositionsRef.current = {
+          ...c4LivePositionsRef.current,
+          [node.id]: { x: node.position.x, y: node.position.y },
+        }
+        c4DirtyNodeIdsRef.current.add(node.id)
+        fitLiveBoundaries(c4LivePositionsRef.current)
+        scheduleC4LiveRoute()
         return
       }
 
@@ -2110,16 +2883,17 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         }),
       )
     },
-    [applyArtifactSnapDuringDrag, setFlowNodes],
+    [applyArtifactSnapDuringDrag, fitLiveBoundaries, scheduleC4LiveRoute, setFlowNodes],
   )
 
   const trackPointerMove = useCallback((event: ReactMouseEvent) => {
     lastPointerClientRef.current = { x: event.clientX, y: event.clientY }
     galaxyPointerRef.current = { clientX: event.clientX, clientY: event.clientY }
-    if (hoverPreviewRef.current) {
+    nudgePreviewDwell(event.clientX, event.clientY)
+    if (hoverPreviewRef.current && !previewDragLockRef.current) {
       moveHoverPreview(event.clientX, event.clientY)
     }
-  }, [galaxyPointerRef, hoverPreviewRef, moveHoverPreview])
+  }, [galaxyPointerRef, hoverPreviewRef, moveHoverPreview, nudgePreviewDwell, previewDragLockRef])
 
   useEffect(() => {
     if (
@@ -2203,6 +2977,22 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         ) {
           return existing
         }
+        // Live boundary geometry is owned by fitLiveBoundaries while a C4 node
+        // is dragged — don't let a stale derived frame overwrite it.
+        if (existing && n.type === 'c4Boundary' && c4DragActiveRef.current) {
+          const merged = mergeDerivedFlowNode(n, existing)
+          return {
+            ...merged,
+            position: existing.position,
+            width: existing.width,
+            height: existing.height,
+            initialWidth: existing.initialWidth,
+            initialHeight: existing.initialHeight,
+            measured: existing.measured,
+            style: existing.style,
+            zIndex: existing.zIndex ?? n.zIndex,
+          }
+        }
         // Keep drag-time elevation (and live WG-member follow positions) stable.
         if (existing && elevatedDragIdsRef.current.has(n.id)) {
           const merged = mergeDerivedFlowNode(n, existing)
@@ -2230,7 +3020,8 @@ function FunctionMapCanvasInner({ bleed }: Props) {
           existing.style?.height !== n.style?.height ||
           existing.style?.opacity !== n.style?.opacity ||
           existing.style?.pointerEvents !== n.style?.pointerEvents ||
-          existing.style?.visibility !== n.style?.visibility
+          existing.style?.visibility !== n.style?.visibility ||
+          existing.draggable !== n.draggable
         ) {
           changed = true
           return mergeDerivedFlowNode(n, existing)
@@ -2290,8 +3081,6 @@ function FunctionMapCanvasInner({ bleed }: Props) {
       flowRef.current = el
       backdropRef.current = el
       if (el) {
-        layoutRef.current = null
-        setLayoutReady(false)
         syncChromeInsetCssVars()
       }
       setFlowHostReady((prev) => {
@@ -2304,29 +3093,188 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
   const flowEdges: Edge[] = useMemo(() => {
     const isLayeredArchitecture =
-      displayFeatureNodes.length > 0 && displayFeatureNodes.every((node) => node.layer)
+      !useC4Visuals &&
+      displayFeatureNodes.length > 0 &&
+      displayFeatureNodes.every((node) => node.layer)
     const resolveEdgeOpacity = (edgeId: string, sourceId: string, targetId: string) => {
       const focusOpacity = layerFocusTransitionSample
         ? (layerFocusTransitionSample.edgeOpacityById[edgeId] ?? 0)
         : 1
       const searchOpacity =
         matchingIds && (!matchingIds.has(sourceId) || !matchingIds.has(targetId)) ? 0.2 : 1
-      return focusOpacity * searchOpacity
+      const liveFocusOpacity =
+        liveFocusNodeIds && liveFocusNodeIds.size > 0
+          ? liveFocusNodeIds.has(sourceId) && liveFocusNodeIds.has(targetId)
+            ? 1
+            : isHoverOnlyLiveFocus
+              ? 0.35
+              : 0.18
+          : 1
+      return focusOpacity * searchOpacity * liveFocusOpacity
     }
-    const graphEdges = displayEdges.map((e) => {
+
+    const liveExecEdges =
+      liveGraphShowExecutionEdges || liveGraphShowImpactEdges
+        ? deriveExecutionEdges(executionOverlay, {
+            focusTaskId: liveGraphFocusTaskId,
+            focusRunId: liveGraphFocusRunId,
+            currentTaskOnly: !liveGraphFocusTaskId && !liveGraphFocusRunId,
+            includeReadContext:
+              liveGraphShowExecutionEdges &&
+              (liveGraphShowReadEdges ||
+                Boolean(liveGraphFocusTaskId || liveGraphFocusRunId)),
+            includeDelegation: liveGraphShowExecutionEdges,
+            includeImpact: liveGraphShowImpactEdges,
+            resolveImpactDependents: durableGraph
+              ? (nodeId) =>
+                  impactStructureGraph(durableGraph, nodeId, { depth: 1 }).dependents.map(
+                    (item) => item.id,
+                  )
+              : undefined,
+          })
+        : []
+    const visibleNodeIds = new Set(displayFeatureNodes.map((node) => node.id))
+    const liveExecFlowEdges: Edge[] = rollupExecutionEdgesToVisible(
+      liveExecEdges,
+      visibleNodeIds,
+      nodeHierarchy,
+    ).map((edge) =>
+      toLiveExecutionFlowEdge(edge, {
+        resolveOpacity: resolveEdgeOpacity,
+        hoveredEdgeId: hoveredLiveEdgeId,
+        agentLabel: executionOverlay?.agentLabelByRunId[edge.runId],
+      }),
+    )
+    const livePositions = c4LiveFrame?.positions
+    const c4Obstacles = useC4Visuals
+      ? displayFeatureNodes.map((node) => {
+          const c4 = c4NodeById?.get(node.id)
+          const pos =
+            livePositions?.[node.id] ?? positionsById[node.id] ?? c4?.position ?? { x: 0, y: 0 }
+          return {
+            id: node.id,
+            x: pos.x,
+            y: pos.y,
+            width: c4?.width ?? NODE_WIDTH,
+            height: c4?.height ?? NODE_HEIGHT,
+            shape: c4?.shape,
+          }
+        })
+      : undefined
+    const c4ObstacleById = c4Obstacles
+      ? new Map(c4Obstacles.map((rect) => [rect.id, rect]))
+      : null
+    const c4EdgeSpecs: RoutedEdgeSpec[] | null =
+      useC4Visuals && c4ObstacleById
+        ? displayEdges.map((e) => {
+            const source = c4ObstacleById.get(e.source)
+            const target = c4ObstacleById.get(e.target)
+            const relationI18n =
+              messages.map.relations[e.relation as keyof typeof messages.map.relations]
+            const denseC4 = displayEdges.length > 8
+            // Plain view: what the connection is for, never just its protocol.
+            const compactLabel = formatC4EdgeLabel(
+              e.label,
+              simpleMap ? undefined : e.technology,
+              e.relation,
+              relationI18n,
+              denseC4 && !simpleMap ? 'tech' : 'full',
+            )
+            const fit =
+              compactLabel && source && target
+                ? fitEdgeLabel(compactLabel, source, target)
+                : null
+            return {
+              id: e.id,
+              source: e.source,
+              target: e.target,
+              labelText: compactLabel || undefined,
+              labelBox: fit
+                ? { width: fit.boxWidth, height: fit.boxHeight }
+                : { width: 96, height: 22 },
+            }
+          })
+        : null
+    if (c4Obstacles && c4EdgeSpecs) {
+      c4RoutingModelRef.current = { nodes: c4Obstacles, edges: c4EdgeSpecs }
+    } else {
+      c4RoutingModelRef.current = null
+    }
+    const c4Routes = c4LiveFrame?.routes
+      ? c4LiveFrame.routes
+      : c4Obstacles && c4EdgeSpecs
+        ? routeAllOrthogonalEdges({
+            nodes: c4Obstacles,
+            edges: c4EdgeSpecs,
+            clearance: 36,
+          })
+        : null
+    if (!c4LiveFrame && c4Routes) {
+      c4PreviousRoutesRef.current = c4Routes
+    }
+    const graphEdges = displayEdges.map((e, edgeIndex) => {
       const color = EDGE_COLORS[e.relation]
+      const relationI18n =
+        messages.map.relations[e.relation as keyof typeof messages.map.relations]
+      const denseC4 = useC4Visuals && displayEdges.length > 8
+      const compactLabel = formatC4EdgeLabel(
+        e.label,
+        simpleMap ? undefined : e.technology,
+        e.relation,
+        relationI18n,
+        denseC4 && !simpleMap ? 'tech' : 'full',
+      )
+      const parallel = useC4Visuals
+        ? parallelEdgeIndex(displayEdges, e.id, e.source, e.target)
+        : { parallelIndex: 0, parallelCount: 1 }
+      const precomputed = c4Routes?.get(e.id)
       return {
         id: e.id,
         source: e.source,
         target: e.target,
-        type: 'floatingStraight' as const,
+        type: (useC4Visuals ? 'c4Orthogonal' : 'floatingStraight') as
+          | 'c4Orthogonal'
+          | 'floatingStraight',
         animated: false,
         data: {
           evidence: e.evidence,
           purpose: e.purpose,
-          detailVisibility: isLayeredArchitecture || displayEdges.length > 6 ? 'hover' : 'always',
-          technology: e.technology,
+          detailVisibility:
+            useC4Visuals
+              ? denseC4
+                ? 'hover'
+                : 'always'
+              : isLayeredArchitecture || displayEdges.length > 6
+                ? 'hover'
+                : 'always',
+          technology: simpleMap ? undefined : e.technology,
           relationship: e.label,
+          ...(useC4Visuals
+            ? {
+                parallelIndex: parallel.parallelIndex,
+                parallelCount: parallel.parallelCount,
+                edgeIndex,
+                obstacles: c4Obstacles,
+                ...(precomputed
+                  ? {
+                      sourceSide: precomputed.sourceSide,
+                      targetSide: precomputed.targetSide,
+                      sourceAlong: precomputed.sourceAlong,
+                      targetAlong: precomputed.targetAlong,
+                      precomputedRoute: {
+                        points: precomputed.points,
+                        label: precomputed.label,
+                        path: precomputed.path,
+                        labelRect: precomputed.labelRect,
+                        sourceSide: precomputed.sourceSide,
+                        targetSide: precomputed.targetSide,
+                        sourceAlong: precomputed.sourceAlong,
+                        targetAlong: precomputed.targetAlong,
+                      },
+                    }
+                  : {}),
+              }
+            : {}),
         },
         markerEnd: {
           type: MarkerType.ArrowClosed,
@@ -2340,11 +3288,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
           strokeDasharray: e.relation === 'depends_on' || e.confidence < 0.8 ? '6 4' : undefined,
           opacity: resolveEdgeOpacity(e.id, e.source, e.target),
         },
-        label: isLayeredArchitecture
-          ? undefined
-          : e.label ??
-            messages.map.relations[e.relation as keyof typeof messages.map.relations] ??
-            e.relation.replace(/_/g, ' '),
+        label: isLayeredArchitecture ? undefined : compactLabel || undefined,
         labelStyle: { fill: 'var(--color-text-primary)', fontSize: 11, fontWeight: 650 },
         labelBgStyle: {
           fill: 'var(--color-bg-elevated)',
@@ -2362,7 +3306,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     })
 
     if (!showArtifacts) {
-      return graphEdges
+      return [...graphEdges, ...liveExecFlowEdges]
     }
 
     const featureNodeIds = new Set(displayFeatureNodes.map((n) => n.id))
@@ -2451,7 +3395,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
       })
     }
 
-    return [...graphEdges, ...artifactLinkEdges]
+    return [...graphEdges, ...artifactLinkEdges, ...liveExecFlowEdges]
   }, [
     displayEdges,
     displayFeatureNodes,
@@ -2460,15 +3404,72 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     messages,
     showArtifacts,
     layerFocusTransitionSample,
+    useC4Visuals,
+    c4NodeById,
+    positionsById,
+    c4LiveFrame,
+    executionOverlay,
+    nodeHierarchy,
+    liveGraphFocusTaskId,
+    liveGraphFocusRunId,
+    liveGraphShowExecutionEdges,
+    liveGraphShowReadEdges,
+    liveGraphShowImpactEdges,
+    liveFocusNodeIds,
+    isHoverOnlyLiveFocus,
+    hoveredLiveEdgeId,
+    durableGraph,
+    simpleMap,
   ])
 
-  const pendingClickRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingPaneClickRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    if (!liveGraphLocateRequest) return
+    const touched = focusNodeIdSet(executionOverlay, null, liveGraphLocateRequest.runId)
+    if (touched.size === 0) return
+    const visibleSet = new Set(displayFeatureNodes.map((n) => n.id))
+    const targetIds = new Set<string>()
+    for (const id of touched) {
+      if (visibleSet.has(id)) {
+        targetIds.add(id)
+        continue
+      }
+      const ancestor = nodeHierarchy.getAncestorIds(id).find((anc) => visibleSet.has(anc))
+      if (ancestor) targetIds.add(ancestor)
+    }
+    if (targetIds.size === 0) return
+    void fitView({
+      nodes: [...targetIds].map((id) => ({ id })),
+      padding: 0.28,
+      duration: reducedMotion ? 0 : 320,
+    })
+  }, [liveGraphLocateRequest, executionOverlay, displayFeatureNodes, nodeHierarchy, fitView, reducedMotion])
+
+  useEffect(() => {
+    if (!liveGraphFocusTaskId && !liveGraphFocusRunId) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      const target = event.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      setLiveGraphFocusTask(null)
+      setLiveGraphFocusRun(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [liveGraphFocusTaskId, liveGraphFocusRunId, setLiveGraphFocusTask, setLiveGraphFocusRun])
 
   useEffect(() => {
     return () => {
       if (pendingClickRef.current) clearTimeout(pendingClickRef.current)
       if (pendingPaneClickRef.current) clearTimeout(pendingPaneClickRef.current)
+      if (c4RouteRafRef.current != null) cancelAnimationFrame(c4RouteRafRef.current)
     }
   }, [])
 
@@ -2490,15 +3491,39 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     }
   }, [bleed, flowRef, viewportChromeRef, chromeInsetsRef])
 
-  const nodesRef = useRef(nodes)
-  nodesRef.current = nodes
-  const edgesRef = useRef(edges)
-  edgesRef.current = edges
+  const nodesRef = useRef(displayFeatureNodes)
+  nodesRef.current = displayFeatureNodes
+  const edgesRef = useRef(displayEdges)
+  edgesRef.current = displayEdges
+
+  const c4LayoutSignature = useMemo(() => {
+    if (!c4Diagram) return ''
+    return c4Diagram.nodes
+      .map(
+        (node) =>
+          `${node.id}:${Math.round(node.position.x)},${Math.round(node.position.y)}`,
+      )
+      .join(';')
+  }, [c4Diagram])
 
   const graphLayoutKey = useMemo(
     () =>
-      `${nodes.map((n) => n.id).join('\0')}|${edges.map((e) => `${e.source}>${e.target}`).join('\0')}`,
-    [nodes, edges],
+      [
+        architectureLevel,
+        architectureScopeId ?? '',
+        useC4Visuals ? 'c4' : 'legacy',
+        displayFeatureNodes.map((n) => n.id).join('\0'),
+        displayEdges.map((e) => `${e.source}>${e.target}`).join('\0'),
+        c4LayoutSignature,
+      ].join('|'),
+    [
+      architectureLevel,
+      architectureScopeId,
+      useC4Visuals,
+      displayFeatureNodes,
+      displayEdges,
+      c4LayoutSignature,
+    ],
   )
   const graphLayoutKeyRef = useRef(graphLayoutKey)
   graphLayoutKeyRef.current = graphLayoutKey
@@ -2544,6 +3569,14 @@ function FunctionMapCanvasInner({ bleed }: Props) {
       }
       if (currentNodes.length === 0) return
       if (bleed && !isBleedChromeReady()) return
+      if (
+        c4DiagramBaseRef.current &&
+        c4LaidOutGenerationRef.current !== c4LayoutGenerationRef.current
+      ) {
+        // Pre-ELK grid is still the displayed diagram. Fitting it, then fitting
+        // the laid-out result, is the double camera jump.
+        return
+      }
 
       const isUserManipulatingCanvas =
         resizingIdsRef.current.size > 0 ||
@@ -2557,6 +3590,11 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
       const chromeInsets = chromeInsetsRef.current
       let safe = measureSafeRect(flow, !!bleed, viewportChromeRef.current, chromeInsets)
+      if (safe?.provisional) {
+        // Full-canvas fallback is replaced as soon as the chrome sentinel measures.
+        // Committing it moves the camera (same zoom, large pan) a frame later.
+        return
+      }
       if (!safe && bleed) {
         // Chrome sentinel may not be ready on the first paint — use non-bleed bounds.
         safe = measureSafeRect(flow, false, null, chromeInsets)
@@ -2620,20 +3658,55 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         return
       }
 
-      const snapshot = buildLayout(
-        currentNodes,
-        edgesRef.current.map((e) => ({ source: e.source, target: e.target })),
-        architecture?.layers ?? [],
-        safe,
-      )
+      const activeC4 = c4DiagramRef.current
+      const snapshot =
+        activeC4 && activeC4.nodes.length > 0
+          ? (() => {
+              const c4Layout = layoutFromC4Diagram(activeC4, safe)
+              const projectKey = useWorkbenchStore.getState().project?.projectId
+              const overlay = projectKey
+                ? loadC4LayoutOverlay(projectKey)
+                : { version: 2 as const, positions: {}, collapsedBoundaries: {} }
+              const positionsById = applyOverlayToPositions(
+                overlay,
+                architectureLevel,
+                architectureScopeId,
+                c4Layout.positionsById,
+                activeViewKey,
+              )
+              if (projectKey) {
+                pruneC4LayoutOverlayForView(
+                  projectKey,
+                  architectureLevel,
+                  architectureScopeId,
+                  Object.keys(positionsById),
+                  activeViewKey,
+                )
+              }
+              return {
+                area: c4Layout.area,
+                positionsById,
+                layerBands: [] as ArchitectureLayerBandLayout[],
+                viewport: c4Layout.viewport,
+              }
+            })()
+          : buildLayout(
+              currentNodes,
+              edgesRef.current.map((e) => ({ source: e.source, target: e.target })),
+              architecture?.layers ?? [],
+              safe,
+            )
       const sanitizedSnapshot: LayoutSnapshot = {
         ...snapshot,
-        layerBands: sanitizeLayoutBands(
-          snapshot.layerBands,
-          currentNodes,
-          snapshot.positionsById,
-          architecture?.layers,
-        ),
+        layerBands:
+          activeC4 && activeC4.nodes.length > 0
+            ? []
+            : sanitizeLayoutBands(
+                snapshot.layerBands,
+                currentNodes,
+                snapshot.positionsById,
+                architecture?.layers,
+              ),
       }
       const snapshotsEqual = previous
         ? layoutSnapshotsEqual(previous, sanitizedSnapshot)
@@ -2878,7 +3951,8 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   )
 
   useLayoutEffect(() => {
-    if (!flowHostReady || !isLayeredArchitectureMap) {
+    const c4OwnsCanvas = Boolean(c4Diagram && c4Diagram.nodes.length > 0)
+    if (!flowHostReady || !isLayeredArchitectureMap || c4OwnsCanvas) {
       prevLayerFocusActiveRef.current = isLayerFocusActive
       prevLayerFocusNodeIdRef.current = layerFocusNodeId
       return
@@ -2905,6 +3979,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   }, [
     flowHostReady,
     isLayeredArchitectureMap,
+    c4Diagram,
     isLayerFocusActive,
     layerFocusNodeId,
     startLayerFocusTransition,
@@ -2950,18 +4025,71 @@ function FunctionMapCanvasInner({ bleed }: Props) {
   }, [applyLayout, scheduleApplyLayout, flowRef, viewportChromeRef, graphLayoutKey, nodes.length, bleed, flowHostReady])
 
   // Fallback: reveal the canvas even if the first layout pass is skipped mid-drag.
+  // Wait until ELK has published; revealing the pre-ELK grid is the zoom flash.
   useEffect(() => {
     if (layoutReady) return
+    if (
+      c4DiagramBaseRef.current &&
+      c4LaidOutGenerationRef.current !== c4LayoutGenerationRef.current
+    ) {
+      return
+    }
     const timer = window.setTimeout(() => {
       setLayoutReady(true)
     }, 120)
     return () => window.clearTimeout(timer)
-  }, [layoutReady])
+  }, [layoutReady, c4Diagram])
 
   useEffect(() => {
     const guard = viewportPersistenceGuardRef.current
     if (guard) fitSingleMatchingNode(matchingIds, fitView, guard, FIT_MAX_ZOOM)
   }, [matchingIds, fitView])
+
+  useEffect(() => {
+    if (!mapSearchFocus) return
+    if (mapSearchFocus.workGroupId) {
+      setSelectedWorkGroupId(mapSearchFocus.workGroupId)
+    }
+    const focus = mapSearchFocus
+    let cancelled = false
+    let raf = 0
+    let frames = 0
+    let quietFrames = 0
+    let lastLayout = layoutVersionRef.current
+    const tick = () => {
+      if (cancelled) return
+      frames += 1
+      const layoutNow = layoutVersionRef.current
+      if (layoutNow !== lastLayout) {
+        lastLayout = layoutNow
+        quietFrames = 0
+      } else {
+        quietFrames += 1
+      }
+      const present = getNodes().some((node) => node.id === focus.canvasNodeId)
+      if (present && quietFrames >= 8) {
+        viewportPersistenceGuardRef.current?.suppressFor(400)
+        void fitView({
+          nodes: [{ id: focus.canvasNodeId }],
+          padding: 0.5,
+          duration: 280,
+          maxZoom: FIT_MAX_ZOOM,
+        })
+        clearMapSearchFocus()
+        return
+      }
+      if (frames >= 180) {
+        clearMapSearchFocus()
+        return
+      }
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => {
+      cancelled = true
+      cancelAnimationFrame(raf)
+    }
+  }, [mapSearchFocus, clearMapSearchFocus, fitView, getNodes])
 
   const handleMoveEnd = useCallback((_event: unknown, viewport: Viewport) => {
     if (viewportPersistenceGuardRef.current?.isSuppressed()) return
@@ -3114,46 +4242,48 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
   const handleNodeClick = useCallback(
     (_event: React.MouseEvent, node: Node) => {
+      setSelectedLiveEdge(null)
       if (node.type === 'map_workgroup') {
         if (pendingClickRef.current) clearTimeout(pendingClickRef.current)
         setSelectedWorkGroupId(node.id)
         selectArtifact(null)
+        closeMapNodeComposer()
         return
       }
-      if (node.type !== 'feature') {
+      if (!isArchitectureFlowNodeType(node.type)) {
         if (pendingClickRef.current) clearTimeout(pendingClickRef.current)
         const artifactId =
           typeof node.data?.artifactId === 'string' ? node.data.artifactId : node.id
         setSelectedWorkGroupId(null)
         selectArtifact(artifactId)
+        closeMapNodeComposer()
         return
       }
+      // Single-click selects (opens detail drawer). Double-click opens Code / Diff
+      // for code-file nodes — do not jump to the editor on first click.
       if (pendingClickRef.current) clearTimeout(pendingClickRef.current)
-      const sourceNode = nodes.find((candidate) => candidate.id === node.id)
-      const codeTarget = resolveCodeNodeTarget(sourceNode)
       pendingClickRef.current = setTimeout(() => {
         pendingClickRef.current = null
-        if (codeTarget) {
-          void focusCodeNodeForMap(codeTarget, {
-            focusCodeNode,
-            selectNode: onSelectNode,
-          })
-          return
-        }
         void onSelectNode(node.id)
+        setLeftPanelOpen(true)
+        openMapNodeComposer(node.id)
       }, 280)
     },
-    [nodes, focusCodeNode, onSelectNode, selectArtifact],
+    [closeMapNodeComposer, onSelectNode, openMapNodeComposer, selectArtifact, setLeftPanelOpen],
   )
 
   const handleNodeMouseEnter = useCallback(
     (event: React.MouseEvent, node: Node) => {
-      if (node.type !== 'feature') return
-      const sourceNode = fullLayerGraph.nodes.find((n) => n.id === node.id)
+      if (previewDragLockRef.current) return
+      if (!isArchitectureFlowNodeType(node.type)) return
+      const sourceNode =
+        displayFeatureNodes.find((n) => n.id === node.id) ??
+        fullLayerGraph.nodes.find((n) => n.id === node.id) ??
+        graphNodes.find((n) => n.id === node.id)
       if (!sourceNode) return
       schedulePreview(sourceNode, event.clientX, event.clientY)
     },
-    [fullLayerGraph.nodes, schedulePreview],
+    [displayFeatureNodes, fullLayerGraph.nodes, graphNodes, previewDragLockRef, schedulePreview],
   )
 
   const handleNodeMouseLeave = useCallback(() => {
@@ -3168,20 +4298,32 @@ function FunctionMapCanvasInner({ bleed }: Props) {
     }
   }, [])
 
-  const exitLayerFocusFromBlank = useCallback(() => {
+  const navigateUpFromBlank = useCallback(() => {
     cancelPendingPaneClick()
-    if (!isLayerFocusActiveRef.current) return false
+    const action = resolveMapBlankDoubleClickAction({
+      isLayerFocusActive: isLayerFocusActiveRef.current,
+      hasArchitectureScope: Boolean(architectureScopeId),
+    })
+    if (action === 'none') return false
+
     blurActiveNoteEditor()
     handleNodeMouseLeave()
     selectArtifact(null)
     setSelectedWorkGroupId(null)
-    clearLayerFocus()
     setContextMenu(null)
     setHeaderContextMenu(null)
+
+    if (action === 'clear-layer-focus') {
+      clearLayerFocus()
+      return true
+    }
+    drillOut()
     return true
   }, [
+    architectureScopeId,
     cancelPendingPaneClick,
     clearLayerFocus,
+    drillOut,
     handleNodeMouseLeave,
     selectArtifact,
   ])
@@ -3194,17 +4336,22 @@ function FunctionMapCanvasInner({ bleed }: Props) {
       const onPane = Boolean(target?.closest('.react-flow__pane'))
       const onNode = Boolean(target?.closest('.react-flow__node'))
       if (!onPane || onNode) return
-      exitLayerFocusFromBlank()
+      navigateUpFromBlank()
     }
     host.addEventListener('dblclick', onNativeDblClick)
     return () => host.removeEventListener('dblclick', onNativeDblClick)
-  }, [flowRef, flowHostReady, exitLayerFocusFromBlank])
+  }, [flowRef, flowHostReady, navigateUpFromBlank])
 
   const handlePaneClick = useCallback(
     (event: React.MouseEvent) => {
       if (event.button !== 0) return
+      if (pendingClickRef.current) {
+        clearTimeout(pendingClickRef.current)
+        pendingClickRef.current = null
+      }
+      closeMapNodeComposer()
       if (event.detail >= 2) {
-        exitLayerFocusFromBlank()
+        navigateUpFromBlank()
         return
       }
       cancelPendingPaneClick()
@@ -3214,17 +4361,20 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         handleNodeMouseLeave()
         selectArtifact(null)
         setSelectedWorkGroupId(null)
-        openGlobalAgentChat()
+        clearSelection()
+        setLeftPanelOpen(false)
         setContextMenu(null)
         setHeaderContextMenu(null)
       }, 280)
     },
     [
       cancelPendingPaneClick,
-      exitLayerFocusFromBlank,
+      clearSelection,
+      closeMapNodeComposer,
+      navigateUpFromBlank,
       handleNodeMouseLeave,
       selectArtifact,
-      openGlobalAgentChat,
+      setLeftPanelOpen,
     ],
   )
 
@@ -3242,10 +4392,12 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
   const handleNodeContextMenu = useCallback(
     (event: ReactMouseEvent | MouseEvent, node: Node) => {
-      if (node.type !== 'feature') return
+      if (!isArchitectureFlowNodeType(node.type)) return
       event.preventDefault()
       setHeaderContextMenu(null)
-      const featureNode = nodes.find((candidate) => candidate.id === node.id)
+      const featureNode =
+        nodes.find((candidate) => candidate.id === node.id) ??
+        graphNodes.find((candidate) => candidate.id === node.id)
       const codeTarget = resolveCodeNodeTarget(featureNode)
       setContextMenu({
         x: event.clientX,
@@ -3260,7 +4412,7 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         anchorParentNodeId: codeTarget?.parentNodeId,
       })
     },
-    [nodes],
+    [nodes, graphNodes],
   )
 
   const handleContextMenuSelect = useCallback(
@@ -3295,35 +4447,53 @@ function FunctionMapCanvasInner({ bleed }: Props) {
 
   const handleNodeDoubleClick = useCallback(
     (_event: React.MouseEvent, node: Node) => {
-      if (node.type !== 'feature') return
+      if (!isArchitectureFlowNodeType(node.type)) return
       if (pendingClickRef.current) {
         clearTimeout(pendingClickRef.current)
         pendingClickRef.current = null
       }
-      const sourceNode = nodes.find((candidate) => candidate.id === node.id)
+      const sourceNode =
+        nodes.find((candidate) => candidate.id === node.id) ??
+        graphNodes.find((candidate) => candidate.id === node.id)
       const codeTarget = resolveCodeNodeTarget(sourceNode)
-      if (codeTarget) {
-        void focusCodeNodeForMap(codeTarget, {
-          focusCodeNode,
-          selectNode: onSelectNode,
-        })
+      const action = resolveMapNodeDoubleClickAction({
+        isCodeFileNode: Boolean(codeTarget),
+        canDrill: canDrillIntoNode(node.id),
+      })
+      if (action === 'open-code-file' && codeTarget) {
+        closeMapNodeComposer()
+        if (onSelectFile) {
+          void openCodeNodeInEditor(codeTarget, {
+            selectFile: onSelectFile,
+          })
+        } else {
+          void onSelectNode(codeTarget.parentNodeId)
+        }
         setHoverPreview(null)
         return
       }
-      if (drillIntoNode(node.id)) {
+      if (action === 'drill-in') {
+        closeMapNodeComposer()
+        drillIntoNode(node.id)
         setHoverPreview(null)
         return
       }
-      void openNodeAgentChat(node.id)
+      void onSelectNode(node.id)
+      setLeftPanelOpen(true)
+      openMapNodeComposer(node.id)
       setHoverPreview(null)
     },
     [
+      canDrillIntoNode,
+      closeMapNodeComposer,
       drillIntoNode,
-      focusCodeNode,
+      graphNodes,
       nodes,
+      onSelectFile,
       onSelectNode,
-      openNodeAgentChat,
+      openMapNodeComposer,
       setHoverPreview,
+      setLeftPanelOpen,
     ],
   )
 
@@ -3345,7 +4515,13 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         onNodeDoubleClick={handleNodeDoubleClick}
         onNodeMouseEnter={handleNodeMouseEnter}
         onNodeMouseLeave={handleNodeMouseLeave}
-        onPaneClick={handlePaneClick}
+        onEdgeClick={handleEdgeClick}
+        onEdgeMouseEnter={handleEdgeMouseEnter}
+        onEdgeMouseLeave={handleEdgeMouseLeave}
+        onPaneClick={(event) => {
+          setSelectedLiveEdge(null)
+          handlePaneClick(event)
+        }}
         onPaneContextMenu={handlePaneContextMenu}
         zoomOnDoubleClick={false}
         onNodeContextMenu={handleNodeContextMenu}
@@ -3354,30 +4530,17 @@ function FunctionMapCanvasInner({ bleed }: Props) {
         // WorkGroup frames share space with members; never auto-bump selected
         // nodes (+1000) or they paint over every card/window inside the frame.
         elevateNodesOnSelect={false}
-        edgesFocusable={false}
+        edgesFocusable={flowEdges.some((e) =>
+          Boolean((e.data as { liveExecution?: boolean } | undefined)?.liveExecution),
+        )}
         zIndexMode="manual"
         colorMode={resolvedTheme}
         proOptions={{ hideAttribution: true }}
         style={{ background: 'transparent' }}
       >
-        <Controls showInteractive={false} fitViewOptions={fitOptions} />
-        <MiniMap
-          className={styles.miniMap}
-          nodeColor={(node) => {
-            const status = (node.data as { status?: string }).status
-            return STATUS_COLORS[status ?? ''] ?? 'var(--color-text-muted)'
-          }}
-          nodeStrokeColor={(node) => (node.id === selectedNodeId ? 'var(--color-accent)' : 'transparent')}
-          nodeStrokeWidth={3}
-          nodeBorderRadius={3}
-          maskColor="var(--minimap-mask)"
-          maskStrokeColor="var(--color-accent)"
-          maskStrokeWidth={1.5}
-          bgColor="transparent"
-          pannable
-          zoomable
-        />
+        <CanvasControls fitViewOptions={fitOptions} />
         <MapSnapGuides guides={snapGuides} />
+        <FunctionMapNodeComposer />
       </ReactFlow>
       <FunctionMapContextMenu
         menu={contextMenu}
@@ -3421,6 +4584,16 @@ function FunctionMapCanvasInner({ bleed }: Props) {
           initialTitle={mapArtifactRenameFlow.initialTitle}
           onConfirm={handleRenameDialogConfirm}
           onCancel={cancelMapArtifactRename}
+        />
+      )}
+      {selectedLiveEdge && (
+        <LiveExecutionEdgePopover
+          edge={selectedLiveEdge.edge}
+          x={selectedLiveEdge.x}
+          y={selectedLiveEdge.y}
+          overlay={executionOverlay}
+          nodeNames={nodeNameById}
+          onClose={() => setSelectedLiveEdge(null)}
         />
       )}
     </div>

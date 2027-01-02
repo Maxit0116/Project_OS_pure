@@ -1,5 +1,5 @@
 import { type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, ExternalLink, RotateCw } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ExternalLink, RefreshCw } from 'lucide-react'
 import { useBrowserStore, isBrowserHomeTab } from '../../state/browserStore'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
@@ -59,7 +59,7 @@ export default function BrowserToolbar() {
           aria-label={ts('browser.reload')}
           title={ts('browser.reload')}
         >
-          <RotateCw size={16} strokeWidth={1.75} className={isLoading ? styles.spin : ''} aria-hidden />
+          <RefreshCw size={16} strokeWidth={1.75} className={isLoading ? styles.spin : ''} aria-hidden />
         </Button>
       </div>
 

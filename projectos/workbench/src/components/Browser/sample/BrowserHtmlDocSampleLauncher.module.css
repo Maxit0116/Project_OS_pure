@@ -1,0 +1,48 @@
+.trigger {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--tech-text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out);
+}
+
+.compactTrigger {
+  width: 28px;
+  height: 28px;
+}
+
+.trigger:hover,
+.triggerOn {
+  color: var(--tech-text-primary);
+}
+
+.trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.mark {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  min-width: 10px;
+  height: 10px;
+  padding: 0 2px;
+  border-radius: 2px;
+  background: var(--tech-bg-elevated);
+  border: 1px solid var(--tech-border-strong);
+  color: var(--tech-text-secondary);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 10px;
+  letter-spacing: 0;
+  pointer-events: none;
+}

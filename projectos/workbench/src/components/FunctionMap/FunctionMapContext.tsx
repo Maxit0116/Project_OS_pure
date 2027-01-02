@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type {
   ArchitectureLevel,
+  ArchitectureView,
   FileEntry,
   FileRelation,
   FunctionalEdge,
@@ -20,9 +21,16 @@ import type {
 import {
   architectureScopeForSelection,
   availableArchitectureLevels,
+  componentHasCodeGraph,
+  defaultArchitectureScopeId,
+  findArchitectureView,
   projectArchitectureView,
+  synthesizeDefaultArchitectureViews,
+  viewsForLevel,
 } from './architectureView'
 import { useReducedMotion3d } from './hooks/useReducedMotion3d'
+import type { MapSearchFocusRequest, MapSearchHit } from './mapSearch'
+import { useWorkbenchStore } from '../../state/workbenchStore'
 
 type MapViewMode = 'flat'
 type GalaxyEdgeLabelVisibility = 'hover'
@@ -73,6 +81,8 @@ function useFrozenPlanetOrbits() {
 
 import {
   GALAXY_PREVIEW_FOLLOW_MS,
+  PREVIEW_DWELL_MS,
+  previewDwellMoved,
   type GalaxyPreviewFollowAnchor,
   type MapClusterPreview,
   type MapHoverPreview,
@@ -115,6 +125,7 @@ function applyChromeInsetCssVars(
     if (!surface) continue
     surface.style.setProperty('--map-inset-left', `${insets.left}px`)
     surface.style.setProperty('--map-inset-right', `${insets.right}px`)
+    surface.style.setProperty('--map-inset-top', `${insets.top}px`)
     surface.style.setProperty('--map-inset-bottom', `${insets.bottom}px`)
   }
 }
@@ -141,9 +152,13 @@ export interface FunctionMapContextValue {
   fileIndex: FileEntry[]
   fileRelations: FileRelation[]
   architecture?: ProjectArchitecture
+  architectureViews: ArchitectureView[]
   architectureLevel: ArchitectureLevel
   architectureLevels: ArchitectureLevel[]
   setArchitectureLevel: (level: ArchitectureLevel) => void
+  activeViewKey: string | null
+  setActiveViewKey: (key: string | null) => void
+  architectureViewsForLevel: ArchitectureView[]
   architectureScopeId: string | null
   focusedCodeNodeId: string | null
   focusCodeNode: (nodeId: string) => void
@@ -151,10 +166,21 @@ export interface FunctionMapContextValue {
   isLayerFocusActive: boolean
   clearLayerFocus: () => void
   architectureBreadcrumbs: FunctionalNode[]
+  activeViewTitle: string | null
   canDrillIntoNode: (nodeId: string) => boolean
   isComponentFileDrillTarget: (nodeId: string) => boolean
   drillIntoNode: (nodeId: string) => boolean
   drillOut: () => void
+  collapsedBoundaryIds: ReadonlySet<string>
+  toggleBoundaryCollapsed: (boundaryId: string) => void
+  resetC4Layout: () => void
+  layoutResetToken: number
+  /** Soft perspective overlay: dim low-confidence nodes when enabled. */
+  confidencePerspective: boolean
+  setConfidencePerspective: (enabled: boolean) => void
+  /** Hide heuristic-sourced nodes when true. */
+  hideHeuristicNodes: boolean
+  setHideHeuristicNodes: (hide: boolean) => void
   showArtifacts: boolean
   setShowArtifacts: (show: boolean) => void
   selectedNodeId: string | null
@@ -164,6 +190,9 @@ export interface FunctionMapContextValue {
   onClearSelection: () => void
   search: string
   setSearch: (value: string) => void
+  mapSearchFocus: MapSearchFocusRequest | null
+  jumpToMapSearchHit: (hit: MapSearchHit) => void
+  clearMapSearchFocus: () => void
   backdropRef: React.MutableRefObject<HTMLDivElement | null>
   viewportChromeRef: React.MutableRefObject<HTMLDivElement | null>
   mapSurfaceRef: React.MutableRefObject<HTMLDivElement | null>
@@ -188,6 +217,12 @@ export interface FunctionMapContextValue {
   reportPreviewMetrics: (metrics: { width: number; height: number }) => void
   dismissGalaxyHoverPreview: (anchor?: Pick<GalaxyPreviewFollowAnchor, 'nodeId' | 'clusterId'>) => void
   cancelPendingGalaxyPreview: () => void
+  /** True while a node drag is in progress. Preview must not open. */
+  previewDragLockRef: React.MutableRefObject<boolean>
+  lockPreviewForNodeDrag: () => void
+  unlockPreviewAfterNodeDrag: () => void
+  /** Restarts the hover dwell when the pointer travels while still waiting. */
+  nudgePreviewDwell: (clientX: number, clientY: number) => void
   updateGalaxyPointer: (clientX: number, clientY: number) => void
   galaxyPointerRef: React.MutableRefObject<GalaxyPointerClient | null>
   hoverPreviewRef: React.MutableRefObject<MapHoverPreview | null>
@@ -249,9 +284,9 @@ export interface FunctionMapContextValue {
   setMapGestureInputBlocked: (blocked: boolean) => void
 }
 
-const FunctionMapContext = createContext<FunctionMapContextValue | null>(null)
+export const FunctionMapContext = createContext<FunctionMapContextValue | null>(null)
 
-const NODE_PREVIEW_DELAY_MS = 650
+const NODE_PREVIEW_DELAY_MS = PREVIEW_DWELL_MS
 export const PREVIEW_WIDTH = 240
 export const PREVIEW_MIN_HEIGHT = 72
 
@@ -275,6 +310,22 @@ interface PreviewAnchorRect {
   bottom: number
   width: number
   height: number
+}
+
+/**
+ * The map is scoped to one node (the container whose components it draws). When the graph is replaced
+ * (a generated map takes over from the placeholder one a new folder starts with) that node may not
+ * exist any more, and a view scoped to a missing node draws nothing. Returns the scope to switch to,
+ * or `undefined` when the current one is still valid. Observed on a real repository: the map was blank
+ * until a level was clicked.
+ */
+export function reconcileArchitectureScope(
+  nodes: readonly Pick<FunctionalNode, 'id'>[],
+  scopeId: string | null,
+  defaultScopeId: string | null,
+): string | null | undefined {
+  if (scopeId === null) return undefined
+  return nodes.some((node) => node.id === scopeId) ? undefined : defaultScopeId
 }
 
 export function resolveFunctionMapPreviewPosition(
@@ -303,21 +354,9 @@ export function resolveFunctionMapPreviewPosition(
 function defaultScopeIdForLevel(
   nodes: FunctionalNode[],
   level: ArchitectureLevel,
+  fileIndex: ReadonlyArray<Pick<FileEntry, 'nodeIds'>> = [],
 ): string | null {
-  if (level === 'context') return null
-  if (level === 'code') {
-    return nodes.find(
-      (candidate) => candidate.level === 'component' && candidate.linkedFiles.length > 0,
-    )?.id ?? null
-  }
-
-  return (
-    nodes.find((candidate) =>
-      candidate.children?.some(
-        (childId) => nodes.find((node) => node.id === childId)?.level === level,
-      ),
-    )?.id ?? null
-  )
+  return defaultArchitectureScopeId(nodes, level, fileIndex)
 }
 
 function buildArchitectureBreadcrumbs(
@@ -346,6 +385,7 @@ interface ProviderProps {
   fileIndex?: FileEntry[]
   fileRelations?: FileRelation[]
   architecture?: ProjectArchitecture
+  architectureViews?: ArchitectureView[]
   projectName?: string
   galaxySettings?: MapGalaxySettings | null
   mapContent?: MapContentDocument | null
@@ -364,6 +404,7 @@ export function FunctionMapProvider({
   fileIndex = [],
   fileRelations = [],
   architecture,
+  architectureViews: architectureViewsProp,
   projectName = 'Project',
   galaxySettings = null,
   mapContent = null,
@@ -376,9 +417,11 @@ export function FunctionMapProvider({
   children,
 }: ProviderProps) {
   const [search, setSearch] = useState('')
+  const mapSearchFocusTokenRef = useRef(0)
+  const [mapSearchFocus, setMapSearchFocus] = useState<MapSearchFocusRequest | null>(null)
   const architectureLevels = useMemo(
-    () => availableArchitectureLevels(nodes),
-    [nodes],
+    () => availableArchitectureLevels(nodes, fileIndex),
+    [nodes, fileIndex],
   )
   const preferredLevel =
     architecture && architectureLevels.includes(architecture.defaultLevel)
@@ -390,15 +433,32 @@ export function FunctionMapProvider({
           (node) =>
             node.id === selectedNodeId &&
             node.level === 'component' &&
-            node.linkedFiles.some((file) => file.path === selectedFilePath),
+            node.linkedFiles.some((file) => file.path === selectedFilePath) ||
+            fileIndex.some(
+              (file) => file.path === selectedFilePath && file.nodeIds.includes(node.id),
+            ),
         )?.id ?? null
       : null
   const initialLevel: ArchitectureLevel = selectedFileOwnerId ? 'code' : preferredLevel
   const [architectureLevel, setArchitectureLevelState] =
     useState<ArchitectureLevel>(initialLevel)
   const [architectureScopeId, setArchitectureScopeId] = useState<string | null>(() =>
-    selectedFileOwnerId ?? defaultScopeIdForLevel(nodes, initialLevel),
+    selectedFileOwnerId ?? defaultScopeIdForLevel(nodes, initialLevel, fileIndex),
   )
+  const architectureViews = useMemo(
+    () =>
+      architectureViewsProp?.length
+        ? architectureViewsProp
+        : synthesizeDefaultArchitectureViews(nodes, { sourceKind: 'heuristic', fileIndex }),
+    [architectureViewsProp, nodes, fileIndex],
+  )
+  const [activeViewKey, setActiveViewKeyState] = useState<string | null>(null)
+  const [collapsedBoundaryIds, setCollapsedBoundaryIds] = useState<Set<string>>(
+    () => new Set(),
+  )
+  const [layoutResetToken, setLayoutResetToken] = useState(0)
+  const [confidencePerspective, setConfidencePerspective] = useState(false)
+  const [hideHeuristicNodes, setHideHeuristicNodes] = useState(false)
   const [focusedCodeNodeId, setFocusedCodeNodeId] = useState<string | null>(null)
   const [layerFocusSuppressed, setLayerFocusSuppressed] = useState(false)
   const nodeMembershipKey = useMemo(() => functionMapNodeMembershipKey(nodes), [nodes])
@@ -449,9 +509,47 @@ export function FunctionMapProvider({
   )
   const reducedMotion = useReducedMotion3d()
   const [hoverPreview, setHoverPreview] = useState<MapHoverPreview | null>(null)
+  const clearMapSearchFocus = useCallback(() => {
+    setMapSearchFocus(null)
+  }, [])
+  const jumpToMapSearchHit = useCallback(
+    (hit: MapSearchHit) => {
+      if (hit.kind === 'feature') {
+        if (hit.level) {
+          setArchitectureLevelState(hit.level)
+          setArchitectureScopeId(hit.parentId ?? null)
+        }
+        setFocusedCodeNodeId(null)
+        setLayerFocusSuppressed(true)
+        setHoverPreview(null)
+        if (nodes.some((node) => node.id === hit.id)) {
+          void onSelectNode(hit.id)
+        }
+      } else {
+        setShowArtifacts(true)
+        if (hit.kind === 'card' && hit.artifactId) {
+          useWorkbenchStore.getState().selectArtifact(hit.artifactId)
+        }
+      }
+      mapSearchFocusTokenRef.current += 1
+      setMapSearchFocus({
+        token: mapSearchFocusTokenRef.current,
+        canvasNodeId: hit.canvasNodeId,
+        ...(hit.workGroupId ? { workGroupId: hit.workGroupId } : {}),
+      })
+    },
+    [nodes, onSelectNode],
+  )
   const previewTimerRef = useRef<number | null>(null)
   const previewFollowRef = useRef<GalaxyPreviewFollowAnchor | null>(null)
   const previewMetricsRef = useRef({ width: PREVIEW_WIDTH, height: PREVIEW_MIN_HEIGHT })
+  const previewDragLockRef = useRef(false)
+  const previewDwellAnchorRef = useRef<{ x: number; y: number } | null>(null)
+  const previewDwellTargetRef = useRef<
+    | { kind: 'node'; node: FunctionalNode }
+    | { kind: 'cluster'; cluster: MapClusterPreview; clusterId: string }
+    | null
+  >(null)
   const hoverPreviewRef = useRef<MapHoverPreview | null>(null)
   const galaxyPointerRef = useRef<GalaxyPointerClient | null>(null)
   const pendingPreviewRef = useRef<PendingGalaxyPreview | null>(null)
@@ -480,9 +578,21 @@ export function FunctionMapProvider({
   useEffect(() => {
     if (!architectureLevels.includes(architectureLevel)) {
       setArchitectureLevelState(preferredLevel)
-      setArchitectureScopeId(defaultScopeIdForLevel(nodes, preferredLevel))
+      setArchitectureScopeId(defaultScopeIdForLevel(nodes, preferredLevel, fileIndex))
     }
-  }, [architectureLevel, architectureLevels, nodes, preferredLevel])
+  }, [architectureLevel, architectureLevels, fileIndex, nodes, preferredLevel])
+
+  // A scope that names a node the (new) graph does not have draws nothing: move to the level's default.
+  useEffect(() => {
+    const next = reconcileArchitectureScope(
+      nodes,
+      architectureScopeId,
+      defaultScopeIdForLevel(nodes, architectureLevel, fileIndex),
+    )
+    if (next === undefined) return
+    setArchitectureScopeId(next)
+    setActiveViewKeyState(null)
+  }, [architectureLevel, architectureScopeId, fileIndex, nodes])
 
   useEffect(() => {
     setFocusedCodeNodeId(null)
@@ -520,10 +630,36 @@ export function FunctionMapProvider({
     [onSelectNode],
   )
 
+  const architectureViewsForLevel = useMemo(
+    () => viewsForLevel(architectureViews, architectureLevel),
+    [architectureViews, architectureLevel],
+  )
+
+  const setActiveViewKey = useCallback(
+    (key: string | null) => {
+      setActiveViewKeyState(key)
+      const view = findArchitectureView(architectureViews, key ?? undefined)
+      if (!view) return
+      setArchitectureLevelState(view.level)
+      setArchitectureScopeId(view.parentId ?? null)
+      setLayerFocusSuppressed(false)
+      setFocusedCodeNodeId(null)
+      setHoverPreview(null)
+      collapseAllClusters()
+      clearAllFrozenPlanetOrbits()
+    },
+    [architectureViews, collapseAllClusters, clearAllFrozenPlanetOrbits],
+  )
+
   const setArchitectureLevel = useCallback(
     (level: ArchitectureLevel) => {
       setArchitectureLevelState(level)
-      setArchitectureScopeId(defaultScopeIdForLevel(nodes, level))
+      const scopeId = defaultScopeIdForLevel(nodes, level, fileIndex)
+      setArchitectureScopeId(scopeId)
+      const matching = viewsForLevel(architectureViews, level)
+      const preferred =
+        matching.find((view) => (view.parentId ?? null) === scopeId) ?? matching[0]
+      setActiveViewKeyState(preferred?.key ?? null)
       setLayerFocusSuppressed(false)
       setFocusedCodeNodeId(null)
       setHoverPreview(null)
@@ -533,8 +669,22 @@ export function FunctionMapProvider({
       setExpandedPipeIds(new Set())
       clearAllFrozenPlanetOrbits()
     },
-    [nodes, collapseAllClusters, clearAllFrozenPlanetOrbits],
+    [nodes, fileIndex, architectureViews, collapseAllClusters, clearAllFrozenPlanetOrbits],
   )
+
+  const toggleBoundaryCollapsed = useCallback((boundaryId: string) => {
+    setCollapsedBoundaryIds((current) => {
+      const next = new Set(current)
+      if (next.has(boundaryId)) next.delete(boundaryId)
+      else next.add(boundaryId)
+      return next
+    })
+  }, [])
+
+  const resetC4Layout = useCallback(() => {
+    setCollapsedBoundaryIds(new Set())
+    setLayoutResetToken((token) => token + 1)
+  }, [])
 
   const togglePipeExpanded = useCallback((hostNodeId: string) => {
     setExpandedPipeIds((current) => {
@@ -755,31 +905,44 @@ export function FunctionMapProvider({
   const canDrillIntoNode = useCallback(
     (nodeId: string) => {
       const node = nodes.find((candidate) => candidate.id === nodeId)
-      return Boolean(
-        (node?.level === 'component' && node.linkedFiles.length > 0) ||
-        node?.children?.some((childId) =>
+      if (!node) return false
+      if (componentHasCodeGraph(node, fileIndex)) return true
+      if (
+        node.children?.some((childId) =>
           nodes.some((candidate) => candidate.id === childId && candidate.level),
-        ),
+        )
+      ) {
+        return true
+      }
+      // parentId reverse link (C4 graphs may omit children[] until L2 assemble)
+      return nodes.some(
+        (candidate) => candidate.parentId === nodeId && Boolean(candidate.level),
       )
     },
-    [nodes],
+    [nodes, fileIndex],
   )
 
   const isComponentFileDrillTarget = useCallback(
     (nodeId: string) => {
       if (architectureLevel !== 'component') return false
       const node = nodes.find((candidate) => candidate.id === nodeId)
-      return node?.level === 'component' && node.linkedFiles.length > 0
+      if (!node) return false
+      return componentHasCodeGraph(node, fileIndex)
     },
-    [architectureLevel, nodes],
+    [architectureLevel, fileIndex, nodes],
   )
 
   const drillIntoNode = useCallback(
     (nodeId: string) => {
       const node = nodes.find((candidate) => candidate.id === nodeId)
-      if (node?.level === 'component' && node.linkedFiles.length > 0) {
-        setArchitectureScopeId(node.id)
-        setArchitectureLevelState('code')
+      if (!node) return false
+
+      // Prefer a named child view whose parentId is this node (LikeC4-style).
+      const childView = architectureViews.find((view) => view.parentId === nodeId)
+      if (childView) {
+        setActiveViewKeyState(childView.key)
+        setArchitectureLevelState(childView.level)
+        setArchitectureScopeId(childView.parentId ?? nodeId)
         setLayerFocusSuppressed(false)
         setFocusedCodeNodeId(null)
         setHoverPreview(null)
@@ -789,13 +952,41 @@ export function FunctionMapProvider({
         setHorizonPhase('off')
         return true
       }
-      const child = node?.children
+
+      if (componentHasCodeGraph(node, fileIndex)) {
+        setArchitectureScopeId(node.id)
+        setArchitectureLevelState('code')
+        setActiveViewKeyState(
+          architectureViews.find(
+            (view) => view.level === 'code' && view.parentId === node.id,
+          )?.key ?? null,
+        )
+        setLayerFocusSuppressed(false)
+        setFocusedCodeNodeId(null)
+        setHoverPreview(null)
+        collapseAllClusters()
+        clearAllFrozenPlanetOrbits()
+        setGalaxyHorizonMode(false)
+        setHorizonPhase('off')
+        return true
+      }
+
+      const childFromList = node.children
         ?.map((childId) => nodes.find((candidate) => candidate.id === childId))
         .find((candidate): candidate is FunctionalNode => Boolean(candidate?.level))
-      if (!node || !child?.level) return false
+      const childFromParentId = nodes.find(
+        (candidate) => candidate.parentId === nodeId && Boolean(candidate.level),
+      )
+      const child = childFromList ?? childFromParentId
+      if (!child?.level) return false
 
       setArchitectureScopeId(node.id)
       setArchitectureLevelState(child.level)
+      setActiveViewKeyState(
+        architectureViews.find(
+          (view) => view.level === child.level && view.parentId === node.id,
+        )?.key ?? null,
+      )
       setLayerFocusSuppressed(false)
       setFocusedCodeNodeId(null)
       setHoverPreview(null)
@@ -805,7 +996,7 @@ export function FunctionMapProvider({
       setHorizonPhase('off')
       return true
     },
-    [nodes, collapseAllClusters, clearAllFrozenPlanetOrbits],
+    [nodes, fileIndex, architectureViews, collapseAllClusters, clearAllFrozenPlanetOrbits],
   )
 
   const drillOut = useCallback(() => {
@@ -815,65 +1006,110 @@ export function FunctionMapProvider({
 
     setArchitectureLevelState(owner.level)
     setArchitectureScopeId(owner.parentId ?? null)
+    setActiveViewKeyState(
+      architectureViews.find(
+        (view) =>
+          view.level === owner.level &&
+          (view.parentId ?? null) === (owner.parentId ?? null),
+      )?.key ?? null,
+    )
     setLayerFocusSuppressed(false)
     setFocusedCodeNodeId(null)
     setHoverPreview(null)
     collapseAllClusters()
     clearAllFrozenPlanetOrbits()
-  }, [architectureScopeId, nodes, collapseAllClusters, clearAllFrozenPlanetOrbits])
+  }, [
+    architectureScopeId,
+    architectureViews,
+    nodes,
+    collapseAllClusters,
+    clearAllFrozenPlanetOrbits,
+  ])
 
   const architectureBreadcrumbs = useMemo(
     () => buildArchitectureBreadcrumbs(nodes, architectureScopeId),
     [architectureScopeId, nodes],
   )
 
+  const activeViewTitle = useMemo(() => {
+    const view = findArchitectureView(architectureViews, activeViewKey ?? undefined)
+    return view?.title ?? null
+  }, [architectureViews, activeViewKey])
+
   const selectedArchitectureScope = useMemo(
-    () => architectureScopeForSelection(nodes, architectureLevel, selectedNodeId),
-    [nodes, architectureLevel, selectedNodeId],
+    () => architectureScopeForSelection(nodes, architectureLevel, selectedNodeId, fileIndex),
+    [nodes, architectureLevel, selectedNodeId, fileIndex],
   )
+  // Code layer keeps the full component file graph on selection / open-file.
+  // One-hop focus is architecture-level only (not driven by code-file clicks).
   const selectedFocusCandidate =
+    architectureLevel !== 'code' &&
     selectedArchitectureScope.focusNodeId &&
     selectedArchitectureScope.parentId === (architectureScopeId ?? undefined)
       ? selectedArchitectureScope.focusNodeId
       : undefined
   const isLayerFocusActive =
-    !layerFocusSuppressed &&
-    Boolean(
-      selectedFocusCandidate ||
-        (architectureLevel === 'code' && focusedCodeNodeId),
-    )
+    !layerFocusSuppressed && Boolean(selectedFocusCandidate)
   const selectedFocusInScope = isLayerFocusActive ? selectedFocusCandidate : undefined
 
-  const projectedGraph = useMemo(
-    () =>
-      projectArchitectureView(
-        nodes,
-        edges,
-        architectureLevel,
-        {
-          ...(architectureScopeId ? { parentId: architectureScopeId } : {}),
-          ...(selectedFocusInScope ? { focusNodeId: selectedFocusInScope } : {}),
-          ...(architectureLevel === 'code' &&
-          focusedCodeNodeId &&
-          !layerFocusSuppressed
-            ? { focusNodeId: focusedCodeNodeId }
-            : {}),
-        },
-        fileIndex,
-        fileRelations,
-      ),
-    [
+  const language = useWorkbenchStore((s) => s.locale)
+  const projectedGraph = useMemo(() => {
+    const projected = projectArchitectureView(
       nodes,
       edges,
+      architectureLevel,
+      {
+        ...(architectureScopeId ? { parentId: architectureScopeId } : {}),
+        ...(architectureLevel !== 'code' && selectedFocusInScope
+          ? { focusNodeId: selectedFocusInScope }
+          : {}),
+      },
       fileIndex,
       fileRelations,
-      architectureLevel,
-      architectureScopeId,
-      focusedCodeNodeId,
-      layerFocusSuppressed,
-      selectedFocusInScope,
-    ],
-  )
+      {
+        views: architectureViews,
+        ...(activeViewKey ? { viewKey: activeViewKey } : {}),
+        language,
+      },
+    )
+    let nextNodes = projected.nodes
+    if (hideHeuristicNodes) {
+      nextNodes = nextNodes.filter((node) => node.sourceKind !== 'heuristic')
+    }
+    if (confidencePerspective) {
+      nextNodes = nextNodes.map((node) =>
+        node.confidence < 0.6
+          ? { ...node, tags: Array.from(new Set([...node.tags, 'perspective-dim'])) }
+          : node,
+      )
+    }
+    const visibleIds = new Set(nextNodes.map((node) => node.id))
+    return {
+      nodes: nextNodes,
+      edges: projected.edges.filter(
+        (edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target),
+      ),
+    }
+  }, [
+    nodes,
+    edges,
+    fileIndex,
+    fileRelations,
+    architectureLevel,
+    architectureScopeId,
+    architectureViews,
+    activeViewKey,
+    selectedFocusInScope,
+    hideHeuristicNodes,
+    confidencePerspective,
+    language,
+  ])
+
+  const centerTab = useWorkbenchStore((s) => s.centerTab)
+  useEffect(() => {
+    // Provider stays mounted across bleed tab switches; drop stale code focus.
+    setFocusedCodeNodeId(null)
+  }, [centerTab])
 
   const setChromeInsets = useCallback((next: ChromeInsets, options?: SetChromeInsetsOptions) => {
     chromeInsetsRef.current = next
@@ -894,6 +1130,8 @@ export function FunctionMapProvider({
       window.clearTimeout(previewTimerRef.current)
       previewTimerRef.current = null
     }
+    previewDwellAnchorRef.current = null
+    previewDwellTargetRef.current = null
   }, [])
 
   useEffect(() => () => clearPreviewTimer(), [clearPreviewTimer])
@@ -907,6 +1145,7 @@ export function FunctionMapProvider({
 
   const schedulePreview = useCallback(
     (node: FunctionalNode, clientX: number, clientY: number) => {
+      if (previewDragLockRef.current) return
       clearPreviewTimer()
       previewFollowRef.current = null
       previewMetricsRef.current = { width: PREVIEW_WIDTH, height: PREVIEW_MIN_HEIGHT }
@@ -914,9 +1153,12 @@ export function FunctionMapProvider({
       const session = previewHoverSessionRef.current + 1
       previewHoverSessionRef.current = session
       pendingPreviewRef.current = { session, nodeId: node.id }
+      previewDwellAnchorRef.current = { x: clientX, y: clientY }
+      previewDwellTargetRef.current = { kind: 'node', node }
 
       previewTimerRef.current = window.setTimeout(() => {
         if (previewHoverSessionRef.current !== session) return
+        if (previewDragLockRef.current) return
 
         const pointer = galaxyPointerRef.current ?? { clientX, clientY }
         const { width, height } = previewMetricsRef.current
@@ -943,6 +1185,7 @@ export function FunctionMapProvider({
 
   const scheduleClusterPreview = useCallback(
     (cluster: MapClusterPreview, clusterId: string, clientX: number, clientY: number) => {
+      if (previewDragLockRef.current) return
       const bounds = resolvePreviewBounds()
 
       clearPreviewTimer()
@@ -952,9 +1195,12 @@ export function FunctionMapProvider({
       const session = previewHoverSessionRef.current + 1
       previewHoverSessionRef.current = session
       pendingPreviewRef.current = { session, clusterId }
+      previewDwellAnchorRef.current = { x: clientX, y: clientY }
+      previewDwellTargetRef.current = { kind: 'cluster', cluster, clusterId }
 
       previewTimerRef.current = window.setTimeout(() => {
         if (previewHoverSessionRef.current !== session) return
+        if (previewDragLockRef.current) return
 
         const pointer = galaxyPointerRef.current ?? { clientX, clientY }
         const { width, height } = previewMetricsRef.current
@@ -984,6 +1230,37 @@ export function FunctionMapProvider({
       positionHoverPreviewAtClient(clientX, clientY)
     },
     [positionHoverPreviewAtClient],
+  )
+
+  const lockPreviewForNodeDrag = useCallback(() => {
+    previewDragLockRef.current = true
+    previewDwellAnchorRef.current = null
+    previewDwellTargetRef.current = null
+    clearPreviewTimer()
+    pendingPreviewRef.current = null
+    invalidatePreviewHoverSession()
+    setHoverPreview(null)
+  }, [clearPreviewTimer, invalidatePreviewHoverSession])
+
+  const unlockPreviewAfterNodeDrag = useCallback(() => {
+    previewDragLockRef.current = false
+  }, [])
+
+  const nudgePreviewDwell = useCallback(
+    (clientX: number, clientY: number) => {
+      if (previewDragLockRef.current) return
+      if (previewTimerRef.current === null) return
+      const anchor = previewDwellAnchorRef.current
+      const target = previewDwellTargetRef.current
+      if (!anchor || !target) return
+      if (!previewDwellMoved(anchor, { x: clientX, y: clientY })) return
+      if (target.kind === 'node') {
+        schedulePreview(target.node, clientX, clientY)
+        return
+      }
+      scheduleClusterPreview(target.cluster, target.clusterId, clientX, clientY)
+    },
+    [scheduleClusterPreview, schedulePreview],
   )
 
   const dismissGalaxyHoverPreview = useCallback(
@@ -1035,9 +1312,13 @@ export function FunctionMapProvider({
       fileIndex,
       fileRelations,
       architecture,
+      architectureViews,
       architectureLevel,
       architectureLevels,
       setArchitectureLevel,
+      activeViewKey,
+      setActiveViewKey,
+      architectureViewsForLevel,
       architectureScopeId,
       focusedCodeNodeId,
       focusCodeNode,
@@ -1045,10 +1326,19 @@ export function FunctionMapProvider({
       isLayerFocusActive,
       clearLayerFocus,
       architectureBreadcrumbs,
+      activeViewTitle,
       canDrillIntoNode,
       isComponentFileDrillTarget,
       drillIntoNode,
       drillOut,
+      collapsedBoundaryIds,
+      toggleBoundaryCollapsed,
+      resetC4Layout,
+      layoutResetToken,
+      confidencePerspective,
+      setConfidencePerspective,
+      hideHeuristicNodes,
+      setHideHeuristicNodes,
       showArtifacts,
       setShowArtifacts,
       selectedNodeId,
@@ -1057,6 +1347,9 @@ export function FunctionMapProvider({
       onClearSelection: clearSelection,
       search,
       setSearch,
+      mapSearchFocus,
+      jumpToMapSearchHit,
+      clearMapSearchFocus,
       backdropRef,
       viewportChromeRef,
       mapSurfaceRef,
@@ -1076,6 +1369,10 @@ export function FunctionMapProvider({
       reportPreviewMetrics,
       dismissGalaxyHoverPreview,
       cancelPendingGalaxyPreview,
+      previewDragLockRef,
+      lockPreviewForNodeDrag,
+      unlockPreviewAfterNodeDrag,
+      nudgePreviewDwell,
       updateGalaxyPointer,
       galaxyPointerRef,
       hoverPreviewRef,
@@ -1140,12 +1437,23 @@ export function FunctionMapProvider({
       fileIndex,
       fileRelations,
       architecture,
+      architectureViews,
       architectureLevel,
       architectureLevels,
+      activeViewKey,
+      setActiveViewKey,
+      architectureViewsForLevel,
       architectureScopeId,
       focusedCodeNodeId,
       isLayerFocusActive,
       architectureBreadcrumbs,
+      activeViewTitle,
+      collapsedBoundaryIds,
+      toggleBoundaryCollapsed,
+      resetC4Layout,
+      layoutResetToken,
+      confidencePerspective,
+      hideHeuristicNodes,
       showArtifacts,
       selectedNodeId,
       selectNode,
@@ -1154,6 +1462,9 @@ export function FunctionMapProvider({
       clearLayerFocus,
       layerFocusSuppressed,
       search,
+      mapSearchFocus,
+      jumpToMapSearchHit,
+      clearMapSearchFocus,
       chromeInsets,
       hoverPreview,
       clearPreviewTimer,
@@ -1164,6 +1475,10 @@ export function FunctionMapProvider({
       reportPreviewMetrics,
       dismissGalaxyHoverPreview,
       cancelPendingGalaxyPreview,
+      previewDragLockRef,
+      lockPreviewForNodeDrag,
+      unlockPreviewAfterNodeDrag,
+      nudgePreviewDwell,
       updateGalaxyPointer,
       galaxyPointerRef,
       hoverPreviewRef,

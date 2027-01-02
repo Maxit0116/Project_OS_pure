@@ -1,0 +1,5 @@
+{
+  "name": "hard-runtime-http-graceful-shutdown",
+  "private": true,
+  "type": "module"
+}

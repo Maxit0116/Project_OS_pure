@@ -5,7 +5,9 @@ import {
   availableArchitectureLevels,
   architectureScopeForSelection,
   computeOneHopLinkedIds,
+  defaultArchitectureScopeId,
   projectArchitectureView,
+  resolveProjectedCodeNode,
 } from './architectureView'
 
 function node(
@@ -80,6 +82,18 @@ describe('projectArchitectureView', () => {
 
     expect(projected.nodes.map((item) => item.id)).toEqual(['identity'])
     expect(projected.edges.map((item) => item.id)).toEqual(['component_edge'])
+  })
+
+  it('shows explicitly standalone capabilities in the root context graph only', () => {
+    const nodes = [
+      node('system', 'context'),
+      { ...node('about'), standalone: true },
+      node('legacy-orphan'),
+    ]
+    expect(projectArchitectureView(nodes, [], 'context').nodes.map((item) => item.id))
+      .toEqual(['system', 'about'])
+    expect(projectArchitectureView(nodes, [], 'context', { parentId: 'system' }).nodes)
+      .toEqual([])
   })
 
   it('falls back to the existing graph when no architecture metadata exists', () => {
@@ -256,13 +270,13 @@ describe('projectArchitectureView', () => {
       nodes: [
         {
           id: loginPageId,
-          name: 'app/login/page.tsx',
+          name: 'page.tsx',
           elementType: 'code_element',
           linkedFiles: [{ path: 'app/login/page.tsx' }],
         },
         {
           id: authFileId,
-          name: 'lib/auth.ts',
+          name: 'auth.ts',
           elementType: 'code_element',
           linkedFiles: [{ path: 'lib/auth.ts' }],
         },
@@ -397,16 +411,59 @@ describe('projectArchitectureView', () => {
     expect(projected.edges).toMatchObject([
       {
         relation: 'imports',
-        label: '导入：validateCredentials',
+        label: '用到 validateCredentials',
         purpose: '用于：验证登录信息并返回会话',
       },
     ])
     expect(projected.nodes).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ name: 'lib/auth.ts', layer: 'application' }),
-        expect.objectContaining({ name: 'app/middleware.ts', layer: 'interface' }),
+        expect.objectContaining({ name: 'auth.ts', layer: 'application' }),
+        expect.objectContaining({ name: 'middleware.ts', layer: 'interface' }),
       ]),
     )
+  })
+
+  describe('what a file-to-file connection says', () => {
+    const files = (paths: string[]) => {
+      const component = node('admin', 'component', 'web')
+      component.linkedFiles = paths.map((path) => ({ path, role: 'supporting' as const, summary: `${path} 负责展示` }))
+      const fileIndex: FileEntry[] = [
+        { path: 'src/admin.tsx', type: 'page', nodeIds: ['admin'], imports: ['./AddUser', './columns'], exports: ['Route'] },
+        { path: 'src/AddUser.tsx', type: 'other', nodeIds: ['admin'], imports: [], exports: ['default'] },
+        { path: 'src/columns.tsx', type: 'other', nodeIds: ['admin'], imports: [], exports: ['UserTableData', 'columns', 'sortColumns'] },
+      ]
+      return { component, fileIndex }
+    }
+    const paths = ['src/admin.tsx', 'src/AddUser.tsx', 'src/columns.tsx']
+
+    it('names the functions it takes from the file, in the interface language', () => {
+      const { component, fileIndex } = files(paths)
+      const view = (language: 'en' | 'zh') =>
+        projectArchitectureView([component], [], 'code', { parentId: 'admin' }, fileIndex, [], { language })
+          .edges.map((item) => item.label)
+      expect(view('en')).toEqual(['Uses AddUser', 'Uses UserTableData, columns…'])
+      expect(view('zh')).toEqual(['用到 AddUser', '用到 UserTableData、columns…'])
+    })
+
+    it('replaces the saved "a.tsx → b.tsx" text, and keeps a label somebody wrote', () => {
+      const { component, fileIndex } = files(paths)
+      const saved = (label: string): FileRelation[] => [
+        { ...relation('adm_add', 'src/admin.tsx', 'src/AddUser.tsx'), label },
+      ]
+      const labelOf = (label: string, language: 'en' | 'zh') =>
+        projectArchitectureView([component], [], 'code', { parentId: 'admin' }, fileIndex, saved(label), { language })
+          .edges.find((item) => item.id === 'adm_add')?.label
+      expect(labelOf('admin.tsx → AddUser.tsx', 'en')).toBe('Uses AddUser')
+      expect(labelOf('admin.tsx → AddUser.tsx', 'zh')).toBe('用到 AddUser')
+      expect(labelOf('Opens the add-user dialog', 'en')).toBe('Opens the add-user dialog')
+    })
+
+    it('keeps the Chinese wording when no language is given', () => {
+      const { component, fileIndex } = files(paths)
+      const labels = projectArchitectureView([component], [], 'code', { parentId: 'admin' }, fileIndex)
+        .edges.map((item) => item.label)
+      expect(labels[0]).toBe('用到 AddUser')
+    })
   })
 
   it('resolves root aliases and relative imports to real file-index paths', () => {
@@ -505,6 +562,82 @@ describe('computeOneHopLinkedIds', () => {
     const linkedIds = computeOneHopLinkedIds(nodes, edges, 'identity')
     expect(projected.nodes.map((item) => item.id).sort()).toEqual([...linkedIds].sort())
   })
+
+  it('defaultArchitectureScopeId prefers parentId reverse links for C4 levels', () => {
+    const nodes: FunctionalNode[] = [
+      {
+        ...node('person', 'context'),
+        elementType: 'person',
+      },
+      {
+        ...node('system', 'context'),
+        elementType: 'software_system',
+      },
+      {
+        ...node('web', 'container', 'system'),
+        elementType: 'container',
+      },
+      {
+        ...node('identity', 'component', 'web'),
+        elementType: 'component',
+        linkedFiles: [{ path: 'lib/auth.ts', role: 'primary' }],
+      },
+    ]
+
+    expect(defaultArchitectureScopeId(nodes, 'context')).toBeNull()
+    expect(defaultArchitectureScopeId(nodes, 'container')).toBe('system')
+    expect(defaultArchitectureScopeId(nodes, 'component')).toBe('web')
+    expect(defaultArchitectureScopeId(nodes, 'code')).toBe('identity')
+  })
+
+  it('lifts cross-level relationships to visible context ancestors', () => {
+    const nodes = [
+      { ...node('person', 'context'), elementType: 'person' as const },
+      { ...node('system', 'context'), elementType: 'software_system' as const },
+      { ...node('ext', 'context'), elementType: 'external_system' as const },
+      { ...node('web', 'container', 'system'), elementType: 'container' as const },
+    ]
+    const edges = [
+      edge('person_uses', 'person', 'system', 'Uses'),
+      edge('web_calls_ext', 'web', 'ext', 'Calls payment API'),
+    ]
+
+    const projected = projectArchitectureView(nodes, edges, 'context')
+    expect(projected.nodes.map((item) => item.id).sort()).toEqual([
+      'ext',
+      'person',
+      'system',
+    ])
+    expect(projected.edges.some((item) => item.source === 'system' && item.target === 'ext')).toBe(
+      true,
+    )
+  })
+
+  it('applies named view include filters', () => {
+    const nodes = [
+      node('web', 'container', 'system'),
+      node('worker', 'container', 'system'),
+    ]
+    const views = [
+      {
+        key: 'view_container_system',
+        title: 'Web only',
+        level: 'container' as const,
+        parentId: 'system',
+        includeNodeIds: ['web'],
+      },
+    ]
+    const projected = projectArchitectureView(
+      nodes,
+      [],
+      'container',
+      { parentId: 'system' },
+      [],
+      [],
+      { views, viewKey: 'view_container_system' },
+    )
+    expect(projected.nodes.map((item) => item.id)).toEqual(['web'])
+  })
 })
 
 function relation(
@@ -522,3 +655,28 @@ function relation(
     evidence: `${sourcePath} -> ${targetPath}`,
   }
 }
+
+/**
+ * A code-level box on the map has a view-only id. Asking a question with one selected failed with
+ * "Selected node 'code_file_comp_e2e_tests_frontend_tests_config_ts_12bms7p' was not found in project".
+ */
+describe('resolveProjectedCodeNode', () => {
+  const fileIndex = [
+    { path: 'frontend/tests/config.ts', nodeIds: ['comp_e2e_tests'] },
+    { path: 'backend/app/crud.py', nodeIds: ['comp_items_api', 'comp_users_api'] },
+  ]
+
+  it('finds the component and file a code-level id stands for', () => {
+    const id = architectureFileNodeId('comp_e2e_tests', 'frontend/tests/config.ts')
+    expect(resolveProjectedCodeNode(fileIndex, id)).toEqual({ nodeId: 'comp_e2e_tests', filePath: 'frontend/tests/config.ts' })
+    // A file mounted by two components is a different box in each.
+    const second = architectureFileNodeId('comp_users_api', 'backend/app/crud.py')
+    expect(resolveProjectedCodeNode(fileIndex, second)).toEqual({ nodeId: 'comp_users_api', filePath: 'backend/app/crud.py' })
+  })
+
+  it('says nothing about ids that are not code-level boxes, or that the graph does not hold', () => {
+    expect(resolveProjectedCodeNode(fileIndex, 'comp_e2e_tests')).toBeNull()
+    expect(resolveProjectedCodeNode(fileIndex, 'code_file_comp_x_missing_py_1abc')).toBeNull()
+    expect(resolveProjectedCodeNode(null, architectureFileNodeId('comp_e2e_tests', 'frontend/tests/config.ts'))).toBeNull()
+  })
+})

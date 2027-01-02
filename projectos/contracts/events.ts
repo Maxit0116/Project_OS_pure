@@ -68,6 +68,8 @@ export const AgentLifecycleEventTypeSchema = z.enum([
   "diff_ready",
   "verification_completed",
   "run_completed",
+  "run_cancelled",
+  "run_interrupted",
 ]);
 
 export const AgentActionEventTypeSchema = z.enum([
@@ -76,6 +78,7 @@ export const AgentActionEventTypeSchema = z.enum([
   "file_read",
   "model_request",
   "mcp_tool_call",
+  "tool_policy_decision",
   "edit_plan_created",
   "proposal_validation_result",
   "batch_validation_result",
@@ -84,6 +87,7 @@ export const AgentActionEventTypeSchema = z.enum([
   "apply_result",
   "verification_result",
   "initialization_tranche_progress",
+  "memory_index_bound",
 ]);
 
 export const AgentRunEventTypeSchema = z.union([
@@ -104,6 +108,11 @@ const EventIdentitySchema = z.object({
   eventId: z.string(),
   runId: z.string(),
   timestamp: z.string(),
+  /**
+   * Monotonic per-AgentRun sequence (1-based). Optional for legacy JSONL.
+   * Never compare runSequence across different runIds.
+   */
+  runSequence: z.number().int().positive().optional(),
 });
 
 const DelegationEventIdentitySchema = EventIdentitySchema.extend({
@@ -155,6 +164,10 @@ export const FileReadPayloadSchema = z.object({
   path: z.string().min(1),
   byteLength: z.number().int().nonnegative(),
   status: z.enum(["ok", "failed"]),
+  startLine: z.number().int().positive().optional(),
+  endLine: z.number().int().positive().optional(),
+  excerpt: z.string().max(12_000).optional(),
+  truncated: z.boolean().optional(),
 }).strict();
 
 export const McpToolCallPayloadSchema = z.object({
@@ -165,6 +178,15 @@ export const McpToolCallPayloadSchema = z.object({
   durationMs: z.number().int().nonnegative(),
   resultBytes: z.number().int().nonnegative().optional(),
   error: z.string().max(2_048).optional(),
+}).strict();
+
+/** Harness ToolPolicy allow/ask/deny decision (H3.A polish). */
+export const ToolPolicyDecisionPayloadSchema = z.object({
+  tool: z.string().min(1),
+  decision: z.enum(["allow", "ask", "deny"]),
+  reason: z.string().min(1).max(2_048),
+  match: z.string().min(1).max(500).optional(),
+  approvalId: z.string().min(1).max(80).optional(),
 }).strict();
 
 export const ModelRequestPayloadSchema = z.object({
@@ -178,10 +200,30 @@ export const ModelRequestPayloadSchema = z.object({
     "plan",
     "validate_batch",
   ]),
+  requestId: z.string().min(1),
+  requestKind: z.enum([
+    "feature_decomposition",
+    "structure_graph_scan",
+    "prompt_refinement",
+    "request_intent",
+    "change_generation",
+    "root_cause_analysis",
+    "implementation_plan",
+    "code_review",
+    "context_summary",
+    "agent_step",
+    "question_answer",
+    "chat_title",
+    "loop_authoring",
+    "desktop_computer_use",
+  ]),
   provider: z.string().min(1),
   model: z.string().min(1),
   durationMs: z.number().finite().int().nonnegative(),
   status: z.enum(["ok", "failed"]),
+  backend: z.enum(["model", "fixture"]),
+  /** `missing` means the provider did not report usage. Zeros are not an estimate. */
+  usage: z.enum(["reported", "missing"]),
   tokenUsage: z.object({
     input: z.number().finite().int().nonnegative(),
     output: z.number().finite().int().nonnegative(),
@@ -235,6 +277,9 @@ export const DiffProposedPayloadSchema = z.object({
   files: z.array(z.object({
     path: z.string().min(1),
     operation: z.enum(["modify", "create", "delete"]),
+    additions: z.number().int().nonnegative().optional(),
+    deletions: z.number().int().nonnegative().optional(),
+    hunkHeader: z.string().max(200).optional(),
   }).strict()),
 }).strict();
 
@@ -242,11 +287,39 @@ export const ApplyResultTracePayloadSchema = z.object({
   filesWritten: z.array(z.string().min(1)),
   backupId: z.string().min(1).optional(),
   outcome: z.enum(["applied", "recovery_required", "rejected"]),
+  approvalId: z.string().min(1).max(80).optional(),
 }).strict();
 
 export const VerificationResultPayloadSchema = z.object({
   command: z.string().min(1).optional(),
   status: z.enum(["passed", "failed", "not_run"]),
+  reason: z.enum([
+    "commands_passed",
+    "command_failed",
+    "not_configured",
+    "approval_required",
+    "policy_denied",
+    "timed_out",
+    "output_truncated",
+    "unexpected_paths",
+  ]).optional(),
+  evidenceId: z.string().min(1).optional(),
+  exitCode: z.number().int().nullable().optional(),
+  stdout: z.string().max(12_000).optional(),
+  stderr: z.string().max(12_000).optional(),
+  truncated: z.boolean().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
+  /** T-0 summary only. The full command output stays on the tool result. */
+  ok: z.boolean().optional(),
+  summary: z.string().max(400).optional(),
+  approvalId: z.string().min(1).max(80).optional(),
+}).strict();
+
+/** Hash and budget flag only. Never the note text. */
+export const MemoryIndexBoundPayloadSchema = z.object({
+  hash: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+  truncated: z.boolean(),
+  entryCount: z.number().int().nonnegative(),
 }).strict();
 
 export const InitializationTrancheProgressPayloadSchema = z.object({
@@ -280,6 +353,10 @@ export const AgentActionEventSchema = z.discriminatedUnion("type", [
   actionEventSchema(z.literal("file_read"), FileReadPayloadSchema),
   actionEventSchema(z.literal("model_request"), ModelRequestPayloadSchema),
   actionEventSchema(z.literal("mcp_tool_call"), McpToolCallPayloadSchema),
+  actionEventSchema(
+    z.literal("tool_policy_decision"),
+    ToolPolicyDecisionPayloadSchema,
+  ),
   actionEventSchema(z.literal("edit_plan_created"), EditPlanCreatedPayloadSchema),
   actionEventSchema(
     z.literal("proposal_validation_result"),
@@ -296,6 +373,10 @@ export const AgentActionEventSchema = z.discriminatedUnion("type", [
   actionEventSchema(
     z.literal("initialization_tranche_progress"),
     InitializationTrancheProgressPayloadSchema,
+  ),
+  actionEventSchema(
+    z.literal("memory_index_bound"),
+    MemoryIndexBoundPayloadSchema,
   ),
 ]);
 
@@ -357,7 +438,7 @@ export const AgentDelegationEventSchema = z.discriminatedUnion("type", [
       planId: z.string().min(1),
       taskId: z.string().min(1),
       childRunId: z.string().min(1),
-      status: z.enum(["awaiting_review", "complete", "error"]),
+      status: z.enum(["awaiting_review", "complete", "blocked", "error"]),
       failureCategory: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u).optional(),
     }).strict(),
   }).strict(),
@@ -419,9 +500,13 @@ export type AgentActionEventType = z.infer<typeof AgentActionEventTypeSchema>;
 export type AgentRunEventType = z.infer<typeof AgentRunEventTypeSchema>;
 export type ContextFileTrace = z.infer<typeof ContextFileTraceSchema>;
 export type McpToolCallPayload = z.infer<typeof McpToolCallPayloadSchema>;
+export type ToolPolicyDecisionPayload = z.infer<
+  typeof ToolPolicyDecisionPayloadSchema
+>;
 export type ContextAssembledPayload = z.infer<
   typeof ContextAssembledPayloadSchema
 >;
+export type ContextAttachedPayload = z.infer<typeof ContextAttachedPayloadSchema>;
 export type AgentLifecycleEvent = z.infer<typeof AgentLifecycleEventSchema>;
 export type AgentActionEvent = z.infer<typeof AgentActionEventSchema>;
 export type AgentDelegationEvent = z.infer<typeof AgentDelegationEventSchema>;

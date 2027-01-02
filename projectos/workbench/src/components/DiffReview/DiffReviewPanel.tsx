@@ -7,6 +7,7 @@ import type {
 } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import { useWorkbenchStore } from '../../state/workbenchStore'
+import type { UnmetRequirement } from '../../state/unmetRequirements'
 import type { MarkdownDiffViewMode } from '../Markdown/markdownPath'
 import Button from '../ui/Button'
 import { computeDiffFileStat } from '../PendingChangesDrawer/diffFileStats'
@@ -26,6 +27,10 @@ interface Props {
   verificationCommandApproval: VerificationCommandApprovalStatus | null
   verificationLoading: boolean
   undoLoading: boolean
+  /** When set, the proposal can be reviewed but not applied; shown instead of Apply. */
+  reviewOnlyReason?: string | null
+  /** Requirements the review says the change does not meet; Apply then reads "Apply anyway". */
+  unmetRequirements?: UnmetRequirement[]
   onApply: () => void
   onVerify: () => void
   onApproveVerification: () => void
@@ -39,6 +44,8 @@ export default function DiffReviewPanel({
   verificationCommandApproval,
   verificationLoading,
   undoLoading,
+  reviewOnlyReason = null,
+  unmetRequirements = [],
   onApply,
   onVerify,
   onApproveVerification,
@@ -48,9 +55,10 @@ export default function DiffReviewPanel({
   const selectedDiffFilePath = useWorkbenchStore((s) => s.selectedDiffFilePath)
   const clearSelectedDiffFilePath = useWorkbenchStore((s) => s.clearSelectedDiffFilePath)
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
+    const preferredPath = selectedDiffFilePath ?? diff.files[0]?.path
     const init: Record<string, boolean> = {}
     diff.files.forEach((f) => {
-      init[f.path] = f.path === selectedDiffFilePath
+      init[f.path] = f.path === preferredPath
     })
     return init
   })
@@ -58,6 +66,19 @@ export default function DiffReviewPanel({
   const [markdownDiffViewModes, setMarkdownDiffViewModes] = useState<
     Record<string, MarkdownDiffViewMode>
   >({})
+
+  useEffect(() => {
+    const preferredPath = selectedDiffFilePath ?? diff.files[0]?.path
+    setExpanded(() => {
+      const next: Record<string, boolean> = {}
+      for (const file of diff.files) {
+        next[file.path] = file.path === preferredPath
+      }
+      return next
+    })
+    // Reset expansion when a new diff run arrives; file toggles stay user-controlled within a run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional run-scoped reset
+  }, [diff.runId])
 
   useEffect(() => {
     if (!selectedDiffFilePath) return
@@ -89,6 +110,23 @@ export default function DiffReviewPanel({
         <div>
           <h2>{ts('diff.title')}</h2>
           <p className={styles.summary}>{diff.summary}</p>
+          {reviewOnlyReason && !applyResult?.applied ? (
+            <p className={styles.summary} role="note">{reviewOnlyReason}</p>
+          ) : null}
+          {unmetRequirements.length > 0 && !applyResult?.applied ? (
+            <div className={styles.summary} role="alert" data-testid="unmet-requirements">
+              <strong>{ts('diff.unmetTitle')}</strong>
+              <ul>
+                {unmetRequirements.flatMap((unmet) =>
+                  unmet.problems.map((problem, index) => (
+                    <li key={`${unmet.path}:${index}`}>
+                      {unmet.path ? <code>{unmet.path}</code> : null}{unmet.path ? ' — ' : ''}{problem}
+                    </li>
+                  )))}
+              </ul>
+              <span>{ts('diff.unmetHint')}</span>
+            </div>
+          ) : null}
         </div>
         <div className={styles.headerActions}>
           {!applyResult?.applied && (
@@ -96,7 +134,15 @@ export default function DiffReviewPanel({
               <span className={styles.changeCount}>
                 {ts('diff.willChange', { count: diff.files.length })}
               </span>
-              <Button onClick={onApply}>{ts('common.apply')}</Button>
+              {reviewOnlyReason ? (
+                <span className={styles.changeCount} role="status">
+                  {ts('diff.reviewOnly')}
+                </span>
+              ) : (
+                <Button onClick={onApply}>
+                  {unmetRequirements.length > 0 ? ts('diff.applyAnyway') : ts('common.apply')}
+                </Button>
+              )}
             </>
           )}
           {applyResult?.applied && (

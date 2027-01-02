@@ -83,10 +83,6 @@ function findMapArtifactIdByTabId(
   return Object.entries(mapSessions).find(([, id]) => id === tabId)?.[0]
 }
 
-function hasDockTabs(state: ReturnType<typeof initialState>): boolean {
-  return state.panes.some((pane) => pane.tabIds.length > 0)
-}
-
 function isTabVisible(
   state: ReturnType<typeof initialState>,
   tabId: string,
@@ -344,8 +340,11 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     if (isDesktopApp() && window.projectOS?.terminal) {
       await Promise.all(
         Object.values(state.tabs).map(async (tab) => {
-          if (tab.ptyId) {
+          if (!tab.ptyId) return
+          try {
             await window.projectOS!.terminal.kill(tab.ptyId)
+          } catch (error) {
+            console.warn('[terminalStore] failed to kill PTY during workspace switch', error)
           }
         }),
       )

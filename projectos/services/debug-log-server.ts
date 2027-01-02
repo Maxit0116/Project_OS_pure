@@ -143,3 +143,15 @@ export async function getSharedDebugLogServer(): Promise<DebugLogServer> {
   }
   return sharedDebugLogServer;
 }
+
+/** Test / process-teardown helper — close the shared loopback server if started. */
+export async function resetSharedDebugLogServerForTests(): Promise<void> {
+  if (!sharedDebugLogServer) return;
+  const server = sharedDebugLogServer;
+  sharedDebugLogServer = null;
+  try {
+    await server.stop();
+  } catch {
+    /* best-effort */
+  }
+}

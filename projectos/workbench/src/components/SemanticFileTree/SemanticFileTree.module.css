@@ -7,7 +7,7 @@
   padding: var(--space-sm);
   background: var(--color-error-subtle);
   border: 1px solid var(--color-error-border);
-  border-radius: var(--radius-glass-sm);
+  border-radius: var(--radius-sm);
 }
 
 .attentionLabel {
@@ -29,8 +29,7 @@
   color: var(--color-error);
   background: transparent;
   border: none;
-  border-left: 2px solid var(--color-error);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   text-align: left;
 }
@@ -69,7 +68,6 @@
 }
 
 .rowError {
-  border-left: 2px solid var(--color-error);
   background: var(--color-error-subtle);
 }
 
@@ -132,7 +130,7 @@
   font-size: 9px;
   font-weight: var(--font-weight-bold);
   padding: 1px 6px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--color-bg-muted);
   color: var(--color-text-secondary);
   flex-shrink: 0;
@@ -141,7 +139,7 @@
 .badge {
   font-size: 9px;
   padding: 1px 6px;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: var(--color-bg-muted);
   color: var(--color-text-secondary);
   flex-shrink: 0;
@@ -175,5 +173,11 @@
 .empty {
   padding: var(--space-lg);
   font-size: var(--font-size-md);
+  color: var(--color-text-secondary);
+}
+
+.folderHint {
+  padding: 4px 8px;
+  font-size: var(--font-size-sm);
   color: var(--color-text-secondary);
 }

@@ -1,0 +1,2 @@
+{"type":"assistant","message":{"content":[{"type":"text","text":"retrying"}]}}
+{"type":"result","subtype":"error","is_error":true,"result":"rate_limit_exceeded: too many requests","usage":{"input_tokens":10,"output_tokens":2}}

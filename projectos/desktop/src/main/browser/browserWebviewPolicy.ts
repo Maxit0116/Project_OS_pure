@@ -6,12 +6,17 @@ import {
 
 import { BROWSER_WEBVIEW_PARTITION } from "../../../../contracts/browser-channels.js";
 import {
+  forwardMainPromptShortcutFromContents,
+  installMainPromptShortcutIpc,
+} from "../mainPromptShortcutState.js";
+import {
   enforceBrowserWebviewAttachment,
   isAllowedBrowserDocument,
   isAllowedBrowserRequest,
 } from "./browserWebviewSecurity.js";
 
 export function installBrowserWebviewPolicy(win: BrowserWindow): void {
+  installMainPromptShortcutIpc();
   const browserSession = session.fromPartition(BROWSER_WEBVIEW_PARTITION);
   denyGuestCapabilities(browserSession);
   browserSession.webRequest.onBeforeRequest({ urls: ["<all_urls>"] }, (details, callback) => {
@@ -29,7 +34,10 @@ export function installBrowserWebviewPolicy(win: BrowserWindow): void {
   );
 
   win.webContents.on("did-attach-webview", (_event, guest) => {
-    if (guest.session === browserSession) secureAttachedBrowserGuest(guest);
+    if (guest.session === browserSession) {
+      secureAttachedBrowserGuest(guest);
+      forwardMainPromptShortcutFromContents(win, guest);
+    }
   });
 }
 

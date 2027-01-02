@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
+import { lockResizeCursor } from './resizeCursor'
 
 export type ResizeEdge = 'east' | 'west' | 'north' | 'south'
 
@@ -95,6 +96,7 @@ export function usePointerResize({
       const previousUserSelect = document.body.style.userSelect
       document.body.style.cursor = cursor
       document.body.style.userSelect = 'none'
+      const releaseCursor = lockResizeCursor(cursor)
 
       let finished = false
       const finish = () => {
@@ -103,6 +105,7 @@ export function usePointerResize({
         target.removeEventListener('pointermove', onPointerMove)
         target.removeEventListener('pointerup', finish)
         target.removeEventListener('pointercancel', finish)
+        releaseCursor()
         document.body.style.cursor = previousCursor
         document.body.style.userSelect = previousUserSelect
         activeCleanupRef.current = null

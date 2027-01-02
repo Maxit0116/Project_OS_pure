@@ -1,0 +1,1653 @@
+.embeddedSurface {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--tech-bg-map);
+}
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  overflow: visible;
+}
+
+.headerLeft {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.wiringViewToggle {
+  display: inline-flex;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--tech-border);
+}
+
+.workGroupBreadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--tech-border);
+  min-width: 0;
+}
+
+.workGroupBreadcrumbText {
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+
+.workGroupInteriorHint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2;
+  margin: 0;
+  padding: 6px 12px;
+  max-width: min(520px, 90%);
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  text-align: center;
+  pointer-events: none;
+}
+
+.title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--tech-text-primary);
+  border: 0;
+  background: transparent;
+  min-width: 72px;
+  max-width: 140px;
+  flex-shrink: 1;
+}
+
+.stepper {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.step {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.stepActive {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+  background: var(--tech-bg-muted);
+}
+
+.headerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.actionButton,
+.closeButton,
+.iconButton {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.actionButton {
+  padding: 4px 10px;
+  font-size: var(--font-size-xs);
+  border-color: var(--tech-border);
+  color: var(--tech-text-primary);
+}
+
+.hitlDutyBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-muted);
+}
+
+.hitlDutyHint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+}
+
+.hitlActions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.hitlGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.actionButtonPrimary {
+  border-color: var(--tech-accent);
+  color: var(--tech-accent);
+}
+
+.actionButton:disabled,
+.actionButtonPrimary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.actionButtonDanger {
+  border-color: var(--tech-danger, #ef4444);
+  color: var(--tech-danger, #ef4444);
+}
+
+.iconButtonPrimary {
+  border-color: var(--tech-accent);
+  color: var(--tech-accent);
+}
+
+/* Floating above the prompt dock — readable over the canvas. */
+.composerDockIcon {
+  border-color: var(--tech-border);
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+}
+
+.composerDockIcon:hover:not(:disabled) {
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.composerDockIconPrimary {
+  border-color: var(--tech-accent);
+  color: var(--tech-accent);
+  background: color-mix(in srgb, var(--tech-accent) 10%, var(--tech-bg-muted));
+}
+
+.closeButton,
+.iconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+.actionButton:hover,
+.closeButton:hover,
+.iconButton:hover,
+.step:hover,
+.node:hover {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.actionButton:focus-visible,
+.closeButton:focus-visible,
+.iconButton:focus-visible,
+.step:focus-visible,
+.nodeTitle:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.metaHint {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  white-space: nowrap;
+}
+
+.stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.dutyCardHost {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.dutyCardHost > * {
+  pointer-events: auto;
+}
+
+.banner {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--tech-border);
+  background: color-mix(in srgb, var(--tech-warning) 12%, transparent);
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-xs);
+}
+
+.error {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--tech-border);
+  color: var(--tech-error);
+  font-size: var(--font-size-xs);
+}
+
+.canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  cursor: grab;
+  /* Solid map canvas — matches Function Map; no grid stripes. */
+  background: var(--tech-bg-map);
+}
+
+.canvasDragging {
+  cursor: grabbing;
+}
+
+.world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+/**
+ * While blank-canvas panning, lighten paint so large graphs stay smooth.
+ * Transform is applied via DOM; this only reduces shadow / filter work.
+ */
+.worldPanning .node {
+  box-shadow: none !important;
+  filter: none !important;
+}
+
+.worldPanning .nodeConfigList {
+  box-shadow: none !important;
+}
+
+.edges {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.canvasConnecting {
+  cursor: crosshair;
+}
+
+.canvasLayerMarquee {
+  cursor: crosshair;
+}
+
+.canvasDropTarget {
+  outline: 2px dashed color-mix(in srgb, var(--tech-accent) 55%, transparent);
+  outline-offset: -6px;
+  background-color: color-mix(in srgb, var(--tech-accent) 6%, transparent);
+}
+
+.edge {
+  fill: none;
+  stroke: var(--tech-border-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.edgeHit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  cursor: pointer;
+  pointer-events: stroke;
+}
+
+.edgeFallback {
+  stroke: var(--tech-danger, #f87171);
+  stroke-dasharray: 3 5;
+  stroke-width: 1.5;
+}
+
+.edgeFeedback {
+  stroke: var(--tech-warning);
+  stroke-dasharray: 5 4;
+}
+
+.edgeConditional {
+  stroke: var(--tech-accent);
+  stroke-dasharray: 2 3;
+}
+
+.edgeProvides {
+  stroke: color-mix(in srgb, #7dd3fc 70%, var(--tech-border-strong));
+  stroke-dasharray: 3 4;
+  stroke-width: 1.25;
+  opacity: 0.9;
+}
+
+.edgeProvidesLabel {
+  fill: color-mix(in srgb, #7dd3fc 75%, var(--tech-text-secondary));
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.edgeIncomplete {
+  stroke-dasharray: 4 3;
+  opacity: 0.7;
+}
+
+.edgePreview {
+  stroke: var(--tech-accent);
+  stroke-dasharray: 4 3;
+  opacity: 0.85;
+}
+
+/* Anchor at smart label park (longest clear segment); chip recenters via transform. */
+.edgeLabelForeign {
+  overflow: visible;
+}
+
+.edgeLabelChip {
+  display: inline-block;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 280px;
+  transform: translate(-50%, -50%);
+  padding: 2px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  opacity: 0.95;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.edgeLabelChip:hover {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+}
+
+.edgeLabelChipSelected {
+  border-color: var(--tech-accent);
+  color: var(--tech-text-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tech-accent) 45%, transparent);
+}
+
+.edgeLabelChipPending {
+  color: var(--tech-text-muted);
+  font-style: italic;
+}
+
+/*
+ * HTML layer above nodes — decision chips must not live in the SVG edges layer
+ * (z-index 1) or diamonds cover Agree / Disagree.
+ */
+.branchLabelLayer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.branchLabelAnchor {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  z-index: 4;
+}
+
+/* Short decision-branch name parked just outside the source diamond. */
+.branchLabelChip {
+  display: inline-block;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 120px;
+  margin: 0;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--tech-accent) 45%, var(--tech-border));
+  border-radius: 999px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: var(--tech-shadow-sm, 0 1px 2px rgb(0 0 0 / 12%));
+  cursor: pointer;
+}
+
+.branchLabelChip:hover {
+  border-color: var(--tech-accent);
+}
+
+.branchLabelChipPending {
+  color: var(--tech-text-muted);
+  font-weight: 500;
+  font-style: italic;
+}
+
+.branchLabelInput {
+  display: block;
+  box-sizing: border-box;
+  width: 96px;
+  max-width: 120px;
+  margin: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--tech-accent);
+  border-radius: 999px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.3;
+  text-align: center;
+  outline: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--tech-accent) 40%, transparent);
+}
+
+.node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 200px;
+  min-height: 88px;
+  padding: 10px 12px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+  box-shadow: var(--tech-shadow-sm);
+  box-sizing: border-box;
+  overflow: visible;
+  z-index: 2;
+}
+
+/**
+ * Flat diamond (Condition / Human Approval).
+ * Outer AABB is transparent and does NOT receive hits — only the SVG polygon
+ * (plus ports) is interactive, so empty corners next to the diamond pan the
+ * canvas instead of dragging the node.
+ * Ports stay at AABB mid-sides = diamond corners (N/E/S/W).
+ * Size is driven by LoopDiamondAutosize (content → diamond AABB).
+ */
+.node.nodeDiamond {
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.nodeDiamondShell {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.nodeDiamondShell polygon {
+  fill: var(--tech-bg-elevated);
+  stroke: var(--tech-border-strong);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+  pointer-events: visiblePainted;
+  cursor: grab;
+  transition: stroke 150ms var(--ease-out, ease-out), fill 150ms var(--ease-out, ease-out);
+}
+
+.nodeDiamondBody {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: max-content;
+  max-width: 152px;
+  box-sizing: border-box;
+  padding: 2px 4px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.nodeDiamond .nodeTop {
+  justify-content: center;
+  flex-wrap: wrap;
+  min-height: 0;
+  width: max-content;
+  max-width: 152px;
+}
+
+.nodeDiamond .nodeTitle {
+  flex: 0 1 auto;
+  max-width: 112px;
+  font-size: var(--font-size-xs);
+}
+
+.nodeDiamond .nodeTask {
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 152px;
+  max-height: none;
+  -webkit-line-clamp: 3;
+  font-size: 10px;
+  text-align: center;
+}
+
+.nodeDiamond .incompleteMark {
+  padding: 1px 4px;
+  font-size: 9px;
+}
+
+.nodeDiamond.nodeActive .nodeDiamondShell polygon,
+.nodeDiamond.nodeConnecting .nodeDiamondShell polygon,
+.nodeDiamond.nodeRunning .nodeDiamondShell polygon {
+  stroke: var(--tech-accent);
+}
+
+.nodeDiamond.nodeActive,
+.nodeDiamond.nodeConnecting {
+  box-shadow: none;
+  filter: drop-shadow(
+    0 0 6px color-mix(in srgb, var(--tech-accent) 36%, transparent)
+  );
+}
+
+.nodeDiamond.nodeHitl .nodeDiamondShell polygon {
+  stroke: var(--tech-warning);
+}
+
+.nodeDiamond.nodeSucceeded .nodeDiamondShell polygon {
+  stroke: color-mix(in srgb, #34d399 70%, var(--tech-border-strong));
+}
+
+.nodeDiamond.nodeFailed .nodeDiamondShell polygon {
+  stroke: color-mix(in srgb, #f87171 70%, var(--tech-border-strong));
+}
+
+.nodeDiamond.nodeIncomplete .nodeDiamondShell polygon {
+  stroke-dasharray: 4 3;
+}
+
+.port {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 999px;
+  border: 1.5px solid var(--tech-accent);
+  background: var(--tech-bg-elevated);
+  box-sizing: border-box;
+  pointer-events: auto;
+  cursor: crosshair;
+  z-index: 2;
+}
+
+.portActive {
+  background: var(--tech-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tech-accent) 28%, transparent);
+}
+
+.portWarn {
+  border-color: color-mix(in srgb, var(--tech-warning) 75%, var(--tech-accent));
+}
+
+/*
+ * Agent config handles: real hit targets on the bottom border, centered under
+ * each icon-button zone, but not painted so they don't clutter the card.
+ */
+.portConfigHidden {
+  opacity: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.nodeActive {
+  border-color: var(--tech-accent);
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.nodeConnecting {
+  border-color: var(--tech-accent);
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.nodeIncomplete {
+  border-style: dashed;
+}
+
+.nodeRunning {
+  border-color: var(--tech-accent);
+}
+
+.nodeHitl {
+  border-color: var(--tech-warning);
+}
+
+.nodeSucceeded {
+  border-color: color-mix(in srgb, #34d399 70%, var(--tech-border-strong));
+}
+
+.nodeFailed {
+  border-color: color-mix(in srgb, #f87171 70%, var(--tech-border-strong));
+}
+
+.statusDot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--tech-text-muted);
+}
+
+.status_pending,
+.status_skipped {
+  background: color-mix(in srgb, var(--tech-text-muted) 80%, transparent);
+}
+
+.status_ready {
+  background: color-mix(in srgb, var(--tech-accent) 55%, #60a5fa);
+}
+
+.status_running,
+.status_verifying {
+  background: #60a5fa;
+}
+
+.status_waiting,
+.status_waiting_approval {
+  background: #f59e0b;
+}
+
+.status_blocked,
+.status_failed {
+  background: #f87171;
+}
+
+.status_succeeded {
+  background: #34d399;
+}
+
+.status_cancelled {
+  background: #94a3b8;
+}
+
+.nodeTop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 24px;
+}
+
+.nodeTask {
+  flex: 0 1 auto;
+  min-height: 0;
+  width: 100%;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.nodeIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 6px;
+}
+
+.nodeIconBrand {
+  color: var(--tech-text-primary);
+  background: color-mix(in srgb, var(--tech-bg-muted) 88%, transparent);
+  border: 1px solid var(--tech-border);
+}
+
+.nodeSaas {
+  border-radius: 10px;
+}
+
+.nodeSaasBlocked {
+  border-style: dashed;
+}
+
+.nodeOpMeta {
+  display: block;
+  margin-top: 1px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--tech-text-secondary);
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.saasBlockedBadge {
+  display: inline-block;
+  margin-top: 2px;
+  margin-right: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--tech-bg-muted);
+  color: var(--tech-warning);
+}
+
+.incompleteMark {
+  flex-shrink: 0;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-warning);
+  text-transform: uppercase;
+}
+
+.catWorkgroup {
+  color: color-mix(in srgb, var(--tech-text-secondary) 75%, var(--tech-accent));
+}
+
+.nodeIcon.catWorkgroup {
+  background: color-mix(in srgb, var(--tech-bg-muted) 80%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--tech-border-strong) 70%, transparent);
+}
+
+.catAgent {
+  color: color-mix(in srgb, #7dd3fc 85%, var(--tech-text-primary));
+}
+
+.nodeIcon.catAgent {
+  background: color-mix(in srgb, #7dd3fc 14%, var(--tech-bg-muted));
+  border: 1px solid color-mix(in srgb, #7dd3fc 35%, var(--tech-border));
+}
+
+.catAction {
+  color: color-mix(in srgb, var(--tech-success) 80%, var(--tech-text-primary));
+}
+
+.nodeIcon.catAction {
+  background: color-mix(in srgb, var(--tech-success) 14%, var(--tech-bg-muted));
+  border: 1px solid color-mix(in srgb, var(--tech-success) 35%, var(--tech-border));
+}
+
+.catLogic {
+  color: color-mix(in srgb, var(--tech-warning) 75%, var(--tech-text-primary));
+}
+
+.nodeIcon.catLogic {
+  background: color-mix(in srgb, var(--tech-warning) 14%, var(--tech-bg-muted));
+  border: 1px solid color-mix(in srgb, var(--tech-warning) 35%, var(--tech-border));
+}
+
+.catHuman {
+  color: color-mix(in srgb, #fdba74 80%, var(--tech-text-primary));
+}
+
+.nodeIcon.catHuman {
+  background: color-mix(in srgb, #fdba74 14%, var(--tech-bg-muted));
+  border: 1px solid color-mix(in srgb, #fdba74 30%, var(--tech-border));
+}
+
+.catDraft {
+  color: var(--tech-text-secondary);
+}
+
+.nodeIcon.catDraft {
+  background: var(--tech-bg-muted);
+  border: 1px solid var(--tech-border);
+}
+
+.catConfig {
+  color: color-mix(in srgb, #c4b5fd 80%, var(--tech-text-primary));
+}
+
+.nodeIcon.catConfig {
+  background: color-mix(in srgb, #c4b5fd 14%, var(--tech-bg-muted));
+  border: 1px solid color-mix(in srgb, #c4b5fd 32%, var(--tech-border));
+}
+
+.node.catWorkgroup,
+.node.catAgent,
+.node.catAction,
+.node.catLogic,
+.node.catHuman,
+.node.catConfig,
+.node.catDraft {
+  color: var(--tech-text-primary);
+}
+
+.workGroupPanel {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 200px;
+  max-width: 260px;
+  padding: 10px 12px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-sm);
+}
+
+.workGroupPanelTitle {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tech-text-primary);
+}
+
+.workGroupPanelRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.workGroupPanelLabel {
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--tech-text-muted);
+}
+
+.workGroupPanelValue {
+  font-size: 12px;
+  color: var(--tech-text-primary);
+  font-weight: 500;
+}
+
+.workGroupPanelSelect {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.workGroupPanelSelect:focus-visible {
+  box-shadow: var(--tech-shadow-focus);
+  outline: none;
+}
+
+.layerMemberList {
+  margin: 0;
+  padding-left: 1.1em;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  max-height: 160px;
+  overflow: auto;
+}
+
+.workGroupPanelHint {
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.35;
+  color: var(--tech-text-muted);
+}
+
+.workGroupPanelTextarea {
+  width: 100%;
+  min-height: 44px;
+  padding: 5px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+  font: inherit;
+  font-size: 12px;
+  resize: none;
+}
+
+.workGroupPanelTextarea:focus-visible {
+  box-shadow: var(--tech-shadow-focus);
+  outline: none;
+}
+
+.workGroupPanelAction {
+  padding: 6px 8px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workGroupPanelAction:hover {
+  background: var(--tech-bg-elevated);
+}
+
+.workGroupPanelGhost {
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workGroupPanelGhost:hover {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+}
+
+.workGroupStaffingList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.workGroupStaffingItem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+}
+
+.workGroupStaffingMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--tech-text-secondary);
+}
+
+.workGroupStaffingMeta strong {
+  font-size: 12px;
+  color: var(--tech-text-primary);
+}
+
+.workGroupStaffingActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.workGroupPanelDissolve {
+  margin-top: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.workGroupPanelDissolve:hover {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+}
+
+.nodeConfig {
+  width: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  height: 36px;
+  padding: 0;
+  gap: 0;
+  border-radius: 8px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.nodeConfigLogo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  position: relative;
+}
+
+.nodeConfigListBadge {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--tech-accent, #3b82f6);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.nodeConfigList {
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tech-accent, #3b82f6) 45%, transparent);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 6px;
+  align-items: stretch;
+  justify-content: flex-start;
+  background: color-mix(in srgb, var(--tech-bg-elevated) 96%, transparent);
+}
+
+.nodeConfigListCard {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  gap: 2px;
+}
+
+.nodeConfigListCardHeader {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 18px;
+  flex-shrink: 0;
+}
+
+.nodeConfigListCardIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.nodeConfigListCardTitle {
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--tech-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodeConfigListCardRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.nodeConfigListCardRow,
+.nodeConfigListCardMore {
+  margin: 0;
+  padding: 1px 0;
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--tech-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodeConfigListCardRow {
+  color: var(--tech-text-primary);
+}
+
+.nodeConfigListCardMore {
+  font-weight: 600;
+  color: var(--tech-text-muted);
+}
+
+.nodeAgentWired {
+  min-height: 0;
+  /* Horizontal pad must stay in sync with LOOP_AGENT_NODE_PAD_X. */
+  padding: 8px 10px 0;
+  gap: 4px;
+  /* Ports hang 5px past the border; keep them visible. */
+  overflow: visible;
+  /* Height is locked in JS to the wiring AABB so S sits on the outer edge. */
+  box-sizing: border-box;
+}
+
+/**
+ * Work-group member card: icon + title + duty checklist (no wiring strip).
+ * JS sets width/height from content (`estimateWorkGroupMemberChipSize`) so
+ * title + description fit; keep chrome metrics in sync with that estimator.
+ */
+.nodeWorkGroupMember {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: auto;
+  min-width: 0;
+  min-height: 64px;
+  padding: 8px 10px;
+  gap: 4px;
+  border: 1px solid color-mix(in srgb, var(--tech-border-strong) 70%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tech-bg-elevated) 94%, transparent);
+  box-shadow: none;
+  overflow: hidden;
+  z-index: 2;
+  box-sizing: border-box;
+}
+
+.nodeWorkGroupMemberInner {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+}
+
+.nodeWorkGroupMember .nodeIcon {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 5px;
+}
+
+.nodeWorkGroupMember .nodeTop {
+  flex-shrink: 0;
+}
+
+.nodeWorkGroupMember .nodeTitle {
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nodeWorkGroupMember .nodeTask {
+  /* Height is locked from content estimate — do not flex-shrink the body. */
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: visible;
+}
+
+/* Match LOOP_WORK_GROUP_MEMBER_BODY_MAX_LINES — show the full description. */
+.nodeWorkGroupMember [data-loop-duty-hint] {
+  -webkit-line-clamp: 8;
+}
+
+.nodeWorkGroupCrown {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--tech-warning) 75%, var(--tech-text-primary));
+}
+
+.nodeWorkGroupSupervisorBadge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+  max-width: 88px;
+  padding: 1px 5px 1px 3px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--tech-warning) 45%, var(--tech-border));
+  background: color-mix(in srgb, var(--tech-warning) 14%, var(--tech-bg-elevated));
+  color: color-mix(in srgb, var(--tech-warning) 80%, var(--tech-text-primary));
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Matrix slot stays put while an exit ghost follows the pointer. */
+.nodeWorkGroupMemberDragging {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.nodeWorkGroupExitGhost {
+  z-index: 6;
+  opacity: 0.92;
+  box-shadow: var(--tech-shadow-md);
+  pointer-events: none;
+  border-color: color-mix(in srgb, var(--tech-accent) 55%, var(--tech-border-strong));
+}
+
+.nodeAgentWired .nodeTop {
+  flex-shrink: 0;
+}
+
+.nodeAgentWired .nodeTask {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.wiringStrip {
+  position: relative;
+  flex-shrink: 0;
+  height: 36px;
+  /*
+   * Full-bleed to the node padding edge so icon `left: buttonX` matches
+   * provides-edge / hidden-port X (node-local, not content-box).
+   * 10px = LOOP_AGENT_NODE_PAD_X.
+   */
+  margin: 2px -10px 0;
+  width: calc(100% + 20px);
+  border-top: 1px solid var(--tech-border);
+  box-sizing: border-box;
+}
+
+.wiringIconButton {
+  position: absolute;
+  top: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  /* `left` is the zone center; keep the icon visually centered on that point. */
+  transform: translateX(-50%);
+  border: 1px solid var(--tech-border);
+  border-radius: 5px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  z-index: 2;
+  transition:
+    border-color 150ms var(--ease-out, ease-out),
+    color 150ms var(--ease-out, ease-out),
+    background 150ms var(--ease-out, ease-out);
+}
+
+.wiringIconButton:hover,
+.wiringIconButton:focus-visible {
+  border-color: var(--tech-border-strong);
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-elevated);
+}
+
+.wiringIconButton:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.wiringIconButtonWarn {
+  border-color: color-mix(in srgb, var(--tech-warning) 55%, var(--tech-border));
+  color: var(--tech-warning);
+}
+
+.wiringIconButtonWired {
+  border-color: color-mix(in srgb, var(--tech-accent) 45%, var(--tech-border));
+  color: var(--tech-text-primary);
+}
+
+.communityBadge,
+.disabledBadge {
+  display: inline-flex;
+  margin-left: 4px;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+
+.communityBadge {
+  color: var(--tech-warning);
+  background: color-mix(in srgb, var(--tech-warning) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tech-warning) 40%, var(--tech-border));
+}
+
+.disabledBadge {
+  color: var(--tech-text-secondary);
+  background: var(--tech-bg-muted);
+  border: 1px solid var(--tech-border);
+}
+
+.capabilityChooser {
+  position: fixed;
+  z-index: 80;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+}
+
+.capabilityChooserItem {
+  border: 0;
+  background: transparent;
+  color: var(--tech-text-primary);
+  text-align: left;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.capabilityChooserItem:hover {
+  background: var(--tech-bg-muted);
+}
+
+.nodeTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.chevronButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: auto;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+  transition: transform 150ms var(--ease-out, ease-out);
+}
+
+.chevronOpen {
+  transform: rotate(180deg);
+}
+
+.chevronButton:hover,
+.chevronButton:focus-visible {
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-primary);
+}
+
+.chevronButton:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.nodeDrawer {
+  margin-top: 2px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-canvas);
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.dialogBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.dialog {
+  width: min(360px, calc(100% - 32px));
+  padding: 14px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--tech-border-strong);
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-lg);
+  color: var(--tech-text-primary);
+}
+
+.dialog p {
+  margin: 0 0 12px;
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+}
+
+.dialogActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.empty {
+  margin: auto;
+  max-width: 320px;
+  text-align: center;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--tech-border);
+  flex-shrink: 0;
+}
+
+.graphPrompt {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-canvas);
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-xs);
+  padding: 6px 8px;
+}
+
+.review {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reviewCard {
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: var(--tech-bg-elevated);
+}
+
+.reviewCard h3 {
+  margin: 0 0 6px;
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-primary);
+}
+
+.reviewCard p,
+.reviewCard li {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  line-height: 1.45;
+}
+
+.reviewCard ol,
+.reviewCard ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.assumptionRow,
+.cycleRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  margin-top: 8px;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-primary);
+}
+
+/* Run materials must be a readable dock — not a 160px strip that crops cards. */
+.runPanel {
+  border-top: 1px solid var(--tech-border);
+  padding: 0;
+  /* Prefer ~48% of canvas so material cards / vision / CSV controls+preview stay on-screen. */
+  height: min(48vh, 480px);
+  min-height: 280px;
+  max-height: min(56vh, 560px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  background: var(--tech-bg-side-panel, var(--tech-bg-elevated));
+}
+
+.runPanel > [data-loop-run-materials] {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.runEvent {
+  padding: 2px 0;
+}
+
+.switchAgentPopover {
+  position: fixed;
+  z-index: 120;
+  padding: 4px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+}
+
+.nodeAgentMeta {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--tech-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

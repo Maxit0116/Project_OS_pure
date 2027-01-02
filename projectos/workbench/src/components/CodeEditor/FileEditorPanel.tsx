@@ -1,4 +1,13 @@
-import { Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { Monaco } from '@monaco-editor/react'
 import { languageForPath } from '../../data/sampleFileContents'
 import { useI18n } from '../../i18n'
@@ -11,8 +20,12 @@ import MarkdownViewToggle from '../Markdown/MarkdownViewToggle'
 import { isMarkdownPath } from '../Markdown/markdownPath'
 import { findHeadingLine as findHeadingLineInContent } from '../Markdown/markdownLinkUtils'
 import { useMarkdownEditorScrollSync } from '../Markdown/useMarkdownEditorScrollSync'
+import { codeEditorOptions } from './editorPresentation'
+import { editorThemeName } from './editorTheme'
 import { registerEditor, revealPosition, unregisterEditor } from './editorNavigation'
+import { hashEditorText, setEditorSelection } from './editorSelection'
 import { MonacoEditor } from './monacoEditorLazy'
+import { trackSemanticTokenModel } from './semanticTokens'
 import styles from './FileEditorPanel.module.css'
 
 const MIN_SPLIT_PERCENT = 25
@@ -47,12 +60,13 @@ export default function FileEditorPanel({ filePath, content, onChange, showHeade
     () => diagnosticItems.filter((item) => item.filePath === filePath),
     [diagnosticItems, filePath],
   )
-  const monacoTheme = resolvedTheme === 'dark' ? 'vs-dark' : 'vs'
+  const monacoTheme = editorThemeName(resolvedTheme)
   const monacoRef = useRef<Monaco | null>(null)
   const editorRef = useRef<ReturnType<Monaco['editor']['create']> | null>(null)
   const splitBodyRef = useRef<HTMLDivElement>(null)
   const previewScrollRef = useRef<HTMLDivElement>(null)
   const [sourceSplitPercent, setSourceSplitPercent] = useState(DEFAULT_SPLIT_PERCENT)
+  const [splitBodyWidth, setSplitBodyWidth] = useState(0)
   const [editorMounted, setEditorMounted] = useState(false)
 
   useMarkdownEditorScrollSync({
@@ -95,6 +109,27 @@ export default function FileEditorPanel({ filePath, content, onChange, showHeade
       unregisterEditor(filePath)
     }
   }, [filePath])
+
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || !editorMounted) return
+    const model = editor.getModel()
+    if (!model) return
+    registerEditor(filePath, editor)
+    return trackSemanticTokenModel(model, filePath)
+  }, [editorMounted, filePath])
+
+  const splitActive = isMarkdown && markdownViewMode === 'split'
+  useLayoutEffect(() => {
+    const body = splitBodyRef.current
+    if (!splitActive || !body) return
+    const measure = () => setSplitBodyWidth(body.clientWidth)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [splitActive])
 
   const onSplitDelta = useCallback((delta: number) => {
     const body = splitBodyRef.current
@@ -141,6 +176,37 @@ export default function FileEditorPanel({ filePath, content, onChange, showHeade
     </div>
   ) : null
 
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || !editorMounted) return
+    const subscription = editor.onDidChangeCursorSelection(() => {
+      const selection = editor.getSelection()
+      const model = editor.getModel()
+      if (!selection || selection.isEmpty() || !model) {
+        setEditorSelection(null)
+        return
+      }
+      const raw = model.getValueInRange(selection)
+      const text = raw.length > 16_000 ? raw.slice(0, 16_000) : raw
+      void Promise.all([hashEditorText(model.getValue()), hashEditorText(text)]).then(
+        ([contentHash, sliceHash]) => {
+          setEditorSelection({
+            path: filePath,
+            startLine: selection.startLineNumber,
+            endLine: selection.endLineNumber,
+            contentHash,
+            sliceHash,
+            text,
+          })
+        },
+      )
+    })
+    return () => {
+      subscription.dispose()
+      setEditorSelection(null)
+    }
+  }, [editorMounted, filePath])
+
   const monacoEditor = showMonaco ? (
     <Suspense fallback={<div className={styles.loading}>{ts('editor.loading')}</div>}>
       <MonacoEditor
@@ -155,14 +221,7 @@ export default function FileEditorPanel({ filePath, content, onChange, showHeade
           registerEditor(filePath, editor)
           setEditorMounted(true)
         }}
-        options={{
-          minimap: { enabled: false },
-          fontSize: 13,
-          lineNumbers: 'on',
-          scrollBeyondLastLine: false,
-          automaticLayout: true,
-          padding: { top: 12 },
-        }}
+        options={codeEditorOptions}
       />
     </Suspense>
   ) : null
@@ -201,7 +260,11 @@ export default function FileEditorPanel({ filePath, content, onChange, showHeade
               <PanelResizeHandle
                 edge="east"
                 onDelta={onSplitDelta}
+                value={(splitBodyWidth * sourceSplitPercent) / 100}
+                min={(splitBodyWidth * MIN_SPLIT_PERCENT) / 100}
+                max={(splitBodyWidth * MAX_SPLIT_PERCENT) / 100}
                 ariaLabel={ts('editor.resizeSplit')}
+                centered
               />
             </div>
             <div className={styles.splitPreview}>{preview}</div>

@@ -5,19 +5,22 @@
   "main": "./out/main/index.js",
   "private": true,
   "scripts": {
-    "postinstall": "node scripts/ensure-native-binaries.js",
-    "predev": "node scripts/ensure-native-binaries.js",
+    "postinstall": "node scripts/ensure-native-binaries.js && node scripts/compile-trackpad-contact.js",
+    "predev": "node scripts/ensure-native-binaries.js && node scripts/compile-trackpad-contact.js && node ../scripts/ensure-codegraph-runtime.mjs",
     "dev": "env -u ELECTRON_RUN_AS_NODE electron-vite dev",
-    "build": "electron-vite build",
+    "build": "electron-vite build && node scripts/compile-trackpad-contact.js",
     "preview": "env -u ELECTRON_RUN_AS_NODE electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "rebuild:native": "electron-builder install-app-deps"
+    "dist:mac": "node scripts/ensure-native-binaries.js && node scripts/compile-trackpad-contact.js && node ../scripts/ensure-codegraph-runtime.mjs arm64 && node scripts/stage-codegraph-runtime.cjs arm64 && npm run build && electron-builder --mac --config electron-builder.config.cjs",
+    "rebuild:native": "electron-builder install-app-deps",
+    "restore:electron": "node scripts/restore-stock-electron-app.cjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
     "diff": "^9.0.0",
+    "electron-updater": "^6.6.2",
     "node-pty": "^1.0.0",
+    "typescript": "^5.7.3",
     "typescript-language-server": "^4.3.3",
     "zod": "^3.25.76"
   },
@@ -27,7 +30,6 @@
     "electron": "^33.4.11",
     "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
-    "typescript": "^5.7.3",
     "vite": "^5.4.0"
   }
 }

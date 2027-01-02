@@ -1,0 +1,47 @@
+/* Slim strip above the stage: where this diagram came from. Hairline, tokens only, no layout shift. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--tech-border);
+  background: var(--tech-bg-muted);
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--tech-accent);
+}
+
+.label {
+  flex-shrink: 0;
+  color: var(--tech-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tech-text-primary);
+}
+
+.reason {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.locate {
+  flex-shrink: 0;
+  margin-left: auto;
+}

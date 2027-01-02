@@ -1,0 +1,4 @@
+INFO boot ok
+WARN retrying payment
+ERROR E_PAYMENT_NULL at src/payments.js:42 in charge()
+INFO request done

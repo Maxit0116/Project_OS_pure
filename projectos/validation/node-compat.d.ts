@@ -82,6 +82,7 @@ declare module "node:fs" {
     isDirectory(): boolean;
     isFile(): boolean;
     size: number;
+    mtimeMs: number;
   };
   export function symlinkSync(
     target: string,

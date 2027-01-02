@@ -1,0 +1,84 @@
+import type * as Monaco from 'monaco-editor'
+
+export type ProjectOsEditorTheme = 'projectos-dark' | 'projectos-light'
+
+export function editorThemeName(resolvedTheme: 'dark' | 'light'): ProjectOsEditorTheme {
+  return resolvedTheme === 'dark' ? 'projectos-dark' : 'projectos-light'
+}
+
+const DARK_RULES: Monaco.editor.ITokenThemeRule[] = [
+  { token: 'comment', foreground: '6b6b73', fontStyle: 'italic' },
+  { token: 'keyword', foreground: '7aa2ff' },
+  { token: 'string', foreground: '9dcf8a' },
+  { token: 'number', foreground: 'd6b48a' },
+  { token: 'regexp', foreground: 'd6b48a' },
+  { token: 'type', foreground: '7dced6' },
+  { token: 'class', foreground: '7dced6' },
+  { token: 'interface', foreground: '7dced6' },
+  { token: 'enum', foreground: '7dced6' },
+  { token: 'namespace', foreground: '7dced6' },
+  { token: 'typeParameter', foreground: '7dced6' },
+  { token: 'function', foreground: 'd2c48a' },
+  { token: 'method', foreground: 'd2c48a' },
+  { token: 'variable', foreground: 'e8e8ec' },
+  { token: 'parameter', foreground: 'e0b38a' },
+  { token: 'property', foreground: '9ec5e8' },
+  { token: 'enumMember', foreground: '9ec5e8' },
+]
+
+const LIGHT_RULES: Monaco.editor.ITokenThemeRule[] = [
+  { token: 'comment', foreground: '6b6b73', fontStyle: 'italic' },
+  { token: 'keyword', foreground: '2546c8' },
+  { token: 'string', foreground: '1f7a3a' },
+  { token: 'number', foreground: '8a5a12' },
+  { token: 'regexp', foreground: '8a5a12' },
+  { token: 'type', foreground: '0f6f78' },
+  { token: 'class', foreground: '0f6f78' },
+  { token: 'interface', foreground: '0f6f78' },
+  { token: 'enum', foreground: '0f6f78' },
+  { token: 'namespace', foreground: '0f6f78' },
+  { token: 'typeParameter', foreground: '0f6f78' },
+  { token: 'function', foreground: '6b4f12' },
+  { token: 'method', foreground: '6b4f12' },
+  { token: 'variable', foreground: '111113' },
+  { token: 'parameter', foreground: '8a4b12' },
+  { token: 'property', foreground: '1d4e89' },
+  { token: 'enumMember', foreground: '1d4e89' },
+]
+
+export function registerProjectOsThemes(monaco: typeof Monaco): void {
+  monaco.editor.defineTheme('projectos-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: DARK_RULES,
+    colors: {
+      'editor.background': '#181818',
+      'editor.foreground': '#dcdce0',
+      'editorLineNumber.foreground': '#52525b',
+      'editorLineNumber.activeForeground': '#a1a1aa',
+      'editorCursor.foreground': '#c4c4c8',
+      'editor.selectionBackground': '#c4c4c828',
+      'editor.inactiveSelectionBackground': '#c4c4c814',
+      'editor.lineHighlightBackground': '#c4c4c80a',
+      'editorIndentGuide.background1': '#c4c4c814',
+      'editorIndentGuide.activeBackground1': '#c4c4c82e',
+    },
+  })
+  monaco.editor.defineTheme('projectos-light', {
+    base: 'vs',
+    inherit: true,
+    rules: LIGHT_RULES,
+    colors: {
+      'editor.background': '#fcfcfc',
+      'editor.foreground': '#111113',
+      'editorLineNumber.foreground': '#a1a1aa',
+      'editorLineNumber.activeForeground': '#3f3f46',
+      'editorCursor.foreground': '#111113',
+      'editor.selectionBackground': '#11111324',
+      'editor.inactiveSelectionBackground': '#11111314',
+      'editor.lineHighlightBackground': '#11111308',
+      'editorIndentGuide.background1': '#11111314',
+      'editorIndentGuide.activeBackground1': '#1111132e',
+    },
+  })
+}

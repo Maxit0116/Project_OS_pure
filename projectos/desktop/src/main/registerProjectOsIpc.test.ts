@@ -111,6 +111,41 @@ describe("ProjectOS production IPC installer", () => {
     expect(electron.handlers.size).toBe(0);
   });
 
+  it("forwards StreamingDeltaEvent payloads on projectos:runEvent", () => {
+    const owners = createOwners();
+    const dispose = installProjectOsProductionIpc(owners.projectOs);
+    let deliver:
+      | ((event: unknown) => void)
+      | undefined;
+    owners.projectOs.streamAgentRun.mockImplementationOnce((_runId, cb) => {
+      deliver = cb;
+      return { dispose: vi.fn() };
+    });
+
+    const sender = event(90).sender;
+    const send = vi.fn();
+    (sender as { send: typeof send }).send = send;
+
+    requireHandler("projectos:streamSubscribe")({ sender }, "run_stream");
+    expect(deliver).toEqual(expect.any(Function));
+
+    const delta = {
+      version: "0.1.0",
+      eventId: "stream_1",
+      runId: "run_stream",
+      timestamp: new Date().toISOString(),
+      type: "assistant_text_delta",
+      delta: "Hi",
+    };
+    deliver?.(delta);
+    expect(send).toHaveBeenCalledWith(
+      "projectos:runEvent",
+      "run_stream",
+      delta,
+    );
+    dispose();
+  });
+
   it("rolls back a partial install and keeps the singleton startup wrapper", () => {
     const failedOwners = createOwners();
     electron.failHandle = "projectos:streamUnsubscribe";
@@ -126,8 +161,12 @@ describe("ProjectOS production IPC installer", () => {
 
     expect([...electron.handlers.keys()].sort()).toEqual([
       ...PROJECTOS_IPC_METHODS.map((method) => `projectos:${method}`),
+      "projectos:organizationV2EventsSubscribe",
+      "projectos:organizationV2EventsUnsubscribe",
       "projectos:streamSubscribe",
       "projectos:streamUnsubscribe",
+      "projectos:structureScanSubscribe",
+      "projectos:structureScanUnsubscribe",
     ].sort());
   });
 });

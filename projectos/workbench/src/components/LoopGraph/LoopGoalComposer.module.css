@@ -1,0 +1,759 @@
+.composer {
+  position: relative;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-top: none;
+  flex-shrink: 0;
+  background: transparent;
+  min-height: 0;
+  overflow: visible;
+}
+
+.composerSheetOpen {
+  z-index: 12;
+}
+
+.promptPullHandle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 12px;
+  border: none;
+  border-bottom: 1px solid transparent;
+  background: color-mix(in srgb, var(--tech-bg-elevated) 70%, transparent);
+  color: var(--tech-text-muted);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    color 150ms var(--ease-out, ease-out),
+    background 150ms var(--ease-out, ease-out),
+    border-color 150ms var(--ease-out, ease-out);
+}
+
+.promptPullHandle:hover {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-elevated);
+  border-bottom-color: var(--tech-border);
+}
+
+.promptPullHandle:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.promptPullGrip {
+  width: 28px;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tech-border-strong) 70%, transparent);
+  flex-shrink: 0;
+}
+
+.promptPullLabel {
+  min-width: 0;
+  max-width: min(320px, 50%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composerPromptExpanded .promptPullHandle {
+  border-bottom-color: var(--tech-border);
+}
+
+/**
+ * Dock = sheets + prompt (full width). Tabs park on the top-left corner so
+ * the stage shows through to their right — stepped L silhouette.
+ */
+.composerDock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  background: transparent;
+}
+
+.dockBody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.bookmarkTabs {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 100%;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 0 0 4px;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.bookmarkTabsLeading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.bookmarkTabsTrailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.focusChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(280px, 42%);
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--tech-accent) 35%, var(--tech-border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tech-accent) 8%, var(--tech-bg-elevated));
+}
+
+.bookmarkTab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  z-index: 1;
+  transition:
+    color 160ms var(--ease-out, ease-out),
+    background 160ms var(--ease-out, ease-out),
+    border-color 160ms var(--ease-out, ease-out),
+    box-shadow 160ms var(--ease-out, ease-out);
+}
+
+.bookmarkTab:hover {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+  background: var(--tech-bg-elevated);
+}
+
+.bookmarkTab:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.bookmarkTabActive {
+  z-index: 2;
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-elevated);
+  border-color: var(--tech-border-strong);
+  box-shadow: var(--tech-shadow-sm);
+  font-weight: 600;
+}
+
+.bookmarkTabBusy:not(.bookmarkTabActive) {
+  color: var(--tech-accent);
+}
+
+.bookmarkTabActive.bookmarkTabBusy {
+  color: var(--tech-accent);
+}
+
+.bookmarkTabAttention:not(.bookmarkTabActive) {
+  color: var(--tech-accent);
+  border-color: color-mix(in srgb, var(--tech-accent) 35%, var(--tech-border));
+}
+
+.bookmarkChevronOpen {
+  transform: rotate(180deg);
+}
+
+/**
+ * Floating card over the graph canvas (not a drawer that expands the
+ * composer strip). Height follows content; capped so the canvas stays visible.
+ */
+.sheetCard {
+  position: absolute;
+  left: 50%;
+  /* Sit above the bookmark tab row so Agent 流程 / focus chips stay clickable. */
+  bottom: calc(100% + 44px);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: min(480px, calc(100% - 24px));
+  height: auto;
+  max-height: min(42vh, 360px);
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 8px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-lg);
+  overflow: hidden;
+  pointer-events: auto;
+  transform: translateX(-50%);
+}
+
+.sheetCardHeader {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--tech-border);
+  background: color-mix(in srgb, var(--tech-bg-muted) 55%, var(--tech-bg-elevated));
+}
+
+.sheetCardTitle {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--tech-text-primary);
+  letter-spacing: 0.01em;
+}
+
+.sheetCardBody {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 12px;
+}
+
+.clarifySheetCard {
+  max-height: min(52vh, 420px);
+}
+
+.clarifySheetBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.flowCurrent {
+  margin-bottom: 6px;
+}
+
+.flowSteps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flowStep {
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.flowStepCurrent {
+  color: var(--tech-text-primary);
+  font-weight: 600;
+}
+
+.contextBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.contextTitle {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--tech-text-primary);
+}
+
+.contextMeta {
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+}
+
+.contextSection {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  line-height: 1.4;
+}
+
+.contextSection strong {
+  color: var(--tech-text-primary);
+}
+
+.contextEmpty {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+}
+
+.offerCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+}
+
+.offerCard[data-loop-graph-edit-offer-stale='true'] {
+  border-color: color-mix(in srgb, var(--tech-warning, #c9a227) 55%, var(--tech-border-strong));
+}
+
+.offerStale {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-warning, #c9a227);
+}
+
+.offerCard p,
+.clarifyHint {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--tech-text-primary);
+}
+
+.offerDiff {
+  margin: 0;
+  padding-left: 1.1rem;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.offerDiffEmpty {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+}
+
+.offerActions,
+.clarifyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.clarifyQuestion {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.clarifyQuestion label {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--tech-text-primary);
+}
+
+.clarifyOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.clarifyInput {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-canvas);
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-xs);
+  font-family: inherit;
+}
+
+.chip,
+.actionButton {
+  margin: 0;
+  padding: 4px 10px;
+  border: 1px solid var(--tech-border);
+  border-radius: 4px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.chip:hover,
+.actionButton:hover {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+}
+
+.chipActive,
+.actionButtonPrimary {
+  background: color-mix(in srgb, var(--tech-accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--tech-accent) 45%, var(--tech-border));
+  color: var(--tech-text-primary);
+}
+
+.chip:disabled,
+.actionButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.promptDock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 12px;
+  flex: 1;
+  min-height: 140px;
+  background: transparent;
+}
+
+.promptDock[hidden] {
+  display: none;
+}
+
+.focusChipLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  color: var(--tech-text-primary);
+}
+
+.focusChipClear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.focusChipClear:hover:not(:disabled) {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+}
+
+.focusChipClear:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.inputComposer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 120px;
+  border: none;
+  border-radius: 12px;
+  background: var(--tech-float-surface);
+  --tech-bg-muted: var(--tech-float-inset);
+  overflow: visible;
+  box-shadow: var(--tech-float-shadow);
+}
+
+.composerBody {
+  position: relative;
+  flex: 1;
+  min-height: 72px;
+  overflow: visible;
+}
+
+.input {
+  display: block;
+  width: 100%;
+  resize: none;
+  box-sizing: border-box;
+  min-height: 72px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 12px 14px 8px;
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+  font-family: inherit;
+  color: var(--tech-text-primary);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.input:focus,
+.input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.input::placeholder {
+  color: var(--tech-text-muted);
+}
+
+.input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  min-height: 36px;
+}
+
+.leftCluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.rightCluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.menuWrap {
+  position: relative;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.modeChip {
+  max-width: 100%;
+}
+
+.dropdownAnchor {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 80;
+  min-width: 148px;
+  padding: 4px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover {
+  background: var(--tech-bg-muted);
+}
+
+.menuItemActive {
+  background: var(--tech-bg-muted);
+  color: var(--tech-accent);
+}
+
+.settingsButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  cursor: pointer;
+}
+
+.settingsButton:hover:not(:disabled) {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+}
+
+.settingsButtonActive {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+  border-color: var(--tech-border);
+}
+
+.settingsButton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.settingsButton:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.settingsPanel {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 80;
+  width: min(280px, 70vw);
+  padding: 10px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settingsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.settingsSectionLabel {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--tech-text-primary);
+  letter-spacing: 0.01em;
+}
+
+.settingsSectionHint {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  color: var(--tech-text-muted);
+}
+
+.settingsOptions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settingsOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settingsOption:hover {
+  background: var(--tech-bg-muted);
+}
+
+.settingsOptionActive {
+  background: var(--tech-bg-muted);
+  color: var(--tech-accent);
+}
+
+.settingsOption:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.undoButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.undoButton:hover:not(:disabled) {
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-muted);
+}
+
+.undoButton:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.undoButton:focus-visible,
+.bookmarkTab:focus-visible,
+.menuItem:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.metaHint {
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bookmarkChevronOpen {
+    transform: none;
+  }
+}

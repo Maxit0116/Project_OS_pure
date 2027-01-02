@@ -1,9 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import type { AgentDelegationEvent, AgentRunEvent, AgentTransientTrace } from '@contracts/index'
+import type {
+  AgentDelegationEvent,
+  AgentRunEvent,
+  AgentTransientTrace,
+  DelegateLiveWaitSnapshot,
+} from '@contracts/index'
 import { useWorkbenchStore } from '../../state/workbenchStore'
-import { DelegatedRunTree } from './AgentFlowPanel'
+import { DelegateLiveWaitView, DelegatedRunTree } from './AgentFlowPanel'
 
 const timestamp = '2026-07-19T00:00:00.000Z'
 const plan = {
@@ -102,10 +107,81 @@ const traces: AgentTransientTrace[] = [{
 }]
 
 afterEach(() => {
-  useWorkbenchStore.setState({ locale: 'en' })
+  useWorkbenchStore.setState({
+    locale: 'en',
+    delegateLiveWaitSnapshot: null,
+  })
 })
 
 describe('AgentFlowPanel delegated run tree', () => {
+  it('renders a live-waiting strip with child name, status, and elapsed time', () => {
+    useWorkbenchStore.setState({ locale: 'en' })
+    const snapshot: DelegateLiveWaitSnapshot = {
+      parentRunId: 'run_parent',
+      rootRunId: 'run_root',
+      waitingCount: 1,
+      updatedAt: timestamp,
+      children: [{
+        taskId: 'task_1',
+        runId: 'run_child',
+        name: 'app/login/page.tsx',
+        status: 'running',
+        startedAt: timestamp,
+        elapsedMs: 1500,
+        updatedAt: timestamp,
+      }],
+    }
+    const html = renderToStaticMarkup(
+      <DelegatedRunTree
+        events={events.filter((event) => event.type !== 'child_run_outcome')}
+        tracesByRun={{}}
+        live
+        liveWaitSnapshot={snapshot}
+      />,
+    )
+    expect(html).toContain('data-delegate-live-wait')
+    expect(html).toContain('data-live-wait-child="run_child"')
+    expect(html).toContain('data-live-wait-status="running"')
+    expect(html).toContain('app/login/page.tsx')
+    expect(html).toContain('1.5s')
+  })
+
+  it('renders DelegateLiveWaitView children independently for focused assertions', () => {
+    useWorkbenchStore.setState({ locale: 'zh' })
+    const snapshot: DelegateLiveWaitSnapshot = {
+      parentRunId: 'run_parent',
+      rootRunId: 'run_root',
+      waitingCount: 2,
+      updatedAt: timestamp,
+      children: [
+        {
+          taskId: 'task_a',
+          runId: 'run_a',
+          name: 'Node A',
+          status: 'waiting',
+          startedAt: timestamp,
+          elapsedMs: 2500,
+          updatedAt: timestamp,
+        },
+        {
+          taskId: 'task_b',
+          runId: 'run_b',
+          name: 'Node B',
+          status: 'queued',
+          startedAt: timestamp,
+          elapsedMs: 500,
+          updatedAt: timestamp,
+        },
+      ],
+    }
+    const html = renderToStaticMarkup(<DelegateLiveWaitView snapshot={snapshot} />)
+    expect(html).toContain('data-waiting-count="2"')
+    expect(html).toContain('Node A')
+    expect(html).toContain('Node B')
+    expect(html).toContain('data-live-wait-status="waiting"')
+    expect(html).toContain('data-live-wait-status="queued"')
+  })
+
   it('nests each real child phase, action, reasoning trace, and outcome under its plan task', () => {
     useWorkbenchStore.setState({ locale: 'en' })
     const html = renderToStaticMarkup(
@@ -124,7 +200,8 @@ describe('AgentFlowPanel delegated run tree', () => {
 
     expect(html).toContain('Update the login experience')
     expect(html).toContain('app/login/page.tsx')
-    expect(html).toContain('Locate Plan')
+    // The step is named for what it does, in the interface language (Chinese in a static render), not by the run's label.
+    expect(html).toContain('找到要改的地方')
     expect(html).toContain('data-action="edit_plan_created"')
     expect(html).toContain('Provider-supplied child trace')
     expect(html).toContain('data-child-outcome="applied"')
@@ -309,3 +386,83 @@ function delegatedTrace(
 ) {
   return { taskId, filePath, scopeKind, role, events, transientTraces }
 }
+
+describe('AgentFlowPanel delegated run tree after Stop', () => {
+  const startedOnly: AgentRunEvent[] = [
+    hierarchyPlanEvent('run_root', 'plan_root', { kind: 'container', nodeId: 'container_web' }, 'Plan the change'),
+    leafDelegatedEvent('run_root', 'plan_root', 'task_1', 'run_leaf', 'component_login', 'app/login/page.tsx'),
+    {
+      eventId: 'evt_started',
+      runId: 'run_root',
+      timestamp: '2026-07-20T00:00:03.000Z',
+      type: 'child_run_started',
+      payload: { planId: 'plan_root', taskId: 'task_1', childRunId: 'run_leaf' },
+    } as AgentRunEvent,
+  ]
+  const render = (live: boolean, locale: 'en' | 'zh') => {
+    useWorkbenchStore.setState({ locale })
+    return renderToStaticMarkup(
+      <DelegatedRunTree events={startedOnly as never} tracesByRun={{}} live={live} />,
+    )
+  }
+
+  it('shows a task that started but never finished as running while the run is live', () => {
+    expect(render(true, 'en')).toContain('data-child-outcome="running"')
+  })
+
+  const renderEnded = (props: { live: boolean; interrupted: boolean }, events = startedOnly) => {
+    useWorkbenchStore.setState({ locale: 'zh' })
+    return renderToStaticMarkup(
+      <DelegatedRunTree events={events as never} tracesByRun={{}} {...props} />,
+    )
+  }
+
+  it('shows a task the app lost as interrupted, not stopped, when the whole run was interrupted', () => {
+    const html = renderEnded({ live: false, interrupted: true })
+    expect(html).toContain('data-child-outcome="interrupted"')
+    expect(html).toContain('已中断')
+  })
+
+  it('shows a task that was never reached as not started once nothing is running, instead of waiting forever', () => {
+    const neverStarted = startedOnly.filter((event) => event.type !== 'child_run_started')
+    expect(renderEnded({ live: false, interrupted: true }, neverStarted)).toContain('data-child-outcome="not_started"')
+    expect(renderEnded({ live: false, interrupted: true }, neverStarted)).toContain('未启动')
+    // While the run is live a task not yet reached still waits.
+    expect(renderEnded({ live: true, interrupted: false }, neverStarted)).toContain('data-child-outcome="pending"')
+  })
+
+  it('shows it as stopped once the run is no longer live', () => {
+    // Observed live: after Stop every task kept reading "executing" because the stream was closed
+    // and nothing ever said otherwise. (Static rendering reads the store's initial locale, zh; the
+    // English label is covered by the locale parity test.)
+    const html = render(false, 'zh')
+    expect(html).toContain('data-child-outcome="stopped"')
+    expect(html).toContain('已停止')
+    expect(html).not.toContain('执行中')
+  })
+
+  it('maps child_run_completed error + failureCategory cancelled to stopped, not error', () => {
+    const cancelledComplete: AgentRunEvent[] = [
+      ...startedOnly,
+      {
+        eventId: 'evt_complete',
+        runId: 'run_root',
+        timestamp: '2026-07-20T00:00:04.000Z',
+        type: 'child_run_completed',
+        payload: {
+          planId: 'plan_root',
+          taskId: 'task_1',
+          childRunId: 'run_leaf',
+          status: 'error',
+          failureCategory: 'cancelled',
+        },
+      } as AgentRunEvent,
+    ]
+    useWorkbenchStore.setState({ locale: 'en' })
+    const html = renderToStaticMarkup(
+      <DelegatedRunTree events={cancelledComplete as never} tracesByRun={{}} live={false} />,
+    )
+    expect(html).toContain('data-child-outcome="stopped"')
+    expect(html).not.toContain('data-child-outcome="error"')
+  })
+})

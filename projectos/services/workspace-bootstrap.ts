@@ -4,6 +4,7 @@
  */
 
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -17,7 +18,14 @@ import { randomUUID } from "node:crypto";
 
 import type { CurrentWorkState } from "../contracts/context.js";
 import type { ProjectGraph, FileEntry, FunctionalEdge, FunctionalNode } from "../contracts/graph.js";
-import { ProjectGraphSchema } from "../contracts/graph.js";
+import {
+  ArchitectureViewSchema,
+  FileEntrySchema,
+  FileRelationSchema,
+  FunctionalEdgeSchema,
+  FunctionalNodeSchema,
+  ProjectGraphSchema,
+} from "../contracts/graph.js";
 import type { ProjectFramework, ProjectOSProject } from "../contracts/project.js";
 import {
   createDefaultSettings,
@@ -27,7 +35,9 @@ import {
 import type { SemanticTree, SemanticTreeNode } from "../contracts/semantic-tree.js";
 import { ProjectOSError } from "../errors.js";
 import { installStructureGraphScaffolding } from "./structure-graph-install.js";
+import { collectWorkspaceTechSignals } from "./structure-graph-l2.js";
 import { validateWorkspaceFixtures } from "../validation/validate-fixtures.js";
+import { attachIndexedFilesToSemanticTree } from "./semantic-tree-files.js";
 
 const SKIP_DIR_NAMES = new Set([
   ".git",
@@ -294,9 +304,39 @@ function layerForContainer(relativeRoot: string): "experience" | "application" |
   return "application";
 }
 
-function technologyForContainer(relativeRoot: string, workspaceRoot: string): string {
+function technologyForContainer(
+  relativeRoot: string,
+  workspaceRoot: string,
+  preferred?: string[],
+): string {
+  if (preferred?.[0]) return preferred[0];
   const absolute = join(workspaceRoot, relativeRoot);
   if (existsSync(join(absolute, "package.json"))) return "JavaScript/TypeScript";
+  if (existsSync(join(absolute, "go.mod"))) return "Go";
+  if (existsSync(join(absolute, "Cargo.toml"))) return "Rust";
+  if (
+    existsSync(join(absolute, "pom.xml")) ||
+    existsSync(join(absolute, "build.gradle")) ||
+    existsSync(join(absolute, "build.gradle.kts"))
+  ) {
+    return "Java";
+  }
+  if (
+    existsSync(join(absolute, "CMakeLists.txt")) ||
+    existsSync(join(absolute, "meson.build"))
+  ) {
+    return "C/C++";
+  }
+  try {
+    const entries = readdirSync(absolute);
+    if (entries.some((name) => name.endsWith(".csproj") || name.endsWith(".sln"))) {
+      return "C#";
+    }
+  } catch {
+    // ignore
+  }
+  if (existsSync(join(absolute, "composer.json"))) return "PHP";
+  if (existsSync(join(absolute, "Package.swift"))) return "Swift";
   if (
     existsSync(join(absolute, "requirements.txt")) ||
     existsSync(join(absolute, "pyproject.toml")) ||
@@ -306,7 +346,50 @@ function technologyForContainer(relativeRoot: string, workspaceRoot: string): st
   ) {
     return "Python";
   }
+  if (existsSync(join(absolute, "Dockerfile")) || existsSync(join(absolute, "dockerfile"))) {
+    return "Container";
+  }
   return "Mixed";
+}
+
+function listManifestContainerRoots(workspaceRoot: string): string[] {
+  const roots = new Set<string>();
+  const candidates = [
+    "",
+    ...PRIMARY_CONTAINER_DIRS,
+    "services",
+    "apps",
+  ];
+  for (const rel of candidates) {
+    const absolute = rel ? join(workspaceRoot, rel) : workspaceRoot;
+    if (!existsSync(absolute)) continue;
+    let hasDotnetManifest = false;
+    try {
+      hasDotnetManifest = readdirSync(absolute).some(
+        (name) => name.endsWith(".csproj") || name.endsWith(".sln"),
+      );
+    } catch {
+      hasDotnetManifest = false;
+    }
+    const hasManifest =
+      existsSync(join(absolute, "package.json")) ||
+      existsSync(join(absolute, "go.mod")) ||
+      existsSync(join(absolute, "Cargo.toml")) ||
+      existsSync(join(absolute, "pyproject.toml")) ||
+      existsSync(join(absolute, "requirements.txt")) ||
+      existsSync(join(absolute, "pom.xml")) ||
+      existsSync(join(absolute, "build.gradle")) ||
+      existsSync(join(absolute, "build.gradle.kts")) ||
+      existsSync(join(absolute, "CMakeLists.txt")) ||
+      existsSync(join(absolute, "composer.json")) ||
+      existsSync(join(absolute, "Package.swift")) ||
+      hasDotnetManifest ||
+      existsSync(join(absolute, "Dockerfile")) ||
+      existsSync(join(absolute, "dockerfile"));
+    if (!hasManifest) continue;
+    if (rel) roots.add(rel);
+  }
+  return [...roots];
 }
 
 export function buildHeuristicProjectGraph(input: {
@@ -316,7 +399,15 @@ export function buildHeuristicProjectGraph(input: {
   workspaceRoot: string;
 }): ProjectGraph {
   const analyzedAt = new Date().toISOString();
-  const containers = listTopLevelContainers(input.workspaceRoot);
+  const signals = collectWorkspaceTechSignals(input.workspaceRoot);
+  const dirContainers = listTopLevelContainers(input.workspaceRoot);
+  const manifestRoots = listManifestContainerRoots(input.workspaceRoot);
+  const containers = [
+    ...new Set([
+      ...dirContainers,
+      ...manifestRoots.filter((root) => !dirContainers.includes(root)),
+    ]),
+  ].slice(0, 12);
   const systemId = "system_root";
   const nodes: FunctionalNode[] = [];
   const edges: FunctionalEdge[] = [];
@@ -336,20 +427,100 @@ export function buildHeuristicProjectGraph(input: {
     elementType: "software_system",
     level: "context",
     layer: "application",
-    technology: input.projectType,
+    technology:
+      signals.webTechnologies[0] ??
+      signals.serverTechnologies[0] ??
+      input.projectType,
     linkedFiles: [],
     upstream: [],
     downstream: [],
     confidence: 0.55,
     tags: ["heuristic", "bootstrap"],
     children: [],
+    notes: "Bootstrap heuristic graph; run AI structure scan to refine.",
+    openQuestions: ["Confirm primary system boundary and actor set."],
   });
+
+  nodes.push({
+    id: "person_user",
+    type: "capability",
+    name: "User",
+    status: "active",
+    description: "Primary human actor using the system",
+    summary: "End user of the product.",
+    responsibility: "Uses the software system.",
+    elementType: "person",
+    level: "context",
+    layer: "experience",
+    linkedFiles: [],
+    upstream: [],
+    downstream: [systemId],
+    confidence: 0.5,
+    tags: ["heuristic", "bootstrap"],
+    children: [],
+  });
+  edges.push({
+    id: "edge_person_user_uses_system",
+    source: "person_user",
+    target: systemId,
+    relation: "uses",
+    label: "Uses",
+    purpose: "Primary user interaction",
+    technology: "UI",
+    confidence: 0.5,
+    evidence: "Default person actor for C4 context",
+  });
+
+  for (const externalName of signals.externalSystemNames.slice(0, 4)) {
+    const id = `external_${slugify(externalName)}`;
+    nodes.push({
+      id,
+      type: "capability",
+      name: externalName,
+      status: "active",
+      description: `External system ${externalName}`,
+      summary: `Third-party dependency detected from package manifests.`,
+      responsibility: `Provides ${externalName} capabilities to the system.`,
+      elementType: "external_system",
+      level: "context",
+      layer: "infrastructure",
+      technology: externalName,
+      linkedFiles: [],
+      upstream: [],
+      downstream: [],
+      confidence: 0.55,
+      tags: ["heuristic", "bootstrap", "External"],
+      children: [],
+      notes: `Detected via dependency on ${externalName}.`,
+    });
+    edges.push({
+      id: `edge_${systemId}_uses_${id}`,
+      source: systemId,
+      target: id,
+      relation: "uses",
+      label: "Uses",
+      purpose: "External SaaS / cloud dependency",
+      technology: "HTTPS",
+      confidence: 0.5,
+      evidence: `Dependency signal for ${externalName}`,
+    });
+  }
 
   for (const containerPath of containers) {
     const id = `container_${slugify(containerPath)}`;
     const componentId = `component_${slugify(containerPath)}`;
     const layer = layerForContainer(containerPath);
-    const technology = technologyForContainer(containerPath, input.workspaceRoot);
+    const preferredTech =
+      layer === "experience"
+        ? signals.webTechnologies
+        : layer === "infrastructure"
+          ? signals.serverTechnologies
+          : [...signals.serverTechnologies, ...signals.webTechnologies];
+    const technology = technologyForContainer(
+      containerPath,
+      input.workspaceRoot,
+      preferredTech,
+    );
     containerIds.push(id);
     componentIdsByContainer.set(containerPath, componentId);
 
@@ -372,6 +543,7 @@ export function buildHeuristicProjectGraph(input: {
       tags: ["heuristic", "bootstrap"],
       parentId: systemId,
       children: [componentId],
+      openQuestions: [`Is ${containerPath} a deployable container boundary?`],
     });
 
     nodes.push({
@@ -396,9 +568,69 @@ export function buildHeuristicProjectGraph(input: {
     });
   }
 
+  for (const tech of signals.dataStoreTechnologies.slice(0, 3)) {
+    const id = `datastore_${slugify(tech)}`;
+    if (nodes.some((node) => node.id === id)) continue;
+    containerIds.push(id);
+    nodes.push({
+      id,
+      type: "capability",
+      name: tech,
+      status: "active",
+      description: `${tech} data store`,
+      summary: `Data store inferred from repository manifests.`,
+      responsibility: `Persists application data via ${tech}.`,
+      elementType: "data_store",
+      level: "container",
+      layer: "infrastructure",
+      technology: tech,
+      linkedFiles: [],
+      upstream: [],
+      downstream: [],
+      confidence: 0.6,
+      tags: ["heuristic", "bootstrap", "data_store"],
+      parentId: systemId,
+      children: [],
+      notes: signals.dataStorePathHints[0]
+        ? `Path hint: ${signals.dataStorePathHints[0]}`
+        : undefined,
+    });
+  }
+
+  for (const tech of signals.queueTechnologies.slice(0, 2)) {
+    const id = `queue_${slugify(tech)}`;
+    if (nodes.some((node) => node.id === id)) continue;
+    containerIds.push(id);
+    nodes.push({
+      id,
+      type: "capability",
+      name: tech,
+      status: "active",
+      description: `${tech} messaging`,
+      summary: `Queue / broker inferred from repository manifests.`,
+      responsibility: `Transports async messages via ${tech}.`,
+      elementType: "container",
+      level: "container",
+      layer: "infrastructure",
+      technology: tech,
+      linkedFiles: [],
+      upstream: [],
+      downstream: [],
+      confidence: 0.55,
+      tags: ["heuristic", "bootstrap", "queue"],
+      parentId: systemId,
+      children: [],
+    });
+  }
+
   const system = nodes.find((node) => node.id === systemId)!;
   system.children = containerIds;
-  system.downstream = containerIds;
+  system.downstream = [
+    ...containerIds,
+    ...nodes
+      .filter((node) => node.elementType === "external_system")
+      .map((node) => node.id),
+  ];
 
   for (let index = 0; index < containerIds.length - 1; index += 1) {
     const source = containerIds[index]!;
@@ -407,13 +639,25 @@ export function buildHeuristicProjectGraph(input: {
     const targetNode = nodes.find((node) => node.id === target)!;
     sourceNode.downstream = [...sourceNode.downstream, target];
     targetNode.upstream = [...targetNode.upstream, source];
+    const relation =
+      targetNode.elementType === "data_store" ? "reads_from" : "depends_on";
+    const technology =
+      targetNode.elementType === "data_store"
+        ? "SQL"
+        : /kafka|rabbit|nats|sqs|pubsub/i.test(targetNode.technology ?? "")
+          ? targetNode.technology
+          : "HTTPS";
     edges.push({
       id: `edge_${source}_to_${target}`,
       source,
       target,
-      relation: "depends_on",
-      label: `${sourceNode.name} → ${targetNode.name}`,
+      relation,
+      label:
+        relation === "reads_from"
+          ? "Reads from and writes to"
+          : `${sourceNode.name} → ${targetNode.name}`,
       purpose: "Heuristic adjacency from repository layout",
+      technology,
       confidence: 0.4,
       evidence: `Inferred from top-level directories ${sourceNode.name} and ${targetNode.name}`,
     });
@@ -450,12 +694,13 @@ export function buildHeuristicProjectGraph(input: {
   }
 
   return {
-    version: "0.3.0",
+    version: "0.4.0",
     projectId: input.projectId,
     projectName: input.projectName,
     projectType: input.projectType,
     analyzedAt,
     analysisStatus: "partial",
+    authored: false,
     architecture: {
       notation: "c4",
       defaultLevel: "component",
@@ -484,7 +729,7 @@ export function buildHeuristicProjectGraph(input: {
     edges,
     fileIndex,
     topology: {
-      rootIds: [systemId],
+      rootIds: ["person_user", systemId],
       maxDepth: 2,
       totalNodes: nodes.length,
     },
@@ -528,16 +773,19 @@ export function buildHeuristicSemanticTree(input: {
     });
   }
 
-  return {
-    version: "0.1.0",
-    projectId: input.projectId,
-    generatedAt: new Date().toISOString(),
-    roots,
-  };
+  return attachIndexedFilesToSemanticTree(
+    {
+      version: "0.1.0",
+      projectId: input.projectId,
+      generatedAt: new Date().toISOString(),
+      roots,
+    },
+    input.graph.fileIndex,
+  );
 }
 
 
-function pickDefined<T extends Record<string, unknown>>(
+function pickDefined(
   source: Record<string, unknown>,
   keys: readonly string[],
 ): Record<string, unknown> {
@@ -548,69 +796,25 @@ function pickDefined<T extends Record<string, unknown>>(
   return out;
 }
 
-const GRAPH_ROOT_KEYS = [
-  "version",
-  "projectId",
-  "projectName",
-  "projectType",
-  "analyzedAt",
-  "analysisStatus",
-  "architecture",
-  "nodes",
-  "edges",
-  "fileRelations",
-  "fileIndex",
-  "topology",
-  "analysisError",
-] as const;
+/**
+ * Allowed keys come from the strict schemas themselves. A hand-kept list drifted once and
+ * silently stripped authored content (`authored`, `views`, owners, notes, provenance) on every
+ * repair and AI scan, so adding a field to a schema must be enough to keep it here too.
+ */
+function schemaKeys(schema: { shape: object }): readonly string[] {
+  return Object.keys(schema.shape);
+}
 
-const NODE_KEYS = [
-  "id",
-  "type",
-  "name",
-  "nameEn",
-  "status",
-  "description",
-  "summary",
-  "responsibility",
-  "elementType",
-  "level",
-  "layer",
-  "technology",
-  "linkedFiles",
-  "upstream",
-  "downstream",
-  "preview",
-  "confidence",
-  "tags",
-  "parentId",
-  "children",
-  "refs",
-  "depth",
-] as const;
+const GRAPH_ROOT_KEYS = schemaKeys(ProjectGraphSchema.innerType());
+const NODE_KEYS = schemaKeys(FunctionalNodeSchema);
+const EDGE_KEYS = schemaKeys(FunctionalEdgeSchema);
+const FILE_ENTRY_KEYS = schemaKeys(FileEntrySchema);
+const FILE_RELATION_KEYS = schemaKeys(FileRelationSchema);
+const VIEW_KEYS = schemaKeys(ArchitectureViewSchema);
 
-const EDGE_KEYS = [
-  "id",
-  "source",
-  "target",
-  "relation",
-  "label",
-  "purpose",
-  "technology",
-  "confidence",
-  "evidence",
-] as const;
-
-const FILE_ENTRY_KEYS = [
-  "path",
-  "type",
-  "nodeIds",
-  "imports",
-  "exports",
-  "status",
-  "size",
-  "lastModified",
-] as const;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
 
 function fileExistsUnderWorkspace(workspaceRoot: string, relativePath: string): boolean {
   try {
@@ -636,7 +840,9 @@ export function sanitizeLegacyProjectGraph(
 
   const nodes = nodesIn
     .filter((node): node is Record<string, unknown> => !!node && typeof node === "object")
-    .map((node) => {
+    // Picked records keep their open shape: spreading a Record into a literal would
+    // otherwise drop the index signature from the inferred type.
+    .map((node): Record<string, unknown> => {
       const picked = pickDefined(node, NODE_KEYS);
       const linkedFiles = Array.isArray(node.linkedFiles)
         ? node.linkedFiles
@@ -662,9 +868,25 @@ export function sanitizeLegacyProjectGraph(
       return { ...picked, linkedFiles };
     });
 
+  const nodeIdSet = new Set(
+    nodes
+      .map((node) => (typeof node.id === "string" ? node.id : ""))
+      .filter((id) => id.length > 0),
+  );
   const edges = edgesIn
     .filter((edge): edge is Record<string, unknown> => !!edge && typeof edge === "object")
-    .map((edge) => pickDefined(edge, EDGE_KEYS));
+    .map((edge) => pickDefined(edge, EDGE_KEYS))
+    .filter((edge) => {
+      const source = typeof edge.source === "string" ? edge.source.trim() : "";
+      const target = typeof edge.target === "string" ? edge.target.trim() : "";
+      return (
+        source.length > 0 &&
+        target.length > 0 &&
+        source !== target &&
+        nodeIdSet.has(source) &&
+        nodeIdSet.has(target)
+      );
+    });
 
   const fileIndex = fileIndexIn
     .filter(
@@ -673,6 +895,35 @@ export function sanitizeLegacyProjectGraph(
     )
     .filter((entry) => fileExistsUnderWorkspace(options.workspaceRoot, String(entry.path)))
     .map((entry) => pickDefined(entry, FILE_ENTRY_KEYS));
+
+  const filePaths = new Set(fileIndex.map((entry) => String(entry.path)));
+  const fileRelations = Array.isArray(root.fileRelations)
+    ? root.fileRelations
+        .filter(isRecord)
+        .map((relation) => pickDefined(relation, FILE_RELATION_KEYS))
+        // The sanitizer drops file entries whose file is gone; a relation must not outlive its endpoints.
+        .filter(
+          (relation) =>
+            filePaths.has(String(relation.sourcePath)) && filePaths.has(String(relation.targetPath)),
+        )
+    : undefined;
+
+  const seenViewKeys = new Set<string>();
+  const views = Array.isArray(root.views)
+    ? root.views
+        .filter(isRecord)
+        .map((view) => pickDefined(view, VIEW_KEYS))
+        .filter((view) => {
+          const key = typeof view.key === "string" ? view.key : "";
+          if (key.length === 0 || seenViewKeys.has(key)) return false;
+          // A view anchored on a node that is not in the graph cannot be rendered.
+          const anchored = [view.parentId, view.focusNodeId].every(
+            (id) => id === undefined || (typeof id === "string" && nodeIdSet.has(id)),
+          );
+          if (anchored) seenViewKeys.add(key);
+          return anchored;
+        })
+    : undefined;
 
   const projectTypeRaw = root.projectType;
   const projectType =
@@ -731,7 +982,7 @@ export function sanitizeLegacyProjectGraph(
     };
   });
 
-  const candidate = {
+  const candidate: Record<string, unknown> = {
     ...pickDefined(root, GRAPH_ROOT_KEYS),
     projectId: options.projectId,
     projectType,
@@ -740,24 +991,46 @@ export function sanitizeLegacyProjectGraph(
     edges,
     fileIndex,
   };
+  if (views) candidate.views = views;
+  else delete candidate.views;
+  if (fileRelations) candidate.fileRelations = fileRelations;
+  else delete candidate.fileRelations;
+  if (typeof candidate.authored !== "boolean") delete candidate.authored;
 
-  const parsed = ProjectGraphSchema.safeParse(candidate);
+  let working = candidate;
+  const parsed = ProjectGraphSchema.safeParse(working);
   if (parsed.success) return parsed.data;
+
+  // Relations that break the schema's cross-checks (duplicate id, endpoints in different feature
+  // modules) are dropped one by one rather than costing the whole graph.
+  const rejectedRelations = new Set(
+    parsed.error.issues
+      .filter((issue) => issue.path[0] === "fileRelations" && typeof issue.path[1] === "number")
+      .map((issue) => issue.path[1] as number),
+  );
+  if (fileRelations && rejectedRelations.size > 0) {
+    working = {
+      ...candidate,
+      fileRelations: fileRelations.filter((_, index) => !rejectedRelations.has(index)),
+    };
+    const retried = ProjectGraphSchema.safeParse(working);
+    if (retried.success) return retried.data;
+  }
 
   // Soften required optional empties then retry once.
   const softened = {
-    ...candidate,
-    edges: candidate.edges ?? [],
-    fileIndex: candidate.fileIndex ?? [],
+    ...working,
+    edges: working.edges ?? [],
+    fileIndex: working.fileIndex ?? [],
     analysisStatus:
-      typeof candidate.analysisStatus === "string" &&
+      typeof working.analysisStatus === "string" &&
       ["complete", "partial", "demo_fixture", "error"].includes(
-        String(candidate.analysisStatus),
+        String(working.analysisStatus),
       )
-        ? candidate.analysisStatus
+        ? working.analysisStatus
         : "partial",
     analysisError:
-      candidate.analysisError === undefined ? null : candidate.analysisError,
+      working.analysisError === undefined ? null : working.analysisError,
   };
   const again = ProjectGraphSchema.safeParse(softened);
   return again.success ? again.data : null;
@@ -841,6 +1114,19 @@ function requiredFixturesMissing(projectOSRoot: string): boolean {
   );
 }
 
+/**
+ * Keep the first copy of a graph.json the loader is about to rewrite or replace, so a repair
+ * or heuristic rebuild never silently destroys authored content. An existing backup is kept.
+ */
+function backUpGraphBeforeRewrite(graphPath: string): void {
+  const backupPath = `${graphPath}.bak`;
+  try {
+    if (!existsSync(backupPath)) copyFileSync(graphPath, backupPath);
+  } catch {
+    /* best effort: the backup must never block opening the project */
+  }
+}
+
 function loadOrBuildGraph(input: {
   projectOSRoot: string;
   projectId: string;
@@ -868,12 +1154,14 @@ function loadOrBuildGraph(input: {
         projectId: input.projectId,
       });
       if (sanitized) {
+        backUpGraphBeforeRewrite(graphPath);
         writeJson(graphPath, sanitized, input.created);
         return { graph: sanitized, repairedGraph: true };
       }
     } catch {
       /* rebuild below */
     }
+    backUpGraphBeforeRewrite(graphPath);
   }
 
   const graph = buildHeuristicProjectGraph({

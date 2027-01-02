@@ -1,0 +1,203 @@
+.anchor {
+  position: fixed;
+  left: 50%;
+  top: 65vh;
+  transform: translate(-50%, -100%);
+  width: min(600px, calc(100vw - 32px));
+  z-index: 1600;
+  pointer-events: none;
+}
+
+.shell {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  color: var(--tech-text-primary);
+  --tech-bg-muted: var(--tech-float-inset);
+  animation: mainPromptIn 180ms var(--ease-out, ease-out);
+}
+
+.shell:focus-within {
+  box-shadow: var(--tech-float-shadow-focus);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 10px 0;
+}
+
+.surfaceChip,
+.refChip {
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  border-radius: 6px;
+  background: var(--tech-float-inset);
+  color: var(--tech-text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  padding: 2px 8px;
+}
+
+.surfaceChip {
+  color: var(--tech-text-primary);
+  font-weight: 600;
+}
+
+.body {
+  position: relative;
+}
+
+.input {
+  display: block;
+  width: 100%;
+  resize: none;
+  box-sizing: border-box;
+  min-height: 44px;
+  max-height: 188px;
+  overflow-y: auto;
+  padding: 10px 12px 4px;
+  font-size: var(--font-size-md);
+  line-height: 20px;
+  font-family: inherit;
+  color: var(--tech-text-primary);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.input::placeholder {
+  color: var(--tech-text-secondary);
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px 6px 8px;
+}
+
+.leftCluster,
+.rightCluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.leftCluster {
+  flex: 1;
+}
+
+.rightCluster {
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.modeSelect {
+  max-width: 140px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--tech-float-inset);
+  color: var(--tech-text-secondary);
+  font-size: 11px;
+  padding: 4px 6px;
+}
+
+.hint,
+.error {
+  padding: 0 12px 8px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.hint {
+  color: var(--tech-text-muted);
+}
+
+.error {
+  color: var(--tech-error);
+}
+
+.routeHint {
+  padding: 0 12px 8px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--tech-text-secondary);
+}
+
+.choiceRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.choiceButton,
+.returnButton {
+  border: 0;
+  border-radius: 6px;
+  background: var(--tech-float-inset);
+  color: var(--tech-text-primary);
+  font-size: 11px;
+  line-height: 18px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.returnBar {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 1590;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(600px, calc(100vw - 32px));
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--tech-float-surface);
+  box-shadow: var(--tech-float-shadow);
+  color: var(--tech-text-primary);
+  font-size: 12px;
+}
+
+@keyframes mainPromptIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell {
+    animation: mainPromptFade 120ms linear;
+  }
+
+  @keyframes mainPromptFade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}

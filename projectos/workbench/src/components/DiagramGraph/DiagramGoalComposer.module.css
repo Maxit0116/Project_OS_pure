@@ -1,0 +1,327 @@
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  /* No top border / full-width chrome — tabs step up into the stage. */
+  border-top: none;
+  flex-shrink: 0;
+  background: transparent;
+  min-height: 0;
+  overflow: visible;
+}
+
+/**
+ * Dock = sheet + prompt (full width). Tabs are absolutely parked on the
+ * top-left corner so the area to their right stays stage, forming an L.
+ */
+.composerDock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  background: transparent;
+}
+
+.dockBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: transparent;
+}
+
+.bookmarkTabs {
+  position: absolute;
+  left: 12px;
+  bottom: 100%;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  padding: 0 0 4px;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.bookmarkTab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--tech-border);
+  border-radius: 6px;
+  background: var(--tech-bg-muted);
+  color: var(--tech-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  cursor: pointer;
+  z-index: 1;
+  transition:
+    color 160ms var(--ease-out, ease-out),
+    background 160ms var(--ease-out, ease-out),
+    border-color 160ms var(--ease-out, ease-out),
+    box-shadow 160ms var(--ease-out, ease-out);
+}
+
+.bookmarkTab:hover {
+  color: var(--tech-text-primary);
+  border-color: var(--tech-border-strong);
+  background: var(--tech-bg-elevated);
+}
+
+.bookmarkTab:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+.bookmarkTabActive {
+  z-index: 2;
+  color: var(--tech-text-primary);
+  background: var(--tech-bg-elevated);
+  border-color: var(--tech-border-strong);
+  box-shadow: var(--tech-shadow-sm);
+  font-weight: 600;
+}
+
+.bookmarkTabBusy:not(.bookmarkTabActive) {
+  color: var(--tech-accent);
+}
+
+.bookmarkTabActive.bookmarkTabBusy {
+  color: var(--tech-accent);
+}
+
+.bookmarkChevronOpen {
+  transform: rotate(180deg);
+}
+
+.sheetPanel {
+  max-height: 160px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 0;
+  border-radius: 0;
+  background: var(--tech-bg-elevated);
+}
+
+.sheetPanelTall {
+  max-height: 260px;
+}
+
+.sheetPanelCompact {
+  max-height: 96px;
+  overflow: visible;
+}
+
+.bookmarkBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tech-accent) 18%, transparent);
+  color: var(--tech-accent);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+}
+
+.contextEmpty {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-muted);
+}
+
+.contextBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.contextTitle {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--tech-text-primary);
+}
+
+.contextMeta,
+.contextSection {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+}
+
+.flowCurrent {
+  margin-bottom: 6px;
+}
+
+.promptDock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 12px;
+  flex: 1;
+  min-height: 140px;
+  background: transparent;
+}
+
+.inputComposer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 120px;
+  border: none;
+  border-radius: 12px;
+  background: var(--tech-float-surface);
+  --tech-bg-muted: var(--tech-float-inset);
+  overflow: visible;
+  box-shadow: var(--tech-float-shadow);
+}
+
+.composerBody {
+  position: relative;
+  flex: 1;
+  min-height: 72px;
+  overflow: visible;
+}
+
+.input {
+  display: block;
+  width: 100%;
+  resize: none;
+  box-sizing: border-box;
+  min-height: 72px;
+  max-height: 200px;
+  overflow-y: auto;
+  padding: 12px 14px 8px;
+  font-size: var(--font-size-md);
+  line-height: 1.5;
+  font-family: inherit;
+  color: var(--tech-text-primary);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.input:focus,
+.input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.input::placeholder {
+  color: var(--tech-text-muted);
+}
+
+.input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  min-height: 36px;
+}
+
+.leftCluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.rightCluster {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.menuWrap {
+  position: relative;
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.modeChip {
+  max-width: 100%;
+}
+
+.dropdownAnchor {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 80;
+  min-width: 148px;
+  padding: 4px;
+  border: 1px solid var(--tech-border-strong);
+  border-radius: 6px;
+  background: var(--tech-bg-elevated);
+  box-shadow: var(--tech-shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--tech-text-primary);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover {
+  background: var(--tech-bg-muted);
+}
+
+.menuItemActive {
+  background: var(--tech-bg-muted);
+  color: var(--tech-accent);
+}
+
+.sendButton {
+  flex-shrink: 0;
+}
+
+.bookmarkTab:focus-visible,
+.menuItem:focus-visible {
+  outline: none;
+  box-shadow: var(--tech-shadow-focus);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bookmarkChevronOpen {
+    transform: none;
+  }
+
+  .bookmarkTab,
+  .bookmarkTabActive {
+    transform: none;
+  }
+}

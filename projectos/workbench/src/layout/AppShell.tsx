@@ -1,26 +1,48 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
-import { useI18n } from '../i18n'
 import { usePanelPresence } from '../hooks/usePanelPresence'
 import ThreeZoneLayout from './ThreeZoneLayout'
 import WorkbenchTopBar from './WorkbenchTopBar'
+import WorkbenchStageRail from './WorkbenchStageRail'
 import DesktopTitleBar from './DesktopTitleBar'
 import WelcomeScreen from '../components/WelcomeScreen'
-import ToastContainer from '../components/ui/ToastContainer'
+import WorkbenchErrorDialog from '../components/ui/WorkbenchErrorDialog'
+import NotificationHost from '../components/NotificationStack/NotificationHost'
 import CommandPalette from '../components/CommandPalette/CommandPalette'
+import MainPromptHost from '../components/MainPrompt/MainPromptHost'
+import VoiceAssistantHost from '../components/VoiceAssistant/VoiceAssistantHost'
+import AppMenuBridge from '../appMenu/AppMenuBridge'
 import SettingsPanel from '../components/Settings/SettingsPanel'
 import BottomDockPanel from '../components/BottomDock/BottomDockPanel'
 import { useBottomDockStore } from '../state/bottomDockStore'
 import { useTerminalShortcuts } from '../components/Terminal/useTerminalShortcuts'
 import { useEditorShortcuts } from '../components/CodeEditor/useEditorShortcuts'
+import { useKeepAwakeSync } from '../hooks/useKeepAwakeSync'
+import { useChatBoardDigestScheduler } from '../hooks/useChatBoardDigestScheduler'
+import { useReminderDigestScheduler } from '../hooks/useReminderDigestScheduler'
 import WorkbenchSidePanels from './WorkbenchSidePanels'
+import BrowserOverlay from '../components/Browser/BrowserOverlay'
+import DiagramGraphOverlay from '../components/DiagramGraph/DiagramGraphOverlay'
+import ReminderGraphOverlay from '../components/ReminderGraph/ReminderGraphOverlay'
+import GithubGraphOverlay from '../components/GithubGraph/GithubGraphOverlay'
+import MarketplaceOverlay from '../components/Marketplace/MarketplaceOverlay'
+import AgentFlowOverlay from '../components/AgentFlow/AgentFlowOverlay'
+import SpatialCaptureOverlay from '../components/SpatialCaptures/SpatialCaptureOverlay'
+import { CaptureFolderDnDProvider } from '../components/SpatialCaptures/CaptureFolderDnDContext'
+import ChatHistoryDrawer from '../components/ChatHistory/ChatHistoryDrawer'
+import { useChatSessionStore } from '../state/chatSessionStore'
+import EdgeRails from './EdgeRails'
 import { FunctionMapBleedRoot } from '../components/FunctionMap/FunctionMapBleedLayer'
 import { preloadLocalWhisper } from '../components/ChatPanel/voice/localWhisperTranscribe'
 import { preloadMonacoEditor } from '../components/CodeEditor/preloadMonacoEditor'
+import {
+  applyGithubCardHostBridgeEvent,
+  type GithubCardHostBridgeEvent,
+} from '../components/SpatialComposeHub/composerRepoOpsHost'
 import styles from './AppShell.module.css'
 
-const PANEL_EXIT_MS = 480
-const TERMINAL_EXIT_MS = 300
+const PANEL_EXIT_MS = 200
+const TERMINAL_EXIT_MS = 200
 
 export default function AppShell() {
   const phase = useWorkbenchStore((s) => s.phase)
@@ -28,12 +50,12 @@ export default function AppShell() {
   const loadingMessage = useWorkbenchStore((s) => s.loadingMessage)
   const graph = useWorkbenchStore((s) => s.graph)
   const centerTab = useWorkbenchStore((s) => s.centerTab)
-  const openSampleWorkspace = useWorkbenchStore((s) => s.openSampleWorkspace)
   const openWorkspace = useWorkbenchStore((s) => s.openWorkspace)
   const dismissError = useWorkbenchStore((s) => s.dismissError)
-  const settingsOpen = useWorkbenchStore((s) => s.settingsOpen)
   const setSettingsOpen = useWorkbenchStore((s) => s.setSettingsOpen)
   const bottomDockOpen = useBottomDockStore((s) => s.open)
+  const historyOpen = useChatSessionStore((s) => s.historyOpen)
+  const setHistoryOpen = useChatSessionStore((s) => s.setHistoryOpen)
   const leftPanelOpen = useWorkbenchStore((s) => s.leftPanelOpen)
   const rightPanelOpen = useWorkbenchStore((s) => s.rightPanelOpen)
   const leftPanelWidth = useWorkbenchStore((s) => s.leftPanelWidth)
@@ -41,7 +63,6 @@ export default function AppShell() {
   const terminalHeight = useWorkbenchStore((s) => s.terminalHeight)
   const panelResizing = useWorkbenchStore((s) => s.panelResizing)
   const reclampPanelLayout = useWorkbenchStore((s) => s.reclampPanelLayout)
-  const { ts } = useI18n()
 
   const leftPresence = usePanelPresence(leftPanelOpen, PANEL_EXIT_MS)
   const rightPresence = usePanelPresence(rightPanelOpen, PANEL_EXIT_MS)
@@ -49,6 +70,9 @@ export default function AppShell() {
 
   useTerminalShortcuts()
   useEditorShortcuts()
+  useKeepAwakeSync()
+  useReminderDigestScheduler()
+  useChatBoardDigestScheduler()
 
   useEffect(() => {
     if (phase === 'ready') {
@@ -56,6 +80,16 @@ export default function AppShell() {
       preloadMonacoEditor()
     }
   }, [phase])
+
+  // Overlay GitHub card → Workbench toast / Ask Agent / open Graph.
+  useEffect(() => {
+    const bridge = window.projectOS?.spatialPin
+    if (!bridge?.onGithubCardHost) return
+    const disposable = bridge.onGithubCardHost((payload) => {
+      applyGithubCardHostBridgeEvent(payload as GithubCardHostBridgeEvent)
+    })
+    return () => disposable.dispose()
+  }, [])
 
   const [narrow, setNarrow] = useState(false)
 
@@ -81,9 +115,10 @@ export default function AppShell() {
   const mapBleedActive = centerTab === 'function-map' && !!graph && graph.nodes.length > 0
   const centerSideInset =
     centerTab === 'function-map' ||
+    centerTab === 'spatial-captures' ||
     centerTab === 'code' ||
-    centerTab === 'agent-flow' ||
-    centerTab === 'browser'
+    centerTab === 'organization' ||
+    centerTab === 'sessions'
 
   const workbenchBodyClassName = [
     styles.workbenchBody,
@@ -99,16 +134,22 @@ export default function AppShell() {
     return (
       <div className={styles.shell}>
         <DesktopTitleBar variant="welcome" />
-        <div className={styles.welcomeHost}>
+        <div
+          className={styles.welcomeHost}
+          data-prompt-surface={phase === 'loading' ? 'loading' : 'welcome'}
+        >
           <WelcomeScreen
             loading={phase === 'loading'}
             loadingMessage={loadingMessage}
             error={error}
-            onOpenSample={openSampleWorkspace}
             onOpenWorkspace={(path) => void openWorkspace(path)}
           />
         </div>
-        <ToastContainer />
+        <NotificationHost showStack={false} />
+        <CommandPalette />
+        <MainPromptHost />
+        <VoiceAssistantHost />
+        <AppMenuBridge />
       </div>
     )
   }
@@ -120,41 +161,51 @@ export default function AppShell() {
       >
         <DesktopTitleBar variant="workbench" onOpenSettings={() => setSettingsOpen(true)} />
         <WorkbenchTopBar onOpenSettings={() => setSettingsOpen(true)} />
+        <WorkbenchStageRail />
 
-        {error && (
-          <div className={styles.errorBar} role="alert">
-            <span>{error}</span>
-            <button type="button" className={styles.dismissBtn} onClick={dismissError} aria-label={ts('common.dismiss')}>
-              ×
-            </button>
-          </div>
-        )}
+        {error ? <WorkbenchErrorDialog message={error} onDismiss={dismissError} /> : null}
 
         <div className={workbenchBodyClassName} style={workbenchBodyStyle}>
-          <main className={styles.main}>
-            <ThreeZoneLayout
-              narrow={narrow}
-              canvasBleed={mapBleedActive}
-              graphBleed={mapBleedActive}
-              mapBleed={mapBleedActive}
-              bottomDockOpen={bottomDockOpen}
-              leftPanelMounted={leftPresence.mounted}
-              rightPanelMounted={rightPresence.mounted}
-            />
-          </main>
+          <CaptureFolderDnDProvider>
+            <main className={styles.main}>
+              <ThreeZoneLayout
+                narrow={narrow}
+                canvasBleed={mapBleedActive}
+                graphBleed={mapBleedActive}
+                mapBleed={mapBleedActive}
+                bottomDockOpen={bottomDockOpen}
+              />
+            </main>
 
-          <WorkbenchSidePanels
-            left={leftPresence}
-            right={rightPresence}
-            bottomDockOpen={bottomDockOpen}
-            centerSideInset={centerSideInset}
-          />
-          <BottomDockPanel centerSideInset={centerSideInset} presence={bottomDockPresence} />
+            <BrowserOverlay />
+            <DiagramGraphOverlay />
+            <ReminderGraphOverlay />
+            <GithubGraphOverlay />
+            <MarketplaceOverlay />
+            <AgentFlowOverlay />
+            <SpatialCaptureOverlay />
+            <SettingsPanel />
+            <ChatHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
+            <EdgeRails
+              leftMounted={leftPresence.mounted}
+              rightMounted={rightPresence.mounted}
+              terminalDocked={bottomDockOpen}
+            />
+            <WorkbenchSidePanels
+              left={leftPresence}
+              right={rightPresence}
+              bottomDockOpen={bottomDockOpen}
+              centerSideInset={centerSideInset}
+            />
+            <BottomDockPanel centerSideInset={centerSideInset} presence={bottomDockPresence} />
+          </CaptureFolderDnDProvider>
         </div>
 
-        <ToastContainer />
+        <NotificationHost />
         <CommandPalette />
-        {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
+        <MainPromptHost />
+        <VoiceAssistantHost />
+        <AppMenuBridge />
       </div>
     </FunctionMapBleedRoot>
   )

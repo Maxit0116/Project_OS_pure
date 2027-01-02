@@ -1,47 +1,54 @@
 :root,
 [data-theme='dark'] {
-  --color-bg-base: #0a0a0f;
-  --color-bg-canvas: #0d0d14;
-  /* Function map canvas — recessed vs side panels; dot grid sits on this fill. */
-  --color-bg-map: #15151c;
-  --color-bg-side-panel: #1c1c28;
-  --glass-panel-surface: rgba(44, 44, 58, 0.26);
-  --color-bg-elevated: rgba(28, 28, 36, 0.92);
-  --color-bg-muted: rgba(44, 44, 54, 0.85);
+  /* Cursor Dark Anysphere neutrals: chrome darker than content; accent is selection.
+   * Chrome maps to sideBar/panel/titleBar/terminal.background (#141414).
+   * Content maps to editor.background (#181818). Official docs name themes only. */
+  --color-bg-base: #181818;
+  --color-bg-canvas: #181818;
+  /* Function map canvas — same as editor/content; side panels are the recessed chrome. */
+  --color-bg-map: #181818;
+  --color-bg-chrome: #141414;
+  --color-bg-side-panel: var(--color-bg-chrome);
+  --glass-panel-surface: var(--color-bg-chrome);
+  --color-bg-elevated: #1c1c1c;
+  --color-bg-muted: #222222;
   --color-map-artifact-chrome: var(--color-bg-muted);
-  --color-border: rgba(255, 255, 255, 0.12);
-  --color-border-subtle: rgba(255, 255, 255, 0.06);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-subtle: rgba(255, 255, 255, 0.05);
 
-  --color-text-primary: #f5f5f7;
-  --color-text-secondary: rgba(245, 245, 247, 0.72);
-  --color-text-muted: rgba(245, 245, 247, 0.45);
+  /* Soft grey text — avoid pure white glare on dark chrome. */
+  --color-text-primary: rgba(220, 220, 222, 0.92);
+  --color-text-secondary: rgba(220, 220, 222, 0.58);
+  --color-text-muted: rgba(220, 220, 222, 0.46);
 
-  --color-accent: #0a84ff;
-  --color-accent-strong: #409cff;
-  --color-accent-subtle: rgba(10, 132, 255, 0.18);
-  --color-success: #30d158;
-  --color-warning: #ffd60a;
-  --color-error: #ff453a;
-  --color-violet: #bf5af2;
+  /* Accent = selection / primary action — restrained soft grey, not pure white. */
+  --color-accent: #c4c4c8;
+  --color-accent-strong: #d8d8dc;
+  --color-accent-subtle: rgba(196, 196, 200, 0.14);
+  /* Semantic hues — slightly darker / less neon for mature IDE chrome. */
+  --color-success: #3a9a58;
+  --color-warning: #c99214;
+  --color-error: #c94f47;
+  --color-violet: #9570c4;
 
-  --glass-saturate: 200%;
-  --glass-blur-sm: 16px;
-  --glass-blur-md: 30px;
-  --glass-blur-lg: 44px;
-  --glass-blur-xl: 60px;
-  --glass-bg-regular: rgba(26, 26, 38, 0.24);
-  --glass-bg-clear: rgba(18, 18, 30, 0.1);
-  --glass-bg-raised: var(--glass-bg-regular);
-  --glass-bg-elevated: rgba(32, 32, 44, 0.32);
-  --glass-bg-overlay: rgba(34, 34, 48, 0.4);
-  --glass-border: rgba(255, 255, 255, 0.2);
-  --glass-border-subtle: rgba(255, 255, 255, 0.1);
-  --glass-border-highlight: rgba(255, 255, 255, 0.42);
-  --glass-shadow-regular: 0 1px 0 rgba(255, 255, 255, 0.14) inset, 0 8px 24px rgba(0, 0, 0, 0.28);
-  --glass-shadow-raised: var(--glass-shadow-regular);
-  --glass-shadow-elevated: 0 1px 0 rgba(255, 255, 255, 0.2) inset, 0 12px 40px rgba(0, 0, 0, 0.32);
-  --glass-shadow-overlay: 0 1px 0 rgba(255, 255, 255, 0.24) inset, 0 20px 56px rgba(0, 0, 0, 0.44);
-  --glass-focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.45);
+  --glass-saturate: 100%;
+  --glass-blur-sm: 0px;
+  --glass-blur-md: 0px;
+  --glass-blur-lg: 0px;
+  --glass-blur-xl: 0px;
+  --glass-bg-regular: var(--color-bg-side-panel);
+  --glass-bg-clear: var(--color-bg-elevated);
+  --glass-bg-raised: var(--color-bg-side-panel);
+  --glass-bg-elevated: var(--color-bg-elevated);
+  --glass-bg-overlay: var(--color-bg-elevated);
+  --glass-border: var(--color-border);
+  --glass-border-subtle: var(--color-border-subtle);
+  --glass-border-highlight: var(--color-border);
+  --glass-shadow-regular: none;
+  --glass-shadow-raised: none;
+  --glass-shadow-elevated: none;
+  --glass-shadow-overlay: var(--tech-shadow-md);
+  --glass-focus-ring: var(--tech-shadow-focus);
 
   --ambient-mesh: var(--color-bg-canvas);
 
@@ -51,17 +58,21 @@
 
   --scrim: rgba(0, 0, 0, 0.35);
   --scrim-heavy: rgba(0, 0, 0, 0.6);
-  --minimap-mask: rgba(10, 132, 255, 0.1);
-  --color-error-subtle: rgba(255, 69, 58, 0.12);
-  --color-error-border: rgba(255, 69, 58, 0.25);
-  --color-warning-subtle: rgba(255, 214, 10, 0.08);
-  --color-warning-border: rgba(255, 214, 10, 0.2);
-  --color-success-subtle: rgba(48, 209, 88, 0.12);
+  --color-error-subtle: rgba(201, 79, 71, 0.14);
+  --color-error-border: rgba(201, 79, 71, 0.28);
+  --color-warning-subtle: rgba(201, 146, 20, 0.1);
+  --color-warning-border: rgba(201, 146, 20, 0.24);
+  --color-success-subtle: rgba(58, 154, 88, 0.14);
+  --color-diff-line-added: rgba(58, 154, 88, 0.28);
+  --color-diff-line-removed: rgba(201, 79, 71, 0.28);
   --color-diff-line-changed: rgba(255, 255, 255, 0.04);
+  --color-diff-gutter-added: #3a9a58;
+  --color-diff-gutter-removed: #c94f47;
+  --color-diff-line-active: rgba(255, 200, 64, 0.22);
   --color-diff-char-added: var(--color-success);
   --color-diff-char-removed: var(--color-error);
   --color-code-bg: #0d0d14;
-  --color-bg-editor: #1e1e1e;
+  --color-bg-editor: #181818;
   --color-hover-overlay: rgba(255, 255, 255, 0.06);
   --color-shimmer-mid: rgba(255, 255, 255, 0.06);
 
@@ -91,26 +102,107 @@
   --window-rim-chrome: inset 0 0 0 1px var(--border-window-chrome);
 
   --map3d-bg: var(--color-bg-map);
-  --map3d-sun-core: #f8fafc;
-  --map3d-project-anchor-glow: #e2e8f0;
+  --map3d-sun-core: #d4d4d8;
+  --map3d-project-anchor-glow: #a1a1aa;
   --map3d-satellite: #94a3b8;
   --map3d-edge-sibling: #475569;
   --map3d-edge-parent: #94a3b8;
-  --map3d-partition-experience: #38bdf8;
-  --map3d-partition-interface: #22d3ee;
-  --map3d-partition-application: #a78bfa;
-  --map3d-partition-infrastructure: #94a3b8;
-  --map3d-partition-data: #34d399;
+  --map3d-partition-experience: #c4c4c8;
+  --map3d-partition-interface: #8e8e93;
+  --map3d-partition-application: #a1a1aa;
+  --map3d-partition-infrastructure: #71717a;
+  --map3d-partition-data: #52525b;
 
-  --shadow-panel: var(--glass-shadow-raised);
+  --shadow-panel: none;
+
+  /* Tech surfaces alias the workspace neutrals so chrome and content stay one system. */
+  --tech-bg-base: var(--color-bg-base);
+  --tech-bg-canvas: var(--color-bg-canvas);
+  --tech-bg-map: var(--color-bg-map);
+  --tech-bg-chrome: var(--color-bg-chrome);
+  --tech-bg-side-panel: var(--color-bg-side-panel);
+  --tech-bg-elevated: #1c1c1c;
+  --tech-bg-muted: #222222;
+
+  /* Legacy glass-surface aliases — bottom dock / older views. */
+  --glass-surface: var(--color-bg-chrome);
+  --glass-surface-hover: var(--color-bg-muted);
+  --glass-surface-active: var(--color-bg-elevated);
+
+  --tech-border: rgba(255, 255, 255, 0.08);
+  --tech-border-subtle: rgba(255, 255, 255, 0.05);
+  --tech-border-strong: rgba(255, 255, 255, 0.16);
+
+  --tech-text-primary: var(--color-text-primary);
+  --tech-text-secondary: var(--color-text-secondary);
+  --tech-text-muted: var(--color-text-muted);
+
+  --tech-accent: var(--color-accent);
+  --tech-accent-strong: var(--color-accent-strong);
+  --tech-accent-subtle: var(--color-accent-subtle);
+  --tech-accent-foreground: #141414;
+
+  --tech-success: var(--color-success);
+  --tech-warning: var(--color-warning);
+  --tech-error: var(--color-error);
+
+  /* Agent Pool decision trace: key decisions get a tinted row (never colour alone). */
+  --tech-decision-key-bg: var(--color-warning-subtle);
+  --tech-decision-key-edge: var(--color-warning-border);
+  --tech-decision-key-fg: var(--color-warning);
+
+  /* Live Graph semantic & stable multi-agent identity palette (dark) */
+  --live-creating: #a78bfa;
+  --live-approval: #fb923c;
+  --live-delegation: #2dd4bf;
+  --live-agent-0: #60a5fa;
+  --live-agent-1: #2dd4bf;
+  --live-agent-2: #c084fc;
+  --live-agent-3: #fbbf24;
+  --live-agent-4: #fb7185;
+  --live-agent-5: #818cf8;
+
+  /* Agent Pool waterfall — span kind hues. Distinct from status colors (success/error). */
+  --pool-kind-model: #6ea8fe;
+  --pool-kind-tool: #34c5ae;
+  --pool-kind-file: #9b9df5;
+  --pool-kind-apply: #6fcf8e;
+  --pool-kind-verify: #e0b04a;
+  --pool-kind-handoff: #e079c8;
+
+  --tech-shadow-sm: 0 1px 0 rgba(255, 255, 255, 0.04);
+  --tech-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.28);
+  --tech-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.4);
+  --tech-shadow-focus: 0 0 0 2px rgba(196, 196, 200, 0.32);
+
+  /* Floating surface — layered by elevation (opaque fill + shadow), never by a divider line.
+   * Used by composers / docks that hover over scrolling content. */
+  /* Region edge — dark themes separate regions by surface tone alone; light themes keep a faint
+   * edge because the neutrals are too close. Use instead of --tech-border for panel/section seams. */
+  --tech-edge: transparent;
+
+  --tech-float-surface: #232323;
+  --tech-drop-scrim: rgba(0, 0, 0, 0.42);
+  --tech-drop-scrim-armed: rgba(0, 0, 0, 0.58);
+  --tech-drop-ring: rgba(255, 255, 255, 0.38);
+  --tech-float-surface-hover: #272727;
+  /* Chips / buttons sitting on a floating surface (the usual muted fill would vanish into it). */
+  --tech-float-inset: rgba(255, 255, 255, 0.08);
+  --tech-float-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 1px 2px rgba(0, 0, 0, 0.5),
+    0 10px 28px rgba(0, 0, 0, 0.42);
+  --tech-float-shadow-focus:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 1px 2px rgba(0, 0, 0, 0.5),
+    0 12px 32px rgba(0, 0, 0, 0.5), var(--tech-shadow-focus);
 }
 
 [data-theme='light'] {
-  --color-bg-base: #f2f2f7;
-  --color-bg-canvas: #ffffff;
+  --color-bg-base: #f4f4f5;
+  --color-bg-canvas: #f7f7f8;
   /* Function map canvas — slightly recessed vs side panels and chrome. */
-  --color-bg-map: #ebebf0;
-  --color-bg-side-panel: #f5f5fa;
+  --color-bg-map: #efeff1;
+  --color-bg-chrome: #fbfbfc;
+  --color-bg-side-panel: var(--color-bg-chrome);
   --glass-panel-surface: rgba(255, 255, 255, 0.36);
   --color-bg-elevated: rgba(255, 255, 255, 0.95);
   --color-bg-muted: rgba(242, 242, 247, 0.95);
@@ -118,31 +210,32 @@
   --color-border: rgba(0, 0, 0, 0.08);
   --color-border-subtle: rgba(0, 0, 0, 0.04);
 
-  --color-text-primary: #1d1d1f;
-  --color-text-secondary: rgba(29, 29, 31, 0.72);
-  --color-text-muted: rgba(29, 29, 31, 0.45);
+  --color-text-primary: #111113;
+  --color-text-secondary: rgba(17, 17, 19, 0.62);
+  --color-text-muted: rgba(17, 17, 19, 0.4);
 
-  --color-accent: #007aff;
-  --color-accent-strong: #0056b3;
-  --color-accent-subtle: rgba(0, 122, 255, 0.12);
-  --color-success: #34c759;
-  --color-warning: #ff9f0a;
-  --color-error: #ff3b30;
-  --color-violet: #af52de;
+  /* Accent = selection / primary action — near-black on light chrome. */
+  --color-accent: #111113;
+  --color-accent-strong: #000000;
+  --color-accent-subtle: rgba(17, 17, 19, 0.08);
+  --color-success: #2f9e4f;
+  --color-warning: #d4890a;
+  --color-error: #d44a42;
+  --color-violet: #8f5fbf;
 
-  --glass-bg-regular: rgba(255, 255, 255, 0.34);
-  --glass-bg-clear: rgba(255, 255, 255, 0.18);
-  --glass-bg-raised: var(--glass-bg-regular);
-  --glass-bg-elevated: rgba(255, 255, 255, 0.48);
-  --glass-bg-overlay: rgba(255, 255, 255, 0.56);
-  --glass-border: rgba(255, 255, 255, 0.55);
-  --glass-border-subtle: rgba(0, 0, 0, 0.06);
-  --glass-border-highlight: rgba(255, 255, 255, 0.9);
-  --glass-shadow-regular: 0 1px 0 rgba(255, 255, 255, 0.95) inset, 0 8px 24px rgba(0, 0, 0, 0.1);
-  --glass-shadow-raised: var(--glass-shadow-regular);
-  --glass-shadow-elevated: 0 1px 0 rgba(255, 255, 255, 1) inset, 0 12px 40px rgba(0, 0, 0, 0.14);
-  --glass-shadow-overlay: 0 1px 0 rgba(255, 255, 255, 1) inset, 0 20px 56px rgba(0, 0, 0, 0.18);
-  --glass-focus-ring: 0 0 0 3px rgba(0, 122, 255, 0.35);
+  --glass-bg-regular: var(--color-bg-side-panel);
+  --glass-bg-clear: var(--color-bg-elevated);
+  --glass-bg-raised: var(--color-bg-side-panel);
+  --glass-bg-elevated: var(--color-bg-elevated);
+  --glass-bg-overlay: var(--color-bg-elevated);
+  --glass-border: var(--color-border);
+  --glass-border-subtle: var(--color-border-subtle);
+  --glass-border-highlight: var(--color-border);
+  --glass-shadow-regular: none;
+  --glass-shadow-raised: none;
+  --glass-shadow-elevated: none;
+  --glass-shadow-overlay: var(--tech-shadow-md);
+  --glass-focus-ring: var(--tech-shadow-focus);
 
   --ambient-mesh: var(--color-bg-canvas);
 
@@ -152,13 +245,17 @@
 
   --scrim: rgba(0, 0, 0, 0.2);
   --scrim-heavy: rgba(0, 0, 0, 0.45);
-  --minimap-mask: rgba(0, 122, 255, 0.08);
   --color-error-subtle: rgba(255, 59, 48, 0.1);
   --color-error-border: rgba(255, 59, 48, 0.2);
   --color-warning-subtle: rgba(255, 159, 10, 0.08);
   --color-warning-border: rgba(255, 159, 10, 0.18);
   --color-success-subtle: rgba(52, 199, 89, 0.1);
+  --color-diff-line-added: rgba(52, 199, 89, 0.22);
+  --color-diff-line-removed: rgba(255, 59, 48, 0.22);
   --color-diff-line-changed: rgba(0, 0, 0, 0.035);
+  --color-diff-gutter-added: #34c759;
+  --color-diff-gutter-removed: #ff3b30;
+  --color-diff-line-active: rgba(255, 149, 0, 0.2);
   --color-diff-char-added: var(--color-success);
   --color-diff-char-removed: var(--color-error);
   --color-code-bg: #f6f8fa;
@@ -191,7 +288,78 @@
   --window-rim-center: inset 0 0 0 1px var(--border-window-center);
   --window-rim-chrome: inset 0 0 0 1px var(--border-window-chrome);
 
-  --shadow-panel: var(--glass-shadow-raised);
+  --shadow-panel: none;
+
+  /* Tech surfaces alias the workspace neutrals. Accent is selection; green stays success-only. */
+  --tech-bg-base: var(--color-bg-base);
+  --tech-bg-canvas: var(--color-bg-canvas);
+  --tech-bg-map: var(--color-bg-map);
+  --tech-bg-chrome: var(--color-bg-chrome);
+  --tech-bg-side-panel: var(--color-bg-side-panel);
+  --tech-bg-elevated: #ffffff;
+  --tech-bg-muted: #ececee;
+
+  --glass-surface: var(--color-bg-chrome);
+  --glass-surface-hover: var(--color-bg-muted);
+  --glass-surface-active: var(--color-bg-elevated);
+
+  --tech-border: rgba(0, 0, 0, 0.08);
+  --tech-border-subtle: rgba(0, 0, 0, 0.05);
+  --tech-border-strong: rgba(0, 0, 0, 0.16);
+
+  --tech-text-primary: var(--color-text-primary);
+  --tech-text-secondary: var(--color-text-secondary);
+  --tech-text-muted: var(--color-text-muted);
+
+  --tech-accent: var(--color-accent);
+  --tech-accent-strong: var(--color-accent-strong);
+  --tech-accent-subtle: var(--color-accent-subtle);
+  --tech-accent-foreground: #ffffff;
+
+  --tech-success: var(--color-success);
+  --tech-warning: var(--color-warning);
+  --tech-error: var(--color-error);
+
+  --tech-decision-key-bg: var(--color-warning-subtle);
+  --tech-decision-key-edge: var(--color-warning-border);
+  --tech-decision-key-fg: var(--color-warning);
+
+  /* Live Graph semantic & stable multi-agent identity palette (light — higher contrast) */
+  --live-creating: #6d28d9;
+  --live-approval: #c2410c;
+  --live-delegation: #0f766e;
+  --live-agent-0: #1d4ed8;
+  --live-agent-1: #0f766e;
+  --live-agent-2: #7e22ce;
+  --live-agent-3: #b45309;
+  --live-agent-4: #be123c;
+  --live-agent-5: #4338ca;
+
+  --pool-kind-model: #1d6fdc;
+  --pool-kind-tool: #0f9d8a;
+  --pool-kind-file: #5b5fd6;
+  --pool-kind-apply: #2f9e4f;
+  --pool-kind-verify: #b7791f;
+  --pool-kind-handoff: #b83fa5;
+
+  --tech-shadow-sm: 0 1px 0 rgba(0, 0, 0, 0.04);
+  --tech-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.08);
+  --tech-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.12);
+  --tech-shadow-focus: 0 0 0 2px rgba(17, 17, 19, 0.28);
+
+  --tech-edge: rgba(0, 0, 0, 0.06);
+
+  --tech-float-surface: #ffffff;
+  --tech-drop-scrim: rgba(17, 17, 19, 0.24);
+  --tech-drop-scrim-armed: rgba(17, 17, 19, 0.38);
+  --tech-drop-ring: rgba(17, 17, 19, 0.45);
+  --tech-float-surface-hover: #fbfbfc;
+  --tech-float-inset: rgba(0, 0, 0, 0.06);
+  --tech-float-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.1);
+  --tech-float-shadow-focus:
+    0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.06), 0 10px 28px rgba(0, 0, 0, 0.14),
+    var(--tech-shadow-focus);
 }
 
 :root {
@@ -202,14 +370,15 @@
   --space-xl: 24px;
   --space-2xl: 32px;
 
-  --radius-sm: 10px;
-  --radius-md: 14px;
-  --radius-lg: 20px;
-  --radius-glass-sm: 14px;
-  --radius-glass-md: 18px;
-  --radius-glass-lg: 24px;
-  --radius-glass-xl: 34px;
-  --radius-pill: 9999px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  /* Legacy aliases. New UI uses --radius-sm/md/lg only. */
+  --radius-glass-sm: var(--radius-sm);
+  --radius-glass-md: var(--radius-md);
+  --radius-glass-lg: var(--radius-lg);
+  --radius-glass-xl: var(--radius-lg);
+  --radius-pill: var(--radius-sm);
 
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', system-ui, sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
@@ -248,23 +417,55 @@
   --markdown-preview-block-margin: 0 0 10px;
 
   --duration-fast: 120ms;
-  --duration-normal: 260ms;
-  --duration-slow: 420ms;
-  --duration-panel-enter: 480ms;
+  --duration-normal: 180ms;
+  --duration-slow: 200ms;
+  --duration-panel-enter: 200ms;
   --duration-panel-exit: var(--duration-panel-enter);
-  --duration-map-layer-focus: 1000ms;
-  --duration-terminal-enter: 300ms;
+  --duration-map-layer-focus: 200ms;
+  --duration-terminal-enter: 200ms;
   --duration-terminal-exit: var(--duration-terminal-enter);
   --ease-out: cubic-bezier(0.25, 0.46, 0.45, 0.94);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
-  --ease-spring: cubic-bezier(0.34, 1.28, 0.64, 1);
+  --ease-spring: var(--ease-out);
 
   --titlebar-height: 28px;
   --topbar-height: 48px;
 
   --z-workbench-chrome: 20;
-  --z-workbench-side-panel: 20;
+  /* Above stage-rail so panel X / + / history keep winning at the edges. */
+  --z-workbench-side-panel: 90;
+  /* Above GraphOverlayFrame (12); below terminal; chat history drawer left of chat. */
+  --z-chat-history-drawer: 50;
   --z-workbench-terminal: 55;
+  /*
+   * Body-portaled Conversation Nav stack bars — must sit above the AI Chat
+   * sidebar (--z-workbench-side-panel). On Function Map, shellChromeBleed
+   * traps side panels in a low stacking context so a lower value appeared to
+   * work; other center tabs do not, so the rail must outrank the side panel
+   * at the root stacking level. Keep below notifications / palettes / dialogs.
+   */
+  --z-conversation-nav: 95;
+  /* Center Stage Manager hover — must stay below side panels. */
+  --z-workbench-stage-rail: 80;
+  /*
+   * Body-portaled floating Radial Stage Dial — above side panels (90),
+   * conversation nav (95), notification surfaces (120/130), and the
+   * body-portaled Main Prompt host (1600). Stay below command palette /
+   * dialogs (2000+). Outer host is pointer-events: none; only the hub /
+   * expanded dial accept hits.
+   */
+  --z-stage-radial-overlay: 1850;
+  /*
+   * Instant banners + toasts, sample panel, and storage center must paint and
+   * receive hits above the AI Chat sidebar / conversation nav — never click-through.
+   */
+  --z-notification-rail: 120;
+  --z-notification-overlay: 130;
+
+  /* Chat mode brand colors — muted, restrained (selected chip + markers + mode cards). */
+  --chat-mode-ask: var(--color-success);
+  --chat-mode-plan: #c98518;
+  --chat-mode-debug: var(--color-error);
 
   /* Overlay side panels + terminal dock layout (runtime sizes set on .workbenchBody) */
   --workbench-left-panel-width: 253px;

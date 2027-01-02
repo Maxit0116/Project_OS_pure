@@ -59,7 +59,7 @@ export default function ChatMessageCopyButton({ content }: Props) {
       title={label}
       onClick={() => void handleCopy()}
     >
-      {copied ? <Check size={14} strokeWidth={2} aria-hidden /> : <Copy size={14} strokeWidth={2} aria-hidden />}
+      {copied ? <Check size={14} strokeWidth={1.75} aria-hidden /> : <Copy size={14} strokeWidth={1.75} aria-hidden />}
     </button>
   )
 }

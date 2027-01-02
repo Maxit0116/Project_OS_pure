@@ -1,3 +1,4 @@
+import type { MouseEvent as ReactMouseEvent } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import DesktopTitleBarLabel from './DesktopTitleBarLabel'
 import FunctionMapLevelNavigator from '../components/FunctionMap/FunctionMapLevelNavigator'
@@ -25,13 +26,23 @@ export default function DesktopTitleBar({ variant = 'welcome', onOpenSettings }:
   const isWorkbench = variant === 'workbench' && !!onOpenSettings
   const showMapLevelNavigator = isWorkbench && centerTab === 'function-map' && !!graph
 
+  const handleDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    if (isFullScreen) return
+    const target = event.target as HTMLElement | null
+    if (target?.closest('button, a, input, select, textarea, [role="button"], [data-no-drag]')) {
+      return
+    }
+    void window.projectOS?.window.handleTitleBarDoubleClick?.()
+  }
+
   return (
     <header
       className={`${styles.titleBar} ${!isFullScreen ? styles.titleBarWindowed : ''}`}
       data-desktop-title-bar
+      onDoubleClick={handleDoubleClick}
     >
       {isWorkbench && (
-        <div className={styles.leading}>
+        <div className={styles.leading} data-no-drag>
           {showMapLevelNavigator && <FunctionMapLevelNavigator />}
         </div>
       )}

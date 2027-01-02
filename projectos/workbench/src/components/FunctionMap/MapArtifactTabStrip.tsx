@@ -148,7 +148,7 @@ export default function MapArtifactTabStrip({
                 }}
                 onPointerDown={(event) => event.stopPropagation()}
               >
-                <X size={12} strokeWidth={2} />
+                <X size={12} strokeWidth={1.75} />
               </button>
             </div>
           </div>

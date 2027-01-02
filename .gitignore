@@ -1,12 +1,19 @@
 node_modules/
 out/
 dist/
+# electron-builder output (dmg, zip and the unpacked app), produced by `npm run dist:mac`
+projectos/desktop/release/
 .next/
 *.db
 .env
 .env.local
 .DS_Store
 .projectos/
+.codegraph/
+.codegraph-*/
+projectos/desktop/codegraph-runtime-staging/
+projectos/.tmp-codegraph-runtime/
+projectos/.tmp-codegraph-runtime-*/
 # Nested git created by Team Mode sync for the sample workspace
 sample-graph-saas/.git/
 **/projectos-design/**/.*.projectos-*.tmp
@@ -23,3 +30,19 @@ api_key.md
 
 # Local research clones
 .tmp-codesee/
+
+# Local provider credentials (never commit)
+deepseek_api.md
+.tmp-skill-repos/
+
+# Local REA/Node tooling (not for commit)
+.tooling/
+
+_private_r5_evidence/
+
+# Local gate/run raw evidence (keep short redacted summaries only; do not ignore product test fixtures)
+_batch25_stage_usability/**/gates_run.out
+_batch25_stage_usability/**/gates_nohup.out
+_batch25_stage_usability/**/trusted_gates.log
+_batch25_stage_usability/gates_*.out
+_batch25_stage_usability/trusted_gates_*/trusted_gates.log

@@ -1,0 +1,27 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-bottom: 1px dashed var(--tech-border-strong);
+  background: var(--tech-bg-elevated);
+  font-size: var(--font-size-xs);
+  color: var(--tech-text-secondary);
+}
+
+.label {
+  flex-shrink: 0;
+  color: var(--tech-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -3,16 +3,24 @@ import { z } from "zod";
 import type { AgentContextBundle } from "../contracts/local-context.js";
 import type {
   ClarifyingQuestion,
+  CreatePlanRequest,
   ImplementationPlan,
   ImplementationPlanStep,
   ImplementationPlanTodo,
 } from "../contracts/implementation-plan.js";
+
+type ClarifyingAnswer = NonNullable<CreatePlanRequest["clarifyingAnswers"]>[number];
 import type { AgentConversationScope } from "../contracts/agent-conversation.js";
 import type { ModelProfile, ThinkingDepth } from "../contracts/settings.js";
 import { ProjectOSError } from "../errors.js";
 import { ModelGateway } from "./model-gateway/index.js";
-import { orderedModelOutputSources } from "./model-json-output.js";
+import {
+  orderedModelOutputSources,
+  resolveImplementationPlanMaxOutputTokens,
+  shouldRetryImplementationPlanForTruncation,
+} from "./model-json-output.js";
 import { separateLeadingThinkBlock } from "./model-gateway/providers.js";
+import { PLAN_DIAGRAM_PROMPT, sanitizeDiagramProposals } from "./diagram-graph/agent-diagram-tool.js";
 
 const PLAN_SYSTEM_PROMPT = `You create implementation plans for a graph-driven IDE.
 Respond with JSON only using this shape:
@@ -92,6 +100,8 @@ const ModelPlanPayloadSchema = z.object({
     )
     .optional(),
   rationale: z.string().trim().min(1),
+  /** Lenient on purpose: sanitized separately so a bad proposal never fails the plan. */
+  diagramProposals: z.unknown().optional(),
 });
 
 export interface PlanServiceInput {
@@ -101,44 +111,135 @@ export interface PlanServiceInput {
   localContext: AgentContextBundle;
   profile: ModelProfile;
   thinkingDepth: ThinkingDepth;
-  clarifyingAnswers?: Array<{ questionId: string; answer: string; selectedOptionId?: string }>;
+  clarifyingAnswers?: ClarifyingAnswer[] | undefined;
   existingQuestions?: ClarifyingQuestion[];
   existingPlanId?: string;
   existingCreatedAt?: string;
   supplementalMarkdown?: string;
+  images?: Array<{ mimeType: "image/png" | "image/jpeg"; base64: string }>;
+  /** When aborted (Stop during plan), gateway settles cancelled. */
+  signal?: AbortSignal;
+  /** Offer the agent the option to propose a diagram for a ready plan. */
+  diagramTool?: boolean;
 }
 
 export class PlanService {
   constructor(private readonly gateway: ModelGateway) {}
 
   async createPlan(input: PlanServiceInput): Promise<ImplementationPlan> {
-    const response = await this.gateway.complete(input.profile, {
-      projectId: input.projectId,
-      requestKind: "implementation_plan",
-      modelPreference: input.profile.id,
-      systemPrompt: [
-        PLAN_SYSTEM_PROMPT,
-        ...(input.supplementalMarkdown?.trim()
-          ? [
-              "The user explicitly attached additional context. Treat it as authoritative supplemental material.",
-              input.supplementalMarkdown,
-            ]
-          : []),
-      ].join("\n"),
-      input: {
-        mode: "plan",
-        writeCapability: false,
-        objective: input.objective,
-        clarifyingAnswers: input.clarifyingAnswers ?? [],
-        existingQuestions: input.existingQuestions ?? [],
-        localContext: input.localContext,
-      },
-      redactionPolicy: "secrets_and_paths",
-      maxOutputTokens: 4096,
-      thinkingDepth: input.thinkingDepth,
-    });
+    if (input.signal?.aborted) {
+      throw new ProjectOSError(
+        "operation_cancelled",
+        "Model request cancelled",
+      );
+    }
 
-    const parsed = parsePlanJson(response.output, response.reasoning);
+    const hasClarifyingAnswers = (input.clarifyingAnswers?.length ?? 0) > 0;
+    const systemPrompt = [
+      PLAN_SYSTEM_PROMPT,
+      ...(input.diagramTool && !input.images?.length ? [PLAN_DIAGRAM_PROMPT] : []),
+      ...(input.supplementalMarkdown?.trim()
+        ? [
+            "The user explicitly attached additional context. Treat it as authoritative supplemental material.",
+            input.supplementalMarkdown,
+          ]
+        : []),
+    ].join("\n");
+    const requestInput = {
+      mode: "plan" as const,
+      writeCapability: false,
+      objective: input.objective,
+      clarifyingAnswers: input.clarifyingAnswers ?? [],
+      existingQuestions: input.existingQuestions ?? [],
+      localContext: input.localContext,
+    };
+
+    let firstFailure: "response_truncated" | undefined;
+    let parsed: z.infer<typeof ModelPlanPayloadSchema> | undefined;
+    let lastTruncationFailure = false;
+    // Two attempts: initial budget, then one truncation-driven raise only.
+    // Parse succeeds first — near-cap stop/missing-reason complete JSON is never discarded.
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (input.signal?.aborted) {
+        throw new ProjectOSError(
+          "operation_cancelled",
+          "Model request cancelled",
+        );
+      }
+      const maxOutputTokens = resolveImplementationPlanMaxOutputTokens(
+        attempt > 0,
+        firstFailure,
+        { hasClarifyingAnswers },
+      );
+      const response = await this.gateway.complete(
+        input.profile,
+        {
+          projectId: input.projectId,
+          requestKind: "implementation_plan",
+          modelPreference: input.profile.id,
+          systemPrompt,
+          input: requestInput,
+          redactionPolicy: "secrets_and_paths",
+          maxOutputTokens,
+          thinkingDepth: input.thinkingDepth,
+          ...(input.images?.length ? { images: input.images } : {}),
+        },
+        input.signal ? { signal: input.signal } : undefined,
+      );
+
+      try {
+        parsed = parsePlanJson(response.output, response.reasoning);
+        lastTruncationFailure = false;
+        break;
+      } catch (error) {
+        const truncSignal = shouldRetryImplementationPlanForTruncation(
+          response,
+          maxOutputTokens,
+        );
+        const cutJson = isPlanParseFailureLikelyTruncation(error);
+        // Budget retry only for likely cut JSON + trunc signal — never for complete schema-invalid.
+        const mayRetry = attempt === 0 && truncSignal && cutJson;
+        if (mayRetry) {
+          firstFailure = "response_truncated";
+          lastTruncationFailure = true;
+          // Abort after the failed attempt must not open a second HTTP call.
+          if (input.signal?.aborted) {
+            throw new ProjectOSError(
+              "operation_cancelled",
+              "Model request cancelled",
+            );
+          }
+          continue;
+        }
+        // Two-round truncation exhaustion: readable truncation error (not the inner parse wording).
+        if (attempt > 0 && lastTruncationFailure && cutJson) {
+          throw new ProjectOSError(
+            "plan_generation_failed",
+            "The model truncated the implementation plan JSON before it was complete",
+            { details: { planParseFailure: "malformed_json", exhaustedTruncationRetries: true } },
+          );
+        }
+        // Schema / non-truncation failures keep their original message.
+        throw error;
+      }
+    }
+
+    if (!parsed) {
+      // Safety net if the loop exits without parse or throw (should be unreachable).
+      throw new ProjectOSError(
+        "plan_generation_failed",
+        lastTruncationFailure
+          ? "The model truncated the implementation plan JSON before it was complete"
+          : "The model returned malformed implementation plan JSON",
+        {
+          details: {
+            planParseFailure: "malformed_json",
+            ...(lastTruncationFailure ? { exhaustedTruncationRetries: true } : {}),
+          },
+        },
+      );
+    }
+
     const now = new Date().toISOString();
     const mergedQuestions = mergeClarifyingQuestions(
       normalizeClarifyingQuestions(parsed.clarifyingQuestions ?? []),
@@ -147,6 +248,10 @@ export class PlanService {
     );
     const unanswered = mergedQuestions.filter((question) => !question.answer?.trim());
     const status = unanswered.length > 0 ? "needs_clarification" : "ready";
+    const diagramProposals =
+      input.diagramTool && status === "ready"
+        ? sanitizeDiagramProposals(parsed.diagramProposals)
+        : [];
 
     return {
       version: "0.1.0",
@@ -159,6 +264,7 @@ export class PlanService {
       ambiguities: parsed.ambiguities,
       ...(mergedQuestions.length > 0 ? { clarifyingQuestions: mergedQuestions } : {}),
       rationale: parsed.rationale,
+      ...(diagramProposals.length > 0 ? { diagramProposals } : {}),
       status,
       createdAt: input.existingCreatedAt ?? now,
       updatedAt: now,
@@ -168,7 +274,7 @@ export class PlanService {
 
 export function mergeClarifyingQuestions(
   questions: ClarifyingQuestion[],
-  answers: Array<{ questionId: string; answer: string; selectedOptionId?: string }>,
+  answers: ClarifyingAnswer[],
   existing: ClarifyingQuestion[],
 ): ClarifyingQuestion[] {
   const answerById = new Map(answers.map((item) => [item.questionId, item]));
@@ -277,7 +383,19 @@ export function sanitizePlanPayload(decoded: unknown): unknown {
   };
 }
 
-function parsePlanJson(
+export type PlanParseFailureKind = "malformed_json" | "invalid_schema";
+
+/** True only for cut/undecodable JSON — not for complete objects that fail the plan schema. */
+export function isPlanParseFailureLikelyTruncation(error: unknown): boolean {
+  return (
+    error instanceof ProjectOSError
+    && error.code === "plan_generation_failed"
+    && error.details?.planParseFailure === "malformed_json"
+  );
+}
+
+/** Exported for fixture regression: truncated/malformed plan bodies must fail closed. */
+export function parsePlanJson(
   output: string,
   reasoning?: string,
 ): z.infer<typeof ModelPlanPayloadSchema> {
@@ -299,11 +417,15 @@ function parsePlanJson(
     }
   }
 
+  const planParseFailure: PlanParseFailureKind = sawDecodedJson
+    ? "invalid_schema"
+    : "malformed_json";
   throw new ProjectOSError(
     "plan_generation_failed",
-    sawDecodedJson
+    planParseFailure === "invalid_schema"
       ? "The model returned an invalid implementation plan"
       : "The model returned malformed implementation plan JSON",
+    { details: { planParseFailure } },
   );
 }
 

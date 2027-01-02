@@ -1,89 +1,81 @@
-import { app, BrowserWindow, dialog, Menu } from 'electron'
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { app, BrowserWindow, dialog } from 'electron'
+import { applyAppBrandIcon } from './appBrandIcon.js'
+import { installMacDockPresence } from './macDockPresence.js'
+import { applyIsolatedUserDataPath } from './applyIsolatedUserDataPath.js'
 import { createMainWindow } from './createWindow.js'
 import { registerProjectOsIpc } from './registerProjectOsIpc.js'
 import { registerNotificationIpc } from './registerNotificationIpc.js'
+import { registerTrackpadContactIpc } from './registerTrackpadContactIpc.js'
+import {
+  startTrackpadContactMonitor,
+  stopTrackpadContactMonitor,
+} from './trackpadContactMonitor.js'
+import { getKeepAwakeService, registerKeepAwakeIpc } from './registerKeepAwakeIpc.js'
 import { registerShellIpc } from './registerShellIpc.js'
 import { registerTerminalIpc } from './terminal/registerTerminalIpc.js'
 import { registerServicesIpc } from './services/registerServicesIpc.js'
 import { registerLspIpc } from './lsp/registerLspIpc.js'
+import { installAppMenu } from './registerAppMenu.js'
+import { registerWorkspaceWindowIpc } from './registerWorkspaceWindowIpc.js'
 import { AppQuitCoordinator } from './appQuitCoordinator.js'
 import { handleAppStartupFailure } from './appStartupFailure.js'
 import { loadDesktopEnvFiles } from './loadDesktopEnv.js'
 import { installParentExitGuard } from './parentExitGuard.js'
+import {
+  registerSpatialPinOverlay,
+  unregisterSpatialPinOverlayShortcuts,
+} from './registerSpatialPinOverlay.js'
+import { registerLabDesktop } from './registerLabDesktop.js'
+import { startSpatialPinBridge, stopSpatialPinBridge } from './spatialPinBridge.js'
+import { registerAutoUpdaterIpc } from './registerAutoUpdaterIpc.js'
+import { registerCrashDiagnosticsIpc } from './registerCrashDiagnosticsIpc.js'
+import { stopAllCodeGraphWorkspaces } from '../../../services/code-graph/lifecycle.js'
 
 loadDesktopEnvFiles()
+// Must run before ready / any Chromium persistence so FileSecretStore and
+// session paths cannot silently fall back to the daily profile.
+const isolation = applyIsolatedUserDataPath(app)
+if (isolation.abortBootstrap) {
+  // app.exit was already requested; do not register IPC, windows, or quit hooks.
+  console.error('[projectos] Aborting desktop bootstrap after isolation failure')
+} else {
 installParentExitGuard()
 
-function buildAppMenu(): Menu {
-  const isMac = process.platform === 'darwin'
-  const template: Electron.MenuItemConstructorOptions[] = [
-    ...(isMac
-      ? [
-          {
-            label: app.name,
-            submenu: [
-              { role: 'about' as const },
-              { type: 'separator' as const },
-              { role: 'hide' as const },
-              { role: 'hideOthers' as const },
-              { role: 'unhide' as const },
-              { type: 'separator' as const },
-              { role: 'quit' as const },
-            ],
-          },
-        ]
-      : []),
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' as const },
-        { role: 'redo' as const },
-        { type: 'separator' as const },
-        { role: 'cut' as const },
-        { role: 'copy' as const },
-        { role: 'paste' as const },
-        { role: 'selectAll' as const },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'reload' as const },
-        { role: 'forceReload' as const },
-        { role: 'toggleDevTools' as const },
-        { type: 'separator' as const },
-        { role: 'resetZoom' as const },
-        { role: 'zoomIn' as const },
-        { role: 'zoomOut' as const },
-        { type: 'separator' as const },
-        { role: 'togglefullscreen' as const },
-      ],
-    },
-    {
-      label: 'Window',
-      submenu: [
-        { role: 'minimize' as const },
-        { role: 'zoom' as const },
-        ...(isMac ? [{ type: 'separator' as const }, { role: 'front' as const }] : []),
-      ],
-    },
-  ]
-  return Menu.buildFromTemplate(template)
+function resolveInitialWorkspacePath(): string | undefined {
+  const fromEnv = process.env.PROJECTOS_INITIAL_WORKSPACE?.trim()
+  if (!fromEnv) return undefined
+  const absolute = resolve(fromEnv)
+  return existsSync(absolute) ? absolute : undefined
 }
 
 void app.whenReady().then(() => {
-  Menu.setApplicationMenu(buildAppMenu())
+  // Stock Electron mark for Dock/Stage Manager; Bundle ID stays com.github.Electron (Keychain-stable).
+  applyAppBrandIcon()
+  // Overlay all-Spaces calls can demote the process to UIElement and drop the Dock icon.
+  installMacDockPresence()
+  installAppMenu()
+  registerWorkspaceWindowIpc()
   registerProjectOsIpc()
   registerNotificationIpc()
+  registerTrackpadContactIpc()
+  startTrackpadContactMonitor()
+  registerKeepAwakeIpc()
   registerShellIpc()
   registerTerminalIpc()
   registerServicesIpc()
   registerLspIpc()
-  createMainWindow()
+  registerSpatialPinOverlay()
+  registerLabDesktop()
+  registerCrashDiagnosticsIpc()
+  registerAutoUpdaterIpc()
+  startSpatialPinBridge()
+  createMainWindow(resolveInitialWorkspacePath())
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createMainWindow()
+      createMainWindow(resolveInitialWorkspacePath())
     }
   })
 }).catch((error: unknown) => {
@@ -104,7 +96,14 @@ const quitCoordinator = new AppQuitCoordinator(
     quit: () => app.quit(),
     exit: (exitCode) => app.exit(exitCode),
   },
-  {},
+  {
+    deactivate: async () => {
+      await getKeepAwakeService().deactivate()
+    },
+    stopSync: () => {
+      getKeepAwakeService().stopSync()
+    },
+  },
   {
     onCleanupFailure: (error) => {
       console.error('[projectos] App-exit cleanup did not complete cleanly', error)
@@ -113,5 +112,10 @@ const quitCoordinator = new AppQuitCoordinator(
 )
 
 app.on('before-quit', (event) => {
+  unregisterSpatialPinOverlayShortcuts()
+  stopSpatialPinBridge()
+  stopTrackpadContactMonitor()
+  stopAllCodeGraphWorkspaces()
   quitCoordinator.handleBeforeQuit(event)
 })
+}

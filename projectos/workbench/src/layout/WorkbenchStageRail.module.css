@@ -1,0 +1,9 @@
+/*
+ * Legacy Stage Manager rail styles retired.
+ * The floating Radial Stage Dial lives in stageRadial/StageRadialMenu.module.css.
+ * This file remains so existing CSS-module imports in tests resolve.
+ */
+
+.overlayArmed {
+  /* retained for overlay-armed hit-strip tests / compat hooks */
+}

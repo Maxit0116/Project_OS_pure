@@ -1,0 +1,7 @@
+textarea[data-textarea-edge-resize] {
+  resize: none !important;
+}
+
+textarea[data-textarea-edge-resize][data-textarea-resize-hover]:not(:disabled):not(:read-only) {
+  cursor: ns-resize;
+}

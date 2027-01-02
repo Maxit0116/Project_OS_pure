@@ -2,15 +2,23 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type {
   AgentAnswerResult,
+  AgentAskRequest,
   AgentRun,
   AgentRunEvent,
   AgentTransientTrace,
   ProjectOSApi,
+  RunDecision,
+  RequestIntent,
 } from '@contracts/index'
 import { emptyComposerDraft } from '@contracts/index'
 import { createMockSampleWorkspace, MockProjectOSApiClient } from '../../../client/mock-project-os-api-client.js'
 import { ProjectOSError } from '../../../errors.js'
+import { useChatSessionStore } from './chatSessionStore'
+import { architectureFileNodeId } from '../components/FunctionMap/architectureView'
 import { canSubmitAgentPrompt, useWorkbenchStore } from './workbenchStore'
+import { useNotificationCenterStore } from './notificationCenterStore'
+import { useProductLabStore } from './productLabStore'
+import { useDiagramAutonomyStore } from './diagramAutonomyStore'
 
 const mockClient = new MockProjectOSApiClient()
 useWorkbenchStore.setState({ client: mockClient })
@@ -22,21 +30,37 @@ afterEach(() => {
     project: null,
     graph: null,
     tree: null,
+    settings: null,
+    pendingIntent: null,
+    selectedModelProfileId: null,
+    modelSelectionPending: false,
     messages: [],
     pendingRefinement: null,
     refinementConfirmed: false,
     refineLoading: false,
+    flowStatus: 'idle',
+    queuedPrompts: [],
     composerDraft: emptyComposerDraft(),
     activeRunId: null,
+    decisionRootRunId: null,
+    runDecisions: [],
+    focusedDecisionId: null,
+    decisionResolvingIds: [],
+    toasts: [],
+    rightPanelOpen: false,
+    notifyOnPendingDecision: true,
+    windowFocused: true,
     selectedNodeId: null,
     selectedFilePath: null,
     globalAgentActive: false,
     pendingFileOwnerChoice: null,
     fileScopeError: null,
     chatMode: 'ask',
+    composerPin: 'auto',
     projectDescription: null,
     projectDescriptionSaving: false,
     latestAskTrace: null,
+    latestPlanTrace: null,
     agentFlowSubject: 'run',
     flowActions: [],
     flowDelegationEvents: [],
@@ -50,6 +74,16 @@ afterEach(() => {
 
 function setReadyScope(client: ProjectOSApi, mode: 'ask' | 'change' | 'plan' | 'debug' = 'ask') {
   const workspace = createMockSampleWorkspace()
+  const settings = mode === 'change'
+    ? {
+        ...workspace.settings,
+        presentationMode: false,
+        execution: { ...workspace.settings.execution, mode: 'model' as const, defaultModelProfileId: 'model-1' },
+        modelProfiles: [{
+          id: 'model-1', name: 'Test model', provider: 'ollama' as const, model: 'test-model', apiKeyRef: '',
+        }],
+      }
+    : null
   useWorkbenchStore.setState({
     client,
     project: workspace.project,
@@ -61,12 +95,185 @@ function setReadyScope(client: ProjectOSApi, mode: 'ask' | 'change' | 'plan' | '
     pendingFileOwnerChoice: null,
     fileScopeError: null,
     chatMode: mode,
+    // Agent mode routes each turn by semantics; pin the protocol so these tests exercise the
+    // handler for the mode under test rather than the router's heuristics.
+    composerPin: mode === 'change' ? 'build' : mode === 'plan' ? 'plan' : 'auto',
+    ...(settings ? { settings, selectedModelProfileId: 'model-1' } : {}),
     messages: [],
     locale: 'en',
+    refineLoading: false,
+    flowStatus: 'idle',
+    queuedPrompts: [],
   })
 }
 
+function requestIntent(projectId: string, id: string, rawRequest: string, nodeId = 'feat_login'): RequestIntent {
+  return {
+    version: '0.1.0',
+    id,
+    projectId,
+    rawRequest,
+    goal: 'Update the login heading',
+    kind: 'change',
+    entryNodeId: nodeId,
+    touches: [{
+      nodeId,
+      reason: 'Owns the requested login experience',
+      allow: { editExisting: true, addParts: false, deletePartIds: [] },
+    }],
+    structuralEffects: [],
+    assumptions: [],
+    outOfScope: [],
+    acceptance: ['The heading changes'],
+    questions: [],
+    executorSelection: { kind: 'model', modelProfileId: 'model-1' },
+    executorSnapshot: {
+      kind: 'model',
+      profile: { id: 'model-1', name: 'Test model', provider: 'ollama', model: 'test-model', apiKeyRef: '' },
+      thinkingDepth: 'medium',
+    },
+    baseGraphHash: 'sha256:graph',
+    revision: 1,
+    status: 'draft',
+  }
+}
+
 describe('agent conversation routing', () => {
+  it('sends the selected model as an explicit per-turn executor choice', async () => {
+    const workspace = createMockSampleWorkspace()
+    const askAgent = vi.fn(async (): Promise<AgentAnswerResult> => ({
+      id: 'answer-explicit-model',
+      projectId: workspace.project.projectId,
+      scope: { kind: 'global' },
+      answer: 'Selected model answer.',
+      backend: 'model',
+      modelProfileId: 'model-b',
+      contextBundleHash: `sha256:${'e'.repeat(64)}`,
+      contextSummary: {
+        files: [],
+        synopsisPresent: true,
+        bundleHash: `sha256:${'e'.repeat(64)}`,
+      },
+      responseLanguage: { tag: 'und', source: 'undetermined', validation: 'not_checkable' },
+      createdAt: '2026-07-19T00:00:00.000Z',
+    }))
+    useWorkbenchStore.setState({
+      client: { askAgent } as unknown as ProjectOSApi,
+      project: workspace.project,
+      settings: {
+        ...workspace.settings,
+        presentationMode: false,
+        execution: {
+          ...workspace.settings.execution,
+          mode: 'model',
+          defaultModelProfileId: 'model-a',
+        },
+        modelProfiles: [
+          { id: 'model-a', name: 'A', provider: 'ollama', model: 'a', apiKeyRef: '' },
+          { id: 'model-b', name: 'B', provider: 'ollama', model: 'b', apiKeyRef: '' },
+        ],
+      },
+      selectedModelProfileId: 'model-b',
+      globalAgentActive: true,
+      selectedNodeId: null,
+      selectedFilePath: null,
+      chatMode: 'ask',
+    })
+
+    await useWorkbenchStore.getState().sendPrompt('Use the selected model')
+
+    expect(askAgent).toHaveBeenCalledWith(expect.objectContaining({
+      executorSelection: { kind: 'model', modelProfileId: 'model-b' },
+    }))
+  })
+
+  it('does not attach a live executor choice in fixture mode', async () => {
+    const workspace = createMockSampleWorkspace()
+    const askAgent = vi.fn(async (_request: AgentAskRequest): Promise<AgentAnswerResult> => ({
+      id: 'answer-fixture',
+      projectId: workspace.project.projectId,
+      scope: { kind: 'global' },
+      answer: 'Fixture answer.',
+      backend: 'model',
+      modelProfileId: 'model-fixture',
+      contextBundleHash: `sha256:${'e'.repeat(64)}`,
+      contextSummary: {
+        files: [],
+        synopsisPresent: true,
+        bundleHash: `sha256:${'e'.repeat(64)}`,
+      },
+      responseLanguage: { tag: 'und', source: 'undetermined', validation: 'not_checkable' },
+      createdAt: '2026-07-19T00:00:00.000Z',
+    }))
+    useWorkbenchStore.setState({
+      client: { askAgent } as unknown as ProjectOSApi,
+      project: workspace.project,
+      settings: {
+        ...workspace.settings,
+        presentationMode: false,
+        execution: { ...workspace.settings.execution, mode: 'fixture' },
+      },
+      selectedModelProfileId: 'model-b',
+      globalAgentActive: true,
+      selectedNodeId: null,
+      selectedFilePath: null,
+      chatMode: 'ask',
+    })
+
+    await useWorkbenchStore.getState().sendPrompt('Use the demo')
+
+    expect(askAgent.mock.calls[0]?.[0]).not.toHaveProperty('executorSelection')
+  })
+
+  it('treats clearSelection as whole-project scope for Ask', async () => {
+    const workspace = createMockSampleWorkspace()
+    const askAgent = vi.fn(async (): Promise<AgentAnswerResult> => ({
+      id: 'answer-global-clear',
+      projectId: workspace.project.projectId,
+      scope: { kind: 'global' },
+      answer: 'Whole project answer.',
+      backend: 'model',
+      modelProfileId: 'model-1',
+      contextBundleHash: `sha256:${'e'.repeat(64)}`,
+      contextSummary: {
+        files: [],
+        synopsisPresent: true,
+        bundleHash: `sha256:${'e'.repeat(64)}`,
+      },
+      responseLanguage: { tag: 'und', source: 'undetermined', validation: 'not_checkable' },
+      createdAt: '2026-07-19T00:00:00.000Z',
+    }))
+    useWorkbenchStore.setState({
+      client: { askAgent } as unknown as ProjectOSApi,
+      project: workspace.project,
+      graph: workspace.graph,
+      tree: workspace.semanticTree,
+      selectedNodeId: 'feat_login',
+      selectedFilePath: 'app/login/page.tsx',
+      globalAgentActive: false,
+      chatMode: 'ask',
+    })
+
+    useWorkbenchStore.getState().clearSelection()
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      globalAgentActive: true,
+      selectedNodeId: null,
+      selectedFilePath: null,
+    })
+    expect(canSubmitAgentPrompt(useWorkbenchStore.getState())).toBe(true)
+
+    await useWorkbenchStore.getState().sendPrompt('Summarize the project')
+
+    expect(askAgent).toHaveBeenCalledWith({
+      projectId: workspace.project.projectId,
+      scope: { kind: 'global' },
+      question: 'Summarize the project',
+      language: { mode: 'auto' },
+      exploration: { maxRounds: 2 },
+      diagramTool: true,
+    })
+  })
+
   it('routes blank-canvas global Ask without node or file scope', async () => {
     const workspace = createMockSampleWorkspace()
     const askAgent = vi.fn(async (): Promise<AgentAnswerResult> => ({
@@ -96,6 +303,7 @@ describe('agent conversation routing', () => {
     })
 
     useWorkbenchStore.getState().openGlobalAgentChat()
+    useWorkbenchStore.setState({ chatMode: 'ask' })
     expect(useWorkbenchStore.getState()).toMatchObject({
       globalAgentActive: true,
       selectedNodeId: null,
@@ -113,11 +321,42 @@ describe('agent conversation routing', () => {
       scope: { kind: 'global' },
       question: 'What is this project?',
       language: { mode: 'auto' },
+      exploration: { maxRounds: 2 },
+      diagramTool: true,
     })
     expect(useWorkbenchStore.getState().latestAskTrace).toMatchObject({
       status: 'complete',
       scope: { kind: 'global' },
     })
+  })
+
+  it('does not offer the agent the diagram tool once agent diagrams are switched off', async () => {
+    const askAgent = vi.fn(async (request: AgentAskRequest) => ({
+      id: 'answer-no-diagram',
+      projectId: request.projectId,
+      scope: request.scope,
+      answer: 'No picture needed.',
+      backend: 'model' as const,
+      modelProfileId: 'model-1',
+      contextBundleHash: `sha256:${'a'.repeat(64)}`,
+      contextSummary: {
+        files: [],
+        synopsisPresent: true,
+        childrenCoverage: { totalCount: 0, includedCount: 0, omittedCount: 0 },
+        bundleHash: `sha256:${'a'.repeat(64)}`,
+      },
+      responseLanguage: { tag: 'en', source: 'detected' as const, validation: 'passed' as const },
+      createdAt: '2026-07-18T00:00:00.000Z',
+    }))
+    setReadyScope({ askAgent } as unknown as ProjectOSApi)
+    useDiagramAutonomyStore.getState().setEnabled(false)
+    try {
+      await useWorkbenchStore.getState().sendPrompt('What is this project?')
+    } finally {
+      useDiagramAutonomyStore.getState().setEnabled(true)
+    }
+    expect(askAgent).toHaveBeenCalledOnce()
+    expect(askAgent.mock.calls[0]![0]).not.toHaveProperty('diagramTool')
   })
 
   it('tracks Ask in Agent Flow without mutating run events or current work', async () => {
@@ -145,8 +384,9 @@ describe('agent conversation routing', () => {
     const pending = useWorkbenchStore.getState().sendPrompt('What does this file do?')
     await vi.waitFor(() => expect(askAgent).toHaveBeenCalledOnce())
 
+    expect(useChatSessionStore.getState().agentFlowOpen).toBe(true)
     expect(useWorkbenchStore.getState()).toMatchObject({
-      centerTab: 'agent-flow',
+      centerTab: 'function-map',
       agentFlowSubject: 'ask',
       latestAskTrace: {
         status: 'running',
@@ -214,6 +454,8 @@ describe('agent conversation routing', () => {
       scope: { kind: 'file', nodeId: 'feat_login', selectedFilePath: 'app/login/page.tsx' },
       question: 'What does this file do?',
       language: { mode: 'auto' },
+      exploration: { maxRounds: 2 },
+      diagramTool: true,
     })
     expect(refinePrompt).not.toHaveBeenCalled()
     expect(useWorkbenchStore.getState().messages).toMatchObject([
@@ -263,101 +505,73 @@ describe('agent conversation routing', () => {
     })
   })
 
-  it('keeps Change on the existing refinement path', async () => {
+  it('routes Change through request intent extraction and includes scope hints', async () => {
     const askAgent = vi.fn()
-    const refinePrompt = vi.fn(async () => ({
-      id: 'ref-1',
-      understood: 'Change the login heading',
-      ambiguities: [],
-      suggestions: [],
-      affectedNodeIds: ['feat_login'],
-      affectedFiles: ['app/login/page.tsx'],
-      confidence: 1,
-      mode: 'model' as const,
-    }))
-    setReadyScope({ askAgent, refinePrompt } as unknown as ProjectOSApi, 'change')
+    const extractRequestIntent = vi.fn(async () => requestIntent('sample-graph-saas', 'intent-1', 'Change the heading'))
+    setReadyScope({ askAgent, extractRequestIntent } as unknown as ProjectOSApi, 'change')
 
     await useWorkbenchStore.getState().sendPrompt('Change the heading')
 
-    expect(refinePrompt).toHaveBeenCalledOnce()
+    expect(extractRequestIntent).toHaveBeenCalledOnce()
+    expect(extractRequestIntent).toHaveBeenCalledWith(expect.objectContaining({
+      rawRequest: 'Change the heading',
+      nodeId: 'feat_login',
+      filePath: 'app/login/page.tsx',
+      executorSelection: { kind: 'model', modelProfileId: 'model-1' },
+    }))
     expect(askAgent).not.toHaveBeenCalled()
-    expect(useWorkbenchStore.getState().pendingRefinement?.id).toBe('ref-1')
+    expect(useWorkbenchStore.getState().pendingIntent?.id).toBe('intent-1')
+    expect(useWorkbenchStore.getState().pendingRefinement).toBeNull()
   })
 
-  it('starts an automatic Change without leaving a confirmation card', async () => {
-    const run = {
-      runId: 'run-automatic',
-      projectId: 'sample-graph-saas',
-      kind: 'feature_change' as const,
-      status: 'running' as const,
-      relatedNodeIds: ['feat_login'],
-      relatedFiles: ['app/login/page.tsx'],
-      startedAt: '2026-07-19T00:00:00.000Z',
-    }
-    const firstEvent: AgentRunEvent = {
-      eventId: 'event-automatic',
-      runId: run.runId,
-      timestamp: run.startedAt,
-      type: 'step_started',
-      step: {
-        id: 'step-context',
-        label: 'Context prepared',
-        kind: 'context_prepared',
-        status: 'running',
-        relatedNodeIds: ['feat_login'],
-        relatedFiles: ['app/login/page.tsx'],
-      },
-    }
-    const refinePrompt = vi.fn(async () => ({
-      id: 'ref-automatic',
-      understood: 'Change the login heading',
-      ambiguities: [],
-      suggestions: [],
-      affectedNodeIds: ['feat_login'],
-      affectedFiles: ['app/login/page.tsx'],
-      confidence: 1,
-      mode: 'model' as const,
-      executionPolicy: 'automatic' as const,
-    }))
-    const confirmExecution = vi.fn(async () => run)
+  it.each([
+    ['zh', /无法被 Project OS 解析/u],
+    ['en', /could not use, even after one retry/u],
+  ] as const)('shows a failed intent extraction in the person\'s language (%s), not the raw English error', async (locale, expected) => {
+    const failure = Object.assign(
+      new Error('The model did not return a usable planning step after a retry'),
+      { code: 'model_output_invalid' },
+    )
+    const extractRequestIntent = vi.fn(async () => { throw failure })
+    setReadyScope({ extractRequestIntent } as unknown as ProjectOSApi, 'change')
+    useWorkbenchStore.setState({ locale })
+
+    await useWorkbenchStore.getState().sendPrompt('Change the heading')
+
+    expect(useWorkbenchStore.getState().error).toMatch(expected)
+    expect(useWorkbenchStore.getState().error).not.toMatch(/did not return a usable planning step/u)
+    expect(useWorkbenchStore.getState().refineLoading).toBe(false)
+  })
+
+  it('keeps the intent card as the only human gate before starting a Change', async () => {
+    const intent = requestIntent('sample-graph-saas', 'intent-approved', 'Change the heading')
+    const extractRequestIntent = vi.fn(async () => intent)
+    const confirmExecution = vi.fn()
     const client = {
-      refinePrompt,
+      extractRequestIntent,
+      approveRequestIntent: vi.fn(async () => ({ ...intent, status: 'approved' as const, approvalHash: 'sha256:approved', approvedAt: '2026-10-27T00:00:00Z' })),
+      prepareIntentExecution: vi.fn(async () => ({ id: 'ref-automatic', understood: intent.goal, ambiguities: [], suggestions: [], affectedNodeIds: ['feat_login'], affectedFiles: [], confidence: 1, mode: 'model' as const })),
       confirmExecution,
-      getAgentRunEvents: vi.fn(async () => [firstEvent]),
-      streamAgentRun: vi.fn(() => ({ dispose: vi.fn() })),
     } as unknown as ProjectOSApi
     setReadyScope(client, 'change')
 
     await useWorkbenchStore.getState().sendPrompt('Change the heading')
 
-    expect(confirmExecution).toHaveBeenCalledWith('ref-automatic')
-    expect(useWorkbenchStore.getState()).toMatchObject({
-      pendingRefinement: null,
-      activeRunId: 'run-automatic',
-      agentFlowSubject: 'run',
-      centerTab: 'agent-flow',
-    })
+    expect(confirmExecution).not.toHaveBeenCalled()
+    expect(useWorkbenchStore.getState().pendingIntent?.status).toBe('draft')
   })
 
   it('revises the original request without confirming or starting a run', async () => {
     const confirmExecution = vi.fn()
-    const refinePrompt = vi.fn(async () => ({
-      id: 'ref-revise',
-      understood: 'Change the login heading',
-      ambiguities: [],
-      suggestions: ['Keep the heading level'],
-      affectedNodeIds: ['feat_login'],
-      affectedFiles: ['app/login/page.tsx'],
-      confidence: 1,
-      mode: 'model' as const,
-    }))
-    setReadyScope({ refinePrompt, confirmExecution } as unknown as ProjectOSApi, 'change')
+    const extractRequestIntent = vi.fn(async () => requestIntent('sample-graph-saas', 'intent-revise', 'Use a friendlier login heading'))
+    setReadyScope({ extractRequestIntent, confirmExecution } as unknown as ProjectOSApi, 'change')
     await useWorkbenchStore.getState().sendPrompt('Use a friendlier login heading')
 
-    useWorkbenchStore.getState().reviseRefinement()
+    useWorkbenchStore.getState().reviseRequestIntent()
 
     expect(useWorkbenchStore.getState()).toMatchObject({
       composerDraft: emptyComposerDraft('Use a friendlier login heading'),
+      pendingIntent: null,
       pendingRefinement: null,
       refinementConfirmed: false,
       refineLoading: false,
@@ -402,36 +616,122 @@ describe('agent conversation routing', () => {
     }))
   })
 
-  it('allows node-scoped Change to enter the planner without inventing a file scope', async () => {
-    const refinePrompt = vi.fn(async () => ({
-      id: 'refinement-node-plan',
-      understood: 'Change the node',
-      ambiguities: [],
-      suggestions: [],
-      affectedNodeIds: ['feat_login'],
-      affectedFiles: [],
-      confidence: 1,
-      mode: 'model' as const,
-      executionPolicy: 'review_first' as const,
-    }))
+  it('keeps node scope as a discovery hint for Change intent extraction', async () => {
+    const extractRequestIntent = vi.fn(async () => requestIntent('sample-graph-saas', 'intent-node', 'Change it'))
     const workspace = createMockSampleWorkspace()
     useWorkbenchStore.setState({
-      client: { refinePrompt } as unknown as ProjectOSApi,
+      client: { extractRequestIntent } as unknown as ProjectOSApi,
       project: workspace.project,
+      settings: {
+        ...workspace.settings,
+        presentationMode: false,
+        execution: { ...workspace.settings.execution, mode: 'model', defaultModelProfileId: 'model-1' },
+        modelProfiles: [{ id: 'model-1', name: 'Model', provider: 'ollama', model: 'model', apiKeyRef: '' }],
+      },
+      selectedModelProfileId: 'model-1',
       selectedNodeId: 'feat_login',
       selectedFilePath: null,
       pendingFileOwnerChoice: null,
       fileScopeError: null,
       chatMode: 'change',
+      composerPin: 'build',
     })
 
     expect(canSubmitAgentPrompt(useWorkbenchStore.getState())).toBe(true)
     await useWorkbenchStore.getState().sendPrompt('Change it')
-    expect(refinePrompt).toHaveBeenCalledWith(expect.objectContaining({
+    expect(extractRequestIntent).toHaveBeenCalledWith(expect.objectContaining({
       nodeId: 'feat_login',
-      filePath: undefined,
-      rawPrompt: 'Change it',
+      rawRequest: 'Change it',
     }))
+    // No file was chosen, so none is sent.
+    expect((extractRequestIntent.mock.calls as unknown[][])[0]?.[0]).not.toHaveProperty('filePath', expect.anything())
+  })
+
+  it('tells the server the component and file, not the view-only id of a code-level box, when Agent starts', async () => {
+    const extractRequestIntent = vi.fn(async () => requestIntent('sample-graph-saas', 'intent-code-box', 'Change it'))
+    const workspace = createMockSampleWorkspace()
+    const boxId = architectureFileNodeId('feat_login', 'src/login.ts')
+    useWorkbenchStore.setState({
+      client: { extractRequestIntent } as unknown as ProjectOSApi,
+      project: workspace.project,
+      graph: { ...workspace.graph, fileIndex: [{ path: 'src/login.ts', type: 'other', nodeIds: ['feat_login'], imports: [], exports: [] }] } as never,
+      settings: {
+        ...workspace.settings,
+        presentationMode: false,
+        execution: { ...workspace.settings.execution, mode: 'model', defaultModelProfileId: 'model-1' },
+        modelProfiles: [{ id: 'model-1', name: 'Model', provider: 'ollama', model: 'model', apiKeyRef: '' }],
+      },
+      selectedModelProfileId: 'model-1',
+      selectedNodeId: boxId,
+      selectedFilePath: null,
+      pendingFileOwnerChoice: null,
+      fileScopeError: null,
+      chatMode: 'change',
+      composerPin: 'build',
+    })
+
+    await useWorkbenchStore.getState().sendPrompt('Change it')
+    expect(extractRequestIntent).toHaveBeenCalledWith(expect.objectContaining({
+      nodeId: 'feat_login',
+      filePath: 'src/login.ts',
+    }))
+  })
+
+  it('allows global Plan and Agent(change) submit without a selected node', async () => {
+    const createPlan = vi.fn(async () => ({
+      version: '0.1.0' as const,
+      id: 'plan-global',
+      projectId: 'sample-graph-saas',
+      scope: { kind: 'global' as const },
+      objective: 'Plan the change',
+      steps: [
+        {
+          id: 's1',
+          description: 'Step',
+          affectedFiles: [],
+          acceptanceCriteria: ['done'],
+        },
+      ],
+      todos: [],
+      ambiguities: [],
+      rationale: 'Global plan',
+      status: 'ready' as const,
+      createdAt: '2026-07-18T00:00:00.000Z',
+      updatedAt: '2026-07-18T00:00:00.000Z',
+    }))
+    const workspace = createMockSampleWorkspace()
+    const extractRequestIntent = vi.fn(async () => requestIntent(workspace.project.projectId, 'intent-global', 'Apply a small global improvement'))
+    useWorkbenchStore.setState({
+      client: { createPlan, extractRequestIntent } as unknown as ProjectOSApi,
+      project: workspace.project,
+      graph: workspace.graph,
+      settings: {
+        ...workspace.settings,
+        presentationMode: false,
+        execution: { ...workspace.settings.execution, mode: 'model', defaultModelProfileId: 'model-1' },
+        modelProfiles: [{ id: 'model-1', name: 'Test model', provider: 'ollama', model: 'test-model', apiKeyRef: '' }],
+      },
+      selectedModelProfileId: 'model-1',
+      selectedNodeId: null,
+      selectedFilePath: null,
+      pendingFileOwnerChoice: null,
+      fileScopeError: null,
+      globalAgentActive: true,
+      chatMode: 'plan',
+      composerPin: 'plan',
+    })
+    expect(canSubmitAgentPrompt(useWorkbenchStore.getState())).toBe(true)
+    await useWorkbenchStore.getState().sendPrompt('Design a multi-file auth refactor')
+    expect(createPlan).toHaveBeenCalled()
+
+    useWorkbenchStore.setState({ chatMode: 'change', composerPin: 'build', pendingPlan: null })
+    expect(canSubmitAgentPrompt(useWorkbenchStore.getState())).toBe(true)
+    await useWorkbenchStore.getState().sendPrompt('Apply a small global improvement')
+    expect(extractRequestIntent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        rawRequest: 'Apply a small global improvement',
+      }),
+    )
   })
 
   it('turns an ambiguous backend owner response into an explicit chooser', async () => {
@@ -721,6 +1021,8 @@ describe('agent conversation routing', () => {
   it('clears the transient Ask trace when loading and resetting a workspace', async () => {
     useWorkbenchStore.setState({
       client: originalClient,
+      editorBuffers: {},
+      editorSavedBuffers: {},
       latestAskTrace: {
         status: 'running',
         scope: { kind: 'node', nodeId: 'feat_login' },
@@ -776,6 +1078,133 @@ describe('agent conversation routing', () => {
     expect(useWorkbenchStore.getState().agentFlowSubject).toBe('plan')
   })
 
+  it('Plan clarification: createPlan failure surfaces an error and keeps the pending plan (live acceptance class)', async () => {
+    const createPlan = vi.fn(async () => {
+      throw new ProjectOSError(
+        'plan_generation_failed',
+        'The model returned malformed implementation plan JSON',
+      )
+    })
+    setReadyScope({ createPlan } as unknown as ProjectOSApi, 'plan')
+    useWorkbenchStore.setState({
+      pendingPlan: {
+        version: '0.1.0',
+        id: 'plan_clarify',
+        projectId: 'sample-graph-saas',
+        scope: { kind: 'global' },
+        objective: 'Add idempotent sync dedupe',
+        steps: [],
+        todos: [],
+        ambiguities: ['scope'],
+        clarifyingQuestions: [
+          {
+            id: 'q_1',
+            question: 'Where first?',
+            options: [
+              { id: 'q_1_opt_a', label: 'Shared contract' },
+              { id: 'q_1_opt_b', label: 'Client only' },
+            ],
+          },
+        ],
+        rationale: 'Need a decision',
+        status: 'needs_clarification',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      error: null,
+    })
+
+    await useWorkbenchStore.getState().submitPlanClarification([
+      { questionId: 'q_1', answer: 'Shared contract', selectedOptionId: 'q_1_opt_a' },
+    ])
+
+    expect(createPlan).toHaveBeenCalledOnce()
+    expect(createPlan).toHaveBeenCalledWith(expect.objectContaining({
+      existingPlanId: 'plan_clarify',
+      clarifyingAnswers: [
+        { questionId: 'q_1', answer: 'Shared contract', selectedOptionId: 'q_1_opt_a' },
+      ],
+    }))
+    expect(useWorkbenchStore.getState().pendingPlan?.status).toBe('needs_clarification')
+    expect(useWorkbenchStore.getState().error).toMatch(/Failed to submit plan clarification|plan/i)
+    expect(useWorkbenchStore.getState().refineLoading).toBe(false)
+  })
+
+  it('Plan clarification: successful createPlan marks the plan ready without applying changes', async () => {
+    const createPlan = vi.fn(async () => ({
+      version: '0.1.0' as const,
+      id: 'plan_clarify',
+      projectId: 'sample-graph-saas',
+      scope: { kind: 'global' as const },
+      objective: 'Add idempotent sync dedupe',
+      steps: [
+        {
+          id: 'step_1',
+          description: 'Define dedupe key',
+          affectedFiles: ['shared/events.ts'],
+          acceptanceCriteria: ['Documented'],
+        },
+      ],
+      todos: [{ id: 'todo_1', content: 'Write migration', status: 'pending' as const }],
+      ambiguities: [],
+      clarifyingQuestions: [
+        {
+          id: 'q_1',
+          question: 'Where first?',
+          answer: 'Shared contract',
+          selectedOptionId: 'q_1_opt_a',
+          options: [
+            { id: 'q_1_opt_a', label: 'Shared contract' },
+            { id: 'q_1_opt_b', label: 'Client only' },
+          ],
+        },
+      ],
+      rationale: 'Answers chose the shared path',
+      status: 'ready' as const,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:01.000Z',
+    }))
+    setReadyScope({ createPlan } as unknown as ProjectOSApi, 'plan')
+    useWorkbenchStore.setState({
+      pendingPlan: {
+        version: '0.1.0',
+        id: 'plan_clarify',
+        projectId: 'sample-graph-saas',
+        scope: { kind: 'global' },
+        objective: 'Add idempotent sync dedupe',
+        steps: [],
+        todos: [],
+        ambiguities: ['scope'],
+        clarifyingQuestions: [
+          {
+            id: 'q_1',
+            question: 'Where first?',
+            options: [
+              { id: 'q_1_opt_a', label: 'Shared contract' },
+              { id: 'q_1_opt_b', label: 'Client only' },
+            ],
+          },
+        ],
+        rationale: 'Need a decision',
+        status: 'needs_clarification',
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
+      },
+      planConfirmed: false,
+      error: null,
+    })
+
+    await useWorkbenchStore.getState().submitPlanClarification([
+      { questionId: 'q_1', answer: 'Shared contract', selectedOptionId: 'q_1_opt_a' },
+    ])
+
+    expect(useWorkbenchStore.getState().pendingPlan?.status).toBe('ready')
+    expect(useWorkbenchStore.getState().planConfirmed).toBe(false)
+    expect(useWorkbenchStore.getState().activeRunId).toBeNull()
+    expect(useWorkbenchStore.getState().error).toBeNull()
+    expect(useWorkbenchStore.getState().latestPlanTrace).toMatchObject({ status: 'complete' })
+  })
+
   it('builds a plan into the Change refinement path', async () => {
     const buildPlan = vi.fn(async () => ({
       id: 'ref-plan',
@@ -789,8 +1218,23 @@ describe('agent conversation routing', () => {
       sourcePlanId: 'plan_1',
       executionPolicy: 'review_first' as const,
     }))
+    const run: AgentRun = {
+      runId: 'run-plan-confirmed', projectId: 'sample-graph-saas', kind: 'feature_change',
+      status: 'running', relatedNodeIds: ['feat_login'], relatedFiles: ['app/login/page.tsx'],
+      scope: { kind: 'component', nodeId: 'feat_login' },
+      startedAt: '2026-10-29T00:00:00.000Z',
+    }
+    setReadyScope({
+      buildPlan,
+      confirmExecution: vi.fn(async () => run),
+      streamAgentRun: vi.fn(() => ({ dispose() {} })),
+      listRunDecisions: vi.fn(async () => []),
+      getAgentRunEvents: vi.fn(async () => [{
+        eventId: 'plan-step', runId: run.runId, timestamp: run.startedAt, type: 'step_started',
+        step: { id: 'step-plan', kind: 'understand', label: 'Understand', status: 'running', relatedNodeIds: [], relatedFiles: [] },
+      }]),
+    } as unknown as ProjectOSApi, 'plan')
     useWorkbenchStore.setState({
-      client: { buildPlan } as unknown as ProjectOSApi,
       pendingPlan: {
         version: '0.1.0',
         id: 'plan_1',
@@ -801,7 +1245,14 @@ describe('agent conversation routing', () => {
           selectedFilePath: 'app/login/page.tsx',
         },
         objective: 'Plan this',
-        steps: [],
+        steps: [
+          {
+            id: 'step_1',
+            description: 'Update login',
+            affectedFiles: ['app/login/page.tsx'],
+            acceptanceCriteria: ['Login works'],
+          },
+        ],
         todos: [],
         ambiguities: [],
         rationale: 'Because',
@@ -819,7 +1270,7 @@ describe('agent conversation routing', () => {
     expect(useWorkbenchStore.getState().refinementConfirmed).toBe(true)
   })
 
-  it('starts a debug session from Debug mode', async () => {
+  it('falls back to a legacy debug session when Product Lab cannot start', async () => {
     const startDebugSession = vi.fn(async () => ({
       version: '0.1.0' as const,
       sessionId: 'debug_1',
@@ -835,6 +1286,10 @@ describe('agent conversation routing', () => {
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
     }))
+    // Debug opens a Product Lab session first; the legacy hypothesize panel is the fallback.
+    const labState = useProductLabStore.getState()
+    const startLab = vi.fn(async () => { throw new Error('lab unavailable') })
+    useProductLabStore.setState({ activeSession: () => null, startLab } as never)
     useWorkbenchStore.setState({
       client: { startDebugSession } as unknown as ProjectOSApi,
       project: createMockSampleWorkspace().project,
@@ -846,11 +1301,117 @@ describe('agent conversation routing', () => {
       globalAgentActive: false,
     })
 
-    await useWorkbenchStore.getState().sendPrompt('Auth callback failed')
+    try {
+      await useWorkbenchStore.getState().sendPrompt('Auth callback failed')
+    } finally {
+      useProductLabStore.setState({ activeSession: labState.activeSession, startLab: labState.startLab })
+    }
 
+    expect(startLab).toHaveBeenCalledOnce()
     expect(startDebugSession).toHaveBeenCalledOnce()
     expect(useWorkbenchStore.getState().debugSession?.sessionId).toBe('debug_1')
     expect(useWorkbenchStore.getState().agentFlowSubject).toBe('debug')
+  })
+
+  it('keeps pending decision notifications silent when disabled', async () => {
+    const client = new MockProjectOSApiClient()
+    setReadyScope(client)
+    const projectId = useWorkbenchStore.getState().project!.projectId
+    const decision: RunDecision = {
+      version: '0.1.0',
+      id: `decision_disabled_${crypto.randomUUID()}`,
+      projectId,
+      rootRunId: 'run_decision_disabled',
+      runId: 'run_decision_disabled',
+      kind: 'clarification',
+      question: 'Should the report include archived records?',
+      options: [{ id: 'include', label: 'Include' }, { id: 'exclude', label: 'Exclude' }],
+      status: 'pending',
+      revision: 1,
+      createdAt: new Date().toISOString(),
+    }
+    vi.spyOn(client, 'listRunDecisions').mockResolvedValue([decision])
+    useWorkbenchStore.setState({ notifyOnPendingDecision: false })
+
+    await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId)
+
+    expect(useWorkbenchStore.getState().runDecisions).toEqual([decision])
+    expect(useWorkbenchStore.getState().focusedDecisionId).toBeNull()
+    expect(useWorkbenchStore.getState().toasts).toHaveLength(0)
+  })
+
+  it('routes a newly pending decision to chat and deduplicates its notification', async () => {
+    const client = new MockProjectOSApiClient()
+    setReadyScope(client)
+    const decision: RunDecision = {
+      version: '0.1.0',
+      id: `decision_pending_${crypto.randomUUID()}`,
+      projectId: 'sample-graph-saas',
+      rootRunId: 'run_decision_pending',
+      runId: 'run_decision_pending',
+      kind: 'scope_change',
+      question: 'Should this update include the settings block?',
+      options: [{ id: 'yes', label: 'Include it' }, { id: 'no', label: 'Keep current scope' }],
+      status: 'pending',
+      revision: 1,
+      createdAt: new Date().toISOString(),
+    }
+    const list = vi.spyOn(client, 'listRunDecisions').mockResolvedValue([decision])
+    useWorkbenchStore.setState({ notifyOnPendingDecision: true, windowFocused: true })
+    // A pending decision is announced in the notification center (it used to be a toast).
+    useNotificationCenterStore.setState({ items: [] })
+    const announced = () => useNotificationCenterStore.getState().items
+      .filter((item) => item.kind === 'decision' && item.decisionId === decision.id)
+
+    await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId)
+    const firstCount = announced().length
+    await useWorkbenchStore.getState().loadRunDecisions(decision.rootRunId)
+
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      focusedDecisionId: decision.id,
+      activeRunId: null,
+      decisionRootRunId: decision.rootRunId,
+      rightPanelTab: 'chat',
+      rightPanelOpen: true,
+    })
+    expect(firstCount).toBe(1)
+    expect(announced()).toHaveLength(1)
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens a stale decision notification on its recorded history without resolving it', async () => {
+    const client = new MockProjectOSApiClient()
+    setReadyScope(client)
+    useWorkbenchStore.setState({ activeRunId: 'still_running_run' })
+    const projectId = useWorkbenchStore.getState().project!.projectId
+    const decision: RunDecision = {
+      version: '0.1.0',
+      id: `decision_resolved_${crypto.randomUUID()}`,
+      projectId,
+      rootRunId: 'run_decision_resolved',
+      runId: 'run_decision_resolved',
+      kind: 'clarification',
+      question: 'Use the existing retry policy?',
+      options: [{ id: 'yes', label: 'Use it' }],
+      status: 'resolved',
+      revision: 2,
+      answer: { optionId: 'yes' },
+      createdAt: new Date().toISOString(),
+      resolvedAt: new Date().toISOString(),
+    }
+    const list = vi.spyOn(client, 'listRunDecisions').mockResolvedValue([decision])
+    const resolve = vi.spyOn(client, 'resolveRunDecision')
+
+    await useWorkbenchStore.getState().navigateFromAgentNotification(
+      'decisions', decision.rootRunId, decision.id,
+    )
+
+    expect(list).toHaveBeenCalledWith(decision.projectId, decision.rootRunId)
+    expect(useWorkbenchStore.getState().runDecisions).toEqual([decision])
+    expect(useWorkbenchStore.getState().focusedDecisionId).toBe(decision.id)
+    expect(useWorkbenchStore.getState().decisionRootRunId).toBe(decision.rootRunId)
+    expect(useWorkbenchStore.getState().activeRunId).toBe('still_running_run')
+    expect(resolve).not.toHaveBeenCalled()
   })
 })
 
@@ -922,3 +1483,17 @@ function leafDelegation(
     },
   }
 }
+
+it('keeps the ready plan available when run confirmation fails',async()=>{
+ const client={buildPlan:vi.fn(async()=>({id:'h0-ref',understood:'Edit checkout',ambiguities:[],suggestions:[],affectedNodeIds:['feat_checkout'],affectedFiles:[],confidence:1,mode:'model',sourcePlanId:'h0-plan'})),confirmExecution:vi.fn(async()=>{throw new Error('H0 start rejected')})} as unknown as ProjectOSApi;
+ setReadyScope(client,'plan');
+ useWorkbenchStore.setState({pendingPlan:{version:'0.1.0',id:'h0-plan',projectId:'sample-graph-saas',scope:{kind:'global'},objective:'Edit checkout',steps:[{id:'s1',description:'Edit checkout',affectedFiles:[],acceptanceCriteria:['Updated']}],todos:[],ambiguities:[],rationale:'Requested',status:'ready',createdAt:'2026-10-29',updatedAt:'2026-10-29'},planConfirmed:false,flowStatus:'idle',error:null});
+ await useWorkbenchStore.getState().confirmPlanBuild();
+ expect(useWorkbenchStore.getState().pendingPlan?.id).toBe('h0-plan');
+ expect(useWorkbenchStore.getState().planConfirmed).toBe(false);
+ expect(useWorkbenchStore.getState().chatMode).toBe('plan');
+ expect(useWorkbenchStore.getState().refinementConfirmed).toBe(false);
+ expect(useWorkbenchStore.getState().toasts).toHaveLength(0);
+ expect(useWorkbenchStore.getState().flowStatus).toBe('error');
+ expect(useWorkbenchStore.getState().error).toContain('H0 start rejected');
+});

@@ -21,6 +21,18 @@ export default function AskTraceView({ trace }: { trace: LatestAskTrace }) {
     )
   }
 
+  if (trace.status === 'cancelled') {
+    return (
+      <div className={styles.trace}>
+        <ScopeSummary scope={trace.scope} />
+        <section className={styles.card} data-ask-trace="cancelled">
+          <h3>{ts('chat.agentStopped')}</h3>
+          <p>{ts('chat.agentStoppedMessage')}</p>
+        </section>
+      </div>
+    )
+  }
+
   if (trace.status === 'error') {
     return (
       <div className={styles.trace}>
@@ -33,50 +45,12 @@ export default function AskTraceView({ trace }: { trace: LatestAskTrace }) {
     )
   }
 
-  const { contextSummary, reasoning, answer } = trace.result
+  const { answer } = trace.result
   return (
     <div className={styles.trace}>
-      <section className={styles.card} data-ask-trace="context">
-        <h3>{ts('agentFlow.askContextTitle')}</h3>
-        <ScopeSummary scope={trace.scope} />
-        <p className={styles.contextMeta}>
-          {ts('agentFlow.askContextMeta', {
-            count: contextSummary.files.length,
-            synopsis: contextSummary.synopsisPresent
-              ? ts('agentFlow.synopsisIncluded')
-              : ts('agentFlow.synopsisMissing'),
-          })}
-        </p>
-        <code className={styles.bundleHash}>{contextSummary.bundleHash}</code>
-        <ul className={styles.files}>
-          {contextSummary.files.map((file) => (
-            <li key={file.path}>
-              <code>{file.path}</code>
-              <span>
-                {ts('agentFlow.askContextFile', {
-                  disposition: ts(`agentFlow.askDisposition.${file.disposition}`),
-                  included: file.includedByteLength ?? 0,
-                  total: file.byteLength ?? 0,
-                })}
-                {file.omissionReason ? ` · ${file.omissionReason}` : ''}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      {reasoning && (
-        <details className={styles.card} data-ask-trace="reasoning">
-          <summary>{ts('agentFlow.askReasoningTitle')}</summary>
-          {reasoning.truncated && (
-            <p className={styles.truncated}>{ts('agentFlow.askReasoningTruncated')}</p>
-          )}
-          <RestrictedMarkdown>{reasoning.content}</RestrictedMarkdown>
-        </details>
-      )}
-
       <section className={styles.card} data-ask-trace="answer">
         <h3>{ts('agentFlow.askAnswerTitle')}</h3>
+        <ScopeSummary scope={trace.scope} />
         <RestrictedMarkdown>{answer}</RestrictedMarkdown>
         {trace.result.responseLanguage.validation === 'mismatch_after_retry' && (
           <p className={styles.languageNotice} data-ask-trace="language-notice">

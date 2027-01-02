@@ -13,11 +13,26 @@ const PACKAGED_CONNECT_SRC = [
   'https://hf-mirror.com',
 ].join(' ')
 
+// Account / marketplace avatars:
+// - GitHub: avatars.githubusercontent.com (API); github.com/<owner>.png redirects there
+// - Google product account: lh*.googleusercontent.com (OpenID `picture`)
+const PACKAGED_IMG_SRC = [
+  "'self'",
+  'data:',
+  'blob:',
+  'https://avatars.githubusercontent.com',
+  'https://*.githubusercontent.com',
+  'https://github.com',
+  'https://lh3.googleusercontent.com',
+  'https://*.googleusercontent.com',
+  'https://*.ggpht.com',
+].join(' ')
+
 const PACKAGED_CSP = [
   "default-src 'self' data: blob:",
   "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  `img-src ${PACKAGED_IMG_SRC}`,
   "font-src 'self' data:",
   `connect-src ${PACKAGED_CONNECT_SRC}`,
   "frame-src http: https:",
@@ -90,7 +105,7 @@ export function installMainWindowNavigationGuard(
 }
 
 function resolveRequestingOrigin(
-  webContents: WebContents | undefined,
+  webContents: WebContents | null | undefined,
   requestingOrigin: string | undefined,
   details?: { requestingUrl?: string },
 ): string {

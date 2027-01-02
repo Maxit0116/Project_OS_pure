@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { AgentFlowIcon } from '../ui/customIcons'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import type {
   AgentActionEvent,
   AgentDelegationEvent,
@@ -8,25 +9,29 @@ import type {
   AgentRunEvent,
   AgentTransientTrace,
   ApplyResult,
+  DelegateLiveWaitSnapshot,
   VerificationRunResult,
 } from '@contracts/index'
+import { formatElapsed } from './AgentPool/poolTiming'
 import { useBottomDockStore } from '../../state/bottomDockStore'
 import { useActivityStore } from '../../state/activityStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { useI18n } from '../../i18n'
 import AgentFlowStepRow from './AgentFlowStepRow'
 import AgentFlowCorrectionRow from './AgentFlowCorrectionRow'
-import AgentFlowGraph from './AgentFlowGraph'
-import AgentFlowStepDetail from './AgentFlowStepDetail'
+import AgentFlowInspector from './AgentFlowInspector'
 import AgentActionRow from './AgentActionRow'
 import AskTraceView from './AskTraceView'
 import PlanTraceView from './PlanTraceView'
+import AgentActivityDetails from './AgentActivityDetails'
+import { AgentPoolPanel } from './AgentPool'
+import { buildActivityLabels, projectAgentActivities } from './projectAgentActivities'
 import RestrictedMarkdown from '../ChatPanel/RestrictedMarkdown'
 import TabBar from '../ui/TabBar'
 import Button from '../ui/Button'
 import EmptyState from '../ui/EmptyState'
 import AgentActivityIndicator from '../ui/AgentActivityIndicator'
-import { Workflow } from 'lucide-react'
+import { useAgentFlowSampleStore } from './sample/agentFlowSampleStore'
 import styles from './AgentFlowPanel.module.css'
 
 interface Props {
@@ -36,26 +41,111 @@ interface Props {
   onReviewDiff: () => void
 }
 
+/**
+ * What the flow says before any run exists. When the request failed before a run could start (the usual
+ * reason for an empty flow after a person sent one), it says so and why, not just how the flow begins.
+ */
+export function emptyFlowCopy(
+  startError: string | null,
+  ts: (path: string) => string,
+): { title: string; description: string } {
+  return startError
+    ? { title: ts('agentFlow.errorTitle'), description: startError }
+    : { title: ts('agentFlow.emptyTitle'), description: ts('agentFlow.emptyDesc') }
+}
+
 export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff }: Props) {
   const agentFlowViewMode = useWorkbenchStore((s) => s.agentFlowViewMode)
   const setAgentFlowViewMode = useWorkbenchStore((s) => s.setAgentFlowViewMode)
   const selectedFlowStepId = useWorkbenchStore((s) => s.selectedFlowStepId)
   const setSelectedFlowStepId = useWorkbenchStore((s) => s.setSelectedFlowStepId)
-  const flowCorrections = useWorkbenchStore((s) => s.flowCorrections)
-  const flowActions = useWorkbenchStore((s) => s.flowActions)
-  const flowTransientTraces = useWorkbenchStore((s) => s.flowTransientTraces)
-  const flowDelegationEvents = useWorkbenchStore((s) => s.flowDelegationEvents)
-  const delegatedRunTraces = useWorkbenchStore((s) => s.delegatedRunTraces)
+  const flowInspectorFollowLive = useWorkbenchStore((s) => s.flowInspectorFollowLive)
+  const setFlowInspectorFollowLive = useWorkbenchStore((s) => s.setFlowInspectorFollowLive)
+  const liveFlowCorrections = useWorkbenchStore((s) => s.flowCorrections)
+  const liveFlowActions = useWorkbenchStore((s) => s.flowActions)
+  const liveFlowTransientTraces = useWorkbenchStore((s) => s.flowTransientTraces)
+  const liveFlowDelegationEvents = useWorkbenchStore((s) => s.flowDelegationEvents)
+  const liveDelegatedRunTraces = useWorkbenchStore((s) => s.delegatedRunTraces)
   const applyResult = useWorkbenchStore((s) => s.applyResult)
   const verificationResult = useWorkbenchStore((s) => s.verificationResult)
   const undoLoading = useWorkbenchStore((s) => s.undoLoading)
   const undoCurrentApply = useWorkbenchStore((s) => s.undoCurrentApply)
   const applyCurrentDiff = useWorkbenchStore((s) => s.applyCurrentDiff)
-  const agentFlowSubject = useWorkbenchStore((s) => s.agentFlowSubject)
-  const latestAskTrace = useWorkbenchStore((s) => s.latestAskTrace)
+  const liveAgentFlowSubject = useWorkbenchStore((s) => s.agentFlowSubject)
+  const startError = useWorkbenchStore((s) => s.error)
+  const liveLatestAskTrace = useWorkbenchStore((s) => s.latestAskTrace)
   const latestPlanTrace = useWorkbenchStore((s) => s.latestPlanTrace)
-  const debugSession = useWorkbenchStore((s) => s.debugSession)
+  const messages = useWorkbenchStore((s) => s.messages)
+  const liveChatMode = useWorkbenchStore((s) => s.chatMode)
+  const liveActiveRunId = useWorkbenchStore((s) => s.activeRunId)
+  const selectedActivityId = useWorkbenchStore((s) => s.selectedActivityId)
+  const liveDebugSession = useWorkbenchStore((s) => s.debugSession)
+  const livePendingPlan = useWorkbenchStore((s) => s.pendingPlan)
+  const stopAgentRun = useWorkbenchStore((s) => s.stopAgentRun)
+  const refineLoading = useWorkbenchStore((s) => s.refineLoading)
+  const pushToast = useWorkbenchStore((s) => s.pushToast)
+  const sampleEnabled = useAgentFlowSampleStore((s) => s.enabled)
+  const sampleSnapshot = useAgentFlowSampleStore((s) => s.snapshot)
+  const sampleCorrections = useAgentFlowSampleStore((s) => s.localCorrections)
   const { ts } = useI18n()
+
+  const flowCorrections = sampleEnabled ? sampleCorrections : liveFlowCorrections
+  const flowActions = sampleEnabled ? sampleSnapshot.flowActions : liveFlowActions
+  const flowTransientTraces = sampleEnabled
+    ? sampleSnapshot.flowTransientTraces
+    : liveFlowTransientTraces
+  const flowDelegationEvents = sampleEnabled
+    ? sampleSnapshot.flowDelegationEvents
+    : liveFlowDelegationEvents
+  const delegatedRunTraces = sampleEnabled
+    ? sampleSnapshot.delegatedRunTraces
+    : liveDelegatedRunTraces
+  const agentFlowSubject = sampleEnabled
+    ? sampleSnapshot.agentFlowSubject
+    : liveAgentFlowSubject
+  const latestAskTrace = sampleEnabled ? sampleSnapshot.latestAskTrace : liveLatestAskTrace
+  const chatMode = sampleEnabled ? sampleSnapshot.chatMode : liveChatMode
+  const activeRunId = sampleEnabled ? sampleSnapshot.activeRunId : liveActiveRunId
+  const debugSession = sampleEnabled ? sampleSnapshot.debugSession : liveDebugSession
+  const effectiveRefineLoading = sampleEnabled ? false : refineLoading
+  const effectiveApplyResult = sampleEnabled ? null : applyResult
+  const effectiveVerificationResult = sampleEnabled ? null : verificationResult
+
+  const activities = useMemo(() => projectAgentActivities({
+    messages: sampleEnabled ? sampleSnapshot.messages : messages,
+    latestAskTrace,
+    latestPlanTrace: sampleEnabled ? null : latestPlanTrace,
+    activeRunId,
+    flowActions,
+      flowTransientTraces,
+      chatMode,
+      flowSubject: agentFlowSubject,
+      debugExploration: debugSession?.explorationTrace ?? null,
+      ...(!sampleEnabled && livePendingPlan?.diagramRefs
+        ? { planDiagramRefs: livePendingPlan.diagramRefs }
+        : {}),
+      ...(debugSession?.diagramRefs ? { debugDiagramRefs: debugSession.diagramRefs } : {}),
+    }, buildActivityLabels(ts)), [
+    sampleEnabled,
+    sampleSnapshot,
+    messages,
+    latestAskTrace,
+    latestPlanTrace,
+    agentFlowSubject,
+    activeRunId,
+    flowActions,
+    flowTransientTraces,
+    chatMode,
+    debugSession,
+    livePendingPlan,
+    ts,
+  ])
+  const activityDetails = (
+    <AgentActivityDetails
+      activities={activities.filter((activity) => !activity.phaseId)}
+      selectedId={selectedActivityId}
+    />
+  )
   const timelineRef = useRef<HTMLDivElement>(null)
   const prevStepCount = useRef(steps.length)
 
@@ -69,66 +159,129 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
 
   const viewTabs = [
     { id: 'timeline', label: ts('agentFlow.timeline') },
-    { id: 'graph', label: ts('agentFlow.graph') },
+    { id: 'pool', label: ts('agentFlow.pool.tab') },
   ]
 
-  if (agentFlowSubject === 'ask' && latestAskTrace) {
-    return (
-      <div className={styles.panel}>
-        <div className={styles.header}>
-          <h2>{ts('agentFlow.title')}</h2>
-          <span className={styles.status}>
-            {ts(`agentFlow.status.${latestAskTrace.status}` as 'agentFlow.status.running')}
-          </span>
+  const renderShell = (statusLabel: ReactNode, body: ReactNode, footer?: ReactNode) => (
+    <div className={styles.panel}>
+      <div className={styles.header}>
+        <h2>{ts('agentFlow.title')}</h2>
+        <div className={styles.headerActions}>
+          {typeof statusLabel === 'string' || typeof statusLabel === 'number' ? (
+            <span className={styles.status}>{statusLabel}</span>
+          ) : (
+            statusLabel
+          )}
         </div>
-        <AskTraceView trace={latestAskTrace} />
       </div>
+      <TabBar
+        tabs={viewTabs}
+        activeId={agentFlowViewMode}
+        onChange={(id) => setAgentFlowViewMode(id as 'timeline' | 'pool')}
+        size="sm"
+      />
+      <div className={styles.panelBody}>{body}</div>
+      {footer}
+    </div>
+  )
+
+  // Pool is always reachable — even on empty / ask / plan / debug subjects.
+  if (agentFlowViewMode === 'pool') {
+    const poolStatus =
+      agentFlowSubject === 'ask' && latestAskTrace
+        ? ts(`agentFlow.status.${latestAskTrace.status}` as 'agentFlow.status.running')
+        : agentFlowSubject === 'plan' && latestPlanTrace
+          ? ts('plan.title')
+          : agentFlowSubject === 'debug' && debugSession
+            ? ts(`debug.phase.${debugSession.phase}` as 'debug.phase.align')
+            : ts(`agentFlow.status.${status}` as 'agentFlow.status.running')
+    return renderShell(poolStatus, <AgentPoolPanel />)
+  }
+
+  if (agentFlowSubject === 'ask' && latestAskTrace) {
+    return renderShell(
+      ts(`agentFlow.status.${latestAskTrace.status}` as 'agentFlow.status.running'),
+      <>
+        <AskTraceView trace={latestAskTrace} />
+        {activityDetails}
+      </>,
     )
   }
 
   if (agentFlowSubject === 'plan' && latestPlanTrace) {
-    return (
-      <div className={styles.panel}>
-        <div className={styles.header}>
-          <h2>{ts('agentFlow.title')}</h2>
-          <span className={styles.status}>{ts('plan.title')}</span>
-        </div>
+    return renderShell(
+      ts('plan.title'),
+      <>
         <PlanTraceView trace={latestPlanTrace} />
-      </div>
+        {activityDetails}
+      </>,
     )
   }
 
   if (agentFlowSubject === 'debug' && debugSession) {
-    return (
-      <div className={styles.panel}>
-        <div className={styles.header}>
-          <h2>{ts('agentFlow.title')}</h2>
-          <span className={styles.status}>{ts(`debug.phase.${debugSession.phase}`)}</span>
-        </div>
+    return renderShell(
+      ts(`debug.phase.${debugSession.phase}` as 'debug.phase.align'),
+      <>
         <section className={styles.card}>
           <h3>{ts('debug.title')}</h3>
           <p>{debugSession.bugDescription}</p>
           <p>{ts('debug.hypotheses')}: {debugSession.hypotheses.length}</p>
           <p>{ts('debug.reproSteps')}: {debugSession.reproSteps.length}</p>
         </section>
-      </div>
+        {activityDetails}
+      </>,
     )
   }
 
-  if (steps.length === 0 && status === 'idle') {
-    return (
+  if (steps.length === 0 && status === 'error' && activities.length === 0) {
+    return renderShell(
+      ts('agentFlow.status.error'),
+      <div data-agent-flow-run-missing={activeRunId ?? ''}>
+        <EmptyState
+          icon={<AgentFlowIcon size={16} />}
+          title={ts('agentFlow.runMissingTitle')}
+          description={ts('agentFlow.runMissingDesc')}
+        />
+      </div>,
+    )
+  }
+
+  if (steps.length === 0 && status === 'idle' && activities.length === 0) {
+    const empty = emptyFlowCopy(startError, ts)
+    return renderShell(
+      ts('agentFlow.status.idle'),
       <EmptyState
-        icon={<Workflow size={32} />}
-        title={ts('agentFlow.emptyTitle')}
-        description={ts('agentFlow.emptyDesc')}
-      />
+        icon={<AgentFlowIcon size={16} />}
+        title={empty.title}
+        description={empty.description}
+      />,
     )
   }
 
-  const selectedStep = steps.find((s) => s.id === selectedFlowStepId)
-  const stepCorrections = selectedStep
-    ? flowCorrections.filter((c) => c.stepId === selectedStep.id)
+  const selectedActivity = activities.find((activity) => activity.id === selectedActivityId)
+  const inspectedStepId = resolveInspectedFlowStepId({
+    steps,
+    followLive: flowInspectorFollowLive,
+    selectedFlowStepId,
+    activityPhaseId: selectedActivity?.phaseId ?? null,
+  })
+  const inspectedStep = steps.find((step) => step.id === inspectedStepId) ?? null
+  const stepCorrections = inspectedStep
+    ? flowCorrections.filter((c) => c.stepId === inspectedStep.id)
     : []
+  const inspectedActions = inspectedStep
+    ? flowActions.filter((event) => event.phaseId === inspectedStep.id)
+    : []
+  const inspectedTraces = inspectedStep
+    ? flowTransientTraces.filter((trace) => trace.phaseId === inspectedStep.id)
+    : []
+  const inspectedActivities = inspectedStep
+    ? activities.filter((activity) => activity.phaseId === inspectedStep.id)
+    : []
+  const hasDelegationPlan = flowDelegationEvents.some((event) => event.type === 'plan_created')
+  const delegatedTaskCount = flowDelegationEvents.filter(
+    (event) => event.type === 'task_delegated',
+  ).length
 
   const phaseTimeline = groupAgentFlowPhaseTrace(steps, flowActions, flowTransientTraces)
   const timelineItems = phaseTimeline.flatMap(({ step, actions: phaseActions, traces: phaseTraces }, i) => {
@@ -139,24 +292,35 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
         isLast={i === steps.length - 1 && !flowCorrections.some((c) => c.stepId === step.id)}
         index={i}
         onSelect={() => setSelectedFlowStepId(step.id)}
-        selected={selectedFlowStepId === step.id}
+        selected={inspectedStepId === step.id}
         hasCorrection={flowCorrections.some((c) => c.stepId === step.id)}
       />,
     ]
-    if (phaseActions.length > 0 || phaseTraces.length > 0) {
+    const phaseActivities = activities.filter((activity) => activity.phaseId === step.id)
+    if (phaseActions.length > 0 || phaseTraces.length > 0 || phaseActivities.length > 0) {
       items.push(
-        <section
-          key={`${step.id}_actions`}
-          className={styles.phaseTrace}
-          aria-label={`${step.label} · ${ts('agentFlow.actionTrace')}`}
+        <button
+          key={`${step.id}_marker`}
+          type="button"
+          className={styles.phaseMarker}
+          onClick={() => setSelectedFlowStepId(step.id)}
+          aria-label={`${step.label} · ${ts('agentFlow.inspector.openInspector')}`}
+          data-phase-marker={step.id}
         >
-          {phaseActions.map((event) => (
-            <AgentActionRow key={event.eventId} event={event} />
-          ))}
-          {phaseTraces.map((trace) => (
-            <TransientReasoningTrace key={trace.traceId} trace={trace} />
-          ))}
-        </section>,
+          <span>
+            {phaseActions.length > 0
+              ? ts('agentFlow.inspector.phaseMarkerActions', { count: phaseActions.length })
+              : null}
+            {phaseActions.length > 0 && phaseTraces.length > 0 ? ' · ' : null}
+            {phaseTraces.length > 0 ? ts('agentFlow.inspector.phaseMarkerReasoning') : null}
+            {(phaseActions.length > 0 || phaseTraces.length > 0) && phaseActivities.length > 0
+              ? ' · '
+              : null}
+            {phaseActivities.length > 0
+              ? ts('agentFlow.inspector.openInspector')
+              : null}
+          </span>
+        </button>,
       )
     }
     const corrections = flowCorrections.filter((c) => c.stepId === step.id)
@@ -173,97 +337,157 @@ export default function AgentFlowPanel({ steps, status, diffReady, onReviewDiff 
     flowActions.some((event) =>
       event.type === 'batch_validation_result' && event.payload.verdict === 'valid')
 
-  return (
-    <div className={styles.panel}>
-      <div className={styles.header}>
-        <h2>{ts('agentFlow.title')}</h2>
-        <span className={styles.status}>
-          {ts(`agentFlow.status.${status}` as 'agentFlow.status.running')}
-        </span>
-      </div>
+  const runStatus = (
+    <>
+      <span className={styles.status}>
+        {ts(`agentFlow.status.${status}` as 'agentFlow.status.running')}
+      </span>
+      {status === 'running' || effectiveRefineLoading ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            if (sampleEnabled) {
+              pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+              return
+            }
+            void stopAgentRun()
+          }}
+        >
+          {ts('chat.stop')}
+        </Button>
+      ) : null}
+    </>
+  )
 
-      <TabBar
-        tabs={viewTabs}
-        activeId={agentFlowViewMode}
-        onChange={(id) => setAgentFlowViewMode(id as 'timeline' | 'graph')}
-        size="sm"
-      />
+  const delegationTree = hasDelegationPlan ? (
+    <DelegatedRunTree
+      events={flowDelegationEvents}
+      tracesByRun={delegatedRunTraces}
+      live={status === 'running'}
+      interrupted={status === 'interrupted'}
+    />
+  ) : null
 
-      {applyResult?.applied && verificationResult && (
+  const primaryColumn = (
+    <div className={styles.timeline} ref={timelineRef}>
+      {activityDetails}
+      {timelineItems}
+      {hasDelegationPlan && (
+        <button
+          type="button"
+          className={styles.delegationSummary}
+          onClick={() => {
+            const target = steps.find((step) => step.status === 'running') ?? steps[steps.length - 1]
+            if (target) setSelectedFlowStepId(target.id)
+          }}
+          data-delegation-summary
+        >
+          {ts('agentFlow.inspector.delegationSummary', { count: delegatedTaskCount })}
+          <span>{ts('agentFlow.inspector.openInspector')}</span>
+        </button>
+      )}
+      {unphasedActions.length > 0 && (
+        <section className={styles.actionTrace} aria-label={ts('agentFlow.actionTrace')}>
+          <h3>{ts('agentFlow.actionTrace')}</h3>
+          {unphasedActions.map((event) => (
+            <AgentActionRow key={event.eventId} event={event} />
+          ))}
+        </section>
+      )}
+      {status === 'running' && steps.length === 0 && (
+        <AgentActivityIndicator
+          className={styles.runningHint}
+          state="composing"
+          label={ts('agentFlow.waitingFirstStep')}
+        />
+      )}
+      {status === 'running' && steps.length > 0 && (
+        <AgentActivityIndicator
+          className={styles.runningHint}
+          state="working"
+          label={ts('agentFlow.streaming')}
+        />
+      )}
+    </div>
+  )
+
+  const inspector = (
+    <AgentFlowInspector
+      step={inspectedStep}
+      followLive={flowInspectorFollowLive}
+      corrections={stepCorrections}
+      actions={inspectedActions}
+      traces={inspectedTraces}
+      activities={inspectedActivities}
+      selectedActivityId={selectedActivityId}
+      delegationContent={delegationTree}
+      onFollowLive={() => setFlowInspectorFollowLive(true)}
+      onClearSelection={() => setSelectedFlowStepId(null)}
+    />
+  )
+
+  const runBody = (
+    <div className={styles.runBody}>
+      {effectiveApplyResult?.applied && effectiveVerificationResult && (
         <AutomaticApplySummary
-          applyResult={applyResult}
-          verificationResult={verificationResult}
+          applyResult={effectiveApplyResult}
+          verificationResult={effectiveVerificationResult}
           onReviewDiff={onReviewDiff}
         />
       )}
+      <div className={styles.split} data-agent-flow-split>
+        <div className={styles.primary}>{primaryColumn}</div>
+        <div className={styles.inspectorPane}>{inspector}</div>
+      </div>
+    </div>
+  )
 
-      {agentFlowViewMode === 'timeline' ? (
-        <div className={styles.timeline} ref={timelineRef}>
-          {timelineItems}
-          {flowDelegationEvents.length > 0 && (
-            <DelegatedRunTree
-              events={flowDelegationEvents}
-              tracesByRun={delegatedRunTraces}
-            />
-          )}
-          {unphasedActions.length > 0 && (
-            <section className={styles.actionTrace} aria-label={ts('agentFlow.actionTrace')}>
-              <h3>{ts('agentFlow.actionTrace')}</h3>
-              {unphasedActions.map((event) => (
-                <AgentActionRow key={event.eventId} event={event} />
-              ))}
-            </section>
-          )}
-          {status === 'running' && steps.length === 0 && (
-            <AgentActivityIndicator
-              className={styles.runningHint}
-              state="composing"
-              label={ts('agentFlow.waitingFirstStep')}
-            />
-          )}
-          {status === 'running' && steps.length > 0 && (
-            <AgentActivityIndicator
-              className={styles.runningHint}
-              state="working"
-              label={ts('agentFlow.streaming')}
-            />
-          )}
-        </div>
-      ) : (
-        <AgentFlowGraph steps={steps} status={status} onSelectStep={setSelectedFlowStepId} />
-      )}
-
-      {selectedStep && (
-        <AgentFlowStepDetail
-          step={selectedStep}
-          corrections={stepCorrections}
-          onClose={() => setSelectedFlowStepId(null)}
-        />
-      )}
-
-      {diffReady && !applyResult?.applied && (
+  const runFooter = (
+    <>
+      {diffReady && !effectiveApplyResult?.applied && (
         <div className={styles.footer}>
           <Button className={styles.reviewBtnPulse} onClick={onReviewDiff}>
             {ts('agentFlow.reviewDiff')}
           </Button>
         </div>
       )}
-      {delegatedBatchAwaitingApply && !applyResult && (
+      {delegatedBatchAwaitingApply && !effectiveApplyResult && (
         <div className={styles.footer}>
-          <Button onClick={() => void applyCurrentDiff()}>
+          <Button
+            onClick={() => {
+              if (sampleEnabled) {
+                pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+                return
+              }
+              void applyCurrentDiff()
+            }}
+          >
             {ts('agentFlow.applyTransactionGroup')}
           </Button>
         </div>
       )}
-      {applyResult?.backupId && applyResult.outcome === 'applied' && (
+      {effectiveApplyResult?.backupId && effectiveApplyResult.outcome === 'applied' && (
         <div className={styles.footer}>
-          <Button onClick={() => void undoCurrentApply()} disabled={undoLoading}>
+          <Button
+            onClick={() => {
+              if (sampleEnabled) {
+                pushToast({ type: 'info', message: ts('agentFlow.sample.noBackend') })
+                return
+              }
+              void undoCurrentApply()
+            }}
+            disabled={undoLoading}
+          >
             {undoLoading ? ts('diff.undoing') : ts('agentFlow.undoTransactionGroup')}
           </Button>
         </div>
       )}
-    </div>
+    </>
   )
+
+  return renderShell(runStatus, runBody, runFooter)
 }
 
 export function AutomaticApplySummary({
@@ -285,7 +509,7 @@ export function AutomaticApplySummary({
       <strong>
         {ts('agentFlow.automaticApplySummary', {
           count: applyResult.filesChanged.length,
-          status: verificationResult.status,
+          status: ts(`diff.verification_${verificationResult.status}` as 'diff.verification_passed'),
         })}
       </strong>
       <div className={styles.automaticSummaryActions}>
@@ -314,12 +538,47 @@ interface DelegatedTraceView {
 export function DelegatedRunTree({
   events,
   tracesByRun,
+  live = true,
+  interrupted = false,
+  liveWaitSnapshot = null,
 }: {
   events: AgentDelegationEvent[]
   tracesByRun: Record<string, DelegatedTraceView>
+  /** False once the run has ended or was stopped: a task with no outcome is then stopped, not running. */
+  live?: boolean
+  /** The app was closed or killed mid-run: such a task was interrupted, and one never reached did not start. */
+  interrupted?: boolean
+  /** Optional override for tests; otherwise read from the workbench store. */
+  liveWaitSnapshot?: DelegateLiveWaitSnapshot | null
 }) {
   const { ts } = useI18n()
   const plan = events.find((event) => event.type === 'plan_created')?.payload.plan
+  const parentRunId = plan && 'parentRunId' in plan ? plan.parentRunId : undefined
+  const storeSnapshot = useWorkbenchStore((s) => s.delegateLiveWaitSnapshot)
+  const refreshDelegateLiveWaitSnapshot = useWorkbenchStore((s) => s.refreshDelegateLiveWaitSnapshot)
+  const clearDelegateLiveWaitSnapshot = useWorkbenchStore((s) => s.clearDelegateLiveWaitSnapshot)
+  const snapshot = liveWaitSnapshot ?? (
+    parentRunId && storeSnapshot?.parentRunId === parentRunId ? storeSnapshot : null
+  )
+
+  useEffect(() => {
+    if (!live || !parentRunId) {
+      clearDelegateLiveWaitSnapshot()
+      return
+    }
+    let cancelled = false
+    const poll = () => {
+      if (cancelled) return
+      void refreshDelegateLiveWaitSnapshot(parentRunId)
+    }
+    poll()
+    const timer = window.setInterval(poll, 1_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [live, parentRunId, refreshDelegateLiveWaitSnapshot, clearDelegateLiveWaitSnapshot])
+
   const delegated = events.filter(
     (event): event is Extract<AgentDelegationEvent, { type: 'task_delegated' }> =>
       event.type === 'task_delegated',
@@ -329,6 +588,7 @@ export function DelegatedRunTree({
   const rootRole = 'parentScope' in plan
     ? plannerRoleForScope(plan.parentScope.kind)
     : 'node_planner'
+  const showLiveWait = live && snapshot && snapshot.children.length > 0
 
   return (
     <section
@@ -344,6 +604,12 @@ export function DelegatedRunTree({
         </div>
         <span>{plan.objective}</span>
       </header>
+      {showLiveWait ? (
+        <DelegateLiveWaitView snapshot={snapshot} />
+      ) : null}
+      {delegated.length === 0 && (
+        <p className={styles.emptyDelegation}>{ts('agentFlow.delegationEmpty')}</p>
+      )}
       <div role="group" className={styles.delegatedChildren}>
         {delegated.map((event) => (
           <DelegatedRunNode
@@ -353,9 +619,57 @@ export function DelegatedRunTree({
             tracesByRun={tracesByRun}
             depth={1}
             ancestorRunIds={new Set<string>()}
+            live={live}
+            interrupted={interrupted}
           />
         ))}
       </div>
+    </section>
+  )
+}
+
+export function DelegateLiveWaitView({
+  snapshot,
+}: {
+  snapshot: DelegateLiveWaitSnapshot
+}) {
+  const { ts } = useI18n()
+  return (
+    <section
+      className={styles.liveWait}
+      aria-label={ts('agentFlow.liveWait.title')}
+      data-delegate-live-wait=""
+      data-waiting-count={snapshot.waitingCount}
+    >
+      <div className={styles.liveWaitHeader}>
+        <span>{ts('agentFlow.liveWait.title')}</span>
+        <span className={styles.liveWaitCount}>{snapshot.waitingCount}</span>
+      </div>
+      {snapshot.children.length === 0 ? (
+        <p className={styles.emptyDelegation}>{ts('agentFlow.liveWait.empty')}</p>
+      ) : (
+        <ul className={styles.liveWaitList}>
+          {snapshot.children.map((child) => (
+            <li
+              key={child.taskId}
+              className={styles.liveWaitItem}
+              data-live-wait-child={child.runId}
+              data-live-wait-status={child.status}
+            >
+              <span className={styles.liveWaitName} title={child.name}>{child.name}</span>
+              <span className={styles.liveWaitStatus} data-status={child.status}>
+                {ts(`agentFlow.liveWait.status.${child.status}`)}
+              </span>
+              <span
+                className={styles.liveWaitElapsed}
+                title={ts('agentFlow.liveWait.elapsed', { time: formatElapsed(child.elapsedMs) })}
+              >
+                {formatElapsed(child.elapsedMs)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }
@@ -366,12 +680,16 @@ function DelegatedRunNode({
   tracesByRun,
   depth,
   ancestorRunIds,
+  live,
+  interrupted,
 }: {
   event: Extract<AgentDelegationEvent, { type: 'task_delegated' }>
   parentEvents: AgentDelegationEvent[]
   tracesByRun: Record<string, DelegatedTraceView>
   depth: number
   ancestorRunIds: Set<string>
+  live: boolean
+  interrupted: boolean
 }) {
   const { ts } = useI18n()
   const runId = event.payload.childRunId
@@ -394,7 +712,7 @@ function DelegatedRunNode({
   )?.payload.plan
   const role = trace?.role ?? inferDelegatedRole(event)
   const scopeKind = trace?.scopeKind ?? inferDelegatedScope(event)
-  const status = resolveDelegatedRunStatus(parentEvents, runId)
+  const status = resolveDelegatedRunStatus(parentEvents, runId, live, interrupted)
   const nextAncestors = new Set(ancestorRunIds)
   const hasCycle = nextAncestors.has(runId)
   nextAncestors.add(runId)
@@ -422,7 +740,9 @@ function DelegatedRunNode({
             <span>{scopeLabel(ts, scopeKind)}</span>
           </span>
         </div>
-        <span>{runStatusLabel(ts, status)}</span>
+        <span className={styles.statusBadge} data-run-status={status}>
+          {runStatusLabel(ts, status)}
+        </span>
       </div>
 
       {plan && (
@@ -460,6 +780,9 @@ function DelegatedRunNode({
         <AgentActionRow key={action.eventId} event={action} />
       ))}
 
+      {hasCycle && (
+        <p className={styles.emptyDelegation}>{ts('agentFlow.delegationCycle')}</p>
+      )}
       {!hasCycle && delegated.length > 0 && (
         <div role="group" className={styles.delegatedChildren}>
           {delegated.map((childEvent) => (
@@ -470,6 +793,8 @@ function DelegatedRunNode({
               tracesByRun={tracesByRun}
               depth={depth + 1}
               ancestorRunIds={nextAncestors}
+              live={live}
+              interrupted={interrupted}
             />
           ))}
         </div>
@@ -481,8 +806,12 @@ function DelegatedRunNode({
 type DelegatedRunStatus =
   | 'pending'
   | 'running'
+  | 'stopped'
+  | 'interrupted'
+  | 'not_started'
   | 'awaiting_review'
   | 'complete'
+  | 'blocked'
   | 'error'
   | 'applied'
   | 'not_applied'
@@ -491,6 +820,8 @@ type DelegatedRunStatus =
 function resolveDelegatedRunStatus(
   parentEvents: AgentDelegationEvent[],
   childRunId: string,
+  live: boolean,
+  interrupted = false,
 ): DelegatedRunStatus {
   const outcome = parentEvents.find(
     (candidate) => candidate.type === 'child_run_outcome' &&
@@ -501,11 +832,21 @@ function resolveDelegatedRunStatus(
     (candidate) => candidate.type === 'child_run_completed' &&
       candidate.payload.childRunId === childRunId,
   )
-  if (completed?.type === 'child_run_completed') return completed.payload.status
-  return parentEvents.some(
+  if (completed?.type === 'child_run_completed') {
+    const category = completed.payload.failureCategory
+    // Stop/decline skip reports status "error" + failureCategory cancelled — show stopped, not error.
+    if (category === 'cancelled' || category === 'operation_cancelled') return 'stopped'
+    return completed.payload.status
+  }
+  const started = parentEvents.some(
     (candidate) => candidate.type === 'child_run_started' &&
       candidate.payload.childRunId === childRunId,
-  ) ? 'running' : 'pending'
+  )
+  // A task that started but never reported an outcome cannot still be running once the run is not
+  // live: it was stopped. The stream is closed on Stop, so no event will ever say so.
+  if (started) return live ? 'running' : interrupted ? 'interrupted' : 'stopped'
+  // A task that was never reached cannot still be waiting once nothing is running.
+  return live ? 'pending' : 'not_started'
 }
 
 function isDelegationEvent(event: AgentRunEvent): event is AgentDelegationEvent {
@@ -602,13 +943,17 @@ function isActionEvent(event: AgentRunEvent): event is AgentActionEvent {
     event.type === 'context_attached' ||
     event.type === 'file_read' ||
     event.type === 'model_request' ||
+    event.type === 'mcp_tool_call' ||
+    event.type === 'tool_policy_decision' ||
     event.type === 'edit_plan_created' ||
     event.type === 'proposal_validation_result' ||
     event.type === 'batch_validation_result' ||
     event.type === 'decision_summary' ||
     event.type === 'diff_proposed' ||
     event.type === 'apply_result' ||
-    event.type === 'verification_result'
+    event.type === 'verification_result' ||
+    event.type === 'initialization_tranche_progress' ||
+    event.type === 'memory_index_bound'
 }
 
 export function groupAgentFlowPhaseTrace(
@@ -621,6 +966,20 @@ export function groupAgentFlowPhaseTrace(
     actions: actions.filter((event) => event.phaseId === step.id),
     traces: traces.filter((trace) => trace.phaseId === step.id),
   }))
+}
+
+/** Pure selection rules for the Agent Flow inspector (follow-live vs pinned). */
+export function resolveInspectedFlowStepId(input: {
+  steps: Array<Pick<AgentFlowStep, 'id' | 'status'>>
+  followLive: boolean
+  selectedFlowStepId: string | null
+  activityPhaseId: string | null
+}): string | null {
+  const runningStepId = input.steps.find((step) => step.status === 'running')?.id ?? null
+  if (input.followLive) {
+    return runningStepId ?? input.activityPhaseId ?? null
+  }
+  return input.selectedFlowStepId ?? input.activityPhaseId ?? runningStepId ?? null
 }
 
 function TransientReasoningTrace({ trace }: { trace: AgentTransientTrace }) {

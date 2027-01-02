@@ -16,6 +16,10 @@ export function isTopmostOverlay(token: OverlayToken): boolean {
   return overlayStack[overlayStack.length - 1] === token
 }
 
+export function hasOpenOverlay(): boolean {
+  return overlayStack.length > 0
+}
+
 interface EscapeKeyEvent {
   key: string
   preventDefault(): void

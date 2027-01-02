@@ -29,21 +29,48 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "fixtures:check": "npm run build --silent && node dist/scripts/sample-fixture-reconciler.js check",
+    "fixtures:restore": "npm run build --silent && node dist/scripts/sample-fixture-reconciler.js restore",
     "fixtures:scaffold": "npm run build --silent && node dist/scripts/sample-fixture-reconciler.js scaffold",
     "fixtures:sync": "npm run build --silent && node dist/scripts/sample-fixture-reconciler.js sync",
+    "wireframe:seed-sample": "tsx scripts/seed-wireframe-sample.ts",
+    "features:check": "tsc -p tsconfig.features-check.json && node dist/scripts/features-check.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "env PROJECTOS_REQUIRE_REAL_PREVIEW=1 vitest run --maxWorkers=1 --minWorkers=1",
     "test:unit": "vitest run",
-    "test:agent-flow": "vitest run services/agent-orchestrator/index.test.ts services/project-os-local-api.test.ts services/model-json-output.test.ts"
+    "test:agent-flow": "vitest run services/agent-orchestrator/index.test.ts services/project-os-local-api.test.ts services/model-json-output.test.ts",
+    "test:features": "vitest run contracts/features.test.ts contracts/features-cli.integration.test.ts services/first-principles/fp-extensions.test.ts",
+    "test:e2e": "npm --prefix ./e2e run test",
+    "test:e2e:typecheck": "npm --prefix ./e2e run typecheck",
+    "ensure:codegraph": "node scripts/ensure-codegraph-runtime.mjs",
+    "eval:mock": "npx --yes tsx@4.19.2 evals/cli.ts --suite core --out ./eval-output",
+    "eval:endurance": "npx --yes tsx@4.19.2 evals/cli.ts --suite endurance --out ./eval-output-endurance",
+    "eval:realworld": "npx --yes tsx@4.19.2 evals/cli.ts --suite realworld --out ./eval-output-realworld",
+    "eval:self-repo": "npx --yes tsx@4.19.2 evals/cli.ts --suite self-repo --out ./eval-output-self-repo",
+    "eval:large-repo": "npx --yes tsx@4.19.2 evals/cli.ts --suite large-repo --out ./eval-output-large-repo",
+    "evals:materialize-large-repo": "npx --yes tsx@4.19.2 evals/suites/large-repo/materialize.ts",
+    "eval:real-repo-replay": "npx --yes tsx@4.19.2 evals/cli.ts --suite real-repo-replay --out ./eval-output-real-repo-replay",
+    "evals:materialize-real-repo-replay": "npx --yes tsx@4.19.2 evals/suites/real-repo-replay/materialize.ts",
+    "eval:runtime-fullstack": "npx --yes tsx@4.19.2 evals/cli.ts --suite runtime-fullstack --out ./eval-output-runtime-fullstack",
+    "eval:hard-engineering": "npx --yes tsx@4.19.2 evals/cli.ts --suite hard-engineering --out ./eval-output-hard-engineering",
+    "eval:tier3-engineering": "npx --yes tsx@4.19.2 evals/cli.ts --suite tier3-engineering --out ./eval-output-tier3-engineering",
+    "eval:stress": "npx --yes tsx@4.19.2 evals/cli.ts --suite stress --out ./eval-output-stress",
+    "eval:all": "npx --yes tsx@4.19.2 evals/cli.ts --suite all --out ./eval-output-all",
+    "eval:deepseek": "npx --yes tsx@4.19.2 evals/cli.ts --runner deepseek --suite core --concurrency 2 --out ./eval-output-deepseek",
+    "test:evals": "vitest run evals",
+    "ts-query": "npx --yes tsx@4.19.2 services/harness/ts-query-cli.ts"
   },
   "dependencies": {
+    "@colbymchenry/codegraph": "1.6.7",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "diff": "^7.0.0",
+    "undici": "^7.30.5",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/diff": "^7.0.2",
+    "@types/node": "^22.20.5",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "zustand": "^5.1.0"
   }
 }

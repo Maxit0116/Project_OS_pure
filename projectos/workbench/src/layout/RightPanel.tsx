@@ -1,14 +1,12 @@
-import { type AnimationEvent, useEffect, useRef } from 'react'
+import MemoIdeaDropSurface from '../components/ReminderGraph/MemoIdeaDropSurface'
+import { type AnimationEvent, useEffect, useState, useRef } from 'react'
 import { resolveClientMode } from '../data/clientMode'
 import ChatHistoryActions from '../components/ChatHistory/ChatHistoryActions'
 import ChatSessionTitle from '../components/ChatSessionTitle/ChatSessionTitle'
 import ChatContextHeader from '../components/ChatContextHeader/ChatContextHeader'
 import ChatPanel from '../components/ChatPanel/ChatPanel'
-import DebugHarnessPanel from '../components/DebugHarness/DebugHarnessPanel'
-import TabBar from '../components/ui/TabBar'
-import Button from '../components/ui/Button'
+import { ConversationNavHostContext } from '../components/ChatPanel/ConversationNavHostContext'
 import { GlassPanelShell } from '../components/Glass'
-import { useWorkbenchStore } from '../state/workbenchStore'
 import { useI18n } from '../i18n'
 import type { PanelMotionPhase } from '../hooks/usePanelPresence'
 import styles from './RightPanel.module.css'
@@ -34,11 +32,7 @@ export default function RightPanel({
   onClose,
 }: Props) {
   const panelRef = useRef<HTMLElement>(null)
-  const rightPanelTab = useWorkbenchStore((s) => s.rightPanelTab)
-  const setRightPanelTab = useWorkbenchStore((s) => s.setRightPanelTab)
-  const harnessRecord = useWorkbenchStore((s) => s.harnessRecord)
-  const harnessFixRunId = useWorkbenchStore((s) => s.harnessFixRunId)
-  const startHarnessFix = useWorkbenchStore((s) => s.startHarnessFix)
+  const [navHost, setNavHost] = useState<HTMLElement | null>(null)
   const { ts } = useI18n()
 
   useEffect(() => {
@@ -46,11 +40,6 @@ export default function RightPanel({
       panelRef.current?.style.removeProperty('visibility')
     }
   }, [motionPhase])
-
-  const tabs = [
-    { id: 'chat', label: ts('rightTabs.chat') },
-    { id: 'harness', label: ts('rightTabs.harness'), dot: !!harnessRecord },
-  ]
 
   const frostClass = graphBleed ? '' : drawer ? 'glass-panel-edge-left-drawer' : 'glass-panel-edge-left'
   const motionClass =
@@ -60,60 +49,38 @@ export default function RightPanel({
         : motionPhase === 'enter'
           ? styles.drawerEnter
           : ''
-      : drawer
-        ? ''
-        : rightPanelTab === 'chat'
-          ? ''
-          : 'glass-slide-right'
+      : ''
 
   const panel = (
-    <aside
-      ref={panelRef}
-      className={`${styles.panel} ${graphBleed ? styles.panelBleed : frostClass} ${motionClass}`}
-      data-tour="chat-panel"
-      onAnimationEnd={shellMotion ? undefined : onMotionEnd}
-    >
-      <div className={styles.header}>
-        <TabBar
-          tabs={tabs}
-          activeId={rightPanelTab}
-          onChange={(id) => setRightPanelTab(id as 'chat' | 'harness')}
-          size="sm"
-          chrome="nested"
+    <ConversationNavHostContext.Provider value={navHost}>
+      <aside
+        ref={panelRef}
+        className={`${styles.panel} ${graphBleed ? styles.panelBleed : frostClass} ${motionClass}`}
+        data-tour="chat-panel"
+        data-prompt-surface="chat"
+        onAnimationEnd={shellMotion ? undefined : onMotionEnd}
+      >
+        <MemoIdeaDropSurface />
+        <div
+          ref={setNavHost}
+          className={styles.navRailHost}
+          data-conversation-nav-host=""
         />
-        <div className={styles.headerRight}>
-          {rightPanelTab === 'chat' && <ChatHistoryActions />}
-          {isDemoMode && <span className={styles.badge}>{ts('demo.mock')}</span>}
-          {drawer && onClose && (
-            <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
-              ×
-            </Button>
-          )}
-        </div>
-      </div>
-      <div className={`${styles.body} tab-content-fade`} key={rightPanelTab}>
-        {rightPanelTab === 'chat' && (
+        <div className={`${styles.body} tab-content-fade`}>
           <div className={styles.chatLayout}>
-            <ChatSessionTitle />
+            <div className={styles.sessionHeader}>
+              <ChatSessionTitle />
+              <div className={styles.headerRight}>
+                {isDemoMode && <span className={styles.badge}>{ts('demo.mock')}</span>}
+                <ChatHistoryActions onClose={onClose} />
+              </div>
+            </div>
             <ChatContextHeader />
             <ChatPanel />
           </div>
-        )}
-        {rightPanelTab === 'harness' && (
-          <div data-tour="harness-panel" className={styles.harnessPane}>
-            {harnessRecord ? (
-              <DebugHarnessPanel
-                record={harnessRecord}
-                onStartFix={() => void startHarnessFix()}
-                fixStarted={!!harnessFixRunId}
-              />
-            ) : (
-              <div className={styles.harnessEmpty}>{ts('harness.empty')}</div>
-            )}
-          </div>
-        )}
-      </div>
-    </aside>
+        </div>
+      </aside>
+    </ConversationNavHostContext.Provider>
   )
 
   if (!graphBleed) {

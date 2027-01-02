@@ -1,0 +1,5 @@
+{
+  "name": "tier3-idempotent-retry-queue",
+  "private": true,
+  "type": "module"
+}

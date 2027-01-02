@@ -15,11 +15,13 @@ import { routeProjectOsExternalRestore } from './projectOsExternalRestoreRouter.
 
 type StreamSubscriptions = Map<string, Disposable>
 
-function subscriptionKey(webContentsId: number, runId: string): string {
-  return `${webContentsId}:${runId}`
+function subscriptionKey(webContentsId: number, id: string): string {
+  return `${webContentsId}:${id}`
 }
 
 const installedStreamSubscriptions = new Set<StreamSubscriptions>()
+const installedStructureScanSubscriptions = new Set<StreamSubscriptions>()
+const installedOrganizationV2Subscriptions = new Set<StreamSubscriptions>()
 
 export function registerProjectOsIpc(): void {
   installProjectOsProductionIpc(getProjectOsService())
@@ -34,9 +36,13 @@ export function installProjectOsProductionIpc(
   projectOs: ProjectOSLocalApi,
 ): () => void {
   const streamSubscriptions: StreamSubscriptions = new Map()
+  const structureScanSubscriptions: StreamSubscriptions = new Map()
+  const organizationV2Subscriptions: StreamSubscriptions = new Map()
   const installedChannels: string[] = []
   let disposed = false
   installedStreamSubscriptions.add(streamSubscriptions)
+  installedStructureScanSubscriptions.add(structureScanSubscriptions)
+  installedOrganizationV2Subscriptions.add(organizationV2Subscriptions)
 
   const install = (
     channel: string,
@@ -58,8 +64,20 @@ export function installProjectOsProductionIpc(
       }
     }
     installedStreamSubscriptions.delete(streamSubscriptions)
+    installedStructureScanSubscriptions.delete(structureScanSubscriptions)
+    installedOrganizationV2Subscriptions.delete(organizationV2Subscriptions)
     try {
       disposeSubscriptions(streamSubscriptions)
+    } catch (error) {
+      firstError ??= error
+    }
+    try {
+      disposeSubscriptions(structureScanSubscriptions)
+    } catch (error) {
+      firstError ??= error
+    }
+    try {
+      disposeSubscriptions(organizationV2Subscriptions)
     } catch (error) {
       firstError ??= error
     }
@@ -94,6 +112,8 @@ export function installProjectOsProductionIpc(
 
       disposeSubscription(streamSubscriptions, key)
 
+      // Forwards durable AgentRunEvents and ephemeral StreamingDeltaEvents on the
+      // same channel so the workbench can render token/reasoning deltas live.
       const disposable = projectOs.streamAgentRun(
         parsedRunId,
         (agentEvent) => {
@@ -122,6 +142,70 @@ export function installProjectOsProductionIpc(
         ),
       )
     })
+
+    install('projectos:structureScanSubscribe', (event, projectId: unknown) => {
+      assertTrustedHostRenderer(event)
+      const parsedProjectId = assertIpcString(projectId, 'Project id')
+      const wc = event.sender
+      const key = subscriptionKey(wc.id, `scan:${parsedProjectId}`)
+
+      disposeSubscription(structureScanSubscriptions, key)
+
+      const disposable = projectOs.streamStructureScan(
+        parsedProjectId,
+        (scanEvent) => {
+          if (!wc.isDestroyed()) {
+            wc.send('projectos:structureScanEvent', parsedProjectId, scanEvent)
+          }
+        },
+      )
+
+      structureScanSubscriptions.set(key, disposable)
+      return key
+    })
+
+    install('projectos:structureScanUnsubscribe', (event, projectId: unknown) => {
+      assertTrustedHostRenderer(event)
+      disposeSubscription(
+        structureScanSubscriptions,
+        subscriptionKey(
+          event.sender.id,
+          `scan:${assertIpcString(projectId, 'Project id')}`,
+        ),
+      )
+    })
+
+    install('projectos:organizationV2EventsSubscribe', (event, projectId: unknown) => {
+      assertTrustedHostRenderer(event)
+      const parsedProjectId = assertIpcString(projectId, 'Project id')
+      const wc = event.sender
+      const key = subscriptionKey(wc.id, `orgv2:${parsedProjectId}`)
+
+      disposeSubscription(organizationV2Subscriptions, key)
+
+      const disposable = projectOs.streamOrganizationV2Events(
+        parsedProjectId,
+        (orgEvent) => {
+          if (!wc.isDestroyed()) {
+            wc.send('projectos:organizationV2Event', parsedProjectId, orgEvent)
+          }
+        },
+      )
+
+      organizationV2Subscriptions.set(key, disposable)
+      return key
+    })
+
+    install('projectos:organizationV2EventsUnsubscribe', (event, projectId: unknown) => {
+      assertTrustedHostRenderer(event)
+      disposeSubscription(
+        organizationV2Subscriptions,
+        subscriptionKey(
+          event.sender.id,
+          `orgv2:${assertIpcString(projectId, 'Project id')}`,
+        ),
+      )
+    })
   } catch (error) {
     try {
       dispose()
@@ -139,7 +223,11 @@ export function disposeStreamSubscriptionsForWebContents(
 ): void {
   const prefix = `${webContents.id}:`
   let firstError: unknown
-  for (const subscriptions of installedStreamSubscriptions) {
+  for (const subscriptions of [
+    ...installedStreamSubscriptions,
+    ...installedStructureScanSubscriptions,
+    ...installedOrganizationV2Subscriptions,
+  ]) {
     try {
       disposeSubscriptions(subscriptions, prefix)
     } catch (error) {

@@ -227,6 +227,15 @@ async function decodeToMono16k(blob: Blob): Promise<Float32Array> {
 
 export async function transcribeBlobLocally(blob: Blob, language?: string): Promise<string> {
   const audio = await decodeToMono16k(blob)
+  return transcribeRawAudio(audio, language)
+}
+
+/**
+ * Transcribe pre-decoded mono 16 kHz PCM samples. Use this when the caller has
+ * already decoded audio (e.g. via a continuous PCM tap) to avoid the extra
+ * blob→AudioContext decode step that `transcribeBlobLocally` performs internally.
+ */
+export async function transcribeRawAudio(audio: Float32Array, language?: string): Promise<string> {
   if (audio.length < MIN_SAMPLES) {
     throw new Error('No speech detected')
   }

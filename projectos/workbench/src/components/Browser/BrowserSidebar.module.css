@@ -1,0 +1,38 @@
+/*
+ * Browser Stage Manager rail — layout/hover chrome comes from
+ * graphOverlayRail.module.css; only browser-specific pieces live here.
+ */
+
+.rail {
+  /* Ensure rail paints above the browser viewport when expanded. */
+  z-index: 3;
+}
+
+.modeBar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  width: 100%;
+  padding: 0 0 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--tech-border);
+}
+
+.rail[data-expanded='true'] .modeBar {
+  align-items: stretch;
+  padding: 0 0 6px;
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 12px 8px;
+  text-align: center;
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--tech-text-muted);
+}

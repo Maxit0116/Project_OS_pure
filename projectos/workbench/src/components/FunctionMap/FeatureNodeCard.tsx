@@ -1,3 +1,4 @@
+import type { LiveNodeSummary } from '@contracts/index'
 import {
   AppWindow,
   Boxes,
@@ -8,6 +9,8 @@ import {
   UserRound,
   type LucideIcon,
 } from 'lucide-react'
+import LiveNodeBadge, { liveRingClass } from './LiveNodeBadge'
+import { OpenGraphButton } from './OpenGraphButton'
 import styles from './FeatureNode.module.css'
 
 export interface FeatureNodeData {
@@ -39,6 +42,9 @@ export interface FeatureNodeData {
   dimmed?: boolean
   focusOpacity?: number
   flash?: number
+  liveSummary?: LiveNodeSummary | null
+  /** Open Product Lab findings mapped to this node. */
+  labFindingCount?: number
 }
 
 const TYPE_ICONS: Record<string, LucideIcon> = {
@@ -62,24 +68,23 @@ export function isPurposeFirstArchitectureLevel(level: string | undefined): bool
   return level === 'context' || level === 'container' || level === 'component'
 }
 
-const ELEMENT_ACCENT: Record<string, string> = {
-  person: '#ff9f0a',
-  software_system: '#bf5af2',
-  external_system: '#64d2ff',
-  container: '#0a84ff',
-  component: '#30d158',
-  code_element: '#5e5ce6',
-  data_store: '#32ade6',
-}
-
-export function featureNodeAccent(elementType: string | undefined): string {
-  return ELEMENT_ACCENT[elementType ?? ''] ?? '#0a84ff'
+/** Selection accent — soft grey, type is shown by the label. */
+export function featureNodeAccent(_elementType: string | undefined): string {
+  return '#c4c4c8'
 }
 
 /**
  * Presentational feature card shared by flat React Flow nodes and branch 3D cards.
  */
-export function FeatureNodeCard({ data }: { data: FeatureNodeData }) {
+export function FeatureNodeCard({
+  data,
+  liveBadgeExpanded,
+  onToggleLiveBadge,
+}: {
+  data: FeatureNodeData
+  liveBadgeExpanded?: boolean
+  onToggleLiveBadge?: () => void
+}) {
   const statusClass = STATUS_CLASS[data.status] ?? styles.statusSuggested
   const isError = data.status === 'error'
   const isSuggested = data.nodeType === 'suggested' || data.status === 'suggested'
@@ -90,9 +95,11 @@ export function FeatureNodeCard({ data }: { data: FeatureNodeData }) {
   const focusOpacity = data.focusOpacity ?? 1
   const fullyHidden = focusOpacity < 0.01
 
+  const ring = liveRingClass(data.liveSummary)
+
   return (
     <div
-      className={`${styles.node} ${data.isSelected ? styles.selected : ''} ${isSuggested ? styles.suggested : ''} ${isError ? styles.errorBorder : ''} ${data.isBouncing ? 'node-bounce' : ''} ${isError && data.isSelected ? 'node-error-pulse' : ''} ${data.dimmed ? styles.dimmed : ''}`}
+      className={`${styles.node} ${data.isSelected ? styles.selected : ''} ${isSuggested ? styles.suggested : ''} ${isError ? styles.errorBorder : ''} ${data.isBouncing ? 'node-bounce' : ''} ${isError && data.isSelected ? 'node-error-pulse' : ''} ${data.dimmed ? styles.dimmed : ''} ${ring}`.trim()}
       style={{
         opacity: focusOpacity,
         ...(fullyHidden ? { visibility: 'hidden' as const } : {}),
@@ -100,11 +107,29 @@ export function FeatureNodeCard({ data }: { data: FeatureNodeData }) {
       data-element-type={data.elementType ?? 'architecture'}
       data-tour="architecture-node"
       data-zone-interactive
+      data-live-kind={data.liveSummary?.primaryKind}
       key={data.flash}
     >
+      {data.liveSummary ? (
+        <LiveNodeBadge
+          summary={data.liveSummary}
+          compact
+          expanded={liveBadgeExpanded}
+          onToggle={onToggleLiveBadge}
+        />
+      ) : null}
+      {data.labFindingCount && data.labFindingCount > 0 ? (
+        <span
+          className={styles.labFindingBadge}
+          title={`Product Lab · ${data.labFindingCount}`}
+          aria-label={`Product Lab findings ${data.labFindingCount}`}
+        >
+          Lab {data.labFindingCount}
+        </span>
+      ) : null}
       <div className={styles.eyebrow}>
         <span className={styles.typeIcon} aria-hidden>
-          <TypeIcon size={12} strokeWidth={1.9} />
+          <TypeIcon size={12} strokeWidth={1.75} />
         </span>
         <span>{data.elementTypeLabel}</span>
         {data.layerLabel && <span className={styles.layerLabel}>· {data.layerLabel}</span>}
@@ -174,20 +199,12 @@ export function FeatureNodeCard({ data }: { data: FeatureNodeData }) {
           </div>
         </>
       )}
-      {data.canOpenGraph && (
-        <button
-          type="button"
-          className={`${styles.openGraph} nodrag nopan`}
-          data-zone-interactive
-          onClick={(event) => {
-            event.stopPropagation()
-            data.onOpenGraph?.()
-          }}
-          onPointerDown={(event) => event.stopPropagation()}
-        >
-          {data.openGraphLabel}
-          <span aria-hidden>→</span>
-        </button>
+      {data.canOpenGraph && data.onOpenGraph && (
+        <OpenGraphButton
+          label={data.openGraphLabel}
+          active={data.isSelected}
+          onOpen={data.onOpenGraph}
+        />
       )}
     </div>
   )

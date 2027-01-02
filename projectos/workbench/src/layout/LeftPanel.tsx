@@ -1,8 +1,13 @@
-import { type AnimationEvent, useEffect, useRef } from 'react'
+import { type AnimationEvent, useCallback, useEffect, useRef } from 'react'
 import { useWorkbenchStore } from '../state/workbenchStore'
 import { useI18n } from '../i18n'
 import SemanticFileTree from '../components/SemanticFileTree/SemanticFileTree'
 import DirectoryTree from '../components/SemanticFileTree/DirectoryTree'
+import CaptureMiscSidebar from '../components/SpatialCaptures/CaptureMiscSidebar'
+import FunctionMapNodeDetailSidebar from '../components/FunctionMap/FunctionMapNodeDetailSidebar'
+import LiveGraphAgentsHud from '../components/FunctionMap/LiveGraphAgentsHud'
+import { registerSessionsWorkingRailHost } from '../components/SessionGraph/sessionsWorkingRailHost'
+import { registerOrganizationLoopRailHost } from '../components/LoopGraph/organizationLoopRailHost'
 import TabBar from '../components/ui/TabBar'
 import Button from '../components/ui/Button'
 import { GlassPanelShell } from '../components/Glass'
@@ -49,13 +54,37 @@ export default function LeftPanel({
     focusedEditorPaneId,
     editorSplitDirection,
   })
-  const showCodeSections = centerTab === 'code'
+  const showCodeTree = centerTab === 'code'
+  const showCaptureMisc = centerTab === 'spatial-captures'
+  const showMapNodeDetail = centerTab === 'function-map'
+  const showSessionsRail = centerTab === 'sessions'
+  const showOrganizationRail = centerTab === 'organization'
+
+  const sessionsRailHostRef = useCallback((node: HTMLDivElement | null) => {
+    registerSessionsWorkingRailHost(node)
+  }, [])
+
+  const organizationRailHostRef = useCallback((node: HTMLDivElement | null) => {
+    registerOrganizationLoopRailHost(node)
+  }, [])
 
   useEffect(() => {
     if (motionPhase === 'enter') {
       panelRef.current?.style.removeProperty('visibility')
     }
   }, [motionPhase])
+
+  useEffect(() => {
+    if (!showSessionsRail) {
+      registerSessionsWorkingRailHost(null)
+    }
+  }, [showSessionsRail])
+
+  useEffect(() => {
+    if (!showOrganizationRail) {
+      registerOrganizationLoopRailHost(null)
+    }
+  }, [showOrganizationRail])
 
   const tabs = [
     { id: 'semantic', label: ts('tree.semantic') },
@@ -74,54 +103,146 @@ export default function LeftPanel({
         ? ''
         : 'glass-slide-left'
 
+  const zone = showCaptureMisc
+    ? 'capture-misc'
+    : showMapNodeDetail
+      ? 'map-node-detail'
+      : showSessionsRail
+        ? 'sessions-rail'
+        : showOrganizationRail
+          ? 'organization-rail'
+          : 'file-tree'
+
   const panel = (
     <aside
       ref={panelRef}
       className={`${styles.panel} ${graphBleed ? styles.panelBleed : frostClass} ${motionClass}`}
-      data-tour="file-tree"
+      data-zone={zone}
+      data-prompt-surface="left"
       onAnimationEnd={shellMotion ? undefined : onMotionEnd}
     >
       <div className={styles.inner}>
-        <div className={styles.header}>
-          <div className={styles.headerTop}>
-            <span className={styles.title}>{ts('tree.title')}</span>
-            {drawer && onClose && (
-              <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
-                ×
-              </Button>
-            )}
-          </div>
-          <TabBar
-            tabs={tabs}
-            activeId={treeViewMode}
-            onChange={(id) => setTreeViewMode(id as 'semantic' | 'directory')}
-            size="sm"
-            chrome="nested"
-          />
-        </div>
-        <div className={styles.body}>
-          <div className={styles.treeLayout}>
-            {treeViewMode === 'semantic' ? <SemanticFileTree /> : <DirectoryTree />}
-          </div>
-          {showCodeSections ? (
-            <div className={styles.codeSections}>
-              <LeftSidebarSection
-                title={ts('outline.title')}
-                expanded={outlineExpanded}
-                onToggle={() => setOutlineExpanded(!outlineExpanded)}
-              >
-                <OutlinePanel filePath={activeEditorFile} />
-              </LeftSidebarSection>
-              <LeftSidebarSection
-                title={ts('timeline.title')}
-                expanded={timelineExpanded}
-                onToggle={() => setTimelineExpanded(!timelineExpanded)}
-              >
-                <TimelinePanel filePath={activeEditorFile} />
-              </LeftSidebarSection>
+        {showCaptureMisc ? (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('spatialCaptures.miscTitle')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
             </div>
-          ) : null}
-        </div>
+            <div className={styles.body}>
+              <CaptureMiscSidebar />
+            </div>
+          </>
+        ) : showMapNodeDetail ? (
+          <div className={styles.body}>
+            <FunctionMapNodeDetailSidebar onClose={drawer ? onClose : undefined} />
+            <div className={styles.codeSections}>
+              <LiveGraphAgentsHud />
+            </div>
+          </div>
+        ) : showSessionsRail ? (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('chat.sessionGraph.workingRail')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={styles.body}>
+              <div
+                ref={sessionsRailHostRef}
+                className={styles.graphRailHost}
+                data-sessions-working-rail-host=""
+              />
+            </div>
+          </>
+        ) : showOrganizationRail ? (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('chat.loopGraph.workingRail')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={styles.body}>
+              <div
+                ref={organizationRailHostRef}
+                className={styles.graphRailHost}
+                data-organization-loop-rail-host=""
+              />
+            </div>
+          </>
+        ) : showCodeTree ? (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('tree.title')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
+              <TabBar
+                tabs={tabs}
+                activeId={treeViewMode}
+                onChange={(id) => setTreeViewMode(id as 'semantic' | 'directory')}
+                size="sm"
+                chrome="nested"
+              />
+            </div>
+            <div className={styles.body}>
+              <div className={styles.treeLayout}>
+                {treeViewMode === 'semantic' ? <SemanticFileTree /> : <DirectoryTree />}
+              </div>
+              <div className={styles.codeSections}>
+                <LeftSidebarSection
+                  title={ts('outline.title')}
+                  expanded={outlineExpanded}
+                  onToggle={() => setOutlineExpanded(!outlineExpanded)}
+                >
+                  <OutlinePanel filePath={activeEditorFile} />
+                </LeftSidebarSection>
+                <LeftSidebarSection
+                  title={ts('timeline.title')}
+                  expanded={timelineExpanded}
+                  onToggle={() => setTimelineExpanded(!timelineExpanded)}
+                >
+                  <TimelinePanel filePath={activeEditorFile} />
+                </LeftSidebarSection>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className={styles.header}>
+              <div className={styles.headerTop}>
+                <span className={styles.title}>{ts('tree.title')}</span>
+                {drawer && onClose && (
+                  <Button variant="ghost" size="sm" onClick={onClose} aria-label={ts('common.close')}>
+                    ×
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={styles.body}>
+              <div className={styles.sidebarUnavailable}>{ts('tree.unavailableForTab')}</div>
+            </div>
+          </>
+        )}
       </div>
     </aside>
   )

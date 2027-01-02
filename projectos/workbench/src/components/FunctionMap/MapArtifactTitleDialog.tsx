@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { MapArtifactType } from '@contracts/index'
 import { useI18n } from '../../i18n'
 import Button from '../ui/Button'
+import TextInput from '../ui/TextInput'
 import { GlassLens } from '../Glass'
-import { MAP_CREATE_ARTIFACT_ACTIONS } from './mapCreateActions'
 import styles from './MapArtifactTitleDialog.module.css'
 
 interface Props {
@@ -16,7 +16,6 @@ interface Props {
 
 export default function MapArtifactTitleDialog({
   mode,
-  artifactType,
   initialTitle = '',
   onConfirm,
   onCancel,
@@ -24,10 +23,6 @@ export default function MapArtifactTitleDialog({
   const { ts } = useI18n()
   const inputRef = useRef<HTMLInputElement>(null)
   const [value, setValue] = useState(initialTitle)
-
-  const typeLabel =
-    MAP_CREATE_ARTIFACT_ACTIONS.find((action) => action.type === artifactType)?.labelKey ??
-    'mapArtifacts.addNote'
 
   useEffect(() => {
     inputRef.current?.focus()
@@ -51,7 +46,6 @@ export default function MapArtifactTitleDialog({
   }
 
   const headingKey = mode === 'rename' ? 'map.renameFlow.title' : 'map.createFlow.title'
-  const promptKey = mode === 'rename' ? 'map.renameFlow.prompt' : 'map.createFlow.prompt'
   const confirmKey = mode === 'rename' ? 'map.renameFlow.confirm' : 'map.createFlow.confirm'
 
   return (
@@ -74,11 +68,8 @@ export default function MapArtifactTitleDialog({
             <h2 id="map-artifact-title-dialog-heading" className={styles.title}>
               {ts(headingKey)}
             </h2>
-            <p className={styles.prompt}>
-              {ts(promptKey, { type: ts(typeLabel) })}
-            </p>
           </div>
-          <input
+          <TextInput
             ref={inputRef}
             type="text"
             className={styles.input}

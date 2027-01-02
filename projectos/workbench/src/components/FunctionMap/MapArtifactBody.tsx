@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ExternalLink, GripVertical, Minus, Pencil, Palette, Plus } from 'lucide-react'
+import { ExternalLink, GripVertical, Pencil, Palette, Plus, X } from 'lucide-react'
 import type {
   AcceptanceCriterion,
   AcceptanceMapArtifact,
@@ -13,6 +13,8 @@ import type {
   UrlsMapArtifact,
 } from '@contracts/index'
 import { useI18n } from '../../i18n'
+import Checkbox from '../ui/Checkbox'
+import { useChatSessionStore } from '../../state/chatSessionStore'
 import { useWorkbenchStore } from '../../state/workbenchStore'
 import { useBrowserStore } from '../../state/browserStore'
 import { useTerminalStore } from '../../state/terminalStore'
@@ -58,13 +60,13 @@ function PlanBody({ artifact }: { artifact: PlanMapArtifact }) {
       <div className={`${styles.criteriaList} nodrag nopan`}>
         {items.map((item) => (
           <div key={item.id} className={`${styles.criteriaRow} nodrag nopan`}>
-            <input
-              type="checkbox"
-              className="nodrag nopan"
+            <Checkbox
+              className={`${styles.criteriaCheck} nodrag nopan`}
               checked={item.done}
-              onChange={(e) => {
+              aria-label={ts('mapArtifacts.markDone')}
+              onCheckedChange={(done) => {
                 const nextItems = items.map((row) =>
-                  row.id === item.id ? { ...row, done: e.target.checked } : row,
+                  row.id === item.id ? { ...row, done } : row,
                 )
                 setItems(nextItems)
                 persist(nextItems)
@@ -95,7 +97,7 @@ function PlanBody({ artifact }: { artifact: PlanMapArtifact }) {
                 flushPlan(nextItems)
               }}
             >
-              <Minus size={14} strokeWidth={1.75} />
+              <X size={14} strokeWidth={1.75} />
             </button>
           </div>
         ))}
@@ -110,7 +112,7 @@ function PlanBody({ artifact }: { artifact: PlanMapArtifact }) {
           flushPlan(nextItems)
         }}
       >
-        <Plus size={12} strokeWidth={2} aria-hidden />
+        <Plus size={12} strokeWidth={1.75} aria-hidden />
         {ts('mapArtifacts.addPlanStep')}
       </button>
     </>
@@ -139,13 +141,13 @@ function AcceptanceBody({ artifact }: { artifact: AcceptanceMapArtifact }) {
       <div className={`${styles.criteriaList} nodrag nopan`}>
         {items.map((item) => (
           <div key={item.id} className={`${styles.criteriaRow} nodrag nopan`}>
-            <input
-              type="checkbox"
-              className="nodrag nopan"
+            <Checkbox
+              className={`${styles.criteriaCheck} nodrag nopan`}
               checked={item.done}
-              onChange={(e) => {
+              aria-label={ts('mapArtifacts.markDone')}
+              onCheckedChange={(done) => {
                 const nextItems = items.map((row) =>
-                  row.id === item.id ? { ...row, done: e.target.checked } : row,
+                  row.id === item.id ? { ...row, done } : row,
                 )
                 setItems(nextItems)
                 persist(nextItems)
@@ -176,7 +178,7 @@ function AcceptanceBody({ artifact }: { artifact: AcceptanceMapArtifact }) {
                 flushAcceptance(nextItems)
               }}
             >
-              <Minus size={14} strokeWidth={1.75} />
+              <X size={14} strokeWidth={1.75} />
             </button>
           </div>
         ))}
@@ -191,7 +193,7 @@ function AcceptanceBody({ artifact }: { artifact: AcceptanceMapArtifact }) {
           flushAcceptance(nextItems)
         }}
       >
-        <Plus size={12} strokeWidth={2} aria-hidden />
+        <Plus size={12} strokeWidth={1.75} aria-hidden />
         {ts('mapArtifacts.addCriterion')}
       </button>
     </>
@@ -319,7 +321,7 @@ function UrlItemContextMenu({
         className={styles.urlContextMenuItem}
         onClick={() => { onEditTitle(); onClose() }}
       >
-        <Pencil size={13} strokeWidth={1.75} aria-hidden />
+        <Pencil size={14} strokeWidth={1.75} aria-hidden />
         {ts('mapArtifacts.urlEditTitle')}
       </button>
       <button
@@ -328,7 +330,7 @@ function UrlItemContextMenu({
         className={styles.urlContextMenuItem}
         onClick={() => { onChangeColor(); onClose() }}
       >
-        <Palette size={13} strokeWidth={1.75} aria-hidden />
+        <Palette size={14} strokeWidth={1.75} aria-hidden />
         {ts('mapArtifacts.urlChangeColor')}
       </button>
     </div>
@@ -469,7 +471,7 @@ function UrlsBody({ artifact }: { artifact: UrlsMapArtifact }) {
 
   const handleUrlClick = (url: string) => {
     useBrowserStore.getState().openOrSwitchTab(url)
-    useWorkbenchStore.getState().setCenterTab('browser')
+    useChatSessionStore.getState().setBrowserOverlayOpen(true)
   }
 
   const handleContextMenu = (e: React.MouseEvent, itemId: string) => {
@@ -587,7 +589,7 @@ function UrlsBody({ artifact }: { artifact: UrlsMapArtifact }) {
               onPointerUp={handlePointerUp}
               onPointerLeave={handlePointerLeave}
             >
-              <GripVertical size={12} strokeWidth={1.5} />
+              <GripVertical size={12} strokeWidth={1.75} />
             </span>
             <div className={styles.urlContent}>
               {editingTitleId === item.id ? (
@@ -610,7 +612,7 @@ function UrlsBody({ artifact }: { artifact: UrlsMapArtifact }) {
                   onClick={() => handleUrlClick(item.url)}
                   title={item.url}
                 >
-                  <ExternalLink size={11} strokeWidth={1.75} className={styles.urlLinkIcon} aria-hidden />
+                  <ExternalLink size={12} strokeWidth={1.75} className={styles.urlLinkIcon} aria-hidden />
                   {item.title || item.url}
                 </button>
               )}
@@ -627,7 +629,7 @@ function UrlsBody({ artifact }: { artifact: UrlsMapArtifact }) {
               aria-label={ts('mapArtifacts.removeUrl')}
               onClick={() => handleRemoveUrl(item.id)}
             >
-              <Minus size={14} strokeWidth={1.75} />
+              <X size={14} strokeWidth={1.75} />
             </button>
           </div>
         ))}
@@ -655,7 +657,7 @@ function UrlsBody({ artifact }: { artifact: UrlsMapArtifact }) {
           className={`${styles.addBtn} nodrag nopan`}
           onClick={() => setAddingUrl(true)}
         >
-          <Plus size={12} strokeWidth={2} aria-hidden />
+          <Plus size={12} strokeWidth={1.75} aria-hidden />
           {ts('mapArtifacts.addUrl')}
         </button>
       )}
