@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_ORG_V2_FIXTURE } from '../state/fixtures'
-import { organizationV2Client } from './organizationV2Client'
+import { ORG_V2_HTTP_ROUTES, ORG_V2_IPC_METHODS, organizationV2Client } from './organizationV2Client'
 
 describe('organizationV2Client mock fallback', () => {
-  it('returns fixture snapshot', async () => {
+  it('returns fixture snapshot with enterprise primitives', async () => {
     const snapshot = await organizationV2Client.getSnapshot()
     expect(snapshot.id).toBe('org_project_os')
     expect(snapshot.decisions.length).toBeGreaterThan(0)
+    expect(snapshot.gates.some((g) => g.status === 'circuit_open')).toBe(true)
+    expect(snapshot.blackboard.length).toBeGreaterThan(0)
+  })
+
+  it('exposes real A4 IPC method names and HTTP routes', () => {
+    expect(ORG_V2_IPC_METHODS.steerOrganizationV2Clone).toBe('steerOrganizationV2Clone')
+    expect(ORG_V2_HTTP_ROUTES.steer).toBe('/api/organization-v2/steer')
   })
 
   it('steers with auto_fork producing a sibling clone', async () => {

@@ -6385,6 +6385,18 @@ const en = {
       l2: 'Esc collapses to L1. Click a blueprint for Archive; click a clone pill for Workspace.',
       roster: 'Compare blueprints, then Clone or Swap.',
     },
+    primitives: {
+      gateCircuit: 'Verification gate circuit open ({attempts}/{max})',
+      gateCircuitShort: 'Gate · circuit open',
+      budgetHard: 'Budget · hard pause',
+      budgetSoft: 'Budget · soft warn',
+      blackboard: 'Board · {key}',
+      warRoom: 'War room · {title}',
+      cloneGateOpen: 'Verification gate circuit open',
+      cloneBudgetHard: 'Hard budget pause',
+      cloneBudgetSoft: 'Budget warning',
+      cloneWarRoom: 'In war room',
+    },
   },
 }
 

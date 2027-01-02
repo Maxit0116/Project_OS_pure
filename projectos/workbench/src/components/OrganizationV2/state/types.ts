@@ -216,6 +216,48 @@ export type SpotlightTarget = {
   neighborCloneIds: CloneId[]
 }
 
+export type GateStatus =
+  | 'pending'
+  | 'running'
+  | 'passed'
+  | 'failed'
+  | 'circuit_open'
+
+export type OrgGateBadge = {
+  id: string
+  cloneId: CloneId
+  status: GateStatus
+  attemptCount: number
+  maxRetries: number
+  lastErrorSummary?: string
+}
+
+export type OrgBlackboardBadge = {
+  id: string
+  key: string
+  contentType: 'status' | 'metric' | 'artifact_ref' | 'risk' | 'note'
+  podId?: PodId
+  authorCloneId?: CloneId
+  updatedAtLabel: string
+}
+
+export type OrgWarRoomBadge = {
+  id: string
+  podId: PodId
+  title: string
+  status: 'open' | 'summarizing' | 'archived'
+  participantCloneIds: CloneId[]
+}
+
+export type OrgBudgetAlert = {
+  cloneId: CloneId
+  level: 'soft' | 'hard'
+  kind: 'warning' | 'alert'
+  tokenUsage?: number
+  softTokenLimit?: number
+  hardTokenLimit?: number
+}
+
 export type OrganizationSnapshot = {
   id: OrgId
   name: LocalizedText
@@ -228,6 +270,11 @@ export type OrganizationSnapshot = {
   /** Org + Pod rules for charter inheritance viewer */
   orgRules: CharterRule[]
   podRules: Record<PodId, CharterRule[]>
+  /** Enterprise primitives projected for Triage / Workspace / Canvas badges */
+  gates: OrgGateBadge[]
+  blackboard: OrgBlackboardBadge[]
+  warRooms: OrgWarRoomBadge[]
+  budgetAlerts: OrgBudgetAlert[]
 }
 
 /** Hard viewport budget for semantic nodes (pods + blueprints + clone pills). */

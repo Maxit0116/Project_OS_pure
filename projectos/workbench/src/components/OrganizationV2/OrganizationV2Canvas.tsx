@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import { useI18n } from '../../i18n'
+import { useWorkbenchStore } from '../../state/workbenchStore'
 import PodMacroLayer from './CommandMap/PodMacroLayer'
 import FocusDrawer from './Drawer/FocusDrawer'
 import RosterCredentialsView from './Roster/RosterCredentialsView'
+import EnterprisePrimitivesStrip from './Triage/EnterprisePrimitivesStrip'
 import ExecutiveTriageStrip from './Triage/ExecutiveTriageStrip'
 import { useOrganizationV2Store } from './state/organizationV2Store'
 import styles from './OrganizationV2Canvas.module.css'
@@ -10,6 +12,7 @@ import styles from './OrganizationV2Canvas.module.css'
 export default function OrganizationV2Canvas() {
   const { ts, locale } = useI18n()
   const lang = locale === 'zh' ? 'zh' : 'en'
+  const projectId = useWorkbenchStore((s) => s.project?.projectId)
   const snapshot = useOrganizationV2Store((s) => s.snapshot)
   const viewMode = useOrganizationV2Store((s) => s.viewMode)
   const zoom = useOrganizationV2Store((s) => s.zoom)
@@ -18,6 +21,9 @@ export default function OrganizationV2Canvas() {
   const syncReducedMotion = useOrganizationV2Store((s) => s.syncReducedMotion)
   const clearSpotlight = useOrganizationV2Store((s) => s.clearSpotlight)
   const spotlight = useOrganizationV2Store((s) => s.spotlight)
+  const hydrateFromBackend = useOrganizationV2Store((s) => s.hydrateFromBackend)
+  const startEventSubscription = useOrganizationV2Store((s) => s.startEventSubscription)
+  const stopEventSubscription = useOrganizationV2Store((s) => s.stopEventSubscription)
 
   useEffect(() => {
     syncReducedMotion()
@@ -27,6 +33,12 @@ export default function OrganizationV2Canvas() {
     mq.addEventListener?.('change', onChange)
     return () => mq.removeEventListener?.('change', onChange)
   }, [syncReducedMotion])
+
+  useEffect(() => {
+    void hydrateFromBackend(projectId)
+    startEventSubscription(projectId)
+    return () => stopEventSubscription()
+  }, [projectId, hydrateFromBackend, startEventSubscription, stopEventSubscription])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -53,6 +65,7 @@ export default function OrganizationV2Canvas() {
       aria-label={ts('centerTabs.organization')}
     >
       <ExecutiveTriageStrip />
+      <EnterprisePrimitivesStrip />
 
       <header className={styles.toolbar}>
         <div className={styles.brandBlock}>

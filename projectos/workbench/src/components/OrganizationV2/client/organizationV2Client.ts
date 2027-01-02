@@ -1,3 +1,9 @@
+import type {
+  DecisionCard,
+  MissionClone,
+  OrgV2PushEvent,
+  SteeringAck,
+} from '../../../../../contracts/organization-v2'
 import { DEFAULT_ORG_V2_FIXTURE } from '../state/fixtures'
 import type {
   BlueprintId,
@@ -11,18 +17,21 @@ import type {
   PodId,
   RuleDiffPreview,
   RuleId,
-  SteeringClass,
   SteeringEventId,
 } from '../state/types'
+import { ORG_V2_HTTP_ROUTES, ORG_V2_IPC_METHODS, ORG_V2_PUSH_EVENT_TYPES } from './a4Contract'
+import {
+  assembleSnapshotFromDomain,
+  mapDomainCharterRule,
+  mapDomainClone,
+  mapDomainDecisionCard,
+  mapSteeringAck,
+  mapUiCharterRuleToDomain,
+  type SteerCloneResult,
+} from './a4Mappers'
 import { classifySteeringIntent, looksLikeClonePrompt } from './steeringClassifier'
 
-export type SteerCloneResult = {
-  class: SteeringClass
-  eventId: SteeringEventId
-  forkedClone?: OrgClone
-  decisionCard?: OrgDecisionCard
-  ackLabel: 'hot_injected' | 'queued_next' | 'forked_parallel' | 'conflict'
-}
+export type { SteerCloneResult }
 
 export type CreateCloneFromPromptResult = {
   preview: RuleDiffPreview
@@ -57,16 +66,95 @@ export type OrganizationV2Client = {
     ruleId: RuleId
     snapshot: OrganizationSnapshot
   }): Promise<OrgDecisionCard>
+  /** Subscribe to A4 push events when IPC/HTTP live backend is present. */
+  subscribeEvents(
+    listener: (event: OrgV2PushEvent) => void,
+  ): { dispose(): void }
 }
 
-type DesktopBridge = {
-  organizationV2?: Partial<OrganizationV2Client>
+type ClientConfig = {
+  projectId: string
+  httpBase: string
 }
 
-function desktopBridge(): DesktopBridge | null {
+let clientConfig: ClientConfig = {
+  projectId: 'default',
+  httpBase: '',
+}
+
+export function configureOrganizationV2Client(patch: Partial<ClientConfig>): void {
+  clientConfig = { ...clientConfig, ...patch }
+}
+
+export function getOrganizationV2ClientConfig(): ClientConfig {
+  return { ...clientConfig }
+}
+
+function desktopInvoke(): ((method: string, ...args: unknown[]) => Promise<unknown>) | null {
   if (typeof window === 'undefined') return null
-  const bridge = (window as Window & { projectosDesktop?: DesktopBridge }).projectosDesktop
-  return bridge ?? null
+  const bridge = window.projectOS
+  if (!bridge?.invoke) return null
+  return bridge.invoke.bind(bridge)
+}
+
+function hasDesktopOrgEvents(): boolean {
+  if (typeof window === 'undefined') return false
+  const bridge = window.projectOS as
+    | (NonNullable<Window['projectOS']> & {
+        onOrganizationV2Event?: (
+          listener: (projectId: string, event: OrgV2PushEvent) => void,
+        ) => { dispose(): void }
+        organizationV2EventsSubscribe?: (projectId: string) => Promise<void>
+        organizationV2EventsUnsubscribe?: (projectId: string) => Promise<void>
+      })
+    | undefined
+  return Boolean(bridge?.onOrganizationV2Event && bridge.organizationV2EventsSubscribe)
+}
+
+async function tryIpc<T>(method: string, ...args: unknown[]): Promise<T | null> {
+  const invoke = desktopInvoke()
+  if (!invoke) return null
+  try {
+    return (await invoke(method, ...args)) as T
+  } catch {
+    return null
+  }
+}
+
+function httpUrl(path: string, query?: Record<string, string | undefined>): string {
+  const base = clientConfig.httpBase.replace(/\/$/, '')
+  const url = new URL(path, base || (typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1'))
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined) url.searchParams.set(key, value)
+    }
+  }
+  return url.toString()
+}
+
+async function tryHttp<T>(
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+  query?: Record<string, string | undefined>,
+): Promise<T | null> {
+  if (typeof fetch !== 'function') return null
+  // Only attempt HTTP when explicitly configured or same-origin /api is likely available.
+  const allow =
+    Boolean(clientConfig.httpBase) ||
+    (typeof window !== 'undefined' && Boolean((window as Window & { __ORG_V2_HTTP__?: boolean }).__ORG_V2_HTTP__))
+  if (!allow) return null
+  try {
+    const response = await fetch(httpUrl(path, query), {
+      method,
+      headers: body !== undefined ? { 'content-type': 'application/json' } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+    if (!response.ok) return null
+    return (await response.json()) as T
+  } catch {
+    return null
+  }
 }
 
 function nextId(prefix: string): string {
@@ -334,48 +422,328 @@ const mockClient: OrganizationV2Client = {
       ],
     }
   },
+
+  subscribeEvents() {
+    return { dispose() {} }
+  },
+}
+
+async function liveGetSnapshot(): Promise<OrganizationSnapshot | null> {
+  const projectId = clientConfig.projectId
+
+  const organization =
+    (await tryIpc<import('../../../../../contracts/organization-v2').Organization>(
+      ORG_V2_IPC_METHODS.getOrganizationV2,
+      projectId,
+    )) ??
+    (await tryHttp<{ organization: import('../../../../../contracts/organization-v2').Organization }>(
+      'GET',
+      ORG_V2_HTTP_ROUTES.organization,
+    ).then((r) => r?.organization ?? null))
+
+  if (!organization) return null
+
+  const [pods, blueprints, clones, decisions, briefing] = await Promise.all([
+    tryIpc<import('../../../../../contracts/organization-v2').DepartmentPod[]>(
+      ORG_V2_IPC_METHODS.listOrganizationV2Pods,
+      projectId,
+    ).then(async (ipc) => {
+      if (ipc) return ipc
+      const http = await tryHttp<{ pods: import('../../../../../contracts/organization-v2').DepartmentPod[] }>(
+        'GET',
+        ORG_V2_HTTP_ROUTES.pods,
+      )
+      return http?.pods ?? []
+    }),
+    tryIpc<import('../../../../../contracts/organization-v2').NextGenBotBlueprint[]>(
+      ORG_V2_IPC_METHODS.listOrganizationV2Blueprints,
+      projectId,
+    ).then(async (ipc) => {
+      if (ipc) return ipc
+      const http = await tryHttp<{
+        blueprints: import('../../../../../contracts/organization-v2').NextGenBotBlueprint[]
+      }>('GET', ORG_V2_HTTP_ROUTES.blueprints)
+      return http?.blueprints ?? []
+    }),
+    tryIpc<MissionClone[]>(ORG_V2_IPC_METHODS.listOrganizationV2Clones, { projectId }).then(
+      async (ipc) => {
+        if (ipc) return ipc
+        const http = await tryHttp<{ clones: MissionClone[] }>('GET', ORG_V2_HTTP_ROUTES.clones)
+        return http?.clones ?? []
+      },
+    ),
+    tryIpc<DecisionCard[]>(ORG_V2_IPC_METHODS.listOrganizationV2DecisionCards, {
+      projectId,
+      status: 'open',
+    }).then(async (ipc) => {
+      if (ipc) return ipc
+      const http = await tryHttp<{ decisions: DecisionCard[] }>(
+        'GET',
+        ORG_V2_HTTP_ROUTES.decisions,
+        undefined,
+        { status: 'open' },
+      )
+      return http?.decisions ?? []
+    }),
+    tryIpc<{
+      summary: { en: string; zh: string }
+      cards: DecisionCard[]
+      activeCloneCount: number
+      openDecisionCount: number
+    }>(ORG_V2_IPC_METHODS.getOrganizationV2ExecutiveBriefing, { projectId }).then(async (ipc) => {
+      if (ipc) return ipc
+      const http = await tryHttp<{
+        briefing: {
+          summary: { en: string; zh: string }
+          cards: DecisionCard[]
+          activeCloneCount: number
+          openDecisionCount: number
+        }
+      }>('GET', ORG_V2_HTTP_ROUTES.briefing)
+      return http?.briefing ?? null
+    }),
+  ])
+
+  return assembleSnapshotFromDomain({
+    organization,
+    pods,
+    blueprints,
+    clones,
+    decisions,
+    briefing: briefing ?? undefined,
+  })
 }
 
 /**
- * Prefer desktop LocalApi/IPC when present; otherwise reactive mock fallback
- * so every Wave 2 interaction works end-to-end before A4 lands.
+ * Prefer desktop LocalApi/IPC (A4 method names) → HTTP `/api/organization-v2/*`
+ * → reactive mock fallback for standalone preview & Vitest.
  */
 export const organizationV2Client: OrganizationV2Client = {
   async getSnapshot() {
-    const bridge = desktopBridge()?.organizationV2
-    if (bridge?.getSnapshot) return bridge.getSnapshot()
-    return mockClient.getSnapshot()
+    return (await liveGetSnapshot()) ?? mockClient.getSnapshot()
   },
+
   async listDecisionCards(filter) {
-    const bridge = desktopBridge()?.organizationV2
-    if (bridge?.listDecisionCards) return bridge.listDecisionCards(filter)
+    const projectId = clientConfig.projectId
+    const ipc = await tryIpc<DecisionCard[]>(ORG_V2_IPC_METHODS.listOrganizationV2DecisionCards, {
+      projectId,
+      status: filter?.status,
+    })
+    if (ipc) return ipc.map(mapDomainDecisionCard)
+    const http = await tryHttp<{ decisions: DecisionCard[] }>(
+      'GET',
+      ORG_V2_HTTP_ROUTES.decisions,
+      undefined,
+      filter?.status ? { status: filter.status } : undefined,
+    )
+    if (http?.decisions) return http.decisions.map(mapDomainDecisionCard)
     return mockClient.listDecisionCards(filter)
   },
+
   async resolveDecisionCard(input) {
-    const bridge = desktopBridge()?.organizationV2
-    if (bridge?.resolveDecisionCard) return bridge.resolveDecisionCard(input)
+    const projectId = clientConfig.projectId
+    const ipc = await tryIpc<DecisionCard>(ORG_V2_IPC_METHODS.resolveOrganizationV2DecisionCard, {
+      projectId,
+      id: input.id,
+      action: input.action,
+      note: input.note,
+    })
+    if (ipc) return mapDomainDecisionCard(ipc)
+    const http = await tryHttp<{ decision: DecisionCard }>(
+      'POST',
+      ORG_V2_HTTP_ROUTES.decisionsResolve,
+      {
+        id: input.id,
+        action: input.action,
+        note: input.note,
+      },
+    )
+    if (http?.decision) return mapDomainDecisionCard(http.decision)
     return mockClient.resolveDecisionCard(input)
   },
+
   async steerClone(input) {
-    const bridge = desktopBridge()?.organizationV2
-    if (bridge?.steerClone) return bridge.steerClone(input)
+    const projectId = clientConfig.projectId
+    const ipc = await tryIpc<SteeringAck>(ORG_V2_IPC_METHODS.steerOrganizationV2Clone, {
+      projectId,
+      cloneId: input.cloneId,
+      text: input.text,
+    })
+    if (ipc) return mapSteeringAck(ipc)
+
+    const http = await tryHttp<SteeringAck>('POST', ORG_V2_HTTP_ROUTES.steer, {
+      cloneId: input.cloneId,
+      text: input.text,
+    })
+    if (http?.accepted && http.event) return mapSteeringAck(http)
+
     return mockClient.steerClone(input)
   },
+
   async previewCloneFromPrompt(input) {
-    const bridge = desktopBridge()?.organizationV2
-    if (bridge?.previewCloneFromPrompt) return bridge.previewCloneFromPrompt(input)
+    // Rule Diff preview is a graph-track UX composition; still works offline.
+    // When live, charter resolve informs baseline statements for the focused clone.
+    const relatedCloneId = input.snapshot.clones.find((c) => c.blueprintId === input.blueprintId)?.id
+    if (relatedCloneId) {
+      const projectId = clientConfig.projectId
+      const resolved =
+        (await tryIpc<import('../../../../../contracts/organization-v2').ResolvedCharter>(
+          ORG_V2_IPC_METHODS.resolveOrganizationV2Charter,
+          projectId,
+          relatedCloneId,
+        )) ??
+        (
+          await tryHttp<{
+            resolved: import('../../../../../contracts/organization-v2').ResolvedCharter
+          }>('POST', ORG_V2_HTTP_ROUTES.charterResolve, { cloneId: relatedCloneId })
+        )?.resolved
+
+      if (resolved?.rules?.length) {
+        const snapshot: OrganizationSnapshot = {
+          ...input.snapshot,
+          blueprints: input.snapshot.blueprints.map((bp) =>
+            bp.id === input.blueprintId
+              ? { ...bp, charterRules: resolved.rules.map(mapDomainCharterRule) }
+              : bp,
+          ),
+        }
+        return buildRuleDiffPreview({ ...input, snapshot })
+      }
+    }
     return mockClient.previewCloneFromPrompt(input)
   },
+
   async launchCloneFromPreview(input) {
-    const bridge = desktopBridge()?.organizationV2
-    if (bridge?.launchCloneFromPreview) return bridge.launchCloneFromPreview(input)
+    const projectId = clientConfig.projectId
+    const now = new Date().toISOString()
+    const ruleDiff = input.preview.rows
+      .filter((row) => row.patchStatement && !row.conflict && !row.keepParent)
+      .map((row, index) =>
+        mapUiCharterRuleToDomain(
+          {
+            id: `rule_clone_launch_${index}` as RuleId,
+            tier: 'clone_patch',
+            kind: 'constraint',
+            statement: row.patchStatement!,
+            overridePolicy: 'allow_override',
+            enabled: true,
+            fingerprint: row.fingerprint,
+          },
+          `clone_pending`,
+          now,
+        ),
+      )
+
+    const request = {
+      projectId,
+      blueprintId: input.preview.blueprintId,
+      missionPrompt: input.preview.missionPrompt,
+      podId: input.preview.podId,
+      ruleDiff: ruleDiff.length ? ruleDiff : undefined,
+    }
+
+    const ipc = await tryIpc<{ clone: MissionClone; ruleDiffCardId?: string }>(
+      ORG_V2_IPC_METHODS.createOrganizationV2Clone,
+      request,
+    )
+    if (ipc?.clone) {
+      return mapDomainClone(ipc.clone, {
+        overrideRules: input.preview.rows
+          .filter((row) => row.patchStatement && !row.conflict)
+          .map((row, index) => ({
+            id: `rule_clone_launch_${index}` as RuleId,
+            tier: 'clone_patch' as const,
+            kind: 'constraint' as const,
+            statement: row.patchStatement!,
+            overridePolicy: 'allow_override' as const,
+            enabled: true,
+            fingerprint: row.fingerprint,
+          })),
+        workerStep: 'Bootstrapping clone workspace',
+        elapsedLabel: '0m',
+        loopBadge: 'New',
+      })
+    }
+
+    const http = await tryHttp<{ clone: MissionClone }>('POST', ORG_V2_HTTP_ROUTES.clonesCreate, {
+      blueprintId: input.preview.blueprintId,
+      missionPrompt: input.preview.missionPrompt,
+      podId: input.preview.podId,
+      ruleDiff: ruleDiff.length ? ruleDiff : undefined,
+    })
+    if (http?.clone) {
+      return mapDomainClone(http.clone, {
+        workerStep: 'Bootstrapping clone workspace',
+        elapsedLabel: '0m',
+        loopBadge: 'New',
+      })
+    }
+
     return mockClient.launchCloneFromPreview(input)
   },
+
   async proposeRulePromotion(input) {
-    const bridge = desktopBridge()?.organizationV2
-    if (bridge?.proposeRulePromotion) return bridge.proposeRulePromotion(input)
+    // Promote is HTTP-primary on A4 (`/charter/promote`); IPC may be absent.
+    const http = await tryHttp<{ decision: DecisionCard }>('POST', ORG_V2_HTTP_ROUTES.charterPromote, {
+      ruleId: input.ruleId,
+      cloneId: input.cloneId,
+      targetTier: 'blueprint',
+    })
+    if (http?.decision) return mapDomainDecisionCard(http.decision)
     return mockClient.proposeRulePromotion(input)
+  },
+
+  subscribeEvents(listener) {
+    if (hasDesktopOrgEvents()) {
+      const bridge = window.projectOS as NonNullable<Window['projectOS']> & {
+        onOrganizationV2Event: (
+          cb: (projectId: string, event: OrgV2PushEvent) => void,
+        ) => { dispose(): void }
+        organizationV2EventsSubscribe: (projectId: string) => Promise<void>
+        organizationV2EventsUnsubscribe: (projectId: string) => Promise<void>
+      }
+      const projectId = clientConfig.projectId
+      const disposable = bridge.onOrganizationV2Event((eventProjectId, event) => {
+        if (eventProjectId === projectId) listener(event)
+      })
+      void bridge.organizationV2EventsSubscribe(projectId)
+      return {
+        dispose() {
+          disposable.dispose()
+          void bridge.organizationV2EventsUnsubscribe(projectId)
+        },
+      }
+    }
+
+    // Soft HTTP poll of recent events when explicitly enabled.
+    if (clientConfig.httpBase || (typeof window !== 'undefined' && (window as Window & { __ORG_V2_HTTP__?: boolean }).__ORG_V2_HTTP__)) {
+      let stopped = false
+      let seen = new Set<string>()
+      const tick = async () => {
+        if (stopped) return
+        const recent = await tryHttp<{ events: OrgV2PushEvent[] }>('GET', ORG_V2_HTTP_ROUTES.eventsRecent, undefined, {
+          limit: '20',
+        })
+        for (const event of recent?.events ?? []) {
+          const key = `${event.type}:${'ts' in event ? event.ts : ''}:${JSON.stringify(event).slice(0, 80)}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          listener(event)
+        }
+        if (seen.size > 200) seen = new Set([...seen].slice(-100))
+      }
+      const id = setInterval(() => void tick(), 2500)
+      void tick()
+      return {
+        dispose() {
+          stopped = true
+          clearInterval(id)
+        },
+      }
+    }
+
+    return mockClient.subscribeEvents(listener)
   },
 }
 
-export { looksLikeClonePrompt, classifySteeringIntent }
+export { looksLikeClonePrompt, classifySteeringIntent, ORG_V2_PUSH_EVENT_TYPES, ORG_V2_HTTP_ROUTES, ORG_V2_IPC_METHODS }

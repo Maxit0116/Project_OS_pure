@@ -246,6 +246,39 @@
   color: var(--tech-text-secondary);
 }
 
+.primitiveBadgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.primitiveBadge {
+  font-size: 10px;
+  font-weight: 650;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--tech-border);
+  color: var(--tech-text-secondary);
+  background: var(--tech-bg-elevated);
+}
+
+.primitiveBadge[data-primitive='gate'],
+.primitiveBadge[data-budget-level='hard'] {
+  border-color: color-mix(in srgb, #b45309 55%, var(--tech-border));
+  color: #b45309;
+}
+
+.primitiveBadge[data-budget-level='soft'] {
+  border-color: color-mix(in srgb, #a16207 40%, var(--tech-border));
+  color: #a16207;
+}
+
+.primitiveBadge[data-primitive='war_room'] {
+  border-color: color-mix(in srgb, #0f766e 40%, var(--tech-border));
+  color: #0f766e;
+}
+
 .executionStrip {
   border: 1px solid var(--tech-border);
   border-radius: 8px;

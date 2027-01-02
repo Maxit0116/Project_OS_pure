@@ -823,6 +823,147 @@ export interface ProjectOSApi {
   updateSpecialistSettings(
     request: import("./domain-playbook.js").UpdateSpecialistSettingsRequest,
   ): Promise<import("./domain-playbook.js").UpdateSpecialistSettingsResult>;
+  /**
+   * Organization v2 (Wave 2) — coexists with workforce/specialist thin bridges.
+   * Spec: docs/organization-v2/02-backend-architecture-and-steering.md §7.2.
+   */
+  getOrganizationV2(
+    projectId: string,
+  ): Promise<import("./organization-v2.js").Organization>;
+  listOrganizationV2Pods(
+    projectId: string,
+  ): Promise<import("./organization-v2.js").DepartmentPod[]>;
+  listOrganizationV2Blueprints(
+    projectId: string,
+  ): Promise<import("./organization-v2.js").NextGenBotBlueprint[]>;
+  listOrganizationV2Clones(
+    request: {
+      projectId: string;
+      podId?: import("./organization-v2.js").PodId;
+      status?:
+        | import("./organization-v2.js").MissionCloneStatus
+        | import("./organization-v2.js").MissionCloneStatus[];
+    },
+  ): Promise<import("./organization-v2.js").MissionClone[]>;
+  createOrganizationV2Clone(
+    request: {
+      projectId: string;
+      blueprintId: import("./organization-v2.js").BlueprintId;
+      missionPrompt: string;
+      podId: import("./organization-v2.js").PodId;
+      worktree?: import("./organization-v2.js").WorktreeBinding;
+      ruleDiff?: import("./organization-v2.js").CharterRule[];
+    },
+  ): Promise<{
+    clone: import("./organization-v2.js").MissionClone;
+    ruleDiffCardId?: import("./organization-v2.js").DecisionCardId;
+  }>;
+  forkOrganizationV2Clone(
+    request: {
+      projectId: string;
+      parentCloneId: import("./organization-v2.js").CloneId;
+      missionPrompt: string;
+      ruleDiff?: import("./organization-v2.js").CharterRule[];
+    },
+  ): Promise<import("./organization-v2.js").MissionClone>;
+  resolveOrganizationV2Charter(
+    projectId: string,
+    cloneId: import("./organization-v2.js").CloneId,
+  ): Promise<import("./organization-v2.js").ResolvedCharter>;
+  steerOrganizationV2Clone(
+    request: {
+      projectId: string;
+      cloneId: import("./organization-v2.js").CloneId;
+      text: string;
+      eventId?: string;
+    },
+  ): Promise<import("./organization-v2.js").SteeringAck>;
+  listOrganizationV2DecisionCards(
+    request: {
+      projectId: string;
+      status?: import("./organization-v2.js").DecisionCard["status"];
+    },
+  ): Promise<import("./organization-v2.js").DecisionCard[]>;
+  resolveOrganizationV2DecisionCard(
+    request: {
+      projectId: string;
+      id: import("./organization-v2.js").DecisionCardId;
+      action: import("./organization-v2.js").DecisionResolveAction;
+      note?: string;
+    },
+  ): Promise<import("./organization-v2.js").DecisionCard>;
+  publishOrganizationV2Blackboard(
+    request: {
+      projectId: string;
+      entry: Omit<
+        import("./organization-v2.js").BlackboardEntry,
+        "id" | "createdAt" | "updatedAt" | "schemaVersion"
+      > & {
+        id?: import("./organization-v2.js").BlackboardEntryId;
+      };
+    },
+  ): Promise<import("./organization-v2.js").BlackboardEntry>;
+  deliverOrganizationV2Artifact(
+    request: {
+      projectId: string;
+      contractId: import("./organization-v2.js").ContractId;
+      artifactUri: string;
+    },
+  ): Promise<{ ok: boolean; failedChecks: string[] }>;
+  runOrganizationV2VerificationGate(
+    request: {
+      projectId: string;
+      gateId: import("./organization-v2.js").GateId;
+      forcePass?: boolean;
+      architecturalScopeBreach?: boolean;
+    },
+  ): Promise<import("./organization-v2.js").VerificationGate>;
+  createOrganizationV2WarRoom(
+    request: {
+      projectId: string;
+      podId: import("./organization-v2.js").PodId;
+      title: string;
+      participantCloneIds?: import("./organization-v2.js").CloneId[];
+      autoArchiveAt?: string;
+    },
+  ): Promise<import("./organization-v2.js").EphemeralWarRoom>;
+  archiveOrganizationV2WarRoom(
+    request: {
+      projectId: string;
+      warRoomId: import("./organization-v2.js").WarRoomId;
+      summary?: string;
+    },
+  ): Promise<import("./organization-v2.js").EphemeralWarRoom>;
+  recordOrganizationV2BudgetUsage(
+    request: {
+      projectId: string;
+      cloneId: import("./organization-v2.js").CloneId;
+      input?: number;
+      output?: number;
+      total?: number;
+      costUsdEstimate?: number;
+    },
+  ): Promise<{
+    level: string;
+    paused: boolean;
+    clone: import("./organization-v2.js").MissionClone;
+    decisionCard?: import("./organization-v2.js").DecisionCard;
+  }>;
+  getOrganizationV2ExecutiveBriefing(
+    request: {
+      projectId: string;
+      podId?: import("./organization-v2.js").PodId;
+    },
+  ): Promise<{
+    summary: import("./organization-v2.js").LocalizedText;
+    activeCloneCount: number;
+    openDecisionCount: number;
+    cards: import("./organization-v2.js").DecisionCard[];
+  }>;
+  streamOrganizationV2Events(
+    projectId: string,
+    cb: (event: import("./organization-v2.js").OrgV2PushEvent) => void,
+  ): Disposable;
   streamAgentRun(
     runId: string,
     cb: (event: AgentRunEvent) => void,
