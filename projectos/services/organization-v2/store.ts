@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   appendFileSync,
+  unlinkSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
@@ -767,16 +768,83 @@ export class OrganizationV2Store {
     return normalized;
   }
 
+  blackboardPath(id: BlackboardEntryId): string {
+    return join(this.root, "blackboard", `${id}.json`);
+  }
+
+  readBlackboardEntry(id: BlackboardEntryId): BlackboardEntry | null {
+    return readJsonFile(this.blackboardPath(id), (raw) =>
+      BlackboardEntrySchema.parse(raw),
+    );
+  }
+
+  listBlackboardEntries(filter?: {
+    orgId?: OrgId;
+    podId?: PodId;
+    keyPrefix?: string;
+  }): BlackboardEntry[] {
+    return listJsonFiles(join(this.root, "blackboard"))
+      .map((path) =>
+        readJsonFile(path, (raw) => BlackboardEntrySchema.parse(raw)),
+      )
+      .filter((v): v is BlackboardEntry => v !== null)
+      .filter((entry) => {
+        if (filter?.orgId && entry.orgId !== filter.orgId) return false;
+        if (filter?.podId && entry.podId !== filter.podId) return false;
+        if (
+          filter?.keyPrefix &&
+          !entry.key.startsWith(filter.keyPrefix)
+        ) {
+          return false;
+        }
+        return true;
+      });
+  }
+
   writeBlackboardEntry(entry: BlackboardEntry): BlackboardEntry {
     const normalized = BlackboardEntrySchema.parse({
       ...entry,
       updatedAt: this.now(),
     });
-    writeJsonAtomic(
-      join(this.root, "blackboard", `${normalized.id}.json`),
-      normalized,
-    );
+    writeJsonAtomic(this.blackboardPath(normalized.id), normalized);
     return normalized;
+  }
+
+  deleteBlackboardEntry(id: BlackboardEntryId): boolean {
+    const path = this.blackboardPath(id);
+    if (!existsSync(path)) return false;
+    try {
+      unlinkSync(path);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  contractPath(id: ContractId): string {
+    return join(this.root, "contracts", `${id}.json`);
+  }
+
+  readArtifactContract(id: ContractId): ArtifactContract | null {
+    return readJsonFile(this.contractPath(id), (raw) =>
+      ArtifactContractSchema.parse(raw),
+    );
+  }
+
+  listArtifactContracts(filter?: {
+    orgId?: OrgId;
+    status?: ArtifactContract["status"];
+  }): ArtifactContract[] {
+    return listJsonFiles(join(this.root, "contracts"))
+      .map((path) =>
+        readJsonFile(path, (raw) => ArtifactContractSchema.parse(raw)),
+      )
+      .filter((v): v is ArtifactContract => v !== null)
+      .filter((contract) => {
+        if (filter?.orgId && contract.orgId !== filter.orgId) return false;
+        if (filter?.status && contract.status !== filter.status) return false;
+        return true;
+      });
   }
 
   writeArtifactContract(contract: ArtifactContract): ArtifactContract {
@@ -784,11 +852,36 @@ export class OrganizationV2Store {
       ...contract,
       updatedAt: this.now(),
     });
-    writeJsonAtomic(
-      join(this.root, "contracts", `${normalized.id}.json`),
-      normalized,
-    );
+    writeJsonAtomic(this.contractPath(normalized.id), normalized);
     return normalized;
+  }
+
+  gatePath(id: GateId): string {
+    return join(this.root, "gates", `${id}.json`);
+  }
+
+  readGate(id: GateId): VerificationGate | null {
+    return readJsonFile(this.gatePath(id), (raw) =>
+      VerificationGateSchema.parse(raw),
+    );
+  }
+
+  listGates(filter?: {
+    orgId?: OrgId;
+    cloneId?: CloneId;
+    status?: VerificationGate["status"];
+  }): VerificationGate[] {
+    return listJsonFiles(join(this.root, "gates"))
+      .map((path) =>
+        readJsonFile(path, (raw) => VerificationGateSchema.parse(raw)),
+      )
+      .filter((v): v is VerificationGate => v !== null)
+      .filter((gate) => {
+        if (filter?.orgId && gate.orgId !== filter.orgId) return false;
+        if (filter?.cloneId && gate.cloneId !== filter.cloneId) return false;
+        if (filter?.status && gate.status !== filter.status) return false;
+        return true;
+      });
   }
 
   writeGate(gate: VerificationGate): VerificationGate {
@@ -796,19 +889,41 @@ export class OrganizationV2Store {
       ...gate,
       updatedAt: this.now(),
     });
-    writeJsonAtomic(
-      join(this.root, "gates", `${normalized.id}.json`),
-      normalized,
-    );
+    writeJsonAtomic(this.gatePath(normalized.id), normalized);
     return normalized;
+  }
+
+  warRoomPath(id: WarRoomId): string {
+    return join(this.root, "war-rooms", `${id}.json`);
+  }
+
+  readWarRoom(id: WarRoomId): EphemeralWarRoom | null {
+    return readJsonFile(this.warRoomPath(id), (raw) =>
+      EphemeralWarRoomSchema.parse(raw),
+    );
+  }
+
+  listWarRooms(filter?: {
+    orgId?: OrgId;
+    podId?: PodId;
+    status?: EphemeralWarRoom["status"];
+  }): EphemeralWarRoom[] {
+    return listJsonFiles(join(this.root, "war-rooms"))
+      .map((path) =>
+        readJsonFile(path, (raw) => EphemeralWarRoomSchema.parse(raw)),
+      )
+      .filter((v): v is EphemeralWarRoom => v !== null)
+      .filter((room) => {
+        if (filter?.orgId && room.orgId !== filter.orgId) return false;
+        if (filter?.podId && room.podId !== filter.podId) return false;
+        if (filter?.status && room.status !== filter.status) return false;
+        return true;
+      });
   }
 
   writeWarRoom(room: EphemeralWarRoom): EphemeralWarRoom {
     const normalized = EphemeralWarRoomSchema.parse(room);
-    writeJsonAtomic(
-      join(this.root, "war-rooms", `${normalized.id}.json`),
-      normalized,
-    );
+    writeJsonAtomic(this.warRoomPath(normalized.id), normalized);
     return normalized;
   }
 

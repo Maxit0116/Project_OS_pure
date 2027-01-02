@@ -1055,6 +1055,116 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+  async getOrganizationV2(
+    _projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").Organization> {
+    return transportNotConnected();
+  }
+
+  async listOrganizationV2Pods(
+    _projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").DepartmentPod[]> {
+    return transportNotConnected();
+  }
+
+  async listOrganizationV2Blueprints(
+    _projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").NextGenBotBlueprint[]> {
+    return transportNotConnected();
+  }
+
+  async listOrganizationV2Clones(
+    _request: Parameters<ProjectOSApi["listOrganizationV2Clones"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").MissionClone[]> {
+    return transportNotConnected();
+  }
+
+  async createOrganizationV2Clone(
+    _request: Parameters<ProjectOSApi["createOrganizationV2Clone"]>[0],
+  ): ReturnType<ProjectOSApi["createOrganizationV2Clone"]> {
+    return transportNotConnected();
+  }
+
+  async forkOrganizationV2Clone(
+    _request: Parameters<ProjectOSApi["forkOrganizationV2Clone"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").MissionClone> {
+    return transportNotConnected();
+  }
+
+  async resolveOrganizationV2Charter(
+    _projectId: string,
+    _cloneId: import("../../contracts/organization-v2.js").CloneId,
+  ): Promise<import("../../contracts/organization-v2.js").ResolvedCharter> {
+    return transportNotConnected();
+  }
+
+  async steerOrganizationV2Clone(
+    _request: Parameters<ProjectOSApi["steerOrganizationV2Clone"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").SteeringAck> {
+    return transportNotConnected();
+  }
+
+  async listOrganizationV2DecisionCards(
+    _request: Parameters<ProjectOSApi["listOrganizationV2DecisionCards"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").DecisionCard[]> {
+    return transportNotConnected();
+  }
+
+  async resolveOrganizationV2DecisionCard(
+    _request: Parameters<ProjectOSApi["resolveOrganizationV2DecisionCard"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").DecisionCard> {
+    return transportNotConnected();
+  }
+
+  async publishOrganizationV2Blackboard(
+    _request: Parameters<ProjectOSApi["publishOrganizationV2Blackboard"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").BlackboardEntry> {
+    return transportNotConnected();
+  }
+
+  async deliverOrganizationV2Artifact(
+    _request: Parameters<ProjectOSApi["deliverOrganizationV2Artifact"]>[0],
+  ): Promise<{ ok: boolean; failedChecks: string[] }> {
+    return transportNotConnected();
+  }
+
+  async runOrganizationV2VerificationGate(
+    _request: Parameters<ProjectOSApi["runOrganizationV2VerificationGate"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").VerificationGate> {
+    return transportNotConnected();
+  }
+
+  async createOrganizationV2WarRoom(
+    _request: Parameters<ProjectOSApi["createOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").EphemeralWarRoom> {
+    return transportNotConnected();
+  }
+
+  async archiveOrganizationV2WarRoom(
+    _request: Parameters<ProjectOSApi["archiveOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").EphemeralWarRoom> {
+    return transportNotConnected();
+  }
+
+  async recordOrganizationV2BudgetUsage(
+    _request: Parameters<ProjectOSApi["recordOrganizationV2BudgetUsage"]>[0],
+  ): ReturnType<ProjectOSApi["recordOrganizationV2BudgetUsage"]> {
+    return transportNotConnected();
+  }
+
+  async getOrganizationV2ExecutiveBriefing(
+    _request: Parameters<ProjectOSApi["getOrganizationV2ExecutiveBriefing"]>[0],
+  ): ReturnType<ProjectOSApi["getOrganizationV2ExecutiveBriefing"]> {
+    return transportNotConnected();
+  }
+
+  streamOrganizationV2Events(
+    _projectId: string,
+    _cb: (event: import("../../contracts/organization-v2.js").OrgV2PushEvent) => void,
+  ): Disposable {
+    transportNotConnected();
+  }
+
   streamAgentRun(
     _runId: string,
     _cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,

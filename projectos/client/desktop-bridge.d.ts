@@ -47,6 +47,14 @@ export interface ProjectOSBridge {
   ): Disposable;
   structureScanSubscribe(projectId: string): Promise<void>;
   structureScanUnsubscribe(projectId: string): Promise<void>;
+  onOrganizationV2Event(
+    listener: (
+      projectId: string,
+      event: import("../contracts/organization-v2.js").OrgV2PushEvent,
+    ) => void,
+  ): Disposable;
+  organizationV2EventsSubscribe(projectId: string): Promise<void>;
+  organizationV2EventsUnsubscribe(projectId: string): Promise<void>;
   consumeFallbackNotice(projectId: string): Promise<string | undefined>;
   shell: {
     pickWorkspaceFolder(): Promise<string | null>;

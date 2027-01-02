@@ -1082,6 +1082,116 @@ export class RealProjectOSApiClient implements ProjectOSApi {
     return this.transport.getWorkforceAgent(projectId, definitionId);
   }
 
+  getOrganizationV2(
+    projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").Organization> {
+    return this.transport.getOrganizationV2(projectId);
+  }
+
+  listOrganizationV2Pods(
+    projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").DepartmentPod[]> {
+    return this.transport.listOrganizationV2Pods(projectId);
+  }
+
+  listOrganizationV2Blueprints(
+    projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").NextGenBotBlueprint[]> {
+    return this.transport.listOrganizationV2Blueprints(projectId);
+  }
+
+  listOrganizationV2Clones(
+    request: Parameters<ProjectOSApi["listOrganizationV2Clones"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").MissionClone[]> {
+    return this.transport.listOrganizationV2Clones(request);
+  }
+
+  createOrganizationV2Clone(
+    request: Parameters<ProjectOSApi["createOrganizationV2Clone"]>[0],
+  ): ReturnType<ProjectOSApi["createOrganizationV2Clone"]> {
+    return this.transport.createOrganizationV2Clone(request);
+  }
+
+  forkOrganizationV2Clone(
+    request: Parameters<ProjectOSApi["forkOrganizationV2Clone"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").MissionClone> {
+    return this.transport.forkOrganizationV2Clone(request);
+  }
+
+  resolveOrganizationV2Charter(
+    projectId: string,
+    cloneId: import("../contracts/organization-v2.js").CloneId,
+  ): Promise<import("../contracts/organization-v2.js").ResolvedCharter> {
+    return this.transport.resolveOrganizationV2Charter(projectId, cloneId);
+  }
+
+  steerOrganizationV2Clone(
+    request: Parameters<ProjectOSApi["steerOrganizationV2Clone"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").SteeringAck> {
+    return this.transport.steerOrganizationV2Clone(request);
+  }
+
+  listOrganizationV2DecisionCards(
+    request: Parameters<ProjectOSApi["listOrganizationV2DecisionCards"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").DecisionCard[]> {
+    return this.transport.listOrganizationV2DecisionCards(request);
+  }
+
+  resolveOrganizationV2DecisionCard(
+    request: Parameters<ProjectOSApi["resolveOrganizationV2DecisionCard"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").DecisionCard> {
+    return this.transport.resolveOrganizationV2DecisionCard(request);
+  }
+
+  publishOrganizationV2Blackboard(
+    request: Parameters<ProjectOSApi["publishOrganizationV2Blackboard"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").BlackboardEntry> {
+    return this.transport.publishOrganizationV2Blackboard(request);
+  }
+
+  deliverOrganizationV2Artifact(
+    request: Parameters<ProjectOSApi["deliverOrganizationV2Artifact"]>[0],
+  ): Promise<{ ok: boolean; failedChecks: string[] }> {
+    return this.transport.deliverOrganizationV2Artifact(request);
+  }
+
+  runOrganizationV2VerificationGate(
+    request: Parameters<ProjectOSApi["runOrganizationV2VerificationGate"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").VerificationGate> {
+    return this.transport.runOrganizationV2VerificationGate(request);
+  }
+
+  createOrganizationV2WarRoom(
+    request: Parameters<ProjectOSApi["createOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").EphemeralWarRoom> {
+    return this.transport.createOrganizationV2WarRoom(request);
+  }
+
+  archiveOrganizationV2WarRoom(
+    request: Parameters<ProjectOSApi["archiveOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").EphemeralWarRoom> {
+    return this.transport.archiveOrganizationV2WarRoom(request);
+  }
+
+  recordOrganizationV2BudgetUsage(
+    request: Parameters<ProjectOSApi["recordOrganizationV2BudgetUsage"]>[0],
+  ): ReturnType<ProjectOSApi["recordOrganizationV2BudgetUsage"]> {
+    return this.transport.recordOrganizationV2BudgetUsage(request);
+  }
+
+  getOrganizationV2ExecutiveBriefing(
+    request: Parameters<ProjectOSApi["getOrganizationV2ExecutiveBriefing"]>[0],
+  ): ReturnType<ProjectOSApi["getOrganizationV2ExecutiveBriefing"]> {
+    return this.transport.getOrganizationV2ExecutiveBriefing(request);
+  }
+
+  streamOrganizationV2Events(
+    projectId: string,
+    cb: (event: import("../contracts/organization-v2.js").OrgV2PushEvent) => void,
+  ): Disposable {
+    return this.transport.streamOrganizationV2Events(projectId, cb);
+  }
+
   streamAgentRun(
     runId: string,
     cb: (event: AgentRunEvent | StreamingDeltaEvent) => void,

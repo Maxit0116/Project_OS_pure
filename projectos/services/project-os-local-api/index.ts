@@ -27,10 +27,13 @@ export type {
 export {
   LocalApiHttpRouter,
   createLocalApiHttpServer,
+  registerOrganizationV2Routes,
 } from "./router.js";
 export type {
   LocalApiHttpMethod,
   LocalApiHttpServerHandle,
   LocalApiHttpServerOptions,
   LocalApiRouteHandler,
+  OrganizationV2RouteDeps,
+  OrganizationV2RouteState,
 } from "./router.js";

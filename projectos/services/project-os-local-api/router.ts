@@ -30,9 +30,18 @@ import {
   registerDevtoolDxRoutes,
   type DevtoolDxRouteDeps,
 } from "../devtool-dx/local-api-routes.js";
+import {
+  registerOrganizationV2Routes,
+  type OrganizationV2RouteDeps,
+} from "../organization-v2/organization-v2-routes.js";
 
 export { registerNextGenBotRoutes } from "./next-gen-bot-routes.js";
 export type { NextGenBotRouteDeps, NextGenBotRouteState } from "./next-gen-bot-routes.js";
+export { registerOrganizationV2Routes } from "../organization-v2/organization-v2-routes.js";
+export type {
+  OrganizationV2RouteDeps,
+  OrganizationV2RouteState,
+} from "../organization-v2/organization-v2-routes.js";
 
 export type LocalApiHttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "OPTIONS";
 
@@ -144,6 +153,13 @@ export type LocalApiHttpServerOptions = {
    * Set false to register manually via {@link registerNextGenBotRoutes}.
    */
   registerNextGenRoutes?: boolean;
+  /** Organization v2 deps (injectable facade / store for tests). */
+  organizationV2?: OrganizationV2RouteDeps;
+  /**
+   * When true, register Organization v2 routes on create.
+   * Default false unless `organizationV2` deps are provided (needs workspace).
+   */
+  registerOrganizationV2Routes?: boolean;
   /** X13-D Doctor / spend / git-etiquette JSON routes. */
   devtoolDx?: DevtoolDxRouteDeps;
   /**
@@ -181,6 +197,14 @@ export async function createLocalApiHttpServer(
 
   if (options.registerNextGenRoutes !== false) {
     registerNextGenBotRoutes(router, options.nextGenBot ?? {});
+  }
+
+  const shouldRegisterOrgV2 =
+    options.registerOrganizationV2Routes === true ||
+    (options.registerOrganizationV2Routes !== false &&
+      options.organizationV2 !== undefined);
+  if (shouldRegisterOrgV2) {
+    registerOrganizationV2Routes(router, options.organizationV2 ?? {});
   }
 
   if (options.registerDevtoolDxRoutes !== false) {

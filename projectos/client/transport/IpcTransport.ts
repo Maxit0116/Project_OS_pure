@@ -3,7 +3,7 @@ import type {
   AgentAnswerResult,
   AgentAskRequest,
 } from "../../contracts/agent-conversation.js";
-import type { Disposable } from "../../contracts/api.js";
+import type { Disposable, ProjectOSApi } from "../../contracts/api.js";
 import type { ContextPayload, CurrentWorkState } from "../../contracts/context.js";
 import type { ApplyResult, GeneratedDiff, RestoreApplyResult } from "../../contracts/diff.js";
 import type { VerificationRunResult } from "../../contracts/exec-command.js";
@@ -1287,6 +1287,178 @@ export class IpcTransport implements ApiTransport {
     return this.invoke("getWorkforceAgent", projectId, definitionId) as Promise<
       import("../../contracts/agent-pool-trace.js").AgentDefinition
     >;
+  }
+
+  getOrganizationV2(
+    projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").Organization> {
+    return this.invoke("getOrganizationV2", projectId) as Promise<
+      import("../../contracts/organization-v2.js").Organization
+    >;
+  }
+
+  listOrganizationV2Pods(
+    projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").DepartmentPod[]> {
+    return this.invoke("listOrganizationV2Pods", projectId) as Promise<
+      import("../../contracts/organization-v2.js").DepartmentPod[]
+    >;
+  }
+
+  listOrganizationV2Blueprints(
+    projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").NextGenBotBlueprint[]> {
+    return this.invoke("listOrganizationV2Blueprints", projectId) as Promise<
+      import("../../contracts/organization-v2.js").NextGenBotBlueprint[]
+    >;
+  }
+
+  listOrganizationV2Clones(
+    request: Parameters<ProjectOSApi["listOrganizationV2Clones"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").MissionClone[]> {
+    return this.invoke("listOrganizationV2Clones", request) as Promise<
+      import("../../contracts/organization-v2.js").MissionClone[]
+    >;
+  }
+
+  createOrganizationV2Clone(
+    request: Parameters<ProjectOSApi["createOrganizationV2Clone"]>[0],
+  ): ReturnType<ProjectOSApi["createOrganizationV2Clone"]> {
+    return this.invoke("createOrganizationV2Clone", request) as ReturnType<
+      ProjectOSApi["createOrganizationV2Clone"]
+    >;
+  }
+
+  forkOrganizationV2Clone(
+    request: Parameters<ProjectOSApi["forkOrganizationV2Clone"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").MissionClone> {
+    return this.invoke("forkOrganizationV2Clone", request) as Promise<
+      import("../../contracts/organization-v2.js").MissionClone
+    >;
+  }
+
+  resolveOrganizationV2Charter(
+    projectId: string,
+    cloneId: import("../../contracts/organization-v2.js").CloneId,
+  ): Promise<import("../../contracts/organization-v2.js").ResolvedCharter> {
+    return this.invoke(
+      "resolveOrganizationV2Charter",
+      projectId,
+      cloneId,
+    ) as Promise<import("../../contracts/organization-v2.js").ResolvedCharter>;
+  }
+
+  steerOrganizationV2Clone(
+    request: Parameters<ProjectOSApi["steerOrganizationV2Clone"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").SteeringAck> {
+    return this.invoke("steerOrganizationV2Clone", request) as Promise<
+      import("../../contracts/organization-v2.js").SteeringAck
+    >;
+  }
+
+  listOrganizationV2DecisionCards(
+    request: Parameters<ProjectOSApi["listOrganizationV2DecisionCards"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").DecisionCard[]> {
+    return this.invoke("listOrganizationV2DecisionCards", request) as Promise<
+      import("../../contracts/organization-v2.js").DecisionCard[]
+    >;
+  }
+
+  resolveOrganizationV2DecisionCard(
+    request: Parameters<ProjectOSApi["resolveOrganizationV2DecisionCard"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").DecisionCard> {
+    return this.invoke("resolveOrganizationV2DecisionCard", request) as Promise<
+      import("../../contracts/organization-v2.js").DecisionCard
+    >;
+  }
+
+  publishOrganizationV2Blackboard(
+    request: Parameters<ProjectOSApi["publishOrganizationV2Blackboard"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").BlackboardEntry> {
+    return this.invoke("publishOrganizationV2Blackboard", request) as Promise<
+      import("../../contracts/organization-v2.js").BlackboardEntry
+    >;
+  }
+
+  deliverOrganizationV2Artifact(
+    request: Parameters<ProjectOSApi["deliverOrganizationV2Artifact"]>[0],
+  ): Promise<{ ok: boolean; failedChecks: string[] }> {
+    return this.invoke("deliverOrganizationV2Artifact", request) as Promise<{
+      ok: boolean;
+      failedChecks: string[];
+    }>;
+  }
+
+  runOrganizationV2VerificationGate(
+    request: Parameters<ProjectOSApi["runOrganizationV2VerificationGate"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").VerificationGate> {
+    return this.invoke(
+      "runOrganizationV2VerificationGate",
+      request,
+    ) as Promise<import("../../contracts/organization-v2.js").VerificationGate>;
+  }
+
+  createOrganizationV2WarRoom(
+    request: Parameters<ProjectOSApi["createOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").EphemeralWarRoom> {
+    return this.invoke("createOrganizationV2WarRoom", request) as Promise<
+      import("../../contracts/organization-v2.js").EphemeralWarRoom
+    >;
+  }
+
+  archiveOrganizationV2WarRoom(
+    request: Parameters<ProjectOSApi["archiveOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").EphemeralWarRoom> {
+    return this.invoke("archiveOrganizationV2WarRoom", request) as Promise<
+      import("../../contracts/organization-v2.js").EphemeralWarRoom
+    >;
+  }
+
+  recordOrganizationV2BudgetUsage(
+    request: Parameters<ProjectOSApi["recordOrganizationV2BudgetUsage"]>[0],
+  ): ReturnType<ProjectOSApi["recordOrganizationV2BudgetUsage"]> {
+    return this.invoke("recordOrganizationV2BudgetUsage", request) as ReturnType<
+      ProjectOSApi["recordOrganizationV2BudgetUsage"]
+    >;
+  }
+
+  getOrganizationV2ExecutiveBriefing(
+    request: Parameters<ProjectOSApi["getOrganizationV2ExecutiveBriefing"]>[0],
+  ): ReturnType<ProjectOSApi["getOrganizationV2ExecutiveBriefing"]> {
+    return this.invoke(
+      "getOrganizationV2ExecutiveBriefing",
+      request,
+    ) as ReturnType<ProjectOSApi["getOrganizationV2ExecutiveBriefing"]>;
+  }
+
+  streamOrganizationV2Events(
+    projectId: string,
+    cb: (event: import("../../contracts/organization-v2.js").OrgV2PushEvent) => void,
+  ): Disposable {
+    const bridge = getBridge();
+    let disposed = false;
+    const listener = (
+      eventProjectId: string,
+      event: import("../../contracts/organization-v2.js").OrgV2PushEvent,
+    ) => {
+      if (!disposed && eventProjectId === projectId) {
+        cb(event);
+      }
+    };
+    const eventDisposable = bridge.onOrganizationV2Event(listener);
+    void bridge.organizationV2EventsSubscribe(projectId).catch((error: unknown) => {
+      this.handleAsyncError("organizationV2EventsSubscribe", error);
+    });
+    const handleAsyncError = this.handleAsyncError.bind(this);
+    return {
+      dispose() {
+        disposed = true;
+        eventDisposable.dispose();
+        void bridge.organizationV2EventsUnsubscribe(projectId).catch((error: unknown) => {
+          handleAsyncError("organizationV2EventsUnsubscribe", error);
+        });
+      },
+    };
   }
 
   streamAgentRun(

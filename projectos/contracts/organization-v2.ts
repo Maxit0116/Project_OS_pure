@@ -752,3 +752,105 @@ export function createSteeringEventId(
 ): SteeringEventId {
   return `steer_${suffix.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 48) || "default"}`;
 }
+export function createContractId(suffix = crypto.randomUUID()): ContractId {
+  return `ac_${suffix.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 48) || "default"}`;
+}
+export function createGateId(suffix = crypto.randomUUID()): GateId {
+  return `gate_${suffix.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 48) || "default"}`;
+}
+export function createBlackboardEntryId(
+  suffix = crypto.randomUUID(),
+): BlackboardEntryId {
+  return `bb_${suffix.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 48) || "default"}`;
+}
+export function createWarRoomId(suffix = crypto.randomUUID()): WarRoomId {
+  return `wr_${suffix.replace(/[^A-Za-z0-9_-]/gu, "").slice(0, 48) || "default"}`;
+}
+
+// ---------------------------------------------------------------------------
+// Push / WebSocket events (Wave 2 / Phase A4)
+// ---------------------------------------------------------------------------
+
+export const ORG_V2_PUSH_EVENT_TYPES = [
+  "clone.status",
+  "clone.tool_log",
+  "clone.spawned",
+  "steering.ack",
+  "decision.upsert",
+  "blackboard.upsert",
+  "blackboard.update",
+  "gate.status",
+  "war_room.status",
+  "budget.warning",
+  "budget.alert",
+] as const;
+export type OrgV2PushEventType = (typeof ORG_V2_PUSH_EVENT_TYPES)[number];
+
+export type OrgV2PushEvent =
+  | {
+      type: "clone.status";
+      cloneId: CloneId;
+      status: MissionCloneStatus;
+      ts: IsoTimestamp;
+    }
+  | {
+      type: "clone.tool_log";
+      cloneId: CloneId;
+      chunk: string;
+      ts: IsoTimestamp;
+    }
+  | {
+      type: "clone.spawned";
+      clone: MissionClone;
+      ts: IsoTimestamp;
+    }
+  | {
+      type: "steering.ack";
+      event: SteeringEvent;
+      ts: IsoTimestamp;
+    }
+  | {
+      type: "decision.upsert";
+      card: DecisionCard;
+      ts: IsoTimestamp;
+    }
+  | {
+      type: "blackboard.upsert" | "blackboard.update";
+      entry: BlackboardEntry;
+      ts: IsoTimestamp;
+    }
+  | {
+      type: "gate.status";
+      gate: VerificationGate;
+      ts: IsoTimestamp;
+    }
+  | {
+      type: "war_room.status";
+      room: EphemeralWarRoom;
+      ts: IsoTimestamp;
+    }
+  | {
+      type: "budget.warning" | "budget.alert";
+      cloneId: CloneId;
+      level: "soft" | "hard";
+      tokenUsage?: number;
+      hardTokenLimit?: number;
+      softTokenLimit?: number;
+      ts: IsoTimestamp;
+    };
+
+export const DecisionResolveActionSchema = z.enum([
+  "accept",
+  "reject",
+  "ask_more",
+  "follow_up",
+]);
+export type DecisionResolveAction = z.infer<typeof DecisionResolveActionSchema>;
+
+/** Normalize Wave-2 alias `follow_up` onto frozen-spec `ask_more`. */
+export function normalizeDecisionResolveAction(
+  action: DecisionResolveAction,
+): "accept" | "reject" | "ask_more" {
+  if (action === "follow_up") return "ask_more";
+  return action;
+}

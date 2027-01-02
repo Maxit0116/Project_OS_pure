@@ -1,5 +1,5 @@
 /**
- * Organization v2 — backend Wave 1 barrel (Phases A1 + A2).
+ * Organization v2 — backend Wave 1+2 barrel (Phases A1–A4).
  *
  * Frontend workbench UI is intentionally out of scope (graph track).
  */
@@ -65,3 +65,95 @@ export {
   type SteerCloneInput,
   type SteerCloneResult,
 } from "./coordinator-service.js";
+
+export {
+  ArtifactContractRunner,
+  createArtifactContractRunner,
+  type ArtifactContractRunnerOptions,
+  type ArtifactValidateResult,
+} from "./artifact-contract.js";
+
+export {
+  SharedBlackboard,
+  createSharedBlackboard,
+  type BlackboardFilter,
+  type BlackboardPublishInput,
+  type BlackboardSubscriber,
+  type SharedBlackboardOptions,
+} from "./blackboard.js";
+
+export {
+  VerificationGateRunner,
+  createVerificationGateRunner,
+  type GateObjectiveSignals,
+  type RunGateResult,
+  type VerificationGateRunnerOptions,
+} from "./verification-gate.js";
+
+export {
+  WarRoomLifecycle,
+  createWarRoomLifecycle,
+  type CreateWarRoomInput,
+  type SummarizeWarRoomInput,
+  type WarRoomLifecycleOptions,
+} from "./war-room.js";
+
+export {
+  BudgetDeadlineGovernor,
+  createBudgetDeadlineGovernor,
+  type BudgetDeadlineGovernorOptions,
+  type BudgetObservation,
+  type TokenUsageDelta,
+} from "./budget-governor.js";
+
+export {
+  DecisionBridge,
+  createDecisionBridge,
+  type AdvisoryBridgeMapInput,
+  type DecisionBridgeOptions,
+  type ExecutiveBriefing,
+  type ResolveAdvisoryDecisionInput,
+} from "./decision-bridge.js";
+
+export {
+  OrgV2EventBus,
+  createOrgV2EventBus,
+  type OrgV2EventBusOptions,
+  type OrgV2EventListener,
+  type Unsubscribe as OrgV2Unsubscribe,
+} from "./ws-events.js";
+
+export {
+  OrganizationV2ApiFacade,
+  createOrganizationV2ApiFacade,
+  type OrganizationV2ApiFacadeOptions,
+} from "./api-facade.js";
+
+export {
+  ORGANIZATION_V2_ROUTE_PATHS,
+  ORG_V2_ARTIFACTS_DELIVER_PATH,
+  ORG_V2_ARTIFACTS_UPSERT_PATH,
+  ORG_V2_BLACKBOARD_PATH,
+  ORG_V2_BLUEPRINTS_PATH,
+  ORG_V2_BRIEFING_PATH,
+  ORG_V2_BUDGET_USAGE_PATH,
+  ORG_V2_CHARTER_PROMOTE_PATH,
+  ORG_V2_CHARTER_RESOLVE_PATH,
+  ORG_V2_CLONES_CREATE_PATH,
+  ORG_V2_CLONES_FORK_PATH,
+  ORG_V2_CLONES_PATH,
+  ORG_V2_DECISIONS_PATH,
+  ORG_V2_DECISIONS_RESOLVE_PATH,
+  ORG_V2_EVENTS_RECENT_PATH,
+  ORG_V2_GATES_RUN_PATH,
+  ORG_V2_GATES_UPSERT_PATH,
+  ORG_V2_ORGANIZATION_PATH,
+  ORG_V2_PODS_PATH,
+  ORG_V2_STEER_PATH,
+  ORG_V2_WAR_ROOMS_ARCHIVE_PATH,
+  ORG_V2_WAR_ROOMS_PATH,
+  createOrganizationV2RouteState,
+  registerOrganizationV2Routes,
+  type OrganizationV2RouteDeps,
+  type OrganizationV2RouteState,
+} from "./organization-v2-routes.js";
