@@ -28,6 +28,11 @@ export const CENTER_TAB_META: Record<CenterTab, CenterTabMeta> = {
     icon: 'view.organization',
     labelKey: 'centerTabs.organization',
   },
+  loops: {
+    id: 'loops',
+    icon: 'view.loops',
+    labelKey: 'centerTabs.loops',
+  },
   'spatial-captures': {
     id: 'spatial-captures',
     icon: 'view.spatialCaptures',

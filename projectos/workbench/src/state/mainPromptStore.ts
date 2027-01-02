@@ -72,6 +72,7 @@ const CENTER_SURFACES = new Set([
   'code',
   'spatial-captures',
   'organization',
+  'loops',
   'sessions',
 ])
 

@@ -45,6 +45,7 @@ export type StageRadialActionId =
   | 'diff-review'
   | 'diagram-graph'
   | 'github-graph'
+  | 'loops'
   | 'notifications'
   | 'reminder-graph'
   | 'schedule'
@@ -242,6 +243,12 @@ export function buildStageRadialSectors(): StageRadialSector[] {
           run: () => openCenterTab('github-graph'),
         },
         {
+          id: 'loops',
+          icon: 'view.loops',
+          labelKey: 'centerTabs.loops',
+          run: () => openCenterTab('loops'),
+        },
+        {
           id: 'spatial-captures',
           icon: 'view.spatialCaptures',
           labelKey: 'centerTabs.spatialCaptures',
@@ -434,6 +441,12 @@ export function resolveActiveStageHub(state: {
         icon: 'view.organization',
         labelKey: 'centerTabs.organization',
         sectorId: 'organization',
+      }
+    case 'loops':
+      return {
+        icon: 'view.loops',
+        labelKey: 'centerTabs.loops',
+        sectorId: 'graphs',
       }
     case 'browser':
       return { icon: 'view.browser', labelKey: 'centerTabs.browser', sectorId: 'tools' }

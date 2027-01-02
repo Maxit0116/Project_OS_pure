@@ -5,6 +5,7 @@ export type MainPromptDelivery =
   | 'wireframe'
   | 'reminder'
   | 'loops'
+  | 'organization_v2'
   | 'marketplace'
   | 'node'
   | 'chat'
@@ -17,7 +18,10 @@ export function resolveMainPromptDelivery(
   if (capability === 'reminder-authoring' || snapshot.surfaceId === 'reminder') {
     return 'reminder'
   }
-  if (capability === 'loop-authoring' || snapshot.surfaceId === 'organization') {
+  if (capability === 'organization-steer' || snapshot.surfaceId === 'organization') {
+    return 'organization_v2'
+  }
+  if (capability === 'loop-authoring' || snapshot.surfaceId === 'loops') {
     return 'loops'
   }
   if (capability === 'marketplace-compose' || snapshot.surfaceId === 'marketplace') {

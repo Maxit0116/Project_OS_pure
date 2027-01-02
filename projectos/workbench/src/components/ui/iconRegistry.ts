@@ -77,6 +77,7 @@ export const ICON_REGISTRY = {
   'view.codeFiles': lucide(FileCode2, '代码文件'),
   'view.diffReview': lucide(GitCompare, 'Diff 审阅'),
   'view.organization': lucide(Building2, '组织'),
+  'view.loops': lucide(Workflow, 'Loops'),
   'view.sessions': custom(SessionGraphIcon, '会话'),
   'view.browser': lucide(Globe, '浏览器'),
   'view.graphs': lucide(Network, '图谱'),

@@ -7,6 +7,7 @@ export type CenterTab =
   | 'code'
   | 'sessions'
   | 'organization'
+  | 'loops'
   | 'spatial-captures'
   | 'browser'
   | 'agent-flow'
@@ -28,6 +29,7 @@ export const PERSISTENT_CENTER_TABS: readonly CenterTab[] = [
   'code',
   'sessions',
   'organization',
+  'loops',
   'browser',
   'agent-flow',
 ]
@@ -46,6 +48,7 @@ export const ALL_CENTER_TABS: readonly CenterTab[] = [
   ...PINNED_CENTER_TABS,
   'sessions',
   'organization',
+  'loops',
   'spatial-captures',
   'browser',
   'agent-flow',
@@ -66,6 +69,7 @@ export const CENTER_TABS_WITH_LEFT_SIDEBAR: readonly CenterTab[] = [
   'spatial-captures',
   'sessions',
   'organization',
+  'loops',
 ]
 
 export function centerTabHasLeftSidebar(tab: CenterTab): boolean {
@@ -183,7 +187,7 @@ export function centerTabFromCanvasOverlay(overlay: string): CenterTab | null {
     case 'session':
       return 'sessions'
     case 'loop':
-      return 'organization'
+      return 'loops'
     case 'browser':
       return 'browser'
     case 'spatial':

@@ -5,6 +5,7 @@ export type PromptSurfaceId =
   | "code"
   | "spatial-captures"
   | "organization"
+  | "loops"
   | "sessions"
   | "diagram"
   | "wireframe"
@@ -30,6 +31,7 @@ export type PromptTargetId =
   | "wireframe"
   | "reminder"
   | "loops"
+  | "organization_v2"
   | "session-graph"
   | "github"
   | "browser"
@@ -47,6 +49,7 @@ export type PromptCapability =
   | "wireframe-generate"
   | "reminder-authoring"
   | "loop-authoring"
+  | "organization-steer"
   | "marketplace-compose"
   | "fallback-chat";
 
@@ -57,6 +60,7 @@ export const PROMPT_TARGET_IDS: readonly PromptTargetId[] = [
   "wireframe",
   "reminder",
   "loops",
+  "organization_v2",
   "session-graph",
   "github",
   "browser",

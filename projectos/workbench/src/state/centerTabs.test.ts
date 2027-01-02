@@ -29,7 +29,14 @@ describe('centerTabs helpers', () => {
       expect(centerTabHasLeftSidebar(tab)).toBe(withSidebar.has(tab))
     }
     expect([...withSidebar].sort()).toEqual(
-      ['code', 'function-map', 'organization', 'sessions', 'spatial-captures'].sort(),
+      [
+        'code',
+        'function-map',
+        'loops',
+        'organization',
+        'sessions',
+        'spatial-captures',
+      ].sort(),
     )
     expect(centerTabHasLeftSidebar('github-graph')).toBe(false)
     expect(centerTabHasLeftSidebar('reminder-graph')).toBe(false)

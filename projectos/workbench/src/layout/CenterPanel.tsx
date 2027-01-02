@@ -11,6 +11,7 @@ import DiffReviewPanel from '../components/DiffReview/DiffReviewPanel'
 import CodeEditorWorkspace from '../components/CodeEditor/CodeEditorWorkspace'
 import { hasOpenEditorFiles } from '../components/CodeEditor/editorPaneHelpers'
 import LoopGraphOverlay from '../components/LoopGraph/LoopGraphOverlay'
+import OrganizationV2Canvas from '../components/OrganizationV2/OrganizationV2Canvas'
 import SessionGraphOverlay from '../components/SessionGraph/SessionGraphOverlay'
 import SpatialCapturesPanel from '../components/SpatialCaptures/SpatialCapturesPanel'
 import SpatialCaptureOverlay from '../components/SpatialCaptures/SpatialCaptureOverlay'
@@ -196,6 +197,10 @@ export default function CenterPanel({ mapBleed }: Props) {
           active={isActive('organization')}
           open={isOpen('organization')}
         >
+          <OrganizationV2Canvas />
+        </PersistentTabSlot>
+
+        <PersistentTabSlot tab="loops" active={isActive('loops')} open={isOpen('loops')}>
           <LoopGraphOverlay />
         </PersistentTabSlot>
 

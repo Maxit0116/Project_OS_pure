@@ -12,7 +12,8 @@
  * - chromePatchForCenterTab only dismisses overlays; it never mutates leftPanelOpen.
  *
  * Sessions docks WorkingSessionRail into the left sidebar (not the canvas).
- * Organization docks LoopGraphRail into the left sidebar the same way.
+ * Loops docks LoopGraphRail into the left sidebar the same way.
+ * Organization docks a thin Org roster rail (Organization v2).
  */
 
 import type { CenterTab } from './centerTabs'
@@ -32,17 +33,22 @@ export type CanvasOverlayKind =
   | 'settings'
 
 /**
- * Organization and Sessions render when that center tab is current.
+ * Sessions / Loops / Organization render when that center tab is current.
  * Floating overlays no longer cover these tabs (unified CenterTab system);
  * `overlay` is retained for call-site compatibility.
  */
 export function graphTabVisibility(
   centerTab: CenterTab,
   _overlay: CanvasOverlayKind,
-): { sessionGraphOpen: boolean; loopGraphOpen: boolean } {
+): {
+  sessionGraphOpen: boolean
+  loopGraphOpen: boolean
+  organizationOpen: boolean
+} {
   return {
     sessionGraphOpen: centerTab === 'sessions',
-    loopGraphOpen: centerTab === 'organization',
+    loopGraphOpen: centerTab === 'loops',
+    organizationOpen: centerTab === 'organization',
   }
 }
 

@@ -7,6 +7,7 @@ import { useMarketplaceComposeStore } from '../../../state/marketplaceComposeSto
 import { useReminderGraphStore } from '../../../state/reminderGraphStore'
 import { useWorkbenchStore } from '../../../state/workbenchStore'
 import { clearSubmittedMainPromptDraft, useMainPromptStore } from '../../../state/mainPromptStore'
+import { useOrganizationV2Store } from '../../OrganizationV2/state/organizationV2Store'
 import { fillDraftIfEmpty } from './fillDraftIfEmpty'
 import { resolveMainPromptDelivery } from './resolveMainPromptDelivery'
 
@@ -124,6 +125,13 @@ export async function submitMainPromptToCurrentSurface(
     if (delivery === 'loops') {
       const loop = useLoopGraphStore.getState()
       fillDraftIfEmpty(loop.composerDraft, text, loop.setComposerDraft)
+      useMainPromptStore.getState().close({ saveDraft: false })
+      return { ok: true, filled: true }
+    }
+
+    if (delivery === 'organization_v2') {
+      const org = useOrganizationV2Store.getState()
+      fillDraftIfEmpty(org.composerDraft, text, org.setComposerDraft)
       useMainPromptStore.getState().close({ saveDraft: false })
       return { ok: true, filled: true }
     }

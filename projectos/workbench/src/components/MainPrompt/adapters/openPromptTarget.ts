@@ -51,6 +51,10 @@ export async function openPromptTarget(
     }
     return
   }
+  if (target === 'organization_v2') {
+    chat.setOrganizationOpen(true)
+    return
+  }
   if (target === 'session-graph') {
     chat.setCanvasOverlay('none')
     workbench.setCenterTab('sessions')
@@ -145,7 +149,7 @@ export async function waitUntilPromptTargetReady(
     await waitForReady(
       () =>
         stillSameProject() &&
-        useWorkbenchStore.getState().centerTab === 'organization' &&
+        useWorkbenchStore.getState().centerTab === 'loops' &&
         useLoopGraphStore.getState().document != null &&
         !useLoopGraphStore.getState().authoringBusy,
       (listener) => {
@@ -156,6 +160,14 @@ export async function waitUntilPromptTargetReady(
           unsubWorkbench()
         }
       },
+    )
+    return
+  }
+
+  if (target === 'organization_v2') {
+    await waitForReady(
+      () => stillSameProject() && useWorkbenchStore.getState().centerTab === 'organization',
+      (listener) => useWorkbenchStore.subscribe(listener),
     )
   }
 }

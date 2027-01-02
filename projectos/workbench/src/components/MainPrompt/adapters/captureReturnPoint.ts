@@ -31,6 +31,7 @@ export async function restoreMainPromptReturnPoint(
     point.centerTab === 'spatial-captures' ||
     point.centerTab === 'code' ||
     point.centerTab === 'organization' ||
+    point.centerTab === 'loops' ||
     point.centerTab === 'sessions'
   ) {
     workbench.setCenterTab(point.centerTab)
