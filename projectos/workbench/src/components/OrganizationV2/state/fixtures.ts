@@ -633,4 +633,51 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       overrideRules: [],
     },
   ],
+  gates: [
+    {
+      id: 'gate_vitest_sweep',
+      cloneId: 'clone_vitest_sweep',
+      status: 'circuit_open',
+      attemptCount: 2,
+      maxRetries: 2,
+      lastErrorSummary: 'vitest-sweep failed clean-context verify twice',
+    },
+  ],
+  blackboard: [
+    {
+      id: 'bb_eng_risk',
+      key: 'eng.budget.pressure',
+      contentType: 'risk',
+      podId: 'pod_engineering',
+      authorCloneId: 'clone_agent_v14_loop',
+      updatedAtLabel: '11:05',
+    },
+    {
+      id: 'bb_qa_status',
+      key: 'qa.gate.circuit',
+      contentType: 'status',
+      podId: 'pod_qa',
+      authorCloneId: 'clone_vitest_sweep',
+      updatedAtLabel: '11:01',
+    },
+  ],
+  warRooms: [
+    {
+      id: 'wr_eng_burst',
+      podId: 'pod_engineering',
+      title: 'Wave 3 polish war room',
+      status: 'open',
+      participantCloneIds: ['clone_agent_v14_loop', 'clone_graph_ui'],
+    },
+  ],
+  budgetAlerts: [
+    {
+      cloneId: 'clone_agent_v14_loop',
+      level: 'soft',
+      kind: 'warning',
+      tokenUsage: 28_400,
+      softTokenLimit: 80_000,
+      hardTokenLimit: 120_000,
+    },
+  ],
 }

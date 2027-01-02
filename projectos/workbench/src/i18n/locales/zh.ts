@@ -6315,6 +6315,18 @@ const zh = {
       l2: 'Esc 回到 L1。点击蓝图打开档案；点击分身胶囊打开工作区。',
       roster: '对比蓝图后执行克隆或替换。',
     },
+    primitives: {
+      gateCircuit: '验证闸断路已打开（{attempts}/{max}）',
+      gateCircuitShort: '验证闸 · 断路',
+      budgetHard: '预算 · 硬暂停',
+      budgetSoft: '预算 · 软警告',
+      blackboard: '黑板 · {key}',
+      warRoom: '作战室 · {title}',
+      cloneGateOpen: '验证闸断路已打开',
+      cloneBudgetHard: '预算硬顶暂停',
+      cloneBudgetSoft: '预算警告',
+      cloneWarRoom: '作战室进行中',
+    },
   },
 } satisfies Messages
 

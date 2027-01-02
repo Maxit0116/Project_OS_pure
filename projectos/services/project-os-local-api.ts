@@ -6489,6 +6489,119 @@ export class ProjectOSLocalApi implements ProjectOSApi {
     return first;
   }
 
+
+  async getOrganizationV2(
+    _projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").Organization> {
+    throw new Error(
+      "Organization v2 LocalApi host is provided by origin/agent (A4). Use organizationV2Client mock/HTTP fallback on graph.",
+    );
+  }
+
+  async listOrganizationV2Pods(
+    _projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").DepartmentPod[]> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async listOrganizationV2Blueprints(
+    _projectId: string,
+  ): Promise<import("../contracts/organization-v2.js").NextGenBotBlueprint[]> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async listOrganizationV2Clones(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["listOrganizationV2Clones"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").MissionClone[]> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async createOrganizationV2Clone(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["createOrganizationV2Clone"]>[0],
+  ): ReturnType<import("../contracts/api.js").ProjectOSApi["createOrganizationV2Clone"]> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async forkOrganizationV2Clone(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["forkOrganizationV2Clone"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").MissionClone> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async resolveOrganizationV2Charter(
+    _projectId: string,
+    _cloneId: import("../contracts/organization-v2.js").CloneId,
+  ): Promise<import("../contracts/organization-v2.js").ResolvedCharter> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async steerOrganizationV2Clone(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["steerOrganizationV2Clone"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").SteeringAck> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async listOrganizationV2DecisionCards(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["listOrganizationV2DecisionCards"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").DecisionCard[]> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async resolveOrganizationV2DecisionCard(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["resolveOrganizationV2DecisionCard"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").DecisionCard> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async publishOrganizationV2Blackboard(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["publishOrganizationV2Blackboard"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").BlackboardEntry> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async deliverOrganizationV2Artifact(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["deliverOrganizationV2Artifact"]>[0],
+  ): Promise<{ ok: boolean; failedChecks: string[] }> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async runOrganizationV2VerificationGate(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["runOrganizationV2VerificationGate"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").VerificationGate> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async createOrganizationV2WarRoom(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["createOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").EphemeralWarRoom> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async archiveOrganizationV2WarRoom(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["archiveOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../contracts/organization-v2.js").EphemeralWarRoom> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async recordOrganizationV2BudgetUsage(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["recordOrganizationV2BudgetUsage"]>[0],
+  ): ReturnType<import("../contracts/api.js").ProjectOSApi["recordOrganizationV2BudgetUsage"]> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  async getOrganizationV2ExecutiveBriefing(
+    _request: Parameters<import("../contracts/api.js").ProjectOSApi["getOrganizationV2ExecutiveBriefing"]>[0],
+  ): ReturnType<import("../contracts/api.js").ProjectOSApi["getOrganizationV2ExecutiveBriefing"]> {
+    throw new Error("Organization v2 LocalApi host is provided by origin/agent (A4).");
+  }
+
+  streamOrganizationV2Events(
+    _projectId: string,
+    _cb: (event: import("../contracts/organization-v2.js").OrgV2PushEvent) => void,
+  ): import("../contracts/api.js").Disposable {
+    return { dispose() {} };
+  }
+
   streamAgentRun(
     runId: string,
     cb: (event: AgentRunEvent) => void,

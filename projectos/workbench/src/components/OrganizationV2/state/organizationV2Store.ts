@@ -1,8 +1,18 @@
 import { create } from 'zustand'
+import type { OrgV2PushEvent } from '../../../../../contracts/organization-v2'
 import {
+  configureOrganizationV2Client,
   organizationV2Client,
   looksLikeClonePrompt,
 } from '../client/organizationV2Client'
+import {
+  mapBlackboard,
+  mapBudgetEvent,
+  mapDomainClone,
+  mapDomainDecisionCard,
+  mapGate,
+  mapWarRoom,
+} from '../client/a4Mappers'
 import {
   buildSpotlightTarget,
   type SpotlightInput,
@@ -22,6 +32,7 @@ import type {
   RuleDiffPreview,
   RuleId,
   SpotlightTarget,
+  ToolLogEntry,
   ZoomLevel,
 } from './types'
 
@@ -69,7 +80,13 @@ interface OrganizationV2Store {
   toggleInheritedCollapsed: () => void
   launchCloneFromRuleDiff: () => Promise<CloneId | null>
   ingestOrganizationPrompt: (text: string) => Promise<'filled' | 'rule_diff' | 'steered'>
+  hydrateFromBackend: (projectId?: string) => Promise<void>
+  applyPushEvent: (event: OrgV2PushEvent) => void
+  startEventSubscription: (projectId?: string) => void
+  stopEventSubscription: () => void
 }
+
+let eventSubscription: { dispose(): void } | null = null
 
 function initialState() {
   const snapshot = structuredClone(DEFAULT_ORG_V2_FIXTURE)
@@ -447,7 +464,170 @@ export const useOrganizationV2Store = create<OrganizationV2Store>((set, get) => 
     set({ composerDraft: trimmed })
     return 'filled'
   },
+
+  hydrateFromBackend: async (projectId) => {
+    if (projectId) configureOrganizationV2Client({ projectId })
+    const snapshot = await organizationV2Client.getSnapshot()
+    set((state) => ({
+      snapshot,
+      viewMode: state.viewMode || snapshot.defaultView,
+    }))
+  },
+
+  applyPushEvent: (event) => {
+    set((state) => {
+      let snapshot = state.snapshot
+
+      switch (event.type) {
+        case 'clone.status': {
+          snapshot = {
+            ...snapshot,
+            clones: snapshot.clones.map((clone) =>
+              clone.id === event.cloneId ? { ...clone, status: event.status } : clone,
+            ),
+          }
+          break
+        }
+        case 'clone.tool_log': {
+          const entry: ToolLogEntry = {
+            id: `tl_${Date.now()}`,
+            tsLabel: event.ts.slice(11, 16) || 'now',
+            tool: 'tool',
+            summary: event.chunk.slice(0, 160),
+          }
+          snapshot = {
+            ...snapshot,
+            clones: snapshot.clones.map((clone) =>
+              clone.id === event.cloneId
+                ? { ...clone, toolLog: [...clone.toolLog, entry].slice(-80) }
+                : clone,
+            ),
+          }
+          break
+        }
+        case 'clone.spawned': {
+          snapshot = upsertClone(snapshot, mapDomainClone(event.clone))
+          break
+        }
+        case 'steering.ack': {
+          const cloneId = event.event.cloneId
+          snapshot = {
+            ...snapshot,
+            clones: snapshot.clones.map((clone) => {
+              if (clone.id !== cloneId) return clone
+              return {
+                ...clone,
+                messages: [
+                  ...clone.messages,
+                  stampMessage({
+                    role: 'system',
+                    text: `ACK ${event.event.class}: ${event.event.text}`,
+                    steeringClass: event.event.class,
+                    forkedCloneId: event.event.forkedCloneId as CloneId | undefined,
+                    conflictCardId: event.event.decisionCardId as DecisionCardId | undefined,
+                  }),
+                ],
+              }
+            }),
+          }
+          break
+        }
+        case 'decision.upsert': {
+          const mapped = mapDomainDecisionCard(event.card)
+          const exists = snapshot.decisions.some((d) => d.id === mapped.id)
+          snapshot = {
+            ...snapshot,
+            decisions: exists
+              ? snapshot.decisions.map((d) => (d.id === mapped.id ? mapped : d))
+              : [mapped, ...snapshot.decisions],
+          }
+          break
+        }
+        case 'blackboard.upsert':
+        case 'blackboard.update': {
+          const mapped = mapBlackboard(entryOrThrow(event))
+          const exists = snapshot.blackboard.some((b) => b.id === mapped.id)
+          snapshot = {
+            ...snapshot,
+            blackboard: exists
+              ? snapshot.blackboard.map((b) => (b.id === mapped.id ? mapped : b))
+              : [mapped, ...snapshot.blackboard].slice(0, 12),
+          }
+          break
+        }
+        case 'gate.status': {
+          const mapped = mapGate(event.gate)
+          const exists = snapshot.gates.some((g) => g.id === mapped.id)
+          snapshot = {
+            ...snapshot,
+            gates: exists
+              ? snapshot.gates.map((g) => (g.id === mapped.id ? mapped : g))
+              : [mapped, ...snapshot.gates],
+          }
+          break
+        }
+        case 'war_room.status': {
+          const mapped = mapWarRoom(event.room)
+          const exists = snapshot.warRooms.some((w) => w.id === mapped.id)
+          snapshot = {
+            ...snapshot,
+            warRooms: exists
+              ? snapshot.warRooms.map((w) => (w.id === mapped.id ? mapped : w))
+              : [mapped, ...snapshot.warRooms],
+          }
+          break
+        }
+        case 'budget.warning':
+        case 'budget.alert': {
+          const mapped = mapBudgetEvent(event)
+          snapshot = {
+            ...snapshot,
+            budgetAlerts: [
+              mapped,
+              ...snapshot.budgetAlerts.filter((a) => a.cloneId !== mapped.cloneId),
+            ].slice(0, 8),
+            clones: snapshot.clones.map((clone) =>
+              clone.id === mapped.cloneId && mapped.tokenUsage !== undefined
+                ? {
+                    ...clone,
+                    budget: {
+                      ...clone.budget,
+                      usedTokens: mapped.tokenUsage,
+                      softTokenLimit: mapped.softTokenLimit ?? clone.budget.softTokenLimit,
+                      hardTokenLimit: mapped.hardTokenLimit ?? clone.budget.hardTokenLimit,
+                    },
+                    status: mapped.level === 'hard' ? 'paused' : clone.status,
+                  }
+                : clone,
+            ),
+          }
+          break
+        }
+        default:
+          break
+      }
+
+      return { snapshot }
+    })
+  },
+
+  startEventSubscription: (projectId) => {
+    if (projectId) configureOrganizationV2Client({ projectId })
+    eventSubscription?.dispose()
+    eventSubscription = organizationV2Client.subscribeEvents((event) => {
+      get().applyPushEvent(event)
+    })
+  },
+
+  stopEventSubscription: () => {
+    eventSubscription?.dispose()
+    eventSubscription = null
+  },
 }))
+
+function entryOrThrow(event: Extract<OrgV2PushEvent, { type: 'blackboard.upsert' | 'blackboard.update' }>) {
+  return event.entry
+}
 
 export function selectVisibleSemanticBudget(state: OrganizationV2Store) {
   return budgetSemanticNodes({

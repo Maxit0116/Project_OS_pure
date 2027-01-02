@@ -22,6 +22,13 @@ export default function CleanCloneWorkspace({ clone }: Props) {
 
   const blueprint = snapshot.blueprints.find((b) => b.id === clone.blueprintId)
   const running = clone.status === 'running' || clone.status === 'verifying'
+  const gate = snapshot.gates.find((g) => g.cloneId === clone.id)
+  const budgetAlert = snapshot.budgetAlerts.find((a) => a.cloneId === clone.id)
+  const warRoom = snapshot.warRooms.find(
+    (room) =>
+      (room.status === 'open' || room.status === 'summarizing') &&
+      room.participantCloneIds.includes(clone.id),
+  )
 
   const submit = () => {
     const text = draft.trim()
@@ -39,6 +46,27 @@ export default function CleanCloneWorkspace({ clone }: Props) {
             {blueprint?.displayName[lang] ?? clone.blueprintId} ·{' '}
             {ts(`organizationV2.cloneStatus.${clone.status}`)}
             {running ? ` · ${ts('organizationV2.workspace.runningHint')}` : ''}
+          </div>
+          <div className={styles.primitiveBadgeRow} data-clone-primitives="">
+            {gate?.status === 'circuit_open' ? (
+              <span className={styles.primitiveBadge} data-primitive="gate">
+                {ts('organizationV2.primitives.cloneGateOpen')}
+              </span>
+            ) : null}
+            {budgetAlert?.level === 'hard' ? (
+              <span className={styles.primitiveBadge} data-primitive="budget" data-budget-level="hard">
+                {ts('organizationV2.primitives.cloneBudgetHard')}
+              </span>
+            ) : budgetAlert ? (
+              <span className={styles.primitiveBadge} data-primitive="budget" data-budget-level="soft">
+                {ts('organizationV2.primitives.cloneBudgetSoft')}
+              </span>
+            ) : null}
+            {warRoom ? (
+              <span className={styles.primitiveBadge} data-primitive="war_room">
+                {ts('organizationV2.primitives.cloneWarRoom')}
+              </span>
+            ) : null}
           </div>
         </div>
       </div>

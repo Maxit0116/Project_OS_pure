@@ -1049,6 +1049,117 @@ export class NotConnectedTransport implements ProjectOSApi {
     return transportNotConnected();
   }
 
+
+  async getOrganizationV2(
+    _projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").Organization> {
+    return transportNotConnected();
+  }
+
+  async listOrganizationV2Pods(
+    _projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").DepartmentPod[]> {
+    return transportNotConnected();
+  }
+
+  async listOrganizationV2Blueprints(
+    _projectId: string,
+  ): Promise<import("../../contracts/organization-v2.js").NextGenBotBlueprint[]> {
+    return transportNotConnected();
+  }
+
+  async listOrganizationV2Clones(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["listOrganizationV2Clones"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").MissionClone[]> {
+    return transportNotConnected();
+  }
+
+  async createOrganizationV2Clone(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["createOrganizationV2Clone"]>[0],
+  ): ReturnType<import("../../contracts/api.js").ProjectOSApi["createOrganizationV2Clone"]> {
+    return transportNotConnected();
+  }
+
+  async forkOrganizationV2Clone(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["forkOrganizationV2Clone"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").MissionClone> {
+    return transportNotConnected();
+  }
+
+  async resolveOrganizationV2Charter(
+    _projectId: string,
+    _cloneId: import("../../contracts/organization-v2.js").CloneId,
+  ): Promise<import("../../contracts/organization-v2.js").ResolvedCharter> {
+    return transportNotConnected();
+  }
+
+  async steerOrganizationV2Clone(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["steerOrganizationV2Clone"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").SteeringAck> {
+    return transportNotConnected();
+  }
+
+  async listOrganizationV2DecisionCards(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["listOrganizationV2DecisionCards"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").DecisionCard[]> {
+    return transportNotConnected();
+  }
+
+  async resolveOrganizationV2DecisionCard(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["resolveOrganizationV2DecisionCard"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").DecisionCard> {
+    return transportNotConnected();
+  }
+
+  async publishOrganizationV2Blackboard(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["publishOrganizationV2Blackboard"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").BlackboardEntry> {
+    return transportNotConnected();
+  }
+
+  async deliverOrganizationV2Artifact(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["deliverOrganizationV2Artifact"]>[0],
+  ): Promise<{ ok: boolean; failedChecks: string[] }> {
+    return transportNotConnected();
+  }
+
+  async runOrganizationV2VerificationGate(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["runOrganizationV2VerificationGate"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").VerificationGate> {
+    return transportNotConnected();
+  }
+
+  async createOrganizationV2WarRoom(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["createOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").EphemeralWarRoom> {
+    return transportNotConnected();
+  }
+
+  async archiveOrganizationV2WarRoom(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["archiveOrganizationV2WarRoom"]>[0],
+  ): Promise<import("../../contracts/organization-v2.js").EphemeralWarRoom> {
+    return transportNotConnected();
+  }
+
+  async recordOrganizationV2BudgetUsage(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["recordOrganizationV2BudgetUsage"]>[0],
+  ): ReturnType<import("../../contracts/api.js").ProjectOSApi["recordOrganizationV2BudgetUsage"]> {
+    return transportNotConnected();
+  }
+
+  async getOrganizationV2ExecutiveBriefing(
+    _request: Parameters<import("../../contracts/api.js").ProjectOSApi["getOrganizationV2ExecutiveBriefing"]>[0],
+  ): ReturnType<import("../../contracts/api.js").ProjectOSApi["getOrganizationV2ExecutiveBriefing"]> {
+    return transportNotConnected();
+  }
+
+  streamOrganizationV2Events(
+    _projectId: string,
+    _cb: (event: import("../../contracts/organization-v2.js").OrgV2PushEvent) => void,
+  ): Disposable {
+    transportNotConnected();
+  }
+
   streamAgentRun(
     _runId: string,
     _cb: (event: AgentRunEvent) => void,
