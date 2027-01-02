@@ -1,4 +1,8 @@
-import type { OrganizationSnapshot } from './types'
+import type {
+  CharterRule,
+  OrganizationSnapshot,
+  OrgDecisionCard,
+} from './types'
 
 const nowBudget = (used: number, soft = 80_000, hard = 120_000) => ({
   softTokenLimit: soft,
@@ -6,11 +10,168 @@ const nowBudget = (used: number, soft = 80_000, hard = 120_000) => ({
   usedTokens: used,
 })
 
-/** Realistic default fixtures for Wave 1 interactive Command Map / Roster. */
+const rule = (
+  id: CharterRule['id'],
+  tier: CharterRule['tier'],
+  statement: string,
+  overridePolicy: CharterRule['overridePolicy'] = 'allow_override',
+  kind: CharterRule['kind'] = 'constraint',
+): CharterRule => ({
+  id,
+  tier,
+  kind,
+  statement,
+  overridePolicy,
+  enabled: true,
+  fingerprint: `${kind}:${statement.toLowerCase().replace(/\s+/g, '_')}`,
+})
+
+const DECISION_ACTIONS = [
+  { id: 'accept' as const, label: { en: 'Accept', zh: '采纳' } },
+  { id: 'reject' as const, label: { en: 'Reject', zh: '驳回' } },
+  { id: 'ask_more' as const, label: { en: 'Follow-up', zh: '追问' } },
+]
+
+const OPEN_DECISIONS: OrgDecisionCard[] = [
+  {
+    id: 'dc_budget_eng',
+    variant: 'budget',
+    severity: 'irreversible_high_risk',
+    title: {
+      en: 'Hard budget stop on agent-V14 Loop',
+      zh: 'agent-V14 Loop 预算硬顶',
+    },
+    body: {
+      en: 'Clone will pause workers once hard token ceiling is hit within ~12 minutes.',
+      zh: '按当前消耗，约 12 分钟内触及硬顶并将暂停 Worker。',
+    },
+    recommendedOption: {
+      en: 'Raise soft ceiling + keep hard stop',
+      zh: '提高软顶并保留硬停',
+    },
+    rationale: {
+      en: 'Preserves verification gate budget while unblocking UI polish.',
+      zh: '在不放开验证预算的前提下继续 UI 打磨。',
+    },
+    status: 'open',
+    spotlight: {
+      podId: 'pod_engineering',
+      blueprintId: 'nbp_project_os_engineer',
+      cloneId: 'clone_agent_v14_loop',
+    },
+    actions: DECISION_ACTIONS,
+  },
+  {
+    id: 'dc_advisor_unknown',
+    variant: 'advisory',
+    severity: 'recommended',
+    title: {
+      en: 'Unknown-unknown: graph UI fork may drift charter',
+      zh: '未知未知：graph UI 分身可能漂移宪章',
+    },
+    body: {
+      en: 'Proactive Advisor detected a missing verification gate for satellite UI clones.',
+      zh: '顾问检测到卫星 UI 分身缺少验证闸。',
+    },
+    recommendedOption: {
+      en: 'Attach verify_then_merge gate',
+      zh: '挂上 verify_then_merge 闸门',
+    },
+    rationale: {
+      en: 'Two-strike circuit already tripped once on a sibling track.',
+      zh: '同轨兄弟分身已触发过一次两击断路。',
+    },
+    status: 'open',
+    spotlight: {
+      podId: 'pod_engineering',
+      blueprintId: 'nbp_project_os_engineer',
+      cloneId: 'clone_graph_ui',
+    },
+    actions: DECISION_ACTIONS,
+  },
+  {
+    id: 'dc_gate_2strike',
+    variant: 'approval',
+    severity: 'irreversible_high_risk',
+    title: {
+      en: 'Verification Gate 2-strike escalation',
+      zh: '验证闸两击升级',
+    },
+    body: {
+      en: 'vitest-sweep failed clean-context verify twice; circuit is open.',
+      zh: 'vitest-sweep 干净上下文验证连续失败两次，断路已打开。',
+    },
+    recommendedOption: {
+      en: 'Human review failing contract before retry',
+      zh: '人工审阅失败契约后再重试',
+    },
+    rationale: {
+      en: 'Auto-retry risks burning remaining QA budget.',
+      zh: '自动重试会烧掉剩余质量舱预算。',
+    },
+    status: 'open',
+    spotlight: {
+      podId: 'pod_qa',
+      blueprintId: 'nbp_qa_sentinel',
+      cloneId: 'clone_vitest_sweep',
+    },
+    actions: DECISION_ACTIONS,
+  },
+  {
+    id: 'dc_org_expand',
+    variant: 'org_expansion',
+    severity: 'nice_to_have',
+    title: {
+      en: 'Promote clone rule into Blueprint charter',
+      zh: '将分身规则晋升到原型宪章',
+    },
+    body: {
+      en: 'Lead Bot proposes promoting “never mutate public API mid-loop” to Blueprint tier.',
+      zh: 'Lead Bot 提议将「循环中途不得改动公共 API」晋升到蓝图层。',
+    },
+    recommendedOption: {
+      en: 'Promote with forbid_override',
+      zh: '晋升并 forbid_override',
+    },
+    rationale: {
+      en: 'Rule already succeeded on two clones with zero regressions.',
+      zh: '该规则已在两个分身上成功且零回归。',
+    },
+    status: 'open',
+    spotlight: {
+      podId: 'pod_engineering',
+      blueprintId: 'nbp_project_os_engineer',
+    },
+    actions: DECISION_ACTIONS,
+  },
+]
+
+/** Realistic default fixtures for interactive Command Map / Roster / Wave 2 drawers. */
 export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
   id: 'org_project_os',
   name: { en: 'Project OS', zh: 'Project OS' },
   defaultView: 'command_map',
+  orgRules: [
+    rule('rule_org_privacy', 'org', 'Never export experience without explicit opt-in', 'forbid_override', 'privacy'),
+    rule('rule_org_verify', 'org', 'Verification gate required before merge', 'inherit', 'verification'),
+  ],
+  podRules: {
+    pod_engineering: [
+      rule('rule_pod_eng_api', 'pod', 'Public API changes require dual review', 'forbid_override'),
+      rule('rule_pod_eng_budget', 'pod', 'Soft budget warn at 75%', 'allow_override', 'budget'),
+    ],
+    pod_design: [rule('rule_pod_design_motion', 'pod', 'Respect prefers-reduced-motion', 'forbid_override')],
+    pod_qa: [rule('rule_pod_qa_clean', 'pod', 'Run gates in clean worktree only', 'forbid_override', 'verification')],
+    pod_ops: [rule('rule_pod_ops_release', 'pod', 'No silent environment mutations', 'inherit')],
+  },
+  executiveBriefing: {
+    leadBotName: { en: 'Project OS Engineer', zh: 'Project OS 工程师' },
+    summary: {
+      en: '4 open decisions · Engineering budget pressure · QA circuit open on vitest-sweep.',
+      zh: '4 张待决卡 · 工程舱预算承压 · vitest-sweep 断路已开。',
+    },
+  },
+  decisions: OPEN_DECISIONS,
   pods: [
     {
       id: 'pod_engineering',
@@ -86,6 +247,62 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       privacyOptIn: false,
       passRate: 0.91,
       experienceCount: 214,
+      oneSentencePrompt: {
+        en: 'Ship Project OS workbench loops with verified gates and charter-safe clones.',
+        zh: '以验证闸与宪章安全分身交付 Project OS 工作台循环。',
+      },
+      versionLabel: 'v14.2',
+      charterRules: [
+        rule('rule_bp_eng_no_api', 'blueprint', 'Never mutate public API mid-loop', 'forbid_override'),
+        rule('rule_bp_eng_ui_first', 'blueprint', 'Prefer UI-complete before backend rewrite', 'allow_override'),
+        rule('rule_bp_eng_tests', 'blueprint', 'Land Vitest coverage with every clone', 'inherit', 'verification'),
+      ],
+      playbookLoops: [
+        {
+          id: 'ploop_ship_ui',
+          name: { en: 'Ship UI Loop', zh: '交付 UI 循环' },
+          stepCount: 5,
+        },
+        {
+          id: 'ploop_verify_merge',
+          name: { en: 'Verify then Merge', zh: '验证后合并' },
+          stepCount: 4,
+        },
+      ],
+      experienceLedger: [
+        {
+          id: 'exp_1',
+          label: { en: 'Wave 1 shell swap landed', zh: 'Wave 1 壳层切换落地' },
+          delta: 6,
+          atLabel: '2h ago',
+        },
+        {
+          id: 'exp_2',
+          label: { en: 'Steering badge ACK latency < 1s', zh: '转向徽章 ACK < 1s' },
+          delta: 4,
+          atLabel: 'yesterday',
+        },
+        {
+          id: 'exp_3',
+          label: { en: 'Charter forbid_override caught API drift', zh: 'forbid_override 拦住 API 漂移' },
+          delta: 4,
+          atLabel: '3d ago',
+        },
+      ],
+      historicalClones: [
+        {
+          id: 'clone_hist_wave1',
+          title: 'wave1-shell',
+          outcome: 'succeeded',
+          closedAtLabel: 'yesterday',
+        },
+        {
+          id: 'clone_hist_radial',
+          title: 'radial-sector',
+          outcome: 'archived',
+          closedAtLabel: '4d ago',
+        },
+      ],
     },
     {
       id: 'nbp_graph_systems',
@@ -103,6 +320,30 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       privacyOptIn: false,
       passRate: 0.84,
       experienceCount: 77,
+      oneSentencePrompt: {
+        en: 'Keep semantic graphs readable under the 40-node budget.',
+        zh: '在 40 节点预算内保持语义图谱可读。',
+      },
+      versionLabel: 'v3.1',
+      charterRules: [
+        rule('rule_bp_graph_cap', 'blueprint', 'Aggregate when semantic nodes exceed 40', 'forbid_override'),
+      ],
+      playbookLoops: [
+        {
+          id: 'ploop_graph_layout',
+          name: { en: 'Layout Pass', zh: '布局一遍' },
+          stepCount: 3,
+        },
+      ],
+      experienceLedger: [
+        {
+          id: 'exp_g1',
+          label: { en: 'L2 expansion camera tuned', zh: 'L2 展开相机调优' },
+          delta: 3,
+          atLabel: '1d ago',
+        },
+      ],
+      historicalClones: [],
     },
     {
       id: 'nbp_spatial_designer',
@@ -120,6 +361,37 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       privacyOptIn: true,
       passRate: 0.88,
       experienceCount: 143,
+      oneSentencePrompt: {
+        en: 'Polish spatial chrome without card clutter in the hero.',
+        zh: '打磨空间壳层，英雄区不加卡片噪音。',
+      },
+      versionLabel: 'v7.0',
+      charterRules: [
+        rule('rule_bp_design_hero', 'blueprint', 'No cards in hero viewport', 'forbid_override'),
+      ],
+      playbookLoops: [
+        {
+          id: 'ploop_hero_pass',
+          name: { en: 'Hero Polish Pass', zh: '英雄区打磨' },
+          stepCount: 4,
+        },
+      ],
+      experienceLedger: [
+        {
+          id: 'exp_d1',
+          label: { en: 'Motion reduced-path verified', zh: '减少动效路径已验证' },
+          delta: 5,
+          atLabel: '5h ago',
+        },
+      ],
+      historicalClones: [
+        {
+          id: 'clone_hist_tokens',
+          title: 'token-pass',
+          outcome: 'succeeded',
+          closedAtLabel: '1w ago',
+        },
+      ],
     },
     {
       id: 'nbp_qa_sentinel',
@@ -137,6 +409,30 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       privacyOptIn: false,
       passRate: 0.95,
       experienceCount: 301,
+      oneSentencePrompt: {
+        en: 'Hold verification gates to two-strike circuit discipline.',
+        zh: '坚持验证闸两击断路纪律。',
+      },
+      versionLabel: 'v9.4',
+      charterRules: [
+        rule('rule_bp_qa_two', 'blueprint', 'Two-strike then escalate', 'forbid_override', 'verification'),
+      ],
+      playbookLoops: [
+        {
+          id: 'ploop_gate_run',
+          name: { en: 'Gate Sweep', zh: '闸门扫掠' },
+          stepCount: 6,
+        },
+      ],
+      experienceLedger: [
+        {
+          id: 'exp_q1',
+          label: { en: 'Circuit open escalation drafted', zh: '断路升级卡已起草' },
+          delta: 2,
+          atLabel: '30m ago',
+        },
+      ],
+      historicalClones: [],
     },
     {
       id: 'nbp_perf_scout',
@@ -154,6 +450,15 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       privacyOptIn: false,
       passRate: 0.79,
       experienceCount: 44,
+      oneSentencePrompt: {
+        en: 'Hunt regressions against semantic node and drawer budgets.',
+        zh: '针对语义节点与抽屉预算猎杀回归。',
+      },
+      versionLabel: 'v2.0',
+      charterRules: [rule('rule_bp_perf_40', 'blueprint', 'Keep semantic nodes ≤ 40', 'inherit')],
+      playbookLoops: [],
+      experienceLedger: [],
+      historicalClones: [],
     },
     {
       id: 'nbp_ops_conductor',
@@ -171,6 +476,15 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       privacyOptIn: false,
       passRate: 0.82,
       experienceCount: 58,
+      oneSentencePrompt: {
+        en: 'Keep release environments healthy without silent mutations.',
+        zh: '保持发布环境健康，禁止静默变更。',
+      },
+      versionLabel: 'v1.6',
+      charterRules: [rule('rule_bp_ops_env', 'blueprint', 'Announce every env mutation', 'forbid_override')],
+      playbookLoops: [],
+      experienceLedger: [],
+      historicalClones: [],
     },
   ],
   clones: [
@@ -183,6 +497,46 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       loopBadge: 'Loop',
       budget: nowBudget(28_400),
       deadlineLabel: '4h',
+      workerStep: 'Editing CleanCloneWorkspace.tsx',
+      elapsedLabel: '1h 12m',
+      toolLog: [
+        {
+          id: 'tl_1',
+          tsLabel: '11:02',
+          tool: 'Read',
+          summary: 'FocusDrawer.tsx',
+        },
+        {
+          id: 'tl_2',
+          tsLabel: '11:04',
+          tool: 'ApplyPatch',
+          summary: 'LiveExecutionStrip.tsx',
+        },
+        {
+          id: 'tl_3',
+          tsLabel: '11:07',
+          tool: 'Shell',
+          summary: 'npm run typecheck',
+        },
+      ],
+      messages: [
+        {
+          id: 'msg_c1',
+          role: 'coordinator',
+          text: 'Continuing Wave 2 drawer partition. Input stays live.',
+          createdAtLabel: '11:01',
+        },
+        {
+          id: 'msg_h1',
+          role: 'human',
+          text: 'Keep tool logs out of the decision chat.',
+          createdAtLabel: '11:03',
+          steeringClass: 'live_steer',
+        },
+      ],
+      overrideRules: [
+        rule('rule_clone_v14_ui', 'clone_patch', 'Ship drawer before Main Prompt polish', 'allow_override'),
+      ],
     },
     {
       id: 'clone_graph_ui',
@@ -193,6 +547,32 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       loopBadge: 'UI',
       budget: nowBudget(19_100),
       deadlineLabel: '1h',
+      workerStep: 'Paused on Conflict Gate',
+      elapsedLabel: '48m',
+      toolLog: [
+        {
+          id: 'tl_g1',
+          tsLabel: '10:40',
+          tool: 'Grep',
+          summary: 'organizationV2 spotlight',
+        },
+      ],
+      messages: [
+        {
+          id: 'msg_g1',
+          role: 'coordinator',
+          text: 'Need a human call on conflicting charter patch.',
+          createdAtLabel: '10:51',
+        },
+      ],
+      overrideRules: [
+        rule(
+          'rule_clone_graph_api',
+          'clone_patch',
+          'Allow public API rename during UI pass',
+          'allow_override',
+        ),
+      ],
     },
     {
       id: 'clone_hero_polish',
@@ -203,6 +583,25 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       loopBadge: 'Design',
       budget: nowBudget(9_800, 60_000, 90_000),
       deadlineLabel: '2h',
+      workerStep: 'Running visual regression',
+      elapsedLabel: '33m',
+      toolLog: [
+        {
+          id: 'tl_d1',
+          tsLabel: '10:55',
+          tool: 'Shell',
+          summary: 'playwright hero shot',
+        },
+      ],
+      messages: [
+        {
+          id: 'msg_d1',
+          role: 'coordinator',
+          text: 'Hero pass in verification.',
+          createdAtLabel: '10:56',
+        },
+      ],
+      overrideRules: [],
     },
     {
       id: 'clone_vitest_sweep',
@@ -213,6 +612,25 @@ export const DEFAULT_ORG_V2_FIXTURE: OrganizationSnapshot = {
       loopBadge: 'QA',
       budget: nowBudget(7_200, 40_000, 70_000),
       deadlineLabel: '45m',
+      workerStep: 'Re-running failing gate #2',
+      elapsedLabel: '22m',
+      toolLog: [
+        {
+          id: 'tl_q1',
+          tsLabel: '11:00',
+          tool: 'Shell',
+          summary: 'vitest OrganizationV2',
+        },
+      ],
+      messages: [
+        {
+          id: 'msg_q1',
+          role: 'coordinator',
+          text: 'Second verify attempt in clean worktree.',
+          createdAtLabel: '11:00',
+        },
+      ],
+      overrideRules: [],
     },
   ],
 }

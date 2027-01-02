@@ -1,12 +1,27 @@
 import { create } from 'zustand'
+import {
+  organizationV2Client,
+  looksLikeClonePrompt,
+} from '../client/organizationV2Client'
+import {
+  buildSpotlightTarget,
+  type SpotlightInput,
+} from '../camera/focusContextCamera'
 import { budgetSemanticNodes, prefersReducedMotion } from '../camera/semanticNodeBudget'
 import { DEFAULT_ORG_V2_FIXTURE } from './fixtures'
 import type {
   BlueprintId,
   CloneId,
+  DecisionActionId,
+  DecisionCardId,
+  DecisionChatMessage,
+  OrgClone,
   OrganizationSnapshot,
   OrgViewMode,
   PodId,
+  RuleDiffPreview,
+  RuleId,
+  SpotlightTarget,
   ZoomLevel,
 } from './types'
 
@@ -20,11 +35,13 @@ interface OrganizationV2Store {
   expandedPodId: PodId | null
   selectedBlueprintId: BlueprintId | null
   selectedCloneId: CloneId | null
-  /** Wave 2 hooks — selection opens placeholder drawer shell. */
   focusDrawerMode: FocusDrawerMode
-  /** Main Prompt fill target for organization_v2 delivery. */
   composerDraft: string
   reduceMotion: boolean
+  spotlight: SpotlightTarget | null
+  triageExpanded: boolean
+  ruleDiffPreview: RuleDiffPreview | null
+  executionStripExpandedByClone: Record<string, boolean>
 
   setViewMode: (mode: OrgViewMode) => void
   selectPod: (podId: PodId | null) => void
@@ -36,10 +53,26 @@ interface OrganizationV2Store {
   setComposerDraft: (value: string) => void
   syncReducedMotion: () => void
   resetToFixtures: () => void
+
+  setTriageExpanded: (open: boolean) => void
+  spotlightDecision: (input: SpotlightInput) => void
+  clearSpotlight: () => void
+  resolveDecision: (id: DecisionCardId, action: DecisionActionId, note?: string) => Promise<void>
+  toggleExecutionStrip: (cloneId: CloneId) => void
+  sendCloneSteer: (cloneId: CloneId, text: string) => Promise<void>
+  resolveConflictKeepAndFork: (cloneId: CloneId, text: string) => Promise<void>
+  resolveConflictAbandonAndSwitch: (cloneId: CloneId, text: string) => Promise<void>
+  promoteCloneRule: (cloneId: CloneId, ruleId: RuleId) => Promise<void>
+  beginSpawnClone: (blueprintId: BlueprintId, missionPrompt?: string) => Promise<void>
+  setRuleDiffPreview: (preview: RuleDiffPreview | null) => void
+  toggleRuleDiffRowKeepParent: (fingerprint: string, keepParent: boolean) => void
+  toggleInheritedCollapsed: () => void
+  launchCloneFromRuleDiff: () => Promise<CloneId | null>
+  ingestOrganizationPrompt: (text: string) => Promise<'filled' | 'rule_diff' | 'steered'>
 }
 
 function initialState() {
-  const snapshot = DEFAULT_ORG_V2_FIXTURE
+  const snapshot = structuredClone(DEFAULT_ORG_V2_FIXTURE)
   return {
     snapshot,
     viewMode: snapshot.defaultView as OrgViewMode,
@@ -51,7 +84,42 @@ function initialState() {
     focusDrawerMode: null as FocusDrawerMode,
     composerDraft: '',
     reduceMotion: prefersReducedMotion(),
+    spotlight: null as SpotlightTarget | null,
+    triageExpanded: false,
+    ruleDiffPreview: null as RuleDiffPreview | null,
+    executionStripExpandedByClone: {} as Record<string, boolean>,
   }
+}
+
+function stampMessage(
+  partial: Omit<DecisionChatMessage, 'id' | 'createdAtLabel'> & {
+    id?: string
+    createdAtLabel?: string
+  },
+): DecisionChatMessage {
+  return {
+    id: partial.id ?? `msg_${Math.random().toString(36).slice(2, 8)}`,
+    createdAtLabel: partial.createdAtLabel ?? 'now',
+    role: partial.role,
+    text: partial.text,
+    steeringClass: partial.steeringClass,
+    forkedCloneId: partial.forkedCloneId,
+    conflictCardId: partial.conflictCardId,
+    optimistic: partial.optimistic,
+  }
+}
+
+function upsertClone(snapshot: OrganizationSnapshot, clone: OrgClone): OrganizationSnapshot {
+  const exists = snapshot.clones.some((c) => c.id === clone.id)
+  const clones = exists
+    ? snapshot.clones.map((c) => (c.id === clone.id ? clone : c))
+    : [...snapshot.clones, clone]
+  const pods = snapshot.pods.map((pod) => {
+    if (pod.id !== clone.podId) return pod
+    if (pod.activeCloneIds.includes(clone.id)) return pod
+    return { ...pod, activeCloneIds: [...pod.activeCloneIds, clone.id] }
+  })
+  return { ...snapshot, clones, pods }
 }
 
 export const useOrganizationV2Store = create<OrganizationV2Store>((set, get) => ({
@@ -78,6 +146,7 @@ export const useOrganizationV2Store = create<OrganizationV2Store>((set, get) => 
       selectedBlueprintId: null,
       selectedCloneId: null,
       focusDrawerMode: null,
+      spotlight: null,
     }),
 
   selectBlueprint: (blueprintId) =>
@@ -104,6 +173,280 @@ export const useOrganizationV2Store = create<OrganizationV2Store>((set, get) => 
   syncReducedMotion: () => set({ reduceMotion: prefersReducedMotion() }),
 
   resetToFixtures: () => set(initialState()),
+
+  setTriageExpanded: (open) => set({ triageExpanded: open }),
+
+  spotlightDecision: (input) => {
+    const state = get()
+    const spotlight = buildSpotlightTarget(state.snapshot, input)
+    const next: Partial<OrganizationV2Store> = {
+      spotlight,
+      triageExpanded: true,
+    }
+    if (spotlight.podId) {
+      next.selectedPodId = spotlight.podId
+      next.expandedPodId = spotlight.podId
+      next.zoom = 'L2'
+    }
+    if (spotlight.cloneId) {
+      next.selectedCloneId = spotlight.cloneId
+      next.selectedBlueprintId = spotlight.blueprintId ?? null
+      next.focusDrawerMode = 'clean_clone'
+    } else if (spotlight.blueprintId) {
+      next.selectedBlueprintId = spotlight.blueprintId
+      next.selectedCloneId = null
+      next.focusDrawerMode = 'blueprint_archive'
+    }
+    set(next)
+  },
+
+  clearSpotlight: () => set({ spotlight: null }),
+
+  resolveDecision: async (id, action) => {
+    const resolved = await organizationV2Client.resolveDecisionCard({ id, action })
+    set((state) => ({
+      snapshot: {
+        ...state.snapshot,
+        decisions: state.snapshot.decisions.map((card) => (card.id === id ? resolved : card)),
+        executiveBriefing: {
+          ...state.snapshot.executiveBriefing,
+          summary: {
+            en: `${state.snapshot.decisions.filter((c) => c.id !== id && c.status === 'open').length} open decisions remaining.`,
+            zh: `剩余 ${state.snapshot.decisions.filter((c) => c.id !== id && c.status === 'open').length} 张待决卡。`,
+          },
+        },
+      },
+    }))
+  },
+
+  toggleExecutionStrip: (cloneId) =>
+    set((state) => ({
+      executionStripExpandedByClone: {
+        ...state.executionStripExpandedByClone,
+        [cloneId]: !state.executionStripExpandedByClone[cloneId],
+      },
+    })),
+
+  sendCloneSteer: async (cloneId, text) => {
+    const trimmed = text.trim()
+    if (!trimmed) return
+    const optimistic = stampMessage({
+      role: 'human',
+      text: trimmed,
+      optimistic: true,
+    })
+    set((state) => ({
+      snapshot: {
+        ...state.snapshot,
+        clones: state.snapshot.clones.map((clone) =>
+          clone.id === cloneId ? { ...clone, messages: [...clone.messages, optimistic] } : clone,
+        ),
+      },
+      composerDraft: '',
+    }))
+
+    const result = await organizationV2Client.steerClone({
+      cloneId,
+      text: trimmed,
+      snapshot: get().snapshot,
+    })
+
+    set((state) => {
+      let snapshot = { ...state.snapshot }
+      let selectedCloneId = state.selectedCloneId
+
+      const patchMessage = (msg: DecisionChatMessage): DecisionChatMessage => ({
+        ...msg,
+        id: optimistic.id,
+        steeringClass: result.class,
+        forkedCloneId: result.forkedClone?.id,
+        conflictCardId: result.decisionCard?.id,
+        optimistic: false,
+      })
+
+      snapshot = {
+        ...snapshot,
+        clones: snapshot.clones.map((clone) => {
+          if (clone.id !== cloneId) return clone
+          const messages = clone.messages.map((msg) =>
+            msg.id === optimistic.id ? patchMessage(msg) : msg,
+          )
+          const nextStatus =
+            result.class === 'conflict_gate' ? ('awaiting_human' as const) : clone.status
+          return { ...clone, messages, status: nextStatus }
+        }),
+      }
+
+      if (result.forkedClone) {
+        snapshot = upsertClone(snapshot, result.forkedClone)
+        selectedCloneId = result.forkedClone.id
+      }
+
+      if (result.decisionCard) {
+        snapshot = {
+          ...snapshot,
+          decisions: [result.decisionCard, ...snapshot.decisions],
+        }
+      }
+
+      return {
+        snapshot,
+        selectedCloneId,
+        focusDrawerMode: selectedCloneId ? 'clean_clone' : state.focusDrawerMode,
+        selectedBlueprintId:
+          snapshot.clones.find((c) => c.id === selectedCloneId)?.blueprintId ??
+          state.selectedBlueprintId,
+      }
+    })
+  },
+
+  resolveConflictKeepAndFork: async (cloneId, text) => {
+    await get().sendCloneSteer(cloneId, `另开并行分身：${text}`)
+  },
+
+  resolveConflictAbandonAndSwitch: async (cloneId, text) => {
+    set((state) => ({
+      snapshot: {
+        ...state.snapshot,
+        clones: state.snapshot.clones.map((clone) =>
+          clone.id === cloneId
+            ? {
+                ...clone,
+                status: 'cancelled',
+                workerStep: 'Abandoned for conflicting steer',
+                messages: [
+                  ...clone.messages,
+                  stampMessage({
+                    role: 'system',
+                    text: `废弃当前进度切换：${text}`,
+                  }),
+                ],
+              }
+            : clone,
+        ),
+      },
+    }))
+    await get().sendCloneSteer(cloneId, `立刻改成：${text}`)
+  },
+
+  promoteCloneRule: async (cloneId, ruleId) => {
+    const card = await organizationV2Client.proposeRulePromotion({
+      cloneId,
+      ruleId,
+      snapshot: get().snapshot,
+    })
+    set((state) => ({
+      snapshot: {
+        ...state.snapshot,
+        decisions: [card, ...state.snapshot.decisions],
+      },
+      triageExpanded: true,
+    }))
+    get().spotlightDecision(card.spotlight)
+  },
+
+  beginSpawnClone: async (blueprintId, missionPrompt) => {
+    const blueprint = get().snapshot.blueprints.find((b) => b.id === blueprintId)
+    if (!blueprint) return
+    const prompt =
+      missionPrompt?.trim() ||
+      blueprint.oneSentencePrompt.en ||
+      `Clone ${blueprint.displayName.en} with charter tweaks`
+    const preview = await organizationV2Client.previewCloneFromPrompt({
+      blueprintId,
+      podId: blueprint.podId,
+      missionPrompt: prompt,
+      snapshot: get().snapshot,
+    })
+    set({
+      ruleDiffPreview: preview,
+      composerDraft: prompt,
+      selectedBlueprintId: blueprintId,
+      selectedPodId: blueprint.podId,
+    })
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('projectos:main-prompt-invoke'))
+    }
+  },
+
+  setRuleDiffPreview: (preview) => set({ ruleDiffPreview: preview }),
+
+  toggleRuleDiffRowKeepParent: (fingerprint, keepParent) =>
+    set((state) => {
+      if (!state.ruleDiffPreview) return state
+      const rows = state.ruleDiffPreview.rows.map((row) =>
+        row.fingerprint === fingerprint ? { ...row, keepParent } : row,
+      )
+      const readyToLaunch = rows.every((row) => !row.conflict || row.keepParent)
+      return {
+        ruleDiffPreview: {
+          ...state.ruleDiffPreview,
+          rows,
+          readyToLaunch,
+        },
+      }
+    }),
+
+  toggleInheritedCollapsed: () =>
+    set((state) =>
+      state.ruleDiffPreview
+        ? {
+            ruleDiffPreview: {
+              ...state.ruleDiffPreview,
+              inheritedCollapsed: !state.ruleDiffPreview.inheritedCollapsed,
+            },
+          }
+        : state,
+    ),
+
+  launchCloneFromRuleDiff: async () => {
+    const preview = get().ruleDiffPreview
+    if (!preview || !preview.readyToLaunch) return null
+    const clone = await organizationV2Client.launchCloneFromPreview({
+      preview,
+      snapshot: get().snapshot,
+    })
+    set((state) => {
+      const snapshot = upsertClone(state.snapshot, clone)
+      return {
+        snapshot,
+        ruleDiffPreview: null,
+        selectedCloneId: clone.id,
+        selectedBlueprintId: clone.blueprintId,
+        selectedPodId: clone.podId,
+        expandedPodId: clone.podId,
+        zoom: 'L2',
+        focusDrawerMode: 'clean_clone',
+        viewMode: 'command_map',
+      }
+    })
+    return clone.id
+  },
+
+  ingestOrganizationPrompt: async (text) => {
+    const trimmed = text.trim()
+    if (!trimmed) return 'filled'
+    const state = get()
+
+    if (state.selectedCloneId && state.focusDrawerMode === 'clean_clone') {
+      await get().sendCloneSteer(state.selectedCloneId, trimmed)
+      return 'steered'
+    }
+
+    if (looksLikeClonePrompt(trimmed) || state.selectedBlueprintId) {
+      const blueprintId =
+        state.selectedBlueprintId ??
+        state.snapshot.blueprints.find((b) => b.podId === state.selectedPodId)?.id ??
+        state.snapshot.blueprints[0]?.id
+      if (blueprintId) {
+        await get().beginSpawnClone(blueprintId, trimmed)
+        return 'rule_diff'
+      }
+    }
+
+    set({ composerDraft: trimmed })
+    return 'filled'
+  },
 }))
 
 export function selectVisibleSemanticBudget(state: OrganizationV2Store) {
@@ -114,4 +457,8 @@ export function selectVisibleSemanticBudget(state: OrganizationV2Store) {
     clones: state.snapshot.clones,
     expandedPodId: state.expandedPodId,
   })
+}
+
+export function selectOpenDecisions(state: OrganizationV2Store) {
+  return state.snapshot.decisions.filter((card) => card.status === 'open')
 }

@@ -1,0 +1,144 @@
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-elevated);
+  color: var(--tech-text-primary);
+}
+
+.embedded {
+  margin: 0;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.subtitle {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--tech-text-secondary);
+}
+
+.dismiss,
+.collapse,
+.launch {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.dismiss {
+  font-size: 18px;
+  color: var(--tech-text-secondary);
+  padding: 0 4px;
+}
+
+.collapse {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tech-accent);
+  padding: 0;
+}
+
+.sectionLabel {
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--tech-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.list li {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--tech-border);
+  background: var(--tech-bg-map, var(--tech-bg-chrome));
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.conflictRow {
+  border-color: color-mix(in srgb, #b45309 45%, var(--tech-border));
+}
+
+.rowMain {
+  display: grid;
+  grid-template-columns: 72px 1fr auto 1fr;
+  gap: 8px;
+  align-items: start;
+}
+
+.tier {
+  font-weight: 650;
+  color: var(--tech-text-muted);
+}
+
+.baseline {
+  color: var(--tech-text-secondary);
+}
+
+.arrow {
+  color: var(--tech-text-muted);
+}
+
+.patch {
+  font-weight: 600;
+}
+
+.keepParent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.launch {
+  background: var(--tech-accent);
+  color: var(--tech-accent-foreground);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.launch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 720px) {
+  .rowMain {
+    grid-template-columns: 1fr;
+  }
+}

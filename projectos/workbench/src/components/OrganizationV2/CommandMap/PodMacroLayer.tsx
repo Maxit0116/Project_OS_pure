@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useI18n } from '../../../i18n'
+import { isSpotlightDimmed, isSpotlightFocused } from '../camera/focusContextCamera'
 import {
   selectVisibleSemanticBudget,
   useOrganizationV2Store,
@@ -33,6 +34,7 @@ export default function PodMacroLayer() {
   const selectBlueprint = useOrganizationV2Store((s) => s.selectBlueprint)
   const selectClone = useOrganizationV2Store((s) => s.selectClone)
   const reduceMotion = useOrganizationV2Store((s) => s.reduceMotion)
+  const spotlight = useOrganizationV2Store((s) => s.spotlight)
 
   const budget = useOrganizationV2Store(selectVisibleSemanticBudget)
   const visibleBlueprintIds = useMemo(
@@ -57,22 +59,26 @@ export default function PodMacroLayer() {
       data-zoom={zoom}
       data-semantic-node-count={budget.nodes.length}
       data-reduced-motion={reduceMotion ? 'true' : 'false'}
+      data-spotlight-active={spotlight ? 'true' : 'false'}
     >
       <div className={styles.podGrid} data-pod-grid="">
         {snapshot.pods.map((pod) => {
           const expanded = expandedPodId === pod.id
-          const dimmed = Boolean(expandedPodId && expandedPodId !== pod.id)
+          const dimmed =
+            Boolean(expandedPodId && expandedPodId !== pod.id) ||
+            isSpotlightDimmed(spotlight, 'pod', pod.id)
           const blueprints = snapshot.blueprints.filter(
             (b) => b.podId === pod.id && (expanded ? visibleBlueprintIds.has(b.id) : true),
           )
           return (
             <section
               key={pod.id}
-              className={styles.pod}
+              className={`${styles.pod} ${reduceMotion ? styles.noMotion : ''}`.trim()}
               data-pod-card={pod.id}
               data-selected={selectedPodId === pod.id ? 'true' : 'false'}
               data-expanded={expanded ? 'true' : 'false'}
               data-dimmed={dimmed ? 'true' : 'false'}
+              data-spotlight-dimmed={isSpotlightDimmed(spotlight, 'pod', pod.id) ? 'true' : 'false'}
               aria-expanded={expanded}
               tabIndex={0}
               role="button"
@@ -128,6 +134,9 @@ export default function PodMacroLayer() {
                         selected={selectedBlueprintId === blueprint.id}
                         selectedCloneId={selectedCloneId}
                         locale={lang}
+                        spotlightDimmed={isSpotlightDimmed(spotlight, 'blueprint', blueprint.id)}
+                        spotlightFocused={isSpotlightFocused(spotlight, 'blueprint', blueprint.id)}
+                        spotlight={spotlight}
                         onSelectBlueprint={() => selectBlueprint(blueprint.id)}
                         onSelectClone={selectClone}
                       />

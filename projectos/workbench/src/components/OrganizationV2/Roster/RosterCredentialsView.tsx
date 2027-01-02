@@ -9,6 +9,7 @@ export default function RosterCredentialsView() {
   const selectBlueprint = useOrganizationV2Store((s) => s.selectBlueprint)
   const expandPod = useOrganizationV2Store((s) => s.expandPod)
   const setViewMode = useOrganizationV2Store((s) => s.setViewMode)
+  const beginSpawnClone = useOrganizationV2Store((s) => s.beginSpawnClone)
 
   const podName = (podId: string) =>
     snapshot.pods.find((p) => p.id === podId)?.name[lang] ?? podId
@@ -71,6 +72,7 @@ export default function RosterCredentialsView() {
                         expandPod(bp.podId)
                         selectBlueprint(bp.id)
                         setViewMode('command_map')
+                        void beginSpawnClone(bp.id)
                       }}
                     >
                       {ts('organizationV2.roster.hireClone')}

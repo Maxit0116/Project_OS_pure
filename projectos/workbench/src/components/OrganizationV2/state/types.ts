@@ -1,4 +1,4 @@
-/** Wave 1 frontend projections — align with docs/organization-v2 domain model. */
+/** Organization v2 frontend projections — docs/organization-v2 domain model. */
 
 export type LocalizedText = { en: string; zh: string }
 
@@ -6,6 +6,10 @@ export type OrgId = `org_${string}`
 export type PodId = `pod_${string}`
 export type BlueprintId = `nbp_${string}`
 export type CloneId = `clone_${string}`
+export type RuleId = `rule_${string}`
+export type PlaybookLoopId = `ploop_${string}`
+export type DecisionCardId = `dc_${string}`
+export type SteeringEventId = `steer_${string}`
 
 export type OrgViewMode = 'command_map' | 'roster_credentials'
 export type ZoomLevel = 'L1' | 'L2'
@@ -33,6 +37,46 @@ export type BudgetHealth = {
   softTokenLimit: number
   hardTokenLimit: number
   usedTokens: number
+}
+
+export type CharterTier = 'org' | 'pod' | 'blueprint' | 'clone_patch'
+export type OverridePolicy = 'allow_override' | 'inherit' | 'forbid_override'
+export type CharterRuleKind =
+  | 'constraint'
+  | 'protocol'
+  | 'budget'
+  | 'privacy'
+  | 'verification'
+  | 'communication'
+
+export type CharterRule = {
+  id: RuleId
+  tier: CharterTier
+  kind: CharterRuleKind
+  statement: string
+  overridePolicy: OverridePolicy
+  enabled: boolean
+  fingerprint: string
+}
+
+export type PlaybookLoop = {
+  id: PlaybookLoopId
+  name: LocalizedText
+  stepCount: number
+}
+
+export type ExperienceLedgerEntry = {
+  id: string
+  label: LocalizedText
+  delta: number
+  atLabel: string
+}
+
+export type HistoricalCloneSummary = {
+  id: CloneId
+  title: string
+  outcome: 'succeeded' | 'failed' | 'cancelled' | 'archived'
+  closedAtLabel: string
 }
 
 export type OrgPod = {
@@ -64,6 +108,32 @@ export type OrgBlueprint = {
   privacyOptIn: boolean
   passRate: number
   experienceCount: number
+  oneSentencePrompt: LocalizedText
+  versionLabel: string
+  charterRules: CharterRule[]
+  playbookLoops: PlaybookLoop[]
+  experienceLedger: ExperienceLedgerEntry[]
+  historicalClones: HistoricalCloneSummary[]
+}
+
+export type ToolLogEntry = {
+  id: string
+  tsLabel: string
+  tool: string
+  summary: string
+}
+
+export type SteeringClass = 'live_steer' | 'append' | 'auto_fork' | 'conflict_gate'
+
+export type DecisionChatMessage = {
+  id: string
+  role: 'human' | 'coordinator' | 'system'
+  text: string
+  createdAtLabel: string
+  steeringClass?: SteeringClass
+  forkedCloneId?: CloneId
+  conflictCardId?: DecisionCardId
+  optimistic?: boolean
 }
 
 export type OrgClone = {
@@ -76,6 +146,74 @@ export type OrgClone = {
   loopBadge?: string
   budget: BudgetHealth
   deadlineLabel?: string
+  workerStep: string
+  elapsedLabel: string
+  toolLog: ToolLogEntry[]
+  messages: DecisionChatMessage[]
+  /** Clone-level charter overrides vs blueprint baseline */
+  overrideRules: CharterRule[]
+  parentCloneId?: CloneId
+}
+
+export type DecisionCardVariant =
+  | 'advisory'
+  | 'approval'
+  | 'conflict'
+  | 'budget'
+  | 'org_expansion'
+
+export type DecisionSeverity = 'irreversible_high_risk' | 'recommended' | 'nice_to_have'
+
+export type DecisionActionId = 'accept' | 'reject' | 'ask_more'
+
+export type OrgDecisionCard = {
+  id: DecisionCardId
+  variant: DecisionCardVariant
+  severity: DecisionSeverity
+  title: LocalizedText
+  body: LocalizedText
+  recommendedOption: LocalizedText
+  rationale: LocalizedText
+  status: 'open' | 'accepted' | 'rejected' | 'deferred' | 'expired'
+  spotlight: {
+    podId?: PodId
+    blueprintId?: BlueprintId
+    cloneId?: CloneId
+  }
+  actions: Array<{ id: DecisionActionId; label: LocalizedText }>
+}
+
+export type ExecutiveBriefing = {
+  summary: LocalizedText
+  leadBotName: LocalizedText
+}
+
+export type RuleDiffRow = {
+  fingerprint: string
+  statement: string
+  baselineTier: CharterTier
+  baselineStatement: string
+  patchStatement: string | null
+  conflict: boolean
+  keepParent: boolean
+}
+
+export type RuleDiffPreview = {
+  id: string
+  blueprintId: BlueprintId
+  podId: PodId
+  missionPrompt: string
+  inheritedCollapsed: boolean
+  rows: RuleDiffRow[]
+  readyToLaunch: boolean
+}
+
+export type SpotlightTarget = {
+  podId?: PodId
+  blueprintId?: BlueprintId
+  cloneId?: CloneId
+  neighborBlueprintIds: BlueprintId[]
+  neighborCloneIds: CloneId[]
 }
 
 export type OrganizationSnapshot = {
@@ -85,6 +223,11 @@ export type OrganizationSnapshot = {
   pods: OrgPod[]
   blueprints: OrgBlueprint[]
   clones: OrgClone[]
+  decisions: OrgDecisionCard[]
+  executiveBriefing: ExecutiveBriefing
+  /** Org + Pod rules for charter inheritance viewer */
+  orgRules: CharterRule[]
+  podRules: Record<PodId, CharterRule[]>
 }
 
 /** Hard viewport budget for semantic nodes (pods + blueprints + clone pills). */

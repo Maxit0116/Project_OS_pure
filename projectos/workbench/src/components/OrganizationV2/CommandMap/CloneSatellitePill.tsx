@@ -5,6 +5,8 @@ import styles from './CommandMap.module.css'
 interface Props {
   clone: OrgClone
   selected: boolean
+  spotlightDimmed?: boolean
+  spotlightFocused?: boolean
   onSelect: () => void
 }
 
@@ -15,7 +17,13 @@ function budgetTone(clone: OrgClone): 'ok' | 'warn' | 'danger' {
   return 'ok'
 }
 
-export default function CloneSatellitePill({ clone, selected, onSelect }: Props) {
+export default function CloneSatellitePill({
+  clone,
+  selected,
+  spotlightDimmed = false,
+  spotlightFocused = false,
+  onSelect,
+}: Props) {
   const { ts } = useI18n()
   const tone = budgetTone(clone)
   const fill = Math.min(100, Math.round((clone.budget.usedTokens / clone.budget.hardTokenLimit) * 100))
@@ -26,6 +34,8 @@ export default function CloneSatellitePill({ clone, selected, onSelect }: Props)
       className={styles.pill}
       data-selected={selected ? 'true' : 'false'}
       data-clone-pill={clone.id}
+      data-spotlight-dimmed={spotlightDimmed ? 'true' : 'false'}
+      data-spotlight-focused={spotlightFocused ? 'true' : 'false'}
       aria-pressed={selected}
       onClick={(event) => {
         event.stopPropagation()

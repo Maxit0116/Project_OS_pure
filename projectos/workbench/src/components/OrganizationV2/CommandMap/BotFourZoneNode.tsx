@@ -1,5 +1,6 @@
 import { useI18n } from '../../../i18n'
-import type { OrgBlueprint, OrgClone } from '../state/types'
+import { isSpotlightDimmed, isSpotlightFocused } from '../camera/focusContextCamera'
+import type { OrgBlueprint, OrgClone, SpotlightTarget } from '../state/types'
 import CloneSatellitePill from './CloneSatellitePill'
 import styles from './CommandMap.module.css'
 
@@ -9,6 +10,9 @@ interface Props {
   selected: boolean
   selectedCloneId: string | null
   locale: 'en' | 'zh'
+  spotlightDimmed?: boolean
+  spotlightFocused?: boolean
+  spotlight?: SpotlightTarget | null
   onSelectBlueprint: () => void
   onSelectClone: (cloneId: OrgClone['id']) => void
 }
@@ -19,6 +23,9 @@ export default function BotFourZoneNode({
   selected,
   selectedCloneId,
   locale,
+  spotlightDimmed = false,
+  spotlightFocused = false,
+  spotlight = null,
   onSelectBlueprint,
   onSelectClone,
 }: Props) {
@@ -31,6 +38,8 @@ export default function BotFourZoneNode({
       className={styles.botNode}
       data-bot-node={blueprint.id}
       data-selected={selected ? 'true' : 'false'}
+      data-spotlight-dimmed={spotlightDimmed ? 'true' : 'false'}
+      data-spotlight-focused={spotlightFocused ? 'true' : 'false'}
       tabIndex={0}
       role="button"
       aria-pressed={selected}
@@ -78,6 +87,8 @@ export default function BotFourZoneNode({
             key={clone.id}
             clone={clone}
             selected={selectedCloneId === clone.id}
+            spotlightDimmed={isSpotlightDimmed(spotlight, 'clone', clone.id)}
+            spotlightFocused={isSpotlightFocused(spotlight, 'clone', clone.id)}
             onSelect={() => onSelectClone(clone.id)}
           />
         ))}
